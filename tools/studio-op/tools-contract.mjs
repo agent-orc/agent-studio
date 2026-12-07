@@ -11,7 +11,7 @@ const check = 'tools-contract';
 const tools = 'tools/studio-op';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const frontend = path.join(root, 'frontend');
-const reporter = fileURLToPath(new URL('./tools-contract-reporter.mjs', import.meta.url));
+const reporter = new URL('./tools-contract-reporter.mjs', import.meta.url).href;
 const files = [
   'tools/studio-op/test/batches.test.mjs',
   'tools/studio-op/test/renewal.test.mjs',
@@ -35,6 +35,16 @@ const environment = Object.fromEntries(Object.entries(process.env)
   .filter(([name]) => /^(PATH|HOME|USERPROFILE|TMPDIR|TEMP|TMP|XDG_RUNTIME_DIR|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|LANG|LC_\w+|TZ)$/i.test(name))
   .sort(([left], [right]) => left.localeCompare(right)));
 const hash = value => createHash('sha256').update(value).digest('hex');
+const platformSkips = process.platform === 'win32' ? {
+  'credential.test.mjs': ['refuses a file readable by group or others', 'refuses a symbolic link'],
+  'renewal.test.mjs': [
+    'resident binds and cleans up with a 120-byte temp directory',
+    'resident releases its directory and propagates a failed bind',
+    'socket directory choice budgets the complete UTF-8 path',
+  ],
+} : {
+  'credential.test.mjs': ['refuses Windows ACLs that grant access to Users or Authenticated Users'],
+};
 
 function inputDigest() {
   const sources = fs.readdirSync(path.join(root, tools), { recursive: true, withFileTypes: true })
@@ -56,16 +66,21 @@ function candidate() {
 function complete(receipt) {
   if (receipt?.status !== 'passed' || receipt.exitCode !== 0 || receipt.signal !== null
       || !Array.isArray(receipt.cases) || !Array.isArray(receipt.fileSummaries)) return false;
-  const green = (summary, total) => summary?.success === true && total > 0
-    && summary.counts?.tests === total && summary.counts.passed === total
-    && ['failed', 'skipped', 'cancelled', 'todo'].every(name => summary.counts[name] === 0);
+  const green = (summary, cases) => {
+    const skipped = cases.filter(item => item.skip).length;
+    return summary?.success === true && cases.length > skipped && summary.counts?.tests === cases.length
+      && summary.counts.skipped === skipped && summary.counts.passed === cases.length - skipped
+      && ['failed', 'cancelled', 'todo'].every(name => summary.counts[name] === 0);
+  };
   return receipt.fileSummaries.length === files.length
-    && green(receipt.summary, receipt.cases.length)
     && receipt.casesDigest === hash(JSON.stringify(receipt.cases))
-    && receipt.cases.every(item => item?.passed === true && typeof item.name === 'string' && files.includes(item.file))
+    && receipt.cases.every(item => item && typeof item.name === 'string' && files.includes(item.file)
+      && (item.passed === true && !item.skip || item.passed === false && typeof item.skip === 'string' && item.skip
+        && platformSkips[path.basename(item.file)]?.includes(item.name)))
+    && green(receipt.summary, receipt.cases)
     && files.every(file => {
       const summaries = receipt.fileSummaries.filter(item => item?.file === file);
-      return summaries.length === 1 && green(summaries[0], receipt.cases.filter(item => item.file === file).length);
+      return summaries.length === 1 && green(summaries[0], receipt.cases.filter(item => item.file === file));
     });
 }
 

@@ -1,0 +1,8 @@
+<p>{{ count == 1 }}</p>
+<p>{{ count === 1 }}</p>
+<div [class.empty]="items.length != 0"></div>
+<div [class.empty]="items.length !== 0"></div>
+@if (state == 'ready') {
+  <p>Ready</p>
+}
+<button type="button" (click)="value == null ? reset() : save()">Go</button>

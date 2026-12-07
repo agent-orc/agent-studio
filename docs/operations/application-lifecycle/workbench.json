@@ -4,10 +4,10 @@
   "title": "Anwendungs-Lebenszyklus: vom neuen Projekt bis Produktion",
   "summary": "Operator-Vorgaben 16.10.2026: CI ist ueber die Gates schon integriert; Artefakte sollen in Umgebungen gehen (Stage, dann Prod); neue Projekte starten komplett in der UI und lassen sich hosten; Einsatzformen Einzelplatz, Abteilung, Unternehmen, oeffentlich mit Kontingent; Agent Studio ist das Werkzeug, Agent Orchestrator die Plattform; Hosting-Funktion gibt es, die Verantwortung fuer Hosting und Zugaenge liegt ausdruecklich beim Betreiber der Installation (entschieden 16.10.); Vanilla-Plattformen zum Erproben. Inhalt: drei Ebenen, Lebenszyklus in zehn Schritten mit Stand (2 bis 5 vorhanden, Projekt-Start und Artefakte teilweise, Stage, Freigabe, Prod und Betrieb neu), Bestand und Luecken mit Dateiverweisen, Zugaenge je Schritt, Einsatzformen, Vanilla-Plattformen V1 bis V4 mit Regeln und Ressourcen, erster Durchlauf, Kartenschnitt (AGT-3175 bis 3178, AGT-3170, WEB-33, WEB-34), Entscheidungen D1 und D3 bis D12; D2 ist entschieden. D7 bis D12 konkretisieren Projektstart, Umgebungen, Artefakte, Zugaenge, Kontingente und Mandanten. Ergaenzt 16.10.: §18 Szenario Designer, Manager und PMs entwickeln weiter (Vorschau je Karte AGT-3180, Produkt-Chat mit Vorschau AGT-3181, Rolle Produkt AGT-3182, Szenario AGT-3183; D13, D14) und §19 Studio ohne Installation (Profil networked, Umzug in vier Schritten; D15).",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "archived",
   "phase": "decision-ready",
   "pattern": "architecture",
-  "updatedAt": "2026-10-16T10:00:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3174"
   ],
@@ -68,13 +68,15 @@
       "id": "D3",
       "question": "Wo laufen Stage und Prod im ersten Durchlauf?",
       "recommendation": "Auf V1 (Debian-VM auf KORI), intern.",
-      "rejectedOption": "Auf der oeffentlichen Web-VM, die die Websites traegt."
+      "rejectedOption": "Auf der oeffentlichen Web-VM, die die Websites traegt.",
+      "superseded": "Superseded on 2026-12-06 by the k3s execution platform decision (AGT-W3479, AGT-4731): stage and prod run in the k3s cluster, with the memucho server rebuilt as the Linux prod node, not on a separate V1 VM on KORI."
     },
     {
       "id": "D4",
       "question": "Lebenszyklus vor der Verteilung nach Last?",
       "recommendation": "Lebenszyklus zuerst.",
-      "rejectedOption": "Beides parallel."
+      "rejectedOption": "Beides parallel.",
+      "superseded": "Superseded on 2026-12-06 by the k3s execution platform decision (AGT-W3479, AGT-4731): load-based placement is done by k3s, so the own placement work of AGT-3171 no longer competes with the lifecycle."
     },
     {
       "id": "D5",
@@ -86,62 +88,95 @@
       "id": "D6",
       "question": "Woher kommt der Speicher fuer V1 bis V3?",
       "recommendation": "kori-docker auf 34 GB, zwei Vanilla-Plattformen gleichzeitig.",
-      "rejectedOption": "Alle als Cloud-VMs."
+      "rejectedOption": "Alle als Cloud-VMs.",
+      "superseded": "Superseded on 2026-12-06 by the k3s execution platform decision (AGT-W3479, AGT-4731): KORI is rebuilt as a k3s node (clean slate), so resizing the kori-docker VM no longer applies."
     },
     {
       "id": "D7",
       "question": "Wie beginnt ein neues Projekt vollständig in der UI?",
       "recommendation": "Versionierte Vorlagen mit GitHub-App; begrenzter Provisioning-Token nur als Betreiber-Ausnahme.",
-      "rejectedOption": "Nur ein bestehendes Repository registrieren."
+      "rejectedOption": "Nur ein bestehendes Repository registrieren.",
+      "resolved": "Answered in October 2026 by the delivery of AGT-3175: recommended option, new projects start from a versioned template."
     },
     {
       "id": "D8",
       "question": "Wie laufen Stage, Freigabe, Prod und Rückweg?",
       "recommendation": "Umgebungsobjekte und claimbarer Deploy-Auftrag; derselbe Digest, gebundene Freigabe, Health, Rückweg und Verlauf.",
-      "rejectedOption": "Repository-Ziele als Agenten-Aufgaben zum Produktionsweg machen."
+      "rejectedOption": "Repository-Ziele als Agenten-Aufgaben zum Produktionsweg machen.",
+      "resolved": "Answered in October 2026 by the delivery of AGT-3176: recommended option, environment objects with a claimable deploy job, approval, health and rollback."
     },
     {
       "id": "D9",
       "question": "Was ist das Release-Artefakt?",
       "recommendation": "Statisches Bundle oder OCI-Image per Digest mit Release-Manifest und Gate-Herkunft in einer Betreiber-Registry.",
-      "rejectedOption": "Aus Git in jeder Umgebung neu bauen."
+      "rejectedOption": "Aus Git in jeder Umgebung neu bauen.",
+      "resolved": "Answered by IP-D3 option A in AGT-W81 and the release work of AGT-3176: immutable artifact by digest in an operator registry."
     },
     {
       "id": "D10",
       "question": "Wann erhält ein Auftrag Geheimnisse und Tokens?",
       "recommendation": "Nur der geprüfte Deploy-Claim erhält umgebungsgebundene Geheimnisse; Prod erst nach Freigabe.",
-      "rejectedOption": "Projektweite Dauerzugänge auf dem Runner."
+      "rejectedOption": "Projektweite Dauerzugänge auf dem Runner.",
+      "resolved": "Answered by IP-D7 and IP-D8 option A in AGT-W81 (secret provider, write without read): only the checked deploy claim receives environment secrets."
     },
     {
       "id": "D11",
       "question": "Wie setzt die Plattform Kontingente durch?",
       "recommendation": "Mandanten- und Projektgrenzen für Tokens, Kernstunden und Hosting mit Reservierung bei Zulassung.",
-      "rejectedOption": "Nur Verbrauch anzeigen und warnen."
+      "rejectedOption": "Nur Verbrauch anzeigen und warnen.",
+      "resolved": "Answered in October 2026 by the delivery of AGT-3177: recommended option, enforced quotas per workspace and project."
     },
     {
       "id": "D12",
       "question": "Welche Grenze tragen Abteilung, Unternehmen und öffentliche Form?",
       "recommendation": "Echte Mandantengrenze und OIDC für Unternehmen; öffentliche Betreiber-Installation erst nach Isolationstest und Review.",
-      "rejectedOption": "Heutige Workspaces sofort als öffentliche Mandanten nutzen."
+      "rejectedOption": "Heutige Workspaces sofort als öffentliche Mandanten nutzen.",
+      "resolved": "Answered by IP-D9 option A in AGT-W81: users, groups, roles per scope and OIDC sign-in."
     },
     {
       "id": "D13",
       "question": "Was darf die Rolle Produkt freigeben?",
       "recommendation": "Abnahme der Vorschau ja, Prod-Freigabe nur mit Einzelrecht je Projekt.",
-      "rejectedOption": "Abnahme und Prod-Freigabe fuer alle mit der Rolle."
+      "rejectedOption": "Abnahme und Prod-Freigabe fuer alle mit der Rolle.",
+      "resolved": "Answered in October 2026 by the delivery of AGT-3182: recommended option, the product role accepts previews and needs a per-project right for prod approval."
     },
     {
       "id": "D14",
       "question": "Wo laufen die Vorschauen?",
       "recommendation": "Neben Stage, interne Adressen je Karte.",
-      "rejectedOption": "Oeffentliche Adressen je Karte."
+      "rejectedOption": "Oeffentliche Adressen je Karte.",
+      "resolved": "Answered in October 2026 by the delivery of AGT-3180: recommended option, previews per card beside stage."
     },
     {
       "id": "D15",
       "question": "Auf welchem Server laeuft Studio als Webseite?",
       "recommendation": "Eigene kleine Cloud-VM nur fuer Studio und Task-Server.",
-      "rejectedOption": "Arbeitsplatz plus Web-VM als Zugang."
+      "rejectedOption": "Arbeitsplatz plus Web-VM als Zugang.",
+      "superseded": "Superseded on 2026-12-06 by the k3s execution platform decision (AGT-W3479, AGT-4731): the Studio moves into the k3s cluster later instead of onto its own cloud VM."
     }
   ],
-  "key": "AGT-W79"
+  "key": "AGT-W79",
+  "statusReason": "October 2026 lifecycle concept; its cards AGT-3170, AGT-3175 to AGT-3177, AGT-3180 to AGT-3187 and AGT-3196 are delivered, the topic continues in AGT-W81 and AGT-W82, and its host and resource choices are replaced by the k3s platform AGT-W3479 (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "superseded",
+    "supersededBy": [
+      "AGT-W3479",
+      "AGT-W81"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Historical lifecycle concept of 16.10.2026. Project start, environments, releases, quotas, preview and product role are built; the platform view continues in AGT-W81 and AGT-W82. D3, D4, D6 and D15 (V1 VM on KORI, order versus dynamic placement, kori-docker memory, own Studio VM) are replaced by the k3s decision of 06.12.2026 (AGT-W3479, AGT-4731). The scenario run AGT-3178 and the vanilla platforms V1 to V4 were not found on develop."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "superseded",
+      "supersededBy": [
+        "AGT-W3479",
+        "AGT-W81"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Historical lifecycle concept of 16.10.2026. Project start, environments, releases, quotas, preview and product role are built; the platform view continues in AGT-W81 and AGT-W82. D3, D4, D6 and D15 (V1 VM on KORI, order versus dynamic placement, kori-docker memory, own Studio VM) are replaced by the k3s decision of 06.12.2026 (AGT-W3479, AGT-4731). The scenario run AGT-3178 and the vanilla platforms V1 to V4 were not found on develop."
+    }
+  ]
 }

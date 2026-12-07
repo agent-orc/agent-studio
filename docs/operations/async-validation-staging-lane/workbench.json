@@ -4,11 +4,11 @@
   "title": "Async Validation & the Test Staging Lane",
   "summary": "A design proposal: stop running the full test suite per card and per retry. Batch validation on a test-integration branch fed by a staging lane, scope tests deterministically, and cache gate results per SHA. Rests on the pipeline-time-economy evidence.",
   "entrypoint": "index.html",
-  "status": "documented",
+  "status": "archived",
   "phase": "decision-ready",
-  "updatedAt": "2026-08-11T14:45:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",
-  "statusReason": "AGT-2155 and AGT-2293 are archived, and the staging and gate design is implemented in the current pipeline.",
+  "statusReason": "July 2026 proposal consolidated into AGT-W59; per-SHA gate cache and deterministic scoping are built and the default \"fast\" testing strategy replaced the staging lane (2026-12-06, AGT-4757)",
   "sourceTaskKeys": [],
   "relatedTaskKeys": [
     "AGT-2155",
@@ -20,9 +20,9 @@
     "supersededBy": [
       "AGT-W59"
     ],
-    "reviewedAt": "2026-09-14T00:00:00Z",
-    "reviewedBy": "AGT-2801",
-    "note": "Consolidated into the Gates theme Dossier docs/operations/gates (AGT-W59) on 2026-09-14 per AGT-W55 D1 and D2; content preserved there, this Dossier stays readable as History."
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Archived on 2026-12-06. Content lives on in the Gates Dossier AGT-W59. Built: gate verdict cache (GateResultCache, IntegrationGateReceipts) and affected verify plan (ProjectAffectedVerifyPlanner). The staging lane was never built; testing strategy \"fast\" (20./22.11., AGT-3965) covers it with post-merge checks."
   },
   "reviewHistory": [
     {
@@ -42,6 +42,15 @@
       "reviewedAt": "2026-09-14T00:00:00Z",
       "reviewedBy": "AGT-2801",
       "note": "Consolidated into the Gates theme Dossier docs/operations/gates (AGT-W59) on 2026-09-14 per AGT-W55 D1 and D2; content preserved there, this Dossier stays readable as History."
+    },
+    {
+      "verdict": "superseded",
+      "supersededBy": [
+        "AGT-W59"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Archived on 2026-12-06. Content lives on in the Gates Dossier AGT-W59. Built: gate verdict cache (GateResultCache, IntegrationGateReceipts) and affected verify plan (ProjectAffectedVerifyPlanner). The staging lane was never built; testing strategy \"fast\" (20./22.11., AGT-3965) covers it with post-merge checks."
     }
   ]
 }

@@ -17,7 +17,7 @@ public sealed class PersonaCatalogueTests
     private static readonly string[] StarterIds =
     [
         "area-warden", "budget-steward", "chief-of-staff", "cost-controller", "design-lead", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "packer",
-        "presenter", "product-manager", "quality-lead", "queue-keeper", "reliability-engineer", "security-officer", "surveyor",
+        "presenter", "product-manager", "quality-lead", "queue-keeper", "reliability-engineer", "security-officer", "steering", "surveyor",
     ];
 
     [Fact]
@@ -55,10 +55,10 @@ public sealed class PersonaCatalogueTests
         var entries = new PersonaCatalogue().Entries.Select(entry => entry.Descriptor).ToList();
 
         // The scout joins the catalogue with its former 110,000-token Watcher subceiling.
-        Assert.Equal(1_420_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
+        Assert.Equal(1_445_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
         Assert.Equal(["cost-controller", "operations-warden"],
             entries.Where(descriptor => descriptor.StartsActive == true).Select(descriptor => descriptor.Id));
-        Assert.Equal((10, 1, 2), (entries.Count(d => d.Kind == PersonaKinds.Persona), entries.Count(d => d.Kind == PersonaKinds.Presenter),
+        Assert.Equal((11, 1, 2), (entries.Count(d => d.Kind == PersonaKinds.Persona), entries.Count(d => d.Kind == PersonaKinds.Presenter),
             entries.Count(d => d.Kind == PersonaKinds.Manager)));
         Assert.All(entries.Where(d => (d.Kind is PersonaKinds.Persona or PersonaKinds.Presenter) &&
             d.Id != "operations-warden"), d => Assert.NotNull(PersonaReportTemplates.Find(d.Report.Template)));
@@ -102,6 +102,24 @@ public sealed class PersonaCatalogueTests
         var descriptors = DescriptorFiles().Select(file => PersonaDescriptorJson.Parse(File.ReadAllText(file)));
         var violations = RevisionViolations(LockedRevisions(), descriptors);
         Assert.True(violations.Count == 0, string.Join("\n", violations));
+    }
+
+    [Theory]
+    [InlineData("role")]
+    [InlineData("grants")]
+    public void Steering_policy_revisions_are_locked(string kind)
+    {
+        using var locked = JsonDocument.Parse(File.ReadAllText(Path.Combine(PersonasFolder(), "revisions.lock.json")));
+        using var shipped = JsonDocument.Parse(File.ReadAllText(Path.Combine(PersonasFolder(), $"steering.{kind}.v1.json")));
+        var revision = shipped.RootElement.GetProperty("revision").GetString()!;
+        var digest = kind == "role" ? SteeringPolicy.Role.Digest : SteeringPolicy.Grants.Digest;
+        Assert.Equal(locked.RootElement.GetProperty("policyRevisions").GetProperty($"steering.{kind}")
+            .GetProperty(revision).GetString(), digest);
+        if (kind == "grants")
+        {
+            Assert.Equal("GP-D8 B", shipped.RootElement.GetProperty("decision").GetString());
+            Assert.Empty(shipped.RootElement.GetProperty("t2Grants").EnumerateArray());
+        }
     }
 
     [Fact]

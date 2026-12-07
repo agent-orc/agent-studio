@@ -1,0 +1,114 @@
+[
+  {
+    "file": "src/app/ts-rules/adjacent-overload-signatures.ts",
+    "rule": "adjacent-overload-signatures",
+    "eslintLine": 4,
+    "oxlintLine": 2,
+    "reason": "Same violation. Oxlint anchors on the first occurrence and labels the later one; ESLint anchors on the later one."
+  },
+  {
+    "file": "src/app/ts-rules/consistent-indexed-object-style.ts",
+    "rule": "consistent-indexed-object-style",
+    "eslintLine": 1,
+    "oxlintLine": 2,
+    "reason": "Same violation. Oxlint anchors on the index signature, ESLint on the interface that contains it."
+  },
+  {
+    "file": "src/app/ts-rules/no-dupe-else-if.ts",
+    "rule": "no-dupe-else-if",
+    "eslintLine": 4,
+    "oxlintLine": 2,
+    "reason": "Same violation. Oxlint anchors on the first occurrence and labels the later one; ESLint anchors on the later one."
+  },
+  {
+    "file": "src/app/ts-rules/no-duplicate-case.ts",
+    "rule": "no-duplicate-case",
+    "eslintLine": 5,
+    "oxlintLine": 3,
+    "reason": "Same violation. Oxlint anchors on the first occurrence and labels the later one; ESLint anchors on the later one."
+  },
+  {
+    "file": "src/app/ts-rules/no-duplicate-enum-values.ts",
+    "rule": "no-duplicate-enum-values",
+    "eslintLine": 3,
+    "oxlintLine": 2,
+    "reason": "Same violation. Oxlint anchors on the first occurrence and labels the later one; ESLint anchors on the later one."
+  },
+  {
+    "file": "src/app/ts-rules/no-unassigned-vars.ts",
+    "rule": "prefer-const",
+    "eslintLine": 4,
+    "oxlintLine": 3,
+    "reason": "Same violation. Oxlint anchors on the let declaration, ESLint on its only assignment."
+  },
+  {
+    "file": "src/app/ts-rules/no-useless-catch.ts",
+    "rule": "no-useless-catch",
+    "eslintLine": 2,
+    "oxlintLine": 4,
+    "reason": "Same violation. Oxlint anchors on the catch clause, ESLint on the try statement."
+  },
+  {
+    "file": "src/app/ts-rules/prefer-namespace-keyword.ts",
+    "rule": "no-unused-vars",
+    "eslintLine": 1,
+    "oxlintLine": null,
+    "reason": "Oxlint does not report an unused non-exported namespace name. Such a namespace is already an error under no-namespace in both setups; the codebase has none."
+  },
+  {
+    "file": "src/app/ts-rules/prefer-namespace-keyword.ts",
+    "rule": "no-unused-vars",
+    "eslintLine": null,
+    "oxlintLine": 2,
+    "reason": "Oxlint reports declarations inside an ambient module block as unused; typescript-eslint treats them as implicitly exported. The codebase has no declare module blocks."
+  },
+  {
+    "file": "src/app/ts-rules/prefer-namespace-keyword.ts",
+    "rule": "no-unused-vars",
+    "eslintLine": null,
+    "oxlintLine": 5,
+    "reason": "Same as the line 2 entry, for a string-named ambient module."
+  },
+  {
+    "file": "src/app/ts-rules/prefer-as-const.ts",
+    "rule": "no-inferrable-types",
+    "eslintLine": null,
+    "oxlintLine": 3,
+    "reason": "Oxlint also reports a literal type annotation that repeats a literal initializer; typescript-eslint checks only keyword types. The line is an error under prefer-as-const in both setups; the codebase has no such annotation."
+  },
+  {
+    "file": "src/app/ts-rules/oxlint-stricter.ts",
+    "rule": "no-unsafe-optional-chaining",
+    "eslintLine": null,
+    "oxlintLine": 3,
+    "reason": "Oxlint looks through a TypeScript as-cast around an optional chain; the ESLint core rule stops at the cast. The three spec lines with this pattern now use a non-null assertion."
+  },
+  {
+    "file": "src/app/ts-rules/oxlint-stricter.ts",
+    "rule": "no-unused-vars",
+    "eslintLine": null,
+    "oxlintLine": 8,
+    "reason": "Oxlint counts a parameter that only appears in the type predicate as unused; typescript-eslint counts the predicate as a use. GridCellDirective.ngTemplateContextGuard carries an oxlint-disable comment for this."
+  },
+  {
+    "file": "src/app/ts-rules/no-delete-var.ts",
+    "rule": "no-delete-var",
+    "eslintLine": 3,
+    "oxlintLine": null,
+    "reason": "Deleting a variable is a strict-mode syntax error. typescript-eslint parses it and the rule reports; the Oxc parser rejects the file (next entry). tsc rejects it as well (TS1102), so such code cannot build."
+  },
+  {
+    "file": "src/app/ts-rules/no-delete-var.ts",
+    "rule": "parse-error",
+    "eslintLine": null,
+    "oxlintLine": 3,
+    "reason": "The Oxc parser error that replaces no-delete-var on the same line."
+  },
+  {
+    "file": "src/app/ts-rules/no-delete-var.ts",
+    "rule": "prefer-const",
+    "eslintLine": 2,
+    "oxlintLine": null,
+    "reason": "After the parse error Oxlint runs no rules on the file."
+  }
+]

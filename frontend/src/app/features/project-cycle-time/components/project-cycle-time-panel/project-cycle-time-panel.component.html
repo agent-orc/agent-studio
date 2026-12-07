@@ -46,6 +46,7 @@
     </p>
 
     <app-flow-overview [data]="d" />
+    <app-cycle-time-run-time [projectName]="projectName()" [window]="window()" (openTask)="openTask.emit($event)" />
     @if (!hasRows()) {
       <p class="cyc__empty" data-testid="cycle-time-empty">No task completed in this window.</p>
     } @else {
@@ -206,6 +207,7 @@
                   <tr class="cyc__expansion" [attr.data-task-key]="row.taskKey + ':transitions'">
                     <td [attr.colspan]="columnCount()">
                       <app-cycle-time-task-transitions [projectName]="projectName()" [taskKey]="row.taskKey" />
+                      <app-cycle-time-task-run-time [projectName]="projectName()" [taskKey]="row.taskKey" />
                     </td>
                   </tr>
                 }

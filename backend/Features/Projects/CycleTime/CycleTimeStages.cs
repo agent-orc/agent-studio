@@ -20,7 +20,10 @@ public static class CycleTimeStages
     public const string Coding = "coding";
     /// <summary>Time in <c>4-auto-review</c> before the review attempt started working (post-processing queue wait).</summary>
     public const string ReviewWait = "reviewWait";
-    /// <summary>Build/test gate executions inside the review run (<c>post-build-test-gate</c> steps).</summary>
+    /// <summary>
+    /// Build/test gate executions inside the review run: <c>post-build-test-gate</c> steps, else the
+    /// build and test time of the remote review attempts from their run-time breakdowns.
+    /// </summary>
     public const string TestGate = "testGate";
     /// <summary>Remainder of the review run: aspect reviews, grade, decision, and step overhead.</summary>
     public const string ReviewOther = "reviewOther";
