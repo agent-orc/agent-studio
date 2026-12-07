@@ -196,6 +196,7 @@ builder.Services.AddSingleton<OrchestratorDecisionStore>();
 builder.Services.AddSingleton<DecisionRuleVersionStore>();
 // Persona team PT-1: built-in catalogue and per-workspace activations.
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaCatalogue>(_ => new AgentStudio.Personas.PersonaCatalogue());
+builder.Services.AddSingleton<AgentStudio.Personas.SteeringScopeResolver>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaActivationStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaSchedulingService>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaItemStore>();
@@ -743,6 +744,14 @@ builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.PullGateStore(
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<IConfiguration>(),
     sp.GetRequiredService<AgentStudio.Pipeline.GateCapacitySettings>()));
 builder.Services.AddSingleton<ProjectCycleTimeService>();
+// AGT-4740: run-time breakdowns are computed once per attempt and kept in local state.
+builder.Services.AddSingleton(sp => new AgentStudio.Projects.RunTimeStore(
+    AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
+        builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "run-time")));
+builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineStepRecordedRelay>();
+builder.Services.AddSingleton<AgentStudio.Projects.RunTimeRecorder>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>());
+builder.Services.AddSingleton<AgentStudio.Projects.ProjectRunTimeService>();
 builder.Services.AddSingleton<ProjectVisualEvidenceService>();
 builder.Services.AddSingleton<ProjectGraphDiscoveryService>();
 // T2b (ASS-1740): the single per-task read layer. Loads all raw sources
@@ -787,8 +796,11 @@ builder.Services.AddSingleton<AutoReviewPostProcessingQueue>();
 builder.Services.AddSingleton<IAutoReviewPostProcessingQueue>(sp =>
     sp.GetRequiredService<AutoReviewPostProcessingQueue>());
 builder.Services.AddSingleton<RemoteReviewEvidenceProjectionQueue>();
+// AGT-4740: the run-time report records each accepted review next to its evidence projection.
 builder.Services.AddSingleton<IRemoteReviewEvidenceProjectionQueue>(sp =>
-    sp.GetRequiredService<RemoteReviewEvidenceProjectionQueue>());
+    new AgentStudio.Projects.RunTimeReviewQueue(
+        sp.GetRequiredService<RemoteReviewEvidenceProjectionQueue>(),
+        sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>()));
 builder.Services.AddSingleton<TaskProvenanceService>();
 builder.Services.AddSingleton<BoardMergeStatusService>();
 builder.Services.AddSingleton<ProjectGitGraphService>();

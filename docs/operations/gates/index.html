@@ -146,6 +146,7 @@ svg.diagram .num { font: 700 10px var(--article-sans); fill: var(--gate-note); l
       <span><b>Card</b> AGT-2801 &middot; program AGT-2797</span>
     </div>
   </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> documented - the four slices are built (batch gate, claimed gate step with Task Server gate lease, gate verdict cache, affected verify plan); the "fast" testing strategy moved the full suite after merge, and the gates are now called Integration check and Release check (AGT-W3478) (AGT-4757).</p>
 
   <nav aria-label="Contents">
     <ul>
@@ -698,6 +699,7 @@ svg.diagram .num { font: 700 10px var(--article-sans); fill: var(--gate-note); l
     <label data-option-id="per-round-scoped" data-option-label="C &middot; Scoped suite per round, full suite at the end"><input type="radio" name="gate-ordering" value="per-round-scoped"><span><b>C &middot; Deterministically scoped suite every round, full suite once at the end</b><span class="d">Middle path; its value depends entirely on the folder-to-test-project map staying current, which is the upkeep risk named in &sect;5.</span></span></label>
     <div data-comment="Note for implementation (optional)"><textarea placeholder="Note for implementation (optional)"></textarea></div>
   <p><b>Decision, 2026-09-25, operator: A.</b> Model review and cheap checks run each round; the full suite runs once as the final batch gate.</p>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decision that testing strategy "fast" is the default (20./22.11., AGT-3965, AGT-3966): per card only build and affected tests, the integration path right after review, affected suites in a merge window, the full suite nightly and as the Release check before Production; the pre-merge final batch gate remains only in the "strict" strategy.</p>
   </div>
 
   <div class="decision" id="d2" data-decision-id="batch-strategy" data-decision-kind="single" data-decision-label="Primary throughput strategy" data-decision-status="decided" data-selected-option-id="batch-primary">
@@ -707,6 +709,7 @@ svg.diagram .num { font: 700 10px var(--article-sans); fill: var(--gate-note); l
     <label data-option-id="host-only" data-option-label="C &middot; Provision a gate host instead"><input type="radio" name="batch-strategy" value="host-only"><span><b>C &middot; Provision a separate gate host instead of batching</b><span class="d">Preserves simple per-card attribution and needs no manifest authority, at the cost of a host plus provisioning, toolchain drift and capacity governance; several expensive suites can still run at once.</span></span></label>
     <div data-comment="Note for implementation (optional)"><textarea placeholder="Note for implementation (optional)"></textarea></div>
   <p><b>Decision, 2026-09-25, operator: A.</b> Batch gate is primary, host scale-out is measured, and exemptions require audited no-code classes.</p>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decision that testing strategy "fast" is the default (20./22.11., AGT-3965): the batch gate is no longer the primary throughput control; it runs only in the "strict" strategy, while "fast" relies on post-merge checks and a stacked integration lane (AGT-4689).</p>
   </div>
 
   <div class="decision" id="d3" data-decision-id="evidence-contract" data-decision-kind="single" data-decision-label="Batch gate evidence contract" data-decision-status="decided" data-selected-option-id="native-record">
@@ -780,6 +783,7 @@ svg.diagram .num { font: 700 10px var(--article-sans); fill: var(--gate-note); l
   <p><b>Measurement follow-up, 2026-09-27.</b> A historical per-card proxy and the available
   same-SHA counter are recorded in <a href="d10-measurement.md">the D10 measurement</a>. The
   proxy does not observe combined-tree outcomes; the pilot must report its actual green rate.</p>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decision that testing strategy "fast" is the default (20./22.11., AGT-3965): the post-merge path with merge-window runs and a nightly full suite takes the place of a separate staging lane and test-integration branch.</p>
   </div>
 
   <div class="box">

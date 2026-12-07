@@ -319,6 +319,7 @@
     <p class="lede">Use Kubernetes as the default execution substrate for qualified server installations. Keep a native, Docker-free start for a single developer. The Task Server owns the same work and evidence contracts on both.</p>
     <div class="meta"><span><b>Source</b> AGT-4731</span><span><b>Status</b> Decision pending</span><span><b>Evidence date</b> <time datetime="2026-12-06">6 December 2026</time></span></div>
   </header>
+  <p class="cleanup-note"><strong>Status 6 December 2026:</strong> decided - the Owner chose k3s as the execution platform (clean slate: KORI with k3s, gVisor and Kata; memucho server rebuilt as a Linux prod node; runner-01 and the web VM join; the Studio moves into the cluster later); no slice is built yet (AGT-4757).</p>
 
   <nav aria-label="Contents">
     <a href="#requirements">Requirements</a> · <a href="#alternatives">Alternatives</a> · <a href="#recommendation">Recommendation</a> · <a href="#workloads">Workloads</a> · <a href="#continuity">Existing work</a> · <a href="#evidence">Evidence and costs</a> · <a href="#measurements">Measurements</a> · <a href="#open-decisions">Open decisions</a> · <a href="#implementation">Implementation</a>
@@ -356,6 +357,7 @@
     <div class="callout" data-tone="accent">
       <p><strong>Choose H. Make the Kubernetes profile the default for new server installations that pass runtime and capacity qualification.</strong> Start with k3s and gVisor on a single Linux server. Keep native process execution as the default for a single developer. Pilot on disposable infrastructure before changing a server's default.</p>
     </div>
+    <p class="superseded-note"><strong>Decided on 6 December 2026</strong> by the Owner (operator log, AGT-4731): k3s is the execution platform as a clean slate, with gVisor and Kata on KORI, the memucho server rebuilt as a Linux prod node, runner-01 and the web VM joining, and the Studio moving into the cluster later; whether a single developer keeps a native start is still open.</p>
     <div class="table-scroll breakout" role="region" aria-label="Installation defaults" tabindex="0">
       <table>
         <caption>Defaults by installation form</caption>
@@ -517,6 +519,7 @@
       <label data-option-id="kubernetes" data-option-label="K, Kubernetes everywhere"><input type="radio" name="substrate" value="kubernetes"> K, Kubernetes everywhere</label>
       <p data-recommendation-reason>Choose H. Installers can offer a native first run with Docker optional. Server installs can reuse standard scheduling, runtime and hosting APIs after qualification.</p>
     </fieldset>
+    <p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Owner's k3s decision (AGT-4731): server installations run on k3s and E1 is rejected; the native single-developer start (H versus K) stays open for the profiles slice.</p>
 
     <fieldset class="box decision" id="runtime" data-decision-id="runtime" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="gvisor-first" data-decision-label="Sandbox runtime">
       <legend data-decision-question>Which sandbox should server work qualify first?</legend>
@@ -524,6 +527,7 @@
       <label data-option-id="kata-first" data-option-label="Kata first on eligible hosts"><input type="radio" name="runtime" value="kata-first"> Kata first on eligible hosts</label>
       <p data-recommendation-reason>Qualify gVisor first on hosts without KVM and on bare metal. Run the same suite on Kata on KVM hardware. Use the supported GA class on managed pools where provider or site policy determines the runtime. Approve an isolated pilot and baseline thresholds before provisioning.</p>
     </fieldset>
+    <p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Owner's k3s decision (AGT-4731): gVisor and Kata, gVisor on KORI without KVM and Kata where KVM is available, as recommended.</p>
 
     <fieldset class="box decision" id="review-boundary" data-decision-id="review-boundary" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="review-b" data-decision-label="Codex review boundary">
       <legend data-decision-question>How should Codex read the review snapshot?</legend>
@@ -531,6 +535,7 @@
       <label data-option-id="review-c" data-option-label="AGT-4729 option C first"><input type="radio" name="review-boundary" value="review-c"> AGT-4729 option C first</label>
       <p data-recommendation-reason>Carry forward B as the working decision because it preserves existing checkout-reading behavior. Respect the recorded AGT-4729 decision if it selects another route. Require live credential separation and modality proof before any production change.</p>
     </fieldset>
+    <p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Codex-only decision (AGT-4729, AGT-W3477 CO-D1): option B on a gVisor or Kata RuntimeClass, with C only if the pinned client fails the separation proof.</p>
 
     <fieldset class="box decision" id="workload-controller" data-decision-id="workload-controller" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="jobs" data-decision-label="Workload controller">
       <legend data-decision-question>Which controller should own finite attempts?</legend>
@@ -545,6 +550,7 @@
       <label data-option-id="dedicated" data-option-label="Dedicated nodes before colocating"><input type="radio" name="colocation" value="dedicated"> Dedicated nodes before colocating</label>
       <p data-recommendation-reason>Start with protected reserves and measured contention on one node. Enable preemption after proving cancellation and replay. Use dedicated infrastructure if a tenant or availability requirement exceeds what the shared host can prove.</p>
     </fieldset>
+    <p class="superseded-note"><strong>Partly answered on 6 December 2026</strong> by the Owner's k3s decision (AGT-4731): production hosting gets the rebuilt memucho server as its own Linux prod node; the reclaim rule for checks and agent work on shared nodes stays open.</p>
   </section>
 
   <!-- agent-studio:implementation-section:start -->

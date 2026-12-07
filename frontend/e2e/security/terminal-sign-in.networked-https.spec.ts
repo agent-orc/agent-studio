@@ -170,7 +170,7 @@ test('studio-op login yields a session only after the Owner confirms with a fres
   await page.route('**/api/auth/step-up', route => route.fulfill({ status: 204 }), { times: 1 });
   await panel.getByTestId('terminal-sign-in-factor').fill('000000');
   await panel.getByRole('button', { name: 'Verify code', exact: true }).click();
-  await expect(panel.getByText('Verification completed.', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Second factor verified - now choose Confirm sign-in.', { exact: true })).toBeVisible();
   await panel.getByTestId('terminal-sign-in-confirm').click();
   await expect(panel.getByTestId('terminal-sign-in-error')).toHaveAttribute('data-code', 'step-up-required');
 
@@ -178,7 +178,7 @@ test('studio-op login yields a session only after the Owner confirms with a fres
   await until(() => Math.floor(Date.now() / 30_000) > enrolledStep, 'a fresh authenticator step', 35_000);
   await panel.getByTestId('terminal-sign-in-factor').fill(totp(secret));
   await panel.getByRole('button', { name: 'Verify code', exact: true }).click();
-  await expect(panel.getByText('Verification completed.', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Second factor verified - now choose Confirm sign-in.', { exact: true })).toBeVisible();
   await panel.getByTestId('terminal-sign-in-confirm').click();
   await expect(panel.getByTestId('terminal-sign-in-confirmed')).toContainText(`operator-agent:${agentId}/session:`);
   await panel.screenshot({ path: join(resultDir, 'confirmed-light--real.png'), animations: 'disabled' });
