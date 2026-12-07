@@ -392,7 +392,8 @@ export function workingSetCommands(existing) {
       return result({ key, dependsOn: deps, answer }, `${key} depends on ${deps.join(', ') || '(none)'}`);
     }, { project: 'string' }),
     accept: { ...existing.accept, taskProtocol: true,
-      run: (ctx, keys, options) => keys.length === 1 ? existing.accept.run(ctx, keys, options)
+      // --batch carries its own card list, so it never needs a key (AGT-4801).
+      run: (ctx, keys, options) => options.batch || keys.length === 1 ? existing.accept.run(ctx, keys, options)
         : batch(keys, key => existing.accept.run(ctx, [key], options).then(answer => answer.data)) },
     'accept-with-reason': command('accept-with-reason KEY "reason": request server-authorized completion override.', async (ctx, args, options) => {
       const [key, reason] = args;

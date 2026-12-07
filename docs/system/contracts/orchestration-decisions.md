@@ -808,7 +808,11 @@ settlement reconciliation stay registered across profile changes. Each checks
 the current transition owner before acting on a card. Coding post-processing
 and the legacy queue recovery scan wait while either `CodingCompletion` or
 `ReviewReport` selects Engine; evidence projection and settlement wait while
-`ReviewReport` selects Engine. The delivery resume entry point also waits if
+`ReviewReport` selects Engine. In that mode the evidence worker and the
+settlement reconciler still write the attempt-named Remote Review grade file,
+an inert record the review projection reads; they write no lane, timeline or
+pipeline state (AGT-4801). A failed grade write is journaled and retried like
+any evidence projection failure. The delivery resume entry point also waits if
 either profile selects Engine. Auto Review recovery continues to repair
 superseded canonical ReviewAttempts every 30 seconds in Engine mode. The legacy
 queue scan reruns after a runtime rollback, and recurring settlement and review
