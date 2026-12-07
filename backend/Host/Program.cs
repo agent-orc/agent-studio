@@ -1786,6 +1786,7 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorGat
 builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorIntegrationConflictHoldFactSource>();
 builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorReviewHostDriftFactSource>();
 builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorHostDiskFactSource>();
+builder.Services.AddSingleton<IOperatorDecisionFactSource, AgentStudio.Tasks.ArchiveRequestFactSource>();
 builder.Services.AddSingleton<OperatorPressureReader>();
 // Resolved per read: the deploy fact titles a job by the Deploy area's names (AGT-3987).
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorDeployFactSource(
@@ -1911,6 +1912,7 @@ builder.Services.AddSingleton<PromptEnrichmentService>();
 builder.Services.AddSingleton<ManagedRepositoryMutationService>();
 builder.Services.AddSingleton<WorkbenchCatalogueService>();
 builder.Services.AddSingleton<DossierCardsService>();
+builder.Services.AddSingleton<DossierItemReferenceService>();
 builder.Services.AddSingleton<DossierMaintenanceService>();
 builder.Services.AddSingleton<WorkbenchChangeNotifier>();
 builder.Services.AddSingleton<IWorkbenchSpawnedCardCleanup, WorkbenchSpawnedCardCleanup>();

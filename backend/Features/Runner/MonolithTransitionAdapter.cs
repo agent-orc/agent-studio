@@ -184,6 +184,8 @@ public static class MonolithTransitionAdapter
     public static DispatchPlan DispatchPlan(DispatchFacts facts, DispatchStrategy strategy)
         => DispatchPlanPolicy.Plan(facts, strategy);
 
+    public static int DispatchOrder(DispatchReadyCard a, DispatchReadyCard b) => DispatchPlanPolicy.CompareOrder(a, b);
+
     public static bool DispatchSemanticPair(bool deterministicRed, bool sameWindow, int members,
         bool namedByIsolation, IReadOnlyList<string> forecastOverlap)
         => DispatchConflictPolicy.IsSemanticPair(deterministicRed, sameWindow, members,

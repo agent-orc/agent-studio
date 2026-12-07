@@ -28,8 +28,12 @@ public sealed class OperatorBatchService(AccessSecurityStore store, TaskScannerS
         {
             var path = WatchPath(item.Project);
             var card = item.Project is not null && path is null ? null : scanner.FindJob(item.Card, path);
-            if (card is null || !CanWrite(principal.AccountId, card.ProjectName))
-                return new OperatorBatchItem(index, item, item.Card, null, null, "Card not found or outside this session's projects.");
+            if (card is null)
+                return new OperatorBatchItem(index, item, item.Card, null, null, item.Project is not null && path is null
+                    ? $"Project {item.Project} is not registered in Studio."
+                    : $"Card {item.Card} was not found{(item.Project is null ? "" : $" in project {item.Project}")}.");
+            if (!CanWrite(principal.AccountId, card.ProjectName))
+                return new OperatorBatchItem(index, item, item.Card, null, null, BindingRefusal(principal, card.ProjectName));
             var qualified = Inspect(request.Class, item, card);
             return qualified with { Index = index, Refusal = !seen.Add(card.TaskKey) ? "Duplicate card in batch." : qualified.Refusal };
         }).ToList();
@@ -38,6 +42,29 @@ public sealed class OperatorBatchService(AccessSecurityStore store, TaskScannerS
 
     private string? WatchPath(string? project) => project is null ? null
         : (projects.FindByIdOrDisplayName(project) ?? projects.FindByShortCode(project) ?? projects.FindByStorageLocation(project))?.StorageLocation;
+
+    /// <summary>One line of the agent's stated source, redacted and bounded; null when it stated none.</summary>
+    internal static string? SourceText(string? source)
+    {
+        var text = OneLine(source);
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        text = OperatorCoordinationStore.Redact(text);
+        return text.Length <= 300 ? text : text[..300];
+    }
+
+    /// <summary>AGT-4743: the reason the Owner reads for an item the agent's bindings do not cover, with the fix.</summary>
+    private string BindingRefusal(ServiceAccountPrincipal principal, string project)
+    {
+        var display = projects.FindByIdOrDisplayName(project)?.DisplayName ?? project;
+        var (subject, bindings) = store.PrincipalBindings(IamPrincipalKind.ServiceAccount, principal.AccountId);
+        var covered = PermissionEvaluator.Evaluate(IamPermissions.ProjectRead, subject, bindings, PermissionTarget.ForProject(project),
+            (left, right) => ProjectAccessAuthorization.SameProject(left, right, projects)).Allowed;
+        return covered
+            ? $"The operator agent {principal.AccountName} may read project {display} but its role cannot change cards there. "
+                + "Give it the Operator agent role in Settings > Access > Role bindings."
+            : $"The operator agent {principal.AccountName} has no role binding for project {display}. "
+                + "Add one in Settings > Access > Role bindings.";
+    }
 
     private bool CanWrite(string agentId, string project)
     {
@@ -64,6 +91,10 @@ public sealed class OperatorBatchService(AccessSecurityStore store, TaskScannerS
         else
         {
             refusal ??= item.TargetLane != TaskStates.Archive ? "This class only archives cards." : null;
+            // AGT-4743: a card whose archive discards no work is routine; it needs no Owner confirmation.
+            refusal ??= !OperatorArchivePolicy.DiscardsDelivery(card, status)
+                ? $"{card.Key ?? card.Id} has no unintegrated delivery, so it needs no Owner confirmation. "
+                    + $"Archive it directly: studio-op archive {card.Key ?? card.Id} --reason \"...\"." : null;
             refusal ??= card.State != TaskStates.Completed ? "Archive override requires a completed card." : null;
             // Fail closed if reachability is unavailable or any integrated delivery is recorded.
             refusal ??= status.ReachUnavailable == true || IntegrationStatuses.IsMerged(status.Status) || status.Released == true

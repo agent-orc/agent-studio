@@ -285,6 +285,44 @@ running. The agent gets 403 `approval-required` with an `approvalId`.
 
 ### Overrides: accept or archive a card with a written reason
 
+**Archive is a routine operation (Owner decision 06.12.2026, AGT-4743).** An
+operator principal (an API token with role `operator`, or an operator agent
+session) archives a card without an override when the archive discards no
+work: a card that never delivered (Backlog, Preparation, Orchestrator prep,
+Ready), a card whose delivery is integrated, and decided or completed cards
+without unintegrated delivery. Send a plain move with a one-line reason of 8
+to 500 characters:
+
+```sh
+studio-op archive AGT-3116 AGT-3117 --reason "Never ran; superseded by AGT-4724."
+```
+
+The route is `POST /api/tasks/{id}/move` with
+`{"targetState":"7-archive","reason":"..."}`. For an operator session the
+request is the T1 operation `card.archive`, so it needs a standing grant that
+covers `card.archive` in the card's project, like `card.requeue`. Studio
+records the actor and the reason on the card timeline (the lane change row)
+and in the operator log (`did`). Restoring a card from the archive is a plain
+move back to a queue lane (`studio-op move AGT-3116 0-backlog`).
+
+| Situation | Answer |
+|---|---|
+| No reason, more than one line, or shorter than 8 or longer than 500 characters | 400 `archive-reason-required` |
+| The card has no unintegrated delivery | 200; the card is archived |
+| The card's delivery is not in the integration branch, or Studio cannot rule that out | 409 `archive-needs-owner`; nothing moves |
+| Operator session without a standing grant for `card.archive` | 403 `grant-required` |
+
+**The only exception is unintegrated delivery.** Archiving such a card
+discards work, so it stays with you. When the card is Completed, the 409
+answer records the operator's request on the card (`requested: true`, timeline
+event `archive_requested`). The request appears in the attention view under
+Operator approvals and on the card detail as **Archive requested** with the
+operator's reason. **Archive and discard the delivery** confirms it with one
+click: Studio archives the card as an archive override in your name with the
+operator's reason, without a terminal sign-in. A card in another lane is
+refused without a request: integrate the delivery, or accept or send back the
+card, first.
+
 An override acceptance (a move to Completed with `operatorOverride`) and an
 archive override (a move to Archive with `archiveOverride`) need the
 permission `project.cards.override`, which only Owner and Admin hold. The
@@ -310,10 +348,18 @@ approval request shows it as `card.archive-override`. `PUT
 
 The `reason` field is mandatory (at least eight characters). Without it the
 agent gets the 400 reason error at once and no approval request opens. A plain
-move to Archive without `archiveOverride` is not in the catalogue and is
-refused with `operation-not-catalogued`. Each card needs its own approval
-until batch confirmation arrives (ES-8). The card timeline names the session
-as actor, you as `approvedBy`, and the reason.
+move to Archive without `archiveOverride` is the routine archive above. Each
+card needs its own approval, or an elevated batch (`studio-op archive --batch`)
+that you confirm in one dialog. The card timeline names the session as actor,
+you as `approvedBy`, and the reason.
+
+The batch dialog (Settings > Access, or **Review approval** in the attention
+view) has **Select all** for the selectable items. An item that cannot be
+selected says why, for example "The operator agent ops console has no role
+binding for project Agent Studio. Add one in Settings > Access > Role
+bindings.", and a card that needs no Owner points to the routine archive. The
+dialog shows the trust class of the source and, below it, the source text the
+agent sent.
 
 What the agent gets for an override:
 

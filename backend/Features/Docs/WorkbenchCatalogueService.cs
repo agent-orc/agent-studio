@@ -873,6 +873,17 @@ public sealed class WorkbenchCatalogueService
     private ProjectRecord? ResolveProject(string projectName) =>
         ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry);
 
+    /// <summary>
+    /// The entry document of one catalogued Dossier, read from the given Wiki
+    /// source without Git, for the Dossier item resolver (AGT-4756).
+    /// </summary>
+    internal static string? ReadEntryHtml(WikiSourceContext source, WorkbenchListItem item)
+    {
+        if (!item.Valid) return null;
+        var full = ContainedPath(source.BaseDir, item.EntryPath);
+        return full != null && File.Exists(full) ? ReadHtmlWithinLimit(full) : null;
+    }
+
     private static string? ContainedPath(string root, string rel)
     {
         if (string.IsNullOrWhiteSpace(rel) || Path.IsPathRooted(rel)) return null;

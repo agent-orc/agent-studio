@@ -273,6 +273,11 @@ public static class TimelineEventKinds
     /// <summary>An owner tried to move a card, but the transition refused it with a reason.</summary>
     public const string OwnerMoveRefused = "owner_move_refused";
     /// <summary>
+    /// AGT-4743: an operator asked the Owner to archive a card whose delivery
+    /// is not integrated; the Owner confirms it on the card.
+    /// </summary>
+    public const string ArchiveRequested = "archive_requested";
+    /// <summary>
     /// Another card was folded into this one via the consolidation API
     /// (sibling task). The merge endpoint mirrors the secondary's
     /// timeline events into the primary's ledger and emits one

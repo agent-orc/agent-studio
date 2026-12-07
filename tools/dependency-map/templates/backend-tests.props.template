@@ -1,0 +1,26 @@
+<Project>
+
+  <!-- Shared settings of every backend test project (AGT-4750). Each project in
+       a sub-folder of backend.Tests imports this file automatically, so its
+       own csproj only adds project references between test projects.
+       scripts/split-backend-tests.py wrote this file from the former
+       OrchestratorApi.Tests.csproj; edit it here, not in the projects.
+       Template: tools/dependency-map/templates/backend-tests.props.template. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <PropertyGroup>
+@PROPERTIES@
+    <!-- Shared run settings; `dotnet test` reads them for every project. -->
+    <RunSettingsFilePath>$(MSBuildThisFileDirectory)backend.runsettings</RunSettingsFilePath>
+  </PropertyGroup>
+
+@ITEMS@
+
+  <ItemGroup>
+@SHARED_SOURCES@
+@ASSEMBLY_ATTRIBUTES@
+    <!-- The guards project reads test data and helpers of every other project. -->
+    <InternalsVisibleTo Include="@GUARDS_ASSEMBLY@" />
+  </ItemGroup>
+
+</Project>

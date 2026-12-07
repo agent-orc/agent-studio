@@ -141,7 +141,10 @@ apply only under `frontend/`.
   `scripts/agent-check.sh test <class-or-filter> --project <alias>` for a
   focused .NET check, and `scripts/agent-check.sh guards` for all .NET guard
   checks. Run `scripts/agent-check.sh test --help` for project aliases.
-  Omit `--project` to search all review-plan test projects.
+  Omit `--project` to search all review-plan test projects. `backend` names
+  every backend test project; once backend.Tests is split into area projects
+  (see [backend test projects](docs/operations/testing/backend-test-projects.md)),
+  `backend-<area>` names one of them.
 - Use `scripts/agent-check.sh frontend-lint` for frontend lint,
   `scripts/agent-check.sh frontend-specs <paths>` for Angular unit specs, and
   `scripts/agent-check.sh frontend-e2e <paths>` for focused Playwright specs.

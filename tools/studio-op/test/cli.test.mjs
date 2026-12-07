@@ -20,10 +20,12 @@ const token = fakeToken();
 const outputs = [];
 let studio;
 
-function makeHome(value = token) {
+function makeHome(value = token, url = studio.url) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-op-home-'));
   const folder = path.join(home, '.config', 'agent-studio');
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  // The config url is the origin the credential belongs to.
+  fs.writeFileSync(path.join(folder, 'studio-op.json'), JSON.stringify({ url }));
   if (value !== null) {
     const file = path.join(folder, 'operator-token');
     writePrivateFile(file, value + '\n');
@@ -32,7 +34,7 @@ function makeHome(value = token) {
 }
 
 function environment(home, extra = {}) {
-  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, STUDIO_OP_URL: studio.url, ...extra };
+  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, ...extra };
   if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
   return env;
 }
@@ -78,6 +80,11 @@ before(async () => {
         attempts: [remoteAttempt({ outcome: 'ProductFailure' })],
         blockingAspects: [{ aspect: 'code-quality', reason: 'Blocked.' }] }) },
       'DEMO-3': { card: card('DEMO-3'), projection: reviewProjection({ attempts: [] }) },
+      'DEMO-6': { card: card('DEMO-6', { state: '0-backlog' }) },
+      'DEMO-7': { card: card('DEMO-7', { state: '0-backlog' }) },
+      'DEMO-8': { card: card('DEMO-8'), archiveNeedsOwner: true },
+      'DEMO-9': { card: card('DEMO-9', { state: '2-ready' }) },
+      'DEMO-10': { card: card('DEMO-10', { state: '0-backlog' }) },
       'DEMO-4': { card: card('DEMO-4', { state: '2-ready' }) },
       'DEMO-5': { card: card('DEMO-5'), projection: reviewProjection(), contentGap: true },
     },
@@ -237,12 +244,43 @@ test('move refuses the accepted lane and points to accept', async () => {
   assert.equal(result.json.error, 'use-accept');
 });
 
+// AGT-4743: archiving is routine for the operator role; it needs a reason.
+test('move to the archive needs a reason and sends it', async () => {
+  const home = makeHome();
+  const missing = await run(['move', 'DEMO-6', '7-archive', '--json'], { home });
+  assert.equal(missing.code, 2);
+  assert.equal(missing.json.error, 'archive-reason-required');
+  const moved = await run(['move', 'DEMO-6', 'archive', '--reason', 'Never ran; superseded by DEMO-1.', '--json'], { home });
+  assert.equal(moved.code, 0, moved.stdout + moved.stderr);
+  const request = studio.requests.findLast(item => item.path === '/api/tasks/DEMO-6/move');
+  assert.deepEqual([request.body.targetState, request.body.reason], ['7-archive', 'Never ran; superseded by DEMO-1.']);
+  assert.ok(request.ifMatch);
+});
+
+test('archive moves every named card with the reason and reports the ones the Owner keeps', async () => {
+  const home = makeHome();
+  const reason = 'Never ran; stale backlog from 06.12.2026.';
+  const missing = await run(['archive', 'DEMO-7', '--json'], { home });
+  assert.equal(missing.json.error, 'archive-reason-required');
+  const result = await run(['archive', 'DEMO-7', 'DEMO-8', 'DEMO-9', '--reason', reason, '--json'], { home });
+  assert.equal(result.code, 6, result.stdout + result.stderr);
+  assert.deepEqual(result.json.results.map(item => [item.card, item.archived]),
+    [['DEMO-7', true], ['DEMO-8', false], ['DEMO-9', true]]);
+  assert.equal(result.json.results[1].error, 'archive-needs-owner');
+  assert.equal(result.json.results[1].ownerRequested, true);
+  for (const key of ['DEMO-7', 'DEMO-9'])
+    assert.equal(studio.requests.findLast(item => item.path === `/api/tasks/${key}/move`).body.reason, reason);
+  const text = await run(['archive', 'DEMO-10', '--reason', reason], { home });
+  assert.equal(text.code, 0, text.stdout + text.stderr);
+  assert.match(text.stdout, /DEMO-10: archived\nArchived 1 of 1 cards\./);
+});
+
 test('preflight names its blockers and exits with the preflight code', async () => {
   const blocked = await startFakeStudio({ preflightBlockers: [
     { code: 'pending-push', project: 'Demo App', subject: 'DEMO-7', detail: 'Push pending for 9 minutes.' }] });
   try {
-    const home = makeHome();
-    const result = await run(['preflight', 'restart'], { home, env: { STUDIO_OP_URL: blocked.url } });
+    const home = makeHome(token, blocked.url);
+    const result = await run(['preflight', 'restart'], { home });
     assert.equal(result.code, 8);
     assert.match(result.stdout + result.stderr, /pending-push.*DEMO-7/s);
   } finally { await blocked.close(); }
@@ -322,6 +360,37 @@ test('accepts the named environment token and refuses secret arguments before re
   assert.equal(argument.code, 3);
   assert.equal(argument.json.error, 'token-argument-refused');
   assert.equal(studio.requests.length, afterEnvironment);
+});
+
+test('a credential goes only to its config origin: --url and STUDIO_OP_URL elsewhere are refused before any request', async () => {
+  const other = await startFakeStudio({});
+  try {
+    const before = studio.requests.length;
+    for (const [args, env] of [
+      [['triage', '--url', other.url, '--json'], {}],
+      [['snap', '--json'], { STUDIO_OP_URL: other.url }],
+      [['triage', '--url', other.url, '--json'], { STUDIO_OP_TOKEN: token }],
+    ]) {
+      const result = await run(args, { home: makeHome(env.STUDIO_OP_TOKEN ? null : token), env });
+      assert.equal(result.code, 3, result.stdout + result.stderr);
+      assert.equal(result.json.error, 'origin-mismatch');
+      assert.ok(result.json.message.includes(studio.url) && result.json.message.includes(other.url), result.json.message);
+    }
+    const status = await run(['auth', 'status', '--url', other.url, '--json'], { home: makeHome() });
+    assert.equal(status.code, 3);
+    assert.equal(status.json.server.error, 'origin-mismatch');
+    assert.equal(other.requests.length, 0, 'the other Studio received no request');
+    assert.equal(studio.requests.length, before, 'nothing was sent to the own Studio either');
+
+    const invalid = await run(['snap', '--url', 'https://example.invalid', '--json'], { home: makeHome() });
+    assert.equal(invalid.code, 3);
+    assert.equal(invalid.json.error, 'origin-mismatch');
+
+    // Repeating the config origin is still accepted.
+    const repeated = await run(['triage', '--url', `${studio.url}/`, '--json'], { home: makeHome(), env: { STUDIO_OP_URL: studio.url } });
+    assert.equal(repeated.code, 0, repeated.stdout + repeated.stderr);
+    assert.equal((await run(['auth', 'status', '--json'], { home: makeHome() })).json.credential.origin, studio.url);
+  } finally { await other.close(); }
 });
 
 test('refuses a token file readable by others', async () => {

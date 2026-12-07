@@ -1142,6 +1142,40 @@ public static class TaskCrudEndpoints
             return success ? Results.Ok() : Results.BadRequest("Reorder failed");
         });
 
+        // AGT-4775: Ready in the order the remote claim scan offers it. The
+        // board answers each project's lane one after the other, possibly from
+        // the Task Server mirror; the claim reads the workspace index and
+        // interleaves projects by queue rank. Read only: nothing is planned or
+        // recorded. Positions are 1-based, overall and within the project.
+        group.MapGet("/ready-queue", (string? project, HttpContext ctx, TaskScannerService scanner,
+            ProjectSettingsService settings, AgentStudio.Registry.ProjectRegistry projects) =>
+        {
+            var ready = ProjectAccessAuthorization.FilterTasks(ctx,
+                    scanner.GetLiveSnapshotWithReferenceIndex().Live.Where(t => !t.Fixture && t.State == TaskStates.Ready), projects)
+                .Where(t => string.IsNullOrWhiteSpace(project)
+                    || string.Equals(t.ProjectName, project, StringComparison.OrdinalIgnoreCase));
+            var queue = LaneSortApplier.ReadyQueue(ready, settings.Get);
+            var projectPositions = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            return Results.Ok(new
+            {
+                cards = queue.Select((t, index) => new
+                {
+                    position = index + 1,
+                    projectPosition = projectPositions[t.ProjectName] = projectPositions.GetValueOrDefault(t.ProjectName) + 1,
+                    key = t.Key ?? t.TaskKey,
+                    id = t.Id,
+                    project = t.ProjectName,
+                    watchPath = t.WatchPath,
+                    order = t.Order,
+                    enteredLaneAt = t.EnteredLaneAt,
+                    cliType = t.CliType,
+                    model = t.Model,
+                    thinkingLevel = t.ThinkingLevel,
+                    waitingForEngineDecision = t.WaitingForEngineDecision,
+                }).ToList(),
+            });
+        });
+
         // "Do Next" from the detail view: surface TaskStateMachine.PromoteToReadyTop
         // so the user can push a queued task to the head of the project's ready
         // queue with one click. The state machine handles the reorder atomically
@@ -1684,6 +1718,13 @@ public static class TaskCrudEndpoints
                 && human.User.Role == StudioRoles.Owner;
             if (CheckCardWriteCoordination(context, card, attention, requireRevision: false) is { } coordinationRefusal)
                 return coordinationRefusal;
+            // AGT-4743: an operator archives with a reason, and only what discards no work;
+            // after the lease check, because a refusal may record the request on the card.
+            var operatorArchive = OperatorArchivePolicy.Applies(context, request);
+            var archiveLogger = operatorArchive ? context.RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger(typeof(OperatorArchivePolicy)) : null;
+            if (operatorArchive && OperatorArchivePolicy.Refusal(context, card, request, timeline, archiveLogger!) is { } archiveRefusal)
+                return archiveRefusal;
             // AGT-3483: a requeue would replace the delivery an isolating batch
             // is probing. Eject is the member action until isolation ends.
             if (AgentStudio.Pipeline.BatchIsolationGuardPolicy.IsRequeue(card.State, request.TargetState)
@@ -1794,6 +1835,8 @@ public static class TaskCrudEndpoints
                         });
                 }
             }
+            if (operatorArchive && moved.Status == MoveJobStatus.Success)
+                await OperatorArchivePolicy.LogAsync(context, card, request.Reason!.Trim(), archiveLogger!);
             return MoveResult(moved);
         }
         finally

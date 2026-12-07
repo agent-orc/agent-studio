@@ -471,7 +471,9 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
         var options = CurrentOptions();
         if (!IsRunFolderName(flight.RunId) || flight.InstallationId != _runs.InstallationId
             || flight.Host != options.Host || flight.Root != options.Root)
-            throw new IOException("The integration handoff's worker host or installation is unavailable.");
+            // AGT-4749: this installation can never read that run, so it settles
+            // like a lost worker instead of holding the ref until a person acts.
+            throw new InvalidDataException("The integration handoff's worker host or installation is unavailable.");
 
         var remote = options.Root + "/" + flight.RunId;
         var cwd = Path.GetTempPath();
@@ -481,18 +483,25 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
             """;
         try
         {
-            await Ssh(options, cwd, "if [ ! -d " + Quote(remote) + " ]; then echo LOST; else cd " + Quote(remote)
-                + " && { " + progressCommand
-                + " if [ -f response.json ]; then echo READY; elif [ -f exited ]; then echo LOST; fi; }; fi",
+            await Ssh(options, cwd, DetachedProbeCommand(remote, progressCommand, options.DetachedWorkerStartGrace),
                 TimeSpan.FromSeconds(15), ct, line =>
                 {
-                    if (line is "READY" or "LOST") state = line;
+                    if (line is "READY" or "LOST" or WorkerGoneMarker) state = line;
                     else progress?.Invoke(line);
                 }).ConfigureAwait(false);
         }
         catch (Exception ex) when ((ex is IOException or TimeoutException) && _time.GetUtcNow() >= flight.Deadline)
         {
             throw new InvalidDataException("The detached worker is unreachable after its run deadline.", ex);
+        }
+        if (state == WorkerGoneMarker)
+        {
+            // AGT-4749: the gate host restarted or the worker was killed. Nothing
+            // will ever write this verdict, so the run ends now, not at its deadline.
+            _logger.LogWarning(
+                "remote_gate_detached_worker_gone run_id={RunId} host={Host} handoff_fence={Fence} deadline={Deadline}",
+                flight.RunId, flight.Host, flight.RefFence, flight.Deadline);
+            throw DetachedWorkerLost.Create(flight.RunId, flight.Host);
         }
         if (state != "READY")
         {
@@ -536,6 +545,30 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
             throw new InvalidDataException("The detached worker verdict could not be retrieved by its run deadline.", ex);
         }
         finally { DeleteLocalRunFolder(local, Path.GetFileName(local)); }
+    }
+
+    internal const string WorkerGoneMarker = "WORKER_GONE";
+
+    /// <summary>
+    /// One read of a detached run folder (AGT-4546, AGT-4749). <c>READY</c>: the
+    /// verdict exists. <c>LOST</c>: the folder is gone or the worker exited
+    /// without a verdict. <see cref="WorkerGoneMarker"/>: no process holds the
+    /// worker-start lock, so the worker died with its host, and either it had
+    /// started or its launch is older than <paramref name="startGrace"/>. The
+    /// probe decides under that lock and leaves a <c>cancel</c> marker, so a
+    /// launch that arrives later can never run a worker nobody waits for. No
+    /// output means a live worker still holds the lock.
+    /// </summary>
+    internal static string DetachedProbeCommand(string remote, string progressCommand, TimeSpan startGrace)
+    {
+        var settle = "if [ -f response.json ]; then echo READY; exit 0; fi; "
+            + "launched=$(stat -c %Y heartbeat 2>/dev/null || echo 0); "
+            + "if [ -e started ] || [ $(( $(date +%s) - launched )) -ge "
+            + (long)startGrace.TotalSeconds + " ]; then touch cancel && echo " + WorkerGoneMarker + "; fi";
+        return "if [ ! -d " + Quote(remote) + " ]; then echo LOST; else cd " + Quote(remote)
+            + " && { " + progressCommand
+            + " if [ -f response.json ]; then echo READY; elif [ -f exited ]; then echo LOST; "
+            + "else flock -n worker-start.lock sh -c " + Quote(settle) + " || true; fi; }; fi";
     }
 
     private RemoteGateOptions CurrentOptions()
@@ -941,6 +974,16 @@ internal sealed record RemoteGateOptions(string Host, string WorkerPath, string 
     /// <summary>AGT-3866: <c>RemoteGate:CachePruneAgeHours</c>; 0 lets the worker use its default.</summary>
     internal int CachePruneAgeHours { get; init; }
 
+    /// <summary>
+    /// AGT-4749: <c>RemoteGate:DetachedWorkerStartGraceSeconds</c> (default 120,
+    /// clamped to 15..3600). A detached integration worker that never took its
+    /// start lock this long after launch counts as lost. A worker that started
+    /// and no longer holds the lock counts as lost at the next probe.
+    /// </summary>
+    internal TimeSpan DetachedWorkerStartGrace { get; init; } = TimeSpan.FromSeconds(DefaultDetachedWorkerStartGraceSeconds);
+
+    internal const int DefaultDetachedWorkerStartGraceSeconds = 120;
+
     internal const string PrimarySection = "RemoteGate";
 
     /// <summary>
@@ -980,13 +1023,39 @@ internal sealed record RemoteGateOptions(string Host, string WorkerPath, string 
             throw new InvalidOperationException(
                 $"Remote gate section {section} no longer names the reserved host; the relocated gate is refused.");
         var pruneAge = Count("CachePruneAgeHours", 0);
+        var startGrace = Count("DetachedWorkerStartGraceSeconds", DefaultDetachedWorkerStartGraceSeconds);
         return new(host, worker!, root, processors, slots)
-            { CachePruneAgeHours = pruneAge is >= 0 and <= 24 * 90 ? pruneAge : 0 };
+        {
+            CachePruneAgeHours = pruneAge is >= 0 and <= 24 * 90 ? pruneAge : 0,
+            DetachedWorkerStartGrace = TimeSpan.FromSeconds(startGrace < 0
+                ? DefaultDetachedWorkerStartGraceSeconds : Math.Clamp(startGrace, 15, 3600)),
+        };
     }
 
     private static bool SafeRemotePath(string? value) => value is not null
         && Regex.IsMatch(value, "^/[a-zA-Z0-9_./-]+$")
         && !value.Split('/').Any(part => part is "." or "..");
+}
+
+/// <summary>
+/// AGT-4749: a detached integration worker that no process runs any more. The
+/// gate host restarted or the worker was killed, and no verdict exists. Like any
+/// unusable detached verdict it settles the handoff through rollback or requeue.
+/// </summary>
+internal static class DetachedWorkerLost
+{
+    private const string DataKey = "remote-gate-detached-worker-gone";
+
+    internal static InvalidDataException Create(string runId, string host)
+    {
+        var error = new InvalidDataException(
+            $"The detached integration worker for run {runId} on {host} is gone without a verdict: "
+            + "no process holds its start lock (the gate host restarted or the worker was killed).");
+        error.Data[DataKey] = runId;
+        return error;
+    }
+
+    internal static bool Is(Exception error) => error.Data.Contains(DataKey);
 }
 
 /// <summary>Small bounded transport processes; never used to run a local build or test.</summary>

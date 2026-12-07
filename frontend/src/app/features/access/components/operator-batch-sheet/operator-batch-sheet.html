@@ -9,11 +9,21 @@
       <div class="batch-sheet__meta">
         <p><strong>{{ current.principalName ?? current.actor }}</strong> · {{ classLabels[current.class] ?? current.class }}</p>
         <p>Source: {{ sourceText(current.instructionSource) }}</p>
+        @if (current.instructionSourceText; as stated) {
+          <p class="batch-sheet__stated" data-testid="operator-batch-source-text"><span>Source text from the agent:</span> {{ stated }}</p>
+        }
         @if (untrusted(current.instructionSource)) { <p>Source content proposes actions. Your confirmation authorizes the selected items.</p> }
         <p>Expires {{ time(current.expiresAt) }}. Selected items run in order, with your approval recorded on each card.</p>
         <details class="batch-sheet__session"><summary>Session details</summary><p>{{ current.actor }}</p><p>Batch: {{ current.id }}</p></details>
       </div>
       @if (service.error(); as error) { <p role="alert">{{ error }}</p> }
+      @if (current.state === 'pending') {
+        <label class="batch-sheet__selection batch-sheet__all">
+          <input type="checkbox" data-testid="operator-batch-select-all" [checked]="allSelected()"
+                 [disabled]="!selectable().length || service.busy()" (change)="toggleAll($any($event.target).checked)" />
+          <span>Select all {{ selectable().length }} selectable items</span>
+        </label>
+      }
       <ol class="batch-sheet__items" aria-label="Batch items">
         @for (item of current.items; track item.index) {
           <li class="batch-sheet__item" [attr.data-item-index]="item.index">
@@ -26,7 +36,9 @@
             <div class="batch-sheet__detail">
               <p class="batch-sheet__reservation"><span>Reservation:</span> {{ item.reservation ?? 'None stated' }}</p>
               <p class="batch-sheet__reason"><span>Agent's reason:</span> {{ item.request.reason }}</p>
-              @if (item.refusal || current.state !== 'pending') {
+              @if (item.refusal && current.state === 'pending') {
+                <p class="batch-sheet__result" role="status" data-testid="operator-batch-refusal"><span>Cannot be selected:</span> {{ item.refusal }}</p>
+              } @else if (item.refusal || current.state !== 'pending') {
                 <p class="batch-sheet__result" role="status">{{ item.refusal ?? item.resultReason ?? current.state }}</p>
               }
               <a [href]="link(item)" target="_blank" rel="noopener">Open {{ item.request.card }}</a>

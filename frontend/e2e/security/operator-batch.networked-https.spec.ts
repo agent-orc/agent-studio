@@ -116,11 +116,17 @@ test('nine integrated override acceptances use one step-up at 390 px', async ({ 
   await page.getByTestId('attention-group-approval').getByRole('button', { name: 'Review approval', exact: true }).click();
   const sheet = page.getByTestId('operator-batch-sheet');
   await expect(sheet).toBeVisible({ timeout: 45000 });
-  await expect(sheet.getByRole('checkbox')).toHaveCount(9);
-  for (const box of await sheet.getByRole('checkbox').all()) await expect(box).toBeChecked();
-  await sheet.getByRole('checkbox').first().uncheck();
+  const itemBoxes = sheet.getByRole('list', { name: 'Batch items' }).getByRole('checkbox');
+  const selectAll = sheet.getByTestId('operator-batch-select-all');
+  await expect(itemBoxes).toHaveCount(9);
+  for (const box of await itemBoxes.all()) await expect(box).toBeChecked();
+  await expect(selectAll).toBeChecked();
+  await itemBoxes.first().uncheck();
+  await expect(selectAll).not.toBeChecked();
   await expect(sheet.getByRole('button', { name: 'Confirm 8 items', exact: true })).toBeInViewport();
-  await sheet.getByRole('checkbox').first().check();
+  // AGT-4743: one click selects every selectable item again.
+  await selectAll.check();
+  await expect(sheet.getByRole('button', { name: 'Confirm 9 items', exact: true })).toBeInViewport();
   for (const round of [process.env.BATCH_CAPTURE_ROUND ?? 'round1']) {
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 844 });
@@ -139,7 +145,7 @@ test('nine integrated override acceptances use one step-up at 390 px', async ({ 
   await expect(page).not.toHaveURL(/batch=/);
   await page.goto(`${baseURL}/#/workspace/settings/access?batch=${submitted.id}`);
   await expect(sheet).toBeVisible({ timeout: 45000 });
-  await expect(sheet.getByRole('checkbox')).toHaveCount(9);
+  await expect(itemBoxes).toHaveCount(9);
   await expect(sheet.getByRole('button', { name: 'Confirm 9 items', exact: true })).toBeInViewport();
   let steps = 0;
   page.on('request', req => { if (req.url().endsWith('/api/auth/step-up')) steps++; });

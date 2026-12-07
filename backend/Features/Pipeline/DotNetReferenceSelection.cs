@@ -262,8 +262,10 @@ internal static class DotNetSourceScanner
 /// (<c>ReferenceOutputAssembly="false"</c>) adds the test classes whose
 /// <c>ProcessReference</c> trait names it, except those that are MachineBound
 /// at class level (AGT-3108).</item>
-/// <item>The backend test project's compiled Task Server reference also selects
-/// <c>ConnectorNegativeMatrixTests</c>, which starts the Task Server process.</item>
+/// <item>A compiled Task Server reference also selects
+/// <c>ConnectorNegativeMatrixTests</c>, which starts the Task Server process, in
+/// the test project that declares it (one backend test project, whatever its
+/// name after the split of AGT-4750).</item>
 /// <item>An empty combined selection gets no command; a combined selection
 /// above half of the project's classes or a filter above 16 KB runs the whole
 /// project.</item>
@@ -487,8 +489,7 @@ internal sealed class DotNetReferenceSelectionPlanner
                 .OrderBy(file => file.Path, StringComparer.Ordinal)
                 .ToList();
         }
-        if (testProject.Equals("backend.Tests/OrchestratorApi.Tests.csproj", StringComparison.OrdinalIgnoreCase)
-            && productionChanges.Keys.Any(project =>
+        if (productionChanges.Keys.Any(project =>
                 project.Equals("task-server/TaskServer.csproj", StringComparison.OrdinalIgnoreCase)))
         {
             const string processTest = "ConnectorNegativeMatrixTests";
@@ -667,7 +668,7 @@ internal sealed class DotNetReferenceSelectionPlanner
             var ownPaths = own.Select(file => file.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var process = affected.Where(reference => reference.ProcessLevel)
                 .Select(reference => ProjectName(reference.Project)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (project == "backend.Tests/OrchestratorApi.Tests.csproj" && affected.Any(reference =>
+            if (affected.Any(reference =>
                     reference.Project.Equals("task-server/TaskServer.csproj", StringComparison.OrdinalIgnoreCase)))
                 conventions.Add("ConnectorNegativeMatrixTests");
 

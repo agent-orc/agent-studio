@@ -1,0 +1,905 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Studio chat at Claude Code level | Concept Dossier</title>
+  <style data-article-template="v2">
+    :root {
+      color-scheme: light;
+      --article-paper: #fcfcfb;
+      --article-surface: #f2f1ee;
+      --article-surface-strong: #e9e8e3;
+      --article-ink: #151515;
+      --article-muted: #5f5e59;
+      --article-faint: #696762;
+      --article-line: #d8d6cf;
+      --article-link: #1f67b2;
+      --article-link-soft: #eaf1fb;
+      --article-good: #18753a;
+      --article-good-soft: #eaf4ea;
+      --article-warn: #8b6100;
+      --article-warn-soft: #f8f0dd;
+      --article-bad: #b72f2f;
+      --article-bad-soft: #fbecec;
+      --article-serif: Georgia, "Times New Roman", serif;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+      /* Chart series: the link and warn tokens; darker validated steps in dark mode. */
+      --chart-run: var(--article-link);
+      --chart-queue: var(--article-warn);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --article-paper: #1a1a19;
+        --article-surface: #232322;
+        --article-surface-strong: #2c2c2a;
+        --article-ink: #f7f7f4;
+        --article-muted: #c3c2b7;
+        --article-faint: #9d9c94;
+        --article-line: #3d3d3a;
+        --article-link: #78aef0;
+        --article-link-soft: #1e2a3a;
+        --article-good: #67b867;
+        --article-good-soft: #1f2f1f;
+        --article-warn: #d9a63f;
+        --article-warn-soft: #33301e;
+        --article-bad: #e66767;
+        --article-bad-soft: #382222;
+        --chart-run: #5f93d6;
+        --chart-queue: #b58628;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 17px/1.75 var(--article-serif);
+      text-rendering: optimizeLegibility;
+    }
+    main,
+    .article {
+      width: min(70ch, calc(100% - 48px));
+      margin: 0 auto;
+      padding: 0 0 80px;
+    }
+    header.page {
+      margin-bottom: 12px;
+      padding: 48px 0 28px;
+      border-bottom: 1px solid var(--article-line);
+    }
+    h1,
+    h2,
+    h3,
+    h4,
+    .kicker,
+    .meta,
+    .number,
+    nav,
+    table,
+    figcaption,
+    .box,
+    .callout,
+    .evidence-figure,
+    .variant-grid,
+    .evidence-list {
+      font-family: var(--article-sans);
+    }
+    h1 {
+      margin: 0 0 14px;
+      font-size: clamp(2.2rem, 6vw, 3.4rem);
+      line-height: 1.08;
+      letter-spacing: -0.025em;
+    }
+    h2 {
+      margin: 56px 0 10px;
+      font-size: 1.55rem;
+      line-height: 1.25;
+    }
+    h3 { margin: 34px 0 8px; font-size: 1.08rem; line-height: 1.35; }
+    h4 { margin: 0 0 8px; font-size: 0.94rem; }
+    p { margin: 0 0 18px; }
+    p:last-child { margin-bottom: 0; }
+    .kicker,
+    .number {
+      margin: 0 0 12px;
+      color: var(--article-faint);
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      line-height: 1;
+      text-transform: uppercase;
+    }
+    .lede { margin: 0; color: var(--article-muted); font-size: 1.18rem; line-height: 1.6; }
+    .meta { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 20px; color: var(--article-faint); font-size: 0.78rem; }
+    .meta b { color: var(--article-muted); font-weight: 650; }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    a:focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 2px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.84em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 24px 0;
+      padding: 16px 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+    ul,
+    ol { margin: 0 0 18px; padding-left: 24px; }
+    li + li { margin-top: 6px; }
+    table { width: 100%; margin: 24px 0; border-collapse: collapse; font-size: 0.88rem; line-height: 1.5; }
+    th,
+    td { padding: 10px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    th { color: var(--article-faint); font-size: 0.74rem; letter-spacing: 0.06em; text-transform: uppercase; }
+    .box,
+    .callout {
+      margin: 24px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+      font-size: 0.92rem;
+      line-height: 1.65;
+    }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 30%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 30%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 30%, var(--article-line)); background: var(--article-bad-soft); }
+    figure { margin: 30px 0; }
+    figure > img,
+    figure > svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.8rem; line-height: 1.5; }
+    .evidence-figure { margin-top: 38px; margin-bottom: 38px; }
+    .evidence-captures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+      gap: 12px;
+    }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.68rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      line-height: 1.35;
+    }
+    .capture-theme {
+      top: 10px;
+      left: 10px;
+      padding: 3px 8px;
+      text-transform: uppercase;
+    }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+      letter-spacing: 0;
+      text-transform: none;
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.84rem; }
+    .figure-as-of {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px 14px;
+      margin-top: 6px;
+      color: var(--article-faint);
+      font-size: 0.72rem;
+    }
+    .breakout,
+    .media-breakout {
+      width: min(1120px, calc(100vw - 48px));
+      margin-left: 50%;
+      transform: translateX(-50%);
+    }
+    .variant-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin: 24px 0; }
+    .variant {
+      min-width: 0;
+      padding: 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    .evidence-list { display: grid; gap: 10px; margin: 24px 0; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 9px;
+      background: var(--article-surface);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.68rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.88rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.78rem; line-height: 1.45; }
+    .dim { color: var(--article-muted); }
+
+    /* Comparison table and per-turn table: wide content in the breakout width. */
+    .wide-table { overflow-x: auto; }
+    .wide-table table { min-width: 860px; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .gap-none { color: var(--article-good); font-weight: 650; }
+    .gap-partial { color: var(--article-warn); font-weight: 650; }
+    .gap-missing { color: var(--article-bad); font-weight: 650; }
+    details { margin: 18px 0; font-family: var(--article-sans); font-size: 0.9rem; }
+    summary { cursor: pointer; color: var(--article-link); }
+
+    /* Inline SVG charts and mockups draw only with the article tokens. */
+    svg text { font-family: var(--article-sans); }
+    .chart .c-run { fill: var(--chart-run); }
+    .chart .c-queue { fill: var(--chart-queue); }
+    .chart .c-grid { stroke: var(--article-line); stroke-width: 1; }
+    .chart .c-sep { stroke: var(--article-faint); stroke-width: 1; stroke-dasharray: 3 3; }
+    .chart .c-tick { fill: var(--article-faint); font-size: 11px; }
+    .chart .c-label { fill: var(--article-muted); font-size: 11px; }
+    .chart .c-hit { fill: transparent; }
+    .chart .c-bar:hover .c-hit { fill: var(--article-surface); }
+    .mock .bg { fill: var(--article-paper); }
+    .mock .sf { fill: var(--article-surface); }
+    .mock .sf2 { fill: var(--article-surface-strong); }
+    .mock .ln { fill: none; stroke: var(--article-line); stroke-width: 1; }
+    .mock .ink { fill: var(--article-ink); font-size: 12px; }
+    .mock .ink-b { fill: var(--article-ink); font-size: 12px; font-weight: 650; }
+    .mock .mut { fill: var(--article-muted); font-size: 11px; }
+    .mock .fnt { fill: var(--article-faint); font-size: 10px; letter-spacing: 0.06em; }
+    .mock .acc { fill: var(--article-link); }
+    .mock .acc-t { fill: var(--article-link); font-size: 12px; font-weight: 650; }
+    .mock .acc-soft { fill: var(--article-link-soft); stroke: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); }
+    .mock .good-t { fill: var(--article-good); font-size: 11px; font-weight: 650; }
+    .mock .good-soft { fill: var(--article-good-soft); }
+    .mock .warn-soft { fill: var(--article-warn-soft); stroke: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); }
+    .mock .warn-t { fill: var(--article-warn); font-size: 11px; font-weight: 650; }
+    .mock .on-acc { fill: var(--article-paper); font-size: 12px; font-weight: 650; }
+    .mock .bad { fill: var(--article-bad); }
+    .mock .mono { font-family: var(--article-mono); font-size: 11px; fill: var(--article-muted); }
+    .diagram .box-r { fill: var(--article-surface); stroke: var(--article-line); }
+    .diagram .box-a { fill: var(--article-link-soft); stroke: color-mix(in srgb, var(--article-link) 40%, var(--article-line)); }
+    .diagram .t { fill: var(--article-ink); font-size: 12px; font-weight: 650; }
+    .diagram .s { fill: var(--article-muted); font-size: 11px; }
+    .diagram .arr { stroke: var(--article-faint); stroke-width: 1.4; fill: none; marker-end: url(#arrow); }
+    .diagram .arr-a { stroke: var(--article-link); stroke-width: 1.6; fill: none; marker-end: url(#arrow-a); }
+    .diagram .head { fill: var(--article-faint); }
+    .diagram .head-a { fill: var(--article-link); }
+
+    @media (max-width: 760px) {
+      main,
+      .article { width: min(100% - 28px, 70ch); padding-bottom: 52px; }
+      header.page { padding-top: 32px; }
+      .breakout,
+      .media-breakout { width: calc(100vw - 20px); }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures { grid-template-columns: 1fr; }
+      table { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+  </style>
+</head>
+<body>
+<main class="article">
+  <header class="page">
+    <p class="kicker">Concept Dossier · AGT-4773</p>
+    <h1>Studio chat at Claude Code level</h1>
+    <p class="lede">The Studio chat answers in one block after the model has finished, cannot be stopped or interrupted, and cannot act. This Dossier compares it capability by capability with Claude Code, measures 20 real turns, proposes a target design, and orders eleven delivery slices by value for the Owner.</p>
+    <div class="meta"><span><b>Pattern</b> concept</span><span><b>Status</b> decision-pending</span><span><b>Phase</b> decision-ready</span><span><b>Verified on</b> develop <code>2bc014b29d</code>, 7 December 2026</span></div>
+  </header>
+
+  <section id="summary">
+    <h2><span class="number">00</span> Summary</h2>
+    <p>The Owner, 7 December 2026: "Very important is the chat in AGT itself. Here we must get much, much better. The chat should become as good as the interface I am using now." The reference is Claude Code in VS Code. The chat is also meant to become the third way to create and change documents, next to cards and the command line.</p>
+    <p>The largest gaps are not in rendering. Tables, card chips and context receipts already render well. The gaps are in the turn itself.</p>
+    <ul>
+      <li><b>Nothing streams.</b> One HTTP request waits for the whole reply, so the first visible output is the last.</li>
+      <li><b>There is no stop.</b> The composer is locked while a reply runs, so nothing can be added mid-turn either.</li>
+      <li><b>All chats share one queue.</b> In the measurement, a task question waited 26 seconds behind questions from other contexts.</li>
+      <li><b>The chat cannot act.</b> It runs in a read-only sandbox under a prompt that forbids changes.</li>
+    </ul>
+    <p>The recommendation keeps the current Codex one-shot runtime and makes it observable. The backend reads the CLI's JSON events line by line, publishes them as step events, and runs the turn asynchronously with a stop endpoint. Actions then arrive as typed proposals. The Studio validates each proposal and executes it through its own REST API after the user confirms. The model never gets a write credential.</p>
+  </section>
+
+  <section id="comparison">
+    <h2><span class="number">01</span> Comparison</h2>
+    <p>Each row compares what the Owner uses in Claude Code with what the Studio chat does on develop today and with the target of this Dossier. The Studio column cites the code or the screenshot that proves it. The gap column reads <span class="gap-none">none</span>, <span class="gap-partial">partial</span> or <span class="gap-missing">missing</span>.</p>
+    <div class="wide-table breakout">
+      <table>
+        <thead><tr><th>Capability</th><th>Claude Code</th><th>Studio chat today</th><th>Gap</th><th>Target</th><th>Slice</th></tr></thead>
+        <tbody>
+          <tr><td>Streamed answer</td><td>Text appears while the model writes.</td><td>One <code>POST .../orchestrator-chat</code> waits for the whole turn (<code>RunnerEndpoints.cs</code> around line 435). <code>CodexOneShot.cs:65</code> reads stdout to the end and keeps only the final agent message. The sheet shows a generic "Working" strip until then.</td><td class="gap-missing">missing</td><td>Text and steps arrive as events over the existing context hub.</td><td>CH-1, CH-3</td></tr>
+          <tr><td>Visible steps</td><td>Every file read, command and edit is a collapsible row while it happens.</td><td>No steps in chat. The library already has a collapsible <code>toolBurst</code> event, and task runs already render Codex items through <code>CodexOutputRenderer</code>.</td><td class="gap-missing">missing</td><td>Live step rows that collapse when the turn ends.</td><td>CH-1, CH-2, CH-3</td></tr>
+          <tr><td>Stop</td><td>Esc at any moment.</td><td>No stop control in the sheet or in <code>coding-agent-chat</code> 0.4.1. There is no chat cancel endpoint; only a closed HTTP connection cancels the turn.</td><td class="gap-missing">missing</td><td>A Stop button (and Esc) kills the process tree and keeps the partial answer, marked as stopped.</td><td>CH-1, CH-2, CH-3</td></tr>
+          <tr><td>Messages during a turn</td><td>The user types while the agent works; the message is taken into account.</td><td>The composer and the context picker are disabled while <code>sending()</code> is true (<code>orchestrator-side-sheet.component.html:190,209</code>).</td><td class="gap-missing">missing</td><td>The composer stays open. A message queues as a follow-up, and "Send now" stops the turn and continues with the new message.</td><td>CH-5, CH-6</td></tr>
+          <tr><td>Parallel chats</td><td>One process per session.</td><td>One static <code>SemaphoreSlim(1,1)</code> for the whole process (<code>OrchestratorChat.cs:505</code>). Measured: up to 26.2 s queue in a burst of six.</td><td class="gap-partial">partial</td><td>Turns are serial per context, with a configurable global limit.</td><td>CH-4</td></tr>
+          <tr><td>Acting</td><td>Creates and edits files and runs commands. A permission mode decides which actions need confirmation.</td><td><code>codex exec --sandbox read-only</code> plus the prompt rule "Do not start, stop, continue, move, or otherwise mutate a task from this chat turn." (<code>OrchestratorChat.cs:1697</code>). Only the client-side <code>/bug</code> directive creates a card, without the model.</td><td class="gap-missing">missing</td><td>The model proposes typed actions. The Studio validates them, asks for confirmation, and executes them through the same REST routes as the board and <code>studio-op</code>.</td><td>CH-7</td></tr>
+          <tr><td>Documents</td><td>Writes Markdown and HTML files in the repository.</td><td>None. <code>studio-op</code> on develop has no <code>doc</code> or <code>goal</code> command (<code>tools/studio-op/src/cli.mjs:18</code>), and documents have no Draft state.</td><td class="gap-missing">missing</td><td>A document created in chat becomes a Draft and opens inline. Publishing is a separate confirmed action.</td><td>CH-8</td></tr>
+          <tr><td>Rich results</td><td>Tables, diagrams, whole pages, published and linked.</td><td>GFM tables and card chips render (Figure 3). No mermaid in the 0.4.1 library. Pages are not produced.</td><td class="gap-partial">partial</td><td>Mermaid in the library; pages as Draft documents (CH-8).</td><td>CH-5, CH-8</td></tr>
+          <tr><td>Structured questions</td><td>Questions with option buttons.</td><td>The library event <code>agent.needsInput</code> only displays text. It has no option buttons.</td><td class="gap-missing">missing</td><td>An option block with a recommended choice and an "Other" field.</td><td>CH-5, CH-9</td></tr>
+          <tr><td>References with context</td><td>Clickable file references.</td><td>Card chips with status (Figure 3). Explicit context chips exist for tasks, Wiki, files and commits; a Dossier enters only as the automatic chip.</td><td class="gap-none">none</td><td>Keep. Document Drafts join as chips in CH-8.</td><td>CH-8</td></tr>
+          <tr><td>Model choice</td><td>Opus, Sonnet and Haiku per session.</td><td>GPT only: <code>OrchestratorChat.cs:652</code> throws "The Orchestrator composer accepts GPT models only." The picker marks Claude Code and Gemini "Unavailable in this GPT-only chat" (Figure 2).</td><td class="gap-partial">partial</td><td>A configured allow-list, opened only after the provider terms are checked.</td><td>CH-10</td></tr>
+          <tr><td>Attachments</td><td>Pasted images and files.</td><td><code>[allowAttachments]="false"</code> (<code>orchestrator-side-sheet.component.html:210</code>), although the backend has an attachment route and passes <code>--image</code> to Codex.</td><td class="gap-partial">partial</td><td>Images first, then text files.</td><td>CH-11</td></tr>
+          <tr><td>Turn cost and model</td><td>Status line and <code>/cost</code>.</td><td>Model, tokens and cost are stored on every turn, but the header reads "model incomplete" because the 0.5.0 library gate is closed (<code>chat-turn-metadata.adapter.ts:30</code>).</td><td class="gap-partial">partial</td><td>Shown once the library is at 0.5.0.</td><td>CH-2, CH-3</td></tr>
+          <tr><td>Memory and helpers</td><td>Memory files, resume, background helpers.</td><td>A durable transcript per context. Every turn is a fresh <code>codex exec</code> whose prompt carries a "recent conversation" block (<code>OrchestratorChat.cs:1171-1176</code>). The board's cards are the background work.</td><td class="gap-partial">partial</td><td>Not in this Dossier's slices. "Start as card" arrives with the actions in CH-7.</td><td>CH-7</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="measurements">
+    <h2><span class="number">02</span> Measurements</h2>
+    <p>No real chat history exists on the runner host, so the Owner's own 20 most recent turns could not be read here. Instead, 20 real turns ran through the production code path on the isolated pinned demo stack (<code>scripts/worktree-test-stack.sh up --demo</code>) in the night of 6 to 7 December 2026, from 23:58 to 00:01 UTC. The first 14 were sent one after another, across the project, task (DEMO-9) and Dossier (DEMO-W2) contexts. The last six were sent at the same moment, two per context.</p>
+    <figure class="breakout">
+      <svg class="chart" viewBox="0 0 680 486" role="img" aria-labelledby="chart-title chart-desc">
+<title id="chart-title">Time to first visible output for 20 measured chat turns</title>
+<desc id="chart-desc">Horizontal stacked bars. Turns 1 to 14 were sent one after another and waited at most 0.2 seconds in the queue. Turns 15 to 20 were sent at the same moment from three contexts; the last one waited 26.2 seconds in the queue before its 9.5 second run.</desc>
+<rect x="150" y="8" width="10" height="10" rx="2" class="c-run"/><text x="166" y="17" class="c-label">Run (model working)</text>
+<rect x="320" y="8" width="10" height="10" rx="2" class="c-queue"/><text x="336" y="17" class="c-label">Queue (waiting for the process-wide gate)</text>
+<line x1="150.0" y1="34" x2="150.0" y2="440" class="c-grid"/>
+<text x="150.0" y="456" text-anchor="middle" class="c-tick">0 s</text>
+<line x1="276.5" y1="34" x2="276.5" y2="440" class="c-grid"/>
+<text x="276.5" y="456" text-anchor="middle" class="c-tick">10 s</text>
+<line x1="403.0" y1="34" x2="403.0" y2="440" class="c-grid"/>
+<text x="403.0" y="456" text-anchor="middle" class="c-tick">20 s</text>
+<line x1="529.5" y1="34" x2="529.5" y2="440" class="c-grid"/>
+<text x="529.5" y="456" text-anchor="middle" class="c-tick">30 s</text>
+<line x1="656.0" y1="34" x2="656.0" y2="440" class="c-grid"/>
+<text x="656.0" y="456" text-anchor="middle" class="c-tick">40 s</text>
+<text x="142" y="53" text-anchor="end" class="c-tick"> 1 · Project</text>
+<g class="c-bar"><title>Turn 1 (sequential, Project): queue 0.2 s, run 8.8 s, first visible output after 9.5 s, cost USD 0.0024</title>
+<rect x="150" y="42" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="44" width="114.0" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="73" text-anchor="end" class="c-tick"> 2 · Project</text>
+<g class="c-bar"><title>Turn 2 (sequential, Project): queue 0.2 s, run 10.1 s, first visible output after 10.4 s, cost USD 0.0026</title>
+<rect x="150" y="62" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="64" width="129.9" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="93" text-anchor="end" class="c-tick"> 3 · Project</text>
+<g class="c-bar"><title>Turn 3 (sequential, Project): queue 0.1 s, run 12.4 s, first visible output after 12.7 s, cost USD 0.0027</title>
+<rect x="150" y="82" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="84" width="159.4" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="113" text-anchor="end" class="c-tick"> 4 · Project</text>
+<g class="c-bar"><title>Turn 4 (sequential, Project): queue 0.2 s, run 12.8 s, first visible output after 13.0 s, cost USD 0.0028</title>
+<rect x="150" y="102" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="104" width="164.7" height="12" rx="2" class="c-run"/>
+<text x="320.7" y="114" class="c-label">13.0 s</text>
+</g>
+<text x="142" y="133" text-anchor="end" class="c-tick"> 5 · Project</text>
+<g class="c-bar"><title>Turn 5 (sequential, Project): queue 0.0 s, run 5.6 s, first visible output after 5.6 s, cost USD 0.0021</title>
+<rect x="150" y="122" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="124" width="70.8" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="153" text-anchor="end" class="c-tick"> 6 · Task DEMO-9</text>
+<g class="c-bar"><title>Turn 6 (sequential, Task DEMO-9): queue 0.1 s, run 3.2 s, first visible output after 3.3 s, cost USD 0.0018</title>
+<rect x="150" y="142" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="144" width="41.6" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="173" text-anchor="end" class="c-tick"> 7 · Task DEMO-9</text>
+<g class="c-bar"><title>Turn 7 (sequential, Task DEMO-9): queue 0.0 s, run 8.2 s, first visible output after 8.2 s, cost USD 0.0024</title>
+<rect x="150" y="162" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="164" width="104.1" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="193" text-anchor="end" class="c-tick"> 8 · Task DEMO-9</text>
+<g class="c-bar"><title>Turn 8 (sequential, Task DEMO-9): queue 0.0 s, run 6.0 s, first visible output after 6.0 s, cost USD 0.0021</title>
+<rect x="150" y="182" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="184" width="75.3" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="213" text-anchor="end" class="c-tick"> 9 · Task DEMO-9</text>
+<g class="c-bar"><title>Turn 9 (sequential, Task DEMO-9): queue 0.0 s, run 8.7 s, first visible output after 8.7 s, cost USD 0.0025</title>
+<rect x="150" y="202" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="204" width="109.5" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="233" text-anchor="end" class="c-tick">10 · Dossier DEMO-W2</text>
+<g class="c-bar"><title>Turn 10 (sequential, Dossier DEMO-W2): queue 0.0 s, run 6.5 s, first visible output after 6.5 s, cost USD 0.0023</title>
+<rect x="150" y="222" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="224" width="82.0" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="253" text-anchor="end" class="c-tick">11 · Dossier DEMO-W2</text>
+<g class="c-bar"><title>Turn 11 (sequential, Dossier DEMO-W2): queue 0.0 s, run 4.8 s, first visible output after 4.8 s, cost USD 0.0022</title>
+<rect x="150" y="242" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="244" width="61.0" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="273" text-anchor="end" class="c-tick">12 · Dossier DEMO-W2</text>
+<g class="c-bar"><title>Turn 12 (sequential, Dossier DEMO-W2): queue 0.0 s, run 4.4 s, first visible output after 4.4 s, cost USD 0.0022</title>
+<rect x="150" y="262" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="264" width="56.2" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="293" text-anchor="end" class="c-tick">13 · Project</text>
+<g class="c-bar"><title>Turn 13 (sequential, Project): queue 0.0 s, run 6.3 s, first visible output after 6.5 s, cost USD 0.0022</title>
+<rect x="150" y="282" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="284" width="80.6" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="313" text-anchor="end" class="c-tick">14 · Project</text>
+<g class="c-bar"><title>Turn 14 (sequential, Project): queue 0.1 s, run 12.6 s, first visible output after 12.8 s, cost USD 0.0030</title>
+<rect x="150" y="302" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="304" width="160.1" height="12" rx="2" class="c-run"/>
+</g>
+<line x1="8" y1="319" x2="656" y2="319" class="c-sep"/>
+<text x="142" y="333" text-anchor="end" class="c-tick">15 · Project</text>
+<g class="c-bar"><title>Turn 15 (burst-of-6, Project): queue 0.1 s, run 3.6 s, first visible output after 3.9 s, cost USD 0.0019</title>
+<rect x="150" y="322" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="324" width="47.3" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="353" text-anchor="end" class="c-tick">16 · Task DEMO-9</text>
+<g class="c-bar"><title>Turn 16 (burst-of-6, Task DEMO-9): queue 3.9 s, run 6.3 s, first visible output after 10.2 s, cost USD 0.0023</title>
+<rect x="150" y="342" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="344" width="47.2" height="12" rx="2" class="c-queue"/>
+<rect x="199.2" y="344" width="80.1" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="373" text-anchor="end" class="c-tick">17 · Dossier DEMO-W2</text>
+<g class="c-bar"><title>Turn 17 (burst-of-6, Dossier DEMO-W2): queue 10.2 s, run 4.7 s, first visible output after 14.9 s, cost USD 0.0022</title>
+<rect x="150" y="362" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="364" width="127.5" height="12" rx="2" class="c-queue"/>
+<rect x="279.5" y="364" width="59.1" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="393" text-anchor="end" class="c-tick">18 · Project</text>
+<g class="c-bar"><title>Turn 18 (burst-of-6, Project): queue 15.0 s, run 6.2 s, first visible output after 21.4 s, cost USD 0.0021</title>
+<rect x="150" y="382" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="384" width="188.0" height="12" rx="2" class="c-queue"/>
+<rect x="340.0" y="384" width="79.1" height="12" rx="2" class="c-run"/>
+</g>
+<text x="142" y="413" text-anchor="end" class="c-tick">19 · Task DEMO-9</text>
+<g class="c-bar"><title>Turn 19 (burst-of-6, Task DEMO-9): queue 26.2 s, run 9.5 s, first visible output after 35.7 s, cost USD 0.0027</title>
+<rect x="150" y="402" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="404" width="329.9" height="12" rx="2" class="c-queue"/>
+<rect x="481.9" y="404" width="120.0" height="12" rx="2" class="c-run"/>
+<text x="608.0" y="414" class="c-label">35.7 s</text>
+</g>
+<text x="142" y="433" text-anchor="end" class="c-tick">20 · Dossier DEMO-W2</text>
+<g class="c-bar"><title>Turn 20 (burst-of-6, Dossier DEMO-W2): queue 21.4 s, run 4.8 s, first visible output after 26.2 s, cost USD 0.0023</title>
+<rect x="150" y="422" width="506" height="18" class="c-hit"/>
+<rect x="150.0" y="424" width="268.6" height="12" rx="2" class="c-queue"/>
+<rect x="420.6" y="424" width="61.2" height="12" rx="2" class="c-run"/>
+</g>
+<text x="150" y="480" class="c-tick">Turns 1 to 14 sent one after another; turns 15 to 20 sent at the same moment.</text>
+</svg>
+      <figcaption>Queue and run time per turn. Without streaming, the first visible output arrives only when the bar ends. Hover a bar for its values; the full table follows.</figcaption>
+    </figure>
+    <table>
+      <thead><tr><th>Measure</th><th class="num">One after another (14)</th><th class="num">Burst of six</th><th class="num">All 20</th></tr></thead>
+      <tbody>
+        <tr><td>Time to first visible output, median</td><td class="num">7.4 s</td><td class="num">18.1 s</td><td class="num">9.1 s</td></tr>
+        <tr><td>Time to first visible output, range</td><td class="num">3.3 to 13.0 s</td><td class="num">3.9 to 35.7 s</td><td class="num">3.3 to 35.7 s</td></tr>
+        <tr><td>Queue time, maximum</td><td class="num">0.2 s</td><td class="num">26.2 s</td><td class="num">26.2 s</td></tr>
+        <tr><td>Run time, median</td><td class="num">7.3 s</td><td class="num">5.5 s</td><td class="num">6.3 s</td></tr>
+        <tr><td>Cost recorded on the turn</td><td class="num">USD 0.0331</td><td class="num">USD 0.0134</td><td class="num">USD 0.0465</td></tr>
+      </tbody>
+    </table>
+    <details>
+      <summary>All 20 turns</summary>
+      <div class="wide-table">
+        <table>
+          <thead><tr><th class="num">#</th><th>Batch</th><th>Context</th><th>Question</th><th class="num">Queue s</th><th class="num">Run s</th><th class="num">First output s</th><th class="num">Output tokens</th><th class="num">USD</th></tr></thead>
+          <tbody>
+<tr><td>1</td><td>one by one</td><td>Project</td><td>Which cards are blocked or escalated right now, and why?</td><td>0.2</td><td>8.8</td><td>9.5</td><td>1,586</td><td>0.0024</td></tr>
+<tr><td>2</td><td>one by one</td><td>Project</td><td>Summarise what changed on the board in the last day in five bullets.</td><td>0.2</td><td>10.1</td><td>10.4</td><td>1,944</td><td>0.0026</td></tr>
+<tr><td>3</td><td>one by one</td><td>Project</td><td>Which card should I review first and why?</td><td>0.1</td><td>12.4</td><td>12.7</td><td>2,116</td><td>0.0027</td></tr>
+<tr><td>4</td><td>one by one</td><td>Project</td><td>List the open decisions in this project with their recommended options.</td><td>0.2</td><td>12.8</td><td>13.0</td><td>2,230</td><td>0.0028</td></tr>
+<tr><td>5</td><td>one by one</td><td>Project</td><td>What does the Wiki say about the release process? Quote the page title.</td><td>0.0</td><td>5.6</td><td>5.6</td><td>780</td><td>0.0021</td></tr>
+<tr><td>6</td><td>one by one</td><td>Task DEMO-9</td><td>What is this card about, in two sentences?</td><td>0.1</td><td>3.2</td><td>3.3</td><td>341</td><td>0.0018</td></tr>
+<tr><td>7</td><td>one by one</td><td>Task DEMO-9</td><td>What evidence does the last review cite?</td><td>0.0</td><td>8.2</td><td>8.2</td><td>1,484</td><td>0.0024</td></tr>
+<tr><td>8</td><td>one by one</td><td>Task DEMO-9</td><td>Which files did the delivery change?</td><td>0.0</td><td>6.0</td><td>6.0</td><td>892</td><td>0.0021</td></tr>
+<tr><td>9</td><td>one by one</td><td>Task DEMO-9</td><td>Draft a follow-up card title and prompt for the open concern.</td><td>0.0</td><td>8.7</td><td>8.7</td><td>1,473</td><td>0.0025</td></tr>
+<tr><td>10</td><td>one by one</td><td>Dossier DEMO-W2</td><td>Summarise this Dossier and its open decisions.</td><td>0.0</td><td>6.5</td><td>6.5</td><td>1,047</td><td>0.0023</td></tr>
+<tr><td>11</td><td>one by one</td><td>Dossier DEMO-W2</td><td>Which option does the Dossier recommend for retention and why?</td><td>0.0</td><td>4.8</td><td>4.8</td><td>629</td><td>0.0022</td></tr>
+<tr><td>12</td><td>one by one</td><td>Dossier DEMO-W2</td><td>Which implementation slices does this Dossier propose?</td><td>0.0</td><td>4.4</td><td>4.4</td><td>592</td><td>0.0022</td></tr>
+<tr><td>13</td><td>one by one</td><td>Project</td><td>Compare the Demo App lanes with a small markdown table: lane and count.</td><td>0.0</td><td>6.3</td><td>6.5</td><td>1,061</td><td>0.0022</td></tr>
+<tr><td>14</td><td>one by one</td><td>Project</td><td>Write a one-paragraph status note for the owner.</td><td>0.1</td><td>12.6</td><td>12.8</td><td>2,557</td><td>0.0030</td></tr>
+<tr><td>15</td><td>burst</td><td>Project</td><td>How many cards are in Ready?</td><td>0.1</td><td>3.6</td><td>3.9</td><td>356</td><td>0.0019</td></tr>
+<tr><td>16</td><td>burst</td><td>Task DEMO-9</td><td>Who reviewed this card last?</td><td>3.9</td><td>6.3</td><td>10.2</td><td>1,065</td><td>0.0023</td></tr>
+<tr><td>17</td><td>burst</td><td>Dossier DEMO-W2</td><td>What is the status of this Dossier?</td><td>10.2</td><td>4.7</td><td>14.9</td><td>662</td><td>0.0022</td></tr>
+<tr><td>18</td><td>burst</td><td>Project</td><td>Which card finished most recently?</td><td>15.0</td><td>6.2</td><td>21.4</td><td>960</td><td>0.0021</td></tr>
+<tr><td>19</td><td>burst</td><td>Task DEMO-9</td><td>Is this card ready to accept?</td><td>26.2</td><td>9.5</td><td>35.7</td><td>1,755</td><td>0.0027</td></tr>
+<tr><td>20</td><td>burst</td><td>Dossier DEMO-W2</td><td>Which cards reference this Dossier?</td><td>21.4</td><td>4.8</td><td>26.2</td><td>624</td><td>0.0023</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
+    <div class="callout" data-tone="warn">
+      <h3>Limits of this sample</h3>
+      <p>Every turn was configured as <code>gpt-6.2-sol</code> at medium effort. On this runner host, however, the Codex CLI reported that it executed <code>claude-haiku-5-5</code>, a fast, small model. Run times and cost therefore probably understate production. The code comment that mentions 30 to 60 s replies dates from an earlier Opus route, so it is not a measurement of today either. Queue time does not depend on the model, so the burst result carries over. Every input was a 13,312-token cached prompt.</p>
+      <p>The record also shows that the GPT-only check at <code>OrchestratorChat.cs:651</code> validates the requested model id, not the model that executed. CH-10 makes such a mismatch visible.</p>
+    </div>
+    <p>To take the Owner's baseline on the production installation, run the read-only script that ships with this Dossier against the workspace root. It prints the newest 20 orchestrator turns with queue, run, first-output time, configured and executed model, tokens and cost:</p>
+    <pre><code>python3 -I docs/studio-chat-claude-code-parity/evidence/chat-turn-baseline.py &lt;workspace-root&gt; 20</code></pre>
+    <p class="dim">The script reads the monolith store (<code>projects/*/.orchestrator/orchestrator-chat.jsonl</code> and <code>context-chats/*.jsonl</code>). A central Task Server profile stores turns in its SQLite context store; read the same fields there through <code>GET /api/v1/orchestrator-contexts/projects/{p}/turns</code>. CH-1 repeats this measurement after delivery.</p>
+  </section>
+
+  <section id="target-design">
+    <h2><span class="number">03</span> Target design</h2>
+    <p>The sheet keeps its place, its context chips, its usage header and its context receipt. The turn changes: what the agent does becomes visible while it happens, the user stays in control, and an answer can end in a confirmed action instead of advice. The three mockups are proposals drawn as SVG, not captures.</p>
+
+    <figure class="breakout">
+      <svg class="mock" viewBox="0 0 1080 560" role="img" aria-labelledby="m1-title m1-desc">
+        <title id="m1-title">Mockup 1: a running turn with live steps, a stop button and a queued follow-up</title>
+        <desc id="m1-desc">Left: the side sheet during a turn. Three step rows show a finished board read, a finished Wiki search and a running read of the DEMO-9 review evidence. Below them, streamed answer text. The composer stays open with a queued follow-up message offering Send now and Remove, and the send button reads Stop. Right: the same turn after it ended, with steps collapsed into one row.</desc>
+        <rect class="bg" x="0" y="0" width="1080" height="560"/>
+        <!-- running turn -->
+        <rect class="sf" x="16" y="16" width="520" height="528" rx="10"/>
+        <rect class="ln" x="16" y="16" width="520" height="528" rx="10"/>
+        <text class="mut" x="34" y="42">Project · Demo App</text>
+        <text class="fnt" x="380" y="42">RUNNING · 0:07</text>
+        <text class="ink-b" x="34" y="78">You</text>
+        <text class="ink" x="34" y="98">Which cards are escalated right now, and why?</text>
+        <text class="ink-b" x="34" y="134">Orchestrator</text>
+        <rect class="bg" x="34" y="146" width="484" height="98" rx="8"/>
+        <rect class="ln" x="34" y="146" width="484" height="98" rx="8"/>
+        <text class="good-t" x="48" y="170">✓</text><text class="ink" x="66" y="170">Read board digest</text><text class="mono" x="396" y="170">18 cards · 0.4 s</text>
+        <text class="good-t" x="48" y="198">✓</text><text class="ink" x="66" y="198">Searched Wiki for "escalation"</text><text class="mono" x="396" y="198">2 pages · 0.9 s</text>
+        <circle class="acc" cx="52" cy="222" r="4"/><text class="ink" x="66" y="226">Reading review evidence of DEMO-9</text><text class="mono" x="396" y="226">running…</text>
+        <text class="ink" x="34" y="276">Five cards moved to Escalated at 23:55 UTC. DEMO-5,</text>
+        <text class="ink" x="34" y="296">DEMO-6 and DEMO-14 stopped on the same failed gate</text>
+        <rect class="acc" x="426" y="285" width="2" height="14"/>
+        <!-- queued follow-up -->
+        <rect class="warn-soft" x="34" y="352" width="484" height="44" rx="8"/>
+        <text class="warn-t" x="48" y="372">QUEUED</text>
+        <text class="ink" x="104" y="372">Also check whether DEMO-13 is affected.</text>
+        <text class="acc-t" x="374" y="388">Send now</text><text class="mut" x="446" y="388">Remove</text>
+        <!-- composer -->
+        <rect class="bg" x="34" y="414" width="484" height="112" rx="8"/>
+        <rect class="ln" x="34" y="414" width="484" height="112" rx="8"/>
+        <rect class="sf2" x="48" y="426" width="96" height="22" rx="11"/><text class="mut" x="58" y="441">Board · ~1.6k</text>
+        <text class="mut" x="48" y="474">Type a follow-up; it is delivered when this step ends…</text>
+        <rect class="sf2" x="300" y="490" width="120" height="26" rx="13"/><text class="mut" x="314" y="507">gpt-6.2-sol · high</text>
+        <rect class="acc" x="430" y="488" width="76" height="30" rx="8"/><rect class="on-acc" x="446" y="497" width="10" height="10" rx="2"/><text class="on-acc" x="462" y="508">Stop</text>
+        <!-- finished turn -->
+        <rect class="sf" x="560" y="16" width="504" height="528" rx="10"/>
+        <rect class="ln" x="560" y="16" width="504" height="528" rx="10"/>
+        <text class="mut" x="578" y="42">After the turn</text>
+        <text class="ink-b" x="578" y="78">Orchestrator</text>
+        <rect class="bg" x="578" y="90" width="468" height="34" rx="8"/>
+        <rect class="ln" x="578" y="90" width="468" height="34" rx="8"/>
+        <text class="mut" x="592" y="112">▸ 3 steps · 4 sources · 11.2 s</text>
+        <text class="ink" x="578" y="152">Five cards moved to Escalated at 23:55 UTC. DEMO-5,</text>
+        <text class="ink" x="578" y="172">DEMO-6 and DEMO-14 stopped on the same failed gate</text>
+        <text class="ink" x="578" y="192">(batch B-112, red test in ExportTests).</text>
+        <text class="fnt" x="578" y="226">GPT-6.2-SOL · HIGH · 31.4K IN · 1.2K OUT · USD 0.041 · 11.2 S</text>
+        <text class="ink-b" x="578" y="268">You</text>
+        <text class="ink" x="578" y="288">Also check whether DEMO-13 is affected.</text>
+        <text class="mut" x="578" y="308">Sent automatically after the previous turn</text>
+        <text class="ink-b" x="578" y="344">Orchestrator</text>
+        <rect class="bg" x="578" y="356" width="468" height="34" rx="8"/>
+        <rect class="ln" x="578" y="356" width="468" height="34" rx="8"/>
+        <text class="mut" x="592" y="378">▸ 1 step · 0.8 s</text>
+        <text class="ink" x="578" y="418">DEMO-13 is in Auto Review and not affected.</text>
+        <rect class="sf2" x="578" y="452" width="230" height="26" rx="13"/><text class="mut" x="592" y="469">Stopped turns keep a "Stopped" marker</text>
+      </svg>
+      <figcaption>Mockup 1. Live steps, streamed text and a Stop button replace the "Working" strip. A message typed during the turn waits as a queued follow-up. When the turn ends, its steps collapse into one row, and the turn metadata line appears once the library is at 0.5.0.</figcaption>
+    </figure>
+
+    <figure class="breakout">
+      <svg class="mock" viewBox="0 0 1080 430" role="img" aria-labelledby="m2-title m2-desc">
+        <title id="m2-title">Mockup 2: an action proposal with confirmation, and a document Draft opened inline</title>
+        <desc id="m2-desc">Left: an action proposal block titled Create card, with project, lane, title and a prompt excerpt, and buttons Create card, Edit and Dismiss. Below it, the executed state: Created DEMO-23 with Open and Undo. Right: a document Draft titled Export retention options, opened inline in the sheet, with Draft status, Open in tab and Publish buttons.</desc>
+        <rect class="bg" x="0" y="0" width="1080" height="430"/>
+        <rect class="sf" x="16" y="16" width="520" height="398" rx="10"/>
+        <rect class="ln" x="16" y="16" width="520" height="398" rx="10"/>
+        <text class="ink" x="34" y="48">I propose a follow-up card for the red gate:</text>
+        <rect class="acc-soft" x="34" y="64" width="484" height="208" rx="10"/>
+        <text class="fnt" x="50" y="90">PROPOSED ACTION · NEEDS YOUR CONFIRMATION</text>
+        <text class="ink-b" x="50" y="114">Create card</text>
+        <text class="mut" x="50" y="140">Project</text><text class="ink" x="140" y="140">Demo App</text>
+        <text class="mut" x="50" y="162">Lane</text><text class="ink" x="140" y="162">Backlog</text>
+        <text class="mut" x="50" y="184">Title</text><text class="ink" x="140" y="184">Fix the red ExportTests in batch B-112</text>
+        <text class="mut" x="50" y="206">Prompt</text><text class="ink" x="140" y="206">Reproduce the failure, fix the cause, …</text>
+        <rect class="acc" x="50" y="226" width="104" height="30" rx="8"/><text class="on-acc" x="64" y="246">Create card</text>
+        <rect class="bg" x="164" y="226" width="56" height="30" rx="8"/><text class="ink" x="178" y="246">Edit</text>
+        <text class="mut" x="238" y="246">Dismiss</text>
+        <text class="mut" x="356" y="246">via POST /api/tasks/</text>
+        <rect class="good-soft" x="34" y="290" width="484" height="40" rx="8"/>
+        <text class="good-t" x="50" y="315">✓ Created DEMO-23 by you, from this chat</text>
+        <text class="acc-t" x="372" y="315">Open</text><text class="mut" x="420" y="315">Undo</text>
+        <text class="mut" x="34" y="362">Moves, publications and goal changes always ask first.</text>
+        <text class="mut" x="34" y="382">The model never holds a Studio credential.</text>
+        <rect class="sf" x="560" y="16" width="504" height="398" rx="10"/>
+        <rect class="ln" x="560" y="16" width="504" height="398" rx="10"/>
+        <text class="fnt" x="578" y="44">DOCUMENT DRAFT · OPENED INLINE</text>
+        <rect class="bg" x="578" y="58" width="468" height="296" rx="8"/>
+        <rect class="ln" x="578" y="58" width="468" height="296" rx="8"/>
+        <rect class="warn-soft" x="594" y="74" width="56" height="20" rx="10"/><text class="warn-t" x="604" y="88">Draft</text>
+        <text class="ink-b" x="594" y="124">Export retention options</text>
+        <text class="mut" x="594" y="146">Created from chat on 7 Dec 2026 · not on the Documents list yet</text>
+        <rect class="sf2" x="594" y="164" width="436" height="10" rx="3"/>
+        <rect class="sf2" x="594" y="184" width="400" height="10" rx="3"/>
+        <rect class="sf2" x="594" y="204" width="420" height="10" rx="3"/>
+        <rect class="sf" x="594" y="226" width="436" height="80" rx="6"/>
+        <text class="mut" x="610" y="270">Comparison table · 3 options</text>
+        <rect class="sf2" x="594" y="320" width="300" height="10" rx="3"/>
+        <rect class="bg" x="578" y="366" width="108" height="30" rx="8"/><rect class="ln" x="578" y="366" width="108" height="30" rx="8"/><text class="ink" x="594" y="386">Open in tab</text>
+        <rect class="acc" x="698" y="366" width="82" height="30" rx="8"/><text class="on-acc" x="714" y="386">Publish…</text>
+        <text class="mut" x="796" y="386">Publish asks for confirmation</text>
+      </svg>
+      <figcaption>Mockup 2. An answer ends in a typed proposal. The Studio validates it against an allow-list, and only the user's click executes it, through the same REST route the board uses. A document created in chat starts as a Draft that opens inline; publishing it is a second, confirmed action.</figcaption>
+    </figure>
+
+    <figure class="breakout">
+      <svg class="mock" viewBox="0 0 1080 230" role="img" aria-labelledby="m3-title m3-desc">
+        <title id="m3-title">Mockup 3: a structured question with option buttons</title>
+        <desc id="m3-desc">The orchestrator asks which retention period the export should default to and offers three option buttons: 30 days, marked recommended; 90 days; and keep until deleted. A fourth field accepts another answer.</desc>
+        <rect class="bg" x="0" y="0" width="1080" height="230"/>
+        <rect class="sf" x="16" y="16" width="1048" height="198" rx="10"/>
+        <rect class="ln" x="16" y="16" width="1048" height="198" rx="10"/>
+        <text class="fnt" x="34" y="44">QUESTION FROM THE ORCHESTRATOR</text>
+        <text class="ink-b" x="34" y="72">Which retention period should the export default to?</text>
+        <rect class="acc-soft" x="34" y="92" width="300" height="70" rx="10"/>
+        <text class="acc-t" x="50" y="118">A · 30 days</text><text class="fnt" x="236" y="118">RECOMMENDED</text>
+        <text class="mut" x="50" y="140">Matches the current backup window.</text>
+        <rect class="bg" x="346" y="92" width="300" height="70" rx="10"/><rect class="ln" x="346" y="92" width="300" height="70" rx="10"/>
+        <text class="ink-b" x="362" y="118">B · 90 days</text>
+        <text class="mut" x="362" y="140">Covers one quarter of audits.</text>
+        <rect class="bg" x="658" y="92" width="300" height="70" rx="10"/><rect class="ln" x="658" y="92" width="300" height="70" rx="10"/>
+        <text class="ink-b" x="674" y="118">C · Keep until deleted</text>
+        <text class="mut" x="674" y="140">No automatic removal.</text>
+        <rect class="bg" x="34" y="174" width="924" height="28" rx="8"/><rect class="ln" x="34" y="174" width="924" height="28" rx="8"/>
+        <text class="mut" x="48" y="193">Other answer…</text>
+      </svg>
+      <figcaption>Mockup 3. A question with two to six options and one recommended choice. The click is sent as the next user message with a structured answer, so the transcript records the decision.</figcaption>
+    </figure>
+  </section>
+
+  <section id="alternatives" data-concept-section="alternatives" data-document-section="alternatives">
+    <h2><span class="number">04</span> Alternatives</h2>
+    <h3>Turn runtime</h3>
+    <p>Every capability above rests on how a turn runs. Today a turn is one <code>codex exec --experimental-json --sandbox read-only</code> process with a 5-minute timeout. Its prompt carries the transcript.</p>
+    <div class="variant-grid">
+      <article class="variant"><h3>R-A · Stream the one-shot process</h3><p>Keep <code>codex exec</code>. Read its JSON events line by line, map them to step and text events with the mapping that task runs already use, and push them over the existing context hub. The send route returns a turn id at once. Stop kills the process tree. A message during a turn queues as a follow-up; "Send now" stops the turn and starts a new one that carries the partial answer.</p><p class="dim">Smallest change; same sandbox, same quota admission, same remote-runner path. It cannot inject a message into a running model call.</p></article>
+      <article class="variant"><h3>R-B · Persistent Codex app-server session per context</h3><p>Hold one long-lived Codex app-server session per chat context and drive turns, interruption and approvals through its protocol.</p><p class="dim">Closest to Claude Code's mid-turn behaviour, but it adds a new long-lived process type, a session lifecycle per context, restart recovery and a second integration beside the one-shot registry. The repository has no app-server integration today.</p></article>
+      <article class="variant"><h3>R-C · Direct provider API with an own tool loop</h3><p>Call the provider's API from the backend and implement the tool loop (read board, search Wiki, propose action) in the Studio.</p><p class="dim">Full control and true token streaming. It needs API keys and pay-per-use billing, and a third execution path beside cards and CLI one-shots. It also bypasses the subscription CLIs that the rest of the Studio uses.</p></article>
+    </div>
+    <h3>How the chat acts</h3>
+    <div class="variant-grid">
+      <article class="variant"><h3>X-A · Typed proposals, executed by the Studio after confirmation</h3><p>The model emits a fenced <code>studio-action</code> block (kind, arguments, rationale). The backend validates it against an allow-list and the caller's permissions, the sheet shows it as an approval block, and the user's click executes it through the existing REST route. The sandbox stays read-only.</p></article>
+      <article class="variant"><h3>X-B · Give the model <code>studio-op</code> in a writable sandbox</h3><p>Put a Studio token into the sandbox and let the model call <code>studio-op</code>. It would be fast to build, but a prompt-injected Wiki page or card text could act with the user's credential. Confirmation would depend on the model's good behaviour, not on the product.</p></article>
+      <article class="variant"><h3>X-C · Studio actions as MCP tools for the CLI</h3><p>Expose the actions as MCP tools. This is structured, but <code>codex exec</code> runs non-interactively, so approval would again need a Studio-side gate. It fits later, together with R-B.</p></article>
+    </div>
+    <figure>
+      <svg class="diagram" viewBox="0 0 680 250" role="img" aria-labelledby="d1-title d1-desc">
+        <title id="d1-title">Recommended turn flow</title>
+        <desc id="d1-desc">The side sheet posts a turn and receives a turn id. The backend turn service starts codex exec, reads its JSON lines and publishes step and text events through the context hub back to the sheet. A stop request kills the process. Action proposals return to the sheet as approval blocks; on approval the sheet calls the Studio REST API.</desc>
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="arrow-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-a" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+        <rect class="box-r" x="10" y="20" width="160" height="200" rx="10"/>
+        <text class="t" x="24" y="46">Side sheet</text>
+        <text class="s" x="24" y="66">coding-agent-chat 0.6</text>
+        <text class="s" x="24" y="104">steps · text · Stop</text>
+        <text class="s" x="24" y="124">queued follow-ups</text>
+        <text class="s" x="24" y="144">approval blocks</text>
+        <text class="s" x="24" y="164">option questions</text>
+        <rect class="box-a" x="260" y="20" width="180" height="120" rx="10"/>
+        <text class="t" x="274" y="46">Chat turn service</text>
+        <text class="s" x="274" y="66">per-context gate</text>
+        <text class="s" x="274" y="86">event log per turn</text>
+        <text class="s" x="274" y="106">action validator</text>
+        <rect class="box-r" x="520" y="20" width="150" height="120" rx="10"/>
+        <text class="t" x="534" y="46">codex exec</text>
+        <text class="s" x="534" y="66">--experimental-json</text>
+        <text class="s" x="534" y="86">--sandbox read-only</text>
+        <rect class="box-r" x="260" y="170" width="410" height="50" rx="10"/>
+        <text class="t" x="274" y="192">Studio REST API</text>
+        <text class="s" x="274" y="210">/api/tasks · /move · workbenches/{id}/document · document routes</text>
+        <path class="arr-a" d="M170,56 L258,56"/><text class="s" x="182" y="50">POST turn</text>
+        <path class="arr-a" d="M258,96 L172,96"/><text class="s" x="180" y="90">hub events</text>
+        <path class="arr" d="M440,56 L518,56"/><text class="s" x="452" y="50">start</text>
+        <path class="arr" d="M518,96 L442,96"/><text class="s" x="448" y="90">JSON lines</text>
+        <path class="arr" d="M170,196 L258,196"/><text class="s" x="180" y="188">on approve</text>
+      </svg>
+      <figcaption>Recommended flow (R-A with X-A). The model reads; the Studio acts, and only after the user approves.</figcaption>
+    </figure>
+  </section>
+
+  <section id="recommendation" data-concept-section="recommendation" data-document-section="recommendation">
+    <h2><span class="number">05</span> Recommendation</h2>
+    <div class="callout" data-tone="accent">
+      <h3>Recommended default</h3>
+      <p><b>R-A with X-A.</b> Make the existing one-shot turn observable and stoppable, run it asynchronously behind a per-context gate, and let the chat act only through typed proposals that the user confirms and the Studio executes. This delivers the four things the Owner misses most (streaming steps, stop, writing during a turn, acting) without a new process type, a new credential in the sandbox, or a new billing path.</p>
+      <p>R-B stays open as a later step. Once the event model of CH-1 exists, a persistent session can feed the same events.</p>
+    </div>
+    <h3>Slices in order of value</h3>
+    <p>The order follows the Owner's list. The per-context gate (CH-4) moves up because it is small and removed the largest single delay in the measurement. Library slices belong in the <code>coding-agent-chat</code> repository (<code>github.com/agent-orc/chat</code>, English, its own release); Studio slices belong in this repository.</p>
+    <table>
+      <thead><tr><th>Slice</th><th>What the Owner gets</th><th>Where</th><th>Needs first</th></tr></thead>
+      <tbody>
+        <tr><td>CH-1</td><td>Turns run asynchronously, publish step and text events, and can be stopped.</td><td>Studio backend</td><td>none</td></tr>
+        <tr><td>CH-2</td><td>Library 0.5.0: Stop control, live step rows, streaming text, turn metadata; the Studio patches move upstream.</td><td>Library</td><td>none</td></tr>
+        <tr><td>CH-3</td><td>The sheet shows live steps, streamed text, Stop, and model, tokens and cost per turn.</td><td>Studio frontend</td><td>CH-1, CH-2</td></tr>
+        <tr><td>CH-4</td><td>Chats in different contexts no longer wait for each other.</td><td>Studio backend</td><td>CH-1</td></tr>
+        <tr><td>CH-5</td><td>Library 0.6.0: queued follow-ups, approval block, option question block, mermaid.</td><td>Library</td><td>CH-2</td></tr>
+        <tr><td>CH-6</td><td>Writing during a turn: queued follow-ups and "Send now".</td><td>Studio</td><td>CH-3, CH-5</td></tr>
+        <tr><td>CH-7</td><td>The chat acts: card create, move, continue, Dossier document, through confirmed proposals.</td><td>Studio</td><td>CH-3, CH-5</td></tr>
+        <tr><td>CH-8</td><td>Documents created in chat appear as Drafts, open inline, and publish on confirmation.</td><td>Studio</td><td>CH-7</td></tr>
+        <tr><td>CH-9</td><td>Structured questions with option buttons.</td><td>Studio</td><td>CH-3, CH-5</td></tr>
+        <tr><td>CH-10</td><td>Model choice through a configured allow-list, after the terms decision.</td><td>Studio</td><td>CH-3</td></tr>
+        <tr><td>CH-11</td><td>Image and text-file attachments.</td><td>Studio</td><td>CH-3</td></tr>
+      </tbody>
+    </table>
+    <h3>Risks</h3>
+    <ul>
+      <li><b>Permissions for an acting chat.</b> The chat reads Wiki pages, card prompts and Dossiers that anyone with write access can shape. An instruction hidden there could make the model propose a harmful action. Mitigation: the model holds no credential and can only propose. The backend validates each proposal against an allow-list and the caller's permissions. Moving a card to the accepted lane stays refused, as in <code>studio-op</code>. Every executed action is written to the operator log with the chat turn as its source. CH-7 includes an injection test.</li>
+      <li><b>Cost.</b> Streaming and stopping do not raise cost; stopping saves it. Parallel contexts (CH-4) raise peak quota use, so the global limit stays configurable and quota admission still applies. Actions that start runs spend quota and therefore always ask first. Cost per turn becomes visible with CH-3.</li>
+      <li><b>Provider terms.</b> The GPT-only rule came with commit <code>c599268170</code> (17 July 2026), and <code>docs/system/domains/runner.md</code> states it as "must never route this mode to Claude" without a reason. Subscription terms for headless use and for use inside third-party products are a plausible reason but are not documented, and this Dossier does not assess them. CH-10 therefore waits for decision CH-D4.</li>
+      <li><b>Two repositories.</b> The Studio patches the library at install time, and the model-selector patch refuses any version other than 0.4.1. CH-2 moves both patches upstream, and CH-3 deletes them in the same change as the version bump.</li>
+      <li><b>Orphaned processes.</b> A stop or a backend restart during a turn must not leave a Codex process running. CH-1 kills the process tree and marks interrupted turns as stopped on restart.</li>
+    </ul>
+  </section>
+
+  <section id="evidence" data-concept-section="evidence" data-document-section="evidence">
+    <h2><span class="number">06</span> Evidence</h2>
+    <p>Code observations come from develop at <code>2bc014b29d</code>, read on 7 December 2026. Screenshots come from the isolated pinned ADR-0056 demo stack, booted from this worktree with <code>scripts/worktree-test-stack.sh up --demo --with-frontend</code> and driven by a Playwright spec, which is kept as <a href="evidence/chat-capture.spec.ts.txt"><code>evidence/chat-capture.spec.ts.txt</code></a>. Every state shown is real: the seeded transcript, the live model picker, and a real turn sent through the composer. The dev-only NG0919 dialog of <code>ng serve</code> was dismissed before each capture.</p>
+
+    <figure class="evidence-figure media-breakout">
+      <div class="evidence-captures">
+        <div class="evidence-capture">
+          <span class="capture-theme">Light</span>
+          <img src="assets/chat-reply-in-progress-light--pinned.png" alt="Orchestrator side sheet for Demo App while a reply runs: the question is shown, below it a Working strip reading Agent is active on this task, and the composer with a dimmed send button showing three dots.">
+          <span class="figure-annotation">No steps, no stop: only "Working"</span>
+        </div>
+        <div class="evidence-capture">
+          <span class="capture-theme">Dark</span>
+          <img src="assets/chat-reply-in-progress-dark--pinned.png" alt="The same side sheet in the dark theme while the reply runs, with the Working strip and the disabled composer.">
+        </div>
+      </div>
+      <figcaption>
+        <span class="figure-claim"><b>Figure 1.</b> While a reply runs, the sheet shows only a generic "Working" strip. The composer is disabled, its send button shows "…", and there is no stop control and no step list.</span>
+        <span class="figure-as-of">
+          <span><b>Light:</b> captured <time datetime="2026-12-07">7 December 2026</time>, pinned demo stack, develop <code>2bc014b29d</code>, real turn in flight.</span>
+          <span><b>Dark:</b> captured <time datetime="2026-12-07">7 December 2026</time>, same turn and source.</span>
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="evidence-figure media-breakout">
+      <div class="evidence-captures">
+        <div class="evidence-capture">
+          <span class="capture-theme">Light</span>
+          <img src="assets/chat-model-picker-gpt-only-light--pinned.png" alt="Configure agent popover over the side sheet: Claude Code and Gemini tiles are greyed with the text Unavailable in this GPT-only chat; Codex is selected with model CLI default.">
+          <span class="figure-annotation">Claude Code and Gemini disabled</span>
+        </div>
+        <div class="evidence-capture">
+          <span class="capture-theme">Dark</span>
+          <img src="assets/chat-model-picker-gpt-only-dark--pinned.png" alt="The same Configure agent popover in the dark theme with the two disabled CLI tiles.">
+        </div>
+      </div>
+      <figcaption>
+        <span class="figure-claim"><b>Figure 2.</b> The composer's model picker offers only Codex. Claude Code and Gemini are marked "Unavailable in this GPT-only chat".</span>
+        <span class="figure-as-of">
+          <span><b>Light:</b> captured <time datetime="2026-12-07">7 December 2026</time>, pinned demo stack, develop <code>2bc014b29d</code>.</span>
+          <span><b>Dark:</b> captured <time datetime="2026-12-07">7 December 2026</time>, same source.</span>
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="evidence-figure media-breakout">
+      <div class="evidence-captures">
+        <div class="evidence-capture">
+          <span class="capture-theme">Light</span>
+          <img src="assets/chat-reply-arrived-light--pinned.png" alt="The finished reply in the side sheet: a table of escalated cards with DEMO card chips, lanes and times, explanatory paragraphs, a Used context receipt with six sources, and a usage header reading model incomplete and duration incomplete.">
+          <span class="figure-annotation">Tables and card chips render</span>
+        </div>
+        <div class="evidence-capture">
+          <span class="capture-theme">Dark</span>
+          <img src="assets/chat-reply-arrived-dark--pinned.png" alt="The same finished reply in the dark theme.">
+        </div>
+      </div>
+      <figcaption>
+        <span class="figure-claim"><b>Figure 3.</b> The finished answer renders a Markdown table with clickable card chips and a context receipt. The usage header still reads "model incomplete" and "duration incomplete", although the turn stored both.</span>
+        <span class="figure-as-of">
+          <span><b>Light:</b> captured <time datetime="2026-12-07">7 December 2026</time>, pinned demo stack, develop <code>2bc014b29d</code>, the same real turn after it finished.</span>
+          <span><b>Dark:</b> captured <time datetime="2026-12-07">7 December 2026</time>, same source.</span>
+        </span>
+      </figcaption>
+    </figure>
+
+    <div class="evidence-list">
+      <a class="evidence" href="#comparison"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>No streaming</b><small>The frontend posts once and waits (<code>task.service.ts:3230-3256</code>); <code>CodexOneShot.cs:65</code> reads stdout to the end. Other updates come from a 30 s history poll and a 2 s queue poll.</small></span></a>
+      <a class="evidence" href="#comparison"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>No stop, no mid-turn input</b><small>No cancel route for chat turns. Composer disabled at <code>orchestrator-side-sheet.component.html:209</code>. The library 0.4.1 has no stop output.</small></span></a>
+      <a class="evidence" href="#comparison"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>An unused async turn service exists</b><small><code>OrchestratorTurnService</code> queues turns and can park a context, cancelling its active turn (<code>/api/orchestrator/sessions/.../turns</code> and <code>/park</code>). The decision queue uses it; the side sheet does not. CH-1 checks whether to build on it.</small></span></a>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Process-wide queue</b><small>A burst of six turns from three contexts waited 0.1, 3.9, 10.2, 15.0, 21.4 and 26.2 s. Data: <a href="evidence/chat-turn-measurements-2026-12-07.json">chat-turn-measurements-2026-12-07.json</a>, script: <a href="evidence/measure-chat-turns.py">measure-chat-turns.py</a>.</small></span></div>
+      <a class="evidence" href="#alternatives"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Read-only by sandbox and prompt</b><small><code>codex exec --sandbox read-only</code> (<code>CodexOneShot.cs:138-149</code>) and the preamble at <code>OrchestratorChat.cs:1693-1697</code>.</small></span></a>
+      <a class="evidence" href="#recommendation"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>GPT-only without a recorded reason</b><small>Commit <code>c599268170</code> introduced the check and the runner-domain sentence. No document gives the reason.</small></span></a>
+      <a class="evidence" href="#measurements"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b>Production is slower than the sample</b><small>The runner host executed <code>claude-haiku-5-5</code> for a <code>gpt-6.2-sol</code> request. The Owner's baseline must come from the baseline script on the production installation.</small></span></a>
+      <a class="evidence" href="#target-design"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b>Mockups 1 to 3</b><small>Drawn as SVG with the article tokens. They are not product captures.</small></span></a>
+    </div>
+  </section>
+
+  <section id="open-decisions" data-concept-section="open-decisions" data-document-section="open-decisions">
+    <h2><span class="number">07</span> Open decisions</h2>
+    <p>Each decision has a recommended working option. Implementation cards use it unless the Owner records another option.</p>
+    <table>
+      <thead><tr><th>Decision</th><th>Options</th><th>Recommendation</th></tr></thead>
+      <tbody>
+        <tr><td><b>CH-D1 · Turn runtime</b></td><td>A. Stream the one-shot <code>codex exec</code>. B. Persistent app-server session per context. C. Direct provider API with an own tool loop.</td><td><b>A.</b> Smallest change on the existing sandbox, quota admission and remote path. B can later feed the same events.</td></tr>
+        <tr><td><b>CH-D2 · How the chat acts</b></td><td>A. Typed proposals executed by the Studio after confirmation. B. <code>studio-op</code> with a token inside the sandbox. C. MCP tools for the CLI.</td><td><b>A.</b> No credential near the model, and confirmation is enforced by the product.</td></tr>
+        <tr><td><b>CH-D3 · Which actions ask first</b></td><td>A. Drafts (a Backlog card, a document Draft) run on one click with Undo; moves, continues, publications and goal changes ask with a confirmation step. B. Every action asks. C. Permission modes like Claude Code (ask, accept drafts, plan only).</td><td><b>A.</b> This matches the first rule in <code>docs/concepts/orchestrator-chat.md</code>. C can follow once A has been used.</td></tr>
+        <tr><td><b>CH-D4 · Model choice</b></td><td>A. Stay GPT-only until the Owner has checked the provider terms; meanwhile make the allow-list configurable and show model mismatches. B. Open Claude via the Claude Code CLI now. C. Open other models only through API keys.</td><td><b>A.</b> The reason for the rule is not recorded, and opening it without the terms check risks the subscriptions.</td></tr>
+        <tr><td><b>CH-D5 · Concurrency</b></td><td>A. Serial per context, with a global limit of 2 by default. B. Keep one process-wide gate. C. No global limit.</td><td><b>A.</b> Removes the measured 26 s waits and keeps a bound on quota.</td></tr>
+        <tr><td><b>CH-D6 · Messages during a turn</b></td><td>A. Queue as a follow-up, sent automatically after the turn; "Send now" stops and continues. B. Always interrupt at once. C. Keep the composer locked.</td><td><b>A.</b> It is what R-A can do reliably, and it keeps the user in control.</td></tr>
+        <tr><td><b>CH-D7 · Library or Studio</b></td><td>A. Generic chat parts (Stop, steps, follow-ups, approval block, option block, mermaid) in <code>coding-agent-chat</code>; Studio-specific parts (actions, Drafts, routes) in the Studio. B. Everything in the Studio.</td><td><b>A.</b> The library already owns the conversation and composer, and the Studio's install-time patches show the cost of B.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2><span class="number">08</span> Implementation</h2>
+    <p>Delivery slices append their current implementation status here. Decision content above remains unchanged. Each slice is one <code>workbench.json</code> <code>implementationTasks</code> entry with a bounded <code>acceptanceScope</code>.</p>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+</body>
+</html>
