@@ -1233,6 +1233,9 @@ public sealed class ProviderAuthProbe
     /// </summary>
     private ProviderAuthStatus Annotate(string cliBinary, ProviderAuthStatus status)
     {
+        if (RunnerCapabilityProbe.Provider(cliBinary) == "claude"
+            && _credentialFreshness(cliBinary).SignInKind is { } kind)
+            status = status with { Detail = $"{status.Detail} Sign-in kind: {kind}." };
         var session = _statusSessionActive.GetValueOrDefault(cliBinary);
         if (!session || status.Outcome != ProviderProbeOutcome.Indeterminate)
         {
@@ -1354,12 +1357,22 @@ public sealed class ProviderAuthProbe
                     }
                     runEvidenceVersion = _runEvidenceVersions.GetValueOrDefault(cliBinary);
                     decision = Decide(previous, observation, _negativeConfirmations, _clock(), _unknownLimitTtl);
+                    if (previous?.Status.Signal is ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal
+                        && observation.Kind != ProviderAuthObservationKind.CredentialInvalid
+                        && (_realLauncher is not null || observation.Kind != ProviderAuthObservationKind.Authenticated))
+                        decision = previous with { LastAttemptAt = _clock(), Status = previous.Status with
+                        {
+                            EffectiveSource = observation.EffectiveSource,
+                            CredentialGeneration = observation.CredentialGeneration,
+                            LastRealSuccessAt = null,
+                        } };
                     var sourceDecision = ProviderProbeClassifier.Classify(new ProviderProbeRequest(
                         RunnerCapabilityProbe.Provider(cliBinary), "configured",
                         RunnerCapabilityProbe.Provider(cliBinary) == "codex" ? "codex-exec" : "claude-code",
                         observation.EffectiveSource, observation.CredentialGeneration, _clock(),
                         ExplicitNonRefreshableExpiry: observation.ExpiresAt));
-                    if (sourceDecision.Outcome == ProviderProbeOutcome.CredentialInvalid)
+                    if (sourceDecision.Outcome == ProviderProbeOutcome.CredentialInvalid
+                        && decision.Status.Signal is not (ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal))
                         decision = decision with { Status = decision.Status with
                         {
                             Outcome = ProviderProbeOutcome.CredentialInvalid,
@@ -1374,7 +1387,9 @@ public sealed class ProviderAuthProbe
                 }
                 LogTransition(cliBinary, previous, decision, observation);
                 return await MaybeRealRequestAsync(cliBinary, decision.Status,
-                    observation.Kind == ProviderAuthObservationKind.Unauthorized, runEvidenceVersion, ct);
+                    observation.Kind == ProviderAuthObservationKind.Unauthorized, runEvidenceVersion, ct,
+                    recoveryFromSignInFailure: decision.Status.Signal is ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal
+                        && observation.Kind == ProviderAuthObservationKind.Authenticated);
             }
             finally { gate.Release(); }
         }
@@ -1386,7 +1401,7 @@ public sealed class ProviderAuthProbe
 
     private async Task<ProviderAuthStatus> MaybeRealRequestAsync(
         string cliBinary, ProviderAuthStatus status, bool statusUnauthorized, long runEvidenceVersion,
-        CancellationToken ct)
+        CancellationToken ct, bool recoveryFromSignInFailure = false)
     {
         ProviderAuthLauncher? launcher;
         ProviderStatusIncidentAdapter? incidents;
@@ -1402,14 +1417,14 @@ public sealed class ProviderAuthProbe
             hostId = _hostId;
         }
         if (launcher is null || status.Status == Limited
-            || status.Outcome == ProviderProbeOutcome.CredentialInvalid) return status;
+            || status.Outcome == ProviderProbeOutcome.CredentialInvalid && !recoveryFromSignInFailure) return status;
         var provider = RunnerCapabilityProbe.Provider(cliBinary);
         // AGT-3948: any outcome other than a proven success needs a real
         // request to clear it. A status command only proves the login, so
         // before this a degraded or indeterminate binding waited for a canary
         // permit and then for the daily budget, and only a restart cleared it.
-        var recovery = status.Outcome != ProviderProbeOutcome.Healthy
-            && status.Status is Ready or Degraded;
+        var recovery = recoveryFromSignInFailure || (status.Outcome != ProviderProbeOutcome.Healthy
+            && status.Status is Ready or Degraded);
         var now = _clock();
         RealRequestPacing? pacing;
         lock (_sync)
@@ -1548,11 +1563,17 @@ public sealed class ProviderAuthProbe
         else if (pacing is not null)
             log?.Invoke($"provider-auth recovery request succeeded provider={provider} "
                 + $"failedRequests={pacing.Failures}");
-        var updated = status with
+        var expired = provider == "claude" && decision.Detail == ProviderAccessClassifier.ClaudeSignInExpiredDetail;
+        var updated = recoveryFromSignInFailure && decision.Outcome != ProviderProbeOutcome.Healthy && !expired
+            ? status
+            : status with
         {
+            Status = expired ? Unavailable : recoveryFromSignInFailure ? Ready : status.Status,
+            ObservedAt = expired || recoveryFromSignInFailure ? _clock() : status.ObservedAt,
+            ProbeDegraded = recoveryFromSignInFailure ? false : status.ProbeDegraded,
             Outcome = decision.Outcome,
             Detail = decision.Detail,
-            Signal = decision.Outcome switch
+            Signal = expired ? ProviderAccessClassifier.SignInExpiredSignal : decision.Outcome switch
             {
                 ProviderProbeOutcome.CredentialInvalid => "credential_invalid",
                 ProviderProbeOutcome.ProviderIncident => "provider_incident",
@@ -1655,6 +1676,10 @@ public sealed class ProviderAuthProbe
             ExpiryProvenance = source.ExpiryProvenance,
         };
 
+        if (source.SignInKind == ProviderCredentialMonitor.InteractiveClaudeFile)
+            return WithSource(new ProviderAuthObservation(ProviderAuthObservationKind.CredentialInvalid,
+                ProviderAccessClassifier.InteractiveClaudeUnsupported, ProviderAccessClassifier.InteractiveSignInUnsupportedSignal));
+
         var arguments = AuthStatusArguments(provider);
         if (arguments is null)
             return WithSource(Indeterminate(
@@ -1680,7 +1705,11 @@ public sealed class ProviderAuthProbe
                 + Excerpt($"{exception.GetType().Name}: {exception.Message}")));
         }
 
-        var observation = Interpret(command, result);
+        var observation = provider == "claude" && !LooksLikeAgentStreamOutput(result.StdOut)
+            && ProviderAccessClassifier.IsClaudeSignInExpired(result.ExitCode, result.StdOut, result.StdErr, statusProbe: true)
+            ? new ProviderAuthObservation(ProviderAuthObservationKind.CredentialInvalid,
+                ProviderAccessClassifier.ClaudeSignInExpiredDetail, ProviderAccessClassifier.SignInExpiredSignal)
+            : Interpret(command, result);
         var freshness = source;
         // Only a verified login expiry drives the warning; a native
         // access-token hint is refreshed by the CLI and is not login expiry.
@@ -1787,6 +1816,7 @@ public sealed class ProviderAuthProbe
             lock (_sync)
             {
                 if (_observed.TryGetValue(cliBinary, out var last)
+                    && last.Status.Signal is not (ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal)
                     && (last.Status.CredentialGeneration is null
                         || last.Status.CredentialGeneration == credentialGeneration))
                 {
@@ -1830,7 +1860,18 @@ public sealed class ProviderAuthProbe
             result.StdOut,
             result.StdErr,
             observedAt: _clock());
-        ProviderAuthObservation? observation = evidence.Kind switch
+        var expired = RunnerCapabilityProbe.Provider(cliBinary) == "claude"
+            && ProviderAccessClassifier.IsClaudeSignInExpired(result.ExitCode, result.StdOut, result.StdErr);
+        var source = expired ? _credentialFreshness(cliBinary) : null;
+        ProviderAuthObservation? observation = expired
+            ? new(ProviderAuthObservationKind.CredentialInvalid,
+                source?.SignInKind == ProviderCredentialMonitor.InteractiveClaudeFile
+                    ? ProviderAccessClassifier.InteractiveClaudeUnsupported : ProviderAccessClassifier.ClaudeSignInExpiredDetail,
+                source?.SignInKind == ProviderCredentialMonitor.InteractiveClaudeFile
+                    ? ProviderAccessClassifier.InteractiveSignInUnsupportedSignal : ProviderAccessClassifier.SignInExpiredSignal,
+                EffectiveSource: source!.EffectiveSource, CredentialGeneration: source.CredentialGeneration,
+                NativeFileShadowed: source.NativeFileShadowed)
+            : evidence.Kind switch
         {
             ProviderAccessEvidenceKind.AuthenticationFailure => new ProviderAuthObservation(
                 ProviderAuthObservationKind.Unauthorized,
@@ -1857,6 +1898,8 @@ public sealed class ProviderAuthProbe
         lock (_sync)
         {
             _observed.TryGetValue(cliBinary, out previous);
+            if (!expired && previous?.Status.Signal is (ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal))
+                return Annotate(cliBinary, previous.Status);
             // Earlier requests can still be running when the provider refuses a new
             // launch at the usage window. Keep the counter-evidence rule for ambiguous limits.
             var windowRefused = usageRetry.HasValue
@@ -1936,6 +1979,11 @@ public sealed class ProviderAuthProbe
         DateTimeOffset observedAt,
         TimeSpan unknownLimitTtl)
     {
+        if (observation.Kind == ProviderAuthObservationKind.CredentialInvalid)
+            return new ProviderAuthCacheEntry(new ProviderAuthStatus(
+                Unavailable, observation.Detail, observedAt, Signal: observation.Signal,
+                EffectiveSource: observation.EffectiveSource, CredentialGeneration: observation.CredentialGeneration,
+                NativeFileShadowed: observation.NativeFileShadowed, Outcome: ProviderProbeOutcome.CredentialInvalid), 0);
         if (observation.Kind == ProviderAuthObservationKind.Authenticated)
         {
             if (previous?.Status.Status == Limited
@@ -1971,6 +2019,7 @@ public sealed class ProviderAuthProbe
                         ? previous.Status.LastRealSuccessAt : null,
                     Outcome: previous?.Status.EffectiveSource == observation.EffectiveSource
                         && previous.Status.CredentialGeneration == observation.CredentialGeneration
+                        && previous.Status.Signal is not (ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal)
                         ? previous.Status.Outcome : ProviderProbeOutcome.Indeterminate),
                 0, observedAt);
         }
@@ -2206,6 +2255,7 @@ internal enum ProviderAuthObservationKind
     Transient,
     Indeterminate,
     Unauthorized,
+    CredentialInvalid,
     BinaryMissing,
 }
 

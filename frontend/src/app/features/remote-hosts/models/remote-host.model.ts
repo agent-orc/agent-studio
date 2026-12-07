@@ -226,7 +226,7 @@ export interface RemoteHostCapabilityHealth {
   httpStatus?: number | null;
   request?: string | null;
   /** Typed provider condition. A ready transient state retains last-good admission. */
-  signal?: 'ok' | 'transient-auth-error' | 'rate-limited' | 'signed-out' | 'credentials-expiring' | 'binary-missing'
+  signal?: 'ok' | 'transient-auth-error' | 'rate-limited' | 'signed-out' | 'credentials-expiring' | 'binary-missing' | 'sign-in-expired' | 'interactive-sign-in-unsupported'
     | 'healthy' | 'indeterminate' | 'credential_invalid' | 'provider_incident' | 'quota_exhausted' | 'network_failure' | null;
   /** Negotiated credential-health-v2 fields. Older hosts omit them. */
   healthOutcome?: ProviderHealthOutcome | null;

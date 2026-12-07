@@ -1944,6 +1944,8 @@ public static class LeaseEndpoints
                     req.TaskKey, reportedOutcome, TaskStates.Progress, $"No task '{req.TaskKey}'."));
 
             var outcome = reportedOutcome.Trim().ToLowerInvariant();
+            var providerSignInExpired = req.OutcomeDecision?.Outcome
+                == AgentStudio.TaskServer.Contracts.ExecutionOutcomeKind.ProviderSignInExpired;
             var modelCapacity = req.OutcomeDecision?.Outcome
                 == AgentStudio.TaskServer.Contracts.ExecutionOutcomeKind.TransientModelCapacity;
             var providerRejection = req.OutcomeDecision?.Outcome
@@ -2804,7 +2806,8 @@ public static class LeaseEndpoints
                 evt.Details is not null
                 && evt.Details.TryGetValue("idempotencyKey", out var recordedKey)
                 && string.Equals(recordedKey, completionKey, StringComparison.Ordinal));
-            var runSummary = providerRejection is not null
+            var runSummary = providerSignInExpired ? req.OutcomeDecision!.Detail
+                : providerRejection is not null
                              && providerRejectionPlan?.Action == ProviderRejectionContinuationAction.StartContinuation
                              && providerRejectionPlan.Fallback is { } summaryFallback
                 ? $"Provider refused the request ({ProviderRejectionContinuationPolicy.Describe(providerRejection)}); continued on {summaryFallback.ToModel}."
@@ -3375,7 +3378,7 @@ public static class LeaseEndpoints
             var hasRecoveryResult = !string.IsNullOrWhiteSpace(recoveryRef)
                 && ReviewSubjectStore.IsValidResultSha(recoverySha);
             var recoveryBaseSaved = !resolutionReported;
-            if (outcome is "mechanicalfallback" or "transientfailure"
+            if (!providerSignInExpired && outcome is ("mechanicalfallback" or "transientfailure")
                 && hasRecoveryResult)
             {
                 var ready = scanner.FindJob(task.Id, task.WatchPath) ?? task;

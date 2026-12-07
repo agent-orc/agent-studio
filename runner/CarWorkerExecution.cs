@@ -130,6 +130,14 @@ internal static class CarWorkerExecution
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType);
 
+        if (cliType == CliSelection.ClaudeCli
+            && (unattendedCoding || CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
+            && ProviderCredentialMonitor.Inspect("claude").SignInKind == ProviderCredentialMonitor.InteractiveClaudeFile)
+        {
+            append("system", ProviderAccessClassifier.InteractiveClaudeUnsupported);
+            return (new ProcessResult(1, "", ProviderAccessClassifier.InteractiveClaudeUnsupported), false, false);
+        }
+
         var cleanContext = borrowedCleanContext;
         if (cleanContext is null && CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
         {

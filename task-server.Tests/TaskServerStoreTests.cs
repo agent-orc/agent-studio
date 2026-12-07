@@ -13,6 +13,86 @@ namespace TaskServer.Tests;
 public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture) : IClassFixture<InitializedStoreFixture>
 {
     private readonly InitializedStoreFixture _fixture = fixture;
+    [Fact]
+    public async Task Expired_Claude_sign_in_refunds_the_round_and_only_holds_that_provider_until_a_canary_passes()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 7, 9, 14, 0, TimeSpan.Zero));
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        var round = await store.SubmitContinuationIntentAsync(project.ProjectId, task.TaskId,
+            new ContinuationIntentRequest(1, "retry-sign-in", task.Version,
+                "Continue this round.", "claude-sonnet-5", "claude", "high", "continue", "automatic review follow-up"),
+            "system", default);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(store, clock.GetUtcNow().UtcDateTime);
+        var capability = CapabilityProtocol.ProviderAuthentication("claude");
+
+        Task AdvertiseHealthyAsync(long generation)
+        {
+            var now = clock.GetUtcNow().UtcDateTime;
+            return store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+                "runner-a", "instance-a", 2, now, 900, generation,
+                [new AdvertisedCapabilityDto(capability, "provider-auth", "ready",
+                    CredentialGeneration: "login-1", CredentialObservedAt: now, LastRealSuccessAt: now,
+                    EffectiveSource: "environment-file", HealthOutcome: "healthy",
+                    CredentialHealth: "valid", ServiceAvailability: "available")],
+                CredentialHealthVersion: 2), "runner-a", default);
+        }
+
+        await AdvertiseHealthyAsync(2);
+        var first = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        Assert.Equal("claimed", first.Status);
+        Assert.Equal(round.CommandId, first.ContinuationIntent?.Receipt.CommandId);
+        await store.RenewLeaseAsync(first.Run!.RunId,
+            new LeaseRenewRequest("runner-a", "instance-a", first.Lease!.LeaseId, first.Lease.Fence,
+                StartedPromptSha256: first.FollowUp!.PromptSha256), "runner-a", default);
+        Assert.Equal("consumed", (await store.GetContinuationIntentAsync(
+            project.ProjectId, task.TaskId, round.CommandId, default))!.Status);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var decision = ExecutionOutcomeAdapter.Classify(new ExecutionRawFacts(
+            first.Run.RunId, ExecutionAttemptKind.Coding, ExitCode: 1,
+            StdErr: "OAuth session expired and could not be refreshed", EffectiveCliType: "claude"));
+        Assert.Equal(ExecutionOutcomeKind.ProviderSignInExpired, decision.Outcome);
+        await store.ReportCapabilityFailureAsync(new CapabilityFailureRequest(
+            "runner-a", "instance-a", capability, decision.Outcome.ToString(), decision.Detail!,
+            clock.GetUtcNow().UtcDateTime, "claude-expired", "run", first.Run.RunId, first.Lease.Fence),
+            "runner-a", default);
+        var completion = new CompleteRunRequest("runner-a", "instance-a", first.Lease.LeaseId,
+            first.Lease.Fence, decision.Outcome.ToString(), decision.Detail,
+            Sequence: 1, IdempotencyKey: "expired-sign-in", OutcomeDecision: decision);
+        await store.CompleteRunAsync(first.Run.RunId, completion, "test", default);
+        await store.CompleteRunAsync(first.Run.RunId, completion, "test", default);
+        Assert.Equal("2-ready", (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.State);
+        var refunded = (await store.GetContinuationIntentAsync(
+            project.ProjectId, task.TaskId, round.CommandId, default))!;
+        Assert.Equal("queued", refunded.Status);
+        Assert.Null(refunded.ConsumedAt);
+        Assert.Null(refunded.Fence);
+        var inventory = await store.GetCredentialInventoryAsync("owner", default);
+        Assert.Contains(inventory.Items, item => item.State == "missing" && item.Label.Contains("claude sign-in expired"));
+
+        var codex = await store.CreateTaskAsync(project.ProjectId,
+            new CreateTaskRequest("Independent Codex task", "Do the work", "2-ready"), "test", default);
+        await store.SetTaskCliTypeAsync(project.ProjectId, codex.TaskId,
+            new SetTaskCliTypeRequest("codex", 0), "test", default);
+        var other = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        Assert.Equal(codex.TaskId, other.Task?.TaskId);
+        Assert.NotEqual("claimed", (await store.ClaimAsync(
+            new ClaimRequest("runner-a", "instance-a"), "test", default)).Status);
+
+        clock.Advance(TimeSpan.FromSeconds(75));
+        Assert.Equal("canary", (await store.ReserveProviderCanaryAsync("runner-a", "instance-a", "claude", default)).Reason);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await AdvertiseHealthyAsync(3);
+        var resumed = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        Assert.Equal(task.TaskId, resumed.Task?.TaskId);
+        Assert.Equal(round.CommandId, resumed.ContinuationIntent?.Receipt.CommandId);
+        Assert.Equal(first.FollowUp.Prompt, resumed.FollowUp!.Prompt);
+    }
+
     [Theory]
     [InlineData(false, "claude-sonnet-5")]
     [InlineData(true, ClaudeCliRelease.Sonnet55)]

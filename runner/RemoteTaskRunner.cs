@@ -147,6 +147,18 @@ public sealed class RemoteTaskRunner
             return 3;
         }
 
+        var selection = CliSelection.Resolve(_options, runSpec);
+        if (selection.CliType == CliSelection.ClaudeCli
+            && (ProviderCredentialMonitor.Inspect(selection.FileName).SignInKind == ProviderCredentialMonitor.InteractiveClaudeFile
+                || ProviderAuthProbe.Shared.Current(selection.FileName).Signal is
+                    ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal))
+        {
+            _log($"coding claim returned before execution task={taskKey}: {ProviderAuthProbe.Shared.Current(selection.FileName).Detail}");
+            if (await ReleaseWithRetryAsync(lease, "provider-sign-in-unavailable"))
+                SettleRejectedPermit(hostPermit, pendingSlot);
+            return 2;
+        }
+
         var isProjectClone = !string.IsNullOrWhiteSpace(projectId);
         if (isProjectClone && string.IsNullOrWhiteSpace(repositoryUrl))
         {
@@ -2032,11 +2044,14 @@ public sealed class RemoteTaskRunner
                         stopDirectiveRecorded: stopped,
                         daemonShutdownRecorded: daemonShutdown.IsCancellationRequested,
                         credentialGeneration: completedGeneration, usageRetry: usageRetry);
-                    if (providerAccess.Kind == ProviderAccessEvidenceKind.AuthenticationFailure)
+                    var expiredSignIn = classified.Decision.Outcome == ExecutionOutcomeKind.ProviderSignInExpired;
+                    if (providerFailure && (expiredSignIn || providerAccess.Kind == ProviderAccessEvidenceKind.AuthenticationFailure))
                     {
                         var provider = invocation.CliType;
                         var claimId = outbox?.Authority.RunId;
-                        var diagnostic = ProviderAuthenticationFailureReason(providerAccess);
+                        var diagnostic = expiredSignIn
+                            ? classified.Decision.Detail!
+                            : ProviderAuthenticationFailureReason(providerAccess);
                         // Diagnosis only: the run's own classification and fenced
                         // completion below must survive a server that rejects or
                         // does not mount the capability route.
@@ -2044,7 +2059,7 @@ public sealed class RemoteTaskRunner
                             _client,
                             _log,
                             CapabilityProtocol.ProviderAuthentication(provider),
-                            "ProviderUnauthorized",
+                            expiredSignIn ? nameof(ExecutionOutcomeKind.ProviderSignInExpired) : "ProviderUnauthorized",
                             diagnostic,
                             $"provider-auth:{claimId ?? slot.Lease.LeaseId}:{slot.Lease.FencingToken}",
                             "run",
@@ -2053,7 +2068,7 @@ public sealed class RemoteTaskRunner
                             stopRun);
                         shipper.Add(
                             "system",
-                            $"[runner] capability-failure capability={CapabilityProtocol.ProviderAuthentication(provider)} classification=ProviderUnauthorized reason={diagnostic}");
+                            $"[runner] capability-failure capability={CapabilityProtocol.ProviderAuthentication(provider)} classification={(expiredSignIn ? nameof(ExecutionOutcomeKind.ProviderSignInExpired) : "ProviderUnauthorized")} reason={diagnostic}");
                     }
                     else if (providerAccess.Kind == ProviderAccessEvidenceKind.RateLimited
                              && providerAuth.Status == ProviderAuthProbe.Limited)
@@ -2393,6 +2408,8 @@ public sealed class RemoteTaskRunner
                 => new RunOutcome(
                     RunOutcomeKind.EnvironmentFailure,
                     DescribePreparationFailure(stdErr ?? string.Empty)),
+            ExecutionOutcomeKind.ProviderSignInExpired
+                => new RunOutcome(RunOutcomeKind.TransientFailure, typed.Detail),
             ExecutionOutcomeKind.TransientModelCapacity
                 => new RunOutcome(RunOutcomeKind.TransientFailure,
                     provider.FailureMessage ?? "Selected model remained at capacity after same-session retries."),

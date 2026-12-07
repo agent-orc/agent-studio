@@ -5102,7 +5102,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             var wholeHost = WholeHostCapabilities.Contains(capabilityKey);
             var consecutive = (previous?.ConsecutiveFailures ?? 0) + 1;
             var unauthorizedProvider = capabilityKey.StartsWith("provider-auth:", StringComparison.Ordinal)
-                && string.Equals(request.Classification, "ProviderUnauthorized", StringComparison.Ordinal);
+                && request.Classification is ("ProviderUnauthorized" or nameof(Contract.ExecutionOutcomeKind.ProviderSignInExpired));
             var sandboxUnavailable = capabilityKey == Contract.ReviewCapabilities.CodexCheckoutRead
                 && request.Classification == Contract.ReviewCheckoutReadPolicy.FailureClassification;
             var state = sandboxUnavailable || unauthorizedProvider || previous?.HealthState == Contract.CapabilityHealthStates.Draining
@@ -6076,7 +6076,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             return _registrations.Any(entry => entry.Value.HostId == runner.HostId
                 && _capabilityFailures.TryGetValue(entry.Key, out var failures)
                 && failures.TryGetValue(key, out var state)
-                && state.Classification == "ProviderUnauthorized"
+                && state.Classification is ("ProviderUnauthorized" or nameof(Contract.ExecutionOutcomeKind.ProviderSignInExpired))
                 && state.CooldownUntil > _time.GetUtcNow().UtcDateTime)
                 || _registrations.Any(entry => entry.Value.HostId == runner.HostId
                     && _capabilityStates.TryGetValue(entry.Key, out var snapshot)

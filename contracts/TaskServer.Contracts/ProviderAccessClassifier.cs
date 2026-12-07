@@ -98,6 +98,56 @@ public static partial class ProviderAccessClassifier
             observedAt: observedAt, localZone: localZone);
     }
 
+    public const string SignInExpiredSignal = "sign-in-expired";
+    public const string InteractiveSignInUnsupportedSignal = "interactive-sign-in-unsupported";
+    public const string InteractiveClaudeUnsupported =
+        "Interactive file sign-in is unavailable on managed Claude runners. Configure a long-lived CLAUDE_CODE_OAUTH_TOKEN.";
+    public const string ClaudeSignInExpiredDetail = "Claude sign-in expired. Renew the host's Claude credential.";
+
+    /// <summary>Recognizes Claude's login refusal before any model turn succeeded.</summary>
+    public static bool IsClaudeSignInExpired(int exitCode, string? stdout, string? stderr, bool statusProbe = false)
+    {
+        if (statusProbe && IsExpiredMessage(stdout)) return true;
+        if (exitCode == 0) return false;
+
+        var refused = IsExpiredMessage(stderr) || stderr?.Trim() == InteractiveClaudeUnsupported;
+        foreach (var line in (stdout ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(line);
+                var frame = document.RootElement;
+                if (frame.ValueKind != JsonValueKind.Object) continue;
+                var type = StringProperty(frame, "type");
+                if (type is "tool_use" or "tool_result") return false;
+                var error = StringProperty(frame, "error") == "authentication_failed";
+                if (type == "assistant" && !error) return false;
+                if (type == "result" && frame.TryGetProperty("num_turns", out var turns)
+                    && turns.ValueKind == JsonValueKind.Number && turns.TryGetInt32(out var count) && count > 1)
+                    return false;
+                if (type is "error" or "result" or "assistant")
+                    refused |= error || (frame.TryGetProperty("is_error", out var isError) && isError.ValueKind == JsonValueKind.True
+                        || StringProperty(frame, "subtype")?.StartsWith("error", StringComparison.OrdinalIgnoreCase) == true
+                        || type == "error")
+                        && IsExpiredMessage(StringProperty(frame, "result") ?? StringProperty(frame, "message"));
+            }
+            catch (JsonException)
+            {
+                // A failed Claude status command can also write a plain diagnostic.
+                if (statusProbe) refused |= IsExpiredMessage(line);
+            }
+        }
+        return refused;
+    }
+
+    private static bool IsExpiredMessage(string? text)
+        => text?.Contains("OAuth session expired", StringComparison.OrdinalIgnoreCase) == true
+            || text?.Contains("OAuth session could not be refreshed", StringComparison.OrdinalIgnoreCase) == true;
+
+    private static string? StringProperty(JsonElement frame, string name)
+        => frame.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() : null;
+
     private static readonly string[] RateLimitSignals =
     [
         "hit your session limit",

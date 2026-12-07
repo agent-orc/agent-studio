@@ -14,6 +14,57 @@ namespace AgentRunner.Tests;
 /// </summary>
 public sealed class ProviderAuthProbeTests
 {
+    [Fact]
+    public async Task Claude_status_reports_expired_session_as_unavailable()
+    {
+        var probe = Probe(Answers(1, stderr: "OAuth session expired and could not be refreshed"));
+        var result = await probe.RefreshAsync("claude", default);
+
+        Assert.Equal(ProviderAuthProbe.Unavailable, result.Status);
+        Assert.Equal(ProviderProbeOutcome.CredentialInvalid, result.Outcome);
+        Assert.Equal(ProviderAccessClassifier.SignInExpiredSignal, result.Signal);
+    }
+
+    [Fact]
+    public async Task Interactive_Claude_file_is_refused_before_any_probe_process_starts()
+    {
+        var probe = Probe((_, _, _) => throw new InvalidOperationException("The launcher must not be used."),
+            credentialFreshness: _ => new(null, null, "fixture", EffectiveSource: "native-cli-store",
+                SignInKind: ProviderCredentialMonitor.InteractiveClaudeFile));
+
+        var result = await probe.RefreshAsync("claude", default);
+
+        Assert.Equal(ProviderAuthProbe.Unavailable, result.Status);
+        Assert.Equal(ProviderAccessClassifier.InteractiveSignInUnsupportedSignal, result.Signal);
+        Assert.Contains("Configure a long-lived CLAUDE_CODE_OAUTH_TOKEN", result.Detail);
+        Assert.Contains("Sign-in kind: interactive file.", result.Detail);
+    }
+
+    [Fact]
+    public async Task Claude_run_refusal_stays_unavailable_until_a_real_probe_succeeds()
+    {
+        var valid = true;
+        var now = new DateTimeOffset(2026, 12, 7, 9, 14, 0, TimeSpan.Zero);
+        var probe = Probe(Answers(0, "Logged in"), clock: () => now);
+        probe.UseRealRequest((_, _, _) => Task.FromResult(valid
+            ? new ProcessResult(0, "OK", "")
+            : new ProcessResult(1, "", "connection refused")),
+            new ProviderStatusIncidentAdapter((_, _) => Task.FromResult("{}")));
+        Assert.Equal(ProviderProbeOutcome.Healthy, (await probe.RefreshAsync("claude", default)).Outcome);
+        Assert.Equal(ProviderProbeOutcome.Healthy, (await probe.RefreshAsync("codex", default)).Outcome);
+        valid = false;
+        var expired = probe.RecordProcessResult("claude",
+            new ProcessResult(1, "", "Failed to authenticate: OAuth session expired and could not be refreshed"));
+        Assert.Equal(ProviderAccessClassifier.SignInExpiredSignal, expired.Signal);
+        Assert.Equal(ProviderAuthProbe.Unavailable, (await probe.RefreshAsync("claude", default)).Status);
+        Assert.Equal(ProviderProbeOutcome.Healthy, probe.Current("codex").Outcome);
+        valid = true;
+        now += ProviderAuthProbe.RecoveryBackoffCeiling;
+        var recovered = await probe.RefreshAsync("claude", default);
+        Assert.Equal(ProviderAuthProbe.Ready, recovered.Status);
+        Assert.Equal(ProviderProbeOutcome.Healthy, recovered.Outcome);
+    }
+
     private static ProviderAuthLauncher Answers(int exitCode, string stdout = "", string stderr = "")
         => (_, _, _) => Task.FromResult(new ProcessResult(exitCode, stdout, stderr));
 
