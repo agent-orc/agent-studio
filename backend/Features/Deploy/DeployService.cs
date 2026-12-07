@@ -194,7 +194,9 @@ public sealed class DeployService
             var lastTerminal = develop.Runs.LastOrDefault(run => run.Status is "red" or "green");
             var held = _postMergeQuarantines?.Read(projectRecord.Id).Entries.Any(entry => entry.Kind == "held"
                 && AgentStudio.Runner.MonolithTransitionAdapter.QuarantineActive(entry, _clock.GetUtcNow())) == true;
+            // AGT-4760: a red receipt the owner lifted as an environment fault no longer stops develop.
             var lineStop = develop.LineStop ?? (lastTerminal?.TestVerdicts is null && lastTerminal?.Status == "red"
+                && develop.StopLifts.All(lift => lift.RunId != lastTerminal.Id)
                 ? "Legacy red develop receipt" : null);
             if (!AgentStudio.Runner.MonolithTransitionAdapter.MayReleaseQuarantines(lineStop, held))
                 return DeployOutcome<Release>.Conflict(

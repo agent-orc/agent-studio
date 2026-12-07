@@ -63,6 +63,8 @@ public sealed partial class MergeIntoDevelopRunner
     internal Func<string, string, string, IReadOnlyList<string>?> ReadPublicationPaths { get; set; }
     internal Action? AfterGateReceiptForTesting { get; set; }
     internal Action? AfterHandoffPushForTesting { get; set; }
+    /// <summary>AGT-4749: runs after a failed handoff publication is recorded, before rollback and release.</summary>
+    internal Action? AfterHandoffPublicationFailureForTesting { get; set; }
     internal Action? AfterGateRollbackForTesting { get; set; }
     private readonly TimeProvider _gateTime;
     private readonly TimeSpan? _preMainTimeout;
@@ -444,6 +446,16 @@ public sealed partial class MergeIntoDevelopRunner
                     developerRoot, branch, refMutationLease, ct, handoffOwner);
             var resumed = handoffOwner is not null && IntegrationGateJournal.Read(jobFolderPath) is { } current
                 && current.Owner == handoffOwner ? current : null;
+            if (resumed is { Handoff: { } replayed, Owner: { } replayOwner })
+            {
+                // AGT-4749: count the replay before anything can end it, so recovery
+                // settles a handoff whose replays never reach a conclusion.
+                IntegrationGateJournal.RecordHandoff(jobFolderPath, replayOwner,
+                    replayed with { Replays = replayed.Replays + 1 });
+                resumed = IntegrationGateJournal.Read(jobFolderPath);
+                IntegrationHandoffDecisions.Log(_logger, resumed!, resumed!.Handoff!, "replay", "verdict-recovered",
+                    $"replay {resumed.Handoff!.Replays} of {IntegrationHandoffDecisions.MaxReplays}");
+            }
 
             if (reviewSubject is not null
                 && _attemptAuthority is not null
@@ -1008,7 +1020,7 @@ public sealed partial class MergeIntoDevelopRunner
                 });
                 if (clean)
                 {
-                    SettleGateHandoff(custodyFolder, custody, refMutationLease);
+                    SettleGateHandoff(custodyFolder, custody, refMutationLease, "gate-result-superseded");
                     return MergeIntoIntegrationResult.Failed(
                         AcceptedIntegrationFailureCodes.StaleAttempt,
                         "The gate result was superseded by completion or published integration.");
@@ -1041,7 +1053,7 @@ public sealed partial class MergeIntoDevelopRunner
                 var rollback = RollBackSupersededPublication(repoRoot, fenceAnchors, out var clean,
                     preservePublishedCommits: custody?.Handoff is not null);
                 if (clean)
-                    SettleGateHandoff(custodyFolder, custody, refMutationLease);
+                    SettleGateHandoff(custodyFolder, custody, refMutationLease, "conflict-publication-refused");
                 return await ConcludeAsync(
                     project, jobId, jobFolderPath, watchPath, taskBranch, branch, strategy,
                     clean ? MergeIntoIntegrationResult.Failed(conflictApprovalError is null
@@ -1113,6 +1125,9 @@ public sealed partial class MergeIntoDevelopRunner
                             ? offLane
                             : $"Publication failed ({inlinePush.Status}); {repair?.Error ?? inlinePush.Error}");
                     approvedPushSha = null;
+                    if (custody is { Handoff: not null } && refMutationLease is not null)
+                        result = SettleFailedHandoffPublication(repoRoot, branch, custodyFolder, custody,
+                            refMutationLease, inlinePush, result);
                 }
             }
             if (noOpIntegration && sharedConflict?.Resolution is not null && conflictCard is not null
@@ -1156,16 +1171,30 @@ public sealed partial class MergeIntoDevelopRunner
                     environmentalRetries: 0);
             }
 
-            if (custody?.Handoff is not null
-                && (inlinePush is { Success: true } && _pipelineLog.Read(conclusionFolderPath)?.Steps
-                    .LastOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopStepId)
-                    is { Status: PipelineStepStatus.Passed, ApprovedIntegrationSha: { } ackSha }
-                    && ackSha == custody.GatedSha
-                    || IntegrationGateJournal.Read(custodyFolder)?.Phase == IntegrationGatePhase.RollbackCompleted
-                    || !string.Equals(_git.GetBranchTip(repoRoot, _git.IntegrationBaseRef(repoRoot, branch)),
-                        custody.GatedSha, StringComparison.OrdinalIgnoreCase)))
-                SettleGateHandoff(CaptureCancellationSubject(jobId, watchPath, custodyFolder, null).Folder,
-                    custody, refMutationLease);
+            if (custody?.Handoff is { } custodyHandoff)
+            {
+                var settleReason = inlinePush is { Success: true } && _pipelineLog.Read(conclusionFolderPath)?.Steps
+                        .LastOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopStepId)
+                        is { Status: PipelineStepStatus.Passed, ApprovedIntegrationSha: { } ackSha }
+                        && ackSha == custody.GatedSha
+                    ? "publication-confirmed"
+                    : IntegrationGateJournal.Read(custodyFolder)?.Phase == IntegrationGatePhase.RollbackCompleted
+                    ? "rollback-completed"
+                    : !string.Equals(_git.GetBranchTip(repoRoot, _git.IntegrationBaseRef(repoRoot, branch)),
+                        custody.GatedSha, StringComparison.OrdinalIgnoreCase)
+                    ? "lane-moved"
+                    : null;
+                if (settleReason is not null)
+                    SettleGateHandoff(CaptureCancellationSubject(jobId, watchPath, custodyFolder, null).Folder,
+                        custody, refMutationLease, settleReason);
+                else if (refMutationLease is not null && custody.Owner is { } keptOwner
+                    && RefMutationLeaseService.OwnsHandoff(refMutationLease, keptOwner, custodyHandoff.RefFence)
+                    && IntegrationGateJournal.Read(custodyFolder)?.Handoff?.PublicationFailure is null)
+                    // AGT-4749: still owned after this run; the handoff replay in
+                    // recovery finishes it within IntegrationHandoffDecisions.MaxReplays.
+                    IntegrationHandoffDecisions.Log(_logger, custody, custodyHandoff, "keep", "publication-unsettled",
+                        result.Error ?? result.Outcome.ToString());
+            }
 
             // Legacy and unwired paths keep the deferred push. Per-task code
             // integrations with the publication lease pushed before ConcludeAsync.
@@ -1185,6 +1214,29 @@ public sealed partial class MergeIntoDevelopRunner
             }
 
             return result;
+        }
+        catch (RefMutationLeaseService.RepositoryHoldException hold) when (hold.HandoffOwner is not null)
+        {
+            // AGT-4749: another delivery's integration handoff still owns the
+            // ref. That says nothing about this delivery, so it is the same
+            // host fault as an interrupted gate: the bounded ladder replays the
+            // unchanged delivery once recovery settles the handoff.
+            _logger.LogWarning(
+                "merge-into-develop refused by integration handoff project={Project} job={JobId} branch={Branch} handoffOwner={Owner} handoffFence={Fence} evidence={Evidence}",
+                project, jobId, integrationBranch, hold.HandoffOwner, hold.HandoffFence, hold.FencePath);
+            var held = MergeIntoIntegrationResult.Failed(
+                AcceptedIntegrationFailureCodes.GateInterrupted, HandoffHoldReason(integrationBranch, hold));
+            try
+            {
+                held = await ConcludeAsync(
+                    project, jobId, jobFolderPath, watchPath, UnresolvedDelivery, integrationBranch, strategy,
+                    held, null, null, startedAt, ct, raiseIntervention: false).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                SilentCatch.Note(ex, "MergeIntoDevelopRunner: recording is best-effort");
+            }
+            return held;
         }
         catch (Exception ex)
         {
@@ -1208,6 +1260,16 @@ public sealed partial class MergeIntoDevelopRunner
 
     /// <summary>Delivery label for a log line written before the delivery ref was resolved.</summary>
     private const string UnresolvedDelivery = "unresolved";
+
+    /// <summary>Start of the plain reason for a merge refused by another delivery's integration handoff (AGT-4749).</summary>
+    internal const string HandoffHoldReasonPrefix = "Integration handoff hold:";
+
+    internal static string HandoffHoldReason(string integrationBranch, RefMutationLeaseService.RepositoryHoldException hold)
+        => $"{HandoffHoldReasonPrefix} the {integrationBranch} ref is held by the integration handoff of owner "
+           + $"{hold.HandoffOwner} (fence {hold.HandoffFence?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}, "
+           + $"evidence {hold.FencePath}). Its gate run or publication has not settled yet. Nothing was merged; "
+           + "the same reviewed delivery is integrated again once interrupted-gate recovery releases the handoff, "
+           + "or with Retry integration.";
 
     /// <summary>
     /// The one exit of a merge attempt: names the typed failure code of an
@@ -2038,14 +2100,72 @@ public sealed partial class MergeIntoDevelopRunner
             || InvalidNetChangeGate(merge, sha, gate);
 
     private void SettleGateHandoff(string folder, IntegrationGateJournalEntry? journal,
-        RefMutationLeaseService.Lease? lease)
+        RefMutationLeaseService.Lease? lease, string reason)
     {
         if (lease is null || journal is not { Handoff: { } handoff, Owner: { } owner }
             || !RefMutationLeaseService.OwnsHandoff(lease, owner, handoff.RefFence)) return;
+        IntegrationHandoffDecisions.Log(_logger, journal, handoff, "release", reason);
         IntegrationGateJournal.RecordHandoff(folder, owner, handoff with { Acknowledged = true });
         RefMutationLeaseService.ReleaseHandoff(lease, owner, handoff.RefFence);
         _interruptedGateRecovery?.ReleaseHandoffEvidence(handoff);
         IntegrationGateJournal.ClearOwned(folder, owner);
+    }
+
+    /// <summary>
+    /// AGT-4749: a publication after the gate that returned a definite failure
+    /// (runtime compatibility held, unavailable or incompatible, a rejected push,
+    /// a push error) ends the handoff. The failure is recorded first, so a process
+    /// that stops here is settled by recovery and never replayed. Then the
+    /// unpublished merge is rolled back under the rollback obligation and the
+    /// handoff is released, so develop stays open for the next delivery. A merge
+    /// origin already carries stays. A failed reset keeps the handoff with the
+    /// obligation, and recovery repeats the rollback.
+    /// </summary>
+    private MergeIntoIntegrationResult SettleFailedHandoffPublication(string repoRoot, string branch,
+        string custodyFolder, IntegrationGateJournalEntry custody, RefMutationLeaseService.Lease lease,
+        GitPushResult push, MergeIntoIntegrationResult result)
+    {
+        if (custody is not { Handoff: { } handoff, Owner: { } owner, GatedSha: { } gatedSha }
+            || !RefMutationLeaseService.OwnsHandoff(lease, owner, handoff.RefFence))
+            return result;
+        var failed = handoff with { PublicationFailure = push.Status };
+        IntegrationGateJournal.RecordHandoff(custodyFolder, owner, failed);
+        AfterHandoffPublicationFailureForTesting?.Invoke();
+        var failedCustody = custody with { Handoff = failed };
+        var reason = "publication-failed:" + push.Status;
+        var released = $"the integration handoff (owner {owner}, fence "
+            + $"{handoff.RefFence.ToString(System.Globalization.CultureInfo.InvariantCulture)}) was released.";
+        if (!string.Equals(_git.GetBranchTip(repoRoot, _git.IntegrationBaseRef(repoRoot, branch)),
+                gatedSha, StringComparison.OrdinalIgnoreCase)
+            || _git.CheckPublishedDelivery(repoRoot, branch, gatedSha, exactCommit: true)
+                == PublishedDeliveryContainment.Contained)
+        {
+            SettleGateHandoff(custodyFolder, failedCustody, lease, reason);
+            return result with { Error = $"{result.Error} The gated merge is off the lane or already on origin; {released}" };
+        }
+        IntegrationGateJournal.RequireRollbackOwned(custodyFolder, owner);
+        var reset = custody.PreMergeTip is { } anchor
+            ? _git.ResetIntegrationBranch(repoRoot, branch, anchor)
+            : null;
+        if (reset is not { Success: true })
+        {
+            IntegrationHandoffDecisions.Log(_logger, failedCustody, failed, "keep", reason + ":rollback-failed",
+                reset?.Error ?? "missing pre-merge tip");
+            return result with
+            {
+                Error = $"{result.Error} Rolling {branch} back to {Short(custody.PreMergeTip ?? "unknown")} failed "
+                    + $"({reset?.Error ?? "missing pre-merge tip"}); the integration handoff (owner {owner}, fence "
+                    + $"{handoff.RefFence.ToString(System.Globalization.CultureInfo.InvariantCulture)}) stays held "
+                    + "until interrupted-gate recovery completes the rollback.",
+            };
+        }
+        IntegrationGateJournal.CompleteRollbackOwned(custodyFolder, owner);
+        SettleGateHandoff(custodyFolder, failedCustody, lease, reason);
+        return result with
+        {
+            Error = $"{result.Error} {branch} was rolled back to {Short(custody.PreMergeTip!)}, nothing was "
+                + $"published, and {released}",
+        };
     }
 
     private static BuildTestGateResult UnresolvedPublicationPaths(string sha)

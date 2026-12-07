@@ -23,7 +23,7 @@ public sealed partial class AccessSecurityStore
     private bool BatchSessionLive(SecurityState state, OperatorBatch batch)
         => !OperatorKillRequested && state.ServiceAccounts.FirstOrDefault(agent => agent.Id == batch.PrincipalId && agent.DisabledAt is null)
             ?.Sessions?.Any(session => session.Id == batch.SessionId && !SessionEnded(state, session, Now)
-                && session.Elevation?.Classes.Any(entry => entry.Id == batch.Class) == true) == true;
+                && session.Elevation?.Classes?.Any(entry => entry.Id == batch.Class) == true) == true;
 
     public void RequireBatchSession(string agentId, string sessionId, string classId)
     {
@@ -48,7 +48,8 @@ public sealed partial class AccessSecurityStore
             next.OperatorBatches.RemoveAll(batch => batch.SubmittedAt < Now.AddDays(-30));
             var batch = new OperatorBatch("opb_" + Guid.NewGuid().ToString("N"), principal.AccountId, principal.TokenId,
                 principal.Operator!.OwnerId, principal.ActorId, request.Class, OperatorInstructionSources.Normalize(request.InstructionSource),
-                Now, Now.AddMinutes(30), items) { PrincipalName = principal.AccountName };
+                Now, Now.AddMinutes(30), items)
+                { PrincipalName = principal.AccountName, InstructionSourceText = OperatorBatchService.SourceText(request.InstructionSource) };
             next.OperatorBatches.Add(batch);
             SaveLocked(next);
             using var scope = OperatorActorScope.Enter(principal.Operator!);

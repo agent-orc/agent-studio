@@ -100,6 +100,38 @@ internal static partial class CSharpSourceScanner
 
     public static string Relative(string root, string file) => Path.GetRelativePath(root, file).Replace('\\', '/');
 
+    /// <summary>
+    /// The backend test source named <paramref name="fileName"/>, wherever its
+    /// project keeps it: backend.Tests is one project before the split of
+    /// AGT-4750 and one sub-folder per area project after it.
+    /// </summary>
+    public static string BackendTestSource(string root, string fileName)
+    {
+        var matches = SourceFiles(root, "backend.Tests").Where(path => Path.GetFileName(path) == fileName).ToList();
+        return matches.Count == 1 ? matches[0]
+            : throw new FileNotFoundException($"Expected one backend test source named {fileName}, found {matches.Count}.");
+    }
+
+    /// <summary>
+    /// Whether the module initializer that every backend test assembly runs
+    /// (backend.Tests/Module/BackendTestModule.cs) makes <paramref name="call"/>,
+    /// the one <paramref name="bootstrapFile"/> under backend.Tests runs
+    /// <paramref name="statement"/>, and, once backend.Tests is split (AGT-4750),
+    /// backend.Tests/Directory.Build.props compiles the module into every project.
+    /// </summary>
+    public static bool BackendTestModuleRuns(string root, string call, string bootstrapFile, string statement)
+    {
+        var module = Path.Combine(root, "backend.Tests", "Module", "BackendTestModule.cs");
+        var bootstraps = SourceFiles(root, "backend.Tests").Where(path => Path.GetFileName(path) == bootstrapFile).ToList();
+        var props = Path.Combine(root, "backend.Tests", "Directory.Build.props");
+        return File.Exists(module) && File.ReadAllText(module) is var source
+            && source.Contains("[ModuleInitializer]", StringComparison.Ordinal)
+            && source.Contains(call, StringComparison.Ordinal)
+            && bootstraps.Count == 1
+            && File.ReadAllText(bootstraps[0]).Contains(statement, StringComparison.Ordinal)
+            && (!File.Exists(props) || File.ReadAllText(props).Contains(@"Module\BackendTestModule.cs", StringComparison.Ordinal));
+    }
+
     public static string RepoRoot([CallerFilePath] string sourceFile = "")
     {
         foreach (var start in new[] { Path.GetDirectoryName(sourceFile), AppContext.BaseDirectory })

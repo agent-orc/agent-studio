@@ -12,7 +12,9 @@ public sealed record RedDevelopRepairFacts(
     bool RevertAppliesCleanly,
     bool LaterMergeDependsOnSuspect,
     TimeSpan IncidentAge,
-    string? RepairState = null);
+    string? RepairState = null,
+    bool LineStopped = false,
+    bool EnvironmentEvidence = false);
 
 /// <summary>
 /// RT-1 (AGT-3988 RT-D7 B): the decision vocabulary. None of these moves a card that is in
@@ -21,7 +23,7 @@ public sealed record RedDevelopRepairFacts(
 public enum RedDevelopRepairAction { Revert, FixForward, Hold, AskOwner }
 
 /// <summary>The answers the owner item offers. Switching to strict stays an owner action.</summary>
-public enum RedDevelopOwnerOption { RevertAttributedMerge, KeepFixingForward, SwitchProjectToStrict }
+public enum RedDevelopOwnerOption { RevertAttributedMerge, KeepFixingForward, SwitchProjectToStrict, LiftEnvironmentStop }
 
 /// <summary>The owner question of an <see cref="RedDevelopRepairAction.AskOwner"/> decision.</summary>
 public sealed record RedDevelopOwnerQuestion(
@@ -51,12 +53,37 @@ public enum RecurringRepairCardAction
 /// D2 A with RT-1: one clean, independent merge is reverted, otherwise the failure is fixed forward.
 /// A repair that review, a gate, integration or a settled delivery owns is held.
 /// The incident clock is evidence for the operator, while repair ownership drives the decision.
+/// AGT-4760: a develop line that stays stopped for two hours is the owner's question, once per
+/// incident, because only the owner can lift a stop that no new measurement will clear.
 /// </summary>
 public static class RedDevelopRepairPolicy
 {
+    /// <summary>The age of a stopped line's current incident at which the owner is asked.</summary>
+    public static readonly TimeSpan StoppedLineOwnerAskAge = TimeSpan.FromHours(2);
+
+    /// <summary>The <c>PostMergeOwnerQuestion.Reason</c> of the stopped-line question.</summary>
+    public const string StoppedLineQuestionReason = "DevelopStop";
+
     public static RedDevelopRepairDecision Decide(RedDevelopRepairFacts facts)
     {
         var repair = ChooseRepair(facts);
+        if (facts.LineStopped && facts.IncidentAge >= StoppedLineOwnerAskAge)
+        {
+            var recommended = facts.EnvironmentEvidence ? RedDevelopOwnerOption.LiftEnvironmentStop
+                : repair == RedDevelopRepairAction.Revert ? RedDevelopOwnerOption.RevertAttributedMerge
+                : RedDevelopOwnerOption.KeepFixingForward;
+            return new(RedDevelopRepairAction.AskOwner,
+                "The develop line has been stopped for two hours; ask the owner once and leave every lane alone.",
+                repair,
+                new([RedDevelopOwnerOption.RevertAttributedMerge, RedDevelopOwnerOption.KeepFixingForward,
+                        RedDevelopOwnerOption.SwitchProjectToStrict, RedDevelopOwnerOption.LiftEnvironmentStop],
+                    recommended,
+                    facts.EnvironmentEvidence
+                        ? "The red receipt lacks the reference test envelope or its envelope canary failed, so it is environment evidence."
+                        : repair == RedDevelopRepairAction.Revert
+                            ? "Exactly one merge is attributed and an independent revert applies cleanly."
+                            : "No single clean independent suspect exists, so a revert is not safe."));
+        }
         if (RepairOwnedElsewhere(facts.RepairState))
             return new(RedDevelopRepairAction.Hold,
                 "The repair belongs to review, a gate, integration or a settled delivery; leave its lane alone.",

@@ -317,6 +317,44 @@ public sealed class DotNetReferenceSelectionTests : IDisposable
             Assert.Single(result.Audit.ReferenceSelections).ProcessReferences);
     }
 
+    /// <summary>
+    /// AGT-4750: after the split an area test project takes the Task Server
+    /// reference from backend.Tests/Directory.Build.props and declares
+    /// ConnectorNegativeMatrixTests under its own name.
+    /// </summary>
+    [Fact]
+    public void SplitAreaProjectWithSharedReferences_SelectsTheConnectorProcessTest()
+    {
+        const string area = "backend.Tests/Operations/OrchestratorApi.Operations.Tests.csproj";
+        Write("backend/OrchestratorApi.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        Write("task-server/TaskServer.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />");
+        Write("task-server/LeaseStore.cs", "namespace AgentStudio.TaskServer;\npublic sealed class LeaseStore { }\n");
+        Write("backend.Tests/Directory.Build.props", """
+            <Project>
+              <ItemGroup>
+                <ProjectReference Include="$(MSBuildThisFileDirectory)..\backend\OrchestratorApi.csproj" />
+                <ProjectReference Include="$(MSBuildThisFileDirectory)..\task-server\TaskServer.csproj" Aliases="TaskServerAssembly" />
+              </ItemGroup>
+            </Project>
+            """);
+        Write(area, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>");
+        foreach (var name in new[] { "ConnectorNegativeMatrixTests", "BarTests", "BazTests" })
+        {
+            Write($"backend.Tests/Operations/{name}.cs",
+                $"namespace AgentStudio.Tests;\npublic sealed class {name}\n{{\n    [Fact]\n    public void Runs() {{ }}\n}}\n");
+        }
+        var verify = new VerifyPlan([
+            new(VerifyEcosystem.Custom, VerifyCommandKind.Test, "",
+                $"dotnet test {area} --no-build --filter Category!=MachineBound"),
+        ], VerifyPlan.SourceProjectDefinition);
+
+        var result = TestSelectionPlanner.Plan(_root, verify, ["task-server/LeaseStore.cs"], policy: null,
+            "remote-review", TestExecutionLevels.WorkPackage, new DotNetReferenceSelection { Time = _clock });
+
+        Assert.Equal(["ConnectorNegativeMatrixTests"], result.Audit.SelectedTestClasses);
+        Assert.StartsWith($"dotnet test \"{area}\"", DotNetTestCommand(result));
+    }
+
     [Fact]
     public void ProcessLevelAndProductionDiff_SelectsTheUnionOfTraitAndReferenceSelection()
     {

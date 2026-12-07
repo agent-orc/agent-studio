@@ -41,8 +41,9 @@ public sealed class LoopExhaustionSignalBreakerTest
         Assert.Equal(["post-merge.host-poll"], entries);
         Assert.Contains("**Budget:**", sections[1]);
         Assert.Contains("**Signal raised:** `pendingWindow.starved`", sections[1]);
-        Assert.Contains("**Breaker test:** `backend.Tests/Architecture/PostMergeWindowBudgetTests.cs`", sections[1]);
-        Assert.True(File.Exists(Path.Combine(root, "backend.Tests", "Architecture", "PostMergeWindowBudgetTests.cs")));
+        const string breakerTest = "backend.Tests/Architecture/PostMergeWindowBudgetTests.cs";
+        Assert.Contains($"**Breaker test:** `{breakerTest}`", sections[1]);
+        Assert.True(File.Exists(Path.Combine(root, breakerTest)));
         Assert.DoesNotContain("loop.post-merge.host-poll.exhausted", sections[1]);
     }
 

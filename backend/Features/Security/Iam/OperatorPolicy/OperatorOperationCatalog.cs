@@ -38,6 +38,8 @@ public static class OperatorOperationIds
     public const string CardRequeue = "card.requeue";
     public const string CardSteer = "card.steer";
     public const string CardAttention = "card.attention";
+    /// <summary>AGT-4743: archive a card whose archive discards no work, with a written reason.</summary>
+    public const string CardArchive = "card.archive";
     public const string AttentionDismiss = "attention.dismiss";
     public const string OperatorArtifactRetry = "operator-artifact.retry";
     public const string OperatorLogAppend = "operator-log.append";
@@ -73,6 +75,7 @@ public static class OperatorOperationIds
     public const string GrantChange = "grant.change";
     public const string CatalogueChange = "catalogue.change";
     public const string DeployBlockerOverride = "deploy.blocker-override";
+    public const string PostMergeStopLift = "post-merge.stop-lift";
     public const string PersonaItemPublish = "persona.item.publish";
     public const string PersonaReportPublish = "persona.report.publish";
     public const string PersonaProposalDraft = "persona.proposal.draft";
@@ -107,8 +110,9 @@ public enum OperatorRouteRefinement
     /// The target lane decides: a queue lane is a requeue, a delivered lane
     /// skips the gate. With <c>operatorOverride</c> a move into Completed is an
     /// override acceptance, and with <c>archiveOverride</c> a move into Archive
-    /// is an archive override (ES-2); a plain move into Archive stays not
-    /// catalogued.
+    /// is an archive override (ES-2); a plain move into Archive is the routine
+    /// archive (AGT-4743), which the move route refuses for a card with
+    /// unintegrated delivery.
     /// </summary>
     CardMove,
     /// <summary>The operation stays routine only for a commit with full gate evidence (D2); otherwise it bypasses the gate.</summary>
@@ -163,6 +167,8 @@ public static class OperatorOperationCatalog
         new(OperatorOperationIds.CardRequeue, OperatorTier.T1, OperatorScopeKinds.Project, "Requeue a card"),
         new(OperatorOperationIds.CardSteer, OperatorTier.T1, OperatorScopeKinds.Project, "Steer a card's run"),
         new(OperatorOperationIds.CardAttention, OperatorTier.T1, OperatorScopeKinds.Project, "Take card attention"),
+        new(OperatorOperationIds.CardArchive, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Archive a card without unintegrated delivery, with a written reason"),
         new(OperatorOperationIds.AttentionDismiss, OperatorTier.T1, OperatorScopeKinds.Workspace, "Dismiss open operator attention items"),
         new(OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1, OperatorScopeKinds.Host, "Request one exact artifact retry"),
         new(OperatorOperationIds.OperatorLogAppend, OperatorTier.T1, OperatorScopeKinds.Project, "Append an operator log entry"),
@@ -201,6 +207,8 @@ public static class OperatorOperationCatalog
             "Change the operation catalogue"),
         new(OperatorOperationIds.DeployBlockerOverride, OperatorTier.T2, OperatorScopeKinds.Workspace,
             "Override a deploy or restart preflight blocker"),
+        new(OperatorOperationIds.PostMergeStopLift, OperatorTier.T2, OperatorScopeKinds.Project,
+            "Lift a develop stop caused by an environment fault"),
         new(OperatorOperationIds.PersonaItemPublish, OperatorTier.T1, OperatorScopeKinds.Workspace, "Publish a persona item"),
         new(OperatorOperationIds.PersonaReportPublish, OperatorTier.T1, OperatorScopeKinds.Workspace, "Publish a persona report"),
         new(OperatorOperationIds.PersonaProposalDraft, OperatorTier.T1, OperatorScopeKinds.Workspace, "Draft a persona proposal"),
@@ -264,6 +272,7 @@ public static class OperatorOperationCatalog
         new("POST", "/api/tasks/{}/integration/retry", OperatorOperationIds.GateRerun),
         new("POST", "/api/tasks/{}/review/retry", OperatorOperationIds.GateRerun),
         new("POST", "/api/tasks/{}/pipeline/steps/{}/run", OperatorOperationIds.GateRerun),
+        new("POST", "/api/projects/{}/develop-check/fresh-run", OperatorOperationIds.GateRerun),
         new("POST", "/api/projects/{}/environments/releases", OperatorOperationIds.StageDeploy,
             OperatorRouteRefinement.GateEvidence),
         new("POST", "/api/projects/{}/environments/promotions/approve", OperatorOperationIds.ProductionPromote,
@@ -316,6 +325,7 @@ public static class OperatorOperationCatalog
         new("W", "/api/auth/iam/service-accounts/**", OperatorOperationIds.AccessChange),
         new("W", "/api/auth/iam/operator-agents/**", OperatorOperationIds.AccessChange),
         new("POST", "/api/operator/preflight/{}/override", OperatorOperationIds.DeployBlockerOverride),
+        new("POST", "/api/projects/{}/develop-check/lift-environment-stop", OperatorOperationIds.PostMergeStopLift),
     ];
 
     private static readonly Dictionary<string, OperatorOperation> ById =
@@ -358,6 +368,8 @@ public static class OperatorOperationCatalog
                     ? OperatorOperationIds.CardAcceptOverride
                 : facts.ArchiveOverride && string.Equals(lane, TaskStates.Archive, StringComparison.OrdinalIgnoreCase)
                     ? OperatorOperationIds.CardArchiveOverride
+                : !facts.OperatorOverride && string.Equals(lane, TaskStates.Archive, StringComparison.OrdinalIgnoreCase)
+                    ? OperatorOperationIds.CardArchive
                 : DeliveredLanes.Contains(lane) ? OperatorOperationIds.GateBypass
                 : null
                 : null,
@@ -380,7 +392,7 @@ public static class OperatorOperationCatalog
     public static IReadOnlyList<string> PossibleOperations(RouteRule rule) => rule.Refinement switch
     {
         OperatorRouteRefinement.CardMove => [OperatorOperationIds.CardRequeue, OperatorOperationIds.GateBypass,
-            OperatorOperationIds.CardAcceptOverride, OperatorOperationIds.CardArchiveOverride],
+            OperatorOperationIds.CardAcceptOverride, OperatorOperationIds.CardArchiveOverride, OperatorOperationIds.CardArchive],
         OperatorRouteRefinement.GateEvidence => [rule.OperationId, OperatorOperationIds.GateBypass],
         OperatorRouteRefinement.ReleaseDeployment =>
             [OperatorOperationIds.StageDeploy, OperatorOperationIds.ProductionPromote, OperatorOperationIds.GateBypass],

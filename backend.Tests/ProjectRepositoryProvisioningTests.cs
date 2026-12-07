@@ -27,8 +27,8 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 
-    private static readonly string TemplateRoot = Path.GetFullPath(Path.Combine(
-        AppContext.BaseDirectory, "../../../../project-templates"));
+    private static readonly string TemplateRoot =
+        Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "project-templates");
 
     [Theory]
     [InlineData("static-web")]

@@ -9,19 +9,27 @@ namespace AgentStudio.Tests.Architecture;
 
 public sealed class ProjectTestSelectionGuardTests
 {
+    /// <summary>
+    /// A null project is the backend test project whose review-base check
+    /// selects the ReviewBase category: backend.Tests/OrchestratorApi.Tests.csproj,
+    /// or an area project once backend.Tests is split (AGT-4750). Each backend
+    /// project then runs its own required classes.
+    /// </summary>
     [Theory]
     [Trait("Category", "Guard")]
-    [InlineData("backend.Tests/OrchestratorApi.Tests.csproj", "Category!=MachineBound", "&Category!=ReviewBase")]
+    [InlineData(null, "Category!=MachineBound", "&Category!=ReviewBase")]
     [InlineData("orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj", "Category!=MachineBound",
         "&FullyQualifiedName!~OrchestratorEngine.Tests.StandaloneReviewLoopCutoverTests")]
-    [InlineData("backend.Tests/OrchestratorApi.Tests.csproj", "Category!=ReviewFlaky", null)]
+    [InlineData(null, "Category!=ReviewFlaky", null)]
     [InlineData("orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj", "Category!=ReviewFlaky", null)]
     public void Fixed_checks_only_replace_cases_covered_by_the_same_project_and_filter(
-        string project, string filter, string? fixedExclusion)
+        string? project, string filter, string? fixedExclusion)
     {
         const string selectedClass = "OrchestratorEngine.Tests.StandaloneReviewLoopCutoverTests";
         var root = RepositoryRoot.Find();
         var declared = VerifyCommandPlanner.Plan(root, null);
+        var backend = project is null;
+        project ??= ReviewBaseCategoryProject(root);
         var original = Assert.Single(declared.Commands, command => command.Command.StartsWith(
             $"dotnet test {project} --no-build ", StringComparison.Ordinal));
         var slice = $"({filter})&(FullyQualifiedName~{selectedClass})";
@@ -30,10 +38,13 @@ public sealed class ProjectTestSelectionGuardTests
         var plan = PerCardVerifyPlanner.WithReviewBase(root, declared,
             new StagedVerifyPlan([selected], new TestSelectionAudit()), ["contracts/Changed.cs"]);
 
-        var required = Assert.Single(plan.Commands, command => command.RequiredTests is not null);
-        Assert.StartsWith("dotnet test backend.Tests/OrchestratorApi.Tests.csproj ", required.Command);
-        var namedExclusions = string.Concat(required.RequiredTests!.Classes.Select(name => $"&FullyQualifiedName!~{name}."));
-        if (project == "backend.Tests/OrchestratorApi.Tests.csproj" && fixedExclusion is not null)
+        var required = plan.Commands.Where(command => command.RequiredTests is not null).ToList();
+        Assert.NotEmpty(required);
+        Assert.All(required, command => Assert.StartsWith("dotnet test backend.Tests/", command.Command));
+        var namedExclusions = string.Concat(required
+            .Where(command => command.Command.StartsWith($"dotnet test {project} ", StringComparison.Ordinal))
+            .SelectMany(command => command.RequiredTests!.Classes).Select(name => $"&FullyQualifiedName!~{name}."));
+        if (backend && fixedExclusion is not null)
             fixedExclusion += namedExclusions;
         var retained = Assert.Single(plan.Commands, command => command.TestScope != ReviewBaseChecks.Scope);
         var expected = fixedExclusion is null ? selected.Command
@@ -44,10 +55,21 @@ public sealed class ProjectTestSelectionGuardTests
             && command.Command.StartsWith($"dotnet test {project} ", StringComparison.Ordinal));
         Assert.Contains("(Category!=MachineBound)&(", replacement.Command);
         Assert.Contains(GuardFirstGatePlan.GuardFilter, replacement.Command);
-        if (project == "backend.Tests/OrchestratorApi.Tests.csproj") Assert.Contains(namedExclusions, replacement.Command);
+        if (backend) Assert.Contains(namedExclusions, replacement.Command);
         Assert.Contains(TestSelectionPlanner.Describe(retained), plan.Audit.SelectedCommands);
         Assert.Contains(TestSelectionPlanner.Describe(replacement), plan.Audit.SelectedCommands);
         Assert.Empty(plan.Audit.AttemptedTestCommands);
+    }
+
+    private static string ReviewBaseCategoryProject(string root)
+    {
+        using var checks = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".agent-studio", "review-base.json")));
+        var suite = checks.RootElement.EnumerateArray()
+            .Where(check => check.TryGetProperty("category", out var category) && category.GetString() == "ReviewBase")
+            .Select(check => check.GetProperty("suite").GetString()).First();
+        var definition = ProjectDefinitionReader.ReadWorkspace(root).Definition!;
+        var command = definition.TestSuites.Single(entry => entry.Id == suite).Command;
+        return command.Split(' ', StringSplitOptions.RemoveEmptyEntries)[2];
     }
 
     [Fact]

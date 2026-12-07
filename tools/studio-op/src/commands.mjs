@@ -17,7 +17,18 @@ const CONTINUE_MODES = ['continue', 'steer', 'extend'];
 const CLI_TYPES = ['claude', 'codex', 'copilot', 'gemini'];
 const PREFLIGHTS = ['restart', 'deploy'];
 // Acceptance is its own operation (OA-D5), and archiving stays with the Owner.
-const ACCEPTED_LANES = ['6-completed', '7-archive', '5-completed', 'completed', 'done', 'accepted', 'rejected', 'archived'];
+const ACCEPTED_LANES = ['6-completed', '5-completed', 'completed', 'done', 'accepted', 'rejected'];
+// AGT-4743: archiving is routine for the operator role; it needs a one-line reason.
+const ARCHIVE_LANES = ['7-archive', 'archive', 'archived'];
+const ARCHIVE_REASON = { min: 8, max: 500 };
+
+function archiveReason(options) {
+  const reason = options.reason === undefined ? undefined : checkedText(options.reason, 'reason').trim();
+  if (!reason || reason.length < ARCHIVE_REASON.min || reason.length > ARCHIVE_REASON.max || /[\r\n]/.test(reason))
+    throw usage('archive-reason-required',
+      `Archiving needs --reason with one line of ${ARCHIVE_REASON.min} to ${ARCHIVE_REASON.max} characters; Studio records it on the card and in the operator log.`);
+  return reason;
+}
 
 /** Routes an operator credential never calls; Studio refuses them (security overview). */
 const REFUSED_ROUTES = [
@@ -145,7 +156,7 @@ export const COMMANDS = {
     async run(ctx) {
       const info = inspectCredential(ctx.home, ctx.config);
       const credential = { ...credentialStatus(info),
-        ...(ctx.credential ? describeToken(ctx.credential.token) : { prefix: null, id: null }) };
+        ...(ctx.credential ? describeToken(ctx.credential.token) : { prefix: null, id: null }), origin: ctx.credential?.origin ?? null };
       const server = { url: ctx.url, reachable: false, authenticated: false, status: null, projects: [] };
       let exitCode = EXIT.OK;
       if (ctx.clientError) {
@@ -184,7 +195,7 @@ export const COMMANDS = {
       return { exitCode, ok: exitCode === EXIT.OK, data, text: lines(
         `Studio:      ${ctx.url}`,
         `Credential:  ${credential.file} (${fileStatus})`,
-        credential.prefix ? `Token:       ${credential.kind}, prefix ${credential.prefix}${credential.id ? `, id ${credential.id}` : ''}` : null,
+        credential.prefix ? `Token:       ${credential.kind}, prefix ${credential.prefix}${credential.id ? `, id ${credential.id}` : ''}, bound to ${credential.origin}` : null,
         session ? `Chosen end:  ${session.chosenEnd ?? 'until revoked'}\nIdle end:    ${session.idleEnd ?? 'none'}\nBinding:     ${bindingLabel}` : null,
         `Server:      ${server.authenticated ? 'authenticated' : `not authenticated (${server.error ?? server.status})`}`,
         server.projects.length ? `Projects:    ${server.projects.join(', ')}` : null,
@@ -269,36 +280,67 @@ export const COMMANDS = {
   },
 
   move: {
-    summary: 'Move a card to another lane (not to the accepted lane; use accept).',
-    spec: { project: 'string', runIntent: 'string' },
+    summary: 'Move a card to another lane (not to the accepted lane; use accept). Archive needs --reason.',
+    spec: { project: 'string', runIntent: 'string', reason: 'string' },
     async run(ctx, positionals, options) {
       const card = card1(positionals);
-      const lane = positionals[1];
+      let lane = positionals[1];
       if (!lane) throw usage('missing-argument', 'Name the target lane, for example 2-ready.');
       if (ACCEPTED_LANES.includes(lane.toLowerCase()))
-        throw usage('use-accept', 'Acceptance is its own operation: run studio-op accept, which checks the evidence first. Archiving stays with the Owner.');
+        throw usage('use-accept', 'Acceptance is its own operation: run studio-op accept, which checks the evidence first.');
+      const archive = ARCHIVE_LANES.includes(lane.toLowerCase());
+      if (archive) lane = '7-archive';
       if (options.runIntent && !['revoke', 'steer'].includes(options.runIntent))
         throw usage('invalid-option', '--run-intent must be revoke or steer.');
+      const reason = archive ? archiveReason(options)
+        : options.reason !== undefined ? checkedText(options.reason, 'reason') : undefined;
       const answer = await cardWrite(ctx, card, options.project, 'POST', '/move',
-        { targetState: lane, runIntent: options.runIntent });
+        { targetState: lane, runIntent: options.runIntent, reason });
       return { data: { card, lane, answer }, text: `Moved ${card} to ${lane}.` };
     },
   },
 
   archive: {
-    summary: 'Submit archive overrides for Owner confirmation in Studio and wait for results.',
-    spec: { batch: 'string', project: 'string', source: 'string' },
+    summary: 'Archive cards without unintegrated delivery with --reason; --batch submits protected cards for the Owner.',
+    spec: { batch: 'string', project: 'string', source: 'string', reason: 'string', noWait: 'boolean' },
     async run(ctx, positionals, options) {
-      if (!options.batch || positionals.length) throw usage('batch-required', 'Use studio-op archive --batch <items.json>.');
-      return submitBatch(ctx, options, 'archive');
+      if (options.batch) {
+        if (positionals.length) throw usage('batch-required', 'Name cards with --reason, or use --batch <items.json>; not both.');
+        return submitBatch(ctx, options, 'archive');
+      }
+      if (positionals.length === 0)
+        throw usage('missing-argument', 'Name the cards, for example studio-op archive DEMO-12 DEMO-13 --reason "Never ran; superseded".');
+      if (positionals.length > 100) throw usage('invalid-option', 'Archive up to 100 cards per command.');
+      if (options.noWait) throw usage('invalid-option', '--no-wait applies to --batch only.');
+      const reason = archiveReason(options);
+      const results = [];
+      for (const card of positionals) {
+        try {
+          await cardWrite(ctx, card, options.project, 'POST', '/move', { targetState: '7-archive', reason });
+          results.push({ card, archived: true });
+        } catch (error) {
+          if (!(error instanceof OperationError)) throw error;
+          results.push({ card, archived: false, error: error.code, exitCode: error.exitCode,
+            message: error.body?.message ?? error.message, ownerRequested: error.body?.requested === true });
+        }
+      }
+      const refused = results.filter(result => !result.archived);
+      const text = lines(results.map(result => result.archived ? `${result.card}: archived`
+        : `${result.card}: ${result.error}: ${result.message}`),
+        refused.length === 0 ? `Archived ${results.length} of ${results.length} cards.`
+          : `Archived ${results.length - refused.length} of ${results.length} cards; ${refused.length} not archived.`);
+      // One refused card decides the exit code; the others are still archived and reported.
+      return { data: { reason, results }, text, ok: refused.length === 0,
+        exitCode: refused.length === 0 ? EXIT.OK : refused[0].exitCode ?? EXIT.FAILURE };
     },
   },
 
   accept: {
     summary: 'Accept a green card, or submit override items with --batch for Owner confirmation.',
-    spec: { project: 'string', reason: 'string', batch: 'string', source: 'string' },
+    spec: { project: 'string', reason: 'string', batch: 'string', source: 'string', noWait: 'boolean' },
     async run(ctx, positionals, options) {
       if (options.batch) return submitBatch(ctx, options, 'accept');
+      if (options.noWait) throw usage('invalid-option', '--no-wait applies to --batch only.');
       const card = card1(positionals);
       const subject = await readCard(ctx, card, options.project);
       // The dedicated route reads the review artifacts fresh, not the board's cached projection.
@@ -512,6 +554,38 @@ export const COMMANDS = {
       return { data, text: `Route request ${id} ${data.status} (${operation}).` };
     },
   }])),
+
+  // AGT-4760: only the Owner lifts a develop stop. Without --approval Studio opens an approval
+  // request for the Owner; repeat the same command with --approval APPROVAL once approved.
+  'post-merge lift-stop': {
+    summary: 'Ask the Owner to lift a develop stop caused by an environment fault (redeem with --approval).',
+    spec: { project: 'string', reason: 'string', run: 'string', approval: 'string' },
+    async run(ctx, positionals, options) {
+      if (positionals.length) throw usage('unexpected-argument', 'post-merge lift-stop takes options only.');
+      const project = required(options, 'project');
+      const reason = checkedText(required(options, 'reason'), 'reason');
+      const data = await ctx.client.request('POST',
+        `/api/projects/${enc(project)}/develop-check/lift-environment-stop`, {
+          body: { reason, runId: options.run ?? null },
+          headers: options.approval ? { 'X-Operator-Approval': options.approval } : undefined,
+        });
+      return { data, text: lines(
+        `Develop stop of ${project} lifted: run ${data.runId} marked as an environment fault (approved by ${data.approvedBy ?? 'the Owner'}).`,
+        'A fresh post-merge run of the current tip was requested on an eligible host.') };
+    },
+  },
+
+  'post-merge run-again': {
+    summary: 'Request a fresh post-merge run of the current develop tip, even when it has a receipt.',
+    spec: { project: 'string', reason: 'string' },
+    async run(ctx, positionals, options) {
+      if (positionals.length) throw usage('unexpected-argument', 'post-merge run-again takes options only.');
+      const project = required(options, 'project');
+      const reason = checkedText(required(options, 'reason'), 'reason');
+      const data = await ctx.client.request('POST', `/api/projects/${enc(project)}/develop-check/fresh-run`, { body: { reason } });
+      return { data, text: `Fresh post-merge run of ${project} requested on ${String(data.tipSha ?? '').slice(0, 12)}.` };
+    },
+  },
 
   preflight: {
     summary: 'Check before a restart or deploy: pending pushes, publishing flights, cards mid-commit.',

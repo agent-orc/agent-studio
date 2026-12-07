@@ -264,6 +264,9 @@ public static class RoutePermissionCatalog
             "/api/runner/post-merge/projects/{}/close-window");
         Add("GET", IamPermissions.WorkspaceRead, "/api/develop-states");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/post-merge-runs");
+        // AGT-4760: the Owner's environment-fault lift and the owner or operator run-again request.
+        Add("POST", IamPermissions.ProjectRunsOperate,
+            "/api/projects/{}/develop-check/lift-environment-stop", "/api/projects/{}/develop-check/fresh-run");
         Add("GET", IamPermissions.RunnerService, "/api/runner/release-candidates/{}/{}");
         Add("PUT", IamPermissions.RunnerService, "/api/runner/release-suite-verdicts");
         Add("GET", IamPermissions.RunnerService, "/api/deploy/jobs/{}/{}/artifact");
@@ -402,6 +405,9 @@ public static class RoutePermissionCatalog
         AddProjectChecked("W", IamPermissions.ProjectRunsOperate,
             "/api/operator/attention/dismiss", "/api/operator/watcher/lease", "/api/operator/watcher/lease/{}", "/api/operator/watcher/lease/{}/heartbeat");
         Add("R", IamPermissions.ProjectRead, "/api/operator/log");
+        // AGT-4780: recent claim decisions per runner; the handler keeps only
+        // decisions about cards of projects the caller may read.
+        Add("R", IamPermissions.ProjectRead, "/api/operator/claim-decisions");
         AddProjectChecked("POST", IamPermissions.ProjectCardsWrite, "/api/operator/log", "/api/operator/log/article");
         Under("R", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-admission/{}", "review", "state");
         Under("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/operator-admission/{}", "preview");

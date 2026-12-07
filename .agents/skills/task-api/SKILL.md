@@ -316,7 +316,10 @@ Notes:
 
 Use this when a hot bug needs to be picked up before the existing queue, but
 the task is already in `2-ready` or `0-backlog`. The state machine handles the
-atomic reorder on disk.
+atomic reorder on disk. Cards with a pending follow-up stay ahead of the
+promoted card. To set an exact head order, send the whole lane to
+`POST /api/tasks/reorder`, or use `studio-op top KEY...`. Read the resulting
+dispatch order with `GET /api/tasks/ready-queue?project=<name>`, not with the board.
 
 Reference: [`scripts/move-to-top.js`](scripts/move-to-top.js).
 
