@@ -6,7 +6,7 @@ This delivery card is linked to the following living Dossier document(s):
 
 Before reporting completion, update every listed `index.html` in the same delivery change. The pipeline step `post-dossier-maintenance` verifies this requirement.
 
-Use the implementation log bounded by `<!-- agent-studio:implementation-log:start -->` and `<!-- agent-studio:implementation-log:end -->`. Treat this log as append-only and add exactly one entry for `{{task_key}}` immediately before the end marker. Preserve all existing bytes outside the log, especially alternatives, recommendations, evidence, and decision records. Never edit, reorder, or remove an earlier implementation entry.
+Use the implementation log bounded by `<!-- agent-studio:implementation-log:start -->` and `<!-- agent-studio:implementation-log:end -->`. Treat this log as append-only and add exactly one entry for `{{task_key}}` immediately before the end marker. Preserve all existing bytes outside the log, especially alternatives, recommendations, evidence, and decision records. Never edit, reorder, or remove an earlier implementation entry. Do not restyle the page in this update: a move to the Dossier v3 style (`docs/app/templates/article-document-v3.html`) belongs to a change that revises the Dossier content, and the new entry takes the page's existing markup.
 
 Use this entry schema, with HTML-escaped values:
 

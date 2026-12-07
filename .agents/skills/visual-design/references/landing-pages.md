@@ -2,6 +2,9 @@
 
 ## The calm hero (owner rule)
 
+Dossier and document pages use the header band of the Dossier document
+style instead; see [Document pages](../SKILL.md#document-pages-dossiers).
+
 The hero is the first viewport. It stays calm and says one thing.
 
 - **Colour:** solid royal blue `#2c50d0` as the hero's one colour: a solid

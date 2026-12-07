@@ -1,6 +1,6 @@
 ---
 name: visual-design
-description: Use for UI work whose acceptance is visual quality - dashboards and charts, structure and topology canvases, interactive 3D scenes, small browser games, landing pages, or a visible redesign of an existing screen. Sets a visual direction first, builds, captures desktop and phone screenshots in light and dark, critiques them against a rubric that scores content first for technical views (depth of detail, details per card, zoom levels, outline, abstraction mixed with concrete use) and then originality, design, feel, and technical execution, iterates at least once, and delivers with the screenshots. Studio views use the Studio's own style tokens, never a palette of their own.
+description: Use for UI work whose acceptance is visual quality - dashboards and charts, structure and topology canvases, interactive 3D scenes, small browser games, landing pages, Dossier document pages, or a visible redesign of an existing screen. Sets a visual direction first, builds, captures desktop and phone screenshots in light and dark, critiques them against a rubric that scores content first for technical views (depth of detail, details per card, zoom levels, outline, abstraction mixed with concrete use) and then originality, design, feel, and technical execution, iterates at least once, and delivers with the screenshots. Studio views use the Studio's own style tokens, never a palette of their own.
 trigger: user
 mutates_code: true
 mutates_queue: false
@@ -27,6 +27,7 @@ Invoke this skill when someone will accept or reject the work by looking at it:
 - Interactive 3D scenes (WebGL, three.js, Babylon, raw canvas).
 - Small browser games.
 - Landing pages, product pages, Dossier-style explainer pages.
+- Dossier and other document pages (decision, evidence, and report pages).
 - A visible redesign or a new screen in an existing product.
 
 Do not invoke it for a pure logic fix, a copy change, or a one-token colour fix.
@@ -115,6 +116,42 @@ rules.
    to `$JOB_RESULTS_DIR` when it is set (managed runs), otherwise to a
    `visual-review/` folder next to the work.
 
+## Document pages (Dossiers)
+
+Dossier and document pages follow their own house style, decided by the owner
+on 7 December 2026 (decision E9): colourful charts and many tables. Build them
+from the canonical template
+[`article-document-v3.html`](../../../docs/app/templates/article-document-v3.html)
+and its complete example page
+[`article-document-v3-example.html`](../../../docs/app/templates/article-document-v3-example.html);
+the authoring contract is
+[article-document-authoring.md](../../../docs/operations/article-document-authoring.md).
+For these pages the following replaces hard rules 3 and 4 and the hero and
+font anti-patterns:
+
+- **Header band** in solid royal blue `#2c50d0` with white text, in both
+  themes. The headline states the finding as a full sentence, not a topic.
+  Below it one paragraph of proposal or summary, a line with date and sources,
+  a row of three to five key figures (large number, short caption, thin white
+  top rule), and a jump bar of section links.
+- **Sections alternate** white and light blue (`#e8edfb`; dark `#16214a` on
+  `#0b1430`), with tokens written as `light-dark()` pairs.
+- **Categorical colours** `#257de0`, `#f47230`, `#00b894`, `#f2a600`,
+  `#ee7fac`, `#008a17`, plus violet `#7b5cd6` and grey `#8a93a5`. One meaning
+  per colour per page; the legend or caption names it.
+- **Charts without libraries:** stacked bars from flex segments with the count
+  inside, matrix tables coloured by value with `color-mix()`, small inline SVG
+  diagrams with boxes, labelled arrows, and hover highlighting.
+- **Many tables:** right-aligned tabular figures, an ID column for
+  references, a stacked layout on phones with labels from the header.
+- **System fonts, no web fonts**, no external scripts, styles, or loads: the
+  Studio viewer renders the page in a sandbox. Sober language, no slogans.
+- Optional clickable references: `data-ref` blocks and a selection bar that
+  copies a reference line.
+
+Capture document pages at 1280 px and 390 px in both themes. Hard rules 1, 5,
+6, 7, 8, and 9 and the process below still apply.
+
 ## Process
 
 Write the review log as you go, using the template in
@@ -130,6 +167,7 @@ screenshots as `visual-review.md`.
 | Interactive 3D scene | [3d-scenes.md](references/3d-scenes.md) |
 | Small game (2D or 3D) | [games.md](references/games.md), plus 3d-scenes.md for 3D |
 | Landing page, hero, explainer page | [landing-pages.md](references/landing-pages.md) |
+| Dossier or document page | [Document pages](#document-pages-dossiers) and [article-document-authoring.md](../../../docs/operations/article-document-authoring.md) |
 | Screen in an existing product | landing-pages.md (typography and copy), then the product's own style guide |
 
 Always read [rubric.md](references/rubric.md).
