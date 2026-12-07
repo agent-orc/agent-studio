@@ -33,7 +33,7 @@ STEPS = (
     "drain", "gate_publish", "gate_verify",
     "server_switch", "server_health", "engine_switch", "engine_health",
     "coding_install", "coding_health", "model_probe", "review_copy",
-    "review_build", "review_idle", "review_recreate", "review_verify", "resume",
+    "review_build", "review_idle", "review_recreate", "review_verify", "runtime_catalog", "resume",
 )
 
 
@@ -940,7 +940,8 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
     def checked(name, host=None, **extra):
         assert_window(state)
         if state.get("serverConfirmed") and name in (
-                "engine_switch", "coding_install", "review_copy", "review_recreate", "host_resume", "resume"):
+                "engine_switch", "coding_install", "review_copy", "review_recreate", "runtime_catalog",
+                "host_resume", "resume"):
             # A healthy observation leases the server to this candidate until the plan expires,
             # so the downstream command must end inside that lease.
             require_candidate_health(execute(manifest, "server_health", state, server, timeout=10), state)
@@ -970,7 +971,11 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
         worker_path = result.get("workerPath")
         if not isinstance(worker_path, str) or not worker_path.startswith("/"):
             raise DeployError("gate publish needs an absolute workerPath")
+        release = result.get("release")
+        if not isinstance(release, str) or not release:
+            raise DeployError("gate publish needs the installed release")
         state["gateWorkerPath"] = worker_path
+        state["gateRelease"] = release
     run_step(state, journal, "gate_publish", publish_gate)
     run_step(state, journal, "gate_verify", lambda: require(
         checked("gate_verify", gate), "sha256", state["artifacts"]["gate_worker"]["sha256"]))
@@ -985,14 +990,31 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
         require(result, "commit", args.commit)
         state["hostVersions"][host["id"]] = args.commit
 
+    def write_catalog():
+        result = checked("runtime_catalog", server,
+                         runtime_catalog=json.dumps(runtime_catalog_spec(manifest, state), separators=(",", ":")))
+        if not isinstance(result, dict) or not isinstance(result.get("records"), list):
+            raise DeployError("runtime catalog needs the written records")
+        state["runtimeCatalog"] = {key: result.get(key) for key in
+                                   ("records", "pruned", "removedArchives", "catalogSha256")}
+
     switch_and_confirm(manifest, state, journal, server)
     if work_state is None:
         roll_workers(manifest, state, journal)
+        # Worker slots start site-defined runner releases whose identities the deploy does not learn.
+        state["runtimeCatalog"] = {"status": "manual", "reason": "worker rollout runner releases are site-defined"}
+        print("runtime_catalog: worker rollout leaves the catalog to the operator; add the new reader "
+              "records by hand before reopening asset-changing deliveries", file=sys.stderr, flush=True)
         return
     run_step(state, journal, "engine_switch", lambda: require(checked("engine_switch", engine), "switched", True))
     run_step(state, journal, "engine_health", lambda: health("engine_health", engine))
+    def install_coding(h):
+        result = checked("coding_install", h)
+        require(result, "installed", True)
+        state.setdefault("runnerReleases", {})[h["id"]] = {"release": result.get("releaseId"), "integrity": None}
+
     for host in host_of(manifest, "coding"):
-        run_step(state, journal, f"coding_install:{host['id']}", lambda h=host: require(checked("coding_install", h), "installed", True))
+        run_step(state, journal, f"coding_install:{host['id']}", lambda h=host: install_coding(h))
         run_step(state, journal, f"coding_health:{host['id']}", lambda h=host: health("coding_health", h))
         run_step(state, journal, f"model_probe:{host['id']}", lambda h=host: require(checked("model_probe", h), "accepted", True))
         resume_host(host)
@@ -1009,6 +1031,9 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
             image_ref = result.get("imageRef")
             if not isinstance(image_ref, str) or not re.search(r"@sha256:[0-9a-f]{64}$", image_ref):
                 raise DeployError("review build needs an immutable imageRef")
+            # The review role reports its pinned image as the runner integrity.
+            state.setdefault("runnerReleases", {})[h["id"]] = {"release": result.get("releaseId"),
+                                                               "integrity": image_ref}
             return digest, image_ref
         digest, image_ref = run_step(state, journal, f"review_build:{host['id']}", lambda h=host: build_review(h))
         state["reviewPlanDigests"][host["id"]] = digest
@@ -1029,9 +1054,29 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
         state["hostVersions"][host["id"]] = state["commit"]
         state["reviewHostsRolled"].append(host["id"])
         resume_host(host)
+    # Publication resolves every reader in the catalog, so it must name the new releases
+    # before admission reopens. A failure leaves admission drained for the operator.
+    run_step(state, journal, "runtime_catalog", write_catalog)
     run_step(state, journal, "resume", lambda: require(checked("resume", server), "admitting", True))
 
 
+
+
+def runtime_catalog_spec(manifest, state):
+    """Reader releases this deploy installed. The server adds the Studio record from its API image."""
+    readers = [{"role": "gate", "release": state.get("gateRelease"), "archive": "gate_worker"}]
+    for host in manifest["hosts"]:
+        if host["role"] in WORK_ROLES:
+            installed = state.get("runnerReleases", {}).get(host["id"], {})
+            readers.append({"role": "runner", "host": host["id"], "release": installed.get("release"),
+                            "integrity": installed.get("integrity"), "archive": "agent_host"})
+    for reader in readers:
+        if not isinstance(reader["release"], str) or not reader["release"]:
+            where = f" on {reader['host']}" if "host" in reader else ""
+            raise DeployError(f"runtime compatibility catalog has no {reader['role']} release{where}; "
+                              "add its record by hand (docs/operations/setup/networked-deploy.md)")
+    return {"owner": state["id"], "commit": state["commit"], "apiImage": state["artifacts"]["api"]["ref"],
+            "readers": readers}
 
 
 def worker_action(manifest, state, host, deadline, verify=False):
@@ -1155,7 +1200,7 @@ def switch_and_confirm(manifest, state, journal, server):
     state["switch"] = {"owner": state["id"], "deadlineUtc": deadline.timestamp(), "expiresUtc": expiry.timestamp(),
                        "commit": state["commit"], "apiImage": state["artifacts"]["api"]["ref"],
                        "webImage": state["artifacts"]["web"]["ref"], "workerPath": state["gateWorkerPath"],
-                       "previous": state["previous"][server["id"]]["value"]}
+                       "gateRelease": state["gateRelease"], "previous": state["previous"][server["id"]]["value"]}
     monotonic_deadline = time.monotonic() + (deadline - utc()).total_seconds()
 
     def remaining():
@@ -1382,6 +1427,7 @@ def print_dry_run(commit, manifest):
     if manifest.get("workerRollout"):
         print("  verify preflight, stage gate worker and switch fenced server")
         print("  canary, admit, drain and retire each worker generation")
+        print("  runtime catalog: add the new reader records by hand")
         return
     for host in manifest["hosts"]:
         for client in host.get("drainClients", []) if host["role"] in WORK_ROLES else []:
@@ -1399,6 +1445,7 @@ def print_dry_run(commit, manifest):
     for host in host_of(manifest, "review"):
         for name in ("review_copy", "review_build", "review_idle", "review_recreate", "review_verify", "host_resume"):
             print(f"  {name} {host['id']}")
+    print("  runtime_catalog")
     print("  resume")
     print("  rollback uses the captured journal")
 
