@@ -300,29 +300,33 @@
 
 <h2 id="s9"><span class="no">§9</span>Entscheidungen</h2>
 
-<div class="decision" data-decision-id="bd-bereich" data-decision-kind="single" data-decision-label="BD-D1 Ort in der Oberfläche">
+<div class="decision" data-decision-id="bd-bereich" data-decision-kind="single" data-decision-label="BD-D1 Ort in der Oberfläche" data-decision-status="decided" data-selected-option-id="eigener-bereich">
   <h3>BD-D1 · Wo lebt die Bereitstellung in der Oberfläche?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (eigener-bereich), built by AGT-3879, AGT-3949, AGT-4253; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="eigener-bereich" data-option-label="A · Eigener Bereich je Projekt mit sechs Ansichten plus Workspace-Dashboard; das Panel Deployment entfällt (Empfehlung)"><input type="radio" name="bd-bereich" value="eigener-bereich"><span><b>A · Eigener Bereich und Dashboard</b><span class="d">Bereitstellung wird so sichtbar wie das Board; das Dashboard zeigt alle Projekte über alle Umgebungen.</span></span></label>
   <label data-option-id="panel-erweitern" data-option-label="B · Das bestehende Panel erweitern"><input type="radio" name="bd-bereich" value="panel-erweitern"><span><b>B · Panel erweitern</b><span class="d">Weniger Umbau; bleibt eines von vielen Panels.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="bd-umfang-p1" data-decision-kind="single" data-decision-label="BD-D2 Umfang der Stufe P1">
+<div class="decision" data-decision-id="bd-umfang-p1" data-decision-kind="single" data-decision-label="BD-D2 Umfang der Stufe P1" data-decision-status="decided" data-selected-option-id="p1-wie-beschrieben">
   <h3>BD-D2 · Was gehört in die erste Stufe?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (p1-wie-beschrieben), built by AGT-3879, AGT-3949, AGT-4253; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="p1-wie-beschrieben" data-option-label="A · P1 wie in §8: zwei Umgebungen, Releases, Übersicht, Pipeline-Diagramm, Dashboard, Karten-Stand (Empfehlung)"><input type="radio" name="bd-umfang-p1" value="p1-wie-beschrieben"><span><b>A · P1 wie beschrieben</b><span class="d">Die Website läuft durch, die Karten zeigen ihren Stand; Variablen-Editor und Runbooks folgen in P2.</span></span></label>
   <label data-option-id="p1-mit-variablen" data-option-label="B · P1 plus Variablen-Editor und Geheimnis-Verweise"><input type="radio" name="bd-umfang-p1" value="p1-mit-variablen"><span><b>B · P1 mit Variablen</b><span class="d">Vollständiger für Apps; die Website braucht keine Geheimnisse, die Stufe dauert länger.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="bd-staging-adresse" data-decision-kind="single" data-decision-label="BD-D3 Adresse von Staging">
+<div class="decision" data-decision-id="bd-staging-adresse" data-decision-kind="single" data-decision-label="BD-D3 Adresse von Staging" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>BD-D3 · Unter welcher Adresse läuft Staging?</h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by the k3s execution platform decision of 2026-12-06 (AGT-W3479, AGT-4731): staging runs in the cluster behind its ingress. Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="pfad-dann-subdomain" data-option-label="A · Sofort unter /_staging/<site>/, später staging.agent-orchestrator.dev nach dem DNS-Eintrag (Empfehlung)"><input type="radio" name="bd-staging-adresse" value="pfad-dann-subdomain"><span><b>A · Pfad sofort, Subdomain später</b><span class="d">Kein Warten auf DNS; eine Zeile im Proxy schaltet später um.</span></span></label>
   <label data-option-id="nur-subdomain" data-option-label="B · Nur Subdomain, erst nach dem DNS-Eintrag"><input type="radio" name="bd-staging-adresse" value="nur-subdomain"><span><b>B · Nur Subdomain</b><span class="d">Sauberere Trennung von Production; Start erst nach dem DNS-Eintrag durch den Owner.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="bd-eigenes-projekt" data-decision-kind="single" data-decision-label="BD-D4 Plattform deployt sich selbst">
+<div class="decision" data-decision-id="bd-eigenes-projekt" data-decision-kind="single" data-decision-label="BD-D4 Plattform deployt sich selbst" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>BD-D4 · Läuft der Deploy der Plattform selbst über das neue System?</h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by the k3s execution platform decision of 2026-12-06 (AGT-W3479, AGT-4731): the Studio moves into the cluster later, so how it deploys itself follows that rollout. Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="ja-nach-p1" data-option-label="A · Ja, nach P1: develop → Stable als Projekt mit Releases und Freigaben (Empfehlung)"><input type="radio" name="bd-eigenes-projekt" value="ja-nach-p1"><span><b>A · Ja, nach P1</b><span class="d">Der eigene, häufigste Deploy prüft das System täglich; das Operator-Skript wird ersetzt.</span></span></label>
   <label data-option-id="nein" data-option-label="B · Nein, die Plattform bleibt beim Skript-Deploy"><input type="radio" name="bd-eigenes-projekt" value="nein"><span><b>B · Nein</b><span class="d">Kein Risiko für den eigenen Betrieb; das System wird seltener benutzt.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>

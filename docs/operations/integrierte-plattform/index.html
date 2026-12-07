@@ -529,14 +529,15 @@ runbooks:
 
 <h2 id="s13"><span class="no">§13</span>Entscheidungen</h2>
 
-<div class="decision" data-decision-id="ip-zonen-trennen" data-decision-kind="single" data-decision-label="IP-D1 Arbeit und Laufzeit trennen">
+<div class="decision" data-decision-id="ip-zonen-trennen" data-decision-kind="single" data-decision-label="IP-D1 Arbeit und Laufzeit trennen" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>IP-D1 · Wie streng werden Arbeits- und Laufzeitzone getrennt?</h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by the k3s execution platform decision of 2026-12-06 (AGT-W3479, AGT-4731): work and hosting are separated by cluster nodes, namespaces and the memucho prod node. Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="getrennte-hosts" data-option-label="A · Getrennte Rechner oder VMs ab S3, bis dahin getrennte Container-Netze (Empfehlung)"><input type="radio" name="ip-zonen-trennen" value="getrennte-hosts"><span><b>A · Getrennte Rechner oder VMs ab S3</b><span class="d">Ein ausbrechender Agent erreicht keine öffentliche Anwendung und deren Daten. Kostet einen weiteren Host.</span></span></label>
   <label data-option-id="netze-reichen" data-option-label="B · Getrennte Container-Netze auf denselben Rechnern dauerhaft"><input type="radio" name="ip-zonen-trennen" value="netze-reichen"><span><b>B · Getrennte Netze reichen</b><span class="d">Günstiger, aber ein Container-Ausbruch auf einem Arbeits-Host trifft dann auch Prod.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ip-laufzeit" data-decision-kind="single" data-decision-label="IP-D2 Technik der Laufzeitzone">
+<div class="decision" data-decision-id="ip-laufzeit" data-decision-kind="single" data-decision-label="IP-D2 Technik der Laufzeitzone" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>IP-D2 · Womit läuft das Hosting?</h3>
   <p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): hosting runs on k3s (close to option B, but for the whole platform, not only the run zone).</p>
   <label data-option-id="eigen-plus-adapter" data-option-label="A · Eigene schlanke Laufzeit (Docker/Podman + Caddy) plus Adapter zu vorhandener Infrastruktur (Empfehlung)"><input type="radio" name="ip-laufzeit" value="eigen-plus-adapter"><span><b>A · Eigene Laufzeit plus Adapter</b><span class="d">Ein Installer, gleiche Bausteine; Firmen stellen über Adapter auf ihr eigenes Ziel.</span></span></label>
@@ -545,59 +546,67 @@ runbooks:
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ip-registry" data-decision-kind="single" data-decision-label="IP-D3 Artefakt-Registry">
+<div class="decision" data-decision-id="ip-registry" data-decision-kind="single" data-decision-label="IP-D3 Artefakt-Registry" data-decision-status="decided" data-selected-option-id="eingebaut-plus-extern">
   <h3>IP-D3 · Wo liegen die Artefakte?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (eingebaut-plus-extern), built by AGT-3170, AGT-3175 to AGT-3187, AGT-3196, AGT-3197; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="eingebaut-plus-extern" data-option-label="A · Eingebaute Registry in der Installation, externe Registry (GHCR u. a.) wahlweise (Empfehlung)"><input type="radio" name="ip-registry" value="eingebaut-plus-extern"><span><b>A · Eingebaut, extern wahlweise</b><span class="d">Funktioniert ohne Cloud-Konto; Herkunft bleibt in der Installation.</span></span></label>
   <label data-option-id="nur-extern" data-option-label="B · Nur externe Registry"><input type="radio" name="ip-registry" value="nur-extern"><span><b>B · Nur extern</b><span class="d">Weniger eigener Betrieb; jede Installation braucht ein Registry-Konto und dessen Token.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ip-ausgang" data-decision-kind="single" data-decision-label="IP-D4 Ausgang der Arbeitscontainer">
+<div class="decision" data-decision-id="ip-ausgang" data-decision-kind="single" data-decision-label="IP-D4 Ausgang der Arbeitscontainer" data-decision-status="decided" data-selected-option-id="erlaubnisliste">
   <h3>IP-D4 · Wohin dürfen Arbeitscontainer Verbindungen aufbauen?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (erlaubnisliste), built by runner/ZonePolicy.cs, deploy/zones/compose.work-zone.yaml; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="erlaubnisliste" data-option-label="A · Erlaubnisliste: Steuerzone, Git-Remote, Modell-APIs, Paket-Quellen je Projekt (Empfehlung)"><input type="radio" name="ip-ausgang" value="erlaubnisliste"><span><b>A · Erlaubnisliste</b><span class="d">Begrenzt, was ein entgleister Agent erreichen kann; Projekte erweitern die Liste begründet.</span></span></label>
   <label data-option-id="offen" data-option-label="B · Offen wie heute, nur protokolliert"><input type="radio" name="ip-ausgang" value="offen"><span><b>B · Offen, protokolliert</b><span class="d">Keine Reibung; Datenabfluss bleibt möglich.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ip-daten" data-decision-kind="single" data-decision-label="IP-D5 Daten gehosteter Anwendungen">
+<div class="decision" data-decision-id="ip-daten" data-decision-kind="single" data-decision-label="IP-D5 Daten gehosteter Anwendungen" data-decision-status="decided" data-selected-option-id="verwaltet-sofort">
   <h3>IP-D5 · Wie gehen gehostete Anwendungen mit Daten um?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option B (verwaltet-sofort), built by Owner decision 2026-11-16, AGT-3877, AGT-3878; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="zustandslos-zuerst" data-option-label="A · Zuerst zustandslose Apps und statische Seiten, Datenbanken vom Betreiber angebunden; verwaltete Datenbank später (Empfehlung)"><input type="radio" name="ip-daten" value="zustandslos-zuerst"><span><b>A · Zustandslos zuerst</b><span class="d">Kleiner Einstieg ohne Sicherungs- und Wiederherstellungsfragen.</span></span></label>
   <label data-option-id="verwaltet-sofort" data-option-label="B · Verwaltete Datenbank mit Sicherung von Anfang an"><input type="radio" name="ip-daten" value="verwaltet-sofort"><span><b>B · Verwaltete Datenbank sofort</b><span class="d">Vollständiger für echte Anwendungen; deutlich mehr Betrieb und Verantwortung.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ip-reihenfolge" data-decision-kind="single" data-decision-label="IP-D6 Reihenfolge der Stufen">
+<div class="decision" data-decision-id="ip-reihenfolge" data-decision-kind="single" data-decision-label="IP-D6 Reihenfolge der Stufen" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>IP-D6 · In welcher Reihenfolge?</h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by the k3s execution platform decision of 2026-12-06 (AGT-W3479, AGT-4731): the stages are largely built and the own run zone is replaced, so the order no longer needs a choice. Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="s1-s3-s2" data-option-label="A · S1, dann S3 vor S2, S4 parallel zu S3 (Empfehlung)"><input type="radio" name="ip-reihenfolge" value="s1-s3-s2"><span><b>A · S1, S3, S2, S4 parallel</b><span class="d">Hosting und Durchspielen früh sichtbar; Container je Auftrag folgt, sobald die Startzeit gemessen ist.</span></span></label>
   <label data-option-id="der-reihe-nach" data-option-label="B · S1 bis S5 der Reihe nach"><input type="radio" name="ip-reihenfolge" value="der-reihe-nach"><span><b>B · Der Reihe nach</b><span class="d">Erst die Arbeitszone härten, dann hosten; Hosting kommt später.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
 
-<div class="decision" data-decision-id="ip-secret-provider" data-decision-kind="single" data-decision-label="IP-D7 Secret-Provider">
+<div class="decision" data-decision-id="ip-secret-provider" data-decision-kind="single" data-decision-label="IP-D7 Secret-Provider" data-decision-status="decided" data-selected-option-id="eingebaut-plus-adapter">
   <h3>IP-D7 · Wie sieht der Secret-Provider aus?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (eingebaut-plus-adapter), built by AGT-3170, AGT-3175 to AGT-3187, AGT-3196, AGT-3197; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="eingebaut-plus-adapter" data-option-label="A · Eine Schnittstelle, eingebauter verschlüsselter Speicher als Standard, Adapter für Vault/OpenBao, Cloud-Secret-Manager, 1Password, Infisical, SOPS (Empfehlung)"><input type="radio" name="ip-secret-provider" value="eingebaut-plus-adapter"><span><b>A · Eingebaut plus Adapter</b><span class="d">Läuft auf dem Einzelplatz ohne weiteren Dienst; Firmen binden ihren vorhandenen Speicher an.</span></span></label>
   <label data-option-id="vault-pflicht" data-option-label="B · Vault oder OpenBao als Pflicht"><input type="radio" name="ip-secret-provider" value="vault-pflicht"><span><b>B · Vault/OpenBao als Pflicht</b><span class="d">Ein ausgereifter Speicher für alle; jede Installation muss ihn betreiben.</span></span></label>
   <label data-option-id="nur-eingebaut" data-option-label="C · Nur eingebauter Speicher"><input type="radio" name="ip-secret-provider" value="nur-eingebaut"><span><b>C · Nur eingebaut</b><span class="d">Am einfachsten; Firmen mit eigenem Speicher müssen doppelt pflegen.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ip-werte-lesen" data-decision-kind="single" data-decision-label="IP-D8 Werte für Menschen">
+<div class="decision" data-decision-id="ip-werte-lesen" data-decision-kind="single" data-decision-label="IP-D8 Werte für Menschen" data-decision-status="decided" data-selected-option-id="schreiben-ohne-lesen">
   <h3>IP-D8 · Dürfen Menschen Geheimnis-Werte wieder lesen?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (schreiben-ohne-lesen), built by AGT-3170, AGT-3175 to AGT-3187, AGT-3196, AGT-3197; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="schreiben-ohne-lesen" data-option-label="A · Schreiben ja, anzeigen nur mit eigenem Recht, Begründung und Audit, für Prod optional mit zweiter Person (Empfehlung)"><input type="radio" name="ip-werte-lesen" value="schreiben-ohne-lesen"><span><b>A · Schreiben ohne Lesen</b><span class="d">Ein übernommenes Konto liest keine Werte aus; Anzeigen bleibt möglich und nachvollziehbar.</span></span></label>
   <label data-option-id="admins-lesen" data-option-label="B · Owner und Admin dürfen immer lesen"><input type="radio" name="ip-werte-lesen" value="admins-lesen"><span><b>B · Admins lesen immer</b><span class="d">Bequemer; ein übernommenes Admin-Konto sieht alle Werte.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ip-rechte-modell" data-decision-kind="single" data-decision-label="IP-D9 Rechte-Modell">
+<div class="decision" data-decision-id="ip-rechte-modell" data-decision-kind="single" data-decision-label="IP-D9 Rechte-Modell" data-decision-status="decided" data-selected-option-id="rollen-je-bereich">
   <h3>IP-D9 · Welches Rechte-Modell?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (rollen-je-bereich), built by AGT-3170, AGT-3175 to AGT-3187, AGT-3196, AGT-3197; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="rollen-je-bereich" data-option-label="A · Nutzer, Gruppen, Rollen je Bereich und Dienstkonten; lokale Anmeldung und OIDC-SSO, SCIM später (Empfehlung)"><input type="radio" name="ip-rechte-modell" value="rollen-je-bereich"><span><b>A · Rollen je Bereich</b><span class="d">Trägt vom Einzelplatz bis zur Firma; owner, operator und viewer werden übernommen.</span></span></label>
   <label data-option-id="feste-rollen" data-option-label="B · Feste Rollen ohne Bereiche, wie heute erweitert"><input type="radio" name="ip-rechte-modell" value="feste-rollen"><span><b>B · Feste Rollen</b><span class="d">Schnell; reicht nicht für Mandanten und App-Geheimnisse je Umgebung.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ip-workload-identitaet" data-decision-kind="single" data-decision-label="IP-D10 Workload-Identität">
+<div class="decision" data-decision-id="ip-workload-identitaet" data-decision-kind="single" data-decision-label="IP-D10 Workload-Identität" data-decision-status="decided" data-selected-option-id="eigene-identitaet">
   <h3>IP-D10 · Wie weisen sich Aufträge und Apps aus?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (eigene-identitaet), built by AGT-W3461, AGT-4340; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <p>Decision background and refined options: <a href="../../workload-identitaet/index.html">Workload identity Dossier</a>.</p>
   <label data-option-id="eigene-identitaet" data-option-label="A · Eigene signierte Identität je Auftrag und Deployment im SPIFFE-Format; OIDC-Föderation zu Cloud-Zielen statt gespeicherter Schlüssel (Empfehlung)"><input type="radio" name="ip-workload-identitaet" value="eigene-identitaet"><span><b>A · Signierte Identität, Föderation</b><span class="d">Keine dauerhaften Schlüssel in Aufträgen und Apps; Cloud-Ziele vertrauen der Plattform direkt.</span></span></label>
   <label data-option-id="gespeicherte-schluessel" data-option-label="B · Gespeicherte Schlüssel je Ziel"><input type="radio" name="ip-workload-identitaet" value="gespeicherte-schluessel"><span><b>B · Gespeicherte Schlüssel</b><span class="d">Einfach; jeder Schlüssel muss rotiert und geschützt werden.</span></span></label>
@@ -605,31 +614,35 @@ runbooks:
 </div>
 
 
-<div class="decision" data-decision-id="ip-pipeline-definition" data-decision-kind="single" data-decision-label="IP-D11 Pipeline-Definition">
+<div class="decision" data-decision-id="ip-pipeline-definition" data-decision-kind="single" data-decision-label="IP-D11 Pipeline-Definition" data-decision-status="decided" data-selected-option-id="project-yml-v2">
   <h3>IP-D11 · Wo ist die Pipeline definiert?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (project-yml-v2), built by AGT-3906, AGT-3170, AGT-3175 to AGT-3187, AGT-3196, AGT-3197; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="project-yml-v2" data-option-label="A · Im Repo als project.yml Schema 2; Studio zeigt sie und schlägt Änderungen als Karte vor (Empfehlung)"><input type="radio" name="ip-pipeline-definition" value="project-yml-v2"><span><b>A · project.yml Schema 2 im Repo</b><span class="d">Eine Quelle, versioniert, mit Review; passt zu AGT-W51 D5 und D8.</span></span></label>
   <label data-option-id="in-studio" data-option-label="B · In Studio gespeichert und bearbeitet"><input type="radio" name="ip-pipeline-definition" value="in-studio"><span><b>B · In Studio gespeichert</b><span class="d">Schnell zu ändern; Pipeline und Commit laufen auseinander.</span></span></label>
   <label data-option-id="actions-yaml" data-option-label="C · Vorhandenes GitHub-Actions-YAML lesen und übersetzen"><input type="radio" name="ip-pipeline-definition" value="actions-yaml"><span><b>C · GitHub-Actions-YAML übernehmen</b><span class="d">Vertraut für viele; Umgebungen, Lebenszyklen und Karten-Bezug fehlen dort.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ip-release-modell" data-decision-kind="single" data-decision-label="IP-D12 Release-Modell">
+<div class="decision" data-decision-id="ip-release-modell" data-decision-kind="single" data-decision-label="IP-D12 Release-Modell" data-decision-status="decided" data-selected-option-id="octopus">
   <h3>IP-D12 · Wie wandert eine Version durch die Umgebungen?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (octopus), built by AGT-3176, AGT-W82; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="octopus" data-option-label="A · Octopus-Muster: unveränderliches Release, Lebenszyklen mit Phasen und Regeln, Kanäle, Runbooks (Empfehlung)"><input type="radio" name="ip-release-modell" value="octopus"><span><b>A · Release, Lebenszyklus, Kanal, Runbook</b><span class="d">Nachvollziehbar, was wo läuft; Freigaben und Regeln je Phase; Betriebsaufgaben ohne neues Release.</span></span></label>
   <label data-option-id="kette" data-option-label="B · Einfache Kette Stage → Prod ohne eigenes Release-Objekt"><input type="radio" name="ip-release-modell" value="kette"><span><b>B · Einfache Kette</b><span class="d">Schneller gebaut; mehrere Projekte, Hotfixes und Runbooks passen nicht hinein.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ip-karten-umgebung" data-decision-kind="single" data-decision-label="IP-D13 Karte und Umgebung">
+<div class="decision" data-decision-id="ip-karten-umgebung" data-decision-kind="single" data-decision-label="IP-D13 Karte und Umgebung" data-decision-status="decided" data-selected-option-id="karte-zeigt">
   <h3>IP-D13 · Wie sichtbar ist der Stand einer Karte in den Umgebungen?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (karte-zeigt), built by AGT-4055; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="karte-zeigt" data-option-label="A · Jede Karte zeigt ihre Umgebungen und Releases, das Board filtert danach, Release-Notizen entstehen aus den Karten (Empfehlung)"><input type="radio" name="ip-karten-umgebung" value="karte-zeigt"><span><b>A · Auf der Karte und im Board</b><span class="d">Wer an einer Karte arbeitet oder sie abnimmt, sieht sofort, wo sie läuft.</span></span></label>
   <label data-option-id="nur-release" data-option-label="B · Nur auf der Release-Seite"><input type="radio" name="ip-karten-umgebung" value="nur-release"><span><b>B · Nur auf der Release-Seite</b><span class="d">Weniger Aufwand; der Weg von der Karte zur Umgebung bleibt ein Umweg.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
 
-<div class="decision" data-decision-id="ip-betrieb" data-decision-kind="single" data-decision-label="IP-D14 Speicher für Kennzahlen und Logs">
+<div class="decision" data-decision-id="ip-betrieb" data-decision-kind="single" data-decision-label="IP-D14 Speicher für Kennzahlen und Logs" data-decision-status="decided" data-selected-option-id="eingebaut-plus-export">
   <h3>IP-D14 · Wo liegen Kennzahlen und Logs der Anwendungen?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (eingebaut-plus-export), built by AGT-3170, AGT-3175 to AGT-3187, AGT-3196, AGT-3197; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="eingebaut-plus-export" data-option-label="A · OpenTelemetry als Aufnahme, eingebauter schlanker Speicher, Export an vorhandene Systeme (Empfehlung)"><input type="radio" name="ip-betrieb" value="eingebaut-plus-export"><span><b>A · Eingebaut plus Export</b><span class="d">Funktioniert auf dem Einzelplatz ohne weiteren Dienst; Firmen behalten Grafana, Loki, Elastic oder Datadog.</span></span></label>
   <label data-option-id="grafana-stack" data-option-label="B · Grafana-Stack (Prometheus, Loki, Tempo) als feste Beigabe"><input type="radio" name="ip-betrieb" value="grafana-stack"><span><b>B · Grafana-Stack mitliefern</b><span class="d">Ausgereift und mächtig; drei weitere Dienste je Installation, eigene Oberfläche neben Studio.</span></span></label>
   <label data-option-id="nur-extern" data-option-label="C · Nur Weiterleitung an externe Systeme"><input type="radio" name="ip-betrieb" value="nur-extern"><span><b>C · Nur extern</b><span class="d">Kein eigener Speicher; ohne externes System gibt es keine Zahlen.</span></span></label>
