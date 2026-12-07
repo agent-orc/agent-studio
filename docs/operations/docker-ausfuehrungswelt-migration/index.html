@@ -92,6 +92,7 @@
     <span><b>Datenbasis</b> Projektregistry 12.09. (17 Projekte), Build-Profile, Gate-Logs, runner/Dockerfile, agent-runner-01</span>
   </div>
 </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> archived - a September migration plan; M1 shipped (AGT-2787), and the execution world is now k3s with gVisor and Kata (AGT-W3479) with any work on any host (28.11.) (AGT-4757).</p>
 
 <div class="box warn">
   <b>Revision 12.09. nachmittags.</b> Die Vormittagsfassung hieß „Docker als einzige Ausführungswelt" und setzte Docker auf jedem Host voraus. Der Operator hat das präzisiert: Das Onboarden von Projekten darf nicht komplizierter werden; das Anlegen eines Worktrees soll ein Skript machen, das sich darum kümmert, dass alles da ist; ein Docker-Image ist eine optionale Variante, die Vorbereitung beschleunigen kann; das Kernproblem sind verschiedene Versionen, also gehören schnelles <code>npm install</code> mit Cache und <code>dotnet restore</code> mit Cache in saubere Skripte; es fehlt der Orchestrator, der ein Problem gründlich anschaut, einen Folgeprompt hinzufügt und die Pipeline heilt, und der Testfehler stabilisiert; Test-Analyse wird Bürger erster Klasse, eine stabile CI-Pipeline im Werkzeug ist ein Produktfeature („CI/CD integrated"), samt Testlauf-Historie mit Laufzeiten und durchgeführten Läufen. Für die Produktversion gilt: Coding-Agents in isolierten Umgebungen reichen, Kommunikation und Heilung laufen durch Agent Studio. Zuletzt: Der Agent-Orchestrator entwickelt die passenden Skripte in Zusammenarbeit mit dem Nutzer, auch auf eigene Initiative, weil Softwareprojekte unterschiedlich sind; die Basis sind Worktrees und stabile Checkouts, die immer wieder aktuell gehalten werden müssen; für die Installation von Bibliotheken gibt es technologieabhängige, allgemeine Lösungen (npm, NuGet) mit Caches. Die Vormittagsfassung bleibt in der Git-Historie.
@@ -251,6 +252,7 @@ devServer:
 </table>
 </div>
 <p>Auf jeder Plattform gilt dieselbe Regel für die Umgebung: der Lauf bekommt genau die Variablen, die <code>project.yml</code> und das Executor-Profil nennen. Die geerbte Studio-Umgebung (heute mit <code>ELECTRON_RUN_AS_NODE</code> aus VS Code) erreicht keinen Lauf mehr. Und auf jeder Plattform hat ein Worktree einen Lease: er gehört dem Lauf, wird nach dem Lauf vom Executor aufgeräumt, und was sich nicht aufräumen lässt, wird beiseitegelegt und dem Orchestrator gemeldet (AGT-2781).</p>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): server work runs as k3s Jobs under a gVisor or Kata RuntimeClass instead of these per-host executor profiles and a micro-VM tier.</p>
 
 <h2 id="s5"><span class="no">§5</span>Der Orchestrator als Diagnose und Heilung</h2>
 <p>Das ist das fehlende Stück. Heute endet ein Ausführungsfehler in einer Klassifikation per Signaturliste und dann in einem Retry-Budget; niemand schaut hin, bis der Operator das Log liest. Der Orchestrator bekommt drei Aufgaben, in dieser Reihenfolge:</p>
@@ -433,6 +435,7 @@ devServer:
   <label data-option-id="docker-pflicht" data-option-label="C · Docker mandatory (Vormittagsfassung)"><input type="radio" name="windows-isolation" value="docker-pflicht"><span><b>C · Docker mandatory</b><span class="d">Stärkste Isolation, höchste Onboarding-Hürde; vom Operator am Nachmittag zurückgenommen.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479) and the Codex-only decision (AGT-4729, AGT-W3477): the recorded choice C, Docker mandatory, no longer applies; servers run k3s with gVisor or Kata, and the product must work Codex-only on every host.</p>
 
 <div class="decision" data-decision-id="reihenfolge" data-decision-kind="single" data-decision-label="Reihenfolge der Migration">
   <h3>D2 · In welcher Reihenfolge?</h3>
@@ -440,6 +443,7 @@ devServer:
   <label data-option-id="orchestrator-zuerst" data-option-label="B · Orchestrator zuerst, dann Vorbereitung und Isolation"><input type="radio" name="reihenfolge" value="orchestrator-zuerst"><span><b>B · Orchestrator zuerst</b><span class="d">Heilt die heutigen Vorfälle früher, aber ohne Manifest, Isolation und Historie fehlen ihm die Werkzeuge.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the any-host decision of 28 November 2026 and the k3s decision (AGT-W3479): there is no Linux-runner-first and workstation-last order; any work runs on any host, and KORI, the memucho node, runner-01 and the web VM join one k3s cluster.</p>
 
 <div class="decision" data-decision-id="pilotprojekte" data-decision-kind="multi" data-decision-label="Pilotprojekte für M1/M2">
   <h3>D3 · Welche Projekte gehen als Piloten in M1 und M2?</h3>
@@ -507,6 +511,7 @@ devServer:
     <tr><td>M5</td><td>MK11 Release als Artefakt</td><td>AGT</td><td>Manifest je Release, Update-Service abgelöst</td><td>Ein Release per Manifest eingespielt</td></tr>
     <tr><td>M6</td><td>MK12 Windows-Installer und Sandbox-Profil</td><td>AGT</td><td>D1-Technik, Voraussetzungen, Geheimnisse, Dienst, Reparatur, Deinstallation, Docker als erkannter Beschleuniger</td><td>Frischer Windows-Rechner in unter einer Stunde bis zur ersten grünen Karte</td></tr>
     <tr><td>M6</td><td>MK13 Workstation-Cutover</td><td>AGT</td><td>Ablösung von Stable-Checkout, Update-Service, Scheduled Tasks, Start-Skripten</td><td>14 Tage Betrieb nur über den Host-Manager</td></tr>
+    <tr><td colspan="5"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479): the own host manager, Windows sandbox profile and workstation cutover (MK10, MK12, MK13) give way to hosts joining the k3s cluster; the Studio moves into the cluster later.</p></td></tr>
     <tr><td>M7</td><td>MK14 Rückbau und Regressionsszenario</td><td>AGT</td><td>Native Pfade entfernen, Guard verschärfen, Szenario als Promotion-Gate, Setup-Doku „Vorbereitung, Isolation, Orchestrator"</td><td>Guard grün, Szenario grün</td></tr>
   </tbody>
 </table>

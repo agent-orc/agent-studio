@@ -133,6 +133,7 @@
     <span><b>Quality Studio aspect:</b> QS-123</span>
   </div>
 </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> archived - a dated October 2026 baseline whose backend and frontend tracks were delivered (AGT-3049, AGT-3050, AGT-3052, AGT-3053); D1 is replaced by the "fast" testing strategy, and test speed now follows the Owner's build restructuring (split tests first, cache per code state, Oxlint replaces ESLint, backend split) (AGT-4757).</p>
 
 <nav class="box" aria-label="Contents">
   <h4>Contents</h4>
@@ -425,6 +426,7 @@ The top 25 tests are 15 to 16 % of the summed time.</p>
 <div class="box ok">
   <h4>D1 · Selection by changed files at review time (P5, F9) — decided 2026-10-11</h4>
   <p>Robert decided to put batch verification live now ("Das Konzept jetzt umsetzen und direkt deployen"). Per card, the review runs the model review, the build and the tests selected for the changed files and areas; the full suites run once per batch on the combined candidate and before every release. Implementation: AGT-3052 (backend, look-ahead planner, LLM batch advisor) and AGT-3053 (UI and settings). Until it is deployed, deliveries are integrated through an operator fast path that imitates it: independent model review per card, affected tests on the merge result with develop, one merge per card.</p>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decision that testing strategy "fast" is the default (20./22.11., AGT-3965, AGT-3966): the full suite runs after merge, nightly and as the Release check before Production, not once per batch before merge; batch verification remains only in the "strict" strategy.</p>
 </div>
 <div class="box">
   <h4>Rollout of batch verification on Agent Studio (after AGT-3052 is deployed)</h4>
