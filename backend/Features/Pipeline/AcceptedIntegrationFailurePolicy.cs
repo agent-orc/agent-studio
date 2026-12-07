@@ -133,6 +133,14 @@ public static class AcceptedIntegrationFailureCodes
     public const string ConceptDossierRejected = "concept-dossier-rejected";
 
     /// <summary>
+    /// GP-D8 B: the delivery of a Steering card changed, deleted or renamed a
+    /// path outside its live grant, its diff could not be read, or the grant
+    /// that created it is no longer current. Nothing was merged; a person
+    /// decides, and a replay cannot change the reviewed delivery.
+    /// </summary>
+    public const string SteeringScopeRefused = "steering-scope-refused";
+
+    /// <summary>
     /// Maps a non-successful merge result onto its typed code. An
     /// <see cref="MergeIntoIntegrationOutcome.Error"/> result carries its own
     /// <see cref="MergeIntoIntegrationResult.FailureCode"/>; a legacy Error
@@ -447,6 +455,14 @@ public static class AcceptedIntegrationFailurePolicy
             {
                 ReplayAvailable = true,
             },
+            AcceptedIntegrationFailureCodes.SteeringScopeRefused => new(
+                code,
+                "Steering scope refused",
+                FirstNonBlank(
+                    reason,
+                    verdictSummary,
+                    "The Steering delivery is outside its authorized paths; nothing was merged."),
+                RebaseRecoveryAvailable: false),
             _ => new(
                 AcceptedIntegrationFailureCodes.IntegrationError,
                 "Integration failed",
@@ -557,6 +573,7 @@ public static class AcceptedIntegrationFailurePolicy
             AcceptedIntegrationFailureCodes.VerifyDefinitionMissing => AcceptedIntegrationFailureCodes.VerifyDefinitionMissing,
             AcceptedIntegrationFailureCodes.ReleaseLineMoving => AcceptedIntegrationFailureCodes.ReleaseLineMoving,
             AcceptedIntegrationFailureCodes.ConceptDossierRejected => AcceptedIntegrationFailureCodes.ConceptDossierRejected,
+            AcceptedIntegrationFailureCodes.SteeringScopeRefused => AcceptedIntegrationFailureCodes.SteeringScopeRefused,
             _ => null,
         };
     }

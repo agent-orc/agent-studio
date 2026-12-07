@@ -2524,6 +2524,22 @@ public static class LeaseEndpoints
                         mutations.AddJobTag(
                             task.Id, OutOfBandStampPolicy.UnverifiedDeliveryTag, task.WatchPath);
                 }
+
+                // GP-D8 B: a Steering delivery outside its live grant, including
+                // either side of a rename or a deleted path, never reaches review.
+                if (unverifiedDelivery is null && !string.IsNullOrWhiteSpace(repoRoot)
+                    && !string.IsNullOrWhiteSpace(resultSha)
+                    && context.RequestServices.GetService<AgentStudio.Pipeline.SteeringDeliveryScope>() is { } steeringScope
+                    && steeringScope.RefuseBeforeReview(task, repoRoot,
+                        ReviewSubjectStore.IsValidResultSha(deliveryRange?.MergeBaseSha)
+                            ? deliveryRange!.MergeBaseSha!
+                            : "refs/remotes/origin/" + TaskIntegrationBranch.Name(deliveryRange?.IntegrationBranch ?? req.IntegrationBranch),
+                        resultSha) is { } steeringRefusal)
+                {
+                    unverifiedDelivery = AgentStudio.Pipeline.SteeringDeliveryScope.ParkPrefix + steeringRefusal;
+                    targetState = TaskStates.Escalated;
+                    mutations.AddJobTag(task.Id, AgentStudio.Pipeline.SteeringDeliveryScope.RefusedTag, task.WatchPath);
+                }
             }
 
             ReviewAttemptDto? reviewAttempt = null;

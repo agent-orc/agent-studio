@@ -197,6 +197,12 @@ builder.Services.AddSingleton<DecisionRuleVersionStore>();
 // Persona team PT-1: built-in catalogue and per-workspace activations.
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaCatalogue>(_ => new AgentStudio.Personas.PersonaCatalogue());
 builder.Services.AddSingleton<AgentStudio.Personas.SteeringScopeResolver>();
+builder.Services.AddSingleton<AgentStudio.Personas.SteeringEvidence>();
+builder.Services.AddSingleton<AgentStudio.Personas.SteeringCaseLedger>();
+builder.Services.AddSingleton<AgentStudio.Personas.ISteeringProjectRevision, AgentStudio.Personas.GitSteeringProjectRevision>();
+builder.Services.AddSingleton<AgentStudio.Personas.SteeringCaseCards>();
+builder.Services.AddSingleton<AgentStudio.Pipeline.ISteeringDeliveryDiff, AgentStudio.Pipeline.GitSteeringDeliveryDiff>();
+builder.Services.AddSingleton<AgentStudio.Pipeline.SteeringDeliveryScope>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaActivationStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaSchedulingService>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaItemStore>();
@@ -1826,6 +1832,7 @@ if (!publicDemoExecutionProfile)
     builder.Services.AddSingleton<AgentStudio.Personas.FleetOperatorScope>();
     builder.Services.AddSingleton<AgentStudio.Personas.FleetOperatorJournal>();
     builder.Services.AddHostedService<AgentStudio.Personas.FleetOperatorSubscriber>();
+    builder.Services.AddHostedService<AgentStudio.Personas.SteeringCaseSubscriber>();
 }
 // AGT-3207: the AI Operator acts on the stall events (A0/A1), proposes A2
 // actions and never takes A3 ones; receipts, follow-up checks, rate limits.

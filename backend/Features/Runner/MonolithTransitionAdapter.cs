@@ -24,6 +24,14 @@ public static class MonolithTransitionAdapter
         decimal inputUsd, decimal outputUsdPerMillion, int maximumOutput)
         => AssignmentCardPolicy.OutputLimit(tokens, usd, inputTokens, inputUsd, outputUsdPerMillion, maximumOutput);
 
+    internal static bool IsSteeringCard(string? creationSource) => SteeringCardPolicy.IsSteering(creationSource);
+
+    internal static bool SteeringCardOpen(string state) => SteeringCardPolicy.IsOpen(state);
+
+    internal static SteeringCardDecision SteeringCard(SteeringCardFacts facts) => SteeringCardPolicy.Decide(facts);
+
+    internal static SteeringDiffVerdict SteeringDiff(SteeringDiffFacts facts) => SteeringDiffPolicy.Evaluate(facts);
+
     internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
         => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);
 
