@@ -7735,8 +7735,8 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Equal(AttemptLifecycleState.Pending, successor.State);
         Assert.Contains(successor.Subject.Plan!.Commands, command =>
             command.StepId == "aspect-code-quality" && command.Model == "review-model-updated");
-        // The fresh plan names the failed ReviewInfra attempt, so the executor
-        // may carry over the verify results that passed there.
+        // The fresh plan still names the failed ReviewInfra attempt for wire
+        // compatibility; candidate results are reused only from receipts (AGT-4753).
         Assert.Equal([failedAttemptId], successor.Subject.Plan.VerifyReuseFromAttemptIds);
 
         Assert.Empty(factory.Services.GetRequiredService<CauseBreakerService>().List(openOnly: true));

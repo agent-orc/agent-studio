@@ -58,10 +58,13 @@ internal static class ReviewWorkspaceRetention
         foreach (var directory in roots.SelectMany(path => Directory.EnumerateDirectories(path)))
         {
             var info = new DirectoryInfo(directory);
-            var reusableCache = info.Name is BaselineCacheDirectoryName or DependencyCacheDirectoryName or VerifyCacheDirectoryName;
+            var reusableCache = info.Name is BaselineCacheDirectoryName or DependencyCacheDirectoryName;
+            // AGT-4753: verification receipts moved to the Task Server; the old
+            // per-host store ages out like a settled attempt workspace.
+            var obsoleteCache = info.Name is VerifyCacheDirectoryName;
             var stale = string.Equals(info.Parent?.FullName, staleRoot, StringComparison.Ordinal);
             if (reusableCache && (!stale || staleHasActiveAttempt)) continue;
-            if (!info.Name.StartsWith(AttemptDirectoryPrefix, StringComparison.Ordinal) && !reusableCache)
+            if (!info.Name.StartsWith(AttemptDirectoryPrefix, StringComparison.Ordinal) && !reusableCache && !obsoleteCache)
             {
                 unsafeSkipped++;
                 continue;

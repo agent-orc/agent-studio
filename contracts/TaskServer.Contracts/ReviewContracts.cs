@@ -171,12 +171,10 @@ public sealed record ReviewPlanDto(
     string? TestLevel = null,
     string? TestSelectionDigest = null,
     /// <summary>
-    /// Terminal ReviewInfra attempts of the same ReviewSubject whose passed
-    /// deterministic verify results this attempt may reuse instead of
-    /// re-executing (AGT-2841). Only the executor can tell whether a stored
-    /// result still matches the command line and its own toolchain, so this
-    /// names the eligible source attempts and never a result. Null or empty
-    /// means every command runs.
+    /// Terminal ReviewInfra attempts of the same ReviewSubject (AGT-2841). Kept
+    /// for wire compatibility: since AGT-4099 no result of that chain is
+    /// reused through this list, and since AGT-4753 candidate results are
+    /// reused only from Task Server verification receipts keyed by tree.
     /// </summary>
     IReadOnlyList<string>? VerifyReuseFromAttemptIds = null,
     // AGT-3077: sealed from the project's repository visibility. A private
@@ -545,8 +543,8 @@ public sealed record ReviewCommandEvidenceDto(
     IReadOnlyList<string>? InitialFailures = null,
     /// <summary>
     /// The earlier attempt whose passed result this candidate verify command
-    /// carries instead of executing again (AGT-2841). Null means the command
-    /// ran in this attempt.
+    /// carries instead of executing again (AGT-2841; since AGT-4753 from a
+    /// verification receipt). Null means the command ran in this attempt.
     /// </summary>
     string? VerifyReusedFromAttemptId = null,
     long VerifyReusedAgeSeconds = 0,
@@ -587,6 +585,13 @@ public sealed record ReviewCommandEvidenceDto(
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewMergedTestRunDto? MergedTestRun { get; init; }
+    /// <summary>
+    /// AGT-4753: the verification receipt key of a candidate tool command, and
+    /// for a command taken from a receipt, its source and original duration.
+    /// Null for commands outside receipt reuse.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewCommandVerifyReceiptDto? VerifyReceipt { get; init; }
 }
 
 /// <summary>The planned steps one combined test run covered, and the filter it ran with.</summary>
@@ -671,11 +676,11 @@ public static class ReviewBaselineReuse
 }
 
 /// <summary>
-/// One sentence for a passed candidate verify result that a ReviewInfra
-/// successor carried over from the failed attempt instead of executing again
-/// (AGT-2841). The executor's verdict summary, the Markdown grade, and the card
-/// review projection all read this, as they do for
-/// <see cref="ReviewBaselineReuse"/>.
+/// One sentence for a passed candidate verify result that a review took from
+/// a verification receipt of an earlier review attempt of the same tree
+/// instead of executing it again (AGT-2841, AGT-4753). The executor's verdict
+/// summary, the Markdown grade, and the card review projection all read this,
+/// as they do for <see cref="ReviewBaselineReuse"/>.
 /// </summary>
 public static class ReviewVerifyReuse
 {
@@ -984,6 +989,9 @@ public sealed record ReviewReportRequest(
     public ReviewTargetMergeConflictDto? TargetMergeConflict { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewCostDto? Cost { get; init; }
+    /// <summary>AGT-4753: commands taken from verification receipts, minutes saved, and receipt conflicts.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewVerifyReuseSummaryDto? VerifyReuse { get; init; }
 }
 
 public sealed record ReviewTargetMergeConflictDto(string IntegrationTipSha, IReadOnlyList<string> Files)

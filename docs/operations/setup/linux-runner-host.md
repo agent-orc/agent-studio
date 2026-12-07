@@ -1348,7 +1348,7 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 | `RUNNER_BASE_BRANCH` | `--base-branch` | `main` | Fallback when the task branch is absent on origin. |
 | `RUNNER_WORKDIR` | `--workdir` | `$TMPDIR/agent-runner-work` | Where repo checkouts, result files, and attempt evidence live. |
 | `RUNNER_ROLE` | `--role` | `coding` | `coding`, the separately registered `review` service, the separately registered `gate` service, or the separately registered `integration` service. The gate role uses its own runner identity, credential, state directory, and disposable `RUNNER_REVIEW_WORKDIR`; see the [claimable gate contract](../../system/domains/runner.md#claimable-gate-host-and-task-api). The integration role (AGT-3061) claims accepted deliveries from a standalone Task Server under the project's publication lease, merges them into the registered integration ref in a disposable repository below `RUNNER_STATE_DIR`, and pushes without force; the host's Git credentials must allow that push. |
-| `RUNNER_REVIEW_WORKDIR` | `--review-workdir` | `$TMPDIR/agent-review-work` | Disposable review-only workspace, cache, temp, and evidence root. Must differ from `RUNNER_WORKDIR`. Settled attempt workspaces are removed after report acceptance; inactive attempt remnants older than 72 hours are swept hourly, with a combined size budget across this root and its `-stale` sibling. The reusable `.baseline-cache`, `.verify-cache` and `.dependency-cache` are preserved; the shared NuGet folder `.dependency-cache/nuget-packages` drops package versions older than 30 days while no attempt is active. Attempt temp directories live in `/tmp/rv-<digest>` and are removed with their attempt; see [Baseline verify result cache](#baseline-verify-result-cache) and [Verify result reuse after ReviewInfra](#verify-result-reuse-after-reviewinfra). |
+| `RUNNER_REVIEW_WORKDIR` | `--review-workdir` | `$TMPDIR/agent-review-work` | Disposable review-only workspace, cache, temp, and evidence root. Must differ from `RUNNER_WORKDIR`. Settled attempt workspaces are removed after report acceptance; inactive attempt remnants older than 72 hours are swept hourly, with a combined size budget across this root and its `-stale` sibling. The reusable `.baseline-cache` and `.dependency-cache` are preserved; the obsolete `.verify-cache` of older releases ages out like an attempt workspace; the shared NuGet folder `.dependency-cache/nuget-packages` drops package versions older than 30 days while no attempt is active. Attempt temp directories live in `/tmp/rv-<digest>` and are removed with their attempt; see [Baseline verify result cache](#baseline-verify-result-cache) and [Verification receipts](#verification-receipts). |
 | `RUNNER_PREPARATION_COPIES_MAX_GB` | env only | `20` | Combined coding preparation copy budget in decimal GB across projects under the work directory. The lower of this budget and 15 percent of disk capacity applies. The oldest unreferenced copies are evicted first. |
 | `RUNNER_REVIEW_RETENTION_GIB` | none | `20` | Combined budget in GiB for inactive review attempts and their temp directories, including the review work root's `-stale` sibling. Oldest attempts are removed first. Active attempts and current-root reusable caches are preserved; abandoned caches in the stale sibling count toward the budget. Divide the host budget across containers with separate work roots. |
 | `RUNNER_REVIEW_CREDENTIAL_ENV` | `--review-credential-env` | (none) | Legacy review credential allowlist. It does not admit credentials into RT-6 project commands; semantic review and Git fetch use separate authentication paths. |
@@ -2471,34 +2471,30 @@ sudo systemctl start agent-runner-review
 To drop one repository or one baseline only, delete the matching
 `<repository-hash>` or `<baseline-sha>` subdirectory instead of the whole tree.
 
-### Verify result reuse after ReviewInfra
+### Verification receipts
 
-When a review ends `ReviewInfra` (an aspect timeout, a missing tool, ...), its
-automatic successor carries the build, test and lint results that already
-passed instead of running them again (AGT-2841). The executor stores every
-passed verify command under
-`$RUNNER_REVIEW_WORKDIR/.verify-cache/<repository-hash>/<result-sha>/<command-hash>.<toolchain>.json`
-with the complete stdout and stderr. Only a successor whose plan names the
-failed attempt (its direct predecessor) reads an entry, and only for the same
-Result-SHA, command line and toolchain; failed results are never stored, and a
-command that executes drops its stored entry first. A reused entry is stored
-again under the successor's attempt id. Entries older than 24 hours are pruned,
-and a Result-SHA whose review settles without `ReviewInfra` loses all its
-entries. The store is per host, so a successor on another review host runs
-every command.
+A review reuses the green build, test and lint results of an earlier review of
+the same Git tree when the command, check plan, toolchain and host class are
+identical (AGT-4753). The receipts live on the Task Server, below
+`.metadata/review-verify-receipts/` in its workspace, so they survive host
+restarts and serve every review host. The host keeps no copy. The daemon
+journal shows the exchange for each attempt:
 
-The grade shows the reuse as `verifyReused: true`, a `Result` column in the
-command evidence table, and `verify result reused from attempt <id> (<age>)` in
-the verdict summary; that grade is the place to check it. The review commands
-run in the detached review worker, which does not write workspace log lines to
-the journal, so there is no journal line for a reuse or a failed store.
-Clearing the tree is always safe; the next successor simply runs the commands:
+- `review verify receipts attempt=<id> keys=<n> hits=<n> steps=<ids>`: lookup
+  before the worker starts.
+- `review verify receipts published attempt=<id> results=<n> stored=<n> conflicts=<n>`:
+  publish before the report.
+- `review verify receipt lookup skipped` or `publish skipped`: the call failed.
+  That attempt runs every command, or its results are not offered to later
+  reviews. The review itself is unaffected.
 
-```bash
-sudo systemctl stop agent-runner-review
-sudo -u agent-review rm -rf "$RUNNER_REVIEW_WORKDIR/.verify-cache"
-sudo systemctl start agent-runner-review
-```
+The grade shows each reused command in `verifyReuse` and
+`verifyReuseSources` (source attempt, host and original duration), the
+saving in `verifyReuseSavedSeconds`, and red runs that contradict a receipt in
+`verifyReceiptConflicts`. Receipts expire after
+`ReviewVerifyReceipts:MaximumAgeDays` on the Task Server (default 14). The
+`.verify-cache` directory of older releases is no longer read and is removed
+by the hourly retention sweep once it is older than 72 hours.
 
 ### Multi-repository clone layout and eligibility
 
