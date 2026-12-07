@@ -56,6 +56,13 @@ public static class StudioP2ProjectSettingsEndpoints
             => await TaskServerEndpoints.InvokeAsync(
                 () => store.SetStatusCommandIntervalAsync(project, request, TaskServerEndpoints.Actor(context), ct)));
 
+        // AGT-4784: a person's identity in public history; management scope only.
+        projects.MapPut("/{project}/commit-co-author", async (
+            string project, SetCommitCoAuthorRequest request, TaskServerStore store, HttpContext context, CancellationToken ct)
+            => await TaskServerEndpoints.InvokeAsync(
+                () => store.SetCommitCoAuthorAsync(project, request, TaskServerEndpoints.Actor(context), ct)))
+            .RequireTaskServerScope(TaskServerScopes.Management);
+
         projects.MapPut("/{project}/orchestrator-model", async (
             string project, SetOrchestratorModelRequest request, TaskServerStore store, HttpContext context, CancellationToken ct)
             => await TaskServerEndpoints.InvokeAsync(

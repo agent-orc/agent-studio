@@ -874,6 +874,16 @@ public sealed class AgentMessageBusBridge
             summary: TruncateSummary($"Owner: credential {warning.Subject} due {warning.DueAt:yyyy-MM-dd} ({warning.ThresholdDays}-day warning): {warning.CredentialId}."),
             payload: warning, tags: ["credential-lifecycle", "owner", warning.Subject]), ct);
 
+    /// <summary>
+    /// Tells the operator at startup that integration publication has no usable runtime
+    /// compatibility artifact catalog, naming the setting to provision (AGT-4758).
+    /// </summary>
+    public Task<bool> EmitRuntimeCompatibilityUnavailableAsync(string setting, string message, CancellationToken ct = default)
+        => TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system", kind: "advisory",
+            severity: "Warn", project: null, jobId: null, topic: "runtime_compatibility_unavailable",
+            summary: TruncateSummary(message), payload: new { setting },
+            tags: ["runtime-compatibility", $"setting:{setting}"]), ct);
+
     public async Task EmitControlPlaneAuditAlertAsync(string code, string message, long? sequence, CancellationToken ct = default)
     {
         var msg = NewMessage(

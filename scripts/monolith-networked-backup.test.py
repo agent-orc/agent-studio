@@ -109,7 +109,7 @@ class EncryptedBackupTests(unittest.TestCase):
             install = root / 'install'
             install.mkdir()
             (install / '.env').write_text('STUDIO_EDGE_DIGEST=' + os.urandom(32).hex() + '\n')
-            for source in [STACK / 'compose.yaml', STACK / 'cloudflare-ips.caddy', *STACK.glob('Caddyfile.*')]:
+            for source in [STACK / 'compose.yaml', STACK / 'runtime-compatibility.yaml', STACK / 'cloudflare-ips.caddy', *STACK.glob('Caddyfile.*')]:
                 shutil.copy2(source, install / source.name)
             key, cert = root / 'key.pem', root / 'cert.pem'
             subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',

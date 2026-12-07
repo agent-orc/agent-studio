@@ -212,7 +212,8 @@ public sealed record RunSpecDto(
     string? TaskTitle = null,
     bool AllowWebAccess = false,
     int? StatusCommandIntervalSeconds = null,
-    string? TaskSummary = null);
+    string? TaskSummary = null,
+    AgentStudio.TaskServer.Contracts.CommitCoAuthor? CommitCoAuthor = null);
 
 /// <summary>Result of one daemon pickup poll.</summary>
 public sealed record RunnerClaimResponse(
