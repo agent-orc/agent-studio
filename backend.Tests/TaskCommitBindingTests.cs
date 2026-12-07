@@ -398,6 +398,56 @@ public class TaskCommitBindingTests : IDisposable
         Assert.True(RemoteCommitAttributionGuard.CoversDelivery(card.Commits, "run-2", result));
     }
 
+    /// <summary>
+    /// AGT-4802: a refused attribution names its refusal and the record that
+    /// refused it. Only a store error is transient; a chain without the
+    /// replaced commits will refuse the same way on every retry.
+    /// </summary>
+    [Fact]
+    public void TryRecordMechanicalRebase_NamesTheRefusalTheStoreAndTheException()
+    {
+        var writer = new ThrowingCommitWriter();
+        var (_, mutations) = Build(writer: writer);
+        var jobDir = SeedJobFolder("refused", "4-auto-review", legacyCommit: null);
+        var original = MakeCommit("aaaaaaa", "feat: original", filesChanged: 1, atIso: "2026-05-09T10:00:00Z");
+        Assert.True(mutations.AppendJobCommitOnFolder(jobDir, original));
+        var published = Pad("ddddddd");
+
+        var unrelated = mutations.TryRecordMechanicalRebaseOnFolder(jobDir, [new(Pad("bbbbbbb"), published)]);
+        Assert.False(unrelated.Persisted);
+        Assert.Equal(MechanicalRebaseAttributionRefusals.NoChainCommitReplaced, unrelated.Refusal);
+        Assert.Equal(MechanicalRebaseAttributionStores.TaskCommits, unrelated.Store);
+        Assert.False(unrelated.Transient);
+
+        writer.Fail = true;
+        var refused = mutations.TryRecordMechanicalRebaseOnFolder(jobDir, [new(original.Sha, published)]);
+        Assert.False(refused.Persisted);
+        Assert.Equal(MechanicalRebaseAttributionRefusals.CommitStateWriteFailed, refused.Refusal);
+        Assert.IsType<IOException>(refused.Error);
+        Assert.True(refused.Transient);
+        Assert.Equal(
+            $"{MechanicalRebaseAttributionRefusals.CommitStateWriteFailed} in {MechanicalRebaseAttributionStores.TaskCommits}: "
+            + "IOException: task.json is locked by another writer.",
+            refused.Describe());
+
+        writer.Fail = false;
+        Assert.True(mutations.TryRecordMechanicalRebaseOnFolder(jobDir, [new(original.Sha, published)]).Persisted);
+        Assert.False(mutations.TryRecordMechanicalRebaseOnFolder(
+            Path.Combine(_workspace, "nope"), [new(original.Sha, published)]).Persisted);
+    }
+
+    private sealed class ThrowingCommitWriter : IAtomicJsonFileWriter
+    {
+        private readonly AtomicJsonFileWriter _inner = new();
+        public bool Fail { get; set; }
+        public void Write(string path, string content) => ReplaceExisting(path, content);
+        public void ReplaceExisting(string path, string content)
+        {
+            if (Fail) throw new IOException("task.json is locked\nby another writer.");
+            _inner.ReplaceExisting(path, content);
+        }
+    }
+
     [Fact]
     public void AppendCommit_WithExistingSha_ReplacesInPlace_DoesNotDuplicate()
     {

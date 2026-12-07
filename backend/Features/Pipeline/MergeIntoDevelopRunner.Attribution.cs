@@ -289,4 +289,62 @@ public sealed partial class MergeIntoDevelopRunner
 
     private static bool SameAttributionValue(string? left, string? right) =>
         string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// AGT-4802: waits between attribution writes after a store error. Each
+    /// retry reads the persisted chain again under the task-file gate, and a
+    /// replay of the same replacement mapping is idempotent.
+    /// </summary>
+    internal static readonly IReadOnlyList<TimeSpan> RebaseAttributionRetryDelays =
+        [TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(400)];
+
+    /// <summary>
+    /// Persists the mechanical rebase attribution of a merge that is still
+    /// local. A transient store error is retried a bounded number of times
+    /// before the caller rolls the merge back; every refusal is logged with
+    /// the store, the exception and the delivery it belongs to. The waits do
+    /// not observe the merge's cancellation: the caller must still roll back.
+    /// </summary>
+    private async Task<(MechanicalRebaseAttributionWrite Write, int Attempts)> PersistMechanicalRebaseAttributionAsync(
+        string jobId,
+        string folder,
+        IReadOnlyList<RebasedCommitReplacement> replacements,
+        ReviewSubjectRecord? subject)
+    {
+        var delivery = subject ?? ReviewSubjectStore.Read(folder);
+        var limit = RebaseAttributionRetryDelays.Count + 1;
+        for (var attempt = 1; ; attempt++)
+        {
+            var write = _taskMutations!.TryRecordMechanicalRebaseOnFolder(folder, replacements, subject);
+            if (write.Persisted)
+            {
+                if (attempt > 1)
+                    _logger.LogInformation(
+                        "rebase-attribution-persisted job={JobId} runAttempt={RunAttempt} resultSha={ResultSha} attempt={Attempt}/{Limit}",
+                        jobId, delivery?.RunAttemptId ?? "none", delivery?.ResultSha ?? "none", attempt, limit);
+                return (write, attempt);
+            }
+
+            var retry = write.Transient && attempt < limit;
+            _logger.Log(retry ? LogLevel.Warning : LogLevel.Error, write.Error,
+                "rebase-attribution-refused job={JobId} runAttempt={RunAttempt} resultSha={ResultSha} attempt={Attempt}/{Limit} "
+                + "refusal={Refusal} store={Store} exception={ExceptionType} message={ExceptionMessage} retry={Retry}",
+                jobId, delivery?.RunAttemptId ?? "none", delivery?.ResultSha ?? "none", attempt, limit,
+                write.Refusal, write.Store, write.Error?.GetType().FullName ?? "none",
+                OneLine(write.Error?.Message), retry);
+            if (!retry) return (write, attempt);
+            await Task.Delay(RebaseAttributionRetryDelays[attempt - 1], CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The failure reason of an attribution write that stayed refused.</summary>
+    internal static string RebaseAttributionFailure(
+        MechanicalRebaseAttributionWrite write, int attempts, string rolledBack, GitWorktreeResult? rollback)
+    {
+        var cause = $"Mechanical rebase attribution could not be persisted after {attempts} attempt(s) ({OneLine(write.Describe())})";
+        return rollback?.Success == true
+            ? $"{cause}; {rolledBack}."
+            : $"{cause} and rollback failed ({rollback?.Error ?? "missing rollback anchor"}); "
+              + AcceptedIntegrationFailureCodes.RebaseAttributionManualRepair + ".";
+    }
 }

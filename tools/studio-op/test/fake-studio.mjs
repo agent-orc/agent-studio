@@ -39,7 +39,7 @@ export function card(key, overrides = {}) {
  * Starts the fake. `cards` maps a card key to { card, projection }. Returns
  * helpers to push decision events to open streams and to inspect requests.
  */
-export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {}) {
+export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null } = {}) {
   const requests = [];
   const streams = new Set();
   const events = [];
@@ -50,6 +50,8 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
   let created = 0;
   let revision = 1;
   const log = [];
+  // Approval id -> state the requesting principal reads; an unknown id reads as approved.
+  const approvalStates = new Map();
   // Magazine articles by "scope/slug": the same revision rules as Studio.
   const articles = new Map();
   // Keys whose next read is followed by another writer's revision.
@@ -132,6 +134,27 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
           acquiredAt: '2026-11-05T10:00:00Z' }] });
     if (method === 'GET' && path === '/api/operator/capacity')
       return send(200, { quota: [], activeFallbacks: [], waitingCards: [], modelRoutingPins: [] });
+    // AGT-4780: the dispatch scenario behind queue, claims and why without a key.
+    if (dispatch && method === 'GET' && path === '/api/tasks/ready-queue') {
+      const project = url.searchParams.get('project');
+      return send(200, { cards: dispatch.ready.filter(item => !project || item.project === project)
+        .map((item, index) => ({ position: index + 1, projectPosition: index + 1, ...item })) });
+    }
+    if (dispatch && method === 'GET' && path === '/api/operator/coding-capacity') return send(200, dispatch.capacity);
+    if (dispatch && method === 'GET' && path === '/api/operator/claim-decisions') {
+      if (!dispatch.decisions) return send(404, { error: 'not-found' });
+      const same = (left, right) => String(left ?? '').toLowerCase() === String(right ?? '').toLowerCase();
+      const runner = url.searchParams.get('runner');
+      const key = url.searchParams.get('card');
+      const since = url.searchParams.get('sinceSeconds');
+      const from = since === null ? null : Date.parse(dispatch.now) - Number(since) * 1000;
+      const decisions = dispatch.decisions
+        .filter(item => from === null || Date.parse(item.lastAtUtc) >= from)
+        .filter(item => !runner || (!item.runnerName && !item.runnerId) || same(item.runnerName, runner) || same(item.runnerId, runner))
+        .filter(item => !key || same(item.taskKey, key) || (item.causes ?? []).some(cause => same(cause.taskKey, key)))
+        .sort((left, right) => Date.parse(left.lastAtUtc) - Date.parse(right.lastAtUtc));
+      return send(200, { observedAtUtc: dispatch.now, retentionMinutes: 60, capacityPerRunner: 500, truncated: false, decisions });
+    }
     if (method === 'GET' && path === '/api/security/posture')
       return send(200, { generatedAt: '2026-11-09T12:00:00Z',
         summary: { total: 2, critical: 1, high: 0, medium: 1, low: 0, info: 0, actionSoon: 1 },
@@ -155,12 +178,32 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
       return preflightBlockers.length
         ? send(409, { operation: path.split('/').pop(), allowed: false, blockers: preflightBlockers })
         : send(200, { operation: path.split('/').pop(), allowed: true, blockers: [] });
-    // AGT-4760: the lift is T2; an operator token alone opens an approval request for the Owner.
+    // AGT-4760: the lift waits for the Owner; an operator token alone opens an approval request (level click, AGT-4747).
     if (method === 'POST' && /^\/api\/projects\/[^/]+\/develop-check\/lift-environment-stop$/.test(path))
       return req.headers['x-operator-approval'] === 'approval-1'
         ? send(200, { runId: body?.runId ?? 'red-run-1', tipSha: '2bc014b2'.padEnd(40, '0'), actor: 'operator-agent',
             reason: body?.reason, approvedBy: 'owner-1', approvalId: 'approval-1', resolvedIncidents: ['962d4bf10feb910b'] })
-        : send(403, { error: 'approval-required', message: 'The Owner decides approval request approval-1 in Studio.' });
+        : send(403, { error: 'approval-required', approvalId: 'approval-1', operation: 'post-merge.stop-lift', level: 'click',
+            levelSwitch: 'Settings > Access > Confirmation levels',
+            link: 'https://studio.example/#/workspace/settings/access?approval=approval-1',
+            message: "'post-merge.stop-lift' is at confirmation level click (Settings > Access > Confirmation levels). The Owner decides approval request approval-1 in Studio." });
+    // AGT-4747: the requesting principal reads its own approval while it waits.
+    const ownApproval = path.match(/^\/api\/operator\/approvals\/([^/]+)$/);
+    if (method === 'GET' && ownApproval) {
+      const id = decodeURIComponent(ownApproval[1]);
+      const state = approvalStates.get(id) ?? 'approved';
+      return send(200, { id, operation: 'post-merge.stop-lift', level: 'click', state, decisionNote: state === 'rejected' ? 'Not tonight' : null,
+        link: `https://studio.example/#/workspace/settings/access?approval=${id}` });
+    }
+    if (method === 'GET' && path === '/api/operator/access')
+      return send(200, { actor: 'service-account:demo', kind: 'api-token', delegatedBy: 'human:owner-1',
+        roles: [{ role: 'operator-agent', scope: 'project', project: 'Demo App' }],
+        levels: [
+          { operation: 'card.archive', level: 'free' }, { operation: 'card.accept', level: 'free' },
+          { operation: 'card.accept-override', level: 'click' }, { operation: 'card.archive-override', level: 'click' },
+          { operation: 'gate.bypass', level: 'second-factor' }, { operation: 'data.delete', level: 'second-factor' },
+        ],
+        switch: 'Settings > Access > Confirmation levels' });
     if (method === 'POST' && /^\/api\/projects\/[^/]+\/develop-check\/fresh-run$/.test(path))
       return send(200, { tipSha: '2bc014b2'.padEnd(40, '0'), requestedBy: 'operator-agent', reason: body?.reason });
     if (method === 'POST' && path === '/api/operator/deploy/plan')
@@ -250,6 +293,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     requests,
+    approvalStates,
     articles,
     articleRaces,
     get lease() { return lease; },

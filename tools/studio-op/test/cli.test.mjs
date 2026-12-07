@@ -173,6 +173,57 @@ test('post-merge lift-stop needs the Owner\'s approval; run-again asks for a fre
     && request.body?.reason === 'Measure again'));
 });
 
+// AGT-4747: a request at level click or second-factor prints its confirmation link at once.
+test('a waiting request prints its confirmation link at once and --wait repeats it once the Owner approved', async () => {
+  const home = makeHome();
+  const lift = ['post-merge', 'lift-stop', '--project', 'Demo App', '--reason', 'Envelope gone on the claiming host'];
+  const asked = await run(lift, { home });
+  assert.equal(asked.code, 12, `${asked.stdout}${asked.stderr}`);
+  const first = asked.stderr.split('\n')[0];
+  assert.match(first, /^Waiting for the Owner: post-merge\.stop-lift at confirmation level click\. Confirm at https:\/\/studio\.example\/#\/workspace\/settings\/access\?approval=approval-1$/);
+  assert.match(asked.stderr, /Settings > Access > Confirmation levels/);
+
+  const before = studio.requests.length;
+  const waited = await run([...lift, '--wait', '--json'], { home });
+  assert.equal(waited.code, 0, `${waited.stdout}${waited.stderr}`);
+  assert.equal(waited.json?.approvedBy, 'owner-1');
+  const calls = studio.requests.slice(before)
+    .filter(request => request.path.endsWith('/lift-environment-stop') || request.path.startsWith('/api/operator/approvals/'));
+  assert.deepEqual(calls.map(request => [request.method, request.path.startsWith('/api/operator/approvals/') ? 'approval' : 'lift', request.approval]),
+    [['POST', 'lift', null], ['GET', 'approval', null], ['POST', 'lift', 'approval-1']]);
+  // The approval binds the exact request: the repeat sends the same body.
+  assert.deepEqual(calls[0].body, calls[2].body);
+});
+
+test('a rejected request names the decision, the level and the switch, and does not repeat', async () => {
+  const home = makeHome();
+  studio.approvalStates.set('approval-1', 'rejected');
+  try {
+    const before = studio.requests.length;
+    const refused = await run(['post-merge', 'lift-stop', '--project', 'Demo App', '--reason', 'Envelope gone again', '--wait'], { home });
+    assert.equal(refused.code, 4, `${refused.stdout}${refused.stderr}`);
+    assert.match(refused.stderr, /approval-rejected: .*rejected \(Not tonight\)\. Level click; the Owner changes it at Settings > Access > Confirmation levels\./);
+    assert.equal(studio.requests.slice(before).filter(request => request.approval === 'approval-1').length, 0);
+  } finally {
+    studio.approvalStates.delete('approval-1');
+  }
+});
+
+test('auth status names the role and what waits for the Owner', async () => {
+  const home = makeHome();
+  const status = await run(['auth', 'status'], { home });
+  assert.equal(status.code, 0, status.stderr);
+  assert.match(status.stdout, /Role: {8}operator-agent \(Demo App\)/);
+  assert.match(status.stdout, /Waits for the Owner at click: card\.accept-override, card\.archive-override/);
+  assert.match(status.stdout, /Waits for the Owner at second-factor: gate\.bypass, data\.delete/);
+  assert.match(status.stdout, /Settings > Access > Confirmation levels/);
+  const json = await run(['auth', 'status', '--json'], { home });
+  assert.deepEqual(json.json.asksOwner, [
+    { level: 'click', operations: ['card.accept-override', 'card.archive-override'] },
+    { level: 'second-factor', operations: ['gate.bypass', 'data.delete'] },
+  ]);
+});
+
 test('the human-readable output is redacted as well', async () => {
   const home = makeHome();
   for (const command of [['auth', 'status'], ['triage'], ['capacity'], ['backups'], ['log', '--project', 'Demo App']]) {

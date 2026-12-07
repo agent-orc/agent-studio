@@ -11,6 +11,15 @@ public sealed record CapacitySubscription(string CliType, string? SubscriptionKe
     double? UsedPercent, double? ElapsedPercent, double? LeftAtResetPercent, DateTime? ResetAt, string Status);
 public sealed record CapacityAllocation(string RunnerId, int? BootstrapSlots, int? ConfiguredSlots,
     int? AdoptedSlots, string State);
+/// <summary>AGT-4780: coding slots of one runner as the capacity read counts them.</summary>
+public sealed record CapacityRunnerSlots(string RunnerId, string RunnerName, int TotalSlots, int UsedSlots,
+    int FreeSlots, int AdmissibleSlots);
+/// <summary>
+/// AGT-4780: the project concurrency limit. <see cref="Cards"/> are the
+/// readable Progress cards that count against it; <see cref="Limit"/> is null
+/// when the project has no project limit (a pinned project).
+/// </summary>
+public sealed record CapacityProjectLimit(int Used, int? Limit, IReadOnlyList<string> Cards);
 public sealed record CapacityDeliveryGeneration(string? ReviewAttemptId, string? ResultSha);
 public sealed record CapacityWaitHolder(string CardKey, IReadOnlyList<string> Files,
     DateTimeOffset SinceUtc, DateTimeOffset? ExpiresAtUtc, int DependentCount, bool FilesTruncated);
@@ -40,6 +49,9 @@ public sealed record CodingCapacityFact(string? Project, int TotalSlots, int Use
     public int RunnableNow { get; init; } = ClaimableNow;
     public DateTime? LastProgressAt { get; init; }
     public IReadOnlyList<CapacityAllocation> Allocations { get; init; } = [];
+    public IReadOnlyList<CapacityRunnerSlots> Runners { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CapacityProjectLimit? ProjectLimit { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CapacityProjectWait? Wait { get; init; }
 }

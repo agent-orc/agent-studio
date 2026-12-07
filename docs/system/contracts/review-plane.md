@@ -61,6 +61,20 @@ Operations feed. The Task Server records the repair in the workspace under
 replays unfinished writes after restart. Both logs recognize the same receipt
 ID, and the watchdog removes the pending record after both writes succeed.
 
+## Host placement in the claim answer (AGT-4803)
+
+`ReviewClaimResponse.placement` (`ReviewHostPlacementDto`) is optional and
+additive. The monolith sets it when the claiming executor shares the review's
+coding host: on an empty answer with reason `different-review-host-preferred`
+or `different-review-host-required`, and on a `claimed` answer for the coding
+host's own review. It carries `decision` (`admit`, `yield-to-other-host`,
+`wait-for-required-host`), `reason` (one of `ReviewHostPlacementReasons`),
+`detail`, `codingHostId` and `yieldingSince`. A claim on another host, and
+every standalone Task Server answer, omit it. Executors need not read it; the
+empty answer's `message` repeats `detail`, so the runner's empty-claim log
+names the idle or loaded hosts. The rules are in
+[review.md](../domains/review.md#review-host-placement-d19-a-agt-3069).
+
 ## Package subjects (AGT-3400 S4)
 
 `contracts/TaskServer.Contracts/ReviewPackageContracts.cs` pins review subject
@@ -196,6 +210,11 @@ The file-backed endpoint has these durable and asynchronous parts:
    repair `review-evidence-projection-failed` at once, without retries. Failure
    count, next attempt time, completion, and repair reason are journaled.
    A projection over 30s logs `remote-review-evidence-projection-slow`.
+   While the `ReviewReport` transition selects Engine, the worker writes only
+   the grade markdown and artifact files (with the same retry schedule) and
+   leaves the shared projection and the journal's completion to the Monolith
+   owner (AGT-4801). The review projection reads the grade markdown, so an
+   engine-settled card still lists its attempts.
 
 `RemoteReviewSettlementReconciler` scans current settled attempts at startup
 and every 30 seconds. It restores a missing delivery sidecar from the journal,
@@ -212,6 +231,11 @@ A repair is logged once per task and review generation, not on every tick. An
 archived card has no lane continuation: once its current review reconciles to
 `Complete`, `NoWork` or `Repair`, ordinary ticks skip it until a new review
 generation appears; a restarted process reconciles the whole archive once.
+While `ReviewReport` selects Engine the reconciler replays nothing. Each tick
+instead writes the missing grade markdown of every journaled report the
+attempt authority accepted, current or superseded, and nothing else
+(AGT-4801). A task is checked again only when its current review generation
+changes.
 The integration coordinator checks the review generation again when a queued
 delivery starts, after any wait behind another delivery. For a review-driven
 delivery it also checks that the card is still in `4-auto-review` and that the

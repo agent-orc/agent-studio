@@ -56,11 +56,15 @@ public static class OperatorArchivePolicy
         if (!DiscardsDelivery(card, status)) return null;
         var key = card.Key ?? card.Id;
         var requested = card.State == TaskStates.Completed && RecordRequest(context, card, request.Reason!.Trim(), status, timeline, logger);
+        // AGT-4747: the refusal names the level and the switch of the archive override.
+        var level = context.RequestServices.GetService<AccessSecurityStore>()?.OperatorConfirmationLevel(OperatorOperationIds.CardArchiveOverride)
+            ?? OperatorConfirmationLevels.Click;
         return Results.Json(new
         {
             error = NeedsOwner,
             message = $"{key} has delivered work that is not in the integration branch ({status.Status ?? "unknown"}). "
-                + "Archiving it would discard that work, so the Owner confirms it. "
+                + "Archiving it would discard that work, so the Owner confirms it: "
+                + OperatorConfirmationLevels.Describe(OperatorOperationIds.CardArchiveOverride, level) + " "
                 + (requested
                     ? "The request is on the card: the Owner confirms it in the card detail or from the attention view."
                     : card.State == TaskStates.Completed
@@ -68,6 +72,9 @@ public static class OperatorArchivePolicy
                         : "Integrate the delivery, or accept or send back the card first; the Owner can then confirm the archive."),
             integrationStatus = status.Status,
             requested,
+            operation = OperatorOperationIds.CardArchiveOverride,
+            level,
+            levelSwitch = OperatorConfirmationLevels.Switch,
         }, statusCode: StatusCodes.Status409Conflict);
     }
 

@@ -16,11 +16,13 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>
-/// Security model SM-4 on the real networked host: every operator session
-/// request passes the policy step. T0 reads are admitted, a T1 operation only
-/// under a live standing grant that covers its operation, scope and rate, every
-/// T2 operation is refused with <c>approval-required</c>, and a request outside
-/// the operation catalogue is refused, whatever the session's role bindings say.
+/// Security model SM-4 on the real networked host, as the Owner decision of
+/// 06.12.2026 (AGT-4747) revised it: every operator session request passes
+/// the policy step. Reads are admitted, an operation the Owner left at level
+/// free runs without a standing grant, an operation at click or second-factor
+/// waits with <c>approval-required</c>, and a request outside the operation
+/// catalogue is refused, whatever the session's role bindings say. Standing
+/// grants can still be issued and revoked until they are removed.
 /// </summary>
 public sealed class OperatorPolicyStepTests : IDisposable
 {
@@ -45,24 +47,27 @@ public sealed class OperatorPolicyStepTests : IDisposable
         // ES-7: hard refusals precede the tier, bindings, grants and approvals.
         await AssertRefused(client.PostAsJsonAsync("/api/projects/alpha/secrets", new { name = "DEPLOY_VALUE", value = "x" }),
             "operator-route-denied");
-        await AssertRefused(client.PostAsJsonAsync("/api/tasks/alpha-card/move",
-            new MoveJobRequest { TargetState = TaskStates.Completed }), OperatorPolicyReasons.ApprovalRequired);
+        // A move into Human Review skips the gate (gate.bypass, second-factor by default).
+        var bypass = await AssertRefused(client.PostAsJsonAsync("/api/tasks/alpha-card/move",
+            new MoveJobRequest { TargetState = TaskStates.HumanReview }), OperatorPolicyReasons.ApprovalRequired);
+        Assert.Equal((OperatorOperationIds.GateBypass, OperatorConfirmationLevels.SecondFactor),
+            (bypass.GetProperty("operation").GetString(), bypass.GetProperty("level").GetString()));
         // Access administration is refused before a T2 approval can be opened.
         await AssertRefused(client.PostAsJsonAsync("/api/auth/iam/bindings", new
         {
             principalKind = "service-account", principalId = agentId, role = "admin", scope = new { kind = "workspace" },
         }), "token-route-denied");
 
-        // A T1 requeue without a standing grant is refused with a typed reason.
-        await AssertRefused(client.PostAsJsonAsync("/api/tasks/alpha-card/move",
-            new MoveJobRequest { TargetState = TaskStates.Preparation }), OperatorPolicyReasons.GrantRequired);
-
         var scanner = factory.Services.GetRequiredService<TaskScannerService>();
         Assert.Equal(TaskStates.Backlog, scanner.FindJob("alpha-card", ProjectPath("alpha"))!.State);
+
+        // AGT-4747: a requeue is free by default and needs no standing grant.
+        await ReadOk(client.PostAsJsonAsync("/api/tasks/alpha-card/move", new MoveJobRequest { TargetState = TaskStates.Preparation }));
+        Assert.Equal(TaskStates.Preparation, scanner.FindJob("alpha-card", ProjectPath("alpha"))!.State);
     }
 
     [Fact]
-    public async Task A_standing_grant_admits_t1_within_its_rate_until_the_owner_revokes_it()
+    public async Task A_standing_grant_is_still_issued_and_revoked_with_a_step_up_but_no_longer_gates_a_free_operation()
     {
         using var factory = BuildFactory();
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();
@@ -70,67 +75,32 @@ public sealed class OperatorPolicyStepTests : IDisposable
         using var owner = await OwnerClientAsync(factory);
         using var client = BearerClient(factory, token);
         var auditStart = store.ControlPlaneAudit.HeadSequence + 1;
-
         var catalogue = await owner.GetFromJsonAsync<JsonElement>("/api/auth/iam/operator-catalogue");
         var requeue = catalogue.GetProperty("operations").EnumerateArray()
             .Single(operation => operation.GetProperty("id").GetString() == OperatorOperationIds.CardRequeue);
         Assert.Equal(("T1", "project"), (requeue.GetProperty("tier").GetString(), requeue.GetProperty("scopeKind").GetString()));
-        Assert.Equal(7, catalogue.GetProperty("defaultGrantDays").GetInt32());
-
         var grantRequest = new
         {
             principalId = agentId, operations = new[] { OperatorOperationIds.CardRequeue },
-            scope = new { kind = "project", project = "alpha" }, ratePerHour = 2, reason = "Requeue stalled cards",
+            scope = new { kind = "project", project = "alpha" }, ratePerHour = 1, reason = "Requeue stalled cards",
         };
-        // Issuing needs a fresh step-up, and the step-up is single use.
         using (var unverified = await owner.PostAsJsonAsync("/api/auth/iam/standing-grants", grantRequest))
             Assert.Equal("step-up-required", await Error(unverified));
         await StepUpAsync(factory, owner);
         var grant = await ReadOk(owner.PostAsJsonAsync("/api/auth/iam/standing-grants", grantRequest));
-        var grantId = grant.GetProperty("id").GetString()!;
-        Assert.Equal("active", grant.GetProperty("state").GetString());
-        Assert.Equal(grant.GetProperty("issuedAt").GetDateTime().AddDays(7), grant.GetProperty("expiresAt").GetDateTime());
-
-        // Grant administration stays behind the hard refusal even with a live grant.
         await AssertRefused(client.PostAsJsonAsync("/api/auth/iam/standing-grants", grantRequest), "token-route-denied");
 
+        // The grant's rate of one per hour no longer limits a free requeue.
         await ReadOk(client.PostAsJsonAsync("/api/tasks/alpha-card/move", new MoveJobRequest { TargetState = TaskStates.Preparation }));
         await ReadOk(client.PostAsJsonAsync("/api/tasks/alpha-card/move", new MoveJobRequest { TargetState = TaskStates.Backlog }));
-        var exceeded = await AssertRefused(client.PostAsJsonAsync("/api/tasks/alpha-card/move",
-            new MoveJobRequest { TargetState = TaskStates.Preparation }), OperatorPolicyReasons.GrantRateExceeded);
-        Assert.Equal((OperatorOperationIds.CardRequeue, "T1"),
-            (exceeded.GetProperty("operation").GetString(), exceeded.GetProperty("tier").GetString()));
-
-        // A fresh grant admits again; the Owner's revocation stops it on the next request.
-        await StepUpAsync(factory, owner);
-        var second = await ReadOk(owner.PostAsJsonAsync("/api/auth/iam/standing-grants", grantRequest with { ratePerHour = 5 }));
+        await ReadOk(owner.PostAsJsonAsync($"/api/auth/iam/standing-grants/{grant.GetProperty("id").GetString()}/revoke", new { }));
         await ReadOk(client.PostAsJsonAsync("/api/tasks/alpha-card/move", new MoveJobRequest { TargetState = TaskStates.Preparation }));
-        var revoked = await ReadOk(owner.PostAsJsonAsync($"/api/auth/iam/standing-grants/{second.GetProperty("id").GetString()}/revoke",
-            new { reason = "Overnight run finished" }));
-        Assert.Equal("revoked", revoked.GetProperty("state").GetString());
-        await AssertRefused(client.PostAsJsonAsync("/api/tasks/alpha-card/move",
-            new MoveJobRequest { TargetState = TaskStates.Backlog }), OperatorPolicyReasons.GrantRateExceeded);
-        await ReadOk(owner.PostAsJsonAsync($"/api/auth/iam/standing-grants/{grantId}/revoke", new { }));
-        await AssertRefused(client.PostAsJsonAsync("/api/tasks/alpha-card/move",
-            new MoveJobRequest { TargetState = TaskStates.Backlog }), OperatorPolicyReasons.GrantRequired);
 
-        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
-        Assert.Equal(TaskStates.Preparation, scanner.FindJob("alpha-card", ProjectPath("alpha"))!.State);
-        var listed = await owner.GetFromJsonAsync<JsonElement>($"/api/auth/iam/standing-grants?principalId={agentId}");
-        Assert.All(listed.EnumerateArray(), item => Assert.Equal("revoked", item.GetProperty("state").GetString()));
-
-        // Grant changes are in the IAM audit; admitted requests name their grant, refusals their reason.
-        var entries = store.ControlPlaneAudit.Read(auditStart, 10_000);
-        Assert.Equal(["standing-grant.create", "standing-grant.create", "standing-grant.revoke", "standing-grant.revoke"],
-            entries.Where(entry => entry.Stream == ControlPlaneAuditStreams.Iam && entry.Operation.StartsWith("standing-grant.", StringComparison.Ordinal))
-                .Select(entry => entry.Operation).ToList());
-        var moves = entries.Where(entry => entry.Stream == ControlPlaneAuditStreams.OperatorAgent
-                                           && entry.Operation == "POST /api/tasks/alpha-card/move").ToList();
-        Assert.Equal([grantId, grantId, null, second.GetProperty("id").GetString(), null, null],
-            moves.Select(entry => entry.Details!.Value.GetProperty("grantId").GetString()).ToList());
-        Assert.Equal([null, null, OperatorPolicyReasons.GrantRateExceeded, null, OperatorPolicyReasons.GrantRateExceeded, OperatorPolicyReasons.GrantRequired],
-            moves.Select(entry => entry.Details!.Value.GetProperty("policyReason").GetString()).ToList());
-        Assert.True(store.ControlPlaneAudit.VerifyChain().Ok);
+        var moves = store.ControlPlaneAudit.Read(auditStart, 10_000).Where(entry => entry.Stream == ControlPlaneAuditStreams.OperatorAgent
+            && entry.Operation == "POST /api/tasks/alpha-card/move").ToList();
+        Assert.Equal(3, moves.Count);
+        Assert.All(moves, entry => Assert.Equal(OperatorConfirmationLevels.Free, entry.Details!.Value.GetProperty("level").GetString()));
+        Assert.All(moves, entry => Assert.Equal(JsonValueKind.Null, entry.Details!.Value.GetProperty("grantId").ValueKind));
     }
 
     private static async Task<JsonElement> AssertRefused(Task<HttpResponseMessage> request, string reason)
