@@ -156,7 +156,7 @@ export const COMMANDS = {
     async run(ctx) {
       const info = inspectCredential(ctx.home, ctx.config);
       const credential = { ...credentialStatus(info),
-        ...(ctx.credential ? describeToken(ctx.credential.token) : { prefix: null, id: null }) };
+        ...(ctx.credential ? describeToken(ctx.credential.token) : { prefix: null, id: null }), origin: ctx.credential?.origin ?? null };
       const server = { url: ctx.url, reachable: false, authenticated: false, status: null, projects: [] };
       let exitCode = EXIT.OK;
       if (ctx.clientError) {
@@ -195,7 +195,7 @@ export const COMMANDS = {
       return { exitCode, ok: exitCode === EXIT.OK, data, text: lines(
         `Studio:      ${ctx.url}`,
         `Credential:  ${credential.file} (${fileStatus})`,
-        credential.prefix ? `Token:       ${credential.kind}, prefix ${credential.prefix}${credential.id ? `, id ${credential.id}` : ''}` : null,
+        credential.prefix ? `Token:       ${credential.kind}, prefix ${credential.prefix}${credential.id ? `, id ${credential.id}` : ''}, bound to ${credential.origin}` : null,
         session ? `Chosen end:  ${session.chosenEnd ?? 'until revoked'}\nIdle end:    ${session.idleEnd ?? 'none'}\nBinding:     ${bindingLabel}` : null,
         `Server:      ${server.authenticated ? 'authenticated' : `not authenticated (${server.error ?? server.status})`}`,
         server.projects.length ? `Projects:    ${server.projects.join(', ')}` : null,
