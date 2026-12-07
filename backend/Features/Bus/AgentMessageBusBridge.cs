@@ -868,11 +868,42 @@ public sealed class AgentMessageBusBridge
             topic: "line_guardian_" + kind, summary: TruncateSummary(summary),
             payload: new { incident, kind }, tags: ["line-guardian", "incident:" + incident]), ct);
 
+    /// <summary>
+    /// AGT-4744: the Studio API passed a share of its memory limit. The event
+    /// belongs to the installation, not a project. The monitor raises one
+    /// event per level and crossing and sends it again while the append fails.
+    /// </summary>
+    public Task<bool> EmitApiMemoryPressureAsync(AgentStudio.Diagnostics.ApiMemoryCrossing crossing, CancellationToken ct = default)
+    {
+        var critical = crossing.Level == AgentStudio.Diagnostics.ApiMemoryPolicy.Critical;
+        var top = crossing.TopConsumers.FirstOrDefault();
+        var summary = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"Studio API memory at {crossing.Percent:0.#} % of its limit "
+            + $"({crossing.UsedBytes / 1073741824.0:0.0} of {crossing.LimitBytes / 1073741824.0:0.0} GiB).")
+            + (top is null ? "" : string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $" Largest owner: {top.Owner}.{top.Field}, about {top.EstimatedBytes / 1048576.0:0} MiB."));
+        return TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system",
+            kind: critical ? "error" : "observation", severity: critical ? "High" : "Warn",
+            project: null, jobId: null, topic: "api_memory_pressure",
+            summary: TruncateSummary(summary), payload: crossing,
+            tags: ["api-memory", "installation", "level:" + crossing.Level]), ct);
+    }
+
     public Task<bool> EmitCredentialLifecycleWarningAsync(CredentialLifecycleWarningDto warning, CancellationToken ct = default)
         => TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system", kind: "observation",
             severity: "High", project: null, jobId: null, topic: "credential_lifecycle_warning",
             summary: TruncateSummary($"Owner: credential {warning.Subject} due {warning.DueAt:yyyy-MM-dd} ({warning.ThresholdDays}-day warning): {warning.CredentialId}."),
             payload: warning, tags: ["credential-lifecycle", "owner", warning.Subject]), ct);
+
+    /// <summary>
+    /// Tells the operator at startup that integration publication has no usable runtime
+    /// compatibility artifact catalog, naming the setting to provision (AGT-4758).
+    /// </summary>
+    public Task<bool> EmitRuntimeCompatibilityUnavailableAsync(string setting, string message, CancellationToken ct = default)
+        => TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system", kind: "advisory",
+            severity: "Warn", project: null, jobId: null, topic: "runtime_compatibility_unavailable",
+            summary: TruncateSummary(message), payload: new { setting },
+            tags: ["runtime-compatibility", $"setting:{setting}"]), ct);
 
     public async Task EmitControlPlaneAuditAlertAsync(string code, string message, long? sequence, CancellationToken ct = default)
     {

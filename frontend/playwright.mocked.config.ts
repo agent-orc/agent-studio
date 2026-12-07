@@ -30,6 +30,7 @@ export default defineConfig({
       '**/board/escalation-bursts.spec.ts',
       '**/board/ready-runner-wait-reasons.spec.ts',
       '**/board/card-host-capability-and-dossier-chip.spec.ts',
+      '**/dossier-item-links.spec.ts',
       '**/task-detail/pipeline-column-headers.spec.ts',
       '**/task-detail/escalation-summary.spec.ts',
       '**/system/semantic-contrast.spec.ts',

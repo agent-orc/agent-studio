@@ -252,7 +252,9 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
     [Fact]
     public async Task The_list_has_no_bodies_and_puts_pinned_articles_first_and_archived_ones_away()
     {
-        var scope = "workspace:" + _host.AlphaWorkspaceId;
+        // A workspace of its own: other tests of this class publish reports into the shared ones.
+        var scope = "workspace:" + _host.Services.GetRequiredService<WorkspaceRegistry>()
+            .Create("List workspace", clock: _host.Clock).Id;
         foreach (var slug in new[] { "older", "pinned", "newer", "archived" })
         {
             Assert.Equal(HttpStatusCode.Created,

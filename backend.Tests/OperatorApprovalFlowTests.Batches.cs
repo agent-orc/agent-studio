@@ -224,4 +224,103 @@ public sealed partial class OperatorApprovalFlowTests
         var nonqualifying = await Submit("cards.accept-override", new OperatorBatchItemRequest("alpha-card", TaskStates.Completed, "Accept with reservation", "alpha", "Naming concern"));
         Assert.NotEqual(JsonValueKind.Null, nonqualifying.GetProperty("items")[0].GetProperty("refusal").ValueKind);
     }
+    /// <summary>
+    /// AGT-4743: the 06.12.2026 batch showed every item as unselectable with a
+    /// generic text and "Source: Not stated". Each item now names its real
+    /// reason with the fix, the batch keeps the source text the agent sent,
+    /// and a card that needs no Owner points to the routine archive.
+    /// </summary>
+    [Fact]
+    public void Batch_items_name_the_real_refusal_and_the_batch_keeps_the_stated_source_text()
+    {
+        using var factory = BuildFactory(("alpha-done", TaskStates.Completed));
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var ownerId = store.ListUsers().Single(user => user.Username == "first.owner").Id;
+        var unbound = store.CreateOperatorAgent(new CreateOperatorAgentRequest("ops console", null, []), ownerId);
+        var bound = store.CreateOperatorAgent(new CreateOperatorAgentRequest("ops bound", null,
+            [new IamGrantRequest(IamRoles.OperatorAgent, IamScope.ForProject("alpha"))]), ownerId);
+        using var scope = factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<OperatorBatchService>();
+        const string source = "Owner chat 06.12.2026: archive the never-run backlog cards";
+        OperatorBatch Submit(string agentId, params string[] cards)
+        {
+            var principal = ElevatedPrincipal(store, agentId);
+            return service.Submit(principal, new("cards.archive-override",
+                cards.Select(card => new OperatorBatchItemRequest(card, TaskStates.Archive, "Stale card without delivery", "alpha")).ToList(), source));
+        }
+
+        var refused = Submit(unbound.Id, "alpha-card", "missing-card");
+        Assert.Equal((OperatorInstructionSources.Unstated, source), (refused.InstructionSource, refused.InstructionSourceText));
+        Assert.Equal("The operator agent ops console has no role binding for project alpha. Add one in Settings > Access > Role bindings.",
+            refused.Items[0].Refusal);
+        Assert.Equal("Card missing-card was not found in project alpha.", refused.Items[1].Refusal);
+
+        var routine = Submit(bound.Id, "alpha-card", "alpha-done");
+        Assert.StartsWith("alpha-card has no unintegrated delivery, so it needs no Owner confirmation.", routine.Items[0].Refusal);
+        Assert.Contains("studio-op archive alpha-card --reason", routine.Items[0].Refusal);
+        Assert.Null(routine.Items[1].Refusal);
+    }
+
+    /// <summary>
+    /// AGT-4743: the status read answered 500 on 06.12.2026. The read
+    /// recorded the session use by rewriting the whole access state; a failed
+    /// bookkeeping write must not fail the read of the batch.
+    /// </summary>
+    [Fact]
+    public async Task Batch_status_read_answers_when_the_session_use_cannot_be_saved()
+    {
+        using var factory = BuildFactory();
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var (agentId, _, _) = StartSession(factory, installationScope: true);
+        var login = store.Login("first.owner", Password, "batch read", CurrentCode());
+        var human = store.AuthenticateSession(login.SessionToken)!;
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var point = key.ExportParameters(false).Q;
+        var start = store.StartOperatorSignIn(new(new("EC", "P-256", OperatorDevicePublicKey.Base64Url(point.X!),
+            OperatorDevicePublicKey.Base64Url(point.Y!)), "batch console", agentId, ["cards.archive-override"]), "127.0.0.1", "test");
+        store.VerifyStepUp(human, CurrentCode());
+        store.ConfirmOperatorSignIn(new(start.UserCode, agentId, ["cards.archive-override"], 8), human, "127.0.0.1");
+        var issued = store.PollOperatorSignIn(start.PollHandle);
+        using var agent = BearerClient(factory, issued.Token!);
+        async Task<HttpResponseMessage> Send(HttpMethod method, string path, object? body = null)
+        {
+            using var request = new HttpRequestMessage(method, path)
+            {
+                Content = body is null ? null : body as HttpContent ?? JsonContent.Create(body),
+            };
+            request.Headers.Add("DPoP", OperatorDpopTests.Proof(key, issued.Token!, method.Method,
+                new Uri(agent.BaseAddress!, path).GetLeftPart(UriPartial.Path), _clock.GetUtcNow()));
+            return await agent.SendAsync(request);
+        }
+        var batch = await ReadOk(Send(HttpMethod.Post, OperatorBatchEndpoints.SessionPath, new SubmitOperatorBatchRequest(
+            "cards.archive-override", [new("alpha-card", TaskStates.Archive, "Stale card without delivery", "alpha")], "owner-chat")));
+        var path = OperatorBatchEndpoints.SessionPath + "/" + batch.GetProperty("id").GetString();
+        // A directory at the state file's temp path makes every state write fail on every platform.
+        var blocked = Path.Combine(store.SecurityFolder, "access-state.json.tmp");
+        Directory.CreateDirectory(blocked);
+        try
+        {
+            _clock.Advance(TimeSpan.FromSeconds(5));
+            var read = await ReadOk(Send(HttpMethod.Get, path));
+            Assert.Equal("pending", read.GetProperty("state").GetString());
+        }
+        finally { Directory.Delete(blocked); }
+        using var empty = await Send(HttpMethod.Post, OperatorBatchEndpoints.SessionPath,
+            new StringContent("null", System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+    }
+
+    /// <summary>An operator session confirmed with the archive override class, for direct service calls.</summary>
+    private ServiceAccountPrincipal ElevatedPrincipal(AccessSecurityStore store, string agentId)
+    {
+        var login = store.Login("first.owner", Password, "batch elevation", CurrentCode());
+        var human = store.AuthenticateSession(login.SessionToken)!;
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var point = key.ExportParameters(false).Q;
+        var start = store.StartOperatorSignIn(new(new("EC", "P-256", OperatorDevicePublicKey.Base64Url(point.X!),
+            OperatorDevicePublicKey.Base64Url(point.Y!)), "batch console", agentId, ["cards.archive-override"]), "127.0.0.1", "test");
+        store.VerifyStepUp(human, CurrentCode());
+        store.ConfirmOperatorSignIn(new(start.UserCode, agentId, ["cards.archive-override"], 8), human, "127.0.0.1");
+        return store.AuthenticateOperatorSession(store.PollOperatorSignIn(start.PollHandle).Token)!;
+    }
 }

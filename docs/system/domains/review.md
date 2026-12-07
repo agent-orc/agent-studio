@@ -2449,8 +2449,13 @@ Other test commands can still charge a new failure that is absent on the
 baseline and reproduced by the clean repeat.
 
 For batch-deferred reviews, `RemoteReviewPlanBuilder` compares the delivered
-test project with its merge base before treating a change to
-`backend.Tests/OrchestratorApi.Tests.csproj` as a verify command inventory edit.
+test project with its merge base before treating a change to a backend test
+project file (`backend.Tests/OrchestratorApi.Tests.csproj`, or after the split
+of AGT-4750 any `backend.Tests/**/*.csproj` and the shared
+`backend.Tests/Directory.Build.props` or `.targets`) as a verify command
+inventory edit. A
+new or deleted project file is never a content-only change, so it disables
+deferral.
 Adding or removing only `None`, `Content`, or `EmbeddedResource` items with
 optional copy metadata keeps the build-only review and leaves the full suite
 to the batch gate. Package and project references, compile items, target

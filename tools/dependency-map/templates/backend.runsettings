@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shared run settings of the backend test projects (AGT-4750).
+     scripts/split-backend-tests.py installs this file as
+     backend.Tests/backend.runsettings; RunSettingsFilePath in
+     backend.Tests/Directory.Build.props points every backend test project at
+     it. A command that passes its own settings file, such as a gate shard,
+     replaces these settings. -->
+<RunSettings>
+  <RunConfiguration>
+    <!-- One backend test project runs for minutes. When `dotnet test` runs all
+         of them at once, a hung test host must not hold the run forever: VSTest
+         aborts that project's session after one hour and reports it. -->
+    <TestSessionTimeout>3600000</TestSessionTimeout>
+  </RunConfiguration>
+</RunSettings>

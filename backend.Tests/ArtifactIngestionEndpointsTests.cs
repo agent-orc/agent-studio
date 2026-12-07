@@ -153,6 +153,78 @@ public sealed class ArtifactIngestionEndpointsTests : IDisposable
     }
 
     [Fact]
+    public void WriteArtifacts_DecodesALargeArtifactWithoutAFullInMemoryCopy()
+    {
+        // AGT-4744: the ingest decoded every upload into one array and wrote it
+        // whole. A 12 MiB screenshot now passes through pooled chunk buffers.
+        var job = Path.Combine(_root, "projects", "demo", "tasks", "001", "AGT-3");
+        Directory.CreateDirectory(job);
+        var task = new TaskInfo { Id = "AGT-3", TaskKey = "AGT-3", FolderPath = job };
+        var raw = new byte[12 * 1024 * 1024];
+        new Random(4744).NextBytes(raw);
+        var request = new ArtifactIngestRequest("AGT-3",
+            [new RunnerArtifactUpload("screenshots/board.png", Convert.ToBase64String(raw))]);
+        ArtifactIngestionEndpoints.WriteArtifacts(task, request with
+        {
+            Artifacts = [new RunnerArtifactUpload("screenshots/warm-up.png", Convert.ToBase64String(raw[..1024]))],
+        });
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var response = ArtifactIngestionEndpoints.WriteArtifacts(task, request);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(["results/screenshots/board.png"], response.Files);
+        Assert.Equal(raw, File.ReadAllBytes(Path.Combine(job, "results", "screenshots", "board.png")));
+        Assert.True(allocated < raw.Length / 8,
+            $"Writing a {raw.Length}-byte artifact allocated {allocated} bytes on the request thread.");
+        Assert.Empty(Directory.GetFiles(Path.Combine(job, "results", "screenshots"), "*.partial-*"));
+    }
+
+    [Theory]
+    [InlineData("cG5n\nIGJ5\r\ndGVz", "png bytes")]
+    [InlineData("", "")]
+    public void DecodeBase64_IgnoresWhitespaceLikeConvert(string content, string expected)
+    {
+        using var output = new MemoryStream();
+
+        ArtifactIngestionEndpoints.DecodeBase64(content, output, "a.png");
+
+        Assert.Equal(expected, Encoding.UTF8.GetString(output.ToArray()));
+    }
+
+    [Theory]
+    [InlineData("cG5n!")]
+    [InlineData("cG5")]
+    [InlineData("cG5nIGJ5dGVz\u00e9")]
+    public void WriteArtifacts_RefusesInvalidBase64_AndLeavesNoFileBehind(string content)
+    {
+        var job = Path.Combine(_root, "projects", "demo", "tasks", "001", "AGT-4");
+        Directory.CreateDirectory(job);
+        var task = new TaskInfo { Id = "AGT-4", TaskKey = "AGT-4", FolderPath = job };
+        var request = new ArtifactIngestRequest("AGT-4",
+            [new RunnerArtifactUpload("screenshots/broken.png", content)]);
+
+        var refused = Assert.Throws<ArtifactIngestException>(() => ArtifactIngestionEndpoints.WriteArtifacts(task, request));
+
+        Assert.Contains("not valid base64", refused.Message);
+        Assert.Empty(Directory.GetFiles(Path.Combine(job, "results"), "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void Upload_digest_hashes_in_chunks_to_the_same_value_as_one_utf8_copy()
+    {
+        // Non-ASCII text whose surrogate pairs straddle the chunk boundaries.
+        var text = string.Concat(Enumerable.Repeat("ab\U0001F600c", 20_000));
+        var expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(text)))
+            .ToLowerInvariant();
+
+        Assert.Equal(expected, AttemptAuthorityService.Hash(text));
+        Assert.Equal(
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes("short"))).ToLowerInvariant(),
+            AttemptAuthorityService.Hash("short"));
+    }
+
+    [Fact]
     public void ArtifactUploadCommitMessage_ListsUploadedFiles()
     {
         var message = WorkspaceArtifactCommitService.BuildArtifactUploadMessage(

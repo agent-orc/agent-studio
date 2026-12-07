@@ -156,6 +156,26 @@ public static class ProjectDocsEndpoints
                     : Results.Ok(references);
             });
 
+        // Dossier items named in card text (AGT-4756): the prefix map, the
+        // slices with the card created for each, and per Dossier its decisions.
+        app.MapGet("/api/projects/{projectName}/dossier-item-references",
+            (string projectName, DossierItemReferenceService references) =>
+            {
+                var index = references.Index(projectName);
+                return index == null
+                    ? Results.NotFound(new { error = $"Unknown project '{projectName}'" })
+                    : Results.Ok(index);
+            });
+
+        app.MapGet("/api/projects/{projectName}/workbenches/{id}/decision-references",
+            (string projectName, string id, DossierItemReferenceService references) =>
+            {
+                var decisions = references.Decisions(projectName, id);
+                return decisions == null
+                    ? Results.NotFound(new { error = "Dossier not found." })
+                    : Results.Ok(decisions);
+            });
+
         app.MapGet("/api/projects/{projectName}/workbenches/{id}/cards",
             (string projectName, string id, ProjectDocsService docs, DossierCardsService cards) =>
             {

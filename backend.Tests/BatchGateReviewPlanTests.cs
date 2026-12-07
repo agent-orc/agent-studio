@@ -75,6 +75,15 @@ public sealed class BatchGateReviewPlanTests
         finally { DeleteDirectory(root); }
     }
 
+    [Theory]
+    [InlineData("backend.Tests/OrchestratorApi.Tests.csproj", true)]
+    [InlineData("backend.Tests/Runner/OrchestratorApi.Runner.Tests.csproj", true)]
+    [InlineData("backend.Tests/Directory.Build.props", true)]
+    [InlineData("backend.Tests/Fixtures/runtime-assets/project.yml", false)]
+    [InlineData("backend/OrchestratorApi.csproj", false)]
+    public void BackendTestProjectFilesIncludeTheSplitAreaProjects(string path, bool expected)
+        => Assert.Equal(expected, RemoteReviewPlanBuilder.IsBackendTestProjectFile(path));
+
     /// <summary>
     /// AGT-3740: AGT-3243's review ran its own build and tests and the card
     /// never said why. A plan that does not defer names its rule, also for the

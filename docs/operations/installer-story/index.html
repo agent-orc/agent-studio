@@ -64,6 +64,7 @@
     <span><b>Status</b> Konzept, entscheidungsreif</span>
   </div>
 </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> archived - the August all-Docker installer concept is history in the North star (AGT-W14); installation now follows the k3s platform (AGT-W3479) and the Codex-only rule (AGT-W3477) (AGT-4757).</p>
 
 <div class="box accent">
   <h4>Die Kurzfassung</h4>
@@ -414,6 +415,7 @@
   <p><b>Dann B</b>, sobald beide Laeufe protokolliert sind. Der Installer ruft dann Skripte auf, die auf echten Maschinen gruen waren, statt sie neu zu erfinden. Fuer Windows entfaellt die Plattform-Sperre nur fuer den Compose-Modus, die nativen systemd-Pfade bleiben Linux.</p>
   <p><b>C nicht</b>, weil die Setup-Pfad-Entscheidung eine dritte Lebenszyklus-Implementierung bereits verworfen hat und dieses Konzept sie nicht neu aufmacht.</p>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): server installations join a k3s cluster with gVisor or Kata instead of an all-Docker Compose stack, and the installer profiles are recut by the AGT-W3479 profiles slice.</p>
 
 <!-- ============================================================ -->
 <h2 id="protokoll"><span class="no">§8</span>Testprotokoll-Vorlage</h2>

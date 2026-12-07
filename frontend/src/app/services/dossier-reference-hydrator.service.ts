@@ -12,7 +12,7 @@ import { RenderedReferenceHydrator } from './rendered-reference-hydrator';
 const SCOPE_SELECTOR = '[data-dossier-reference-scope]';
 const ROOT_SELECTOR = `cac-markdown, ${SCOPE_SELECTOR}`;
 const HOST_TAG = 'app-dossier-reference-chip';
-const SKIP_TEXT_PARENTS = `code, pre, kbd, samp, a, ${HOST_TAG}, app-task-reference-microcard`;
+const SKIP_TEXT_PARENTS = `code, pre, kbd, samp, a, ${HOST_TAG}, app-task-reference-microcard, app-dossier-item-link`;
 
 interface Occurrence { node: Text; start: number; end: number; reference: DossierReference }
 
@@ -59,7 +59,7 @@ export class DossierReferenceHydratorService extends RenderedReferenceHydrator {
   /** Plain file links and inline code spans naming one Dossier. */
   private hydrateElements(root: HTMLElement, index: DossierIndex, hint: string | null): void {
     for (const element of Array.from(root.querySelectorAll<HTMLElement>('a[href], code'))) {
-      if (!element.isConnected || element.closest(HOST_TAG)) continue;
+      if (!element.isConnected || element.closest(`${HOST_TAG}, app-dossier-item-link`)) continue;
       if (element.tagName === 'CODE' && (element.closest('pre') || element.closest('a'))) continue;
       const tokens = element.tagName === 'A'
         ? [element.getAttribute('href') ?? '', element.textContent ?? '']

@@ -30,6 +30,10 @@ tools/*
 # Whitelisted: the studio-op operator CLI (operator-agent-level OP-8).
 !tools/studio-op/
 !tools/studio-op/**
+# Whitelisted: the Roslyn test-to-area mapping that plans the backend test
+# split (AGT-4750, scripts/split-backend-tests.py).
+!tools/dependency-map/
+!tools/dependency-map/**
 # Whitelisted: idempotent self-heal script that start.sh runs as a hard
 # pre-flight before the backend boots. Tracked so stable picks it up via
 # update-stable.sh; everything else under tools/ stays local.

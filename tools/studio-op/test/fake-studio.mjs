@@ -39,7 +39,7 @@ export function card(key, overrides = {}) {
  * Starts the fake. `cards` maps a card key to { card, projection }. Returns
  * helpers to push decision events to open streams and to inspect requests.
  */
-export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {}) {
+export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null } = {}) {
   const requests = [];
   const streams = new Set();
   const events = [];
@@ -61,7 +61,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
       const parsed = body ? safeJson(body) : null;
       requests.push({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams),
         authorization, ifMatch: req.headers['if-match'] ?? null, clientId: req.headers['x-client-id'] ?? null,
-        body: parsed });
+        approval: req.headers['x-operator-approval'] ?? null, body: parsed });
       const send = (status, payload) => {
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(Array.isArray(payload)
@@ -125,6 +125,27 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
           acquiredAt: '2026-11-05T10:00:00Z' }] });
     if (method === 'GET' && path === '/api/operator/capacity')
       return send(200, { quota: [], activeFallbacks: [], waitingCards: [], modelRoutingPins: [] });
+    // AGT-4780: the dispatch scenario behind queue, claims and why without a key.
+    if (dispatch && method === 'GET' && path === '/api/tasks/ready-queue') {
+      const project = url.searchParams.get('project');
+      return send(200, { cards: dispatch.ready.filter(item => !project || item.project === project)
+        .map((item, index) => ({ position: index + 1, projectPosition: index + 1, ...item })) });
+    }
+    if (dispatch && method === 'GET' && path === '/api/operator/coding-capacity') return send(200, dispatch.capacity);
+    if (dispatch && method === 'GET' && path === '/api/operator/claim-decisions') {
+      if (!dispatch.decisions) return send(404, { error: 'not-found' });
+      const same = (left, right) => String(left ?? '').toLowerCase() === String(right ?? '').toLowerCase();
+      const runner = url.searchParams.get('runner');
+      const key = url.searchParams.get('card');
+      const since = url.searchParams.get('sinceSeconds');
+      const from = since === null ? null : Date.parse(dispatch.now) - Number(since) * 1000;
+      const decisions = dispatch.decisions
+        .filter(item => from === null || Date.parse(item.lastAtUtc) >= from)
+        .filter(item => !runner || (!item.runnerName && !item.runnerId) || same(item.runnerName, runner) || same(item.runnerId, runner))
+        .filter(item => !key || same(item.taskKey, key) || (item.causes ?? []).some(cause => same(cause.taskKey, key)))
+        .sort((left, right) => Date.parse(left.lastAtUtc) - Date.parse(right.lastAtUtc));
+      return send(200, { observedAtUtc: dispatch.now, retentionMinutes: 60, capacityPerRunner: 500, truncated: false, decisions });
+    }
     if (method === 'GET' && path === '/api/security/posture')
       return send(200, { generatedAt: '2026-11-09T12:00:00Z',
         summary: { total: 2, critical: 1, high: 0, medium: 1, low: 0, info: 0, actionSoon: 1 },
@@ -148,6 +169,14 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
       return preflightBlockers.length
         ? send(409, { operation: path.split('/').pop(), allowed: false, blockers: preflightBlockers })
         : send(200, { operation: path.split('/').pop(), allowed: true, blockers: [] });
+    // AGT-4760: the lift is T2; an operator token alone opens an approval request for the Owner.
+    if (method === 'POST' && /^\/api\/projects\/[^/]+\/develop-check\/lift-environment-stop$/.test(path))
+      return req.headers['x-operator-approval'] === 'approval-1'
+        ? send(200, { runId: body?.runId ?? 'red-run-1', tipSha: '2bc014b2'.padEnd(40, '0'), actor: 'operator-agent',
+            reason: body?.reason, approvedBy: 'owner-1', approvalId: 'approval-1', resolvedIncidents: ['962d4bf10feb910b'] })
+        : send(403, { error: 'approval-required', message: 'The Owner decides approval request approval-1 in Studio.' });
+    if (method === 'POST' && /^\/api\/projects\/[^/]+\/develop-check\/fresh-run$/.test(path))
+      return send(200, { tipSha: '2bc014b2'.padEnd(40, '0'), requestedBy: 'operator-agent', reason: body?.reason });
     if (method === 'POST' && path === '/api/operator/deploy/plan')
       return send(200, { createdAtUtc: '2026-11-05T10:00:00Z', expiresAtUtc: '2026-11-05T10:30:00Z',
         targetVersion: body?.targetVersion, steps: [
@@ -182,6 +211,9 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
       revision += 1;
       if (method === 'POST' && rest === '/move' && body?.targetState === '6-completed' && entry.contentGap)
         return send(409, { error: 'Completion refused: no content verdict (requirement-fit).', code: 'completion-content-gap' });
+      if (method === 'POST' && rest === '/move' && body?.targetState === '7-archive' && entry.archiveNeedsOwner)
+        return send(409, { error: 'archive-needs-owner', requested: true,
+          message: `${entry.card.key ?? 'The card'} has delivered work that is not in the integration branch (pending).` });
       if (method === 'POST' && rest === '/move') { entry.card.state = body?.targetState; return send(200, { moved: true }); }
       if (method === 'POST' && rest === '/continue')
         return send(202, { status: 'queued', base: { ref: 'refs/heads/agent-studio/results/run_demo/fence-1/abc', sha: 'b'.repeat(40), source: 'latest-result' } });

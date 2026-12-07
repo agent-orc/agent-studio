@@ -207,6 +207,29 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
         Assert.Empty(await publisher.SweepOnceAsync());
     }
 
+    [Fact]
+    public async Task A_source_without_a_read_yet_keeps_the_current_facts_of_another_source_of_its_type()
+    {
+        // AGT-4804: before the first index publication the archive-request
+        // source reads nothing; the other approval source of its type still shows.
+        _tasks = [];
+        var pending = new FlakySource { Type = OperatorDecisionTypes.OperatorApprovalPending, Key = "approval-1" };
+        var unread = new FlakySource { Type = OperatorDecisionTypes.OperatorApprovalPending, Key = "archive-1", Unread = true };
+        var publisher = Publisher(new OperatorDecisionLog(null, _options.Retention, _clock), pending, unread);
+        string[] approval = ["operator-approval.pending|approval-1"], archive = ["operator-approval.pending|archive-1"];
+
+        Assert.Equal(approval, (await publisher.SweepOnceAsync()).Select(item => item.Fact));
+        Assert.Equal(approval, (await publisher.CurrentFactsAsync()).Select(fact => fact.Key));
+
+        unread.Unread = false;
+        _clock.Advance(_options.SweepInterval);
+        Assert.Equal(archive, (await publisher.SweepOnceAsync()).Select(item => item.Fact));
+        unread.Unread = true;
+        _clock.Advance(_options.SweepInterval);
+        Assert.Empty(await publisher.SweepOnceAsync());
+        Assert.Equal([.. approval, .. archive], (await publisher.CurrentFactsAsync()).Select(fact => fact.Key));
+    }
+
     private OperatorDecisionPublisher Publisher(OperatorDecisionLog log, params IOperatorDecisionFactSource[] more)
         => new(log, [new OperatorTaskFactSource(() => _tasks, _ => null), .. more], _options, _clock,
             NullLogger<OperatorDecisionPublisher>.Instance);
@@ -256,11 +279,17 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
     {
         public bool Fail { get; set; }
 
-        public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.BatchRed];
+        public bool Unread { get; set; }
 
-        public IReadOnlyList<OperatorDecisionFact> Collect(DateTime nowUtc) => Fail
+        public string Type { get; init; } = OperatorDecisionTypes.BatchRed;
+
+        public string Key { get; init; } = "b1|t0";
+
+        public IReadOnlyList<string> Types => [Type];
+
+        public IReadOnlyList<OperatorDecisionFact>? Collect(DateTime nowUtc) => Fail
             ? throw new IOException("store unavailable")
-            : [new OperatorDecisionFact(OperatorDecisionTypes.BatchRed, "batch.red|b1|t0", "alpha", null, "red", nowUtc, [])];
+            : Unread ? null : [new OperatorDecisionFact(Type, $"{Type}|{Key}", "alpha", null, "red", nowUtc, [])];
     }
 
     private sealed class PublisherClock(DateTimeOffset now) : FakeTimeProvider(now)

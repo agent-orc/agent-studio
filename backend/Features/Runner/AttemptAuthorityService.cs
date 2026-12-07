@@ -604,6 +604,7 @@ public sealed partial class AttemptAuthorityService
             run.TerminalOutcome = "operator-revoked";
             run.TerminalReason = reason;
             run.CompletionPending = false;
+            run.CompletionPendingSince = null;
             NextFenceLocked(taskKey);
             PersistLocked();
             return true;
@@ -682,7 +683,7 @@ public sealed partial class AttemptAuthorityService
             var now = _utcNow();
             run.Lease!.ExpiresAt = now.Add(NormalizeTtl(requestedTtlSeconds));
             run.Lease.LastHeartbeat = now;
-            run.CompletionPending |= finalizing;
+            MarkCompletionPending(run, finalizing, now);
             run.IdempotencyKeys.Add(DeliveryKey("renew", write.IdempotencyKey));
             PersistLocked();
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, run.AttemptId, RunAttempt: ToDto(run));
@@ -881,7 +882,7 @@ public sealed partial class AttemptAuthorityService
                 run.ResultEnvelopeDigest = computedDigest;
             }
             run.IdempotencyKeys.Add(deliveryKey);
-            run.CompletionPending |= request.RequiresCompletionReceipt;
+            MarkCompletionPending(run, request.RequiresCompletionReceipt, _utcNow());
             run.State = normalizedOutcome is "done" or "noop"
                 ? AttemptLifecycleState.Completed
                 : normalizedOutcome is "cancelled" or "stopped" ? AttemptLifecycleState.Cancelled : AttemptLifecycleState.Failed;
@@ -904,6 +905,13 @@ public sealed partial class AttemptAuthorityService
         }
     }
 
+    private static void MarkCompletionPending(RunAttemptRecord run, bool pending, DateTime now)
+    {
+        if (!pending || run.CompletionPending) return;
+        run.CompletionPending = true;
+        run.CompletionPendingSince = now;
+    }
+
     internal void RecordRemoteCompletionReceipt(string attemptId, RemoteRunCompletionResponse response)
     {
         lock (_gate)
@@ -911,8 +919,10 @@ public sealed partial class AttemptAuthorityService
             var run = FindRun(attemptId)!;
             var previousReceipt = run.CompletionReceipt;
             var wasPending = run.CompletionPending;
+            var pendingSince = run.CompletionPendingSince;
             run.CompletionReceipt = response;
             run.CompletionPending = false;
+            run.CompletionPendingSince = null;
             try
             {
                 PersistLocked(flushJournalDirectory: true);
@@ -924,6 +934,7 @@ public sealed partial class AttemptAuthorityService
                 var restored = FindRun(attemptId) ?? run;
                 restored.CompletionReceipt = previousReceipt;
                 restored.CompletionPending = wasPending;
+                restored.CompletionPendingSince = pendingSince;
                 _recordHashes.Remove("r:" + restored.AttemptId);
                 _recordSnapshots.Remove("r:" + restored.AttemptId);
                 throw;
@@ -3861,15 +3872,26 @@ public sealed partial class AttemptAuthorityService
         return fields;
     }
 
-    private static void BoundIdempotencyKeys(HashSet<string> keys)
+    internal static void BoundIdempotencyKeys(HashSet<string> keys)
     {
         if (keys.Count <= 40) return;
         var retained = keys.Where(key => key.StartsWith("acquire:", StringComparison.Ordinal)
             || key.StartsWith("create:", StringComparison.Ordinal))
             .Take(2).ToHashSet(StringComparer.Ordinal);
+        // AGT-4774: a dropped settle key turned every completion replay into
+        // "no longer has write authority", so the completion stayed pending.
+        // Terminal deliveries stay replayable like the identity keys.
+        // A run settles once; cleanup releases may repeat, so keep the latest.
+        retained.UnionWith(keys.Where(key => key.StartsWith("settle:", StringComparison.Ordinal)).Take(2));
+        retained.UnionWith(keys.Where(key => key.StartsWith("release:", StringComparison.Ordinal)).TakeLast(2));
         foreach (var key in keys.Where(key => !retained.Contains(key)).TakeLast(40 - retained.Count))
             retained.Add(key);
-        keys.IntersectWith(retained);
+        // Rebuild instead of IntersectWith: a removal leaves a free slot that
+        // the next Add reuses, which put the newest key first in enumeration
+        // order and let the next trim drop it.
+        var ordered = keys.Where(retained.Contains).ToArray();
+        keys.Clear();
+        keys.UnionWith(ordered);
     }
 
     private bool NeedsStartupCompaction()
@@ -4634,7 +4656,34 @@ public sealed partial class AttemptAuthorityService
     private static string SubjectId(string repositoryId, string sha, string runId, string requirementsHash, string policyHash, IReadOnlyList<string> evidence)
         => "subject_" + Hash(string.Join("\n", [Normalize(repositoryId), sha, Normalize(runId), Normalize(requirementsHash), Normalize(policyHash), .. evidence]))[..24];
 
-    public static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value ?? string.Empty))).ToLowerInvariant();
+    public static string Hash(string value)
+    {
+        value ??= string.Empty;
+        if (value.Length <= HashChunkChars)
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+        // AGT-4744: an artifact upload hashes its whole base64 content. Encode
+        // it in chunks instead of one UTF-8 copy of the upload; the digest is
+        // the same bytes.
+        using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var encoder = Encoding.UTF8.GetEncoder();
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetMaxByteCount(HashChunkChars));
+        try
+        {
+            for (var offset = 0; offset < value.Length; offset += HashChunkChars)
+            {
+                var chunk = value.AsSpan(offset, Math.Min(HashChunkChars, value.Length - offset));
+                var written = encoder.GetBytes(chunk, buffer, flush: offset + chunk.Length == value.Length);
+                digest.AppendData(buffer, 0, written);
+            }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+        }
+        return Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant();
+    }
+
+    private const int HashChunkChars = 16 * 1024;
     private static string DeliveryKey(string scope, string key) => $"{scope}:{Normalize(key)}";
     private static string NewId(string prefix) => prefix + "_" + Guid.NewGuid().ToString("N");
     private static ReviewReClaimDeliveryRecord? FindReviewReClaimDelivery(
@@ -4785,7 +4834,8 @@ public sealed partial class AttemptAuthorityService
         ResultEnvelopeDigest: run.ResultEnvelopeDigest,
         BriefVersion: run.BriefVersion,
         CompletionPending: run.CompletionPending,
-        CompletionReceipt: run.CompletionReceipt);
+        CompletionReceipt: run.CompletionReceipt,
+        CompletionPendingSince: run.CompletionPendingSince);
     private static ReviewAttemptDto ToDto(ReviewAttemptRecord review) => new(
         AttemptId: review.AttemptId,
         TaskKey: review.TaskKey,
@@ -4948,6 +4998,8 @@ public sealed partial class AttemptAuthorityService
     private sealed class RunAttemptRecord
     {
         public bool CompletionPending { get; set; }
+        /// <summary>When <see cref="CompletionPending"/> was set; null on records written before AGT-4774.</summary>
+        public DateTime? CompletionPendingSince { get; set; }
         public RemoteRunCompletionResponse? CompletionReceipt { get; set; }
         public ReviewPlanFailure? PlanFailure { get; set; }
         public string? BriefVersion { get; set; }

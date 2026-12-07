@@ -7,7 +7,7 @@
   "status": "decision-pending",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-12-06T17:15:00Z",
+  "updatedAt": "2026-12-06T23:22:56Z",
   "sourceTaskKeys": [
     "AGT-4723"
   ],
@@ -101,5 +101,25 @@
       "dependsOn": []
     }
   ],
-  "key": "AGT-W3476"
+  "key": "AGT-W3476",
+  "review": {
+    "verdict": "partially-superseded",
+    "supersededBy": [
+      "AGT-W3477"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Written before the Codex-only decision of 6 December 2026 (AGT-4729). The recommended cross-family critique cannot be a precondition: in a Codex-only installation the critique must run with a Codex critic or fall back to Single. Pattern ownership, critique, cascade, evidence and Copilot scope stay open."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "partially-superseded",
+      "supersededBy": [
+        "AGT-W3477"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Written before the Codex-only decision of 6 December 2026 (AGT-4729). The recommended cross-family critique cannot be a precondition: in a Codex-only installation the critique must run with a Codex critic or fall back to Single. Pattern ownership, critique, cascade, evidence and Copilot scope stay open."
+    }
+  ]
 }

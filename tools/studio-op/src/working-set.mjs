@@ -4,8 +4,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { cardWrite, previewRoute, readCard, watchPathFor } from './commands.mjs';
 import { usage, positiveInteger } from './args.mjs';
 import { OperationError } from './studio.mjs';
+import { EXIT } from './exit-codes.mjs';
 import { acquireLocalLock } from './watch.mjs';
 import { isTokenShaped } from './credential.mjs';
+import { claimsText, queueText, readClaims, readQueue } from './queue.mjs';
 
 const enc = encodeURIComponent;
 const lanes = {
@@ -68,14 +70,48 @@ async function dependencies(ctx, key, dependsOn, project) {
     ...references, dependsOn, expectedReferences: references,
   });
 }
+// The claim scan's Ready order (GET /api/tasks/ready-queue), not the board's project-by-project lane.
+async function readyQueue(ctx, project) {
+  return (await ctx.client.request('GET', '/api/tasks/ready-queue', { query: { project } })).cards ?? [];
+}
+const startsWith = (queue, keys) => keys.every((key, index) => sameKey(queue[index]?.key, key));
 async function top(ctx, keys, project) {
   needKeys(keys);
-  // Head insertion reverses order, so promote from last to first. Each move is fenced.
-  const answer = await batch([...keys].reverse(), key => cardWrite(ctx, key, project, 'POST', '/move',
-    { targetState: '2-ready', targetIndex: 0 }));
-  answer.data.items.reverse();
-  answer.text = keys.map(key => `${key} first in Ready`).join('\n');
-  return answer;
+  if (new Set(keys.map(key => key.toLowerCase())).size !== keys.length) throw usage('duplicate-key', 'Name each card once.');
+  const cards = [];
+  for (const key of keys) cards.push(await readCard(ctx, key, project));
+  // Cards in other lanes move to Ready first, last first at slot 0 as before. Each move is fenced.
+  const outside = keys.filter((key, index) => cards[index].state !== lanes.ready);
+  const items = outside.length ? (await batch([...outside].reverse(), key => cardWrite(ctx, key, project, 'POST', '/move',
+    { targetState: lanes.ready, targetIndex: 0 }))).data.items.reverse() : [];
+  // The order field ranks cards within one project, so each project's queue gets its named cards at the head.
+  const byProject = Map.groupBy(keys, key => cards[keys.indexOf(key)].projectName ?? project);
+  for (const [name, named] of byProject) {
+    const queue = await readyQueue(ctx, name);
+    if (startsWith(queue, named)) continue;
+    // Same-lane order is a reorder of the whole lane, as a drag and drop on the board sends it.
+    const head = named.map(key => queue.find(card => sameKey(card.key, key))).filter(Boolean);
+    const rest = queue.filter(card => !head.includes(card));
+    await ctx.client.request('POST', '/api/tasks/reorder',
+      { body: { jobs: [...head, ...rest].map(card => ({ jobId: card.id, watchPath: card.watchPath })) } });
+  }
+  // Read back: a write that answered 200 but left the order unchanged is a failure.
+  const positions = [];
+  for (const [name, named] of byProject) {
+    const queue = await readyQueue(ctx, name);
+    for (const key of named) {
+      const index = queue.findIndex(card => sameKey(card.key, key));
+      positions.push({ key, project: name, position: index < 0 ? null : index + 1, of: queue.length });
+    }
+    if (!startsWith(queue, named)) {
+      const actual = positions.filter(item => item.project === name)
+        .map(item => `${item.key} ${item.position ? `at ${item.position} of ${item.of}` : 'not in Ready'}`).join(', ');
+      const message = `Ready of ${name} does not start with ${named.join(', ')}: ${actual}.`;
+      throw new OperationError('top-not-applied', message,
+        { exitCode: EXIT.FAILURE, body: { message, project: name, expected: named, positions, moved: items } });
+    }
+  }
+  return result({ items, positions }, positions.map(item => `${item.key} ${item.position} in Ready of ${item.project}`).join('\n'));
 }
 async function snapshot(ctx) {
   const [cards, triage, paths, archive] = await Promise.all([
@@ -302,10 +338,13 @@ export function workingSetCommands(existing) {
       for (const key of needKeys(keys)) cards.push(summary(await readCard(ctx, key, options.project)));
       return result({ cards }, cards.map(cardLine).join('\n'));
     }, { project: 'string' }),
-    ready: command('Ready cards in server queue order, with model and level.', async ctx => {
-      const cards = (await board(ctx)).filter(card => card.state === lanes.ready).map(summary);
-      return result({ cards }, cards.map(card => `${card.key} ${card.model ?? '-'} ${card.level ?? '-'}`).join('\n') || 'Ready is empty.');
-    }),
+    ready: command('Ready cards in the order the remote claim scan offers them, with model and level.', async (ctx, args, options) => {
+      if (args.length) throw usage('unexpected-argument', 'ready [--project PROJECT]');
+      const cards = (await readyQueue(ctx, options.project)).map(card => ({ position: card.position, key: card.key,
+        project: card.project, projectPosition: card.projectPosition, order: card.order, cli: card.cliType ?? null,
+        model: card.model ?? null, level: card.thinkingLevel ?? null }));
+      return result({ cards }, cards.map(card => `${card.position} ${card.key} ${card.project} ${card.model ?? '-'} ${card.level ?? '-'}`).join('\n') || 'Ready is empty.');
+    }, { project: 'string' }),
     deps: command('deps [LANE...]: open dependency edges and predecessor lanes.', async (ctx, args) => {
       const selected = args.map(laneOf);
       const cards = (await board(ctx)).filter(card => ![lanes.completed, lanes.archive].includes(card.state) && (!selected.length || selected.includes(card.state)));
@@ -339,7 +378,7 @@ export function workingSetCommands(existing) {
         if (!laneFirst && args.length !== 2) throw usage('unexpected-argument', 'move LANE KEY...');
         return batch(keys, key => existing.move.run(ctx, [key, lane], options).then(answer => answer.data));
       } },
-    top: command('top KEY...: put cards first in Ready in the given order.', (ctx, keys, options) => top(ctx, keys, options.project), { project: 'string' }),
+    top: command('top KEY...: put cards first in their project\'s Ready queue in the given order and read it back.', (ctx, keys, options) => top(ctx, keys, options.project), { project: 'string' }),
     route: command('route CLI MODEL LEVEL KEY: preview a scoped card route.', async (ctx, args, options) => {
       const [cli, model, thinking, target] = args;
       if (args.length !== 4 || !options.project || !options.host)
@@ -354,7 +393,8 @@ export function workingSetCommands(existing) {
       return result({ key, dependsOn: deps, answer }, `${key} depends on ${deps.join(', ') || '(none)'}`);
     }, { project: 'string' }),
     accept: { ...existing.accept, taskProtocol: true,
-      run: (ctx, keys, options) => keys.length === 1 ? existing.accept.run(ctx, keys, options)
+      // --batch carries its own card list, so it never needs a key (AGT-4801).
+      run: (ctx, keys, options) => options.batch || keys.length === 1 ? existing.accept.run(ctx, keys, options)
         : batch(keys, key => existing.accept.run(ctx, [key], options).then(answer => answer.data)) },
     'accept-with-reason': command('accept-with-reason KEY "reason": request server-authorized completion override.', async (ctx, args, options) => {
       const [key, reason] = args;
@@ -380,8 +420,22 @@ export function workingSetCommands(existing) {
       });
       return result({ subscriptions }, subscriptions.map(item => `${item.cliType} ${item.subscriptionKey ?? '-'} ${item.window} ${item.usedPercent ?? '?'}% reset=${item.resetAt ?? 'unknown'} ${item.status}`).join('\n') || 'No subscription readings.');
     }),
-    why: command('why KEY: published dependency, dispatch, quota and slot blockers.', (ctx, args, options) => {
-      if (args.length !== 1) throw usage('missing-argument', 'why KEY');
+    queue: command('Ready in dispatch order with the reason each card is not claimed, project limits and free slots per runner.', async (ctx, args, options) => {
+      if (args.length) throw usage('unexpected-argument', 'queue [--project NAME]');
+      const data = await readQueue(ctx, options.project);
+      return result(data, queueText(data));
+    }, { project: 'string' }),
+    claims: command('Recent claim decisions per runner: claimed, refused with code, lease refused, starvation.', async (ctx, args, options) => {
+      if (args.length) throw usage('unexpected-argument', 'claims [--runner NAME] [--since 15m] [--card KEY] [--limit N]');
+      const data = await readClaims(ctx, options);
+      return result(data, claimsText(data));
+    }, { runner: 'string', since: 'string', card: 'string', limit: 'string' }),
+    why: command('why [KEY]: published dependency, dispatch, quota and slot blockers; without a key, the queue.', async (ctx, args, options) => {
+      if (args.length > 1) throw usage('unexpected-argument', 'why [KEY]');
+      if (!args.length) {
+        const data = await readQueue(ctx, options.project);
+        return result(data, queueText(data));
+      }
       return why(ctx, args[0], options.project);
     }, { project: 'string' }),
     watch: { ...existing.watch, taskProtocol: true,

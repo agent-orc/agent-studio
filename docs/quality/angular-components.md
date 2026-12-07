@@ -47,7 +47,7 @@ the shell and prevents digits from making live rows jitter.
 ## Review evidence
 
 - Add a focused component test for state and identity behavior.
-- Run focused ESLint, Stylelint, and component-structure checks.
+- Run focused Oxlint, template-lint, Stylelint, and component-structure checks.
 - For layout, styling, or interaction changes, exercise the real rendered
   surface in Playwright and review light and dark screenshots.
 - Treat an existing hard-rule violation revealed by the change as a regression,

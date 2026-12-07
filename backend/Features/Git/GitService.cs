@@ -820,6 +820,8 @@ public partial class GitService
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan StatusTtl = TimeSpan.FromSeconds(1);
 
+    internal int StatusCacheCount { get { lock (_statusCacheLock) return _statusCache.Count; } }
+
     internal void InvalidateStatusCache()
     {
         lock (_statusCacheLock) _statusCache.Clear();
@@ -844,12 +846,21 @@ public partial class GitService
     // run-git viewer instant on re-open. Keys include the resolved
     // toplevel so two projects with overlapping SHAs (rare but possible
     // with shared subtrees) cannot collide.
+    // AGT-4744: the entries are whole diffs and file contents, so the count
+    // alone did not bound the memory: 512 large diffs could pin gigabytes.
+    // The cache also holds an estimated byte budget, and an answer larger
+    // than one entry's share is returned without being kept.
     private const int ShaRangeCacheLimit = 512;
+    internal const long ShaRangeCacheBudgetBytes = 64L * 1024 * 1024;
+    internal const long ShaRangeEntryMaxBytes = 8L * 1024 * 1024;
     private readonly object _shaRangeLock = new();
     private readonly LinkedList<string> _shaRangeOrder = new();
-    private readonly Dictionary<string, (LinkedListNode<string> Node, object Value)> _shaRangeCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (LinkedListNode<string> Node, object Value, long Bytes)> _shaRangeCache = new(StringComparer.Ordinal);
+    private long _shaRangeBytes;
 
-    private bool TryGetShaRangeCached<T>(string key, out T value) where T : class
+    internal long ShaRangeCachedBytes { get { lock (_shaRangeLock) return _shaRangeBytes; } }
+
+    internal bool TryGetShaRangeCached<T>(string key, out T value) where T : class
     {
         lock (_shaRangeLock)
         {
@@ -865,24 +876,37 @@ public partial class GitService
         return false;
     }
 
-    private void StoreShaRangeCached(string key, object value)
+    internal void StoreShaRangeCached(string key, object value)
     {
+        var bytes = EstimatedCacheBytes(value);
         lock (_shaRangeLock)
         {
-            if (_shaRangeCache.TryGetValue(key, out var existing))
+            if (_shaRangeCache.Remove(key, out var existing))
             {
                 _shaRangeOrder.Remove(existing.Node);
-                _shaRangeCache.Remove(key);
+                _shaRangeBytes -= existing.Bytes;
             }
+            if (bytes > ShaRangeEntryMaxBytes) return;
             var node = _shaRangeOrder.AddLast(key);
-            _shaRangeCache[key] = (node, value);
-            while (_shaRangeCache.Count > ShaRangeCacheLimit && _shaRangeOrder.First is { } first)
+            _shaRangeCache[key] = (node, value, bytes);
+            _shaRangeBytes += bytes;
+            while ((_shaRangeCache.Count > ShaRangeCacheLimit || _shaRangeBytes > ShaRangeCacheBudgetBytes)
+                   && _shaRangeOrder.First is { } first)
             {
                 _shaRangeOrder.RemoveFirst();
-                _shaRangeCache.Remove(first.Value);
+                if (_shaRangeCache.Remove(first.Value, out var evicted)) _shaRangeBytes -= evicted.Bytes;
             }
         }
     }
+
+    /// <summary>Retained size estimate: UTF-16 text, or a per-item allowance for lists of commits and files.</summary>
+    internal static long EstimatedCacheBytes(object value) => value switch
+    {
+        string text => 32 + 2L * text.Length,
+        System.Collections.ICollection items => 64 + 256L * items.Count,
+        WikiDocGitInfo info => 64 + 256L * info.Commits.Count,
+        _ => 1024,
+    };
 
     // ---- HEAD-keyed git memoization (AGT-2013, shared primitive with AGT-2007) ----
     //
@@ -2534,7 +2558,16 @@ public partial class GitService
             if (loc.Root == null)
                 return new GitStatusResult(false, null, 0, 0, 0, [], $"Not a git repository: {loc.Configured}");
             var fresh = ReadStatusAtRoot(loc.Root, loc.IsWorktree);
-            lock (_statusCacheLock) _statusCache[cacheKey] = (DateTime.UtcNow, fresh);
+            lock (_statusCacheLock)
+            {
+                // AGT-4744: an expired answer is never served again, so it
+                // must not stay resident for every card ever opened.
+                var now = DateTime.UtcNow;
+                foreach (var expired in _statusCache.Where(entry => now - entry.Value.At >= StatusTtl)
+                             .Select(entry => entry.Key).ToList())
+                    _statusCache.Remove(expired);
+                _statusCache[cacheKey] = (now, fresh);
+            }
             return fresh;
         }
 
@@ -3051,7 +3084,8 @@ public partial class GitService
             if (treeCode != 0)
                 return new GitCommitResult(false, null, treeErr.Trim(), gate);
 
-            var boundMessage = AppendCommitGateProvenance(message, gate);
+            var boundMessage = WithCommitCoAuthor(repoRoot, AppendCommitGateProvenance(message, gate),
+                environment.GetValueOrDefault("GIT_AUTHOR_EMAIL"), environment);
             var (sha, commitErr, commitCode) = RunGitArgs(
                 repoRoot, ["commit-tree", tree.Trim(), "-p", parent.Trim(), "-F", "-"],
                 stdin: boundMessage, environment: environment);
@@ -6769,6 +6803,8 @@ public partial class GitService
         CancellationToken ct,
         string? detachedBase = null)
     {
+        // AGT-4784: every merge commit below, the fallbacks included, uses this message.
+        mergeSubject = CoAuthoredMergeSubject(repoRoot, mergeSubject, sourceRef);
         var integrationLine = detachedBase ?? IntegrationLineAt(repoRoot, integrationBranch);
         if (GetBranchTip(repoRoot, integrationLine) is null)
             return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error: $"Integration branch '{integrationBranch}' does not exist.");
@@ -7273,7 +7309,7 @@ public partial class GitService
             worktreePath,
             "-c", "rerere.enabled=false",
             "merge", "--no-ff", "--no-edit",
-            "-m", $"Batch gate: merge {immutableResultRef}",
+            "-m", WithCommitCoAuthor(worktreePath, $"Batch gate: merge {immutableResultRef}"),
             resultSha);
         if (mergeCode != 0)
         {
@@ -7642,7 +7678,9 @@ public partial class GitService
         };
         var (candidate, commitError, commitCode) = Run(
             ["commit-tree", tree, "-p", integrationTip, "-F", "-"],
-            $"Integrate net change from {AbbreviateSha(sourceSha)}\n\nAgent-Studio-Net-Change-Of: {sourceSha}\n", environment);
+            WithCommitCoAuthor(repoRoot,
+                $"Integrate net change from {AbbreviateSha(sourceSha)}\n\nAgent-Studio-Net-Change-Of: {sourceSha}\n",
+                author[1]), environment);
         if (commitCode != 0)
             return MechanicalRebaseAttempt.Failed($"Net-change replay could not write a commit: {commitError.Trim()}");
         var sha = candidate.Trim();
@@ -9340,21 +9378,25 @@ public partial class GitService
         args.Add(repoRelPath.Replace('\\', '/'));
         var (output, _, code) = RunGitArgs(root, args.ToArray());
         if (code != 0 || string.IsNullOrWhiteSpace(output)) return null;
-        return ParseModelTrailer(output);
+        // AGT-4784: the project's human co-author is a person, not the model.
+        return ParseModelTrailer(output, CommitCoAuthorFor(root)?.Email);
     }
 
     /// <summary>
     /// Extracts a display model name from a <c>Co-authored-by</c> trailer
     /// value-list ("Name &lt;email&gt;", possibly several, US-separated). Takes
-    /// the first non-empty entry and strips the address. Split out for tests.
+    /// the first non-empty entry and strips the address. An entry with
+    /// <paramref name="humanCoAuthorEmail"/> is skipped. Split out for tests.
     /// </summary>
-    internal static string? ParseModelTrailer(string trailerOutput)
+    internal static string? ParseModelTrailer(string trailerOutput, string? humanCoAuthorEmail = null)
     {
         if (string.IsNullOrWhiteSpace(trailerOutput)) return null;
         var first = trailerOutput
             .Replace("\r", "")
             .Split('\n', '\x1f')
-            .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+            .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)
+                && (humanCoAuthorEmail is null
+                    || !s.Contains($"<{humanCoAuthorEmail}>", StringComparison.OrdinalIgnoreCase)));
         if (string.IsNullOrWhiteSpace(first)) return null;
         var lt = first.IndexOf('<');
         var name = (lt > 0 ? first[..lt] : first).Trim();
@@ -9774,8 +9816,8 @@ public partial class GitService
         if (string.IsNullOrWhiteSpace(message)) return new GitCommitResult(false, null, "Commit message is required.");
         var commitArgs = new List<string> { "commit", "-F", "-", "--" };
         commitArgs.AddRange(pathspecs);
-        var (_, commitErr, commitCode) = RunGitArgs(root, commitArgs.ToArray(), message,
-            _studioCommitIdentity.GitEnvironment());
+        var (_, commitErr, commitCode) = RunGitArgs(root, commitArgs.ToArray(),
+            WithCommitCoAuthor(root, message, _studioCommitIdentity.Email), _studioCommitIdentity.GitEnvironment());
         if (commitCode != 0)
         {
             if (commitErr.Contains("nothing to commit", StringComparison.OrdinalIgnoreCase))

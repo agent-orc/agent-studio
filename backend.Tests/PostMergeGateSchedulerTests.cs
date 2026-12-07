@@ -226,6 +226,26 @@ public sealed class PostMergeGateSchedulerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_fresh_run_request_places_a_tip_that_already_has_a_red_receipt()
+    {
+        // AGT-4760: a receipt on the tip normally ends its measurement; an owner lift asks again.
+        var (scheduler, project, store, authority) = Fixture(true, true);
+        var tip = new string('a', 40);
+        RecordMeasurement(store, project, "red-run", tip, "window", "red");
+        Assert.Equal(tip, store.Read(project.Id).LastWindowTipSha);
+        await scheduler.MaintainAsync(default);
+        Assert.Empty(authority.Created);
+
+        store.RequestFreshRun(project.Id, "owner", "Environment fault on the claiming host", _clock.GetUtcNow());
+        await scheduler.MaintainAsync(default);
+        Assert.Equal(tip, Assert.Single(authority.Created).ExpectedSha);
+
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        RecordMeasurement(store, project, "fresh-run", tip, "window", "green");
+        Assert.Null(store.Read(project.Id).FreshRun);
+    }
+
+    [Fact]
     public async Task NoConnectedHostClosesTheWindowWithAnExplicitReason()
     {
         var (scheduler, project, store, _) = Fixture(false, false);

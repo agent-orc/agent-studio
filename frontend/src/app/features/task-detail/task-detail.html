@@ -1,4 +1,4 @@
-<div class="detail">
+<div class="detail" [attr.data-dossier-item-project]="detail().info.projectName">
   @if (!isHealthIncident()) {
   <app-mobile-lane-primary [primary]="mobilePrimary()" [job]="detail().info" [mutationsBlocked]="mutationsBlocked()"
                            (pressed)="mobilePrimaryRequest.emit()" />

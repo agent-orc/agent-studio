@@ -591,7 +591,8 @@ public class TaskServerClientHealthTests
                     "model": "gpt-5.6-terra",
                     "thinkingLevel": "medium",
                     "reason": "pending-mechanical-continuation"
-                  }
+                  },
+                  "commitCoAuthor": { "name": "Robin Owner", "email": "4242+robin@users.noreply.github.com" }
                 }
                 """)
         });
@@ -644,6 +645,9 @@ public class TaskServerClientHealthTests
         Assert.Equal("gpt-5.6-terra", claim.RunSpec?.Model);
         Assert.Equal("medium", claim.RunSpec?.ThinkingLevel);
         Assert.Equal("clean", claim.RunSpec?.ContextMode);
+        // AGT-4784: the project's co-author reaches the workspace through the run spec.
+        Assert.Equal(new AgentStudio.TaskServer.Contracts.CommitCoAuthor("Robin Owner", "4242+robin@users.noreply.github.com"),
+            claim.RunSpec?.CommitCoAuthor);
         Assert.NotNull(claim.MechanicalDelta);
     }
 
@@ -706,6 +710,7 @@ public class TaskServerClientHealthTests
         Assert.Equal(legacyClaim.RunSpec, durableClaim.RunSpec);
         Assert.Equal("Continue refused run", legacyClaim.RunSpec?.TaskTitle);
         Assert.Equal("Continue refused run", durableClaim.RunSpec?.TaskTitle);
+        Assert.Null(durableClaim.RunSpec?.CommitCoAuthor);
         Assert.Equal(legacyClaim.ContinuationBaseRef, durableClaim.ContinuationBaseRef);
         Assert.Equal(legacyClaim.ContinuationBaseSha, durableClaim.ContinuationBaseSha);
         Assert.Equal(salvageRef, durableClaim.ContinuationBaseRef);

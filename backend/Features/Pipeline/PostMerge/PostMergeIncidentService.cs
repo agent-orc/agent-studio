@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
@@ -149,7 +150,9 @@ public sealed partial class PostMergeIncidentService
 
     /// <summary>
     /// The scheduled runner polls state even while no new merge arrives, so an
-    /// incident reaches its owner question without a new receipt.
+    /// incident reaches its owner question without a new receipt. AGT-4760: open
+    /// typed incidents no longer suppress the question of the stopped line's
+    /// current incident.
     /// </summary>
     public void AskOwnerWhenOverdue(ProjectRecord project)
     {
@@ -162,51 +165,112 @@ public sealed partial class PostMergeIncidentService
             foreach (var incident in typedIncidents)
                 if (ClockEvidence(project, state, incident) is { } evidence)
                     ApplyTests(project, evidence, clockTest: incident.TestId);
-            if (typedIncidents.Length > 0 || state.DevelopState != "red") return;
-            foreach (var incident in state.Incidents ?? [])
+            state = _store.Read(project.Id);
+            if (!(state.LineStop is not null || state.DevelopState == "red") || CurrentIncident(state) is not { } current) return;
+            var latest = state.Runs.LastOrDefault(run => run.Id == current.LatestEvidenceRunId)
+                ?? LatestRed(state, current.Fingerprint);
+            var failure = latest?.Failure;
+            var facts = failure is not null
+                ? new RedDevelopRepairFacts(failure.AttributedMerge is null ? 0 : 1,
+                    failure.RevertAppliesCleanly, failure.LaterMergeDependsOnSuspect, TimeSpan.Zero)
+                : current.Action == nameof(RedDevelopRepairAction.Revert)
+                    ? new RedDevelopRepairFacts(1, true, false, TimeSpan.Zero)
+                    : new RedDevelopRepairFacts(0, false, false, TimeSpan.Zero);
+            var decision = MonolithTransitionAdapter.RedDevelopRepair(facts with
             {
-                if (incident.TestId is not null || incident.ResolvedAtUtc is not null || incident.OwnerAskedAtUtc is not null) continue;
-                var latest = state.Runs.LastOrDefault(run => run.Id == incident.LatestEvidenceRunId)
-                    ?? LatestRed(state, incident.Fingerprint);
-                var failure = latest?.Failure;
-                var facts = failure is not null
-                    ? new RedDevelopRepairFacts(failure.AttributedMerge is null ? 0 : 1,
-                        failure.RevertAppliesCleanly, failure.LaterMergeDependsOnSuspect, TimeSpan.Zero)
-                    : incident.Action == nameof(RedDevelopRepairAction.Revert)
-                        ? new RedDevelopRepairFacts(1, true, false, TimeSpan.Zero)
-                        : new RedDevelopRepairFacts(0, false, false, TimeSpan.Zero);
-                var decision = MonolithTransitionAdapter.RedDevelopRepair(facts with
-                {
-                    IncidentAge = _clock.GetUtcNow() - incident.FirstRedAtUtc,
-                    RepairState = _scanner.FindJob(incident.RepairCardId, project.StorageLocation)?.State,
-                });
-                if (decision.Action == RedDevelopRepairAction.AskOwner)
-                    AskOwner(project, incident, decision, latest);
-            }
+                IncidentAge = _clock.GetUtcNow() - current.FirstRedAtUtc,
+                RepairState = _scanner.FindJob(current.RepairCardId, project.StorageLocation)?.State,
+                LineStopped = true,
+                EnvironmentEvidence = latest is not null && PostMergeEnvironmentFault.Evident(latest),
+            });
+            if (decision.Action == RedDevelopRepairAction.AskOwner)
+                AskOwner(project, current, decision, latest);
         }
+    }
+
+    /// <summary>
+    /// The incident the current stop belongs to: one recorded on the latest red receipt (a
+    /// line-stop incident first), else the newest line-stop incident, else the newest open one.
+    /// Older incidents never take the stopped line's question.
+    /// </summary>
+    private static PostMergeIncident? CurrentIncident(PostMergeProjectState state)
+    {
+        var open = (state.Incidents ?? []).Where(item => item.ResolvedAtUtc is null).ToArray();
+        var latestRed = state.Runs.LastOrDefault(run => run.Status == "red");
+        return open.Where(item => latestRed is not null && item.LatestEvidenceRunId == latestRed.Id)
+                .OrderByDescending(item => item.LineStopReason is not null).ThenBy(item => item.TestId is not null)
+                .FirstOrDefault()
+            ?? open.Where(item => item.LineStopReason is not null).MaxBy(item => item.FirstRedAtUtc)
+            ?? open.MaxBy(item => item.FirstRedAtUtc);
     }
 
     /// <summary>
     /// Records the one owner question of the incident. The Needs you item is
     /// projected from it (<c>OperatorPostMergeRedIncidentFactSource</c>); the
-    /// fingerprint dedupes it. No lane, attempt or setting changes here.
+    /// fingerprint dedupes it. No lane, attempt or setting changes here. The
+    /// question carries its reason, so a legacy question of the same incident
+    /// cannot hide its options.
     /// </summary>
     private void AskOwner(ProjectRecord project, PostMergeIncident incident, RedDevelopRepairDecision decision,
         PostMergeRunRecord? latestRed)
     {
-        if (incident.OwnerAskedAtUtc is not null || decision.Question is not { } question) return;
+        if (decision.Question is not { } question) return;
+        var now = _clock.GetUtcNow();
         var asked = new PostMergeOwnerQuestion(
             question.Options.Select(option => option.ToString()).ToArray(),
             question.Recommended.ToString(), question.RecommendationReason,
-            latestRed?.Id, latestRed?.TipSha);
-        var now = _clock.GetUtcNow();
+            latestRed?.Id, latestRed?.TipSha)
+        { Reason = RedDevelopRepairPolicy.StoppedLineQuestionReason, AskedAtUtc = now };
+        if (incident.OwnerQuestions.Any(existing => existing.Reason == asked.Reason)) return;
         _store.UpdateIncidents(project.Id, items => items.Select(item => item.Fingerprint == incident.Fingerprint
-            && item.ResolvedAtUtc is null && item.OwnerAskedAtUtc is null
-                ? item with { OwnerAskedAtUtc = now, OwnerQuestion = asked }
+            && item.TestId == incident.TestId && item.ResolvedAtUtc is null
+            && item.OwnerQuestions.All(existing => existing.Reason != asked.Reason)
+                ? item with { OwnerAskedAtUtc = item.OwnerAskedAtUtc ?? now, OwnerQuestions = [.. item.OwnerQuestions, asked] }
                 : item).ToArray());
         _logger.LogInformation(
-            "Post-merge incident {Fingerprint} for {Project} has been red for two hours; owner asked, recommended {Recommended}",
+            "Post-merge incident {Fingerprint} for {Project} has stopped develop for two hours; owner asked, recommended {Recommended}",
             incident.Fingerprint, project.Id, asked.Recommended);
+    }
+
+    /// <summary>
+    /// AGT-4760: "Lift develop stop: environment fault". Marks the red run as an environment
+    /// fault, resolves the incidents that sustained the stop or came from that run, clears the
+    /// stop and requests a fresh measurement of the current tip. The receipt and the incident
+    /// records stay as evidence; repair cards that never ran close as on a green run.
+    /// </summary>
+    public (PostMergeStopLift? Lift, string? Refusal) LiftEnvironmentStop(ProjectRecord project, string? runId,
+        string actor, string reason, string? approvedBy = null, string? approvalId = null)
+    {
+        lock (_gate)
+        {
+            var now = _clock.GetUtcNow();
+            var (state, refusal) = _store.LiftEnvironmentStop(project.Id, runId, actor, reason, approvedBy, approvalId, now,
+                (_, run, incident) => incident.LineStopReason is not null || incident.LatestEvidenceRunId == run.Id);
+            if (state is null) return (null, refusal);
+            var lift = state.StopLifts[^1];
+            _quarantines.Log(project.Id, new(lift.RunId + ":environment-lift:" + now.ToUnixTimeMilliseconds(),
+                nameof(PostMergeEnvironmentFaultPolicy), "agt-4760.v1",
+                Digest(JsonSerializer.Serialize(lift)), "Environment", null, ["LiftEnvironmentStop", "RequestFreshRun"], [],
+                LiftCondition, reason.Length <= 280 ? reason : reason[..280], lift.RunId, lift.TipSha, "", "",
+                actor, now));
+            // The lift is recorded; closing unused repair cards is cleanup and a refused move keeps the card.
+            foreach (var incident in (state.Incidents ?? []).Where(item => item.ResolvedAtUtc == now
+                && lift.ResolvedIncidents.Contains(item.Fingerprint)))
+            {
+                GuardianClosed(project, GuardianIncidentKey(incident.TestId ?? "legacy", incident.Fingerprint, incident.FirstRedAtUtc));
+                try { CloseUnusedRepair(project, incident.RepairCardId); }
+                catch (InvalidOperationException exception)
+                {
+                    _logger.LogWarning(exception,
+                        "Repair card {Card} of lifted incident {Fingerprint} in {Project} stays open", incident.RepairCardId,
+                        incident.Fingerprint, project.Id);
+                }
+            }
+            _logger.LogWarning(
+                "Develop stop of {Project} lifted as an environment fault by {Actor} (approved by {ApprovedBy}) on run {Run}: {Reason}; fresh run requested on {Tip}",
+                project.Id, actor, approvedBy ?? actor, lift.RunId, reason, state.FreshRun?.TipSha);
+            return (lift, null);
+        }
     }
 
     private static PostMergeRunRecord? LatestRed(PostMergeProjectState state, string fingerprint)

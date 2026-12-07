@@ -52,6 +52,13 @@
       "bytes": 37353
     },
     {
+      "path": "backend.Tests/PersonaEndpointsTests.cs",
+      "status": "split-by-feature",
+      "strategy": "Keep Steering activation and grant admission tests in PersonaEndpointsTests.Steering.cs. Put future persona-specific scenarios in feature partials and share the existing workspace, Owner session and host fixtures.",
+      "lines": 1831,
+      "bytes": 119854
+    },
+    {
       "path": "backend/Features/Dispatch/DispatchRegistration.cs",
       "status": "measured-backlog",
       "strategy": "Extract ordered registration partials per dispatch feature.",
@@ -246,6 +253,13 @@
       "strategy": "Assemble feature fragments at publication; keep the standalone page until assembly is introduced.",
       "lines": 1032,
       "bytes": 130924
+    },
+    {
+      "path": "docs/global-personas/index.html",
+      "status": "bounded-union",
+      "strategy": "Register add/add-only union inside the existing implementation log's comment bounds. Recommendation, evidence and decision edits outside the log use normal merge handling.",
+      "lines": 798,
+      "bytes": 93000
     },
     {
       "path": "docs/operations/security/overview.md",

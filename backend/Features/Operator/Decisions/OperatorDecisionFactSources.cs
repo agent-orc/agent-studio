@@ -500,6 +500,7 @@ public sealed class OperatorPostMergeRedIncidentFactSource(
         "CapExceeded" => "Quarantine cap reached",
         "Relapse" => "Test relapsed",
         "T2Request" => "Owner permission required",
+        RedDevelopRepairPolicy.StoppedLineQuestionReason => "Develop stopped for two hours",
         _ => "Test incident needs a decision",
     };
 
@@ -512,6 +513,8 @@ public sealed class OperatorPostMergeRedIncidentFactSource(
         nameof(RedDevelopOwnerOption.KeepFixingForward) or nameof(RedDevelopRepairAction.FixForward) => "keep fixing forward",
         nameof(AgentStudio.OrchestrationDecisions.RedDevelopOwnerOption.SwitchProjectToStrict) =>
             "switch the project to strict until develop is green",
+        nameof(AgentStudio.OrchestrationDecisions.RedDevelopOwnerOption.LiftEnvironmentStop) =>
+            "lift the develop stop as an environment fault and measure the current tip again",
         nameof(AgentStudio.OrchestrationDecisions.RedTestOwnerOption.Extend24Hours) => "extend 24 hours",
         nameof(AgentStudio.OrchestrationDecisions.RedTestOwnerOption.ReportOnlyWithCard) => "report-only with a card",
         nameof(AgentStudio.OrchestrationDecisions.RedTestOwnerOption.StopLine) => "stop the line",

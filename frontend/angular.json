@@ -115,19 +115,6 @@
           },
           "defaultConfiguration": "development"
         },
-        "lint": {
-          "builder": "@angular-eslint/builder:lint",
-          "options": {
-            "lintFilePatterns": [
-              "src/**/*.ts",
-              "src/**/*.html",
-              "projects/studio-ui/**/*.ts",
-              "projects/studio-ui/**/*.html",
-              "projects/studio-ui-catalogue/**/*.ts",
-              "projects/studio-ui-catalogue/**/*.html"
-            ]
-          }
-        },
         "test": {
           "builder": "@angular/build:unit-test",
           "options": {
