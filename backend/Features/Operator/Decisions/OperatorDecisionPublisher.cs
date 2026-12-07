@@ -14,6 +14,7 @@ public sealed class OperatorDecisionPublisher : BackgroundService
     private readonly OperatorDecisionLog _log;
     private readonly OperatorAttentionDismissals? _dismissals;
     private readonly IReadOnlyList<IOperatorDecisionFactSource> _sources;
+    private readonly IReadOnlyList<OperatorDecisionFact>[] _sourceFacts;
     private readonly OperatorDecisionOptions _options;
     private readonly TimeProvider _clock;
     private readonly ILogger<OperatorDecisionPublisher> _logger;
@@ -30,6 +31,7 @@ public sealed class OperatorDecisionPublisher : BackgroundService
         _log = log;
         _dismissals = dismissals;
         _sources = sources.ToArray();
+        _sourceFacts = _sources.Select(_ => (IReadOnlyList<OperatorDecisionFact>)[]).ToArray();
         _options = options;
         _clock = clock;
         _logger = logger;
@@ -45,7 +47,8 @@ public sealed class OperatorDecisionPublisher : BackgroundService
     /// The facts the sources report now. A read younger than the sweep
     /// interval is reused; otherwise the sources are read again without
     /// publishing, so the list also works where the publisher loop does not
-    /// run. A type whose source fails keeps the facts of the previous read.
+    /// run. A source that fails or has nothing to read yet keeps the facts of
+    /// its previous read; another source of the same type still reports its own.
     /// </summary>
     public async Task<IReadOnlyList<OperatorDecisionFact>> CurrentFactsAsync(CancellationToken ct = default)
         => (await ReadFactsAsync(ct)).Facts;
@@ -96,28 +99,32 @@ public sealed class OperatorDecisionPublisher : BackgroundService
         var facts = new List<OperatorDecisionFact>();
         var observed = new HashSet<string>(StringComparer.Ordinal);
         var failed = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var source in _sources)
+        var kept = new List<OperatorDecisionFact>();
+        for (var index = 0; index < _sources.Count; index++)
         {
+            var source = _sources[index];
             try
             {
                 if (source.Collect(now) is { } collected)
                 {
                     facts.AddRange(collected);
                     observed.UnionWith(source.Types);
+                    _sourceFacts[index] = collected;
+                    continue;
                 }
-                else failed.UnionWith(source.Types);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                failed.UnionWith(source.Types);
                 _logger.LogWarning(exception, "operator decision source {Source} failed; its facts keep their published state",
                     source.GetType().Name);
             }
+            // AGT-4804: the facts of this source only, so a source without a
+            // read yet does not hide another source's facts of the same type.
+            failed.UnionWith(source.Types);
+            kept.AddRange(_sourceFacts[index]);
         }
         observed.ExceptWith(failed);
-        var current = facts.Where(fact => !failed.Contains(fact.Type))
-            .Concat(_current?.Facts.Where(fact => failed.Contains(fact.Type)) ?? [])
-            .ToArray();
+        var current = facts.Concat(kept).ToArray();
         _dismissals?.Observe(current, observed);
         _current = new FactSnapshot(now, current, observed);
         return (facts, observed);
