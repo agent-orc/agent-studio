@@ -200,6 +200,7 @@ builder.Services.AddSingleton<AgentStudio.Personas.SteeringScopeResolver>();
 builder.Services.AddSingleton<AgentStudio.Personas.SteeringEvidence>();
 builder.Services.AddSingleton<AgentStudio.Personas.SteeringCaseLedger>();
 builder.Services.AddSingleton<AgentStudio.Personas.ISteeringProjectRevision, AgentStudio.Personas.GitSteeringProjectRevision>();
+builder.Services.AddSingleton<AgentStudio.Personas.ISteeringRevisionHistory, AgentStudio.Personas.GitSteeringRevisionHistory>();
 builder.Services.AddSingleton<AgentStudio.Personas.SteeringCaseCards>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.ISteeringDeliveryDiff, AgentStudio.Pipeline.GitSteeringDeliveryDiff>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.SteeringDeliveryScope>();

@@ -32,6 +32,14 @@ public static class MonolithTransitionAdapter
 
     internal static SteeringDiffVerdict SteeringDiff(SteeringDiffFacts facts) => SteeringDiffPolicy.Evaluate(facts);
 
+    internal static SteeringOutcomeDecision SteeringOutcome(SteeringOutcomeFacts facts) => SteeringOutcomePolicy.Decide(facts);
+
+    internal static IReadOnlyList<string> SteeringOutcomeDenominators(SteeringOutcomeRule rule) => SteeringOutcomePolicy.Denominators(rule);
+
+    internal static IReadOnlyList<string> SteeringOutcomeStopRules(SteeringOutcomeRule rule) => SteeringOutcomePolicy.StopRules(rule);
+
+    internal static SteeringRevertDecision SteeringRevert(SteeringRevertFacts facts) => SteeringRevertPolicy.Decide(facts);
+
     internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
         => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);
 
