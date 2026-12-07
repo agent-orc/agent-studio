@@ -1112,10 +1112,14 @@ builder.Services.AddSingleton(sp => PublishedArtifactSha.Load(
 builder.Services.AddSingleton(sp => StableReleaseIdentity.FromBuildIdentity(
     sp.GetRequiredService<BuildIdentity>()));
 builder.Services.AddSingleton<HostReleaseDriftWatchdog>();
+// AGT-4790: settles completions the server never acknowledged, and alarms on them.
+builder.Services.AddSingleton<PendingCompletionRecoveryService>();
+builder.Services.AddSingleton<CompletionPendingWatchdog>();
 if (!publicDemoExecutionProfile)
 {
     builder.Services.AddHostedService(sp => sp.GetRequiredService<RemoteQueueStarvationWatchdog>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<HostReleaseDriftWatchdog>());
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<CompletionPendingWatchdog>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<AutoReviewQueueStagnationWatchdog>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<AdaptiveReviewParallelismAdvisor>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<CodingYieldAdvisor>());

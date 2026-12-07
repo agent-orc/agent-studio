@@ -821,6 +821,13 @@ public sealed partial class AttemptAuthorityService
                             : IsCurrentRun(existing) ? AttemptWriteStatus.Duplicate : AttemptWriteStatus.Superseded;
                 return new AttemptWriteResult(duplicateStatus, existing.AttemptId, RunAttempt: ToDto(existing));
             }
+            // AGT-4790: before AGT-4774 a trim could drop the settle key of a
+            // completion the server never acknowledged, and every replay became
+            // a write-authority refusal. A replay that matches the recorded
+            // settlement is that same delivery, so it is answered as a duplicate.
+            if (existing is not null && IsRecordedSettlementReplay(existing, request))
+                return new AttemptWriteResult(AttemptWriteStatus.Duplicate, existing.AttemptId,
+                    SettleReplayRecovered, RunAttempt: ToDto(existing));
 
             var validation = ValidateRunWriteLocked(
                 request.Write,
@@ -915,32 +922,163 @@ public sealed partial class AttemptAuthorityService
         run.CompletionPendingSince = now;
     }
 
+    /// <summary>
+    /// Message of the duplicate answer to a completion replay whose settle key
+    /// is gone but whose facts match the recorded settlement (AGT-4790).
+    /// </summary>
+    internal const string SettleReplayRecovered =
+        "The completion replay matches the recorded settlement; its settle key was trimmed before AGT-4774.";
+
+    /// <summary>
+    /// True when a completion replay is the settlement the attempt already
+    /// recorded: the same current attempt, fence, epoch, lease, executor and
+    /// task, the same outcome and result SHA, and the same result envelope. The
+    /// completion must still wait for its receipt, or hold one the replay gets
+    /// back; any difference keeps the write-authority refusal.
+    /// </summary>
+    private bool IsRecordedSettlementReplay(RunAttemptRecord run, SettleRunAttemptRequest request)
+    {
+        if (!request.RequiresCompletionReceipt || !(run.CompletionPending || run.CompletionReceipt is not null)
+            || !IsCurrentRun(run)
+            || run.State is not (AttemptLifecycleState.Completed or AttemptLifecycleState.Failed
+                or AttemptLifecycleState.Cancelled)
+            || run.Lease is null || Blank(request.ExecutorId) || Blank(request.LeaseId)
+            || !Same(run.Lease.ExecutorId, request.ExecutorId) || !Same(run.Lease.LeaseId, request.LeaseId)
+            || !MatchesAttemptEpoch(request.Write.AuthorityEpoch, run.AuthorityEpoch)
+            || request.Write.Fence != run.LastFence
+            || (request.ExpectedTaskKey is not null && !Same(run.TaskKey, request.ExpectedTaskKey))
+            || !string.Equals(Normalize(request.Outcome).ToLowerInvariant(), run.TerminalOutcome, StringComparison.Ordinal)
+            || !string.Equals(NormalizeNull(request.ResultSha)?.ToLowerInvariant(), run.ResultSha, StringComparison.Ordinal))
+            return false;
+        if (request.ResultEnvelope is null) return run.ResultEnvelope is null;
+        try
+        {
+            return run.ResultEnvelopeDigest is not null && Same(
+                AgentStudio.TaskServer.Contracts.ResultEnvelopeDigest.Compute(request.ResultEnvelope),
+                run.ResultEnvelopeDigest);
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException)
+        {
+            return false;
+        }
+    }
+
     internal void RecordRemoteCompletionReceipt(string attemptId, RemoteRunCompletionResponse response)
     {
         lock (_gate)
         {
             var run = FindRun(attemptId)!;
-            var previousReceipt = run.CompletionReceipt;
-            var wasPending = run.CompletionPending;
-            var pendingSince = run.CompletionPendingSince;
-            run.CompletionReceipt = response;
-            run.CompletionPending = false;
-            run.CompletionPendingSince = null;
-            try
+            RecordCompletionReceiptLocked(run, response);
+        }
+    }
+
+    private void RecordCompletionReceiptLocked(RunAttemptRecord run, RemoteRunCompletionResponse response)
+    {
+        var attemptId = run.AttemptId;
+        var previousReceipt = run.CompletionReceipt;
+        var wasPending = run.CompletionPending;
+        var pendingSince = run.CompletionPendingSince;
+        run.CompletionReceipt = response;
+        run.CompletionPending = false;
+        run.CompletionPendingSince = null;
+        try
+        {
+            PersistLocked(flushJournalDirectory: true);
+        }
+        catch
+        {
+            // A failed write can leave the new receipt readable during
+            // reload, even though the write never confirmed durability.
+            var restored = FindRun(attemptId) ?? run;
+            restored.CompletionReceipt = previousReceipt;
+            restored.CompletionPending = wasPending;
+            restored.CompletionPendingSince = pendingSince;
+            _recordHashes.Remove("r:" + restored.AttemptId);
+            _recordSnapshots.Remove("r:" + restored.AttemptId);
+            throw;
+        }
+    }
+
+    /// <summary>Current run attempts whose completion the server has not acknowledged (AGT-4790).</summary>
+    internal IReadOnlyList<RunAttemptDto> PendingCompletions()
+    {
+        lock (_gate)
+            return _state.RunAttempts
+                .Where(run => run.CompletionPending && IsCurrentRun(run))
+                .Select(ToDto)
+                .ToList();
+    }
+
+    /// <summary>
+    /// AGT-4790: settles a pending completion from the evidence the authority
+    /// holds, decided by <see cref="PendingCompletionRecoveryPolicy"/> under the
+    /// authority lock. A terminal attempt keeps its outcome, result and
+    /// envelope and only gains the receipt <paramref name="receipt"/> builds.
+    /// A leased attempt whose lease expired is closed without a result, and the
+    /// fence advances so a late write of its holder is stale.
+    /// </summary>
+    internal PendingCompletionRecoveryResult RecoverPendingCompletion(
+        string attemptId,
+        TimeSpan minimumPendingAge,
+        ResultRefObservation remote,
+        Func<RunAttemptDto, RemoteRunCompletionResponse> receipt,
+        string abandonedOutcome,
+        string reason)
+    {
+        lock (_gate)
+        {
+            var run = FindRun(attemptId);
+            if (run is null)
+                return new PendingCompletionRecoveryResult(PendingCompletionRecoveryAction.Refuse,
+                    PendingCompletionRecoveryCodes.NotFound, $"Run {attemptId} was not found.");
+            var now = _utcNow();
+            var decision = PendingCompletionRecoveryPolicy.Decide(
+                ToDto(run), IsCurrentRun(run), now, minimumPendingAge, remote);
+            switch (decision.Action)
             {
-                PersistLocked(flushJournalDirectory: true);
-            }
-            catch
-            {
-                // A failed write can leave the new receipt readable during
-                // reload, even though the write never confirmed durability.
-                var restored = FindRun(attemptId) ?? run;
-                restored.CompletionReceipt = previousReceipt;
-                restored.CompletionPending = wasPending;
-                restored.CompletionPendingSince = pendingSince;
-                _recordHashes.Remove("r:" + restored.AttemptId);
-                _recordSnapshots.Remove("r:" + restored.AttemptId);
-                throw;
+                case PendingCompletionRecoveryAction.Settle:
+                {
+                    var response = receipt(ToDto(run));
+                    RecordCompletionReceiptLocked(run, response);
+                    return new PendingCompletionRecoveryResult(decision.Action, decision.Code, decision.Message,
+                        ToDto(run), response);
+                }
+                case PendingCompletionRecoveryAction.Abandon:
+                {
+                    var before = (run.State, run.TerminalAt, run.TerminalOutcome, run.TerminalReason,
+                        run.CompletionPending, run.CompletionPendingSince);
+                    var key = Normalize(run.TaskKey);
+                    var hadFence = _state.LastFenceByTask.TryGetValue(key, out var fence);
+                    run.State = AttemptLifecycleState.Superseded;
+                    run.TerminalAt = now;
+                    run.TerminalOutcome = abandonedOutcome;
+                    run.TerminalReason = reason;
+                    run.CompletionPending = false;
+                    run.CompletionPendingSince = null;
+                    NextFenceLocked(run.TaskKey);
+                    try
+                    {
+                        PersistLocked(flushJournalDirectory: true);
+                    }
+                    catch
+                    {
+                        // As for a receipt: the reload after a failed write may
+                        // read the unconfirmed change, so restore the prior facts.
+                        var restored = FindRun(attemptId) ?? run;
+                        (restored.State, restored.TerminalAt, restored.TerminalOutcome, restored.TerminalReason,
+                            restored.CompletionPending, restored.CompletionPendingSince) = before;
+                        if (hadFence) _state.LastFenceByTask[key] = fence;
+                        else _state.LastFenceByTask.Remove(key);
+                        _recordHashes.Remove("r:" + restored.AttemptId);
+                        _recordSnapshots.Remove("r:" + restored.AttemptId);
+                        throw;
+                    }
+                    return new PendingCompletionRecoveryResult(decision.Action, decision.Code, decision.Message,
+                        ToDto(run));
+                }
+                default:
+                    return new PendingCompletionRecoveryResult(decision.Action, decision.Code, decision.Message,
+                        ToDto(run));
             }
         }
     }

@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4790-pending-completion-recovery">
+          <td>2026-12-07</td>
+          <td><code>AGT-4790</code><br><span class="small">pending-completion-recovery</span></td>
+          <td>No CLI crashed. After the Task Server restart at 21:57:38 UTC on 2026-12-06, seven attempts (AGT-4719, 4721, 4735, 4738, 4739, 4742, 4745) kept a pending completion for hours. Six had settled <code>done</code>. The kori-coding runner replayed five of them every minute (706 to 716 retries per slot by 11:17 UTC) and got 409 <code>RunAttempt is Completed and no longer has write authority</code>; AGT-4735 ran on runner-01, whose state was not inspected. AGT-4719 never became terminal: its runner set the completion pending with a finalizing renew, pushed its result ref, and then dropped its slot without a server receipt. Every claim of the seven cards was refused.</td>
+          <td>The first deliveries settled the attempts but never reached the acknowledgement, and the idempotency-key trim then dropped their settle keys (fixed for new attempts by AGT-4774). Nothing alarmed on a completion pending for hours.</td>
+          <td>The authority answers a replay that matches the recorded settlement as a duplicate. Once the card has left Progress, the server records the receipt from its own evidence after checking the pushed result ref, and does not move the card. <code>POST /api/attempts/runs/{id}/recover-completion</code> lets an operator settle a terminal attempt pending for 30 minutes or more, or close a never-terminal attempt whose lease expired, with a written reason. A watchdog raises one <code>completion_pending_overdue</code> operator-feed alarm per attempt after 30 minutes. Terminal: the five kori-coding settled attempts reach their receipt by runner replay after the deploy; AGT-4735 does too if runner-01 still holds its completion, otherwise by the operator action; AGT-4719 needs the operator close.</td>
+        </tr>
         <tr id="case-agt-4805-adopted-review-reader-hold">
           <td>2026-12-07</td>
           <td><code>AGT-4805</code><br><span class="small">adopted-review-reader-hold</span></td>

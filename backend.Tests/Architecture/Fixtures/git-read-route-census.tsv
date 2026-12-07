@@ -16,6 +16,7 @@
 /api/analysis/{project}/reports/{reportId}	free	-	-	-
 /api/analysis/{project}/schedule	free	-	-	-
 /api/attempts/health	free	-	-	-
+/api/attempts/pending-completions	free	-	-	-
 /api/attempts/reviews/{attemptId}	free	-	-	-
 /api/attempts/runs/{attemptId}	free	-	-	-
 /api/attempts/tasks/{taskKey}	free	-	-	-
