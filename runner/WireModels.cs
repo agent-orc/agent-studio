@@ -282,7 +282,10 @@ public sealed record RunSpecDto(
     string? TaskTitle = null,
     bool AllowWebAccess = false,
     int? StatusCommandIntervalSeconds = null, string? LedgerProjectId = null, string? CardMode = null,
-    string? TaskSummary = null);
+    string? TaskSummary = null,
+    // AGT-4784: the project's human co-author. Older servers omit it, so
+    // runner commits then carry no trailer.
+    AgentStudio.TaskServer.Contracts.CommitCoAuthor? CommitCoAuthor = null);
 
 public sealed record RunnerClaimResponse(
     RunnerClaimStatus Status,

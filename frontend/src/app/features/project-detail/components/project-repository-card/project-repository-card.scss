@@ -13,7 +13,8 @@
 }
 
 .repository-card__head,
-.repository-card__branch {
+.repository-card__branch,
+.repository-card__co-author {
   display: flex;
   align-items: center;
   gap: var(--studio-spacing-2);
@@ -62,9 +63,18 @@
   box-shadow: 0 0 0 var(--studio-spacing-1) var(--studio-nav-active-bg);
 }
 
-.repository-card__branch input {
+.repository-card__co-author {
+  flex-wrap: wrap;
+}
+
+.repository-card__branch input,
+.repository-card__co-author input {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.repository-card__branch input,
+.repository-card__co-author input[type='email'] {
   font-family: var(--font-mono);
 }
 
