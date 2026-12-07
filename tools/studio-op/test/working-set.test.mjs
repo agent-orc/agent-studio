@@ -135,6 +135,9 @@ async function fixture(t) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
+  // The config url is the origin every credential belongs to; STUDIO_OP_URL below only repeats it.
+  fs.mkdirSync(path.join(home, '.config', 'agent-studio'), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(home, '.config', 'agent-studio', 'studio-op.json'), JSON.stringify({ url }));
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); fs.rmSync(home, { recursive: true, force: true }); });
   async function run(args, { json = true, env = {}, config = false } = {}) {
     let stdout = '', stderr = '';
@@ -298,7 +301,8 @@ test('origin and token configuration support env, explicit file, and config-rela
   assert.equal((await f.run(['quota'], { config: true, env: { AGENT_STUDIO_API_TOKEN: f.token } })).code, 0);
   assert.equal((await f.run(['quota', '--config', config], { config: true })).code, 0);
   assert.equal(fs.readFileSync(f.tokenFile, 'utf8'), f.token);
-  assert.deepEqual(fs.readdirSync(f.home).sort(), ['connection.json', 'credential', 'prompt.md']);
+  assert.deepEqual(fs.readdirSync(f.home).sort(), ['.config', 'connection.json', 'credential', 'prompt.md']);
+  assert.deepEqual(fs.readdirSync(path.join(f.home, '.config', 'agent-studio')), ['studio-op.json']);
   const invalid = await f.run(['post', 'https://elsewhere.invalid/api/echo', '{}']);
   assert.equal(invalid.code, 2); assert.match(invalid.data.message, /API path/);
 });

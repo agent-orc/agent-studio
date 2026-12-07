@@ -115,9 +115,18 @@ The steps below set up a token by hand.
    `operator-token`. Connection keys are `url`, `tokenFile`, `credential` and `clientId`; the
    file never holds a token value. `hardwareDeviceKeys` configures login hardware.
    Use `--config <path>` or `STUDIO_OP_CONFIG` to select another config file;
-   a relative `tokenFile` resolves beside that config file. `--url` or `STUDIO_OP_URL` override the URL for one
-   call. Without any URL, `studio-op` uses the local stable backend
-   `http://127.0.0.1:5031`.
+   a relative `tokenFile` resolves beside that config file. Without a `url`,
+   `studio-op` uses the local stable backend `http://127.0.0.1:5031`.
+
+   The config `url` is the origin a credential belongs to. A token file or
+   token variable is sent only to that origin, and an `operator-session` only
+   to the origin `studio-op login` recorded for it. `--url` and
+   `STUDIO_OP_URL` may only repeat that origin (a different path on the same
+   origin is fine); any other origin is refused with `origin-mismatch` before
+   the first request. To move to another Studio, edit `url` in the config
+   file, and run `studio-op login` again for an operator session. A setup that
+   named a networked Studio only through `--url` or `STUDIO_OP_URL` now puts
+   that URL into the config.
 4. Check it:
 
    ```sh
@@ -144,7 +153,8 @@ Settings > Access. If a secret was exposed anywhere, revoke it at once.
 | `token-file-empty`, `token-file-invalid` | The file is empty or holds more than one value. |
 | `token-environment-refused` | An environment variable other than `STUDIO_OP_TOKEN` or `AGENT_STUDIO_API_TOKEN` holds a token-shaped value. |
 | `token-argument-refused` | A `--token` option or a token-shaped argument was given. |
-| `token-requires-https` | A token would travel over plain HTTP to a non-loopback host, or `login` would receive a session that way. |
+| `token-requires-https` | A token would travel over plain HTTP to a non-loopback host, or `login` would receive a session that way. Loopback is exactly `localhost`, `::1` and the IPv4 addresses 127.0.0.0/8; a DNS name such as `127.example.com` is not. |
+| `origin-mismatch` | `--url` or `STUDIO_OP_URL` names another origin than the one the credential belongs to: the config `url` (default `http://127.0.0.1:5031`), or for an operator session the origin `login` recorded. Also when `login` is pointed at another origin than the config `url`. The message names both origins; change the origin only in the config file. |
 | `device-key-permissions`, `device-key-owner`, `device-key-not-regular`, `device-key-invalid` | The `login` device key file is accessible to others, belongs to another user, is not a regular file, or holds no P-256 key. |
 
 In `auth status --json`, `credential.ownerOnly` reports the file permissions
@@ -363,6 +373,11 @@ It:
    `studio-op.json` when it selects another file, and reports the actor, the
    delegating Owner, the chosen end and the classes. The token is never printed;
    every later line masks it.
+6. records the Studio origin it signed in to in `operator-session-origin`
+   beside the session file (`origin` in `--json`). Login signs in only to the
+   config `url`; every later command sends the session only to the recorded
+   origin. A session written before origins were recorded belongs to the
+   config `url`.
 
 A denied sign-in exits 13 (`sign-in-denied`), an expired code 14
 (`sign-in-expired`). A denial, expiration or attachment refusal preserves the

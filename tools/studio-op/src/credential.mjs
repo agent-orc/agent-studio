@@ -17,6 +17,9 @@ export const CREDENTIAL_FILES = Object.freeze({
 
 export const DEFAULT_CREDENTIAL = 'operator-token';
 
+/** Beside a session file, the Studio origin that `studio-op login` signed in to. */
+export const ORIGIN_SUFFIX = '-origin';
+
 /** Compatibility environment variable used by the task-api scripts. */
 export const RETIRED_TOKEN_VARIABLE = ['AGENT', 'STUDIO', 'API', 'TOKEN'].join('_');
 
@@ -158,7 +161,20 @@ export function readCredential({ home, config }) {
   const token = fs.readFileSync(info.file, 'utf8').trim();
   if (!token) throw new CredentialError('token-file-empty', `${info.file} is empty.`);
   if (/\s/.test(token)) throw new CredentialError('token-file-invalid', `${info.file} must hold exactly one token.`);
-  return { token, file: info.file, kind: info.kind, name: info.name };
+  const origin = info.kind === 'operator-session' ? recordedOrigin(info.file) : null;
+  return { token, file: info.file, kind: info.kind, name: info.name, origin };
+}
+
+/**
+ * The origin recorded beside a session file, or null for a session written
+ * before origins were recorded; the config `url` then anchors it.
+ */
+export function recordedOrigin(file) {
+  try { return fs.readFileSync(`${file}${ORIGIN_SUFFIX}`, 'utf8').trim(); }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw new CredentialError('token-file-unreadable', `Cannot read ${file}${ORIGIN_SUFFIX} (${error.code}).`);
+  }
 }
 
 /** The public parts of a token: its kind prefix and id. Never the secret. */
