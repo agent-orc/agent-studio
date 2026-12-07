@@ -4,10 +4,10 @@
   "title": "Task-Detail: Verbrauchsblock in Pipeline-Breite",
   "summary": "Operator-Befund 11.09.2026 am Task-Detail (Overview-Tab): Task-Summe, Tokens je Lauf und Agent-Arbeit stehen unter den Pipeline-Schritten in einem eigenen, schmalen Raster; die Zahlen sitzen auf anderen Spalten als die Schrittmetriken. Drei Alternativen mit Mockups: A dieselben Spalten (ein Raster, Anteilsbalken je Lauf), B Tabelle mit eigener Kopfzeile auf denselben Tracks, C Kennzahlen-Kacheln plus Läufe im Raster. Empfehlung A. Entscheidung per Auswahl im Dossier; die Umsetzungskarte entsteht aus der Auswahl.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "archived",
   "phase": "decision-ready",
   "pattern": "ui",
-  "updatedAt": "2026-09-11T06:51:01Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [],
   "relatedTaskKeys": [
     "AGT-2707",
@@ -91,5 +91,6 @@
       "reviewedBy": "Operator",
       "note": "Consolidated into AGT-W60 Task and board UI decisions (AGT-2802, AGT-W55 D1). The decision for alternative A of 2026-09-11 and its card AGT-2769 are kept as decided history here and restated in AGT-W60."
     }
-  ]
+  ],
+  "statusReason": "Finished: alternative A delivered (run share bar on the pipeline grid in pipeline-token-usage) and the decision is restated in AGT-W60 (2026-12-06, AGT-4757)"
 }

@@ -87,6 +87,7 @@
     <span><b>Status:</b> decision-ready</span>
   </div>
 </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> archived - a July 2026 proposal consolidated into the Gates Dossier (AGT-W59) in September; the per-SHA gate cache and deterministic scoping are built, and the "fast" testing strategy replaced the staging lane (AGT-4757).</p>
 
 <nav class="box" aria-label="Contents">
   <h4>Contents</h4>
@@ -235,6 +236,7 @@ SHA; an identical SHA skips the run. Removes most of the redundant re-testing wi
 the largest lever for the smallest effort.</p>
 <p><span class="rec wait">Measure first</span> &nbsp;<b>Staging lane + test-integration branch.</b> Build only
 after estimating the batch green rate from existing data.</p>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decision that testing strategy "fast" is the default (20./22.11., AGT-3965): post-merge checks in merge windows and a nightly full suite take the place of a staging lane and test-integration branch.</p>
 <h3>Proposed order</h3>
 <ol>
   <li><b>Measure.</b> From pipeline data, estimate the batch green rate and the same-SHA re-test rate. Decides whether option B gets built.</li>

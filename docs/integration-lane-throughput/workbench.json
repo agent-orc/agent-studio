@@ -4,10 +4,10 @@
   "title": "Integration lane throughput",
   "summary": "Only publication must be serial per project. Today one process-wide merge semaphore and one machine gate slot serialise every project, and nothing is prepared ahead. Recommends a speculative merge train: prepare-ahead of 4, chained candidates gated on a core-bounded token pool (2 tokens of 3 cores on the 12-core host), ordered publication, agent rounds ejected and re-entered at the tail, and a backlog mode that gates the train tip. Modelled busy-project throughput rises from 1.20 to 2.34 merges per hour, or 4.60 in backlog mode. Five cards, starting with lane metrics in the Ops view.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "archived",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-10-11T14:30:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-2994"
   ],
@@ -90,5 +90,22 @@
   ],
   "key": "AGT-W70",
   "tags": [],
-  "taggingStatus": "tags-proposed"
+  "taggingStatus": "tags-proposed",
+  "statusReason": "Built in its core: lane metrics (AGT-3070), lane throughput (AGT-4173) and a stacked merge queue of up to four parallel gates merged in order (AGT-4689); conflict ejection and Studio placement are superseded (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "historical",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "The speculative train is built as the stacked merge queue (AGT-4689, documented in docs/system/domains/pipeline.md) and the post-merge train. Superseded: ejecting conflicts and re-entering at the tail (D4, card 4), because every merge conflict is now an orchestration error and overlapping cards are chained (Owner, 20.11.); the portable scheduler shared with the Studio (D6), because integration authority lives on the execution hosts and the Studio only observes."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "historical",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "The speculative train is built as the stacked merge queue (AGT-4689, documented in docs/system/domains/pipeline.md) and the post-merge train. Superseded: ejecting conflicts and re-entering at the tail (D4, card 4), because every merge conflict is now an orchestration error and overlapping cards are chained (Owner, 20.11.); the portable scheduler shared with the Studio (D6), because integration authority lives on the execution hosts and the Studio only observes."
+    }
+  ]
 }

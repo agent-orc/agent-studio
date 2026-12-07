@@ -4,12 +4,12 @@
   "title": "Orchestrator improvement scout",
   "summary": "A periodic Watcher analysis profile detects repeated delivery, review, capacity and operations friction, then writes attributed proposals into Dossiers with visible per-operator updates.",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "decided",
   "phase": "decision-ready",
   "pattern": "concept",
   "kind": "improvement",
   "origin": "AGT-3020 concept task",
-  "updatedAt": "2026-10-07T14:37:40Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3020"
   ],
@@ -25,37 +25,43 @@
       "id": "D1",
       "question": "Where does periodic analysis live?",
       "recommendation": "A named improvement-scout profile inside the Watcher, with its own periodic step receipt.",
-      "rejectedOption": "A separate third periodic analyser."
+      "rejectedOption": "A separate third periodic analyser.",
+      "resolved": "Answered on 2026-11-09 by the persona team decisions PT-D1 and PT-D4 (AGT-W3459): the scout is a catalogue persona scheduled by the Watcher sweep, not a separate analyser (built in AGT-3605)."
     },
     {
       "id": "D2",
       "question": "How are improvement Dossiers grouped and maintained?",
       "recommendation": "Four initial themes with stable keys; prefer an existing Dossier when it owns the fix, and append attributed revisions.",
-      "rejectedOption": "One Dossier per finding or one ever-growing global Dossier."
+      "rejectedOption": "One Dossier per finding or one ever-growing global Dossier.",
+      "resolved": "Answered on 2026-11-09 by the persona team decision PT-D5 (AGT-W3459): Dossier writes reuse the attributed append path with the persona as actor; the four themes are the scout persona\u0027s areas."
     },
     {
       "id": "D3",
       "question": "What can the scout publish without approval?",
       "recommendation": "Allowlisted, append-only findings and draft proposals in Dossiers; card promotion and rule changes require operator action.",
-      "rejectedOption": "Automatically change rules, running work or decided sections."
+      "rejectedOption": "Automatically change rules, running work or decided sections.",
+      "resolved": "Answered on 2026-11-09 by the persona team decision PT-D10 (AGT-W3459): the scout may observe, publish items and draft proposals; card promotion and rule changes stay with the Owner."
     },
     {
       "id": "D4",
       "question": "How is an update considered seen?",
       "recommendation": "Per-operator revision cursor advanced only by opening the revision summary or Dossier, with an explicit mark-seen action.",
-      "rejectedOption": "Clear all markers globally when one operator opens a list."
+      "rejectedOption": "Clear all markers globally when one operator opens a list.",
+      "resolved": "Answered by the persona team magazine (PT-D7, AGT-W3459) with per-reader New and Updated markers (AGT-4321)."
     },
     {
       "id": "D5",
       "question": "What cadence and budget should the scout use?",
       "recommendation": "One daily 14-day pass and one weekly 90-day pass per workspace, sharing Watcher contingent with a 10-call and 110,000-token weekly scout ceiling.",
-      "rejectedOption": "Analyze every five-minute Watcher sweep or share AGT-3019 capacity calls."
+      "rejectedOption": "Analyze every five-minute Watcher sweep or share AGT-3019 capacity calls.",
+      "resolved": "Answered on 2026-11-09 by the persona team decisions PT-D3 and PT-D12 (AGT-W3459): daily 14-day and weekly 90-day passes with a 110,000-token weekly allowance inside the persona pool."
     },
     {
       "id": "D6",
       "question": "How should accepted card proposals promote?",
       "recommendation": "Use the existing promote-concept path and Task API, recording Dossier key, proposal id and scout run id.",
-      "rejectedOption": "Create loose cards directly from model output."
+      "rejectedOption": "Create loose cards directly from model output.",
+      "resolved": "Answered on 2026-11-09 by the persona team decision PT-D5 (AGT-W3459): proposals promote through promote-concept with Dossier key, item id and occurrence id (AGT-3599)."
     }
   ],
   "implementationTasks": [
@@ -90,5 +96,22 @@
       "promptMarkdown": "Read this Dossier and the Watcher contingent contract. Enable workspace-scoped daily and weekly due passes with model/thinking resolution through OrchestratorSettingsResolver and PipelineStepConfigResolver, a 10-call and 110,000-token weekly scout subceiling within the existing Watcher contingent, and explicit no-call receipts on exhaustion. Show run history with findings, Dossier writes, proposals, operator responses, measured tokens and priced/unknown cost. Compare a four-week shadow baseline for precision, duplicate rate, missed calibration incidents and operator attention; expose a kill switch and no automatic rule mutation. Acceptance: weekly counters reconcile to AGT-3015 receipts, restart does not double-run or exceed budget, and operator history links every Dossier change to its run."
     }
   ],
-  "key": "AGT-W76"
+  "key": "AGT-W76",
+  "statusReason": "Answered by the persona team decisions PT-D1 to PT-D12 (AGT-W3459, Owner, 9 November 2026): the scout ships as the improvement-scout catalogue persona with its cadence, budget and proposal lifecycle (AGT-3605, AGT-3599) (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "current",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "The scout lives on as the improvement-scout persona in backend/Policies/personas (AGT-3605); persona proposals reuse its lifecycle (AGT-3599). The separate Watcher-profile slices of this Dossier were not built as such; their content is carried by the persona team."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "current",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "The scout lives on as the improvement-scout persona in backend/Policies/personas (AGT-3605); persona proposals reuse its lifecycle (AGT-3599). The separate Watcher-profile slices of this Dossier were not built as such; their content is carried by the persona team."
+    }
+  ]
 }
