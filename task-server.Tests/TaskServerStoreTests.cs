@@ -37,6 +37,11 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
                 [new AdvertisedCapabilityDto(capability, "provider-auth", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, LastRealSuccessAt: now,
                     EffectiveSource: "environment-file", HealthOutcome: "healthy",
+                    CredentialHealth: "valid", ServiceAvailability: "available"),
+                 new AdvertisedCapabilityDto(CapabilityProtocol.CliExecution("codex"), "cli-execution", "ready"),
+                 new AdvertisedCapabilityDto(CapabilityProtocol.ProviderAuthentication("codex"), "provider-auth", "ready",
+                    CredentialGeneration: "codex-login-1", CredentialObservedAt: now, LastRealSuccessAt: now,
+                    EffectiveSource: "native-cli-store", HealthOutcome: "healthy",
                     CredentialHealth: "valid", ServiceAvailability: "available")],
                 CredentialHealthVersion: 2), "runner-a", default);
         }

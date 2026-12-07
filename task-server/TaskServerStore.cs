@@ -1823,6 +1823,10 @@ public sealed partial class TaskServerStore
             }
             if (modelSelection is not null && configuredRoute.CleanContext)
                 modelSelection = modelSelection with { RequiresCleanContext = true };
+            var providerCapability = CapabilityProtocol.ProviderAuthentication(modelSelection?.Route.CliType ?? configuredRoute.Provider);
+            if (!capabilityAdmission.Required.Contains(providerCapability, StringComparer.Ordinal)
+                && await ReadCapabilityRowAsync(connection, transaction, request.RunnerId, providerCapability, ct) is not null)
+                capabilityAdmission = capabilityAdmission with { Required = [.. capabilityAdmission.Required, providerCapability] };
             var fence = Convert.ToInt64(await ScalarAsync(connection,
                 "SELECT last_fence FROM fence_counters WHERE task_id = $task;", ct, transaction, ("$task", task.TaskId))
                 ?? 0L, CultureInfo.InvariantCulture) + 1;

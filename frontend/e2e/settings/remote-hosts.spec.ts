@@ -121,7 +121,7 @@ async function stubOnlineJobsHub(page: Page) {
   });
 }
 
-async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute = false, postMergeStatus?: string) {
+async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute = false, postMergeStatus?: string, expiredSignIn = false) {
   const now = new Date();
   const observed = now.toISOString();
   const codingObserved = new Date(now.getTime() - 1_000).toISOString();
@@ -226,6 +226,10 @@ async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute =
         hostAdmission: admission,
         capabilities: [
           capability('executor:coding'),
+          ...(expiredSignIn ? [{
+            ...capability('provider-auth:claude'), category: 'provider-auth', advertisedStatus: 'unavailable',
+            signal: 'sign-in-expired', healthOutcome: 'credential_invalid', reason: 'Claude sign-in expired.',
+          }] : []),
           ...(postMergeStatus ? [{ ...capability('coding:post-merge'), advertisedStatus: postMergeStatus }] : []),
           ...Array.from({ length: 13 }, (_, index) => capability(`tool:${index + 1}`)),
         ],
@@ -316,6 +320,7 @@ test.describe('Execution Hosts settings section', () => {
     // Most coverage uses the legacy modal; the scroll ownership regression
     // exercises the editor tab that owns studio-editor__main.
     const editorLayout = testInfo.title.includes('host row focus')
+      || testInfo.title.includes('Claude sign-in expired')
       || testInfo.title.includes('responsive Environment geometry')
       || testInfo.title === 'keeps settings in one scroll owner and fits actions with real project response fields'
       || testInfo.title.includes('shows open operational stalls');
@@ -329,6 +334,40 @@ test.describe('Execution Hosts settings section', () => {
     }
     await page.waitForTimeout(400);
     await dismissDevErrorDialog(page);
+  });
+
+  test('shows Claude sign-in expired on the host and in Needs you', async ({ page }) => {
+    await stubGroupedHostApis(page, false, false, undefined, true);
+    await page.route('**/api/v1/management/credential-inventory', route => route.fulfill({
+      json: {
+        generatedAt: new Date().toISOString(),
+        items: [{
+          id: 'provider-login:agent-runner-01:claude', category: 'provider', hostId: 'agent-runner-01',
+          kind: 'claude_native_login', label: 'claude sign-in expired on agent-runner-01',
+          state: 'missing', detail: 'Claude sign-in expired. Renew the host credential.',
+        }],
+      },
+    }));
+    await page.goto('/#/workspace/settings/execution-hosts');
+    const panel = page.getByTestId('remote-hosts-panel');
+    await panel.getByRole('button', { name: /^Coding · agent-runner-01 / }).click();
+    const detail = panel.getByTestId('remote-host-detail-row');
+    await detail.getByTestId('remote-host-detail-toggle-capabilities').click();
+    const auth = detail.getByTestId('remote-host-provider-auth-claude');
+    await expect(auth).toContainText('Claude: sign-in expired');
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await detail.getByTestId('remote-host-detail-section-capabilities').screenshot({
+        path: join(SHOT_DIR, `claude-sign-in-expired-${theme}.png`),
+      });
+    }
+
+    await page.goto('/');
+    await page.getByTestId('studio-attention-trigger').click();
+    const notices = page.getByRole('region', { name: 'Notices' });
+    await notices.getByRole('button', { name: /^Notices / }).click();
+    await expect(notices.getByText('claude sign-in expired on agent-runner-01', { exact: true })).toBeVisible();
+    await notices.screenshot({ path: join(SHOT_DIR, 'claude-sign-in-expired-needs-you.png') });
   });
 
   test('networked profile shows the measured API host without seeded phantom runners', async ({ page }) => {

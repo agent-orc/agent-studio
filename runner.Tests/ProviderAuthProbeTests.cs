@@ -14,10 +14,27 @@ namespace AgentRunner.Tests;
 /// </summary>
 public sealed class ProviderAuthProbeTests
 {
-    [Fact]
-    public async Task Claude_status_reports_expired_session_as_unavailable()
+    [Theory]
+    [InlineData("", "OAuth session expired and could not be refreshed")]
+    [InlineData("Login: Expired. Log in again.", "")]
+    public async Task Claude_status_reports_expired_session_as_unavailable(string stdout, string stderr)
     {
-        var probe = Probe(Answers(1, stderr: "OAuth session expired and could not be refreshed"));
+        var probe = Probe(Answers(1, stdout, stderr));
+        var result = await probe.RefreshAsync("claude", default);
+
+        Assert.Equal(ProviderAuthProbe.Unavailable, result.Status);
+        Assert.Equal(ProviderProbeOutcome.CredentialInvalid, result.Outcome);
+        Assert.Equal(ProviderAccessClassifier.SignInExpiredSignal, result.Signal);
+    }
+
+    [Fact]
+    public async Task Claude_real_request_detects_expiry_after_status_reports_logged_in()
+    {
+        var probe = Probe(Answers(0, "Logged in"));
+        probe.UseRealRequest(Answers(1,
+            """{"type":"result","subtype":"error_during_execution","num_turns":1,"error":"authentication_failed"}"""),
+            new ProviderStatusIncidentAdapter((_, _) => Task.FromResult("{}")));
+
         var result = await probe.RefreshAsync("claude", default);
 
         Assert.Equal(ProviderAuthProbe.Unavailable, result.Status);

@@ -1563,17 +1563,17 @@ public sealed class ProviderAuthProbe
         else if (pacing is not null)
             log?.Invoke($"provider-auth recovery request succeeded provider={provider} "
                 + $"failedRequests={pacing.Failures}");
-        var expired = provider == "claude" && decision.Detail == ProviderAccessClassifier.ClaudeSignInExpiredDetail;
-        var updated = recoveryFromSignInFailure && decision.Outcome != ProviderProbeOutcome.Healthy && !expired
+        var signInExpired = provider == "claude" && decision.Detail == ProviderAccessClassifier.ClaudeSignInExpiredDetail;
+        var updated = recoveryFromSignInFailure && decision.Outcome != ProviderProbeOutcome.Healthy && !signInExpired
             ? status
             : status with
         {
-            Status = expired ? Unavailable : recoveryFromSignInFailure ? Ready : status.Status,
-            ObservedAt = expired || recoveryFromSignInFailure ? _clock() : status.ObservedAt,
+            Status = signInExpired ? Unavailable : recoveryFromSignInFailure ? Ready : status.Status,
+            ObservedAt = signInExpired || recoveryFromSignInFailure ? _clock() : status.ObservedAt,
             ProbeDegraded = recoveryFromSignInFailure ? false : status.ProbeDegraded,
             Outcome = decision.Outcome,
             Detail = decision.Detail,
-            Signal = expired ? ProviderAccessClassifier.SignInExpiredSignal : decision.Outcome switch
+            Signal = signInExpired ? ProviderAccessClassifier.SignInExpiredSignal : decision.Outcome switch
             {
                 ProviderProbeOutcome.CredentialInvalid => "credential_invalid",
                 ProviderProbeOutcome.ProviderIncident => "provider_incident",

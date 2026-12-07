@@ -107,7 +107,8 @@ public static partial class ProviderAccessClassifier
     /// <summary>Recognizes Claude's login refusal before any model turn succeeded.</summary>
     public static bool IsClaudeSignInExpired(int exitCode, string? stdout, string? stderr, bool statusProbe = false)
     {
-        if (statusProbe && IsExpiredMessage(stdout)) return true;
+        if (statusProbe && (IsExpiredMessage(stdout) || IsExpiredStatus(stdout) || IsExpiredStatus(stderr)))
+            return true;
         if (exitCode == 0) return false;
 
         var refused = IsExpiredMessage(stderr) || stderr?.Trim() == InteractiveClaudeUnsupported;
@@ -143,6 +144,10 @@ public static partial class ProviderAccessClassifier
     private static bool IsExpiredMessage(string? text)
         => text?.Contains("OAuth session expired", StringComparison.OrdinalIgnoreCase) == true
             || text?.Contains("OAuth session could not be refreshed", StringComparison.OrdinalIgnoreCase) == true;
+
+    private static bool IsExpiredStatus(string? text)
+        => text?.Split('\n').Any(line =>
+            line.TrimStart().StartsWith("Login: Expired", StringComparison.OrdinalIgnoreCase)) == true;
 
     private static string? StringProperty(JsonElement frame, string name)
         => frame.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String

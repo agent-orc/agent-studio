@@ -2836,6 +2836,14 @@ public static class LeaseEndpoints
             // to Ready and queued another continuation. Its terminal attempt and
             // timeline evidence are durable above; keep the queued prompt in
             // Ready so the next claim can consume it.
+            if (providerSignInExpired)
+            {
+                mutations.RollbackStashedPendingIntent(task.FolderPath);
+                if (mutations.ReadStashedPendingIntent(task.FolderPath) is not null)
+                    return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                        title: "Claude follow-up could not be returned to the queue",
+                        detail: "The run is settled. Retry completion to restore the reserved follow-up.");
+            }
             task = scanner.FindJob(task.Id, task.WatchPath) ?? task;
             if (task.State == TaskStates.Ready && task.PendingIntent is not null)
             {
@@ -2884,7 +2892,7 @@ public static class LeaseEndpoints
             // A remote claim reads the run-scoped fallback from the pending
             // intent. Once that run settles, remove both pending and consumed
             // forms so a later round returns to the card's own route.
-            if (activeModelFallback is not null)
+            if (activeModelFallback is not null && !providerSignInExpired)
                 mutations.DiscardPendingIntent(task.FolderPath);
 
             if (claimFailure is not null)

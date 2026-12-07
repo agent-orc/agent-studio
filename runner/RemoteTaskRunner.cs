@@ -632,6 +632,7 @@ public sealed class RemoteTaskRunner
             inventory: _inventory,
             authority: authority);
         if (reattach
+            && (_client.UsesDurableTaskServer || CliSelection.Resolve(_options, slot.RunSpec).CliType != CliSelection.ClaudeCli)
             && slot.ProcessId is > 0
             && slot.RunSpec?.FollowUp is { } reattachedFollowUp
             && DurableAgentProcess.StartedWithClaimedFollowUp(
@@ -756,10 +757,18 @@ public sealed class RemoteTaskRunner
             var legacyAlreadySettled = false;
             if (outbox is null && latest is not null && HasTerminalDelivery(latest))
             {
+                // The compatibility server deletes its prompt stash at start acknowledgement.
+                // Keep it recoverable until Claude proves it got past authentication.
+                var legacyClaudeFollowUp = outcomeDecision.Outcome != ExecutionOutcomeKind.ProviderSignInExpired
+                    && CliSelection.Resolve(_options, slot.RunSpec).CliType == CliSelection.ClaudeCli
+                    && slot.RunSpec?.FollowUp is { } followUp
+                    && DurableAgentProcess.StartedWithClaimedFollowUp(slot.WorkerDirectory, followUp)
+                    ? followUp.PromptSha256 : null;
                 var custody = await _client.RenewLeaseAsync(new RunLeaseHeartbeatRequest(
                     taskKey, lease.LeaseId, lease.FencingToken, lease.RunnerId, _options.TtlSeconds,
                     lease.AttemptId, lease.AuthorityEpoch,
-                    $"finalizing:{slot.AttemptId}:{Guid.NewGuid():N}", Finalizing: true), daemonShutdown);
+                    $"finalizing:{slot.AttemptId}:{Guid.NewGuid():N}",
+                    StartedPromptSha256: legacyClaudeFollowUp, Finalizing: true), daemonShutdown);
                 if (!custody.Granted)
                 {
                     // Slots from older runners can lack the write-ahead request
@@ -1822,7 +1831,8 @@ public sealed class RemoteTaskRunner
             Phase = "running",
         });
         _inventory.AttachProcess(slot.RunId ?? slot.AttemptId, process.ProcessId);
-        if (acknowledgedFollowUp is { } followUp)
+        if (acknowledgedFollowUp is { } followUp
+            && (_client.UsesDurableTaskServer || invocation.CliType != CliSelection.ClaudeCli))
         {
             heartbeat.ConfirmWorkerStartedWithPrompt(followUp.PromptSha256);
             try
