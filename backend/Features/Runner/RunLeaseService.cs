@@ -172,8 +172,7 @@ public sealed class RunLeaseService
     /// </summary>
     internal PendingRunCompletion? PendingCompletion(string taskKey)
         => Current(taskKey) is { CompletionPending: true } run
-            ? new PendingRunCompletion(run.AttemptId,
-                run.CompletionPendingSince ?? run.TerminalAt ?? run.Lease?.LastHeartbeat ?? run.CreatedAt)
+            ? new PendingRunCompletion(run.AttemptId, PendingCompletionRecoveryPolicy.PendingSince(run))
             : null;
 
     public RunLeaseResponse Peek(string taskKey)

@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Time.Testing;
 using AgentStudio.Persistence;
 using AgentStudio.Registry;
@@ -534,6 +535,13 @@ public sealed class FirstRunOwnerAccessTests : IDisposable
         new TestHostFactory().WithWebHostBuilder(builder =>
     {
         builder.UseEnvironment("Test");
+        builder.ConfigureTestServices(services =>
+        {
+            // Requests and explicit publisher sweeps own the state transitions.
+            TestHostFactory.RemoveBackgroundHostedServices(services);
+            services.RemoveAll<AccessSecurityStore>();
+            services.AddSingleton(provider => LowCostPasswordHashes.Store(provider));
+        });
         builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(_clock));
         if (writer is not null)
             builder.ConfigureTestServices(services => services.AddSingleton(writer));

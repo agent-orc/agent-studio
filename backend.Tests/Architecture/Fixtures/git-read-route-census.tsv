@@ -16,6 +16,7 @@
 /api/analysis/{project}/reports/{reportId}	free	-	-	-
 /api/analysis/{project}/schedule	free	-	-	-
 /api/attempts/health	free	-	-	-
+/api/attempts/pending-completions	free	-	-	-
 /api/attempts/reviews/{attemptId}	free	-	-	-
 /api/attempts/runs/{attemptId}	free	-	-	-
 /api/attempts/tasks/{taskKey}	free	-	-	-
@@ -158,6 +159,7 @@
 /api/operator/coding-capacity	free	-	-	-
 /api/operator/decisions	free	-	-	-
 /api/operator/decisions/stream	free	-	-	-
+/api/operator/hosts	free	-	-	-
 /api/operator/log	free	-	-	-
 /api/operator/preflight/deploy	free	-	-	-
 /api/operator/preflight/restart	free	-	-	-
@@ -235,6 +237,7 @@
 /api/projects/{projectName}/cycle-time	free	-	-	-
 /api/projects/{projectName}/cycle-time/run-time	free	-	-	-
 /api/projects/{projectName}/cycle-time/run-time/cards	free	-	-	-
+/api/projects/{projectName}/cycle-time/run-time/docs-only	free	-	-	-
 /api/projects/{projectName}/cycle-time/run-time/tasks/{taskKey}	free	-	-	-
 /api/projects/{projectName}/cycle-time/tasks/{taskKey}	free	-	-	-
 /api/projects/{projectName}/deploy/actions	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -577,6 +580,7 @@
 /api/workspaces/{id}/personas/reports	free	-	-	-
 /api/workspaces/{id}/personas/reports/ratings	free	-	-	-
 /api/workspaces/{id}/personas/steering/activation-preview	free	-	-	-
+/api/workspaces/{id}/personas/steering/cases	free	-	-	-
 /api/workspaces/{id}/personas/research-card-projects	free	-	-	-
 /api/workspaces/{id}/personas/issues	free	-	-	-
 /api/workspaces/{id}/personas/issues/{issueId}	free	-	-	-

@@ -13,6 +13,8 @@ namespace AgentStudio.Projects;
 /// stored breakdowns; <c>GET .../cycle-time/run-time/tasks/{taskKey}</c>: one card's
 /// stored attempt breakdowns; <c>GET .../cycle-time/run-time/cards?window=..</c>: builds per
 /// completed card by stage and each card's run time next to its cycle-time waits;
+/// <c>GET .../cycle-time/run-time/docs-only?window=..&amp;limit=20[&amp;since=ISO][&amp;until=ISO]</c>:
+/// the newest accepted documentation-only cards and where their time goes (AGT-4771);
 /// <c>POST .../cycle-time/run-time/backfill?window=..&amp;recompute=true</c>:
 /// computes the breakdowns missing for a window.
 /// </summary>
@@ -84,6 +86,29 @@ public static class ProjectCycleTimeEndpoints
             if (!ProjectCycleTimeService.TryParseWindow(window, out _, out _))
                 return Results.BadRequest(new { error = $"Invalid window '{window}'. Use 1d, 7d, 30d, or all." });
             var response = runTime.BuildCards(projectName, window, until);
+            return response is null
+                ? Results.NotFound(new { error = $"Unknown project '{projectName}'" })
+                : Results.Ok(response);
+        });
+
+        app.MapGet("/api/projects/{projectName}/cycle-time/run-time/docs-only", (
+            string projectName,
+            string? window,
+            DateTime? since,
+            DateTime? until,
+            int? limit,
+            ProjectRunTimeService runTime) =>
+        {
+            if (string.IsNullOrWhiteSpace(projectName))
+                return Results.BadRequest(new { error = "project required" });
+            var effectiveWindow = string.IsNullOrWhiteSpace(window) ? "all" : window;
+            if (!ProjectCycleTimeService.TryParseWindow(effectiveWindow, out _, out _))
+                return Results.BadRequest(new { error = $"Invalid window '{window}'. Use 1d, 7d, 30d, or all." });
+            if (limit is < 1 or > RunTimeDocsOnlyReport.MaxLimit)
+                return Results.BadRequest(new { error = $"Invalid limit '{limit}'. Use 1 to {RunTimeDocsOnlyReport.MaxLimit}." });
+            if (since is not null && until is not null && since.Value.ToUniversalTime() >= until.Value.ToUniversalTime())
+                return Results.BadRequest(new { error = "since must be before until" });
+            var response = runTime.BuildDocsOnly(projectName, effectiveWindow, until, since, limit);
             return response is null
                 ? Results.NotFound(new { error = $"Unknown project '{projectName}'" })
                 : Results.Ok(response);

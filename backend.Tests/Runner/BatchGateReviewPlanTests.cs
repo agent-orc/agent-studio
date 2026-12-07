@@ -248,6 +248,137 @@ public sealed class BatchGateReviewPlanTests
         finally { DeleteDirectory(fixture.Root); }
     }
 
+    [Theory, Trait("Category", "MachineBound")]
+    [InlineData("docs/pilot.md")]
+    [InlineData("docs/pilot/index.html")]
+    [InlineData("docs/pilot/workbench.json")]
+    [InlineData("README.md")]
+    [InlineData("results/pilot.md")]
+    public void DocumentationOnlyResultDropsToolChecksAndPlansOneLowEffortReview(string changedPath)
+    {
+        var fixture = CreateFixture();
+        try
+        {
+            const string resultRef = "refs/heads/agent-studio/results/task";
+            Git(fixture.Repo, "switch", "-qc", "agent-studio/results/task");
+            WriteAndCommit(fixture.Repo, changedPath);
+            var resultSha = Git(fixture.Repo, "rev-parse", "HEAD").Trim();
+            Git(fixture.Repo, "switch", "-q", "develop");
+
+            var plan = fixture.Builder.Build(fixture.Task, fixture.Repo,
+                new ProjectSettings { BatchGate = new(Enabled: true) }, "develop",
+                resultSha, [changedPath], resultRef);
+
+            Assert.True(plan.BuildTestDeferredToBatch);
+            // AGT-4771: build, lint and their dependency preparation cannot
+            // change for a docs-only delivery; only the reviewer runs.
+            Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains("echo build"));
+            Assert.Empty(plan.Preparation);
+            Assert.Contains(plan.SkippedAspects!, item =>
+                item.Reason == RemoteReviewPlanBuilder.DocumentationOnlyToolSkipReason);
+            var aspect = Assert.Single(plan.Commands);
+            Assert.True(AgentStudio.TaskServer.Contracts.ReviewCommandKinds.IsAgent(aspect.ExecutionKind));
+            Assert.Equal("requirement-fit", aspect.Aspect);
+            Assert.Equal("low", aspect.ThinkingLevel);
+            Assert.Contains("workbench.json", aspect.Prompt);
+            Assert.Contains("external resource loads", aspect.Prompt);
+            Assert.Contains("requirement-fit", plan.RequiredAspects);
+            Assert.Contains(plan.SkippedAspects!, item => item.Aspect == "code-quality");
+        }
+        finally { DeleteDirectory(fixture.Root); }
+    }
+
+    [Theory, Trait("Category", "MachineBound")]
+    [InlineData("code")]
+    [InlineData("rename")]
+    [InlineData("leading-space")]
+    [InlineData("unknown")]
+    public void DocsOnlyPickupFallsBackToNormalReviewWhenFullDeliveryIsMixedOrUnknown(string scenario)
+    {
+        var fixture = CreateFixture();
+        try
+        {
+            var otherPath = scenario == "leading-space" ? " docs/index.html" : "backend/Pilot.cs";
+            const string docs = "docs/pilot.md";
+            const string resultRef = "refs/heads/agent-studio/results/task";
+            if (scenario == "rename")
+                WriteAndCommit(fixture.Repo, otherPath);
+            Git(fixture.Repo, "switch", "-qc", "agent-studio/results/task");
+            if (scenario is "code" or "leading-space")
+                WriteAndCommit(fixture.Repo, otherPath);
+            if (scenario == "rename")
+            {
+                Directory.CreateDirectory(Path.Combine(fixture.Repo, "docs"));
+                Git(fixture.Repo, "mv", otherPath, docs);
+                Git(fixture.Repo, "commit", "-qm", "move code into docs");
+            }
+            else
+                WriteAndCommit(fixture.Repo, docs);
+            var resultSha = scenario == "unknown" ? new string('f', 40) : Git(fixture.Repo, "rev-parse", "HEAD").Trim();
+            Git(fixture.Repo, "switch", "-q", "develop");
+
+            var plan = fixture.Builder.Build(fixture.Task, fixture.Repo,
+                new ProjectSettings
+                {
+                    BatchGate = new(Enabled: true),
+                    Testing = new ProjectTestingSettings { Strategy = TestingStrategies.Strict },
+                }, "develop", resultSha, [docs], resultRef);
+
+            Assert.False(plan.BuildTestDeferredToBatch);
+            Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo test"));
+            // AGT-4771: a non-docs path keeps the full tool plan.
+            Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo build"));
+            Assert.DoesNotContain(plan.SkippedAspects ?? [], item =>
+                item.Reason == RemoteReviewPlanBuilder.DocumentationOnlyToolSkipReason);
+            Assert.Contains(plan.Commands, command => command.Aspect == "code-quality");
+            Assert.Contains(plan.Commands, command => command.Aspect == "tests-and-evidence");
+            if (scenario != "unknown")
+            {
+                var deliveryPaths = fixture.Git.ChangedPathsAgainstMergeBase(fixture.Repo, "develop", resultSha);
+                Assert.Contains(otherPath, deliveryPaths!);
+                Assert.False(DocsOnlyDeliveryPolicy.IsDocsOnly(deliveryPaths));
+            }
+        }
+        finally { DeleteDirectory(fixture.Root); }
+    }
+
+    private static void WriteAndCommit(string repository, string path)
+    {
+        var file = Path.Combine(repository, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, Path.GetExtension(path) switch
+        {
+            ".cs" => "class Pilot {}\n",
+            ".html" => "<!DOCTYPE html><title>Pilot</title>\n",
+            ".json" => "{}\n",
+            _ => "Pilot notes.\n",
+        });
+        Git(repository, "add", "--", path);
+        Git(repository, "commit", "-qm", "change " + path);
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public void ConfirmedDocsOnlyDeliveryDoesNotRequireAVerifyDefinition()
+    {
+        var fixture = CreateFixture();
+        try
+        {
+            Git(fixture.Repo, "rm", "-r", ".agent-studio");
+            Git(fixture.Repo, "commit", "-qm", "remove verification configuration");
+            Git(fixture.Repo, "switch", "-qc", "agent-studio/results/task");
+            WriteAndCommit(fixture.Repo, "docs/pilot.md");
+            var resultSha = Git(fixture.Repo, "rev-parse", "HEAD").Trim();
+            Git(fixture.Repo, "switch", "-q", "develop");
+
+            var plan = fixture.Builder.Build(fixture.Task, fixture.Repo, new ProjectSettings(), "develop",
+                resultSha, ["docs/pilot.md"], "refs/heads/agent-studio/results/task");
+
+            Assert.Null(plan.VerifyDefinitionMissing);
+            Assert.Contains(plan.Commands, command => command.Aspect == "requirement-fit");
+        }
+        finally { DeleteDirectory(fixture.Root); }
+    }
+
     [Fact]
     public void DocumentationOnlyResultDefersBuildTestsButKeepsModelReview()
     {
@@ -271,7 +402,7 @@ public sealed class BatchGateReviewPlanTests
             Assert.True(plan.BuildTestDeferredToBatch);
             Assert.Equal("build-only", plan.TestLevel);
             Assert.NotNull(plan.TestSelectionDigest);
-            Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo build"));
+            Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains("echo build"));
             Assert.Contains(plan.Commands, command =>
                 AgentStudio.TaskServer.Contracts.ReviewCommandKinds.IsAgent(command.ExecutionKind));
             Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains("echo test"));
@@ -293,6 +424,8 @@ public sealed class BatchGateReviewPlanTests
                 new ProjectSettings { BatchGate = new(Enabled: true) }, "develop");
             Assert.False(codePlan.BuildTestDeferredToBatch);
             Assert.Contains(codePlan.Commands, command => command.Aspect == "build-tests");
+            Assert.DoesNotContain(codePlan.SkippedAspects ?? [], item =>
+                item.Reason == RemoteReviewPlanBuilder.DocumentationOnlyToolSkipReason);
 
             // The real completion path builds before writing ReviewSubjectStore.
             // An explicit result envelope must therefore be sufficient for a
@@ -744,7 +877,7 @@ public sealed class BatchGateReviewPlanTests
     [InlineData("docs/pilot.md", true)]
     [InlineData("backend/Pilot.cs", false)]
     [InlineData("backend/Pilot.cs", true)]
-    public void OneChangedFileKeepsTheOrdinaryPlan(string path, bool batchGate)
+    public void OneChangedFileKeepsTheOrdinaryPlanUnlessItIsDocumentation(string path, bool batchGate)
     {
         var fixture = CreateFixture(LintCommand);
         try
@@ -766,6 +899,17 @@ public sealed class BatchGateReviewPlanTests
                 resultSha, [path], ResultRef);
 
             Assert.Equal(batchGate, plan.BuildTestDeferredToBatch);
+            if (DocsOnlyDeliveryPolicy.IsDocsOnly([path]))
+            {
+                // AGT-4771: the documentation-fit review replaces build, lint and their preparation.
+                Assert.Empty(plan.Preparation ?? []);
+                Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains("echo build")
+                    || command.Arguments.Contains("echo test"));
+                Assert.Contains(plan.SkippedAspects!, skip => skip.Aspect == (batchGate ? "review-verification" : "build-tests")
+                    && skip.Reason == RemoteReviewPlanBuilder.DocumentationOnlyToolSkipReason);
+                Assert.Equal("requirement-fit", Assert.Single(plan.Commands).Aspect);
+                return;
+            }
             Assert.NotEmpty(plan.Preparation ?? []);
             Assert.DoesNotContain(plan.SkippedAspects ?? [], skip =>
                 skip.Aspect is "build-tests" or "review-verification");

@@ -14,6 +14,7 @@ public static class AcceptedIntegrationFailureCodes
     public const string MergeConflict = "merge-conflict";
     public const string DeliveryGateFailed = "delivery-gate-failed";
     public const string BuildGateFailed = "build-gate-failed";
+    public const string ProjectDefinitionIncompatible = ProjectDefinitionIssueText.Incompatibility;
     public const string GateEvidenceUndecidable = "gate-evidence-undecidable";
     public const string SourceNeedsRebase = "source-needs-rebase";
     public const string ReviewedAttributionPending = "reviewed-attribution-pending";
@@ -133,6 +134,14 @@ public static class AcceptedIntegrationFailureCodes
     public const string ConceptDossierRejected = "concept-dossier-rejected";
 
     /// <summary>
+    /// GP-D8 B: the delivery of a Steering card changed, deleted or renamed a
+    /// path outside its live grant, its diff could not be read, or the grant
+    /// that created it is no longer current. Nothing was merged; a person
+    /// decides, and a replay cannot change the reviewed delivery.
+    /// </summary>
+    public const string SteeringScopeRefused = "steering-scope-refused";
+
+    /// <summary>
     /// Maps a non-successful merge result onto its typed code. An
     /// <see cref="MergeIntoIntegrationOutcome.Error"/> result carries its own
     /// <see cref="MergeIntoIntegrationResult.FailureCode"/>; a legacy Error
@@ -146,7 +155,7 @@ public static class AcceptedIntegrationFailureCodes
                 result.FailureCode ?? AcceptedIntegrationFailurePolicy.InferErrorCode(result.Error),
             MergeIntoIntegrationOutcome.Conflict => MergeConflict,
             MergeIntoIntegrationOutcome.AgentRoundRequired => DeliveryAttributionAmbiguous,
-            MergeIntoIntegrationOutcome.GateFailed => BuildGateFailed,
+            MergeIntoIntegrationOutcome.GateFailed => result.FailureCode ?? BuildGateFailed,
             MergeIntoIntegrationOutcome.GateEnvironmentFailure => GateEnvironmentFailure,
             MergeIntoIntegrationOutcome.NoTaskBranch => NoTaskBranch,
             _ => null,
@@ -243,6 +252,10 @@ public static class AcceptedIntegrationFailurePolicy
                     verdictSummary,
                     "The build gate rejected the merged result."),
                 RebaseRecoveryAvailable: false),
+            AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible => new(
+                code, "Project definition incompatible",
+                FirstNonBlank(reason, verdictSummary, ProjectDefinitionIssueText.CompatibilityRecovery),
+                RebaseRecoveryAvailable: false, FailureClass: RunFailureClass.Product, FailureSignature: code),
             AcceptedIntegrationFailureCodes.GateEvidenceUndecidable => new AcceptedIntegrationFailure(
                 code,
                 "Merge gate evidence inconclusive",
@@ -447,6 +460,14 @@ public static class AcceptedIntegrationFailurePolicy
             {
                 ReplayAvailable = true,
             },
+            AcceptedIntegrationFailureCodes.SteeringScopeRefused => new(
+                code,
+                "Steering scope refused",
+                FirstNonBlank(
+                    reason,
+                    verdictSummary,
+                    "The Steering delivery is outside its authorized paths; nothing was merged."),
+                RebaseRecoveryAvailable: false),
             _ => new(
                 AcceptedIntegrationFailureCodes.IntegrationError,
                 "Integration failed",
@@ -462,6 +483,7 @@ public static class AcceptedIntegrationFailurePolicy
                 "The gate's private NuGet preparation cache was torn before verification completed.");
         }
         return code is AcceptedIntegrationFailureCodes.GitCommandTimeout
+            or AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible
             or AcceptedIntegrationFailureCodes.RebaseAttributionFailed ? failure : failure with
         {
             FailureClass = classified.Class,
@@ -471,6 +493,8 @@ public static class AcceptedIntegrationFailurePolicy
 
     private static string InferCode(string? verdict, string? reason)
     {
+        if (string.Equals(verdict, AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible, StringComparison.OrdinalIgnoreCase))
+            return AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible;
         if (string.Equals(verdict, "conflict", StringComparison.OrdinalIgnoreCase))
             return AcceptedIntegrationFailureCodes.MergeConflict;
         if (string.Equals(verdict, "gate-failed", StringComparison.OrdinalIgnoreCase))
@@ -531,6 +555,7 @@ public static class AcceptedIntegrationFailurePolicy
             AcceptedIntegrationFailureCodes.MergeConflict => AcceptedIntegrationFailureCodes.MergeConflict,
             AcceptedIntegrationFailureCodes.DeliveryGateFailed => AcceptedIntegrationFailureCodes.DeliveryGateFailed,
             AcceptedIntegrationFailureCodes.BuildGateFailed => AcceptedIntegrationFailureCodes.BuildGateFailed,
+            AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible => AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible,
             AcceptedIntegrationFailureCodes.GateEvidenceUndecidable => AcceptedIntegrationFailureCodes.GateEvidenceUndecidable,
             AcceptedIntegrationFailureCodes.SourceNeedsRebase => AcceptedIntegrationFailureCodes.SourceNeedsRebase,
             AcceptedIntegrationFailureCodes.ReviewedAttributionPending => AcceptedIntegrationFailureCodes.ReviewedAttributionPending,
@@ -557,6 +582,7 @@ public static class AcceptedIntegrationFailurePolicy
             AcceptedIntegrationFailureCodes.VerifyDefinitionMissing => AcceptedIntegrationFailureCodes.VerifyDefinitionMissing,
             AcceptedIntegrationFailureCodes.ReleaseLineMoving => AcceptedIntegrationFailureCodes.ReleaseLineMoving,
             AcceptedIntegrationFailureCodes.ConceptDossierRejected => AcceptedIntegrationFailureCodes.ConceptDossierRejected,
+            AcceptedIntegrationFailureCodes.SteeringScopeRefused => AcceptedIntegrationFailureCodes.SteeringScopeRefused,
             _ => null,
         };
     }

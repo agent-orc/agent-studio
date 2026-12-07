@@ -139,7 +139,7 @@ public static class RunTimeCardReport
     /// Attempts that started inside the card's latest completion episode (the
     /// span the cycle-time waits cover); without an episode, from creation to completion.
     /// </summary>
-    private static List<RunTimeBreakdown> InEpisode(TaskCycleTime task, IReadOnlyList<RunTimeBreakdown> attempts)
+    internal static List<RunTimeBreakdown> InEpisode(TaskCycleTime task, IReadOnlyList<RunTimeBreakdown> attempts)
     {
         var from = task.Flow?.Start ?? task.CreatedAt;
         var to = task.Flow?.End ?? task.CompletedAt;
@@ -182,7 +182,7 @@ public static class RunTimeCardReport
     }
 
     /// <summary>The card's wait seconds, read off the cycle-time episode segments.</summary>
-    private static IReadOnlyDictionary<string, double> Waits(TaskCycleTime task)
+    internal static IReadOnlyDictionary<string, double> Waits(TaskCycleTime task)
     {
         var segments = task.Flow?.Segments ?? [];
         double Resource(params string[] resources) => segments

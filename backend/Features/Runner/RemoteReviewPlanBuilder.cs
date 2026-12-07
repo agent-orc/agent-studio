@@ -53,6 +53,13 @@ public sealed partial class RemoteReviewPlanBuilder
         Title: "Concept fit",
         FallbackSystem: "Compare the delivered Dossier with the current prompt.md. Block a missing required section, contradicted operator direction, open decision without a recommendation, or absent implementation cards. Cite the exact brief direction and Dossier location.");
 
+    private static readonly AspectDefinition DocumentationFitDefinition = new(
+        Id: Contract.ContentVerdictPolicy.RequirementFit,
+        ConcernNamespace: "requirement",
+        PromptTemplate: "review-aspect-documentation-fit.md",
+        Title: "Documentation fit",
+        FallbackSystem: "Check the task requirements and changed documentation. Check workbench.json validity, local links and includes, external resource loads, and the repository language rules. Cite each concrete gap in the delivery.");
+
     private static readonly AspectDefinition DeepReviewDefinition = new(
         Id: "deep-review",
         ConcernNamespace: "review",
@@ -60,8 +67,9 @@ public sealed partial class RemoteReviewPlanBuilder
         Title: "Deep review",
         FallbackSystem: "Review the delivered change for concrete defects and cite the exact missing contract.");
 
-    // The deterministic tool aspects a no-change result skips (AGT-3079).
-    private static readonly string[] NoChangeSkippedToolAspects =
+    // The deterministic tool aspects a no-change result (AGT-3079) and a
+    // confirmed documentation-only delivery (AGT-4771) skip.
+    private static readonly string[] SkippableToolAspects =
     [
         "build-tests",
         "lint",
@@ -171,6 +179,11 @@ public sealed partial class RemoteReviewPlanBuilder
         => $"Result has no changed path against its merge base with {integrationRef}; "
            + "build, test and lint would compare this SHA with itself. "
            + "The integration lane verifies the contained tree before completion (AGT-3002).";
+
+    internal const string DocumentationOnlyToolSkipReason =
+        "Every changed path is documentation (DocsOnlyDeliveryPolicy), so build, test and lint "
+        + "cannot change; the documentation-fit review checks the pages and the light integration "
+        + "gate checks the merge (AGT-4771).";
 
     internal static string ConceptDossierSkipReason(string dossierDirectory)
         => $"Concept delivery changes only the Dossier in {dossierDirectory}/; "
@@ -354,8 +367,14 @@ public sealed partial class RemoteReviewPlanBuilder
         // App joins the project setting; GitHub's "private" always holds.
         var fixedCheckWarnings = new List<ReviewBaseChecks.Warning>();
         var planRevision = published ?? integrationRef;
+        var subject = task is null ? null : ReviewSubjectStore.Read(task.FolderPath);
+        var resultRef = immutableResultRef ?? subject?.ImmutableResultRef;
+        var resultSha = expectedResultSha ?? subject?.ResultSha;
+        var (changedPaths, deliveryBase, docsOnly) = ResolveReviewPaths(
+            task, repositoryPath, planRevision, resultSha, resultRef, changedFiles);
         var plan = WithVerifyDefinition(task, BuildPlan(task, repositoryPath, projectSettings, planRevision,
-                expectedResultSha, changedFiles, immutableResultRef, inventory, hold is not null, fixedCheckWarnings) with
+                resultSha, resultRef, changedPaths, deliveryBase, docsOnly, changedFiles,
+                inventory, hold is not null, fixedCheckWarnings) with
             {
                 Quarantines = task is null ? [] : _postMergeMode?.ReadState(task.ProjectName)?.Quarantines ?? [],
                 PrivateRepository = task is not null && _visibility is not null
@@ -363,8 +382,7 @@ public sealed partial class RemoteReviewPlanBuilder
                     : Contract.ReviewRepositoryAccessPolicy.IsPrivate(projectSettings?.RepositoryVisibility),
                 PlanCommitSha = published,
                 IntegrationRef = integrationRef,
-            }, repositoryPath, projectSettings?.BuildProfile, planRevision,
-            changedFiles, immutableResultRef ?? (task is null ? null : ReviewSubjectStore.Read(task.FolderPath)?.ImmutableResultRef));
+            }, repositoryPath, projectSettings?.BuildProfile, changedPaths);
         // RemoteReview:ParallelToolSteps=false leaves every plan serial, for a
         // fleet whose review executors predate the tool-step scheduler.
         if (_configuration.GetValue("RemoteReview:ParallelToolSteps", true))
@@ -435,9 +453,7 @@ public sealed partial class RemoteReviewPlanBuilder
         Contract.ReviewPlanDto plan,
         string? repositoryPath,
         BuildProfile? profile,
-        string? integrationRef,
-        IReadOnlyList<string>? changedFiles,
-        string? resultRef)
+        IReadOnlyList<string>? changedPaths)
     {
         if (task is null || TaskModes.IsReportOnly(task.Mode) || TaskModes.IsConcept(task.Mode)
             || plan.BuildTestDeferredToBatch || string.IsNullOrWhiteSpace(repositoryPath)
@@ -445,10 +461,6 @@ public sealed partial class RemoteReviewPlanBuilder
             return plan;
         var report = VerifyDefinitionPolicy.Inspect(repositoryPath, profile);
         if (!report.IsMissing) return plan;
-        var changedPaths = changedFiles ?? (_git is null || string.IsNullOrWhiteSpace(integrationRef)
-            || string.IsNullOrWhiteSpace(resultRef)
-            ? null
-            : _git.ChangedPathsAgainstMergeBase(repositoryPath, integrationRef, resultRef));
         if (changedPaths is { Count: 0 } || DocsOnlyDeliveryPolicy.IsDocsOnly(changedPaths)
             || changedPaths?.Any(path => string.Equals(path.Replace('\\', '/'),
                 Contract.ProjectPreparationPaths.Definition, StringComparison.Ordinal)) == true)
@@ -464,39 +476,48 @@ public sealed partial class RemoteReviewPlanBuilder
         };
     }
 
+    private (IReadOnlyList<string>? Paths, string? Base, bool DocsOnly) ResolveReviewPaths(
+        TaskInfo? task, string? repositoryPath, string? integrationRef, string? resultSha,
+        string? resultRef, IReadOnlyList<string>? changedFiles)
+    {
+        IReadOnlyList<string>? OrdinaryPaths() =>
+            changedFiles ?? (_git is null || repositoryPath is null || integrationRef is null
+                || string.IsNullOrWhiteSpace(resultRef) ? null
+                : _git.ChangedPathsAgainstMergeBase(repositoryPath, integrationRef, resultRef));
+        if (task is null || TaskModes.Normalize(task.Mode) != TaskModes.Coding
+            || _git is null || repositoryPath is null || integrationRef is null
+            || !ReviewSubjectStore.IsValidResultSha(resultSha))
+            return (OrdinaryPaths(), null, false);
+
+        var deliveryBase = _git.GetMergeBase(repositoryPath, integrationRef, resultSha!);
+        var fullPaths = deliveryBase is null ? null
+            : _git.ChangedPathsAgainstMergeBase(repositoryPath, deliveryBase, resultSha!);
+        if (fullPaths is { Count: > 0 })
+            return (fullPaths, deliveryBase, DocsOnlyDeliveryPolicy.IsDocsOnly(fullPaths));
+
+        // A pickup diff can omit changes from earlier rounds. It cannot
+        // establish a docs-only or contained delivery if the full diff failed.
+        var ordinaryPaths = OrdinaryPaths();
+        if (fullPaths is null && (ordinaryPaths is { Count: 0 } || DocsOnlyDeliveryPolicy.IsDocsOnly(ordinaryPaths)))
+            return (null, null, false);
+        return (ordinaryPaths, fullPaths is null ? null : deliveryBase, false);
+    }
+
     private Contract.ReviewPlanDto BuildPlan(
         TaskInfo? task,
         string? repositoryPath,
         ProjectSettings? projectSettings,
         string? integrationRef,
-        string? expectedResultSha,
+        string? resultSha,
+        string? resultRef,
+        IReadOnlyList<string>? changedPaths,
+        string? deliveryBase,
+        bool docsOnly,
         IReadOnlyList<string>? changedFiles,
-        string? immutableResultRef,
         ReviewBaseChecks.InventorySnapshot? inventory, bool resumingHold, List<ReviewBaseChecks.Warning> warnings)
     {
-        var subject = task is null ? null : ReviewSubjectStore.Read(task.FolderPath);
-        var resultRef = immutableResultRef ?? subject?.ImmutableResultRef;
-        var resultSha = expectedResultSha ?? subject?.ResultSha;
         var fastCoding = task is not null && TaskModes.Normalize(task.Mode) == TaskModes.Coding
             && projectSettings is not null && TestingStrategies.Resolve(projectSettings) == TestingStrategies.Fast;
-        var resolveFullDelivery = fastCoding && _git is not null && repositoryPath is not null && integrationRef is not null
-            && ReviewSubjectStore.IsValidResultSha(resultSha);
-        var deliveryBase = resolveFullDelivery
-            ? _git!.GetMergeBase(repositoryPath!, integrationRef!, resultSha!) : null;
-        IReadOnlyList<string>? changedPaths = resolveFullDelivery
-            ? FullDeliveryPaths(repositoryPath!, deliveryBase, resultSha!) : null;
-        if (changedPaths is null) deliveryBase = null;
-        if (changedPaths is not { Count: > 0 })
-        {
-            var ordinaryPaths = changedFiles ?? (_git is null || string.IsNullOrWhiteSpace(repositoryPath)
-                || string.IsNullOrWhiteSpace(integrationRef) || string.IsNullOrWhiteSpace(resultRef)
-                ? null
-                : _git.ChangedPathsAgainstMergeBase(repositoryPath, integrationRef, resultRef));
-            // An unavailable delivery diff cannot establish that a result is
-            // already integrated, even if the pickup diff was empty.
-            changedPaths = resolveFullDelivery && changedPaths is null && ordinaryPaths is { Count: 0 }
-                ? null : ordinaryPaths;
-        }
         Contract.ReviewTestSelectionDto[]? requiredTests = null;
         var snapshotPlan = inventory is null ? null
             : VerifyCommandPlanner.Plan(repositoryPath!, projectSettings?.BuildProfile, inventory.ProjectDefinition);
@@ -743,7 +764,7 @@ public sealed partial class RemoteReviewPlanBuilder
         if (noChange)
         {
             static bool Skipped(Contract.ReviewCommandDto command)
-                => NoChangeSkippedToolAspects.Contains(command.Aspect, StringComparer.OrdinalIgnoreCase);
+                => SkippableToolAspects.Contains(command.Aspect, StringComparer.OrdinalIgnoreCase);
             skipped.AddRange(commands.Where(Skipped)
                 .Select(command => command.Aspect)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -755,11 +776,43 @@ public sealed partial class RemoteReviewPlanBuilder
         PipelineStep[] aspectSteps = isConcept
             ? [PipelineCatalogue.RemoteConceptFitStep]
             : pipeline.Post.Where(step => step.Kind == StepKind.Aspect).ToArray();
+        var documentationReview = docsOnly && configured.Contains(Contract.ContentVerdictPolicy.RequirementFit)
+            && aspectSteps.Any(step => step.Id == $"aspect-{Contract.ContentVerdictPolicy.RequirementFit}"
+                && PipelineStepConfigResolver.ShouldRun(settings, step, condition)
+                && string.IsNullOrWhiteSpace(PipelineStepConfigResolver.ResolvePrompt(settings, step.Id))
+                && PipelineStepConfigResolver.Lookup(settings, step.Id)?.NonBlockingReviewer is null);
+        // AGT-4771: a delivery whose full diff is documentation only cannot
+        // change a build, test or lint signal; the same rule integrates it
+        // through the light gate. Its review installed dependencies and built
+        // the solution before the one low-effort documentation-fit reviewer
+        // ran, the larger part of a docs-only card's review time. Those tool
+        // commands and the preparation are dropped. Fail closed: a plan whose
+        // command carries required tests, or whose declared impact map selects
+        // a suite for these paths (a project's own docs check), keeps its
+        // tools, and a mixed or unknown diff never sets documentationReview.
+        var documentationToolsSkipped = documentationReview
+            && toolPlan.SuiteSelection?.SelectedSuites is not { Count: > 0 }
+            && !commands.Any(command => command.RequiredTests is not null);
+        if (documentationToolsSkipped)
+        {
+            static bool Skipped(Contract.ReviewCommandDto command)
+                => SkippableToolAspects.Contains(command.Aspect, StringComparer.OrdinalIgnoreCase);
+            skipped.AddRange(commands.Where(Skipped)
+                .Select(command => command.Aspect)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(aspect => new Contract.ReviewSkippedAspectDto(aspect, DocumentationOnlyToolSkipReason)));
+            commands.RemoveAll(Skipped);
+        }
         foreach (var step in aspectSteps)
         {
             var aspectId = step.Id.StartsWith("aspect-", StringComparison.OrdinalIgnoreCase)
                 ? step.Id["aspect-".Length..]
                 : step.Id;
+            if (documentationReview && aspectId != Contract.ContentVerdictPolicy.RequirementFit)
+            {
+                skipped.Add(new(aspectId, "The documentation-only requirement-fit review covers this delivery."));
+                continue;
+            }
             if (aspectId == "visual-review" && changedPaths is not null
                 && !Contract.VisualReviewEvidence.IsFrontendVisualChange(changedPaths))
             {
@@ -785,7 +838,7 @@ public sealed partial class RemoteReviewPlanBuilder
             }
             var definition = isConcept
                 ? ConceptFitDefinition
-                : AspectRunnerService.Catalogue[aspectId];
+                : documentationReview ? DocumentationFitDefinition : AspectRunnerService.Catalogue[aspectId];
 
             var (choice, thinking, _) = ReviewAspectModelPolicy.ResolveRemoteRoute(hostDefault, settings, step);
             if (choice.Fault is not null)
@@ -795,6 +848,8 @@ public sealed partial class RemoteReviewPlanBuilder
                     step.Id, choice.CliType, choice.Model, choice.Fault);
             var dossier = isConcept ? ConceptDossierReviewMaterial.Render(task.FolderPath, conceptDossier) : null;
             var promptOverride = PipelineStepConfigResolver.ResolvePrompt(settings, step.Id);
+            if (documentationReview)
+                thinking = ModelMetadataRegistry.ResolveThinkingLevel(choice.CliType, choice.Model, "low");
             var primary = BuildReviewer(step.Id, choice.CliType, choice.Model, thinking);
             if (!isConcept && PipelineStepConfigResolver.Lookup(settings, step.Id)?.NonBlockingReviewer is { } reviewer)
             {
@@ -822,7 +877,7 @@ public sealed partial class RemoteReviewPlanBuilder
                     step.Id, isConcept ? new Dictionary<string, string?> { ["dossier_material"] = dossier } : null);
                 if (dossier is not null && !prompt.Contains(dossier, StringComparison.Ordinal))
                     prompt += "\n\n## Dossier files\n\n" + dossier;
-                if (!isConcept)
+                if (!isConcept && !documentationReview)
                     prompt = ReviewAspectCachePrompt.ComposeStock(prompt, inputs, cli, aspectId, promptOverride);
                 var budget = ReviewAspectTimeoutPolicy.Derive(cli, model, level,
                     Contract.ReviewAspectBudgetPolicy.MaterialCharacters(prompt), _configuration);
@@ -832,7 +887,7 @@ public sealed partial class RemoteReviewPlanBuilder
             }
         }
 
-        var deepDecision = isConcept ? null : DecideDeepReview(task, inputs.TaskBody, projectSettings, changedPaths,
+        var deepDecision = isConcept || documentationReview ? null : DecideDeepReview(task, inputs.TaskBody, projectSettings, changedPaths,
             noChange ? 0 : _git is null || string.IsNullOrWhiteSpace(repositoryPath)
                 || string.IsNullOrWhiteSpace(integrationRef) || !ReviewSubjectStore.IsValidResultSha(resultSha)
                     ? -1 : _git.ChangedLinesAgainstMergeBase(repositoryPath, integrationRef, resultSha!) ?? -1,
@@ -902,7 +957,7 @@ public sealed partial class RemoteReviewPlanBuilder
         var plan = toolPlan with
         {
             Commands = commands,
-            Preparation = noChange || conceptDossier is not null
+            Preparation = noChange || conceptDossier is not null || documentationToolsSkipped
                 ? []
                 : deferBuildTest && !hasModelReview
                     ? ordinaryToolPlan.Preparation : toolPlan.Preparation,
@@ -924,7 +979,7 @@ public sealed partial class RemoteReviewPlanBuilder
                 deepDecision.Dispatched, deepDecision.Model, deepDecision.ThinkingLevel,
                 deepDecision.Grounds, deepDecision.RuleVersionId),
         };
-        if (isConcept) return ConfirmFixedChecks(plan);
+        if (isConcept || documentationReview) return ConfirmFixedChecks(plan);
         var requireFullReview = false;
         if (ReviewConcernRoundStore.Read(task.FolderPath) is { StillOpen: true, PreviousVerdicts.Count: > 0 }
             && _observations is not null)
@@ -952,7 +1007,7 @@ public sealed partial class RemoteReviewPlanBuilder
                 repositoryPath,
                 projectSettings,
                 integrationRef,
-                expectedResultSha,
+                resultSha,
                 requireFullReview);
         plan = ApplyEquivalentDeliveryReview(plan, task, repositoryPath, integrationRef, resultSha);
         plan = ApplyMergeOnlyRoundReview(plan, task, repositoryPath, projectSettings, integrationRef,
@@ -1273,10 +1328,6 @@ public sealed partial class RemoteReviewPlanBuilder
 
     private static string[] DotNetReviewReasons(StagedVerifyPlan selection)
         => selection.Audit.Reasons.Where(reason => reason.StartsWith("fast .NET review", StringComparison.Ordinal)).ToArray();
-
-    private static string[]? FullDeliveryPaths(string repositoryPath, string? mergeBase, string resultSha)
-        => mergeBase is null ? null : Git(repositoryPath, "diff", "--name-only", "--no-renames", "-z",
-            mergeBase, resultSha, "--")?.Split('\0', StringSplitOptions.RemoveEmptyEntries);
 
     private DotNetSourceOverlay ReadDotNetOverlay(string repositoryPath, string revision, IReadOnlyList<string> paths)
     {

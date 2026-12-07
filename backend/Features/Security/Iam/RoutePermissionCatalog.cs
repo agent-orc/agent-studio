@@ -408,6 +408,9 @@ public static class RoutePermissionCatalog
         // AGT-4780: recent claim decisions per runner; the handler keeps only
         // decisions about cards of projects the caller may read.
         Add("R", IamPermissions.ProjectRead, "/api/operator/claim-decisions");
+        // AGT-4781: every runner role with its load gate, threshold and model
+        // acceptance. Installation-wide runner facts, like /api/clients.
+        Add("R", IamPermissions.WorkspaceOperate, "/api/operator/hosts");
         AddProjectChecked("POST", IamPermissions.ProjectCardsWrite, "/api/operator/log", "/api/operator/log/article");
         Under("R", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-admission/{}", "review", "state");
         Under("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/operator-admission/{}", "preview");
@@ -446,7 +449,8 @@ public static class RoutePermissionCatalog
         // address. They must not inherit project-scoped workspace.read.
         Add("R", IamPermissions.WorkspaceAdminister, "/api/filesystem-layer/**");
         Add("R", IamPermissions.WorkspaceOperate,
-            "/api/attempts/tasks/{}", "/api/attempts/runs/{}", "/api/attempts/reviews/{}");
+            "/api/attempts/tasks/{}", "/api/attempts/runs/{}", "/api/attempts/reviews/{}",
+            "/api/attempts/pending-completions");
         Add("R", IamPermissions.WorkspaceOperate,
             "/api/pipeline/acceptance-rail", "/api/pipeline/integration-bounce/metrics");
         // Static CLI catalogues carry no host state. Session transcripts,

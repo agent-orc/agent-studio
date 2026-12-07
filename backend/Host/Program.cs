@@ -197,6 +197,12 @@ builder.Services.AddSingleton<DecisionRuleVersionStore>();
 // Persona team PT-1: built-in catalogue and per-workspace activations.
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaCatalogue>(_ => new AgentStudio.Personas.PersonaCatalogue());
 builder.Services.AddSingleton<AgentStudio.Personas.SteeringScopeResolver>();
+builder.Services.AddSingleton<AgentStudio.Personas.SteeringEvidence>();
+builder.Services.AddSingleton<AgentStudio.Personas.SteeringCaseLedger>();
+builder.Services.AddSingleton<AgentStudio.Personas.ISteeringProjectRevision, AgentStudio.Personas.GitSteeringProjectRevision>();
+builder.Services.AddSingleton<AgentStudio.Personas.SteeringCaseCards>();
+builder.Services.AddSingleton<AgentStudio.Pipeline.ISteeringDeliveryDiff, AgentStudio.Pipeline.GitSteeringDeliveryDiff>();
+builder.Services.AddSingleton<AgentStudio.Pipeline.SteeringDeliveryScope>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaActivationStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaSchedulingService>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaItemStore>();
@@ -1106,10 +1112,14 @@ builder.Services.AddSingleton(sp => PublishedArtifactSha.Load(
 builder.Services.AddSingleton(sp => StableReleaseIdentity.FromBuildIdentity(
     sp.GetRequiredService<BuildIdentity>()));
 builder.Services.AddSingleton<HostReleaseDriftWatchdog>();
+// AGT-4790: settles completions the server never acknowledged, and alarms on them.
+builder.Services.AddSingleton<PendingCompletionRecoveryService>();
+builder.Services.AddSingleton<CompletionPendingWatchdog>();
 if (!publicDemoExecutionProfile)
 {
     builder.Services.AddHostedService(sp => sp.GetRequiredService<RemoteQueueStarvationWatchdog>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<HostReleaseDriftWatchdog>());
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<CompletionPendingWatchdog>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<AutoReviewQueueStagnationWatchdog>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<AdaptiveReviewParallelismAdvisor>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<CodingYieldAdvisor>());
@@ -1826,6 +1836,7 @@ if (!publicDemoExecutionProfile)
     builder.Services.AddSingleton<AgentStudio.Personas.FleetOperatorScope>();
     builder.Services.AddSingleton<AgentStudio.Personas.FleetOperatorJournal>();
     builder.Services.AddHostedService<AgentStudio.Personas.FleetOperatorSubscriber>();
+    builder.Services.AddHostedService<AgentStudio.Personas.SteeringCaseSubscriber>();
 }
 // AGT-3207: the AI Operator acts on the stall events (A0/A1), proposes A2
 // actions and never takes A3 ones; receipts, follow-up checks, rate limits.
@@ -2101,6 +2112,8 @@ if (builder.Environment.IsEnvironment("Test"))
     builder.Services.ConfigureAll<Microsoft.Extensions.Http.HttpClientFactoryOptions>(options =>
         options.HandlerLifetime = Timeout.InfiniteTimeSpan);
 
+// Fail before accepting work if the installed mandatory rule catalogue is incomplete.
+_ = PromptRuleCatalogue.Default;
 var app = builder.Build();
 // Test-host overrides and deployment configuration are final only after Build().
 // Reject a mistyped public-edge setting before the host accepts requests.

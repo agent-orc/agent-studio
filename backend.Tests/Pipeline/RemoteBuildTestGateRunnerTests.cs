@@ -200,6 +200,34 @@ public sealed class RemoteBuildTestGateRunnerTests
     }
 
     [Fact]
+    public async Task Remote_definition_refusal_does_not_count_as_a_gate_host_failure()
+    {
+        var transport = new RecordingTransport
+        {
+            Result = Passed() with
+            {
+                Verdict = BuildTestGateVerdict.Fail,
+                FailureKind = BuildTestGateFailureKind.Environment,
+                Reason = "The gate response included a connection refused diagnostic.",
+                ProjectDefinitionIssues = [new("futureStageResources", "unknown-field", "Unsupported field.", 5)],
+            },
+        };
+        var health = new GateHostOutageMonitor(new FakeTimeProvider(), unreachableAfter: 1);
+        var runner = new RemoteBuildTestGateRunner(transport, NullLogger<RemoteBuildTestGateRunner>.Instance,
+            hostHealth: health);
+
+        var result = await runner.RunAsync(Request(), [], null, PostStepMode.Fail,
+            TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        Assert.Equal(1, transport.Calls);
+        Assert.Equal(BuildTestGateFailureKind.Code, result.FailureKind);
+        Assert.False(result.IsInfrastructureFailure);
+        Assert.Contains("futureStageResources (line 5) [unknown-field]", result.Reason);
+        Assert.Null(health.Current);
+        Assert.NotNull(health.LastReachableUtc);
+    }
+
+    [Fact]
     public async Task Missing_remote_configuration_is_infrastructure_failure_without_fallback()
     {
         var configuration = new ConfigurationBuilder().Build();

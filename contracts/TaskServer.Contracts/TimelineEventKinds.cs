@@ -86,6 +86,17 @@ public static class TimelineEventKinds
     /// skips the card until the server acknowledges that completion.
     /// </summary>
     public const string ReadyWithPendingCompletion = "ready_with_pending_completion";
+    /// <summary>
+    /// AGT-4790: a run attempt's completion stayed pending longer than the
+    /// threshold. Written once per attempt with the operator-feed alarm.
+    /// </summary>
+    public const string CompletionPendingOverdue = "completion_pending_overdue";
+    /// <summary>
+    /// AGT-4790: a pending completion was settled from server evidence (an
+    /// operator action or a matching runner replay) without a lane move, or a
+    /// never-terminal attempt was closed without a result.
+    /// </summary>
+    public const string RunCompletionRecovered = "run_completion_recovered";
     /// <summary>An operator withdrew a card from an active batch before moving its lane.</summary>
     public const string BatchWithdrawn = "batch_withdrawn";
     /// <summary>A remote result awaits an operator decision because its brief is older.</summary>
