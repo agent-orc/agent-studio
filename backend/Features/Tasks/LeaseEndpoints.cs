@@ -547,6 +547,7 @@ public static class LeaseEndpoints
             PromptEnrichmentService promptEnrichment,
             DossierMaintenanceService dossierMaintenance,
             RemoteDispatchRejectionStore dispatchRejections,
+            AgentStudio.Runner.RemoteClaimDecisionLog claimDecisions,
             OverlapDispatchGuard overlapGuard,
             CliQuotaWaitPolicyService quotaWaitPolicy,
             IModelSelectionService modelSelection,
@@ -568,7 +569,12 @@ public static class LeaseEndpoints
                 loggerFactory.CreateLogger<RemoteDeliveryFailureStore>());
             var reprobeCapabilities = new HashSet<string>(StringComparer.Ordinal);
             void RecordRejection(TaskInfo task, string code, string? reason, string? capability = null,
-                string? quotaCliType = null, string? quotaWindow = null) =>
+                string? quotaCliType = null, string? quotaWindow = null, bool leaseRefused = false)
+            {
+                // AGT-4780: every refusal of a claim tick, also an unchanged one the
+                // store skips, goes to the operator's claim decision record.
+                claimDecisions.Rejected(req.RunnerId?.Trim() ?? "", req.RunnerName?.Trim() ?? "", task.ProjectName,
+                    task.Key ?? (string.IsNullOrWhiteSpace(task.TaskKey) ? task.Id : task.TaskKey), code, reason, leaseRefused);
                 dispatchRejections.Record(
                     task,
                     req.RunnerId,
@@ -578,6 +584,7 @@ public static class LeaseEndpoints
                     capability: capability,
                     quotaCliType: quotaCliType,
                     quotaWindow: quotaWindow);
+            }
             if (string.IsNullOrWhiteSpace(req.RunnerId) || string.IsNullOrWhiteSpace(req.RunnerName))
                 return Results.BadRequest(new RunnerClaimResponse(RunnerClaimStatus.Invalid, Message: "runnerId and runnerName are required."));
             if (!RunnerMatches(context, req.RunnerId, req.RunnerName))
@@ -1651,10 +1658,10 @@ public static class LeaseEndpoints
                         var refusedPending = leases.PendingCompletion(taskKey);
                         if (refusedPending is not null)
                             RecordRejection(candidate, RemoteDispatchRejection.CompletionPendingCode,
-                                CompletionPendingReason(refusedPending));
+                                CompletionPendingReason(refusedPending), leaseRefused: true);
                         else
                             RecordRejection(candidate, "lease-acquire-refused",
-                                $"Lease acquire refused: {acquire.Outcome}: {acquire.Message ?? "no detail"}");
+                                $"Lease acquire refused: {acquire.Outcome}: {acquire.Message ?? "no detail"}", leaseRefused: true);
                         refusedAcquireMessage = acquire.Message ?? acquire.Outcome;
                         // AGT-4774: continue with the next card of the window. A
                         // refusal that already spent this delivery key on an
@@ -1727,6 +1734,7 @@ public static class LeaseEndpoints
                         "remote-runner-task-claimed project={Project} projectId={ProjectId} task={TaskKey} runner={Runner} lease={LeaseId} token={FencingToken} repositorySource={RepositorySource} defaultBranch={DefaultBranch}",
                         candidate.ProjectName, repository.ProjectId, taskKey, req.RunnerName, acquire.Lease.LeaseId,
                         acquire.Lease.FencingToken, repository.Source, repository.DefaultBranch);
+                    claimDecisions.Claimed(req.RunnerId.Trim(), req.RunnerName.Trim(), candidate.ProjectName, taskKey);
                     // AGT-2751: document the admission decision this claim was
                     // actually launched with, and - when it switched CLI families -
                     // persist a durable marker (there is no long-lived ProjectRunner

@@ -4389,6 +4389,13 @@
           <td>Independent clean-home copies shared one rotating refresh-token lineage. A refresh in one copy invalidated the original file and its other copies.</td>
           <td>Managed Claude coding refuses the interactive file and uses the daemon credential. A pre-turn OAuth refusal returns the card and its continuation to Ready, holds Claude claims pending a successful probe, and shows the sign-in issue to the owner.</td>
         </tr>
+        <tr id="case-agt-4802-rebase-attribution-persist">
+          <td>2026-12-07</td>
+          <td><code>AGT-4752</code><br><span class="small">rebase-attribution-failed (fix <code>AGT-4802</code>)</span></td>
+          <td>The merge into develop passed its build gate at 12:40:36Z. Three seconds later the integration rolled develop back with <code>rebase-attribution-failed</code> and no cause. The passed delivery reached Escalated. Retry integration refused it with <code>gate-environment-human-hold</code>, so only a new coding round could clear it. This was the second occurrence in 72 hours.</td>
+          <td>The commit-chain write returned only a boolean, so the log named neither the refused store nor the exception. The failure code was not operator-replayable, and its untyped park reason recorded an operator-decision hold.</td>
+          <td>The write now reports the refusal, the store (<code>task.json commits[]</code>, <code>review-subject.json</code>) and the exception, logged with job, run attempt and result SHA. An I/O or access error is retried twice with a fresh read before rollback. A rolled-back failure parks as <code>[rebase-attribution-failed] &lt;cause&gt;</code>, and Retry integration replays the same passed delivery. If the rollback itself failed, the card still needs manual repair.</td>
+        </tr>
       </tbody>
     </table>
 

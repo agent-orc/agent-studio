@@ -5,7 +5,9 @@ namespace AgentStudio.Tasks;
 /// <summary>
 /// AGT-4743: an operator's open archive request waits for the Owner in the
 /// attention view beside the other operator approvals. The row leads to the
-/// card, where the Owner confirms it.
+/// card, where the Owner confirms it. It reads the published board and never
+/// refreshes the index, so the publisher's first sweep at start does not wait
+/// for the first scan (AGT-4804); before the first publication it reports null.
 /// </summary>
 public sealed class ArchiveRequestFactSource(TaskScannerService scanner) : IOperatorDecisionFactSource
 {
@@ -13,8 +15,11 @@ public sealed class ArchiveRequestFactSource(TaskScannerService scanner) : IOper
 
     public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.OperatorApprovalPending];
 
-    public IReadOnlyList<OperatorDecisionFact> Collect(DateTime nowUtc)
-        => scanner.ScanAllJobs().Select(card => (card, request: OperatorArchivePolicy.OpenRequest(card)))
+    public IReadOnlyList<OperatorDecisionFact>? Collect(DateTime nowUtc)
+        => scanner.TryGetPublishedBoard() is { } board ? Project(board.Live) : null;
+
+    private static IReadOnlyList<OperatorDecisionFact> Project(IEnumerable<TaskInfo> cards)
+        => cards.Select(card => (card, request: OperatorArchivePolicy.OpenRequest(card)))
             .Where(pair => pair.request is not null)
             .Select(pair =>
             {
