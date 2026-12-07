@@ -155,7 +155,7 @@
   <h2 id="repeat">3. Running the suite</h2>
   <p>The deterministic core is repeatable with the backend test project:</p>
   <ul>
-    <li><code>dotnet test backend.Tests/OrchestratorApi.Tests.csproj --filter "FullyQualifiedName~StrandedRunBackstop|FullyQualifiedName~RunOutcome|FullyQualifiedName~AgentOutcome|FullyQualifiedName~Quarantine|FullyQualifiedName~RunStatus|FullyQualifiedName~Pickup"</code></li>
+    <li><code>dotnet test backend.Tests/OrchestratorApi.Tests.slnf --filter "FullyQualifiedName~StrandedRunBackstop|FullyQualifiedName~RunOutcome|FullyQualifiedName~AgentOutcome|FullyQualifiedName~Quarantine|FullyQualifiedName~RunStatus|FullyQualifiedName~Pickup"</code></li>
     <li>The full suite is the deploy gate (<code>post-build-test-gate</code>); a red invariant blocks the deploy.</li>
     <li>S1–S5, S7, S8 are locked by pure/contract tests today. S6 is partly covered by <code>CrashRecoveryServiceTests</code>. S9–S12 are open and tracked as tasks below.</li>
   </ul>

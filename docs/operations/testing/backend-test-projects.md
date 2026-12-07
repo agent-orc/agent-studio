@@ -1,11 +1,11 @@
 # Backend test projects
 
-The backend tests in `backend.Tests/` compile into one assembly,
-`OrchestratorApi.Tests`, until the split of AGT-4750 runs. After the split
-they are about ten small projects, so a change to one area recompiles one
-test project instead of all 450,000 test lines. This page describes the
-tooling that plans and applies the split, the layout it produces, and how to
-add and run tests in that layout.
+The backend tests in `backend.Tests/` compiled into one assembly,
+`OrchestratorApi.Tests`, until AGT-4751 applied the split on 7 December 2026.
+They are now eleven projects (nine area projects, `Guards` and `Support`), so
+a change to one area recompiles one test project instead of all 450,000 test
+lines. This page describes the tooling that planned and applied the split,
+the layout it produced, and how to add and run tests in that layout.
 
 ## Tooling
 
@@ -75,7 +75,7 @@ backend. The tool is not part of the solution; its tests run with
 - Put a new test file in the project of the area it tests; a helper that
   several projects use goes to `Support`, a guard test to `Guards`.
 - `scripts/agent-check.sh test <Class> --project backend` runs every backend
-  test project (in parallel through the solution filter once it exists);
+  test project (in parallel through the solution filter);
   `--project backend-<name>` runs one area project.
   `scripts/agent-check.sh verify --test backend <Class>` finds the project
   that declares the class.

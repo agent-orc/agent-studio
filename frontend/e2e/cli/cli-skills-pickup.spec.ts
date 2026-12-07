@@ -19,7 +19,7 @@ import { createJob, startJob, waitForJob, getJobOutput } from '../helpers/jobs';
  * SKIP_BILLABLE=1 skips the whole suite.
  *
  * The non-billable scaffolding lock (every skill has frontmatter, sentinel,
- * unique value) lives in `backend.Tests/CliSkillFilesTests.cs` and runs on
+ * unique value) lives in `backend.Tests/Cross/CliSkillFilesTests.cs` and runs on
  * every backend test invocation.
  */
 
@@ -83,7 +83,7 @@ test.describe('CLI skills — pickup @billable', () => {
   // processor and asserts the run output contains the matching skill's
   // sentinel. It is opt-in (`RUN_CLI_PICKUP=1`) because:
   //
-  //   - the scaffolding lock in backend.Tests/CliSkillFilesTests.cs already
+  //   - the scaffolding lock in backend.Tests/Cross/CliSkillFilesTests.cs already
   //     proves the skill files are well-formed for free,
   //   - the live test's pass/fail depends on the model du jour reliably
   //     producing visible text for a "read this file" task — observed flake

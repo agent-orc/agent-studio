@@ -95,7 +95,7 @@ does not starve the rate window.
 - Store: `backend/Features/Cli/Quota/QuotaHistoryStore.cs`, fed by
   `QuotaService` after each trusted probe.
 - Policy: `backend/Features/Cli/Quota/QuotaForecastPolicy.cs` (pure; matrix in
-  `backend.Tests/QuotaForecastPolicyTests.cs`).
+  `backend.Tests/Agents/QuotaForecastPolicyTests.cs`).
 - UI: `frontend/src/app/features/quota/components/quota-forecast-panel/` and
   `quota-curve/`; the armed decision is `quotaFallbackStatus` in
   `quota-forecast.util.ts`.

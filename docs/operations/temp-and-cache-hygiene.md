@@ -131,7 +131,7 @@ Two checks keep this in place, both in `backend.Tests`:
 
 ```bash
 scripts/measure-temp-residue.sh --label run1 --out residue.jsonl -- \
-  dotnet test backend.Tests/OrchestratorApi.Tests.csproj
+  dotnet test backend.Tests/OrchestratorApi.Tests.slnf
 ```
 
 **Override.** `AGENT_STUDIO_TEST_TEMP_ROOT` moves the base directory. A host

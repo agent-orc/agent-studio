@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Architecture and guard tests of the backend. They may read the tests
+       and helpers of every other backend test project, so this project
+       references them all (AGT-4750).
+       Packages, production references and settings come from
+       ../Directory.Build.props. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Support\OrchestratorApi.Support.Tests.csproj" />
+    <ProjectReference Include="..\Pipeline\OrchestratorApi.Pipeline.Tests.csproj" />
+    <ProjectReference Include="..\Gates\OrchestratorApi.Gates.Tests.csproj" />
+    <ProjectReference Include="..\Runner\OrchestratorApi.Runner.Tests.csproj" />
+    <ProjectReference Include="..\Orchestration\OrchestratorApi.Orchestration.Tests.csproj" />
+    <ProjectReference Include="..\Tasks\OrchestratorApi.Tasks.Tests.csproj" />
+    <ProjectReference Include="..\Projects\OrchestratorApi.Projects.Tests.csproj" />
+    <ProjectReference Include="..\Operations\OrchestratorApi.Operations.Tests.csproj" />
+    <ProjectReference Include="..\Agents\OrchestratorApi.Agents.Tests.csproj" />
+    <ProjectReference Include="..\Cross\OrchestratorApi.Cross.Tests.csproj" />
+  </ItemGroup>
+
+</Project>

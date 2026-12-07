@@ -11,7 +11,7 @@ sentinel: TASKBOARD-CLI-SKILL-CLAUDE-2026
 Anthropic's official Claude Code CLI. Distributed as the npm package `@anthropic-ai/claude-code`. The most feature-rich of our four CLIs and the one we lean on most.
 
 > **Source:** [`BuiltInCliBehaviors.cs`](../../../../backend/Features/Cli/Execution/BuiltInCliBehaviors.cs) for Studio behavior and [`BackendCarExecution.cs`](../../../../backend/Features/Cli/Execution/BackendCarExecution.cs) for the CAR bridge.
-> **Tests:** [`backend.Tests/ClaudeQuotaProbeTests.cs`](../../../../backend.Tests/ClaudeQuotaProbeTests.cs) (probe). Driver-level `TransformReadLine` tests live alongside fixtures under `backend.Tests/Fixtures/cli/claude/` (see § "Fixtures").
+> **Tests:** [`backend.Tests/Agents/ClaudeQuotaProbeTests.cs`](../../../../backend.Tests/Agents/ClaudeQuotaProbeTests.cs) (probe). Driver-level `TransformReadLine` tests live alongside fixtures under `backend.Tests/Fixtures/cli/claude/` (see § "Fixtures").
 > **Contract:** [docs/system/cli/supported-clis.md §3.1](../supported-clis.md).
 
 ## Commit / push boundary
@@ -263,20 +263,20 @@ Three integration test classes pin three contract layers:
 | Test class | Pins |
 |---|---|
 | [`CliSpawnIntegrationTests`](../../../../backend.Tests/CliSpawnIntegrationTests.cs) | Spawn-path correctness for Claude / Codex / Gemini direct invocation, `.CMD` shim shape, sequential kill+restart |
-| [`CliKestrelHostingRepoTests`](../../../../backend.Tests/CliKestrelHostingRepoTests.cs) | CAR spawn produces frames past `Session init` under the real Kestrel-hosted DI graph, including the Windows-hosted CAR composition probe. |
-| [`CliResumeContractTests`](../../../../backend.Tests/CliResumeContractTests.cs) | Resume / continuation contract: fresh-then-resume produces init frames on both runs, dead-session-UUID fails cleanly within 30 s instead of hanging |
+| [`CliKestrelHostingRepoTests`](../../../../backend.Tests/Agents/CliKestrelHostingRepoTests.cs) | CAR spawn produces frames past `Session init` under the real Kestrel-hosted DI graph, including the Windows-hosted CAR composition probe. |
+| [`CliResumeContractTests`](../../../../backend.Tests/Agents/CliResumeContractTests.cs) | Resume / continuation contract: fresh-then-resume produces init frames on both runs, dead-session-UUID fails cleanly within 30 s instead of hanging |
 
-The two `WebApplicationFactory<Program>`-using classes are tagged `[Collection("LiveCli")]` (defined in [`LiveCliCollection.cs`](../../../../backend.Tests/LiveCliCollection.cs)) which serializes them - xUnit's default parallelism would otherwise let two tests spawn the same CLI in the same per-cwd `~/.claude/projects/...` session DB simultaneously and re-create the lock contention the ADR-0011 / ADR-0014 investigation kept tripping over. Default-suite tests stay parallel.
+The two `WebApplicationFactory<Program>`-using classes are tagged `[Collection("LiveCli")]` (defined in [`LiveCliCollection.cs`](../../../../backend.Tests/Agents/LiveCliCollection.cs)) which serializes them - xUnit's default parallelism would otherwise let two tests spawn the same CLI in the same per-cwd `~/.claude/projects/...` session DB simultaneously and re-create the lock contention the ADR-0011 / ADR-0014 investigation kept tripping over. Default-suite tests stay parallel.
 
 Standard sweep:
 
 ```sh
 # fast unit / integration (no live CLI):
-dotnet test backend.Tests/OrchestratorApi.Tests.csproj
+dotnet test backend.Tests/OrchestratorApi.Tests.slnf
 # expected: 342 passed, 12 skipped (the live ones), 0 failed
 
 # full live-CLI sweep:
-RUN_CLI_INTEGRATION=1 dotnet test backend.Tests/OrchestratorApi.Tests.csproj \
+RUN_CLI_INTEGRATION=1 dotnet test backend.Tests/OrchestratorApi.Tests.slnf \
   --filter "FullyQualifiedName~CliSpawnIntegrationTests|FullyQualifiedName~CliKestrelHostingRepoTests|FullyQualifiedName~CliResumeContractTests"
 # expected: 12 passed, 0 failed, ~90 s
 ```
@@ -307,7 +307,7 @@ Legacy `Current session` and `Current week` formats remain supported. The real
 
 1. Identify the Claude tool name (`Read`, `Edit`, `Bash`, …).
 2. Add a switch arm in `ClaudeOutputRenderer.FormatToolUse` that builds the marker line in the existing vocabulary (§ Marker-line vocabulary in `cli-overview`). Don't invent a new prefix.
-3. Add a snapshot test in `backend.Tests/ClaudeCliServiceTests.cs` (which drives `svc.TransformReadLine`, now delegating to the renderer) that constructs a synthetic `assistant` frame and asserts the emitted marker.
+3. Add a snapshot test in `backend.Tests/Agents/ClaudeCliServiceTests.cs` (which drives `svc.TransformReadLine`, now delegating to the renderer) that constructs a synthetic `assistant` frame and asserts the emitted marker.
 
 ### "Capture new telemetry from a frame"
 

@@ -101,7 +101,7 @@
           },
           "relevantTests": {
             "type": "array",
-            "description": "Tests or test directories whose green-state is evidence the element still works as intended. Example: 'backend.Tests/InMemoryStoreTests.cs', 'frontend/e2e/kanban-seven-lanes.spec.ts'.",
+            "description": "Tests or test directories whose green-state is evidence the element still works as intended. Example: 'backend.Tests/Tasks/InMemoryStoreTests.cs', 'frontend/e2e/kanban-seven-lanes.spec.ts'.",
             "items": { "type": "string", "minLength": 1 }
           },
           "relevantSchemas": {

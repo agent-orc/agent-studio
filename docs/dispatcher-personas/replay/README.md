@@ -38,7 +38,7 @@ python3 -I docs/dispatcher-personas/replay/check_dossier.py     # contract and s
 The model and its limits are documented at the top of `replay.py`. A shared
 code file is an upper bound for a conflict. Rounds per card stand in for tokens.
 
-DS-1 backend checks live in `backend.Tests/DispatchReplayTests.cs`. They load this
+DS-1 backend checks live in `backend.Tests/Orchestration/DispatchReplayTests.cs`. They load this
 unchanged wave for pair F1, and use
 `backend.Tests/Fixtures/dispatch/source-findings.json` for the original problem,
 cause and acceptance criteria from the three source card lists. That fixture

@@ -171,19 +171,19 @@ reason: a blocked dependency, then any other hold, then the runner reason, else
 
 ## Regression coverage
 
-- `backend.Tests/WaitsOnEvaluatorTests.cs` - archived and unreleased is blocked
+- `backend.Tests/Cross/WaitsOnEvaluatorTests.cs` - archived and unreleased is blocked
   and unsatisfiable, archived and released is fulfilled, completed and unreleased
   still waits for release, an unknown key stays unresolved.
-- `backend.Tests/WaitsOnPickupGateTests.cs` - the unsatisfiable gate is warned
+- `backend.Tests/Runner/WaitsOnPickupGateTests.cs` - the unsatisfiable gate is warned
   about once across three ticks, not per tick, and does not halt the lane.
-- `backend.Tests/PickupHoldPolicyTests.cs` - the mechanism matrix, including the
+- `backend.Tests/Cross/PickupHoldPolicyTests.cs` - the mechanism matrix, including the
   precedence between a dependency gate and a stale dispatch rejection.
-- `backend.Tests/PickupHoldSweepTests.cs`,
-  `backend.Tests/PickupHoldEndpointsTests.cs` - both reported cards, end to end.
+- `backend.Tests/Tasks/PickupHoldSweepTests.cs`,
+  `backend.Tests/Tasks/PickupHoldEndpointsTests.cs` - both reported cards, end to end.
 - `frontend/src/app/components/pickup-hold/pickup-hold.component.spec.ts`,
   `.../remote-dispatch-rejection/remote-dispatch-rejection.component.spec.ts`,
   `frontend/e2e/board/pickup-hold-visibility.spec.ts` (both themes).
-- AGT-3579: `backend.Tests/RunnerPickupWaitReasonTests.cs` (mode and slot gates,
+- AGT-3579: `backend.Tests/Runner/RunnerPickupWaitReasonTests.cs` (mode and slot gates,
   quota, load and provider skips, gate precedence), `ready-wait-reason.spec.ts`,
   `ready-wait-split.component.spec.ts`, and
   `frontend/e2e/board/ready-runner-wait-reasons.spec.ts` (manual mode, full

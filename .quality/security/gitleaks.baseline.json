@@ -1,6 +1,6 @@
 [
   {
-    "Fingerprint": "backend.Tests/GitServiceWorktreeRunCommitTests.cs:github-pat:181",
+    "Fingerprint": "backend.Tests/Projects/GitServiceWorktreeRunCommitTests.cs:github-pat:181",
     "Note": "AGT-2991: synthetic ghp_ token (alternating A1b2C3... sequence) that proves the built-in commit gate blocks a high-confidence token without echoing it. Not a credential. The same file holds a literal private-key header fixture, so the platform commit gate blocks any edit to it; an inline gitleaks:allow marker is therefore not an option. Accepted narrowly by exact file:rule:line fingerprint."
   },
   {

@@ -11,7 +11,16 @@ commands:
     - bash scripts/npm-frontend.sh run build
   test:
     - node tools/studio-op/tools-contract.mjs
-    - dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
+    - dotnet test backend.Tests/Pipeline/OrchestratorApi.Pipeline.Tests.csproj --no-build --filter Category!=MachineBound
+    - dotnet test backend.Tests/Gates/OrchestratorApi.Gates.Tests.csproj --no-build --filter Category!=MachineBound
+    - dotnet test backend.Tests/Runner/OrchestratorApi.Runner.Tests.csproj --no-build --filter Category!=MachineBound
+    - dotnet test backend.Tests/Orchestration/OrchestratorApi.Orchestration.Tests.csproj --no-build --filter Category!=MachineBound
+    - dotnet test backend.Tests/Tasks/OrchestratorApi.Tasks.Tests.csproj --no-build --filter Category!=MachineBound
+    - dotnet test backend.Tests/Projects/OrchestratorApi.Projects.Tests.csproj --no-build --filter Category!=MachineBound
+    - dotnet test backend.Tests/Operations/OrchestratorApi.Operations.Tests.csproj --no-build --filter Category!=MachineBound
+    - dotnet test backend.Tests/Agents/OrchestratorApi.Agents.Tests.csproj --no-build --filter Category!=MachineBound
+    - dotnet test backend.Tests/Cross/OrchestratorApi.Cross.Tests.csproj --no-build --filter Category!=MachineBound
+    - dotnet test backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj --no-build --filter Category!=MachineBound
     # AGT-4641: tests that may take their test host down run in their own process.
     - dotnet test backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj --no-build --filter Category!=MachineBound
     - dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter Category!=MachineBound
@@ -26,10 +35,22 @@ testSuites:
   # path outside every area selects them alone. Together they must finish
   # within about ten minutes on the run host. How to choose them: see
   # "Base suite" in docs/system/domains/pipeline.md.
-  - id: backend-base
+  - id: backend-tasks-base
     category: base
-    expectedDurationSeconds: 90
-    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "(Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard|FullyQualifiedName~TransitionDecisionBoundaryTests|FullyQualifiedName~MonolithDecisionBoundaryTests|FullyQualifiedName~LocalStateStartupTests|FullyQualifiedName~TaskListProjectFilterEndpointTests|FullyQualifiedName~IntegrationReleaseServiceTests|FullyQualifiedName~TestEnvelopeCanaryTests)"
+    expectedDurationSeconds: 13
+    command: dotnet test backend.Tests/Tasks/OrchestratorApi.Tasks.Tests.csproj --no-build --filter "(Category!=MachineBound)&(FullyQualifiedName~LocalStateStartupTests)"
+  - id: backend-projects-base
+    category: base
+    expectedDurationSeconds: 13
+    command: dotnet test backend.Tests/Projects/OrchestratorApi.Projects.Tests.csproj --no-build --filter "(Category!=MachineBound)&(FullyQualifiedName~TaskListProjectFilterEndpointTests|FullyQualifiedName~IntegrationReleaseServiceTests)"
+  - id: backend-cross-base
+    category: base
+    expectedDurationSeconds: 13
+    command: dotnet test backend.Tests/Cross/OrchestratorApi.Cross.Tests.csproj --no-build --filter "(Category!=MachineBound)&(FullyQualifiedName~TestEnvelopeCanaryTests)"
+  - id: backend-guards-base
+    category: base
+    expectedDurationSeconds: 51
+    command: dotnet test backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj --no-build --filter "(Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard|FullyQualifiedName~TransitionDecisionBoundaryTests|FullyQualifiedName~MonolithDecisionBoundaryTests)"
   - id: frontend-unit-base
     category: base
     expectedDurationSeconds: 210
@@ -42,12 +63,57 @@ testSuites:
     category: routine
     expectedDurationSeconds: 30
     command: node tools/studio-op/tools-contract.mjs
-  - id: backend-routine
+  - id: backend-pipeline-routine
     category: routine
-    expectedDurationSeconds: 1440
+    expectedDurationSeconds: 144
     # Measured on the gate host, see "Sharded test suites in the gate" in docs/system/domains/pipeline.md.
-    shards: 4
-    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
+    shards: auto
+    command: dotnet test backend.Tests/Pipeline/OrchestratorApi.Pipeline.Tests.csproj --no-build --filter Category!=MachineBound
+  - id: backend-gates-routine
+    category: routine
+    expectedDurationSeconds: 130
+    shards: auto
+    command: dotnet test backend.Tests/Gates/OrchestratorApi.Gates.Tests.csproj --no-build --filter Category!=MachineBound
+  - id: backend-runner-routine
+    category: routine
+    expectedDurationSeconds: 243
+    shards: auto
+    command: dotnet test backend.Tests/Runner/OrchestratorApi.Runner.Tests.csproj --no-build --filter Category!=MachineBound
+  - id: backend-orchestration-routine
+    category: routine
+    expectedDurationSeconds: 94
+    shards: auto
+    command: dotnet test backend.Tests/Orchestration/OrchestratorApi.Orchestration.Tests.csproj --no-build --filter Category!=MachineBound
+  - id: backend-tasks-routine
+    category: routine
+    expectedDurationSeconds: 168
+    shards: auto
+    command: dotnet test backend.Tests/Tasks/OrchestratorApi.Tasks.Tests.csproj --no-build --filter Category!=MachineBound
+  - id: backend-projects-routine
+    category: routine
+    expectedDurationSeconds: 167
+    shards: auto
+    command: dotnet test backend.Tests/Projects/OrchestratorApi.Projects.Tests.csproj --no-build --filter Category!=MachineBound
+  - id: backend-operations-routine
+    category: routine
+    expectedDurationSeconds: 142
+    shards: auto
+    command: dotnet test backend.Tests/Operations/OrchestratorApi.Operations.Tests.csproj --no-build --filter Category!=MachineBound
+  - id: backend-agents-routine
+    category: routine
+    expectedDurationSeconds: 177
+    shards: auto
+    command: dotnet test backend.Tests/Agents/OrchestratorApi.Agents.Tests.csproj --no-build --filter Category!=MachineBound
+  - id: backend-cross-routine
+    category: routine
+    expectedDurationSeconds: 113
+    shards: auto
+    command: dotnet test backend.Tests/Cross/OrchestratorApi.Cross.Tests.csproj --no-build --filter Category!=MachineBound
+  - id: backend-guards-routine
+    category: routine
+    expectedDurationSeconds: 62
+    shards: auto
+    command: dotnet test backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj --no-build --filter Category!=MachineBound
   - id: backend-isolated-routine
     category: routine
     expectedDurationSeconds: 30
@@ -66,10 +132,46 @@ testSuites:
     command: dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
   # Coverage runs outside review gates (Dossier test-acceleration B11): the
   # collector made the same backend tests 1.7-2.5x slower on agent-runner-01.
-  - id: backend-coverage
+  - id: backend-pipeline-coverage
     category: release
-    expectedDurationSeconds: 3600
-    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound --collect "Code Coverage;Format=Cobertura" --results-directory coverage/dotnet/backend
+    expectedDurationSeconds: 360
+    command: dotnet test backend.Tests/Pipeline/OrchestratorApi.Pipeline.Tests.csproj --no-build --filter Category!=MachineBound --collect "Code Coverage;Format=Cobertura" --results-directory coverage/dotnet/backend/pipeline
+  - id: backend-gates-coverage
+    category: release
+    expectedDurationSeconds: 325
+    command: dotnet test backend.Tests/Gates/OrchestratorApi.Gates.Tests.csproj --no-build --filter Category!=MachineBound --collect "Code Coverage;Format=Cobertura" --results-directory coverage/dotnet/backend/gates
+  - id: backend-runner-coverage
+    category: release
+    expectedDurationSeconds: 607
+    command: dotnet test backend.Tests/Runner/OrchestratorApi.Runner.Tests.csproj --no-build --filter Category!=MachineBound --collect "Code Coverage;Format=Cobertura" --results-directory coverage/dotnet/backend/runner
+  - id: backend-orchestration-coverage
+    category: release
+    expectedDurationSeconds: 236
+    command: dotnet test backend.Tests/Orchestration/OrchestratorApi.Orchestration.Tests.csproj --no-build --filter Category!=MachineBound --collect "Code Coverage;Format=Cobertura" --results-directory coverage/dotnet/backend/orchestration
+  - id: backend-tasks-coverage
+    category: release
+    expectedDurationSeconds: 420
+    command: dotnet test backend.Tests/Tasks/OrchestratorApi.Tasks.Tests.csproj --no-build --filter Category!=MachineBound --collect "Code Coverage;Format=Cobertura" --results-directory coverage/dotnet/backend/tasks
+  - id: backend-projects-coverage
+    category: release
+    expectedDurationSeconds: 416
+    command: dotnet test backend.Tests/Projects/OrchestratorApi.Projects.Tests.csproj --no-build --filter Category!=MachineBound --collect "Code Coverage;Format=Cobertura" --results-directory coverage/dotnet/backend/projects
+  - id: backend-operations-coverage
+    category: release
+    expectedDurationSeconds: 354
+    command: dotnet test backend.Tests/Operations/OrchestratorApi.Operations.Tests.csproj --no-build --filter Category!=MachineBound --collect "Code Coverage;Format=Cobertura" --results-directory coverage/dotnet/backend/operations
+  - id: backend-agents-coverage
+    category: release
+    expectedDurationSeconds: 444
+    command: dotnet test backend.Tests/Agents/OrchestratorApi.Agents.Tests.csproj --no-build --filter Category!=MachineBound --collect "Code Coverage;Format=Cobertura" --results-directory coverage/dotnet/backend/agents
+  - id: backend-cross-coverage
+    category: release
+    expectedDurationSeconds: 283
+    command: dotnet test backend.Tests/Cross/OrchestratorApi.Cross.Tests.csproj --no-build --filter Category!=MachineBound --collect "Code Coverage;Format=Cobertura" --results-directory coverage/dotnet/backend/cross
+  - id: backend-guards-coverage
+    category: release
+    expectedDurationSeconds: 155
+    command: dotnet test backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj --no-build --filter Category!=MachineBound --collect "Code Coverage;Format=Cobertura" --results-directory coverage/dotnet/backend/guards
   - id: runner-coverage
     category: release
     expectedDurationSeconds: 180
@@ -93,18 +195,30 @@ testSuites:
     command: bash scripts/npm-frontend.sh run e2e
   # Run only on a quiet measurement host. Real host-start medians are sensitive
   # to fleet load; routine and review commands above exclude MachineBound.
-  - id: backend-instance-startup-cost
+  - id: backend-gates-instance-startup-cost
     category: machine-bound
-    expectedDurationSeconds: 300
-    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~BatchGateHostStartupCostTests|FullyQualifiedName~BatchGateStartupCostTests)"
-  - id: backend-process-proofs
+    expectedDurationSeconds: 150
+    command: dotnet test backend.Tests/Gates/OrchestratorApi.Gates.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~BatchGateStartupCostTests)"
+  - id: backend-cross-instance-startup-cost
     category: machine-bound
-    expectedDurationSeconds: 300
-    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~RunnerCredentialRenewalEndToEndTests|FullyQualifiedName~GitStaleLockGuardTests)"
-  - id: backend-bus-cold-load-and-git-inventory
+    expectedDurationSeconds: 150
+    command: dotnet test backend.Tests/Cross/OrchestratorApi.Cross.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~BatchGateHostStartupCostTests)"
+  - id: backend-projects-process-proofs
     category: machine-bound
-    expectedDurationSeconds: 60
-    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~AgentMessageBusStoreTests.HighVolume_TenThousandMessages_ColdLoadBenchmark|FullyQualifiedName~GitStaleLockGuardTests)"
+    expectedDurationSeconds: 150
+    command: dotnet test backend.Tests/Projects/OrchestratorApi.Projects.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~GitStaleLockGuardTests)"
+  - id: backend-operations-process-proofs
+    category: machine-bound
+    expectedDurationSeconds: 150
+    command: dotnet test backend.Tests/Operations/OrchestratorApi.Operations.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~RunnerCredentialRenewalEndToEndTests)"
+  - id: backend-orchestration-bus-cold-load-and-git-inventory
+    category: machine-bound
+    expectedDurationSeconds: 30
+    command: dotnet test backend.Tests/Orchestration/OrchestratorApi.Orchestration.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~AgentMessageBusStoreTests.HighVolume_TenThousandMessages_ColdLoadBenchmark)"
+  - id: backend-projects-bus-cold-load-and-git-inventory
+    category: machine-bound
+    expectedDurationSeconds: 30
+    command: dotnet test backend.Tests/Projects/OrchestratorApi.Projects.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~GitStaleLockGuardTests)"
   - id: task-switch-workstation-budget
     category: machine-bound
     expectedDurationSeconds: 5400

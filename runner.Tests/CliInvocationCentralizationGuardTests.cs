@@ -43,7 +43,7 @@ namespace AgentRunner.Tests;
 public class CliInvocationCentralizationGuardTests
 {
     private const string BackendInstancePath =
-        "backend.Tests/Architecture/CliInvocationCentralizationGuardTests.cs";
+        "backend.Tests/Guards/Architecture/CliInvocationCentralizationGuardTests.cs";
 
     private const string RunnerInstancePath =
         "runner.Tests/CliInvocationCentralizationGuardTests.cs";

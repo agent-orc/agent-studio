@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Backend tests without one main area: the shared kernel, the host,
+       contracts, and files whose references spread over several areas (AGT-4750).
+       Packages, production references and settings come from
+       ../Directory.Build.props. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Support\OrchestratorApi.Support.Tests.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -8,7 +8,7 @@
 # the whole process including everything the runtime itself created.
 #
 #   scripts/measure-temp-residue.sh --label run1 --out residue.jsonl -- \
-#     dotnet test backend.Tests/OrchestratorApi.Tests.csproj
+#     dotnet test backend.Tests/OrchestratorApi.Tests.slnf
 set -euo pipefail
 
 label="run"

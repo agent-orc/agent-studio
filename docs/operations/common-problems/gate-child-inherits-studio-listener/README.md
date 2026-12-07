@@ -10,7 +10,7 @@ tags: [gate, merge-gate, tests, environment, aspnetcore, connector, windows, por
 affects:
   - backend/Features/Pipeline/BuildTestGateRunner.cs
   - contracts/TaskServer.Contracts/HostListenerEnvironment.cs
-  - backend.Tests/ConnectorProfileTests.cs
+  - backend.Tests/Operations/ConnectorProfileTests.cs
 related-tasks: [AGT-2840, AGT-2825, AGT-2826, AGT-2827]
 related-adrs: []
 ---

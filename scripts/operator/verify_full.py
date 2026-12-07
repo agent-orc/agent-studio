@@ -73,7 +73,7 @@ def plan():
         }, order=order, lane="frontend"))
     steps.extend([
         Step("lint", (*NPM, "lint"), lane="frontend"),
-        dotnet("test-backend", "backend.Tests/OrchestratorApi.Tests.csproj", "Category!=MachineBound",
+        dotnet("test-backend", "backend.Tests/OrchestratorApi.Tests.slnf", "Category!=MachineBound",
                "--blame-hang-timeout", "6m", "--blame-hang-dump-type", "none"),
         dotnet("test-engine", "orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj",
                "Category!=MachineBound"),

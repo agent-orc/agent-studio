@@ -6,7 +6,7 @@ if [[ -z "${JOB_RESULTS_DIR:-}" ]]; then
   exit 2
 fi
 
-dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build \
+dotnet test backend.Tests/OrchestratorApi.Tests.slnf --no-build \
   --filter 'FullyQualifiedName~BatchFormationReplayTests' \
   --logger 'console;verbosity=normal'
 echo "Replay report: $JOB_RESULTS_DIR/batch-formation-replay.md"

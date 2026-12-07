@@ -740,7 +740,7 @@ create cards or control runs." (`IamRoles.ReviewerDescription`).
   who also writes cards in a project keeps the normal controls there.
 - Product keeps its rules: it accepts but does not send back. The standalone
   Task Server keeps its own legacy roles and has no Reviewer yet.
-- Coverage: `backend.Tests/HumanReviewDecisionTests.cs` and the
+- Coverage: `backend.Tests/Operations/HumanReviewDecisionTests.cs` and the
   `networked-https` Playwright profile,
   `frontend/e2e/security/reviewer-role.networked-https.spec.ts`.
 

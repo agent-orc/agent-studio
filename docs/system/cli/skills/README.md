@@ -22,7 +22,7 @@ These files are the current proto-skill set. The broader portable skill architec
 
 Each skill carries a unique sentinel string in its YAML frontmatter (`sentinel: TASKBOARD-CLI-SKILL-<NAME>-2026`) and embedded in the body. Two tests guarantee these sentinels stay valid:
 
-1. **Scaffolding lock** — [`backend.Tests/CliSkillFilesTests.cs`](../../../../backend.Tests/CliSkillFilesTests.cs). Walks `docs/system/cli/skills/`, asserts every expected file exists, every file has the frontmatter and a unique sentinel, and the body echoes the sentinel back. Free; runs on every backend test pass.
+1. **Scaffolding lock** — [`backend.Tests/Cross/CliSkillFilesTests.cs`](../../../../backend.Tests/Cross/CliSkillFilesTests.cs). Walks `docs/system/cli/skills/`, asserts every expected file exists, every file has the frontmatter and a unique sentinel, and the body echoes the sentinel back. Free; runs on every backend test pass.
 2. **Live pickup** — [`frontend/e2e/cli-skills-pickup.spec.ts`](../../../frontend/e2e/cli-skills-pickup.spec.ts) `@billable`. Spawns a tiny job per CLI ("Read this file, find the sentinel, echo it back"), drives the live CLI through the same code path the task processor uses, and asserts the sentinel comes back in the run output. **Opt-in** via `RUN_CLI_PICKUP=1` because environment sensitivity (model availability, transient model behaviours like Haiku replying with an acknowledgement) makes it unreliable as a green-CI gate. Self-skips per CLI when the CLI lacks quota, is unavailable, or produces an empty agent reply (a "model unhealthy" diagnostic rather than a hard fail).
 
 The sentinel is the cheap-to-prove invariant: if the live test passes for every CLI, every CLI demonstrably can find and read its skill file when running on this repo. That's the property the user actually wants the skills to have.
@@ -31,7 +31,7 @@ The sentinel is the cheap-to-prove invariant: if the live test passes for every 
 
 1. Frontmatter fields: `name` (= filename without extension), `description` (detailed enough that a search query like "Codex session capture" surfaces it), `sentinel` (`TASKBOARD-CLI-SKILL-<NAME>-2026` or successor year).
 2. Echo the sentinel string in the body once (a comment line is fine).
-3. Add the new filename to `ExpectedSkills` in `backend.Tests/CliSkillFilesTests.cs`.
+3. Add the new filename to `ExpectedSkills` in `backend.Tests/Cross/CliSkillFilesTests.cs`.
 4. Add a `SkillCase` entry to `frontend/e2e/cli-skills-pickup.spec.ts` so the live pickup test covers the new skill too.
 5. Update this README's index table.
 6. Update [`docs/system/cli/supported-clis.md`](../supported-clis.md)'s skill-pointer paragraph.

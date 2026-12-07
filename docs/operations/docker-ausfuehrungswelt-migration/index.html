@@ -207,7 +207,7 @@ commands:
     - dotnet build agent-taskboard.sln --no-restore
     - npm --prefix frontend run build
   test:
-    - dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
+    - dotnet test backend.Tests/OrchestratorApi.Tests.slnf --no-build --filter Category!=MachineBound
     - npm --prefix frontend test -- --run
   lint:
     - npm --prefix frontend run lint
@@ -215,7 +215,7 @@ testSuites:
   - id: backend-routine
     category: routine
     expectedDurationSeconds: 1440
-    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.slnf --no-build --filter Category!=MachineBound
   - id: frontend-unit
     category: routine
     expectedDurationSeconds: 180

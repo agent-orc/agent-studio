@@ -174,7 +174,7 @@ elements:
     sourceRefs:
       - docs/system/architecture/decisions/adr-archive.md#adr-0024
     relevantTests:
-      - backend.Tests/InMemoryStoreTests.cs
+      - backend.Tests/Tasks/InMemoryStoreTests.cs
     relevantSchemas:
       - docs/app/schemas/task-find-result.schema.json
   # ... up to ten elements

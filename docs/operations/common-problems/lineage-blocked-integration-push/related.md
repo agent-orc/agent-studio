@@ -21,6 +21,6 @@
   [`TaskIntegrationStatusService.cs`](../../../../backend/Features/Tasks/TaskIntegrationStatusService.cs),
   [`IntegrationPushBackstopHostedService.cs`](../../../../backend/Features/Pipeline/IntegrationPushBackstopHostedService.cs),
   [`AcceptedIntegrationBackstopHostedService.cs`](../../../../backend/Features/Pipeline/AcceptedIntegrationBackstopHostedService.cs).
-- Tests: [`MergeIntoDevelopRunnerTests.cs`](../../../../backend.Tests/MergeIntoDevelopRunnerTests.cs),
-  [`TaskIntegrationStatusServiceTests.cs`](../../../../backend.Tests/TaskIntegrationStatusServiceTests.cs),
-  [`AcceptedIntegrationFailurePolicyTests.cs`](../../../../backend.Tests/AcceptedIntegrationFailurePolicyTests.cs).
+- Tests: [`MergeIntoDevelopRunnerTests.cs`](../../../../backend.Tests/Gates/MergeIntoDevelopRunnerTests.cs),
+  [`TaskIntegrationStatusServiceTests.cs`](../../../../backend.Tests/Tasks/TaskIntegrationStatusServiceTests.cs),
+  [`AcceptedIntegrationFailurePolicyTests.cs`](../../../../backend.Tests/Pipeline/AcceptedIntegrationFailurePolicyTests.cs).

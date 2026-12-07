@@ -10,7 +10,7 @@
       "bytes": 143846
     },
     {
-      "path": "backend.Tests/PerCardReviewPlanTests.cs",
+      "path": "backend.Tests/Guards/PerCardReviewPlanTests.cs",
       "status": "measured-backlog",
       "strategy": "Keep class selection cases in the ClassSelection partial. Split remaining review-base, strategy fallback and frontend cases into feature partials sharing the existing repository fixture.",
       "lines": 1404,
@@ -24,35 +24,35 @@
       "bytes": 34697
     },
     {
-      "path": "backend.Tests/Architecture/TransitionDecisionBoundaryTests.cs",
+      "path": "backend.Tests/Guards/Architecture/TransitionDecisionBoundaryTests.cs",
       "status": "measured-backlog",
       "strategy": "Discover pure policies from their owning assembly and retain explicit boundary assertions.",
       "lines": 249,
       "bytes": 14676
     },
     {
-      "path": "backend.Tests/DispatchEndpointTests.cs",
+      "path": "backend.Tests/Orchestration/DispatchEndpointTests.cs",
       "status": "measured-backlog",
       "strategy": "Split dispatcher tests into partial fixtures for lease and wave control, forecasts and conflict isolation, and review cohorts and weights. Share the existing host factory and disposal.",
       "lines": 941,
       "bytes": 61514
     },
     {
-      "path": "backend.Tests/PerCardReviewPlanTests.cs",
+      "path": "backend.Tests/Guards/PerCardReviewPlanTests.cs",
       "status": "measured-backlog",
       "strategy": "Split per-card plan tests into partial fixtures for fixed checks, impact mapping and strategy selection. Share repository setup and plan builders.",
       "lines": 1450,
       "bytes": 79072
     },
     {
-      "path": "backend.Tests/PostMergeIncidentServiceTests.cs",
+      "path": "backend.Tests/Gates/PostMergeIncidentServiceTests.cs",
       "status": "measured-backlog",
       "strategy": "Split tests into partial fixtures for repair creation and closure, guardian receipts and owner questions, and per-test quarantine, lift and relapse. Keep receipt builders and project setup shared.",
       "lines": 677,
       "bytes": 37353
     },
     {
-      "path": "backend.Tests/PersonaEndpointsTests.cs",
+      "path": "backend.Tests/Agents/PersonaEndpointsTests.cs",
       "status": "split-by-feature",
       "strategy": "Keep Steering activation and grant admission tests in PersonaEndpointsTests.Steering.cs. Put future persona-specific scenarios in feature partials and share the existing workspace, Owner session and host fixtures.",
       "lines": 1831,

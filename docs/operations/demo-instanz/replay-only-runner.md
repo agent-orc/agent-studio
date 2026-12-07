@@ -149,12 +149,12 @@ back `replay-sequence-not-monotonic`.
 
 ## Where the compromise proofs live
 
-- `backend.Tests/DemoReplayScopeCompromiseTests.cs` drives a real server with a
+- `backend.Tests/Operations/DemoReplayScopeCompromiseTests.cs` drives a real server with a
   real replay credential and asserts that claim, lease, logs, events, artifacts,
   completion, start, continue, stop, move, and batch-move are all refused, that
   the board cannot even be read, and that a tampered or foreign-signed frame is
   rejected while a sealed one lands as `origin: simulated`.
-- `backend.Tests/DemoReplayAdmissionPolicyTests.cs` pins the admission matrix.
+- `backend.Tests/Agents/DemoReplayAdmissionPolicyTests.cs` pins the admission matrix.
 - `demo-replay-runner.Tests/` pins the egress allowlist, the claim-free service
   surface, trace verification, and cycle planning.
 - `frontend/e2e/task-detail/runner-replay-simulated-badge.spec.ts` proves the

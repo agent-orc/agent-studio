@@ -1025,7 +1025,10 @@ covering-folder holds and the triage ladder are implemented by RT-4 and RT-5.
 The 26 November 2026 delivery check measured the Dossier's previously unmeasured
 test-host startup and discovery cost with one backend method. The reproducible
 recipe is four sequential pairs of the focused command below, each preceded
-by `dotnet build backend.Tests/OrchestratorApi.Tests.csproj --no-restore`:
+by `dotnet build backend.Tests/OrchestratorApi.Tests.csproj --no-restore`.
+The measurement predates the split of backend.Tests (AGT-4751); the class now
+lives in `backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj`, so a rerun
+of the recipe uses that project file:
 
 ```sh
 dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter '(Category!=MachineBound)&(FullyQualifiedName=AgentStudio.Tests.PostMergeRunStoreTests.GreenAdvancesLastGreenRedKeepsItAndSkippedRunIsRecorded)'
@@ -4927,11 +4930,11 @@ new fact even when its operator-facing summary is unchanged.
 
 - Catalogue changes need `PipelineCatalogueTests` and any step-specific test
   that pins display names, ordering, run mode, and enabled defaults.
-- Acceptance-rail changes need `backend.Tests/AcceptanceRailHostedServiceTests.cs`
+- Acceptance-rail changes need `backend.Tests/Tasks/AcceptanceRailHostedServiceTests.cs`
   (batch-independent acceptance, one refusal per state change, held cards stay
-  warning-free), `backend.Tests/AcceptanceRailPolicyTests.cs` (the pure decision
+  warning-free), `backend.Tests/Tasks/AcceptanceRailPolicyTests.cs` (the pure decision
   and attempt-fingerprint matrices), and
-  `backend.Tests/TaskIntegrationStatusServiceTests.cs` for the verdict itself.
+  `backend.Tests/Tasks/TaskIntegrationStatusServiceTests.cs` for the verdict itself.
 - Step condition, model, or order changes need `ProjectSettingsServiceTests`,
   `PipelineStepConditionTests`, and `PipelineStepModelDefaultsTests` coverage.
 - Review and abort-review changes need `ReviewDecisionOrchestrator*Tests`,
@@ -4978,11 +4981,11 @@ new fact even when its operator-facing summary is unchanged.
   infrastructure requeue/backoff/escalation matrix), `ReviewAspectTimeoutPolicyTests`,
   and `GateRunBudgetPolicyTests`.
 - Automatic-continuation changes need
-  `backend.Tests/RunTimeoutSalvageContinuationTests.cs` (the policy matrix, the
+  `backend.Tests/Orchestration/RunTimeoutSalvageContinuationTests.cs` (the policy matrix, the
   escalation summary with and without a salvage, the single started round with
   its intent / prompt note / timeline receipt, and the fresh budget after an
   operator requeue) plus the loop breaker
-  `backend.Tests/Architecture/RunTimeoutContinuationBreakerTest.cs`.
+  `backend.Tests/Guards/Architecture/RunTimeoutContinuationBreakerTest.cs`.
 
 ## Minimal repository execution definition (AOW-15)
 

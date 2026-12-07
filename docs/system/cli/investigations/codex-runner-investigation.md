@@ -95,7 +95,7 @@ plus real file changes once it was delivered as the stdin payload.
 
 ## Regression coverage
 
-Unit tests in `backend.Tests/CodexCliServiceTests.cs` lock the fixed shape
+Unit tests in `backend.Tests/Agents/CodexCliServiceTests.cs` lock the fixed shape
 of the invocation:
 
 - `BuildStartInfo_LongPromptKeepsPromptOutOfArgvAndUsesStdin` - asserts that

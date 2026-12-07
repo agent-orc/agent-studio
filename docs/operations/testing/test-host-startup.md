@@ -63,7 +63,7 @@ host. Routine, base, review, and coverage suites exclude them with
 `Category!=MachineBound`. Run the measurement suite separately after building:
 
 ```sh
-dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build \
+dotnet test backend.Tests/OrchestratorApi.Tests.slnf --no-build \
   --filter 'Category=MachineBound&(FullyQualifiedName~BatchGateHostStartupCostTests|FullyQualifiedName~BatchGateStartupCostTests)'
 ```
 
@@ -88,7 +88,7 @@ seed state. For example, after building:
 ```sh
 python3 scripts/measure-instance-suite.py --label after-200000 --siblings 200000 \
   --results "$JOB_RESULTS_DIR" --scratch /tmp/instance-measurement -- \
-  dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build \
+  dotnet test backend.Tests/OrchestratorApi.Tests.slnf --no-build \
   --filter 'Category!=MachineBound'
 ```
 

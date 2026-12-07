@@ -46,7 +46,17 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="OrchestratorApi.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Pipeline.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Gates.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Runner.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Orchestration.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Tasks.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Projects.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Operations.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Agents.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Cross.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Guards.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Support.Tests" />
     <InternalsVisibleTo Include="OrchestratorApi.Isolated.Tests" />
   </ItemGroup>
 

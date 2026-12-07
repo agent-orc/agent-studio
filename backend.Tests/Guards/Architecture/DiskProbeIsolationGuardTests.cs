@@ -91,7 +91,7 @@ public sealed class DiskProbeIsolationGuardTests
 
         Assert.True(missing.Count == 0,
             "Each of these test projects loads a disk-pressure consumer without a [ModuleInitializer] "
-            + $"that runs `{PinStatement};` (see backend.Tests/DiskProbeBootstrap.cs): "
+            + $"that runs `{PinStatement};` (see backend.Tests/Support/DiskProbeBootstrap.cs): "
             + string.Join(", ", missing));
     }
 

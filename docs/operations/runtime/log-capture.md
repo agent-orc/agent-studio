@@ -222,7 +222,7 @@ JSON-like line:
 
 | Layer | Test | Asserts |
 |-------|------|---------|
-| Backend | `backend.Tests/RuntimeEventCaptureTests.cs::Writer_AppendsToJobDayFile_AndReaderRoundTripsEvent` | round-trip: writer + reader on a job day file |
+| Backend | `backend.Tests/Operations/RuntimeEventCaptureTests.cs::Writer_AppendsToJobDayFile_AndReaderRoundTripsEvent` | round-trip: writer + reader on a job day file |
 | Backend | `RuntimeEventCaptureTests::Writer_RejectsInvalidEvent_BeforeWriting` | invalid event throws and never lands on disk |
 | Backend | `RuntimeEventCaptureTests::Reader_PreservesGoodEvents_AndReportsParseWarnings` | mixed file: good lines parse, malformed lines surface as warnings with raw line |
 | Backend | `RuntimeEventCaptureTests::Writer_AppendWarning_WritesSidecarBesideJsonl` | warnings sidecar layout |

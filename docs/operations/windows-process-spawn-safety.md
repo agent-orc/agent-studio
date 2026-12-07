@@ -55,7 +55,7 @@ gate with its file and line.
 Run the .NET tripwire directly with:
 
 ```sh
-dotnet test backend.Tests/OrchestratorApi.Tests.csproj \
+dotnet test backend.Tests/OrchestratorApi.Tests.slnf \
   --filter FullyQualifiedName~ProcessStartGuardTests
 ```
 

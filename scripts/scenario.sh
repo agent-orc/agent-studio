@@ -115,11 +115,11 @@ run_inproc() {
 
 run_connector_matrix() {
     echo "scenario: building backend.Tests for the connector negative matrix ($configuration)..." >&2
-    dotnet build "$repo_root/backend.Tests/OrchestratorApi.Tests.csproj" --configuration "$configuration" --nologo
+    dotnet build "$repo_root/backend.Tests/OrchestratorApi.Tests.slnf" --configuration "$configuration" --nologo
 
     echo "scenario: running the connector negative matrix..." >&2
     SCENARIO_REPORT_DIR="$report_dir" \
-      dotnet test "$repo_root/backend.Tests/OrchestratorApi.Tests.csproj" \
+      dotnet test "$repo_root/backend.Tests/OrchestratorApi.Tests.slnf" \
         --configuration "$configuration" --no-build \
         --filter "FullyQualifiedName~AgentStudio.Tests.ConnectorNegativeMatrixTests" \
         --logger "console;verbosity=normal"

@@ -188,7 +188,7 @@ public sealed class TempRootHygieneGuardTests
                     .Select(file => CSharpSyntaxTree.ParseText(CSharpSourceScanner.Read(file),
                         path: CSharpSourceScanner.Relative(root, file)))))
             .Where(call => call.SyntaxTree.FilePath != "testsupport/TestTempRoot.cs")
-            .Where(call => !(call.SyntaxTree.FilePath == "backend.Tests/Architecture/TempRootHygieneGuardTests.cs"
+            .Where(call => !(call.SyntaxTree.FilePath == "backend.Tests/Guards/Architecture/TempRootHygieneGuardTests.cs"
                 && call.ToString() == "TestTempRoot.SweepStaleSuiteRoots(baseDirectory.Path, now)"))
             .Select(call => $"{call.SyntaxTree.FilePath}:{call.GetLocation().GetLineSpan().StartLinePosition.Line + 1}")
             .ToArray();

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Backend tests of the Orchestration area (AGT-4750).
+       Packages, production references and settings come from
+       ../Directory.Build.props. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Support\OrchestratorApi.Support.Tests.csproj" />
+  </ItemGroup>
+
+</Project>

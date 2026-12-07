@@ -132,7 +132,7 @@ pass.
 - Frontend: the Pulse trigger + progress + critical tile live in
   `app-wiki-pulse`; the maintenance-model editor is a row in the CLI admin
   panel. Both reuse `app-cli-model-selector` and `CliCatalogStore`.
-- Tests: `backend.Tests/WikiGradingServiceTests.cs` (real temp git repo, stub +
+- Tests: `backend.Tests/Agents/WikiGradingServiceTests.cs` (real temp git repo, stub +
   heuristic grader) and the Pulse critical-section coverage in
   `WikiPulseTests.cs`; `wiki-pulse.component.spec.ts` and a mocked Playwright
   spec for the trigger + critical tile.

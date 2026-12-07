@@ -32,7 +32,7 @@ minus one heartbeat interval). The drill does not change them.
 | Superseded coding generation | same | After resolution a replacement claim gets a new run and a higher fence; the old identity is not adopted, its completion is rejected, the card stays in `3-progress` for the replacement. |
 | Review attempt beyond expiry, exact identity | `task-server.Tests/RemoteReviewAuthorityTests.TunnelDrill.cs` | Review attempt re-adopted after server restart; the report settles once, replay returns the same report. |
 | Superseded review generation | same | Explicit re-fenced reclaim raises the fence; the old identity is `stale-authority` and its report is rejected. Review attempts produce a report, not a git result, so there is no branch to quarantine; the stale report is rejected at the authority boundary. |
-| Already-settled delivery needing integration resume | `backend.Tests/AutoReviewRestartDrillTests.cs` (AGT-2860, AGT-2936) | Integration resumes from the settled review and its sidecar or journal without paying for another review. |
+| Already-settled delivery needing integration resume | `backend.Tests/Runner/AutoReviewRestartDrillTests.cs` (AGT-2860, AGT-2936) | Integration resumes from the settled review and its sidecar or journal without paying for another review. |
 
 ## Run it
 
@@ -48,7 +48,7 @@ The script runs exactly these commands, each bounded by
 ```sh
 dotnet test runner.Tests --filter "FullyQualifiedName~AgentRunner.Tests.TunnelLossDrillTests"
 dotnet test task-server.Tests --filter "FullyQualifiedName~Tunnel_drill"
-dotnet test backend.Tests --filter "FullyQualifiedName~AutoReviewRestartDrillTests"
+dotnet test backend.Tests/OrchestratorApi.Tests.slnf --filter "FullyQualifiedName~AutoReviewRestartDrillTests"
 ```
 
 `TUNNEL_DRILL_REPORT_DIR` defaults to the repository's

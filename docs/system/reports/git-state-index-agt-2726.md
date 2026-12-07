@@ -77,7 +77,7 @@ p50/p95/spawn-rate plus per-repository index age, warning when
 
 ## Verification
 
-- `GitStateIndexServiceTests` (`backend.Tests/GitStateIndexServiceTests.cs`):
+- `GitStateIndexServiceTests` (`backend.Tests/Projects/GitStateIndexServiceTests.cs`):
   single-flight coalescing (a 300-trigger burst inside one debounce window
   produces at most 2 runs), a trigger arriving mid-run coalesces into exactly
   one rerun, a stale snapshot keeps serving reads during an in-flight run, the

@@ -379,7 +379,7 @@ poll interval is fixed and is not a `TagMaintenance` configuration key.
 
 ## Tests
 
-`backend.Tests/AreaTaxonomyTests.cs`, `AreaGlossaryDocumentTests.cs`,
+`backend.Tests/Tasks/AreaTaxonomyTests.cs`, `AreaGlossaryDocumentTests.cs`,
 `TagFilterTests.cs`, `AreaRegistryServiceTests.cs`,
 `AreaGlossaryServiceTests.cs`, `WorkbenchTagServiceTests.cs`,
 `WikiArticleTagsTests.cs`, `TagMaintenanceTests.cs`.

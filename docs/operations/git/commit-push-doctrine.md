@@ -155,7 +155,7 @@ Triggered by an operator finding: QS-85 (Quality Studio) completed with 42 attri
 - A non-fast-forward rejection is tracked per commit (`PushAttempts`, `PushNextRetryAtUtc`, `PushError`) and backs off through `CompletedPushSelectionPolicy.RejectionBackoff` (15 min / 1 h / 6 h) before the fourth rejection marks it `"push-rejected"` and stops retrying; the `managed-repo-push-failed` bus event now fires once, at that terminal transition, not per attempt.
 - `CompletedPushBackstopHostedService.RunOnceAsync` logs one summary line per cycle (cards scanned, commits pushed, cards already integrated, commits superseded, commits rejected) instead of a warning per rejected commit.
 - The task-detail Git pane's commit chain (`TaskCommitRoundsComponent`) renders a small badge for a commit the backstop permanently stopped pushing (`superseded` / `push-rejected`) or is currently backing off, so the state described above is visible on the card rather than only in the backend log.
-- Tests: `AutoPushStrategyTests` gained cases for superseded-commit skip, integrated-card skip, and the backoff-then-terminal sequence with a single bus event (`backend.Tests/AutoPushStrategyTests.cs`); `task-commit-rounds.component.spec.ts` covers the new badges.
+- Tests: `AutoPushStrategyTests` gained cases for superseded-commit skip, integrated-card skip, and the backoff-then-terminal sequence with a single bus event (`backend.Tests/Cross/AutoPushStrategyTests.cs`); `task-commit-rounds.component.spec.ts` covers the new badges.
 
 ### 2026-05-14 (this revision)
 

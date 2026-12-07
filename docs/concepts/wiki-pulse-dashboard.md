@@ -132,7 +132,7 @@ bar above stays unchanged; the LLM grade *supplements* it. See
   `ProjectDocsEndpoints` (before the `/wiki/files` catch-all).
 - Frontend: `app-wiki-pulse` (`features/project-detail/.../wiki-pulse/`) renders
   the view; the wiki section opens on it when no page is selected.
-- Tests: `backend.Tests/WikiPulseTests.cs` (real temp git repo),
+- Tests: `backend.Tests/Agents/WikiPulseTests.cs` (real temp git repo),
   `wiki-pulse.component.spec.ts`, and the wiki-section spec.
 
 ## 5.1 Lifecycle pages
