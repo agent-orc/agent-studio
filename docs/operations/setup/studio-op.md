@@ -31,6 +31,17 @@ studio-op --version
 Without a global install, run `node tools/studio-op/studio-op.mjs` in
 place of `studio-op`.
 
+On Windows 10 and 11, use Windows PowerShell 5.1. The CLI uses
+`powershell.exe` for file ACL checks and the resident signer pipe.
+
+```powershell
+npm.cmd install --global ./tools/studio-op
+studio-op.cmd --version
+```
+
+Use `studio-op.cmd` for the examples below when running them in Windows
+PowerShell.
+
 To give an agent session the runbooks, make the skill folder
 `.agents/skills/operator/` visible to it: sessions started in this repository
 find it through `AGENTS.md`; for other working directories, copy or link the
@@ -68,7 +79,22 @@ steps below set up a token by hand.
    chmod 600 ~/.config/agent-studio/operator-token
    ```
 
-   For an operator session use the file name `operator-session` instead.
+   On Windows, create the empty file first and then restrict its ACL before
+   pasting the secret into it. These commands apply to a new file.
+
+   ```powershell
+   $dir = Join-Path $env:USERPROFILE '.config\agent-studio'
+   New-Item -ItemType Directory -Force $dir | Out-Null
+   $file = Join-Path $dir 'operator-token'
+   New-Item -ItemType File $file -ErrorAction Stop | Out-Null
+   $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+   icacls $file /setowner "*${sid}"
+   icacls $file /inheritance:r /grant:r "*${sid}:(F)"
+   ```
+
+   After both `icacls` commands succeed, save the token as UTF-8 in the file
+   using a text editor that preserves the file ACL. For an operator session use
+   `operator-session` as the file name.
 3. Point `studio-op` at the installation in `~/.config/agent-studio/studio-op.json`:
 
    ```json
@@ -88,7 +114,7 @@ steps below set up a token by hand.
    studio-op auth status
    ```
 
-   It prints the file, its mode, the token kind and id (never the secret), the
+   It prints the file permissions, the token kind and id (never the secret), the
    identity check against Studio, the readable projects, the routes an operator
    credential never reaches, and what stays with the Owner.
 
@@ -102,13 +128,20 @@ Settings > Access. If a secret was exposed anywhere, revoke it at once.
 | Code | Meaning |
 |---|---|
 | `token-file-missing` | An HTTPS or non-loopback Studio and no token file, or the configured credential file does not exist. |
-| `token-file-permissions` | Group or others may access the file. Run `chmod 600` on it. |
-| `token-file-owner`, `token-file-not-regular` | The file belongs to another user, or is a link or directory. |
+| `token-file-permissions` | On Unix, run `chmod 600`. On Windows, follow the `icacls` hint. Only the current user, SYSTEM, and Administrators may have allow entries granting read or write. |
+| `token-file-owner` | The file must belong to the current user. On Windows, the refusal includes an `icacls /setowner` command. |
+| `token-file-not-regular` | Use a regular file. |
 | `token-file-empty`, `token-file-invalid` | The file is empty or holds more than one value. |
 | `token-environment-refused` | An environment variable other than `STUDIO_OP_TOKEN` or `AGENT_STUDIO_API_TOKEN` holds a token-shaped value. |
 | `token-argument-refused` | A `--token` option or a token-shaped argument was given. |
 | `token-requires-https` | A token would travel over plain HTTP to a non-loopback host, or `login` would receive a session that way. |
 | `device-key-permissions`, `device-key-owner`, `device-key-not-regular`, `device-key-invalid` | The `login` device key file is accessible to others, belongs to another user, is not a regular file, or holds no P-256 key. |
+
+In `auth status --json`, `credential.ownerOnly` reports the file permissions
+and `credential.ownedByUser` reports ownership, including on an ownership or
+permissions refusal. On Windows, `credential.mode` is null and both checks
+use the ACL. If the ACL cannot be read, the check results are null and
+selecting that credential file fails with `token-file-permissions`.
 
 A prompt, title or log text that contains a token-shaped value is refused with
 `token-in-content` (exit 2). Every line `studio-op` writes, including Studio
@@ -296,20 +329,26 @@ It:
    (`--no-qr` leaves the QR code out), so `--json` keeps stdout parseable;
 4. polls with a fresh DPoP proof at the interval Studio names, slowing down when Studio answers
    `slow-down`, until the Owner confirms or denies or the code expires;
-5. writes the session into `operator-session` (mode 600, through a temporary
-   file and a rename), sets `"credential": "operator-session"` in
+5. attaches the session to the signer, then writes `operator-session` through a
+   private temporary file and a rename. The file has mode 600 on Unix and an
+   owner-only ACL on Windows. The JSON `mode` field is null on Windows.
+   Login sets `"credential": "operator-session"` in
    `studio-op.json` when it selects another file, and reports the actor, the
    delegating Owner, the chosen end and the classes. The token is never printed;
    every later line masks it.
 
 A denied sign-in exits 13 (`sign-in-denied`), an expired code 14
-(`sign-in-expired`); an existing session file stays as it was. Login needs
+(`sign-in-expired`). A denial, expiration or attachment refusal preserves the
+existing session file. Login needs
 HTTPS or a loopback address (`token-requires-https`, exit 3). ES-4 keeps the
 private key only in resident memory. Commands and streams sign through a
 mode-600 socket or, on Windows, a named pipe with a user-only ACL (Windows
 PowerShell provides the transport). `operator-session-agent.json` stores only
 public connection metadata. `studio-op agent` runs a foreground signer for
-diagnostics; login starts and manages its own resident automatically. ES-5
+diagnostics. Login starts and manages its own resident automatically. If the
+resident signer for the current token cannot provide a DPoP proof, the command
+fails locally with `signer-unavailable`. Restart the signer or run
+`studio-op login`. ES-5
 certifies that session key with a persistent hardware device key before showing
 the code, when a platform provider is available. Login reports `tpm`,
 `secure-enclave` or a clear `memory` fallback, and `--json` reports the session's
@@ -490,8 +529,19 @@ MCP server is out of scope; one may wrap this CLI later.
 
 Run `node tools/studio-op/tools-contract.mjs` from the repository root, or
 `npm --prefix frontend run tools-contract`. The named check runs the declared
-file list serially with a 60-second per-test timeout. The broader
+file list serially with a 60-second per-test timeout and checks the reported
+platform skips. The broader
 `node --test tools/studio-op/test/*.test.mjs` command also runs the routing drill.
+
+For a Windows 11 check after integration, run these from the repository root in
+Windows PowerShell 5.1 with the Node version from `.nvmrc`.
+
+```powershell
+npm.cmd ci --prefix frontend
+node tools/studio-op/tools-contract.mjs
+node --test tools/studio-op/test/*.test.mjs
+```
+
 The end-to-end spec `frontend/e2e/operator/studio-op-operator-cli.spec.ts` runs
 every working-set operation against the prebuilt networked stack in its own
 `operator-cli` profile: `npm --prefix frontend run e2e -- e2e/operator/studio-op-operator-cli.spec.ts`.
