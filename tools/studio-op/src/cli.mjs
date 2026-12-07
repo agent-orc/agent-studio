@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseArgs, usage } from './args.mjs';
+import { GLOBAL_OPTIONS, parseArgs, usage } from './args.mjs';
 import { COMMANDS as EXISTING_COMMANDS } from './commands.mjs';
 import { workingSetCommands } from './working-set.mjs';
 import { CredentialError, configDirectory, readCredential, refuseTokenCarriers } from './credential.mjs';
@@ -17,8 +17,34 @@ export const DEFAULT_URL = 'http://127.0.0.1:5031';
 const CONFIG_KEYS = new Set(['url', 'credential', 'clientId', 'hardwareDeviceKeys', 'tokenFile']);
 const GROUPS = { auth: ['status'], deploy: ['plan'], host: ['drain', 'status', 'resume', 'set', 'reprobe'], log: ['append'], magazine: ['publish'], 'post-merge': ['lift-stop', 'run-again'], routing: ['drill', 'set-step'] };
 
+/** Options that may stand before the command name: the global options and --version. */
+const LEADING_OPTIONS = { ...GLOBAL_OPTIONS, version: 'boolean' };
+
+/**
+ * Moves the global options written before the command behind it, so
+ * `studio-op --json accept AGT-1` parses like `studio-op accept AGT-1 --json`.
+ * Any other option before the command is a usage error, never the help text.
+ */
+function leadingOptions(argv) {
+  let index = 0;
+  while (index < argv.length && argv[index].startsWith('--') && argv[index] !== '--') {
+    const [raw, inline] = argv[index].slice(2).split(/=(.*)/s, 2);
+    const kind = LEADING_OPTIONS[raw.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())];
+    if (!kind)
+      throw usage('unknown-option', `Unknown option --${raw} before the command. Write command options after the command, for example studio-op accept AGT-1 --json.`);
+    index += kind === 'string' && inline === undefined ? 2 : 1;
+  }
+  return { leading: argv.slice(0, index), tail: argv.slice(index) };
+}
+
 /** Splits argv into the command name and its arguments. */
 function commandOf(argv) {
+  const { leading, tail } = leadingOptions(argv);
+  const { name, rest } = commandName(tail);
+  return { name, rest: [...rest, ...leading.filter(option => option !== '--version')] };
+}
+
+function commandName(argv) {
   const [first, second] = argv;
   if (!first || first.startsWith('--')) return { name: null, rest: argv };
   if (GROUPS[first]) {
@@ -35,12 +61,11 @@ function originOf(value) {
   try { return new URL(value).origin; } catch { return value; }
 }
 
-function readConfig(directory, explicitFile) {
-  const file = explicitFile ?? path.join(directory, CONFIG_FILE);
+function readConfig(file, explicit) {
   let text;
   try { text = fs.readFileSync(file, 'utf8'); }
   catch (error) {
-    if (error.code === 'ENOENT' && !explicitFile) return {};
+    if (error.code === 'ENOENT' && !explicit) return {};
     throw usage('config-unreadable', `Cannot read ${file} (${error.code}).`);
   }
   let config;
@@ -61,7 +86,8 @@ export function helpText() {
   return [
     `studio-op ${VERSION}: operate Agent Studio from a coding-agent CLI or a terminal.`,
     '',
-    'Usage: studio-op <command> [arguments] [--json] [--url <studio url>]',
+    'Usage: studio-op <command> [arguments] [--json] [--url <studio url>] [--config <file>] [--token-file <file>]',
+    '       The global options may also stand before the command. studio-op --version prints the version.',
     '',
     ...Object.entries(COMMANDS).map(([name, command]) => `  studio-op ${name.padEnd(width)}  ${command.summary}`),
     '',
@@ -83,10 +109,13 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
   stderr = process.stderr } = {}) {
   const output = new Output({ stdout, stderr, json: argv.includes('--json') });
   for (const token of [env.STUDIO_OP_TOKEN, env.AGENT_STUDIO_API_TOKEN]) if (token) output.protect(token);
-  const { name, rest } = commandOf(argv);
+  let name = null;
   try {
     // Reject secret arguments and unexpected credential carriers before making requests.
     refuseTokenCarriers({ env, argv });
+    const parsed = commandOf(argv);
+    name = parsed.name;
+    const rest = parsed.rest;
     if (argv.includes('--version')) { stdout.write(`${VERSION}\n`); return EXIT.OK; }
     if (!name || name === 'help' || (argv.includes('--help') && !COMMANDS[name])) {
       stdout.write(`${helpText()}\n`);
@@ -98,7 +127,9 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
     if (options.help) { stdout.write(`studio-op ${name}: ${command.summary}\n`); return EXIT.OK; }
 
     const configDir = configDirectory(home);
-    const config = { ...readConfig(configDir, options.config ?? env.STUDIO_OP_CONFIG),
+    const explicitConfig = options.config ?? env.STUDIO_OP_CONFIG;
+    const configFile = explicitConfig ? path.resolve(explicitConfig) : path.join(configDir, CONFIG_FILE);
+    const config = { ...readConfig(configFile, Boolean(explicitConfig)),
       ...(options.tokenFile ? { tokenFile: path.resolve(options.tokenFile) } : {}) };
     const url = options.url ?? env.STUDIO_OP_URL ?? config.url ?? DEFAULT_URL;
     // `login` signs in without a credential; it never reads or sends the token file.
@@ -126,7 +157,10 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
       if (!command.local) throw error;
       clientError = error;
     }
-    const ctx = { client, clientError, output, home, configDir, config, url, credential };
+    // login needs to know which credential sources would outrank the session it writes.
+    const ctx = { client, clientError, output, home, configDir, configFile, config, url, credential,
+      tokenOverride: options.tokenFile ? '--token-file' : envToken !== undefined
+        ? (env.STUDIO_OP_TOKEN !== undefined ? 'STUDIO_OP_TOKEN' : 'AGENT_STUDIO_API_TOKEN') : null };
     const result = await command.run(ctx, positionals, options);
     if (result.streamed) return result.exitCode ?? EXIT.OK;
     output.result(name, result.data ?? {}, result.text, result.ok ?? true);
@@ -138,9 +172,8 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
       return EXIT.CREDENTIAL;
     }
     if (error instanceof OperationError) {
-      const protocol = COMMANDS[name]?.taskProtocol && !(name === 'watch' && ['--decisions', '--session', '--from-start', '--after', '--take-over'].some(flag => argv.includes(flag)));
-      if (protocol && (error.status || error.code === 'accept-refused' || error.exitCode === EXIT.NOT_FOUND))
-        error.exitCode = error.status === 404 || error.exitCode === EXIT.NOT_FOUND ? 3 : 4;
+      // Every command uses the one table in exit-codes.mjs (AGT-4734); the board commands no
+      // longer fold a 404 into 3 and every other refusal into 4.
       const extra = error.status ? { status: error.status, answer: error.body } : (error.body ?? {});
       if (COMMANDS[name]?.taskProtocol) {
         const detail = error.body?.detailText ?? [error.body?.message, error.body?.error, error.body?.reason, error.body ? JSON.stringify(error.body) : error.message].filter(Boolean).join('\n');

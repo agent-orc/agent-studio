@@ -1,11 +1,11 @@
 // The board-oriented operator commands share the existing client and write fence.
 import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { cardWrite, previewRoute, readCard, watchPathFor } from './commands.mjs';
-import { usage, positiveInteger } from './args.mjs';
-import { OperationError } from './studio.mjs';
+import { CLI_TYPES, cardWrite, checkedText, previewRoute, readCard, readText, watchPathFor } from './commands.mjs';
+import { usage, positiveInteger, required } from './args.mjs';
+import { OperationError, failure } from './studio.mjs';
 import { EXIT } from './exit-codes.mjs';
-import { acquireLocalLock } from './watch.mjs';
+import { acquireLocalLock, keepLease } from './watch.mjs';
 import { isTokenShaped } from './credential.mjs';
 import { claimsText, queueText, readClaims, readQueue } from './queue.mjs';
 
@@ -31,8 +31,25 @@ function laneOf(value) {
   if (!match) throw usage('invalid-lane', `Unknown lane ${value}. Use a lane name or its full state.`);
   return match[1];
 }
+/** Runs `act` over `items` with at most `limit` requests in flight; results keep the input order. */
+async function mapLimit(items, limit, act) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const index = next++; results[index] = await act(items[index], index); } };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+// snap read 31 s against the live Studio one request after another (AGT-4734).
+const READ_PARALLELISM = 6;
+
 async function board(ctx) {
-  const grouped = await ctx.client.request('GET', '/api/tasks/grouped');
+  const answer = await ctx.client.send('GET', '/api/tasks/grouped');
+  // Right after a restart the board answers 202 while the index warms; that answer holds no cards.
+  if (answer.status === 202)
+    throw new OperationError('task-index-warming', 'Studio is still indexing cards; read the board again shortly.',
+      { exitCode: EXIT.CONFLICT, status: 202, body: answer.body });
+  if (answer.status < 200 || answer.status >= 300) throw failure('GET', '/api/tasks/grouped', answer);
+  const grouped = answer.body ?? {};
   return Object.entries(grouped).flatMap(([lane, cards]) => lane !== 'review' && Array.isArray(cards)
     ? cards.map(card => ({ ...card, state: card.state ?? lanes[lane] ?? lane })) : []);
 }
@@ -62,12 +79,12 @@ async function batch(keys, act) {
   }
   return result({ items }, items.map(item => `${item.key} done`).join('\n'));
 }
-async function dependencies(ctx, key, dependsOn, project) {
+async function dependencies(ctx, key, dependsOn, project, relatedTo = undefined) {
   const card = await readCard(ctx, key, project);
   // /references replaces all relations. Preserve unrelated edges and fence the read too.
   const references = card.references ?? {};
   return cardWrite(ctx, key, project ?? card.projectName, 'PUT', '/references', {
-    ...references, dependsOn, expectedReferences: references,
+    ...references, dependsOn, ...(relatedTo === undefined ? {} : { relatedTo }), expectedReferences: references,
   });
 }
 // The claim scan's Ready order (GET /api/tasks/ready-queue), not the board's project-by-project lane.
@@ -118,21 +135,20 @@ async function snapshot(ctx) {
     board(ctx), ctx.client.request('GET', '/api/operator/batch-triage'), ctx.client.request('GET', '/api/watch-paths'),
     ctx.client.request('GET', '/api/tasks/archive', { query: { limit: 1 } }),
   ]);
-  const gates = [];
-  for (const project of paths) {
-    const state = await ctx.client.request('GET', `/api/projects/${enc(project.name)}/batch-gate/state`);
-    gates.push({ project: project.name, slots: state.gateSlots ?? null, pending: state.pending ?? [] });
-  }
   const counts = Object.fromEntries(Object.values(lanes).map(lane => [lane, cards.filter(card => card.state === lane).length]));
   counts[lanes.archive] = archive.total;
   const progress = cards.filter(card => card.state === lanes.progress).map(summary);
-  const escalated = [];
+  // Gate states and the full escalation details are independent reads: a bounded number run at once.
+  const gates = await mapLimit(paths, READ_PARALLELISM, async project => {
+    const state = await ctx.client.request('GET', `/api/projects/${enc(project.name)}/batch-gate/state`);
+    return { project: project.name, slots: state.gateSlots ?? null, pending: state.pending ?? [] };
+  });
   // Board park summaries truncate reasons; use the full detail contract.
-  for (const item of cards.filter(card => card.state === lanes.escalated)) {
+  const escalated = await mapLimit(cards.filter(card => card.state === lanes.escalated), READ_PARALLELISM, async item => {
     const card = await readCard(ctx, keyOf(item), item.projectName);
-    escalated.push({ key: keyOf(card), date: card.parkedBlocker?.parkedAt ?? card.enteredLaneAt ?? null,
-      reason: firstLine(card.parkedBlocker?.reason ?? card.reviewProjection?.decisionRequired?.reason) });
-  }
+    return { key: keyOf(card), date: card.parkedBlocker?.parkedAt ?? card.enteredLaneAt ?? null,
+      reason: firstLine(card.parkedBlocker?.reason ?? card.reviewProjection?.decisionRequired?.reason) };
+  });
   const acceptedReview = cards.filter(card => card.state === lanes.humanReview && card.orchestratorVerdict === 'accept').map(summary);
   return { counts, progress, escalated, acceptedReview, gates,
     batches: (triage.projects ?? []).flatMap(project => (project.flights ?? []).map(flight => ({ project: project.project, ...flight }))) };
@@ -146,6 +162,16 @@ function jsonFile(file) {
   try { return JSON.parse(value); }
   catch { throw usage('invalid-json', `${file} must contain valid JSON.`); }
 }
+// A stable card key such as AGT-4732; bulk dependsOn and relatedTo may name an existing card with one.
+const CARD_KEY = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
+// A card of an earlier, interrupted create run with the same title is reused for this long (AGT-4734).
+const REUSE_WINDOW_MS = 24 * 3600_000;
+// Server and local clocks may differ; a lost create answer is looked up from this far back.
+const CLOCK_SKEW_MS = 5 * 60_000;
+const CREATE_RETRIES = 2;
+const CREATION_SOURCE = 'operator-agent';
+const RELATIONS = ['dependsOn', 'relatedTo'];
+
 function validateCards(input) {
   const cards = Array.isArray(input) ? input : input?.cards;
   if (!Array.isArray(cards) || !cards.length) throw usage('invalid-cards', 'The file must contain a nonempty array of cards, or {"cards": [...]} .');
@@ -155,54 +181,169 @@ function validateCards(input) {
       throw usage('invalid-card', `Card ${index + 1} needs a title and project.`);
     card.localId = card.id ?? String(index + 1);
     if (typeof card.localId !== 'string' || byId.has(card.localId)) throw usage('invalid-local-id', 'Card local ids must be unique strings.');
-    if (card.dependsOn !== undefined && (!Array.isArray(card.dependsOn) || card.dependsOn.some(key => typeof key !== 'string')))
-      throw usage('invalid-dependencies', `${card.localId}: dependsOn must be an array of local ids.`);
+    for (const relation of RELATIONS)
+      if (card[relation] !== undefined && (!Array.isArray(card[relation]) || card[relation].some(key => typeof key !== 'string')))
+        throw usage('invalid-dependencies', `${card.localId}: ${relation} must be an array of local ids or card keys.`);
     byId.set(card.localId, card);
   }
+  // A name that is not a local id of this file must be the key of an existing card.
+  for (const card of cards) for (const relation of RELATIONS) for (const id of card[relation] ?? [])
+    if (!byId.has(id) && !CARD_KEY.test(id))
+      throw usage('unknown-local-id', `${card.localId} names ${id} in ${relation}: neither a local id of this file nor a card key such as AGT-12.`);
   const visiting = new Set();
   const visited = new Set();
   function visit(card) {
     if (visiting.has(card.localId)) throw usage('dependency-cycle', 'The input cards contain a dependency cycle.');
     if (visited.has(card.localId)) return;
     visiting.add(card.localId);
-    for (const id of card.dependsOn ?? []) {
-      if (!byId.has(id)) throw usage('unknown-local-id', `${card.localId} depends on unknown local id ${id}.`);
-      visit(byId.get(id));
-    }
+    for (const id of card.dependsOn ?? []) if (byId.has(id)) visit(byId.get(id));
     visiting.delete(card.localId); visited.add(card.localId);
   }
   cards.forEach(visit);
-  return cards;
+  return { cards, external: [...new Set(cards.flatMap(card => RELATIONS.flatMap(relation => card[relation] ?? []))
+    .filter(id => !byId.has(id)))] };
 }
+
+/** The stable key of every existing card a file names, read before the first write. */
+async function existingKeys(ctx, keys) {
+  return new Map(await mapLimit(keys, READ_PARALLELISM, async key => {
+    try { return [key, keyOf(await readCard(ctx, key))]; }
+    catch (error) {
+      if (error.status !== 404) throw error;
+      throw new OperationError('unknown-card', `${key} does not exist or is not readable; nothing was created.`,
+        { exitCode: EXIT.NOT_FOUND, status: 404, body: error.body });
+    }
+  }));
+}
+
+/**
+ * A card that studio-op created earlier with this title in this project, or
+ * null: created by an operator agent since `since`, in one of `inLanes` when
+ * given, and not one of `taken`. Studio has no idempotency key on create, so
+ * title, project, creation source and time identify an earlier attempt.
+ */
+function earlierCard(cards, { title, project, since, inLanes = null, taken = new Set() }) {
+  return cards.filter(card => card.title === title && sameKey(card.projectName, project)
+    && card.creationSource === CREATION_SOURCE && utcTime(card.createdAt) >= since
+    && (!inLanes || inLanes.includes(card.state)) && !taken.has(String(keyOf(card)).toLowerCase()))
+    .sort((left, right) => utcTime(left.createdAt) - utcTime(right.createdAt))[0] ?? null;
+}
+
+/** Studio writes UTC times, some without a zone; Date.parse would read those as local time. */
+function utcTime(value) {
+  const text = String(value ?? '');
+  return Date.parse(/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(text) ? text : `${text}Z`);
+}
+
+/**
+ * Creates one card and returns its stable key. The create route answers
+ * `{ id, routing }` without the key, so the key is read from the card detail.
+ * When the answer is lost (timeout, unreachable, 5xx), the card may exist
+ * already: studio-op looks for it before it sends the create again.
+ */
+async function postCard(ctx, body, project, taken) {
+  const since = Date.now() - CLOCK_SKEW_MS;
+  let answer;
+  for (let attempt = 0; ; attempt++) {
+    try { answer = await ctx.client.request('POST', '/api/tasks/', { body }); break; }
+    catch (error) {
+      if (!(error instanceof OperationError) || !(error.exitCode === EXIT.UNREACHABLE || error.status >= 500)) throw error;
+      const earlier = earlierCard(await board(ctx), { title: body.title, project, since, taken });
+      if (earlier) {
+        ctx.output.note(`The create answer for "${body.title}" was lost (${error.code}); Studio has it as ${keyOf(earlier)}.`);
+        return { key: keyOf(earlier), id: earlier.id, recovered: true };
+      }
+      if (attempt >= CREATE_RETRIES) throw error;
+      ctx.output.note(`Create of "${body.title}" failed (${error.code}) and Studio has no such card; sending it again.`);
+    }
+  }
+  const key = answer?.key ?? (answer?.id ? keyOf(await readCard(ctx, answer.id, project)) : null);
+  if (!key) throw new OperationError('created-key-missing', 'Studio created the card but its stable key could not be read.', { body: { answer } });
+  return { key, id: answer.id, answer };
+}
+
+function createBody(fields, watchPath, targetState) {
+  return {
+    id: fields.id, title: fields.title, watchPath, targetState, mode: fields.mode, taskType: fields.type ?? 'chore',
+    thinkingLevel: fields.level, model: fields.model, promptMarkdown: fields.prompt,
+    ...(fields.cli ? { agent: fields.cli, cliType: fields.cli } : {}),
+    creationSource: CREATION_SOURCE, createdBy: 'studio-op',
+  };
+}
+
 async function createCards(ctx, file) {
-  const cards = validateCards(jsonFile(file));
+  const { cards, external } = validateCards(jsonFile(file));
   const projects = new Map();
-  // Resolve every project before the first mutation.
+  // Resolve every project and every named existing card before the first mutation.
   for (const card of cards) if (!projects.has(card.project)) projects.set(card.project, await watchPathFor(ctx, card.project));
+  const existing = await existingKeys(ctx, external);
   const created = [];
   try {
+    // A rerun after an interrupted run reuses the cards that run left in Backlog or Ready instead of duplicating them.
+    const before = await board(ctx);
+    const taken = new Set();
     for (const card of cards) {
-      const answer = await ctx.client.request('POST', '/api/tasks/', { body: {
-        title: card.title, watchPath: projects.get(card.project).path, targetState: '0-backlog',
-        mode: card.mode, taskType: card.type ?? 'chore', thinkingLevel: card.level,
-        cliType: card.cli, agent: card.cli, model: card.model, promptMarkdown: card.prompt,
-        creationSource: 'operator-agent', createdBy: 'studio-op',
-      } });
-      const key = answer.taskKey ?? answer.key;
-      if (!key) throw new OperationError('created-key-missing', 'The create response has no stable task key; created cards remain in Backlog.', { body: { answer } });
-      created.push({ localId: card.localId, key, project: projects.get(card.project).name });
+      const project = projects.get(card.project);
+      const earlier = earlierCard(before, { title: card.title, project: project.name, since: Date.now() - REUSE_WINDOW_MS,
+        inLanes: [lanes.backlog, lanes.ready], taken });
+      const made = earlier ? { key: keyOf(earlier), reused: true }
+        // File ids are local labels; they never become storage slugs.
+        : await postCard(ctx, createBody({ ...card, id: undefined }, project.path, lanes.backlog), project.name, taken);
+      taken.add(String(made.key).toLowerCase());
+      created.push({ localId: card.localId, key: made.key, project: project.name,
+        ...(made.reused ? { reused: true } : {}), ...(made.recovered ? { recovered: true } : {}) });
     }
-    const keys = new Map(created.map(item => [item.localId, item.key]));
+    const keys = new Map([...existing, ...created.map(item => [item.localId, item.key])]);
     // Every card exists before references are set. No card reaches Ready before all edges exist.
-    for (const card of cards) await dependencies(ctx, keys.get(card.localId), (card.dependsOn ?? []).map(id => keys.get(id)), projects.get(card.project).name);
+    for (const card of cards) await dependencies(ctx, keys.get(card.localId), (card.dependsOn ?? []).map(id => keys.get(id)),
+      projects.get(card.project).name, card.relatedTo?.map(id => keys.get(id)));
     for (const project of projects.keys()) await top(ctx, created.filter(card => card.project === projects.get(project).name).map(card => card.key), projects.get(project).name);
   } catch (error) {
     if (error instanceof OperationError) error.body = { ...(error.body ?? {}), created,
-      recovery: 'Inspect the created keys before retrying; create is not transactional and does not roll back.' };
+      recovery: 'Run the same file again: it reuses the cards listed in created instead of creating them twice.' };
     throw error;
   }
-  return result({ cards: created }, created.map(card => `${card.localId} -> ${card.key} Ready`).join('\n'));
+  return result({ cards: created }, created.map(card =>
+    `${card.localId} -> ${card.key} Ready${card.reused ? ' (reused from an earlier run)' : ''}`).join('\n'));
 }
+
+/** `create --project P --title T`: one card, with the bulk file's route and dependency fields. */
+async function createOne(ctx, options) {
+  const project = required(options, 'project');
+  const title = checkedText(required(options, 'title'), 'title');
+  const prompt = options.promptFile ? readText(options.promptFile, 'prompt-file') : undefined;
+  if (options.type && !['bug', 'feature', 'chore'].includes(options.type))
+    throw usage('invalid-option', '--type must be bug, feature or chore.');
+  if (options.cli && !CLI_TYPES.includes(options.cli)) throw usage('invalid-option', `--cli must be ${CLI_TYPES.join(', ')}.`);
+  const named = options.dependsOn ?? [];
+  if (named.some(key => !CARD_KEY.test(key))) throw usage('invalid-option', '--depends-on takes a card key such as AGT-12.');
+  const target = await watchPathFor(ctx, project);
+  const dependsOn = [...(await existingKeys(ctx, [...new Set(named)])).values()];
+  const lane = options.ready ? lanes.ready : lanes.backlog;
+  // The create route's `project` takes an id, short code or path, not a display name, so the
+  // card goes to the readable project's resolved watch path. A card with dependencies reaches
+  // Ready only after its edges exist.
+  const made = await postCard(ctx, createBody({ id: options.id, title, type: options.type, cli: options.cli, mode: options.mode,
+    model: options.model, level: options.thinking, prompt }, target.path, dependsOn.length ? lanes.backlog : lane), target.name, new Set());
+  try {
+    if (dependsOn.length) {
+      await dependencies(ctx, made.key, dependsOn, target.name);
+      if (options.ready) await cardWrite(ctx, made.key, target.name, 'POST', '/move', { targetState: lanes.ready });
+    }
+  } catch (error) {
+    if (error instanceof OperationError) error.body = { ...(error.body ?? {}), created: [{ key: made.key, project: target.name }] };
+    throw error;
+  }
+  return result({ project: target.name, lane, key: made.key, dependsOn, answer: made.answer ?? { id: made.id } },
+    `Created ${made.key} in ${lane} of ${target.name}${dependsOn.length ? `, depends on ${dependsOn.join(', ')}` : ''}.`);
+}
+
+// The runner refreshes the 5-minute repository preflight proof only while it claims, so a stale
+// proof follows a stall instead of causing it (AGT-4734). Studio before AGT-4734 says "awaiting delivery proof".
+const STALE_PREFLIGHT = /(preflight is missing or stale); awaiting delivery proof/;
+const isStalePreflight = reason => reason.class === 'admission' && /preflight is missing or stale/.test(reason.reason ?? '');
+/** Dependency waits first, a stale preflight proof last, the published order otherwise. */
+const blockRank = reason => reason.class === 'dependency' ? 0 : isStalePreflight(reason) ? 2 : 1;
 
 async function why(ctx, key, project) {
   const card = await readCard(ctx, key, project);
@@ -211,7 +352,9 @@ async function why(ctx, key, project) {
   const capacity = await ctx.client.request('GET', '/api/operator/coding-capacity');
   const pool = (capacity.projects ?? []).find(pool => sameKey(pool.project, project ?? card.projectName));
   const entry = (pool?.cards ?? capacity.fleet?.cards ?? []).find(item => sameKey(item.cardKey, keyOf(card)));
-  const reasons = [...(entry?.blocks ?? [])];
+  const reasons = (entry?.blocks ?? []).map(block => ({ ...block, reason: String(block.reason ?? '').replace(STALE_PREFLIGHT, '$1; refreshes on the next claim') }))
+    .map((block, index) => ({ block, index })).sort((left, right) => blockRank(left.block) - blockRank(right.block) || left.index - right.index)
+    .map(item => item.block);
   if (pool && pool.freeSlots === 0) reasons.push({ class: 'slot', reason: `${pool.usedSlots}/${pool.totalSlots} coding slots used in ${pool.project}.` });
   if (!entry) reasons.push({ class: 'unknown', reason: 'The card is absent from the published coding-capacity snapshot; read it again after the board refresh.' });
   if (!reasons.length) reasons.push({ class: 'unexplained', reason: 'No published blocker; claimable capacity is a snapshot, not a dispatch permit. Check runner mode and the next pickup tick.' });
@@ -256,7 +399,13 @@ async function raw(ctx, method, args) {
   return result({ answer }, textOf(answer));
 }
 
+const RECONNECT_MAX_MS = 30_000;
+/** A read the next poll may repeat: Studio unreachable, a 5xx answer, or the index still warming. */
+const transient = error => error instanceof OperationError
+  && (error.exitCode === EXIT.UNREACHABLE || error.status >= 500 || error.code === 'task-index-warming');
+
 // Snapshot polling covers ordinary lane changes, which the decision stream omits.
+// Ctrl-C (SIGINT), SIGTERM and --timeout end it with exit 0; a lost lease ends it with 28.
 export async function watchBoard(ctx, options) {
   ctx.output.jsonLines = true;
   const interval = positiveInteger(options.interval ?? '2', 'interval', { max: 3600 });
@@ -267,9 +416,8 @@ export async function watchBoard(ctx, options) {
   const timer = timeout === null ? null : setTimeout(stop, timeout * 1000);
   let lock = null;
   let lease = null;
-  let heartbeatError = null;
-  let heartbeat = null;
-  let heartbeatRequest = Promise.resolve();
+  let keeper = null;
+  let leaseLost = null;
   let previousCards = null;
   let previousRed = null;
   function emit(event) {
@@ -277,22 +425,33 @@ export async function watchBoard(ctx, options) {
       : `${event.time} ${event.type} ${event.key ?? event.batchId} ${event.from ? `${event.from} -> ` : ''}${event.to ?? event.reason ?? ''}`;
     ctx.output.stdout.write(ctx.output.clean(`${line}\n`));
   }
+  const pause = ms => delay(ms, null, { signal: controller.signal }).catch(error => { if (error.name !== 'AbortError') throw error; });
   try {
     lock = acquireLocalLock(ctx.configDir, { origin: ctx.client.base.origin, session: 'board-watch' });
     const granted = await ctx.client.request('POST', '/api/operator/watcher/lease', { body: { session: 'board-watch', takeOver: false } });
     lease = granted.lease;
     lock.update({ leaseId: lease.leaseId });
-    const renew = () => {
-      heartbeat = setTimeout(() => {
-        heartbeatRequest = ctx.client.request('POST', `/api/operator/watcher/lease/${enc(lease.leaseId)}/heartbeat`)
-          .then(() => { if (!controller.signal.aborted) renew(); })
-          .catch(error => { heartbeatError = error; stop(); });
-      }, lease.heartbeatSeconds * 1000);
-    };
-    renew();
+    keeper = keepLease(ctx.client, lease, { output: ctx.output, onLost: ({ code, held }) => {
+      if (!held) lease = null;
+      ctx.output.note(`The watcher lease is lost (${code}).`);
+      leaseLost = code;
+      stop();
+    } });
     ctx.output.note('Watching lane, escalation and gate changes.');
+    let backoff = 0;
     while (!controller.signal.aborted) {
-      const [cards, triage] = await Promise.all([board(ctx), ctx.client.request('GET', '/api/operator/batch-triage')]);
+      let cards, triage;
+      try {
+        [cards, triage] = await Promise.all([board(ctx), ctx.client.request('GET', '/api/operator/batch-triage')]);
+      } catch (error) {
+        if (!transient(error) || controller.signal.aborted) throw error;
+        // Keep the last snapshot as the baseline, so the next good read reports what changed meanwhile.
+        backoff = Math.min(Math.max(backoff * 2, interval * 1000), RECONNECT_MAX_MS);
+        ctx.output.note(`Board read failed (${error.code}); reading again in ${Math.round(backoff / 1000)} s.`);
+        await pause(backoff);
+        continue;
+      }
+      backoff = 0;
       const current = new Map(cards.map(card => [`${card.projectName}:${keyOf(card)}`, card]));
       const now = new Date().toISOString();
       if (previousCards) for (const [id, card] of current) {
@@ -308,7 +467,12 @@ export async function watchBoard(ctx, options) {
         try {
           const card = await readCard(ctx, keyOf(previous), previous.projectName);
           if (card.state !== previous.state) emit({ time: now, type: 'lane.changed', key: keyOf(card), project: card.projectName, from: previous.state, to: card.state });
-        } catch (error) { if (error.status !== 404) throw error; }
+        } catch (error) {
+          if (error.status === 404) continue;
+          // The card is read again with the next snapshot, where it is still missing.
+          if (transient(error)) { current.set(id, previous); continue; }
+          throw error;
+        }
       }
       const red = new Map();
       for (const project of triage.projects ?? []) for (const flight of project.flights ?? []) {
@@ -324,13 +488,17 @@ export async function watchBoard(ctx, options) {
         if (previousRed && !previousRed.has(id)) emit({ time: now, type: 'gate.red', project: project.project, key: member.taskKey, reason: member.nextOperation?.reason ?? member.status });
       }
       previousCards = current; previousRed = red;
-      if (!controller.signal.aborted) await delay(interval * 1000, null, { signal: controller.signal }).catch(error => { if (error.name !== 'AbortError') throw error; });
+      if (!controller.signal.aborted) await pause(interval * 1000);
     }
-    if (heartbeatError) throw heartbeatError;
+    if (leaseLost) {
+      ctx.output.error('watch', { code: leaseLost, message: `The watcher lease is lost (${leaseLost}); the board watch stopped.`,
+        exitCode: EXIT.WATCHER_LEASE_LOST });
+      return { streamed: true, exitCode: EXIT.WATCHER_LEASE_LOST };
+    }
     return { streamed: true };
   } finally {
-    stop(); clearTimeout(timer); clearTimeout(heartbeat);
-    await heartbeatRequest;
+    stop(); clearTimeout(timer);
+    await keeper?.stop();
     process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop);
     if (lease) {
       try { await ctx.client.request('DELETE', `/api/operator/watcher/lease/${enc(lease.leaseId)}`); }
@@ -421,12 +589,13 @@ export function workingSetCommands(existing) {
       const answer = await cardWrite(ctx, key, options.project, 'POST', '/move', { targetState: '6-completed', operatorOverride: true, reason });
       return result({ key, answer }, `Accepted ${key}: ${reason}`);
     }, { project: 'string' }),
-    create: { ...existing.create, taskProtocol: true,
-      run(ctx, args, options) {
-        if (!args.length) return existing.create.run(ctx, args, options);
+    create: command('Create a card (--project, --title; in Ready with --ready), or every card of a JSON file: create FILE.',
+      (ctx, args, options) => {
+        if (!args.length) return createOne(ctx, options);
         if (args.length !== 1) throw usage('unexpected-argument', 'create FILE');
         return createCards(ctx, args[0]);
-      } },
+      }, { ready: 'boolean', project: 'string', title: 'string', promptFile: 'string', type: 'string', cli: 'string',
+        id: 'string', mode: 'string', model: 'string', thinking: 'string', dependsOn: 'list' }),
     quota: command('Subscription usage percent and reset times.', async ctx => {
       const { quota = [] } = await ctx.client.request('GET', '/api/operator/capacity');
       const subscriptions = quota.flatMap(item => {

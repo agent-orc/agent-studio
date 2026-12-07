@@ -27,7 +27,7 @@ after(async () => {
 });
 
 /** A Studio that answers one sign-in: the start, then the scripted poll answers in order. */
-async function signInStudio(polls, sessionStatus = null) {
+async function signInStudio(polls, sessionStatus = null, { decisions = 200 } = {}) {
   const requests = [];
   const server = http.createServer((req, res) => {
     let body = '';
@@ -43,7 +43,7 @@ async function signInStudio(polls, sessionStatus = null) {
       if (req.method === 'POST' && req.url === '/api/auth/operator-sign-in/poll')
         return send(200, polls.shift() ?? { status: 'expired', interval: 1 });
       if (req.method === 'GET' && req.url.startsWith('/api/operator/decisions'))
-        return send(200, { events: [], cursor: '0' });
+        return decisions === 200 ? send(200, { events: [], cursor: '0' }) : send(decisions, { error: 'permission-denied' });
       if (req.method === 'GET' && req.url === '/api/auth/operator-session/status' && sessionStatus)
         return send(200, sessionStatus);
       if (req.method === 'GET' && req.url === '/api/watch-paths') return send(200, [{ name: 'Demo App', path: '/demo/app' }]);
@@ -290,4 +290,81 @@ for (const outcome of ['hardware', 'signing-fails', 'http-error', 'transport-err
     assert.equal(fs.readFileSync(path.join(configDir, 'operator-session'), 'utf8').trim(), token);
     assert.ok(notes.some(note => note.includes('Code:')));
   } finally { await stopAgent(configDir); }
+});
+
+const sessionPoll = session => ({ status: 'session', interval: 1, token: session, sessionId: session.split('.')[1],
+  actor: 'operator-agent:opa_1/session:x', delegatedBy: 'human:owner', expiresAt: new Date(Date.now() + 3600_000).toISOString() });
+const noHardware = { win32: false, darwin: false, linux: false };
+
+// AGT-4734 items 3 and 18: a tokenFile in the config outranked the new session, and login still said it switched.
+test('login makes the session the active credential: it removes a tokenFile and says which credential is active', async () => {
+  const session = fakeToken('oas');
+  const studio = await signInStudio([sessionPoll(session)]);
+  const home = makeHome();
+  const folder = path.join(home, '.config', 'agent-studio');
+  writePrivateFile(path.join(folder, 'api-token'), `${fakeToken('api')}\n`);
+  fs.writeFileSync(path.join(folder, 'studio-op.json'), JSON.stringify({ tokenFile: 'api-token', clientId: 'workstation', hardwareDeviceKeys: noHardware }));
+  const result = await run(['login', '--no-qr', '--json'], home, studio.url);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.json.removedTokenFile, 'api-token');
+  assert.deepEqual(result.json.activeCredential, { name: 'operator-session', file: path.join(folder, 'operator-session') });
+  const saved = JSON.parse(fs.readFileSync(path.join(folder, 'studio-op.json'), 'utf8'));
+  assert.deepEqual(saved, { clientId: 'workstation', hardwareDeviceKeys: noHardware, url: studio.url, credential: 'operator-session' });
+  const status = await run(['auth', 'status', '--json'], home, studio.url);
+  assert.equal(status.code, 0, status.stderr);
+  assert.equal(status.json.credential.name, 'operator-session');
+  assert.equal(status.json.credential.prefix, 'oas');
+
+  const text = await run(['login', '--no-qr'], home, (await signInStudio([sessionPoll(fakeToken('oas'))])).url);
+  assert.equal(text.code, 0, text.stderr);
+  assert.match(text.stdout, /Active credential: operator-session \(.*operator-session\), selected in .*studio-op\.json\./);
+});
+
+test('login updates the config file STUDIO_OP_CONFIG names and leaves the default config alone', async () => {
+  const studio = await signInStudio([sessionPoll(fakeToken('oas'))]);
+  const home = makeHome();
+  const folder = path.join(home, '.config', 'agent-studio');
+  const explicit = path.join(home, 'connection.json');
+  writePrivateFile(path.join(home, 'api-token'), `${fakeToken('api')}\n`);
+  fs.writeFileSync(explicit, JSON.stringify({ url: studio.url, tokenFile: 'api-token', hardwareDeviceKeys: noHardware }));
+  const result = await run(['login', '--no-qr', '--json'], home, studio.url, { STUDIO_OP_CONFIG: explicit });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.json.configFile, explicit);
+  assert.deepEqual(JSON.parse(fs.readFileSync(explicit, 'utf8')), { url: studio.url, hardwareDeviceKeys: noHardware, credential: 'operator-session' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder, 'studio-op.json'), 'utf8')), { url: studio.url },
+    'the default config is not overwritten with the explicit one');
+  const status = await run(['auth', 'status', '--json'], home, studio.url, { STUDIO_OP_CONFIG: explicit });
+  assert.equal(status.json.credential.name, 'operator-session');
+});
+
+test('login refuses before any request when a token variable or --token-file would outrank the session', async () => {
+  const studio = await signInStudio([sessionPoll(fakeToken('oas'))]);
+  const home = makeHome();
+  const tokenFile = path.join(home, 'api-token');
+  writePrivateFile(tokenFile, `${fakeToken('api')}\n`);
+  for (const [args, env, source] of [[['login', '--no-qr', '--json'], { STUDIO_OP_TOKEN: fakeToken('api') }, 'STUDIO_OP_TOKEN'],
+    [['login', '--no-qr', '--token-file', tokenFile, '--json'], {}, '--token-file']]) {
+    const refused = await run(args, home, studio.url, env);
+    assert.equal(refused.code, 2, refused.stdout + refused.stderr);
+    assert.equal(refused.json.error, 'login-credential-outranked');
+    assert.ok(refused.json.message.includes(source), refused.json.message);
+  }
+  assert.equal(studio.requests.length, 0);
+  assert.equal(fs.existsSync(path.join(home, '.config', 'agent-studio', 'operator-session')), false);
+});
+
+// AGT-4734 item 19: an operator agent without a role binding signs in, and then every read is refused.
+test('login and auth status name a missing role binding of the operator agent', async () => {
+  const studio = await signInStudio([sessionPoll(fakeToken('oas'))], null, { decisions: 403 });
+  const home = makeHome();
+  fs.writeFileSync(path.join(home, '.config', 'agent-studio', 'studio-op.json'), JSON.stringify({ hardwareDeviceKeys: noHardware }));
+  const result = await run(['login', '--no-qr', '--json'], home, studio.url);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.json.roleBinding, 'missing');
+  assert.match(result.stderr, /Settings > Access > Role bindings: role Operator agent, workspace scope/);
+  const probe = studio.requests.find(request => request.path.startsWith('/api/operator/decisions'));
+  assert.ok(probe.authorization && probe.proof, 'the probe reads with the new, signed session');
+  const status = await run(['auth', 'status'], home, studio.url);
+  assert.equal(status.code, 4);
+  assert.match(status.stdout, /Server: {6}not authenticated \(permission-denied\)\nHint: {8}Studio refused the read with 403/);
 });
