@@ -2430,7 +2430,7 @@ public sealed partial class AttemptAuthorityService
                 else if (Same(reported.Kind, AgentStudio.TaskServer.Contracts.RunnerAttemptKinds.Review))
                 {
                     result = ReAdoptReviewLocked(
-                        reported, runnerId, hostId, expiresAt, now, out var adopted);
+                        reported, runnerId, hostId, instanceId, expiresAt, now, out var adopted);
                     changed |= adopted;
                 }
                 else
@@ -2873,6 +2873,7 @@ public sealed partial class AttemptAuthorityService
         AgentStudio.TaskServer.Contracts.RunnerActiveAttempt reported,
         string runnerId,
         string hostId,
+        string instanceId,
         DateTime expiresAt,
         DateTime now,
         out bool adopted)
@@ -2900,9 +2901,29 @@ public sealed partial class AttemptAuthorityService
             : expiresAt;
         review.Lease.ExpiresAt = adoptedExpiresAt;
         review.Lease.LastHeartbeat = now;
+        // AGT-4805: the lease keeps the handing-off instance as its authority
+        // identity, so it also names who drives the worker now and which
+        // release that worker runs. The runtime compatibility cohort resolves
+        // the worker through these facts instead of an unknown reader. A
+        // reporter without the worker release clears an older record rather
+        // than leaving a release it cannot vouch for.
+        review.Lease.AdoptedByInstanceId = Same(review.Lease.ClientId, instanceId) ? null : instanceId;
+        review.Lease.WorkerRelease = ValidWorkerRelease(reported.WorkerRelease);
         adopted = true;
         return Adoption(reported, "adopted", adoptedExpiresAt);
     }
+
+    private static AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? ValidWorkerRelease(
+        AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? release)
+        => release is null || !AgentStudio.TaskServer.Contracts.ReviewWorkerProvenancePolicy.IsKnown(release.ReleaseId)
+            ? null
+            : release with
+            {
+                ReleaseId = release.ReleaseId.Trim(),
+                Version = string.IsNullOrWhiteSpace(release.Version) ? "unknown" : release.Version.Trim(),
+                Commit = NormalizeNull(release.Commit),
+                ImageRef = NormalizeNull(release.ImageRef),
+            };
 
     private static AgentStudio.TaskServer.Contracts.RunnerAttemptAdoption Adoption(
         AgentStudio.TaskServer.Contracts.RunnerActiveAttempt reported,
@@ -4767,7 +4788,9 @@ public sealed partial class AttemptAuthorityService
         BackendName: lease.BackendName,
         ProcessId: lease.ProcessId,
         ClientId: lease.ClientId,
-        LeaseInstanceId: lease.LeaseInstanceId);
+        LeaseInstanceId: lease.LeaseInstanceId,
+        AdoptedByInstanceId: lease.AdoptedByInstanceId,
+        WorkerRelease: lease.WorkerRelease);
     private static ReviewSubjectDto ToDto(ReviewSubjectRecord subject) => new(
         SubjectId: subject.SubjectId,
         RepositoryId: subject.RepositoryId,
@@ -4993,6 +5016,15 @@ public sealed partial class AttemptAuthorityService
         public int ProcessId { get; set; }
         public string? ClientId { get; set; }
         public string? LeaseInstanceId { get; set; }
+
+        /// <summary>
+        /// AGT-4805: the daemon instance that adopted this lease at registration
+        /// after the instance named by <see cref="ClientId"/> handed it off.
+        /// </summary>
+        public string? AdoptedByInstanceId { get; set; }
+
+        /// <summary>AGT-4805: release of the adopted worker process, as the adopter reported it.</summary>
+        public AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? WorkerRelease { get; set; }
     }
 
     private sealed class RunAttemptRecord
