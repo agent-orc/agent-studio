@@ -342,6 +342,19 @@
       "{agent_host_sha256}",
       "{built_at}"
     ],
+    "runtime_catalog": [
+      "python3",
+      "{adapter}",
+      "--config",
+      "{manifest}",
+      "runtime-catalog",
+      "{host_id}",
+      "{runtime_catalog}",
+      "{agent_host_ref}",
+      "{agent_host_sha256}",
+      "{gate_worker_ref}",
+      "{gate_worker_sha256}"
+    ],
     "review_idle": [
       "python3",
       "{adapter}",

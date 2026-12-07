@@ -183,7 +183,8 @@ public sealed class RemoteTaskRunner
             continuationBaseReason: continuationBaseReason,
             taskTitle: runSpec?.TaskTitle,
             requiresContinuationBase: mechanicalDelta is not null
-                || MechanicalRoundFallbackPolicy.RequiresPreparedCheckout(freshRunReason))
+                || MechanicalRoundFallbackPolicy.RequiresPreparedCheckout(freshRunReason),
+            commitCoAuthor: runSpec?.CommitCoAuthor)
         {
             PushRecovery = PushRecovery,
         };
@@ -463,7 +464,8 @@ public sealed class RemoteTaskRunner
             restoredBaseSha: slot.BaseSha,
             sourceRunAttemptId: slot.RunId ?? slot.Lease.AttemptId ?? slot.AttemptId,
             fencingToken: slot.Lease.FencingToken,
-            taskTitle: slot.RunSpec?.TaskTitle)
+            taskTitle: slot.RunSpec?.TaskTitle,
+            commitCoAuthor: slot.RunSpec?.CommitCoAuthor)
         {
             PushRecovery = PushRecovery,
         };
@@ -1587,7 +1589,7 @@ public sealed class RemoteTaskRunner
                         workspace.BaseSha
                         ?? throw new InvalidOperationException(
                             "Durable coding execution has no base SHA."),
-                        slot.RunSpec?.TaskTitle),
+                        slot.RunSpec?.TaskTitle, slot.RunSpec?.CommitCoAuthor),
                     new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         }
         if (workspace.PickupReconciliation is { } recovery)
@@ -1913,7 +1915,8 @@ public sealed class RemoteTaskRunner
                 CliSelection.Resolve(_options, slot.RunSpec));
         outbox.Enqueue("run-context", JsonSerializer.Serialize(new DurableRunContextPayload(
             slot.ProjectId ?? throw new InvalidDataException("Container result has no repository identity."),
-            workspace.RepositoryUrl, slot.DefaultBranch, slot.BaseSha!, slot.RunSpec?.TaskTitle), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            workspace.RepositoryUrl, slot.DefaultBranch, slot.BaseSha!, slot.RunSpec?.TaskTitle,
+            slot.RunSpec?.CommitCoAuthor), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         outbox.Enqueue("terminal", JsonSerializer.Serialize(new DurableTerminalPayload(
             execution.Decision.Outcome.ToString(), execution.Outcome.Reason), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         shipper.Add("system", $"[runner] imported container result tree={payload.OutputTree} typedOutcome={execution.Decision.Outcome}");
