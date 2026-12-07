@@ -1070,6 +1070,24 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.NotNull(ledger.LastAttemptAt);
     }
 
+    [Fact]
+    public void Receipts_of_a_resume_after_another_deliverys_handoff_hold_spend_no_rung()
+    {
+        var stack = Build();
+        var folder = Path.Combine(_watchPath, TaskStates.AutoReview, "ledger-handoff-hold");
+        Directory.CreateDirectory(folder);
+        var delivery = new string('b', 40);
+        for (var hold = 0; hold < 4; hold++)
+            GateEnvironmentRetryReceipts.RecordRetry(
+                stack.Timeline, folder, delivery, GateEnvironmentRetrySources.HandoffHold, 0, "handoff hold");
+
+        var ledger = GateEnvironmentRetryReceipts.Read(stack.Timeline, folder, delivery);
+
+        Assert.Equal(0, ledger.AttemptsSpent);
+        Assert.False(ledger.Parked);
+        Assert.NotNull(ledger.LastAttemptAt);
+    }
+
     private IReadOnlyList<TimelineEvent> Receipts(Stack stack, string id)
     {
         var job = stack.Scanner.FindJob(id, _watchPath);

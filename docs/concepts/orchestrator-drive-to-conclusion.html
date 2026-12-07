@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4805-adopted-review-reader-hold">
+          <td>2026-12-07</td>
+          <td><code>AGT-4805</code><br><span class="small">adopted-review-reader-hold</span></td>
+          <td>No CLI crashed. A planned restart of the runner-01 review service at 12:57Z handed three running reviews to the replacement instance. From 12:58Z every publication that changes runtime assets failed with <code>runtime-compatibility-unavailable</code>, because Studio listed the handed-off leases under the old instance without a release identity. While the refused delivery AGT-4733 held the develop handoff, other integrations failed with a repository hold, and AGT-4791 was escalated.</td>
+          <td>Registration adoption renewed the old lease but recorded neither the adopting instance nor the worker release, so the reader cohort added each adopted worker as an unknown runner reader. A merge refused by another delivery's handoff spent a rung of the gate-environment ladder like a host fault.</td>
+          <td>The replacement reports each adopted worker's release in <code>ActiveAttempts</code>; Studio records the adopter and the worker release on the lease, and the cohort resolves the worker by that release (the adopter's reader when equal). A lease without a recorded release still holds publication. A merge refused by a handoff hold replays on the first rung's timing with source <code>handoff-hold</code>, spends no rung and never parks.</td>
+        </tr>
         <tr id="case-agt-4749-held-publication-handoff">
           <td>2026-12-06</td>
           <td><code>AGT-4749</code><br><span class="small">held-publication-handoff</span></td>

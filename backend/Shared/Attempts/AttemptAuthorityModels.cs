@@ -23,7 +23,9 @@ public sealed record AttemptLeaseDto(
     string? BackendName = null,
     int ProcessId = 0,
     string? ClientId = null,
-    string? LeaseInstanceId = null);
+    string? LeaseInstanceId = null,
+    string? AdoptedByInstanceId = null,
+    AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? WorkerRelease = null);
 
 public sealed record ReviewSubjectDto(
     string SubjectId,
