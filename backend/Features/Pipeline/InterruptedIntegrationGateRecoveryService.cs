@@ -324,10 +324,13 @@ public sealed class InterruptedIntegrationGateRecoveryService
             }
             if (RecoverHandoff(handoffItem, handoff, lease, publishedTip, ct))
             {
-                LogHandoffDecision(handoffItem.Journal, handoff, "keep", "verdict-recovered-awaiting-replay");
+                LogHandoffDecision(handoffItem.Journal, handoff, "keep", "verdict-recovered-awaiting-replay",
+                    $"replay {handoff.Replays + 1} of {IntegrationHandoffDecisions.MaxReplays}");
                 return (InterruptedGateRecoveryAction.None, 0);
             }
             publishedTip = _git.GetBranchTip(repoRoot, "origin/" + integrationBranch);
+            // A settled publication records its rollback obligation on the journal.
+            journals = ReadBranchJournals(repoRoot, integrationBranch);
         }
 
         // A retired handoff may have restored the lane to a new origin tip.
@@ -412,6 +415,21 @@ public sealed class InterruptedIntegrationGateRecoveryService
         var branch = journal.IntegrationBranch;
         var tip = _git.GetBranchTip(repo, _git.IntegrationBaseRef(repo, branch));
         var published = publishedTip is not null && _git.IsAncestor(repo, sha, publishedTip);
+
+        // AGT-4749: the gate ended, but its publication did not. A definite push
+        // failure or a spent replay budget is never replayed again: an unpublished
+        // merge is rolled back, and the policy below requeues the delivery and
+        // releases the handoff, so develop is never held for a publication that
+        // cannot finish.
+        var settled = handoff.PublicationFailure is { } failure ? "publication-failed:" + failure
+            : handoff.Replays >= IntegrationHandoffDecisions.MaxReplays ? "handoff-replays-exhausted" : null;
+        if (settled is not null)
+        {
+            if (!published) IntegrationGateJournal.RequireRollbackOwned(item.JobFolderPath, owner);
+            LogHandoffDecision(journal, handoff, published ? "settle-requeue" : "settle-rollback", settled,
+                $"replays {handoff.Replays}");
+            return false;
+        }
         if (!published && !string.Equals(tip, sha, StringComparison.OrdinalIgnoreCase))
             return false;
         if (_git.GetFirstParent(repo, sha) != journal.PreMergeTip
@@ -471,10 +489,7 @@ public sealed class InterruptedIntegrationGateRecoveryService
     /// <summary>AGT-4749: one line per handoff decision, naming the owner, the fence and the reason.</summary>
     private void LogHandoffDecision(IntegrationGateJournalEntry journal, IntegrationGateHandoff handoff,
         string decision, string reason, string? detail = null)
-        => _logger.LogWarning(
-            "integration-handoff-decision decision={Decision} reason={Reason} owner={Owner} fence={Fence} run={RunId} host={Host} job={JobId} repo={RepoRoot} branch={Branch} detail={Detail}",
-            decision, reason, journal.Owner, handoff.RefFence, handoff.RunId, handoff.Host, journal.JobId,
-            journal.RepoRoot, journal.IntegrationBranch, detail ?? string.Empty);
+        => IntegrationHandoffDecisions.Log(_logger, journal, handoff, decision, reason, detail);
 
     private sealed class HandoffPendingException(string message = "Waiting for the original integration gate verdict.")
         : IOException(message);

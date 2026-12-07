@@ -1509,6 +1509,23 @@ host that does not answer keeps the handoff and its branch held until a later
 pass reaches it. Each handoff decision writes one `integration-handoff-decision`
 log line with the decision, reason, owner, fence, run and branch.
 
+A handoff also ends when its publication ends (AGT-4749). After a green gate the
+runner publishes under the handoff. A push that returns a definite failure,
+such as `runtime-compatibility-unavailable`, `-incompatible` or `-changed`, a
+rejected push or a push error, first records its status as
+`PublicationFailure` on the journal's handoff. The runner then rolls the
+unpublished merge back to the pre-merge tip under the rollback obligation and
+releases the handoff. The card fails with `integration-push-blocked`, and its
+reason names the push status and the released handoff. A merge that origin
+already carries stays on the lane. A failed reset keeps the handoff with the
+rollback obligation until recovery completes it. Each replay of a recovered
+verdict increments `Replays` on the handoff before anything can end it.
+Recovery never replays a handoff that records a publication failure or three
+replays. It rolls an unpublished merge back, requeues the delivery with
+`gate-interrupted`, and releases the handoff. This holds at startup and in the
+push backstop's 15-second handoff pass, so a publication that cannot finish
+never holds develop.
+
 A merge that meets another delivery's handoff on its ref is refused with
 `gate-interrupted` and a reason that starts with `Integration handoff hold:` and
 names the handoff owner, fence and evidence file. Nothing is merged and no

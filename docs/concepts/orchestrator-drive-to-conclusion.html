@@ -404,12 +404,12 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
-        <tr id="case-agt-4749-lost-gate-handoff">
+        <tr id="case-agt-4749-held-publication-handoff">
           <td>2026-12-06</td>
-          <td><code>AGT-4749</code><br><span class="small">lost-gate-handoff</span></td>
-          <td>No CLI crashed. The gate host VM restarted under a detached develop integration gate. Its handoff (fence 1903) stayed reserved through a Studio restart. Every later merge into develop failed with a repository ref mutation hold. AGT-4725, AGT-4581, AGT-4715 and the repair card AGT-4737 escalated as <code>acceptance-integration-failed</code>.</td>
-          <td>The run folder survived the restart without a verdict or an exit marker. The probe could not tell a dead worker from a running one, so it reported the run as pending until its deadline. A merge refused by the hold was recorded as a generic integration error.</td>
-          <td>The probe takes the worker start lock. A free lock ends the live gate within one probe and lets startup recovery roll back or requeue the delivery and release the handoff. A refused merge is a replayable <code>gate-interrupted</code> fault that names the handoff. The regression fixtures kill a real worker process and reach a released handoff and a merge that enters.</td>
+          <td><code>AGT-4749</code><br><span class="small">held-publication-handoff</span></td>
+          <td>No CLI crashed. The detached develop integration gate of AGT-4732 finished green on <code>kori-gate</code> at 20:32Z. Its publication failed with <code>runtime-compatibility-unavailable</code> because <code>RuntimeCompatibility:ArtifactRoot</code> was not set (AGT-4758). The develop handoff (fence 1903) stayed reserved through an API restart. Every later merge into develop failed with a repository ref mutation hold. AGT-4725, AGT-4581, AGT-4715 and the repair card AGT-4737 escalated as <code>acceptance-integration-failed</code> until the operator released the handoff by hand at 22:46Z.</td>
+          <td>A failed push after a green gate kept the handoff and left the merge on the lane. Every 15 seconds the push backstop recovered the READY verdict and replayed the publication, which failed the same way. Startup recovery found the verdict recovered and kept the handoff for that replay. A merge refused by the hold was recorded as a generic integration error.</td>
+          <td>A definite publication failure records its push status on the handoff, rolls the unpublished merge back and releases the handoff through <code>RefMutationLeaseService</code>; the card shows <code>integration-push-blocked</code> with the status. Recovery never replays a handoff with a recorded failure or three replays, and settles it as an interrupted gate. A refused merge is a replayable <code>gate-interrupted</code> fault that names the handoff. A detached worker lost with its gate host also ends at the next probe. Regression fixtures publish a runtime asset change without compatibility evidence, live and across a restart, and reach a released handoff and a merge that enters.</td>
         </tr>
         <tr id="case-agt-4215-review-command-cgroup-ownership">
           <td>2026-12-06</td>
