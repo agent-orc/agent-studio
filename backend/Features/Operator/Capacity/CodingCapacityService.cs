@@ -57,6 +57,9 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
                 || string.Equals(lease.ClientId, id, StringComparison.OrdinalIgnoreCase)));
         var integration = gitProjection.ReadDependencyIntegration(board.Live);
         var occupancy = ProjectExecutionPolicy.ProjectOccupancy(board.Live);
+        // The comparison set depends on the project only, so build it once per
+        // project and request instead of once per Ready card.
+        var overlapSets = new Dictionary<string, OverlapComparisonSet.ProjectSet>(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<CapacityBlock> Blocks(TaskInfo task)
         {
             var project = settings.Get(task.ProjectName);
@@ -92,8 +95,14 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             var blocks = CapacityClaimability.Blocks(task, project, hosts,
                 board.AutomationReferences, integration, forecast,
                 ProjectExecutionPolicy.EvaluateProjectSlot(occupancy, task.ProjectName, project), dispatch.Presentation(task));
-            var overlap = dispatch.IsLive(task.ProjectName) ? null
-                : CapacityClaimability.Overlap(task, project, board.Live, integration);
+            CapacityBlock? overlap = null;
+            if (!dispatch.IsLive(task.ProjectName))
+            {
+                if (!overlapSets.TryGetValue(task.ProjectName, out var comparison))
+                    overlapSets[task.ProjectName] = comparison =
+                        CapacityClaimability.Comparison(task.ProjectName, project, board.Live, integration);
+                overlap = CapacityClaimability.Overlap(task, project, comparison);
+            }
             return blocks.Concat(best.Blocks ?? []).Concat(overlap is null ? [] : new[] { overlap }).ToArray();
         }
         var waits = new Dictionary<string, WaitsOnStatus>(StringComparer.OrdinalIgnoreCase);
