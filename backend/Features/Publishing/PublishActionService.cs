@@ -220,7 +220,8 @@ public sealed class PublishActionService : IPublishEnvironmentReconciler
         var repository = RequireGitHubRepo(project, root);
         RequirePackagePushDestination(root, repository);
         var triggeredAt = _clock.GetUtcNow().UtcDateTime;
-        var headSha = PublishPackageTagPath(root, target.Ecosystem!, version, cancellationToken);
+        var headSha = PublishPackageTagPath(root, target.Ecosystem!, version, cancellationToken,
+            commitMessage: message => _git.WithCommitCoAuthor(root, message));
 
         _targets.InvalidateCache();
         var run = StoreRun(new PublishWorkflowRun
@@ -417,7 +418,8 @@ public sealed class PublishActionService : IPublishEnvironmentReconciler
         string ecosystem,
         string version,
         CancellationToken cancellationToken = default,
-        string releaseBranch = "main")
+        string releaseBranch = "main",
+        Func<string, string>? commitMessage = null)
     {
         var currentBranch = RunRequired(root, "branch lookup failed", "branch", "--show-current").Trim();
         if (currentBranch != releaseBranch)
@@ -425,7 +427,8 @@ public sealed class PublishActionService : IPublishEnvironmentReconciler
         RequireClean(root);
         var manifest = BumpManifest(root, ecosystem, version);
         RunRequired(root, "git add failed", new[] { "add", "--" }.Concat(manifest).ToArray());
-        RunRequired(root, "release commit failed", "commit", "-m", $"chore(release): v{version}");
+        var message = $"chore(release): v{version}";
+        RunRequired(root, "release commit failed", "commit", "-m", commitMessage?.Invoke(message) ?? message);
         RunRequired(root, "release tag failed", "tag", $"v{version}");
         var headSha = RunRequired(root, "release commit could not be resolved", "rev-parse", "HEAD").Trim();
         RunRequired(

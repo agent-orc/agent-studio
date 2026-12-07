@@ -54,6 +54,50 @@ describe('ProjectRepositoryCardComponent', () => {
     http.verify();
   });
 
+  it('shows the recorded co-author and saves or clears it through the owner route', async () => {
+    const { fixture, http, root } = await render({
+      commitCoAuthor: { name: 'Robin Owner', email: '4242+robin@users.noreply.github.com' },
+    });
+    const name = root.querySelector('[data-testid="project-commit-co-author-name"]') as HTMLInputElement;
+    const email = root.querySelector('[data-testid="project-commit-co-author-email"]') as HTMLInputElement;
+    const save = () => root.querySelector('[data-testid="project-commit-co-author-save"]') as HTMLButtonElement;
+    expect(root.querySelector('[data-setting-key="commit-co-author"]')!.textContent).toContain('users.noreply.github.com');
+    expect(name.value).toBe('Robin Owner');
+    expect(save().disabled).toBe(true);
+
+    name.value = '';
+    name.dispatchEvent(new Event('input'));
+    email.value = ' ';
+    email.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    save().click();
+    const cleared = http.expectOne('/api/projects/Demo/commit-co-author');
+    expect(cleared.request.method).toBe('PUT');
+    expect(cleared.request.body).toEqual({ name: '', email: '' });
+    cleared.flush({ commitCoAuthor: null });
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="project-repository-notice"]')!.textContent)
+      .toContain('New commits name no human co-author.');
+    http.verify();
+  });
+
+  it('keeps the previous co-author and names the Owner when the change is refused', async () => {
+    const { fixture, http, root } = await render({
+      commitCoAuthor: { name: 'Robin Owner', email: '4242+robin@users.noreply.github.com' },
+    });
+    const email = root.querySelector('[data-testid="project-commit-co-author-email"]') as HTMLInputElement;
+    email.value = '1+other@users.noreply.github.com';
+    email.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    (root.querySelector('[data-testid="project-commit-co-author-save"]') as HTMLButtonElement).click();
+    http.expectOne('/api/projects/Demo/commit-co-author').flush('no', { status: 403, statusText: 'Forbidden' });
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.coAuthorEmail()).toBe('4242+robin@users.noreply.github.com');
+    expect(root.textContent).toContain('Only the Owner can change the human co-author.');
+    http.verify();
+  });
+
   it('restores the previous visibility when the save fails', async () => {
     const { fixture, http, root } = await render({ repositoryVisibility: 'public' });
 

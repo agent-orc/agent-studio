@@ -1020,6 +1020,41 @@ public sealed class GitWorkspaceTests : IDisposable
         Assert.Contains("Agent-Studio-Run: unknown", message);
         Assert.Contains("Agent-Studio-Salvage: teardown", message);
         Assert.Contains("Agent-Studio-Outcome: Unknown", message);
+        Assert.DoesNotContain("Co-authored-by", message);
+    }
+
+    [Fact]
+    public async Task Teardown_commit_carries_the_claimed_human_co_author_once()
+    {
+        await SeedOriginAsync();
+        var workspace = CreateWorkspace(sourceRunAttemptId: "run_coauthor", fencingToken: 3,
+            commitCoAuthor: new CommitCoAuthor("Robin Owner", "4242+robin@users.noreply.github.com"));
+        await workspace.PrepareAsync(CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "work.txt"), "work");
+
+        var result = await workspace.TeardownAsync("Done", "run_coauthor", CancellationToken.None);
+        var branch = $"refs/heads/{result.Branch}";
+
+        Assert.Equal("Agent Studio Runner <runner@agent-studio.invalid>",
+            (await GitAsync(_origin, "log", "-1", "--format=%an <%ae>", branch)).StdOut);
+        Assert.Equal("Agent Studio Runner <runner@agent-studio.invalid>",
+            (await GitAsync(_origin, "log", "-1", "--format=%cn <%ce>", branch)).StdOut);
+        Assert.Equal("Robin Owner <4242+robin@users.noreply.github.com>",
+            (await GitAsync(_origin, "log", "-1", "--format=%(trailers:key=Co-authored-by,valueonly)", branch)).StdOut);
+        Assert.Equal("run_coauthor",
+            (await GitAsync(_origin, "log", "-1", "--format=%(trailers:key=Agent-Studio-Run,valueonly)", branch)).StdOut);
+    }
+
+    [Fact]
+    public void Runner_commit_messages_skip_the_trailer_when_the_runner_is_the_co_author()
+    {
+        var self = CreateWorkspace(commitCoAuthor: new CommitCoAuthor("Runner", "RUNNER@agent-studio.invalid"));
+        var other = CreateWorkspace(commitCoAuthor: new CommitCoAuthor("Robin", "1+robin@users.noreply.github.com"));
+
+        Assert.Equal("Merge", self.WithCommitCoAuthor("Merge"));
+        var once = other.WithCommitCoAuthor("Merge");
+        Assert.Equal("Merge\n\nCo-authored-by: Robin <1+robin@users.noreply.github.com>", once);
+        Assert.Equal(once, other.WithCommitCoAuthor(once));
     }
 
     [Fact]
@@ -1928,7 +1963,8 @@ public sealed class GitWorkspaceTests : IDisposable
         string? continuationBaseReason = null,
         RepositoryPushRecovery? pushRecovery = null,
         string? taskTitle = null,
-        string? pushRemote = null)
+        string? pushRemote = null,
+        CommitCoAuthor? commitCoAuthor = null)
         => new(new RunnerOptions
         {
             ServerUrl = "http://localhost",
@@ -1950,7 +1986,8 @@ public sealed class GitWorkspaceTests : IDisposable
             continuationBaseRef: continuationBaseRef,
             continuationBaseSha: continuationBaseSha,
             continuationBaseReason: continuationBaseReason,
-            taskTitle: taskTitle)
+            taskTitle: taskTitle,
+            commitCoAuthor: commitCoAuthor)
         {
             PushRecovery = pushRecovery ?? new RepositoryPushRecovery((_, _) => Task.CompletedTask),
         };
