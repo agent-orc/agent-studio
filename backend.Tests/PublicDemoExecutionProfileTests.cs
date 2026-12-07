@@ -248,7 +248,11 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // AGT-4308 adds two accept-and-move-gap actions on Start.
         // AGT-4298 adds the failure recovery observation on PostStep.
         // AGT-4440 adds the runner model invocation relay on Continue.
-        Assert.Equal(180, routes.Count);
+        // AGT-4790 adds the operator pending-completion recovery on PostStep: it
+        // settles or closes a run attempt from server evidence, so public demo
+        // denies it. Its GET pending-completions list stays unmarked like the
+        // other read-only attempt projections.
+        Assert.Equal(181, routes.Count);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -325,6 +329,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/operator/attention/{project}/cards/{jobId}/accept-and-move-gap-with-override", ExecutionAdmissionPath.Start),
             ("/api/operator/attention/{project}/cards/{jobId}/send-back", ExecutionAdmissionPath.Continue),
             ("/api/projects/{project}/operator-recovery/observe", ExecutionAdmissionPath.PostStep),
+            ("/api/attempts/runs/{attemptId}/recover-completion", ExecutionAdmissionPath.PostStep),
             ("/api/orchestration/decision-receipts/{receiptId}/operator-intent", ExecutionAdmissionPath.Continue),
             ("/api/tasks/{jobId}/preview-feedback", ExecutionAdmissionPath.Continue),
             ("/api/workspaces/{workspaceId}/decision-rules/versions", ExecutionAdmissionPath.Continue),
@@ -392,7 +397,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
                 [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 9,
                 [ExecutionAdmissionPath.Preview] = 33,
-                [ExecutionAdmissionPath.PostStep] = 26,
+                [ExecutionAdmissionPath.PostStep] = 27,
             },
             routes.GroupBy(route => route.Metadata.GetMetadata<ExecutionRouteMetadata>()!.Path)
                 .ToDictionary(group => group.Key, group => group.Count()));
