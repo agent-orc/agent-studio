@@ -58,7 +58,8 @@ public sealed record RunAttemptDto(
     string? ResultEnvelopeDigest = null,
     string? BriefVersion = null,
     bool CompletionPending = false,
-    RemoteRunCompletionResponse? CompletionReceipt = null);
+    RemoteRunCompletionResponse? CompletionReceipt = null,
+    DateTime? CompletionPendingSince = null);
 
 public sealed record ReviewAttemptDto(
     string AttemptId,

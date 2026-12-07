@@ -165,6 +165,17 @@ public sealed class RunLeaseService
 
     internal bool IsCompletionPending(string taskKey) => Current(taskKey)?.CompletionPending == true;
 
+    /// <summary>
+    /// AGT-4774: the current attempt that still owns its completion, or null.
+    /// Records from before the pending timestamp fall back to the settle time
+    /// or the last heartbeat.
+    /// </summary>
+    internal PendingRunCompletion? PendingCompletion(string taskKey)
+        => Current(taskKey) is { CompletionPending: true } run
+            ? new PendingRunCompletion(run.AttemptId,
+                run.CompletionPendingSince ?? run.TerminalAt ?? run.Lease?.LastHeartbeat ?? run.CreatedAt)
+            : null;
+
     public RunLeaseResponse Peek(string taskKey)
     {
         if (Blank(taskKey)) return new RunLeaseResponse("Invalid", false, null, "TaskKey is required.");
@@ -309,3 +320,6 @@ public sealed class RunLeaseService
 }
 
 public sealed record RunLeaseInspection(string State, RunLeaseInfoDto? Lease);
+
+/// <summary>AGT-4774: a run attempt whose completion the server has not yet acknowledged.</summary>
+internal sealed record PendingRunCompletion(string AttemptId, DateTime Since);

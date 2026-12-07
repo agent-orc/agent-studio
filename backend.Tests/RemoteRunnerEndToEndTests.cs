@@ -466,6 +466,210 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
     }
 
     [Fact]
+    public async Task Claim_skips_completion_pending_ready_card_and_claims_next_card_in_same_request()
+    {
+        // AGT-4774 replay of 6 December: AGT-4745 owned a pending completion
+        // at the head of Ready and every claim came back empty.
+        const string nextKey = "AGT-READY-NEXT";
+        SeedTask(TaskStates.Ready, TaskKey, "Pending completion", "First prompt.", order: 1);
+        SeedTask(TaskStates.Ready, nextKey, "Next card", "Second prompt.", order: 2);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://example.invalid/agent-studio.git");
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        var first = ClaimKey(scanner.FindJob(TaskKey, _watchPath)!);
+        var secondKey = ClaimKey(scanner.FindJob(nextKey, _watchPath)!);
+        var pending = SettleWithPendingCompletion(factory, first);
+
+        var claimed = await ClaimWithSuccessfulPreflightAsync(client, new RClaim(
+            RunnerId, ProjectName, "coding-host", 4242, "codex", IdempotencyKey: "skip-completion-pending"));
+
+        Assert.Equal(RClaimStatus.Claimed, claimed.Status);
+        Assert.Equal(secondKey, claimed.TaskKey);
+        var rejection = RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, TaskKey));
+        Assert.Equal(RemoteDispatchRejection.CompletionPendingCode, rejection?.Code);
+        Assert.Contains(pending.AttemptId, rejection!.Reason);
+        Assert.Contains(pending.CompletionPendingSince!.Value.ToString("O"), rejection.Reason);
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, TaskKey)));
+
+        // AGT-4780: the operator reads both decisions of this claim over the route, not the log.
+        using var decisions = JsonDocument.Parse(await http.GetStringAsync(
+            $"/api/operator/claim-decisions?runner={RunnerId}&sinceSeconds=900"));
+        var entries = decisions.RootElement.GetProperty("decisions").EnumerateArray()
+            .Select(entry => (Kind: entry.GetProperty("kind").GetString(), Task: entry.GetProperty("taskKey").GetString(),
+                Code: entry.GetProperty("code").GetString())).ToArray();
+        Assert.Contains(("rejected", (string?)first, (string?)RemoteDispatchRejection.CompletionPendingCode), entries);
+        Assert.Contains(("claimed", (string?)secondKey, (string?)null), entries);
+    }
+
+    [Fact]
+    public async Task Claim_continues_scan_after_refused_lease_acquire()
+    {
+        const string nextKey = "AGT-READY-NEXT";
+        SeedTask(TaskStates.Ready, TaskKey, "Raced card", "First prompt.", order: 1);
+        SeedTask(TaskStates.Ready, nextKey, "Next card", "Second prompt.", order: 2);
+        var race = new LeaseRace();
+        using var factory = BuildFactory(leaseRace: race);
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://example.invalid/agent-studio.git");
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        var first = ClaimKey(scanner.FindJob(TaskKey, _watchPath)!);
+        var secondKey = ClaimKey(scanner.FindJob(nextKey, _watchPath)!);
+        var request = new RClaim(RunnerId, ProjectName, "coding-host", 4242, "codex",
+            IdempotencyKey: "continue-after-refusal");
+        var offered = await PreflightOfferAsync(client, request);
+        Assert.Equal(first, offered.TaskKey ?? first);
+
+        // Another claimant takes the first card after the scan chose it and
+        // before this claim acquires its lease.
+        race.Arm("continue-after-refusal", first);
+        var claimed = await client.ClaimAsync(WithPreflight(request, offered), CancellationToken.None);
+
+        Assert.Equal(RClaimStatus.Claimed, claimed.Status);
+        Assert.Equal(secondKey, claimed.TaskKey);
+        Assert.Equal(1, race.Raced);
+        var rejection = RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, TaskKey));
+        Assert.Equal("lease-acquire-refused", rejection?.Code);
+        Assert.Contains("racing-runner", rejection!.Reason);
+        var replay = await client.ClaimAsync(WithPreflight(request, offered), CancellationToken.None);
+        Assert.Equal(RClaimStatus.Claimed, replay.Status);
+        Assert.Equal(claimed.Lease!.AttemptId, replay.Lease!.AttemptId);
+    }
+
+    [Fact]
+    public async Task Claim_scan_bound_holds_across_a_refused_lease_acquire()
+    {
+        var pendingKeys = Enumerable.Range(0, RemoteClaimScan.MaxCandidates - 1)
+            .Select(index => $"AGT-PENDING-{index:D3}").ToArray();
+        const string racedKey = "AGT-RACED";
+        const string outsideKey = "AGT-OUTSIDE";
+        for (var index = 0; index < pendingKeys.Length; index++)
+            SeedTask(TaskStates.Ready, pendingKeys[index], $"Pending {index}", "Prompt.", order: index + 1);
+        SeedTask(TaskStates.Ready, racedKey, "Last scanned card", "Prompt.", order: pendingKeys.Length + 1);
+        SeedTask(TaskStates.Ready, outsideKey, "Beyond the bound", "Prompt.", order: pendingKeys.Length + 2);
+        var race = new LeaseRace();
+        using var factory = BuildFactory(leaseRace: race);
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://example.invalid/agent-studio.git");
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        foreach (var key in pendingKeys)
+            SettleWithPendingCompletion(factory, ClaimKey(scanner.FindJob(key, _watchPath)!));
+        var raced = ClaimKey(scanner.FindJob(racedKey, _watchPath)!);
+        var request = new RClaim(RunnerId, ProjectName, "coding-host", 4242, "codex", IdempotencyKey: "bounded-scan");
+        var offered = await PreflightOfferAsync(client, request);
+        Assert.Equal(raced, offered.TaskKey ?? raced);
+
+        race.Arm("bounded-scan", raced);
+        var answer = await client.ClaimAsync(WithPreflight(request, offered), CancellationToken.None);
+
+        Assert.Equal(RClaimStatus.Empty, answer.Status);
+        Assert.Equal(1, race.Raced);
+        Assert.Equal("lease-acquire-refused",
+            RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, racedKey))?.Code);
+        Assert.All(pendingKeys, key => Assert.Equal(RemoteDispatchRejection.CompletionPendingCode,
+            RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, key))?.Code));
+        Assert.Null(RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, outsideKey)));
+    }
+
+    private static string ClaimKey(TaskInfo task) => task.Key ?? task.TaskKey ?? task.Id;
+
+    /// <summary>A settled attempt whose completion the server has not acknowledged.</summary>
+    private static RunAttemptDto SettleWithPendingCompletion(WebApplicationFactory<Program> factory, string taskKey)
+    {
+        var lease = factory.Services.GetRequiredService<RunLeaseService>().TryAcquire(
+            new RunLeaseAcquireRequest(taskKey, "earlier-runner", "earlier runner", "other-host", 42, "remote-runner"));
+        Assert.True(lease.Granted);
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var settled = authority.SettleRun(new SettleRunAttemptRequest
+        {
+            Write = new AttemptWriteReference(lease.Lease!.AttemptId!, lease.Lease.FencingToken,
+                lease.Lease.AuthorityEpoch, $"completion:{taskKey}"),
+            Outcome = "failed",
+            ExecutorId = "earlier-runner",
+            LeaseId = lease.Lease.LeaseId,
+            RequiresCompletionReceipt = true,
+        });
+        Assert.Equal(AttemptWriteStatus.Accepted, settled.Status);
+        Assert.True(settled.RunAttempt!.CompletionPending);
+        return settled.RunAttempt;
+    }
+
+    private static async Task<Runner::AgentRunner.RunnerClaimResponse> PreflightOfferAsync(RClient client, RClaim request)
+    {
+        var offered = await client.ClaimAsync(request, CancellationToken.None);
+        Assert.Equal(RClaimStatus.PreflightRequired, offered.Status);
+        return offered;
+    }
+
+    private static RClaim WithPreflight(RClaim request, Runner::AgentRunner.RunnerClaimResponse offered) => request with
+    {
+        ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            offered.ProjectId!, offered.RegistrationFingerprint!, true,
+            "clone/fetch URLs match registration; write probe succeeded",
+            DateTime.UtcNow, offered.RepositoryUrl!, offered.RepositoryUrl!),
+    };
+
+    /// <summary>
+    /// AGT-4774: lets another claimant take an armed card between the claim
+    /// scan's model selection for it and that claim's lease acquire.
+    /// </summary>
+    internal sealed class LeaseRace
+    {
+        private readonly object _gate = new();
+        private string? _decisionKey;
+        private string? _taskKey;
+
+        public int Raced { get; private set; }
+
+        public void Arm(string decisionKey, string taskKey)
+        {
+            lock (_gate) (_decisionKey, _taskKey) = (decisionKey, taskKey);
+        }
+
+        public void RaceIfArmed(AgentStudio.Cli.ModelSelectionCall call, RunLeaseService leases)
+        {
+            lock (_gate)
+            {
+                if (_taskKey is null || call.DecisionKey != _decisionKey
+                    || !string.Equals(call.Request.TaskKey, _taskKey, StringComparison.OrdinalIgnoreCase))
+                    return;
+                Assert.True(leases.TryAcquire(new RunLeaseAcquireRequest(
+                    _taskKey, "racing-runner", "racing runner", "other-host", 7, "remote-runner")).Granted);
+                _taskKey = null;
+                Raced++;
+            }
+        }
+    }
+
+    private sealed class LeaseRaceSelection(
+        AgentStudio.Cli.IModelSelectionService inner, Func<RunLeaseService> leases, LeaseRace race)
+        : AgentStudio.Cli.IModelSelectionService
+    {
+        public AgentStudio.Cli.ModelSelectionDecision Select(AgentStudio.Cli.ModelSelectionCall call)
+        {
+            race.RaceIfArmed(call, leases());
+            return inner.Select(call);
+        }
+
+        public bool IsOperatorSwitchActive(string? cliType) => inner.IsOperatorSwitchActive(cliType);
+
+        public bool RecordExecution(string? selectionId, string? provider = null, bool providerFailure = false)
+            => inner.RecordExecution(selectionId, provider, providerFailure);
+
+        public void RecordCodingStart(string? selectionId, DateTime startedAt)
+            => inner.RecordCodingStart(selectionId, startedAt);
+    }
+
+    [Fact]
     public async Task Claim_with_only_live_leased_ready_card_returns_empty_and_records_rejection_once()
     {
         SeedTask(TaskStates.Ready, TaskKey, "Live earlier run", "Prompt.");
@@ -4180,7 +4384,8 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         TimeProvider? clock = null,
         IBuildTestGateRunner? gateRunner = null,
         Func<DateTime>? leaseNow = null,
-        AgentStudio.Security.RunnerPrincipal? claimingRunner = null) =>
+        AgentStudio.Security.RunnerPrincipal? claimingRunner = null,
+        LeaseRace? leaseRace = null) =>
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(b =>
             {
@@ -4222,10 +4427,14 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                 });
                 if (writer is not null || summaryOneShot is not null || authorityNow is not null || leaseNow is not null
                     || causeWaitReleaseFactory is not null || causeWaitMarkers is not null
-                    || clock is not null || gateRunner is not null)
+                    || clock is not null || gateRunner is not null || leaseRace is not null)
                 {
                     b.ConfigureTestServices(services =>
                     {
+                        if (leaseRace is not null)
+                            services.AddSingleton<AgentStudio.Cli.IModelSelectionService>(sp => new LeaseRaceSelection(
+                                sp.GetRequiredService<AgentStudio.Cli.ModelSelectionService>(),
+                                sp.GetRequiredService<RunLeaseService>, leaseRace));
                         if (gateRunner is not null)
                         {
                             services.RemoveAll<IBuildTestGateRunner>();
@@ -4706,13 +4915,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.False(string.IsNullOrWhiteSpace(offered.RepositoryUrl));
         Assert.False(string.IsNullOrWhiteSpace(offered.RegistrationFingerprint));
 
-        return await client.ClaimAsync(request with
-        {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
-                offered.ProjectId!, offered.RegistrationFingerprint!, true,
-                "clone/fetch URLs match registration; write probe succeeded",
-                DateTime.UtcNow, offered.RepositoryUrl!, offered.RepositoryUrl!),
-        }, CancellationToken.None);
+        return await client.ClaimAsync(WithPreflight(request, offered), CancellationToken.None);
     }
 
     private static async Task<string> RegisterCodingRunnerAsync(

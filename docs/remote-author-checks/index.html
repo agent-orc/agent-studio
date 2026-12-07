@@ -321,6 +321,7 @@
     <p class="lede">A coding session on the crowded server can send a named build or test to KORI, wait without a model call, and receive feedback on the exact unfinished source it submitted.</p>
     <div class="meta"><span><b>Source card</b> AGT-4428</span><span><b>Evidence date</b> <time datetime="2026-11-28">28 November 2026</time></span><span><b>Phase</b> Decision ready</span></div>
   </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> documented - the pilot, the named check contract, admission hardening and opt-in routing are on develop (AGT-4457, AGT-4459, AGT-4620); the KORI slot reservation moves to k3s (AGT-4757).</p>
   <nav aria-label="Contents">
     <p><a href="#owner" lang="de">Kurzfassung</a> · <a href="#alternatives">Alternatives</a> · <a href="#recommendation">Recommendation</a> · <a href="#evidence">Evidence</a> · <a href="#open-decisions">Open decisions</a> · <a href="#implementation">Implementation</a> · <a href="#pilot-operation">Pilot operation</a> · <a href="#pilot-api">Pilot API</a></p>
   </nav>
@@ -451,6 +452,7 @@
       <ul><li data-option-id="A">A. One KORI slot with review and gate priority, a reserve and hard request limits (recommended)</li><li data-option-id="B">B. A fixed independent check pool</li><li data-option-id="C">C. Equal admission priority with reviews and gates</li></ul>
       <p lang="de"><b>Empfehlung.</b> A. Ein KORI-Platz, eine offene Prüfung pro Karte, zwei neue Ausführungen pro Karte und Stunde, vier pro Pilotstunde. Reviews und Gates haben Vorrang.</p>
     </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): check capacity comes from Kubernetes requests, limits and priority classes instead of a reserved KORI slot.</p>
     <div class="decision" data-decision-id="AC-D4" data-decision-kind="single" data-decision-status="pending">
       <h3>AC-D4 · Check contract</h3>
       <p>Which inputs and results should the check accept?</p>

@@ -175,6 +175,12 @@ for name, (caddyfile, allow_direct, public_edge, restart_policy) in expected.ite
         assert api['environment']['Backup__Sources__' + source + '__Path'] == target, api['environment']
         assert api['environment']['Backup__Sources__' + source + '__Optional'] == 'true', api['environment']
     assert api['environment']['Backup__Target__Kind'] == 'none', api['environment']
+    # AGT-4758: the deploy-written runtime compatibility catalog, read-only for the API and its agents.
+    catalog = os.path.join(data_dir, 'runtime-compatibility')
+    assert api['environment']['RuntimeCompatibility__ArtifactRoot'] == '/run/runtime-compatibility', api['environment']
+    assert api_mounts['/run/runtime-compatibility']['source'] == catalog, api_mounts
+    assert api_mounts['/run/runtime-compatibility'].get('read_only') is True, api_mounts
+    assert os.stat(catalog).st_mode & 0o777 == 0o755, oct(os.stat(catalog).st_mode)
 print('Compose render passed for public, Cloudflare, direct-access and private modes.')
 PY
 
@@ -190,6 +196,17 @@ if [ "$limit" != $((24 * 1024 * 1024 * 1024)) ]; then
   echo "STUDIO_API_MEMORY_LIMIT did not set the API memory limit: $limit" >&2
   exit 1
 fi
+
+# AGT-4758: the deploy records the SSH gate release under the gate host's own setting name.
+STUDIO_GATE_SSH_HOST=kori-gate STUDIO_GATE_RELEASE=gate-release STUDIO_GATE_REVISION="$(printf 'a%.0s' {1..40})" \
+  docker compose --project-directory "$work/public/stack" -f "$work/public/stack/compose.yaml" \
+  --env-file "$work/public/stack/.env" config --format json | python3 -c '
+import json, sys
+environment = json.load(sys.stdin)["services"]["api"]["environment"]
+assert environment["RuntimeCompatibility__SshReleases__kori-gate__Release"] == "gate-release", environment
+assert environment["RuntimeCompatibility__SshReleases__kori-gate__Revision"] == "a" * 40, environment
+assert environment["RemoteGate__SshHost"] == "kori-gate", environment
+'
 
 # Compose must refuse an installation without a secret store key.
 grep -v '^STUDIO_SECRETS_KEY_FILE=' "$work/public/stack/.env" > "$work/missing-key.env"

@@ -1045,6 +1045,7 @@ public class TaskScannerService : ITaskScanner
                     ? AgentStudio.QualityStudio.QualityChangeReviewStore.LatestVerdict(jobDir) : null,
                 IntegrationRecords = ReadIntegrationRecords(raw),
                 CompletionClaim = ReadCompletionClaim(raw),
+                ArchiveRequest = ReadArchiveRequest(raw, laneEntry),
                 IntegrationBranch = raw.TryGetProperty("integrationBranch", out var integrationBranch)
                     && integrationBranch.ValueKind == JsonValueKind.String
                     ? TaskIntegrationBranch.NormalizeRef(integrationBranch.GetString())
@@ -1295,6 +1296,24 @@ public class TaskScannerService : ITaskScanner
         catch (JsonException ex)
         {
             SilentCatch.Note(ex, "TaskScannerService: malformed acceptanceScope ignored");
+            return null;
+        }
+    }
+
+    /// <summary>The card's archive request; one made before the card entered its current lane is stale and dropped.</summary>
+    private static TaskArchiveRequest? ReadArchiveRequest(JsonElement raw, DateTime? laneEntry)
+    {
+        if (!raw.TryGetProperty("archiveRequest", out var request) || request.ValueKind != JsonValueKind.Object)
+            return null;
+        try
+        {
+            var parsed = request.Deserialize<TaskArchiveRequest>(TaskJsonFile.ReadOpts);
+            return parsed is { RequestedBy.Length: > 0, Reason.Length: > 0 }
+                   && (laneEntry is not { } entered || parsed.RequestedAt >= entered) ? parsed : null;
+        }
+        catch (JsonException ex)
+        {
+            SilentCatch.Note(ex, "TaskScannerService: malformed archive request");
             return null;
         }
     }

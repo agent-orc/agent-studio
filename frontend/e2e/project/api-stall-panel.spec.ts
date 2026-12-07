@@ -11,6 +11,10 @@ import { setTheme } from '../helpers/theme';
  *      61-second stall), the panel raises the alarm and lists the stalls with
  *      their delay, GC pause and thread-pool figures, in both themes.
  *
+ *   3. AGT-4744: the panel shows the API's memory against its limit, and with
+ *      the memory route stubbed above the 70 % warning it names the crossing
+ *      and the largest owners, in both themes.
+ *
  * Screenshots land in JOB_RESULTS_DIR when set, otherwise in a sibling
  * playwright-screenshots/ tree.
  */
@@ -51,6 +55,8 @@ test('Operations shows the live API stall detector', async ({ page }) => {
   // detector reports, never missing.
   await expect(panel).toHaveAttribute('data-status', /^(ok|warning|alarm)$/);
   await expect(page.getByTestId('api-stall-status')).toHaveText(/Responsive|Slow|Stalled/);
+  await expect(page.getByTestId('api-memory')).toHaveAttribute('data-status', /^(ok|warning|critical)$/);
+  await expect(page.getByTestId('api-memory-summary')).toContainText('GiB');
 
   await panel.screenshot({ path: path.join(SCREENSHOT_DIR, '01-live-detector.png') });
 });
@@ -90,5 +96,60 @@ test('Operations raises the alarm for a stall above five seconds', async ({ page
   for (const theme of ['dark', 'light'] as const) {
     await setTheme(page, theme);
     await panel.screenshot({ path: path.join(SCREENSHOT_DIR, `02-alarm-${theme}.png`) });
+  }
+});
+
+test('Operations warns when the API passes 70 percent of its memory limit', async ({ page }) => {
+  const gib = 1024 ** 3;
+  await page.route('**/api/diagnostics/api-memory', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      status: 'warning',
+      checkedAtUtc: '2026-12-06T21:52:40Z',
+      startedAtUtc: '2026-12-06T17:17:53Z',
+      intervalSeconds: 15,
+      warningPercent: 70,
+      criticalPercent: 85,
+      usedBytes: 14.5 * gib,
+      limitBytes: 20 * gib,
+      limitSource: 'cgroup',
+      percent: 72.5,
+      gcHeapBytes: 13.1 * gib,
+      gcCommittedBytes: 14.2 * gib,
+      containerUsedBytes: 15.8 * gib,
+      peakBytes: 14.5 * gib,
+      peakAtUtc: '2026-12-06T21:52:40Z',
+      startupPeakBytes: 2.1 * gib,
+      startupWindowMinutes: 10,
+      lastCrossing: {
+        detectedAtUtc: '2026-12-06T21:52:10Z',
+        level: 'warning',
+        usedBytes: 14.1 * gib,
+        limitBytes: 20 * gib,
+        percent: 70.5,
+        gcHeapBytes: 12.8 * gib,
+        topConsumers: [
+          { owner: 'TaskIndexCache', field: '_folderFacts', items: 4017, estimatedBytes: 310 * 1024 ** 2 },
+          { owner: 'GitService', field: '_shaRangeCache', items: 512, estimatedBytes: 64 * 1024 ** 2 },
+          { owner: 'BoardReadConcurrencyGate', field: '_bodies', items: 12, estimatedBytes: 51 * 1024 ** 2 },
+        ],
+      },
+    }),
+  }));
+  await openOperations(page);
+
+  const memory = page.getByTestId('api-memory');
+  await expect(memory).toHaveAttribute('data-status', 'warning');
+  await expect(page.getByTestId('api-memory-status')).toHaveText('Memory high');
+  await expect(page.getByTestId('api-memory-summary')).toContainText('14.5 of 20.0 GiB');
+  const crossing = page.getByTestId('api-memory-crossing');
+  await expect(crossing).toContainText('70.5');
+  await expect(crossing).toContainText('TaskIndexCache._folderFacts about 310 MiB');
+
+  const panel = page.getByTestId('api-stall-panel');
+  for (const theme of ['dark', 'light'] as const) {
+    await setTheme(page, theme);
+    await panel.screenshot({ path: path.join(SCREENSHOT_DIR, `03-memory-warning-${theme}.png`) });
   }
 });

@@ -1999,7 +1999,8 @@ public sealed partial class TaskServerStore
                 PhysicalGrant: reservation.Grant,
                 PrimaryRoute: primaryFields?.CliType is { } cli
                     ? new SelectionPins(cli, primaryFields.Model, primaryFields.ThinkingLevel) : null,
-                StatusCommandIntervalSeconds: await ReadStatusCommandIntervalAsync(connection, transaction, task.ProjectId, ct));
+                StatusCommandIntervalSeconds: await ReadStatusCommandIntervalAsync(connection, transaction, task.ProjectId, ct),
+                CommitCoAuthor: await ReadCommitCoAuthorAsync(connection, transaction, task.ProjectId, ct));
         }, ct);
         if (_selectionPoster is not null)
             foreach (var receipt in selectionReceipts)

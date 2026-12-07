@@ -313,6 +313,7 @@
     <p class="lede">One selection service for every consumer that picks a CLI, model or thinking level. It moves work to an equivalent model when a subscription quota is spent or a provider rejects a model, and it writes every switch to a selection log that the owner reads on the management page.</p>
     <div class="meta"><span><b>Pattern</b> concept</span><span><b>Status</b> decision-pending</span><span><b>Phase</b> decision-ready</span><span><b>As of</b> <time datetime="2026-11-03">3 November 2026</time>, develop at <code>d63df0be4</code></span></div>
   </header>
+  <p class="cleanup-note"><strong>Status 6 December 2026:</strong> documented - all eight slices MS-1 to MS-8 are delivered with the recommended options (AGT-3473 to AGT-3480) (AGT-4757).</p>
 
   <nav aria-label="Contents">
     <ol>
@@ -667,6 +668,7 @@ SelectionResult {
         <tr><td>D3</td><td>Cap and return</td><td>switch at 95 % and return at reset; switch at 90 %; hysteresis</td><td><b>Switch at 95 % (current default), return after the reset or 10 points below the cap with a 30-minute dwell</b></td></tr>
         <tr><td>D4</td><td>Review on a fallback</td><td>accept; same class only; same class plus a second review on the primary</td><td><b>Same class only, and record the reviewer model.</b> A second review on the primary only when the fallback reviewer accepted a package whose code-quality aspect the primary would normally run; this is decided after 30 days of ledger data.</td></tr>
         <tr><td>D5</td><td>Codex to Claude at <code>sol-xhigh</code></td><td>wait (Token Economy rule); <code>opus-5 xhigh</code> (routing registry)</td><td><b><code>opus-5 xhigh</code> via an explicit policy entry</b>, because waiting contradicts the goal that the system never stands still, and the registry already treats them as the same tier. Ask Token Economy to add the rule so that both sources agree.</td></tr>
+        <tr><td colspan="4"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Codex-only decision (AGT-4729, AGT-W3477): a spent Codex route falls back inside Codex or waits; the move to Claude applies only where Claude is signed in.</p></td></tr>
         <tr><td>D6</td><td>Running cards</td><td>switch mid-run; switch at next attempt; keep for the whole card</td><td><b>Never mid-run, decide again at every attempt and round</b>, with <code>stickyWithinCard</code> for review consumers</td></tr>
         <tr><td>D7</td><td>Ledger storage and retention</td><td>JSONL files; SQLite; orchestrator log</td><td><b>Daily JSONL, 90 days, daily summary for 400 days</b>, following <code>QuotaHistoryStore</code></td></tr>
         <tr><td>D8</td><td>Cost guard</td><td>none; factor; daily budget</td><td><b>Factor 2.0 per consumer class</b>; a money budget only once a pay-per-use route is configured</td></tr>

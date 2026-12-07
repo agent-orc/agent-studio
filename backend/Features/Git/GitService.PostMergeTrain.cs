@@ -40,7 +40,8 @@ public partial class GitService
             ["GIT_COMMITTER_EMAIL"] = "agent-studio@users.noreply.github.com",
         };
         var (commit, commitError, commitCode) = RunGitArgs(repoRoot,
-            ["commit-tree", tree, "-p", baseSha, "-p", deliverySha, "-F", "-"], message, identity);
+            ["commit-tree", tree, "-p", baseSha, "-p", deliverySha, "-F", "-"],
+            WithCommitCoAuthor(repoRoot, message, identity["GIT_AUTHOR_EMAIL"]), identity);
         var sha = commit.Trim();
         return commitCode == 0 && IsObjectName(sha)
             ? new(sha, tree, false, null)

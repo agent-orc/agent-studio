@@ -1,0 +1,8 @@
+# Extended by the api service in compose.yaml. The networked deploy writes
+# STUDIO_GATE_RELEASE and STUDIO_GATE_REVISION together with STUDIO_GATE_WORKER_PATH,
+# so a switch or rollback changes the gate worker and its recorded release at once.
+services:
+  api-runtime-compatibility:
+    environment:
+      - RuntimeCompatibility__SshReleases__${STUDIO_GATE_SSH_HOST:-unconfigured}__Release=${STUDIO_GATE_RELEASE:-}
+      - RuntimeCompatibility__SshReleases__${STUDIO_GATE_SSH_HOST:-unconfigured}__Revision=${STUDIO_GATE_REVISION:-}

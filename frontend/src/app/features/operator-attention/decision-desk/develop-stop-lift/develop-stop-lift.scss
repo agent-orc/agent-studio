@@ -1,0 +1,41 @@
+@use '../../../../../styles/mixins' as m;
+
+:host {
+  @include m.action-buttons;
+
+  display: block;
+  min-width: 0;
+}
+
+// Inside the decision's action row, the open form takes the whole row.
+:host(.open) { flex: 1 1 100%; }
+
+section {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  padding-block: var(--studio-spacing-3);
+  border-block: 1px solid var(--studio-border);
+}
+
+h3 {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}
+
+p { margin: 0; }
+
+label {
+  display: grid;
+  gap: var(--studio-spacing-1);
+}
+
+textarea { width: 100%; font: inherit; }
+
+.actions {
+  display: flex;
+  gap: var(--studio-spacing-2);
+}
+
+.muted { color: var(--studio-fg-muted); }

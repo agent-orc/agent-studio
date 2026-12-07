@@ -1,0 +1,25 @@
+@if (result(); as done) {
+  <p role="status" data-testid="develop-stop-lifted">
+    Develop stop lifted. Run {{ done.runId }} is marked as an environment fault and a fresh post-merge run was requested.
+  </p>
+} @else if (!open()) {
+  <button type="button" class="btn" data-testid="develop-stop-lift" (click)="open.set(true)">{{ route().label }}</button>
+} @else {
+  <section aria-labelledby="develop-stop-lift-title">
+    <h3 id="develop-stop-lift-title">{{ route().label }}</h3>
+    <p class="muted">
+      Use this when the red run did not have the reference test envelope, for example an unavailable envelope or a red
+      envelope canary. The receipt stays as evidence; the stop clears and an eligible host measures the current tip again.
+    </p>
+    <label>Reason
+      <textarea rows="3" maxlength="500" data-testid="develop-stop-lift-reason" [disabled]="pending() || verifying()"
+        [value]="reason()" (input)="reason.set($any($event.target).value)"></textarea>
+    </label>
+    <app-owner-step-up codeLabel="Verify and lift" inputTestId="develop-stop-lift-step-up"
+      [disabled]="!ready() || pending()" (pendingChange)="verifying.set($event)" (verified)="lift()" />
+    @if (error()) { <p role="alert">{{ error() }}</p> }
+    <div class="actions">
+      <button type="button" class="btn" [disabled]="pending() || verifying()" (click)="open.set(false)">Cancel</button>
+    </div>
+  </section>
+}

@@ -39,6 +39,17 @@ public static class DeliveryLanePolicy
            && (status?.Status is IntegrationStatuses.ConflictSkipped or IntegrationStatuses.NoBranch
                || status?.Failure is not null);
 
+    /// <summary>
+    /// Lanes before any delivery. A card here whose status is
+    /// <see cref="IntegrationStatuses.NoBranch"/> never delivered anything,
+    /// so archiving it discards no work (AGT-4743).
+    /// </summary>
+    public static readonly IReadOnlySet<string> UndeliveredLanes = new HashSet<string>(StringComparer.Ordinal)
+        { TaskStates.Backlog, TaskStates.Preparation, TaskStates.OrchestratorPrep, TaskStates.Ready };
+
+    public static bool IsNeverDelivered(string source, string? status)
+        => status == IntegrationStatuses.NoBranch && UndeliveredLanes.Contains(source);
+
     public static DeliveryLaneDecision Decide(
         string source, string target, bool requiresIntegration, string? status,
         bool archiveOverride = false, bool operatorDecisionPark = false)
@@ -48,6 +59,8 @@ public static class DeliveryLanePolicy
         if (!requiresIntegration)
             return new(true);
         if (status == IntegrationStatuses.Integrated)
+            return new(true);
+        if (target == TaskStates.Archive && IsNeverDelivered(source, status))
             return new(true);
         if (operatorDecisionPark && source == TaskStates.AutoReview
             && target == TaskStates.HumanReview)

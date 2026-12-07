@@ -30,9 +30,14 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.RouteRequestPreview, OperatorTier.T0 },
         { OperatorOperationIds.RouteRequestApply, OperatorTier.T2 },
         { OperatorOperationIds.HostInspect, OperatorTier.T0 },
+        { "steering.evidence.read", OperatorTier.T1 },
+        { "steering.finding.publish", OperatorTier.T1 },
+        { "steering.card.create", OperatorTier.T1 },
+        { "steering.card.steer", OperatorTier.T1 },
         { OperatorOperationIds.CardRequeue, OperatorTier.T1 },
         { OperatorOperationIds.CardSteer, OperatorTier.T1 },
         { OperatorOperationIds.CardAttention, OperatorTier.T1 },
+        { OperatorOperationIds.CardArchive, OperatorTier.T1 },
         { OperatorOperationIds.AttentionDismiss, OperatorTier.T1 },
         { OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1 },
         { OperatorOperationIds.OperatorLogAppend, OperatorTier.T1 },
@@ -61,6 +66,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.GrantChange, OperatorTier.T2 },
         { OperatorOperationIds.CatalogueChange, OperatorTier.T2 },
         { OperatorOperationIds.DeployBlockerOverride, OperatorTier.T2 },
+        { OperatorOperationIds.PostMergeStopLift, OperatorTier.T2 },
         { OperatorOperationIds.PersonaItemPublish, OperatorTier.T1 },
         { OperatorOperationIds.PersonaReportPublish, OperatorTier.T1 },
         { OperatorOperationIds.PersonaProposalDraft, OperatorTier.T1 },
@@ -131,7 +137,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
     /// ES-2: a card move resolves by its target lane and its override flags.
     /// An override acceptance and an archive override are their own T2
     /// operations; other moves into a delivered lane stay a gate bypass, and a
-    /// plain move into Archive stays not catalogued.
+    /// plain move into Archive is the routine T1 archive (AGT-4743).
     /// </summary>
     [Theory]
     [InlineData(TaskStates.Ready, false, false, OperatorOperationIds.CardRequeue)]
@@ -142,7 +148,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
     [InlineData(TaskStates.Completed, false, true, OperatorOperationIds.GateBypass)]
     [InlineData(TaskStates.Completed, true, false, OperatorOperationIds.CardAcceptOverride)]
     [InlineData(TaskStates.Archive, false, true, OperatorOperationIds.CardArchiveOverride)]
-    [InlineData(TaskStates.Archive, false, false, null)]
+    [InlineData(TaskStates.Archive, false, false, OperatorOperationIds.CardArchive)]
     [InlineData(TaskStates.Archive, true, false, null)]
     public void A_card_move_resolves_by_lane_and_override(string lane, bool operatorOverride, bool archiveOverride, string? expected)
     {
@@ -224,7 +230,8 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         var typed = OperatorOperationCatalog.TypedOperations.Values.ToHashSet(StringComparer.Ordinal);
         var familyRequests = OperatorFamilyCatalog.Families.Select(family => family.OperationId).ToHashSet(StringComparer.Ordinal);
         foreach (var operation in OperatorOperationCatalog.Operations.Where(operation => operation.Tier == OperatorTier.T1))
-            Assert.True(routed.Contains(operation.Id) || typed.Contains(operation.Id) || familyRequests.Contains(operation.Id), $"T1 '{operation.Id}' has no route or typed operation.");
+            Assert.True(routed.Contains(operation.Id) || typed.Contains(operation.Id) || familyRequests.Contains(operation.Id)
+                || OperatorOperationCatalog.ScopedPersonaOperations.Contains(operation.Id), $"T1 '{operation.Id}' has no route or typed operation.");
     }
 
     /// <summary>
