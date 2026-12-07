@@ -1,5 +1,5 @@
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, signal } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { formatAccessTime } from '../../models/access.model';
 import {
@@ -35,6 +35,8 @@ export class TerminalSignInConfirmComponent implements OnInit {
 
   readonly signIn = inject(TerminalSignInService);
   private readonly route = inject(TerminalSignInRouteService);
+  /** The clock the code expiry is read against; ticks while the page is open. */
+  private readonly now = signal(Date.now());
 
   readonly time = formatAccessTime;
   readonly lifetimeLabel = lifetimeLabel;
@@ -67,9 +69,32 @@ export class TerminalSignInConfirmComponent implements OnInit {
   readonly suspicious = computed(() => !!this.lookup() && !this.known() && !this.lookup()!.addressMatches);
   readonly keptClasses = computed(() =>
     (this.lookup()?.requestedClasses ?? []).filter(actionClass => !this.removed().has(actionClass.id)).map(actionClass => actionClass.id));
-  readonly canConfirm = computed(() => !!this.lookup() && !!this.agentId() && !this.signIn.busy()
-    && (this.manual() || this.codeMatches()));
+  /** No active operator agent exists, so no sign-in can be confirmed until the Owner creates one. */
+  readonly noAgents = computed(() => this.lookup()?.agents.length === 0);
+  readonly expired = computed(() => {
+    const found = this.lookup();
+    return !!found && (found.state === 'expired' || Date.parse(found.expiresAt) <= this.now());
+  });
+  /** Why Confirm is grey, as the next step to take; null while it can be chosen. */
+  readonly confirmBlocker = computed<string | null>(() => {
+    if (!this.lookup()) return null;
+    if (this.expired()) return 'The code has expired. Run studio-op login again and check the new code.';
+    if (this.signIn.busy()) return 'Waiting for Studio to answer.';
+    if (!this.agentId()) return 'Choose an operator agent.';
+    if (!this.manual() && !this.codeMatches()) return 'Compare the code with your terminal and tick "This code is on my terminal now".';
+    return null;
+  });
+  readonly canConfirm = computed(() => !!this.lookup() && !this.noAgents() && this.confirmBlocker() === null);
+  readonly factorAcceptedText = computed(() => {
+    const blocker = this.confirmBlocker();
+    return blocker ? `Second factor verified. Still open: ${blocker}` : 'Second factor verified - now choose Confirm sign-in.';
+  });
   readonly codeReady = computed(() => normalizeSignInCode(this.codeInput()) !== null);
+
+  constructor() {
+    const clock = setInterval(() => { if (this.lookup()) this.now.set(Date.now()); }, 5000);
+    inject(DestroyRef).onDestroy(() => clearInterval(clock));
+  }
 
   ngOnInit(): void {
     this.signIn.reset();
@@ -130,10 +155,12 @@ export class TerminalSignInConfirmComponent implements OnInit {
     this.route.close();
   }
 
-  openAccess(): void {
+  /** Opens Settings > Access; with a section anchor, scrolls to it once the Access page renders it. */
+  openAccess(section?: string): void {
     this.signIn.reset();
     this.route.request.set(null);
     window.location.hash = '#/workspace/settings/access';
+    if (section) scrollWhenRendered(section);
   }
 
   private async check(code: string): Promise<void> {
@@ -143,9 +170,17 @@ export class TerminalSignInConfirmComponent implements OnInit {
   }
 
   private prefill(found: TerminalSignInLookup): void {
+    this.now.set(Date.now());
     this.agentId.set(found.requestedAgentId ?? (found.agents.length === 1 ? found.agents[0].id : null));
     this.removed.set(new Set());
     this.lifetime.set(found.defaultLifetimeHours);
   }
 
+}
+
+/** The Access page loads its sections after navigation; try for about three seconds, then leave the page at its top. */
+function scrollWhenRendered(anchor: string, attempts = 30): void {
+  const target = document.getElementById(anchor);
+  if (target) target.scrollIntoView({ block: 'start' });
+  else if (attempts > 0) setTimeout(() => scrollWhenRendered(anchor, attempts - 1), 100);
 }

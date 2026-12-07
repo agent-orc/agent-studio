@@ -2327,6 +2327,42 @@ scheduling (PT-3) read these records.
   current catalogue revision plus the fork's own changes, or moves a live
   catalogue activation to the current revision; adopting into a live
   activation needs a step-up. Refusals answer `{ error, message }`.
+- **Steering build mandate (GP-D8 B).** Team lists Steering as inactive until
+  an Owner activates it. Configure one target per workspace in the backend
+  configuration under `Steering:Workspaces:<workspaceId>` with `ProjectId`,
+  `Repository` (the registered remote in canonical `host/owner/repository`
+  form) and the indexed `AllowedPaths` list. Use a private workspace project.
+  A public visibility report, unknown visibility, the public Studio repository,
+  an archived or moved project, or a remote mismatch makes the scope unavailable.
+  A legacy custom persona with the `steering` ID keeps its identity and takes
+  precedence in that workspace.
+  The allowlist accepts exact paths for `.agent-studio/project.yml` and shell
+  scripts in `.agent-studio/build/`.
+  In Team's Persona catalogue, **Preview Steering activation** calls the
+  Owner-only `GET /api/workspaces/{id}/personas/steering/activation-preview`.
+  It returns the named project and scope, configured paths, weekly allowance,
+  policy revisions and evidence coverage, or an `unavailableReason` with
+  no scope or confirmation. Coverage counts revision-tagged stages from the
+  latest seven UTC dates in the local gate ledger and retained green
+  verification receipts. Fleet operator case and Reliability engineer report
+  linkage remain pending in this slice.
+  **Confirm Steering activation** sends the returned `confirmation` as
+  `steeringConfirmation` to the existing `POST .../personas/steering/activate`.
+  The server recalculates the binding before consuming the Owner's fresh,
+  single-use step-up. A missing or stale confirmation returns
+  `409 steering-preview-required`. Scope, allowance or attribute overrides
+  return `400 steering-fixed-scope`. The response includes the persisted
+  `steering` binding and the existing activation state and revision.
+  Steering's attribute and adopt routes return `409 steering-reactivation-required`.
+  Change the mandate by deactivating it and confirming a fresh preview.
+  Steering cannot be forked or commissioned as a one-off research card.
+  `run-now` returns `409 persona-not-running` for this case-driven role.
+  Scoped observation and redacted findings require the live standing grant.
+  Drafts and feedback require active status, current revisions, available
+  allowance and approved build-data paths. The authorization is for ordinary
+  task APIs, with no T2 grant or generic operator session. Case-driven effects
+  and the reviewed diff boundary follow in the card slice.
+  [Steering safety and activation](../../global-personas/index.html#steering-safety).
 - **One-off research cards.** In Team’s Persona catalogue, select **Run as
   research card** for an inactive built-in persona. The project picker
   (`GET .../personas/research-card-projects`) lists writable projects in the
