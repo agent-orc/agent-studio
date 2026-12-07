@@ -135,6 +135,34 @@ describe('ApiStallPanelComponent', () => {
     expect(crossing).toContain('GitService._shaRangeCache about 64 MiB.');
   });
 
+  it('lists the largest bounded caches with their size and limit (AGT-4799)', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory({
+      boundedCaches: [
+        { owner: 'PipelineExecutionLog', cache: 'records', entries: 12, estimatedBytes: 1024 ** 2, limitBytes: 64 * 1024 ** 2, limitEntries: null, onMiss: 'file' },
+        { owner: 'AgentMessageBusStore', cache: 'window:agent-taskboard', entries: 41250, estimatedBytes: 9.5 * 1024 ** 2, limitBytes: null, limitEntries: 50000, onMiss: 'day files' },
+        { owner: 'AttemptAuthorityService', cache: 'review-subjects', entries: 0, estimatedBytes: 0, limitBytes: 64 * 1024 ** 2, limitEntries: null, onMiss: 'subject files' },
+      ],
+    }));
+    fixture.detectChanges();
+    const rows = Array.from(host.querySelectorAll('[data-testid="api-memory-caches"] tbody tr'))
+      .map(row => Array.from(row.querySelectorAll('td')).map(cell => cell.textContent?.trim()));
+    expect(rows).toEqual([
+      ['AgentMessageBusStore window:agent-taskboard', '41,250', '9.5', '50,000 entries'],
+      ['PipelineExecutionLog records', '12', '1.0', '64.0 MiB'],
+      ['AttemptAuthorityService review-subjects', '0', '0.0', '64.0 MiB'],
+    ]);
+  });
+
+  it('shows no cache table for a host without bounded caches', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory());
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-memory-caches"]')).toBeNull();
+  });
+
   it('shows no memory line for an answer that is not a memory reading', async () => {
     const { fixture, request, memoryRequest, host } = await mount();
     request.flush(snapshot());
