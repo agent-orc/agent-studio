@@ -89,6 +89,9 @@ async function fixture(t) {
       ? send(409, { error: 'watcher-lease-lost', holder: 'owner' }) : send(200, {});
     if (route === '/api/operator/watcher/lease/watch-1' && req.method === 'DELETE') { state.watcher = false; return send(200, {}); }
     if (route === '/api/operator/log') return send(200, {});
+    if (route === '/api/auth/operator-session/batches' && req.method === 'POST')
+      return send(200, { id: 'opb_1', state: 'executed', items: body.items.map(item =>
+        ({ request: item, state: 'executed', resultReason: 'Owner confirmed' })) });
     if (route === '/api/echo') return send(200, { method: req.method, body, echoed: token });
     if ((route === '/api/tasks' || route === '/api/tasks/') && req.method === 'POST') {
       const key = `DEMO-${cards.size + 1}`;
@@ -269,6 +272,27 @@ test('top preserves requested order; bulk acceptance and moves report completed 
   f.cards.get('DEMO-2').reviewProjection = reviewProjection();
   const accepted = await f.run(['accept', 'DEMO-2', 'DEMO-3']);
   assert.equal(accepted.code, 0); assert.equal(accepted.data.items.length, 2);
+});
+
+test('accept --batch submits the override batch with or without a card key (AGT-4801)', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'items.json');
+  fs.writeFileSync(file, JSON.stringify([{ card: 'DEMO-4', project: 'Demo', reason: 'All review commands passed.',
+    reservation: 'The review projection shows no attempt.' }]));
+  for (const keys of [[], ['DEMO-4']]) {
+    f.requests.length = 0;
+    const output = await f.run(['accept', ...keys, '--batch', file, '--source', 'owner-chat']);
+    assert.equal(output.code, 0, output.stderr);
+    assert.equal(output.data.state, 'executed');
+    const posts = f.requests.filter(req => req.route === '/api/auth/operator-session/batches');
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].body.class, 'cards.accept-override');
+    assert.equal(posts[0].body.instructionSource, 'owner-chat');
+    assert.deepEqual(posts[0].body.items.map(item => [item.card, item.targetLane]), [['DEMO-4', '6-completed']]);
+    // The batch never takes the per-card acceptance path.
+    assert.ok(!f.requests.some(req => req.route.startsWith('/api/tasks/')));
+  }
+  assert.equal((await f.run(['accept'])).code, 2);
 });
 
 test('bulk create validates local references and cycles before any writes and reports partial create keys', async t => {
