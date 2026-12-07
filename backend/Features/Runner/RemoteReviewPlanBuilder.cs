@@ -67,8 +67,9 @@ public sealed partial class RemoteReviewPlanBuilder
         Title: "Deep review",
         FallbackSystem: "Review the delivered change for concrete defects and cite the exact missing contract.");
 
-    // The deterministic tool aspects a no-change result skips (AGT-3079).
-    private static readonly string[] NoChangeSkippedToolAspects =
+    // The deterministic tool aspects a no-change result (AGT-3079) and a
+    // confirmed documentation-only delivery (AGT-4771) skip.
+    private static readonly string[] SkippableToolAspects =
     [
         "build-tests",
         "lint",
@@ -178,6 +179,11 @@ public sealed partial class RemoteReviewPlanBuilder
         => $"Result has no changed path against its merge base with {integrationRef}; "
            + "build, test and lint would compare this SHA with itself. "
            + "The integration lane verifies the contained tree before completion (AGT-3002).";
+
+    internal const string DocumentationOnlyToolSkipReason =
+        "Every changed path is documentation (DocsOnlyDeliveryPolicy), so build, test and lint "
+        + "cannot change; the documentation-fit review checks the pages and the light integration "
+        + "gate checks the merge (AGT-4771).";
 
     internal static string ConceptDossierSkipReason(string dossierDirectory)
         => $"Concept delivery changes only the Dossier in {dossierDirectory}/; "
@@ -758,7 +764,7 @@ public sealed partial class RemoteReviewPlanBuilder
         if (noChange)
         {
             static bool Skipped(Contract.ReviewCommandDto command)
-                => NoChangeSkippedToolAspects.Contains(command.Aspect, StringComparer.OrdinalIgnoreCase);
+                => SkippableToolAspects.Contains(command.Aspect, StringComparer.OrdinalIgnoreCase);
             skipped.AddRange(commands.Where(Skipped)
                 .Select(command => command.Aspect)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -775,6 +781,28 @@ public sealed partial class RemoteReviewPlanBuilder
                 && PipelineStepConfigResolver.ShouldRun(settings, step, condition)
                 && string.IsNullOrWhiteSpace(PipelineStepConfigResolver.ResolvePrompt(settings, step.Id))
                 && PipelineStepConfigResolver.Lookup(settings, step.Id)?.NonBlockingReviewer is null);
+        // AGT-4771: a delivery whose full diff is documentation only cannot
+        // change a build, test or lint signal; the same rule integrates it
+        // through the light gate. Its review installed dependencies and built
+        // the solution before the one low-effort documentation-fit reviewer
+        // ran, the larger part of a docs-only card's review time. Those tool
+        // commands and the preparation are dropped. Fail closed: a plan whose
+        // command carries required tests, or whose declared impact map selects
+        // a suite for these paths (a project's own docs check), keeps its
+        // tools, and a mixed or unknown diff never sets documentationReview.
+        var documentationToolsSkipped = documentationReview
+            && toolPlan.SuiteSelection?.SelectedSuites is not { Count: > 0 }
+            && !commands.Any(command => command.RequiredTests is not null);
+        if (documentationToolsSkipped)
+        {
+            static bool Skipped(Contract.ReviewCommandDto command)
+                => SkippableToolAspects.Contains(command.Aspect, StringComparer.OrdinalIgnoreCase);
+            skipped.AddRange(commands.Where(Skipped)
+                .Select(command => command.Aspect)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(aspect => new Contract.ReviewSkippedAspectDto(aspect, DocumentationOnlyToolSkipReason)));
+            commands.RemoveAll(Skipped);
+        }
         foreach (var step in aspectSteps)
         {
             var aspectId = step.Id.StartsWith("aspect-", StringComparison.OrdinalIgnoreCase)
@@ -929,7 +957,7 @@ public sealed partial class RemoteReviewPlanBuilder
         var plan = toolPlan with
         {
             Commands = commands,
-            Preparation = noChange || conceptDossier is not null
+            Preparation = noChange || conceptDossier is not null || documentationToolsSkipped
                 ? []
                 : deferBuildTest && !hasModelReview
                     ? ordinaryToolPlan.Preparation : toolPlan.Preparation,

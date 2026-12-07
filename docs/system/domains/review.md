@@ -95,9 +95,20 @@ contract for settlement and acceptance.
 A mixed or unavailable delivery diff uses the normal semantic plan. Both
 paths of a rename count when classifying a delivery. Projects that disable
 requirement-fit or configure its custom prompt or non-blocking reviewer keep
-the normal plan. Concept cards use their own review. The documentation-only
-semantic route keeps the project's deterministic verification and integration
-policy. See the [historical integrations and review replay](../../operations/performance/docs-only-delivery-timing.md).
+the normal plan. Concept cards use their own review.
+
+When that documentation-fit reviewer runs, the plan also drops the `build-tests`,
+`lint` and `review-verification` tool commands and the dependency preparation
+(restore, `npm ci`) they needed. Each dropped aspect is listed in
+`skippedAspects` with the reason that every changed path is documentation. A
+docs-only diff cannot change a build, test or lint signal; the same rule
+already integrates it through the light gate, and a batch or per-task gate
+still runs its build-only level. A plan command that carries required fixed
+tests, or a declared `testSelection` that selects a suite for the changed
+paths (a project's own docs check), keeps the whole tool plan. A mixed, renamed-from-code or unknown diff
+never reaches this branch, so it keeps every tool command. See
+[Docs-only delivery timing](../../operations/performance/docs-only-delivery-timing.md)
+for the measurement and the before-and-after procedure.
 
 The runner records the filter, checkout and tree, VSTest report digest, and
 individual case outcomes. Every required class must have an executed case.

@@ -1,14 +1,75 @@
 # Docs-only delivery timing (AGT-4771)
 
 The end-to-end target is a median below 15 minutes from claim to integration.
-The PROJ-002 coding host could read the integration branch, but the Task Server
-refused historical card access with `runner-card-not-leased`. The available
-records establish the Git integration marker and a paired review replay.
-Ready, coding, live review, integration-stage duration, total model cost and
-the two largest end-to-end time sinks remain unknown. The change was evaluated
-in the task worktree. There are zero live post-change cards in this sample.
+The first run of the card had no access to the live card history: the Task
+Server refused historical card access with `runner-card-not-leased`. It
+recorded the Git integration cohort and a paired review replay below. The
+second run built the measurement into the run-time report, so the operator
+measures the live installation before and after the deploy with the
+procedure in [Measuring on the live installation](#measuring-on-the-live-installation).
 
-## Before and after
+## Measuring on the live installation
+
+The report is the "Documentation-only cards" table in the Run time section of
+the project's cycle-time page (`#/projects/<project>/cycle-time`). The same
+numbers come from
+`GET /api/projects/<project>/cycle-time/run-time/docs-only`; its fields are in
+[Cycle-time stage model](../../concepts/cycle-time-stage-model.md). Steps for
+PROJ-002, with `<deploy>` the ISO time of the deploy that carries this change:
+
+1. Classify older reviews once:
+   `POST /api/projects/PROJ-002/cycle-time/run-time/backfill?window=all&recompute=true`.
+2. Before: `GET /api/projects/PROJ-002/cycle-time/run-time/docs-only?window=all&limit=20&until=<deploy>`.
+3. After, once at least five docs-only cards completed after the deploy:
+   `GET /api/projects/PROJ-002/cycle-time/run-time/docs-only?window=all&limit=20&since=<deploy>`.
+4. Copy `p50ClaimToIntegratedSeconds`, `cardsWithinTarget`, the `stages`
+   medians, `largestTimeSinks` and `p50CostUsd` of both answers into the table
+   below, and the per-card rows into the card result.
+
+| Measure | Before (last 20 until deploy) | After (at least 5 since deploy) |
+| --- | --- | --- |
+| Cards measured | operator | operator |
+| Claim to integrated, median | operator | operator |
+| Cards within 15 minutes | operator | operator |
+| Ready before claim, median | operator | operator |
+| Coding round, median | operator | operator |
+| Review, median (steps, models, rounds) | operator | operator |
+| Integration, median | operator | operator |
+| Model cost, median | operator | operator |
+| Two largest time sinks | operator | operator |
+
+## Cuts and why
+
+What a docs-only card cost before this change, read from the code:
+
+- Review: Remote Review already ran one low-effort documentation-fit reviewer
+  instead of four aspects (first run of this card). It still restored .NET and
+  npm dependencies and ran `dotnet build agent-taskboard.sln`,
+  `scripts/check-release-build.sh`, the frontend build and the frontend lint
+  before that reviewer, because the build-only level keeps every build and
+  lint command. On a shared host that is the larger part of a docs-only
+  review. **Cut:** a delivery whose full diff is documentation drops those tool
+  commands and their preparation (see [Review](../../system/domains/review.md)).
+  The class comes from the actual diff, so a delivery that touches any other
+  path keeps the full plan; `BatchGateReviewPlanTests` proves both paths. A
+  suite that the project's `testSelection` maps to the changed paths (its own
+  docs check) still runs (`PerCardReviewPlanTests`).
+- Coding worktree preparation: the runner runs `.agent-studio/prepare`
+  (restore, `npm ci`, Playwright) before every coding run. **Not cut.** No card
+  field declares a documents-only scope before coding; the `docs` tag and the
+  scope prediction are hints. Skipping preparation on a guess would leave a
+  card that turns out to change code without its build tools, and a blocked
+  review costs a whole coding round. The report shows the preparation time
+  per card (`codingPreparationSeconds`) so the decision can follow the numbers.
+- Coding admission: a docs-only card waits for a coding slot like any card.
+  **Not cut** for the same reason, and because the slot, host and overlap rules
+  belong to the orchestration decision library. The report shows this wait as
+  "Ready before claim"; if it is one of the two largest sinks, a follow-up
+  needs a declared documents-only scope on the card first.
+- Integration: already the light gate (a conflict-checked merge probe) and a
+  build-only batch level (AGT-2417, AGT-3414). Unchanged.
+
+## Replay before and after (first run)
 
 | Evidence | Before | After |
 | --- | --- | --- |
@@ -85,12 +146,9 @@ assumptions are in [Token pricing](../../system/domains/token-pricing.md).
 | AGT-4669 | 8.52 | 5.14 | 0.0438 | 0.0104 |
 | AGT-4702 | 7.41 | 5.13 | 0.0427 | 0.0102 |
 
-## Implemented option
+## Implemented options
 
-Ordinary coding cards now use one low-effort requirement-fit review when
-Remote Review proves every changed path is documentation. The review checks
-the brief, workbench descriptor, resource loads, links and language. This cuts
-review fan-out on the measured part of the workflow. Coding admission,
-preparation, tool verification and integration use their existing policies.
-The under-15-minute target and a five-card live before-and-after comparison
-require a deployment and task-history access.
+1. First run: one low-effort documentation-fit review when Remote Review proves
+   every changed path is documentation.
+2. Second run: that review drops build, lint and their dependency preparation,
+   and the run-time report measures docs-only cards end to end.

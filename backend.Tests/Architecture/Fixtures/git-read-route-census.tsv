@@ -232,6 +232,7 @@
 /api/projects/{projectName}/cycle-time	free	-	-	-
 /api/projects/{projectName}/cycle-time/run-time	free	-	-	-
 /api/projects/{projectName}/cycle-time/run-time/cards	free	-	-	-
+/api/projects/{projectName}/cycle-time/run-time/docs-only	free	-	-	-
 /api/projects/{projectName}/cycle-time/run-time/tasks/{taskKey}	free	-	-	-
 /api/projects/{projectName}/cycle-time/tasks/{taskKey}	free	-	-	-
 /api/projects/{projectName}/deploy/actions	reachable	gap	Deploy and environments	Environment declarations from the Git fact store

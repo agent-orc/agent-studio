@@ -48,6 +48,31 @@ public sealed class ProjectRunTimeService(
         return RunTimeCardReport.Build(cycle, until, rows);
     }
 
+    /// <summary>
+    /// AGT-4771: the newest <paramref name="limit"/> accepted documentation-only
+    /// cards of the window, optionally only those completed at or after
+    /// <paramref name="completedSince"/>, with their waits and run time. Same
+    /// memoised read model as <see cref="BuildCards"/>; reads no log and no Git.
+    /// Null when the project is unknown.
+    /// </summary>
+    public ProjectRunTimeDocsOnlyResponse? BuildDocsOnly(string projectHandle, string? window, DateTime? untilUtc = null,
+        DateTime? completedSince = null, int? limit = null)
+    {
+        if (cycleTime is null) throw new InvalidOperationException("The cycle-time read model is not registered.");
+        var until = (untilUtc ?? DateTime.UtcNow).ToUniversalTime();
+        var cycle = cycleTime.Build(projectHandle, window, until, ProjectCycleTimeService.TransitionsDetail);
+        var entry = cycle is null ? null : Resolve(projectHandle);
+        if (cycle is null || entry is null) return null;
+        var since = completedSince?.ToUniversalTime();
+        var cards = cycle.Tasks.Where(t => t.Stages is not null && (since is null || t.CompletedAt >= since.Value)).ToList();
+        var earliest = cards.Count == 0 ? until : cards.Min(t => t.Flow?.Start ?? t.CreatedAt);
+        var rows = store.Read(earliest, until.AddMinutes(5))
+            .Where(r => WatchPathComparison.PathsEqual(r.WatchPath, entry.Path))
+            .ToList();
+        return RunTimeDocsOnlyReport.Build(cycle, until, rows, since,
+            Math.Clamp(limit ?? RunTimeDocsOnlyReport.DefaultLimit, 1, RunTimeDocsOnlyReport.MaxLimit));
+    }
+
     /// <summary>Every stored attempt of one card, newest first; null when the project is unknown.</summary>
     public ProjectRunTimeTaskResponse? BuildTask(string projectHandle, string taskKey, DateTime? nowUtc = null)
     {

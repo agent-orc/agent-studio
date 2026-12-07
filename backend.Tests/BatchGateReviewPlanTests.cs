@@ -254,7 +254,7 @@ public sealed class BatchGateReviewPlanTests
     [InlineData("docs/pilot/workbench.json")]
     [InlineData("README.md")]
     [InlineData("results/pilot.md")]
-    public void DocumentationOnlyResultKeepsToolChecksAndPlansOneLowEffortReview(string changedPath)
+    public void DocumentationOnlyResultDropsToolChecksAndPlansOneLowEffortReview(string changedPath)
     {
         var fixture = CreateFixture();
         try
@@ -270,9 +270,14 @@ public sealed class BatchGateReviewPlanTests
                 resultSha, [changedPath], resultRef);
 
             Assert.True(plan.BuildTestDeferredToBatch);
-            Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo build"));
-            var aspect = Assert.Single(plan.Commands, command =>
-                AgentStudio.TaskServer.Contracts.ReviewCommandKinds.IsAgent(command.ExecutionKind));
+            // AGT-4771: build, lint and their dependency preparation cannot
+            // change for a docs-only delivery; only the reviewer runs.
+            Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains("echo build"));
+            Assert.Empty(plan.Preparation);
+            Assert.Contains(plan.SkippedAspects!, item =>
+                item.Reason == RemoteReviewPlanBuilder.DocumentationOnlyToolSkipReason);
+            var aspect = Assert.Single(plan.Commands);
+            Assert.True(AgentStudio.TaskServer.Contracts.ReviewCommandKinds.IsAgent(aspect.ExecutionKind));
             Assert.Equal("requirement-fit", aspect.Aspect);
             Assert.Equal("low", aspect.ThinkingLevel);
             Assert.Contains("workbench.json", aspect.Prompt);
@@ -321,6 +326,10 @@ public sealed class BatchGateReviewPlanTests
 
             Assert.False(plan.BuildTestDeferredToBatch);
             Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo test"));
+            // AGT-4771: a non-docs path keeps the full tool plan.
+            Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo build"));
+            Assert.DoesNotContain(plan.SkippedAspects ?? [], item =>
+                item.Reason == RemoteReviewPlanBuilder.DocumentationOnlyToolSkipReason);
             Assert.Contains(plan.Commands, command => command.Aspect == "code-quality");
             Assert.Contains(plan.Commands, command => command.Aspect == "tests-and-evidence");
             if (scenario != "unknown")
@@ -393,7 +402,7 @@ public sealed class BatchGateReviewPlanTests
             Assert.True(plan.BuildTestDeferredToBatch);
             Assert.Equal("build-only", plan.TestLevel);
             Assert.NotNull(plan.TestSelectionDigest);
-            Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo build"));
+            Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains("echo build"));
             Assert.Contains(plan.Commands, command =>
                 AgentStudio.TaskServer.Contracts.ReviewCommandKinds.IsAgent(command.ExecutionKind));
             Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains("echo test"));
@@ -415,6 +424,8 @@ public sealed class BatchGateReviewPlanTests
                 new ProjectSettings { BatchGate = new(Enabled: true) }, "develop");
             Assert.False(codePlan.BuildTestDeferredToBatch);
             Assert.Contains(codePlan.Commands, command => command.Aspect == "build-tests");
+            Assert.DoesNotContain(codePlan.SkippedAspects ?? [], item =>
+                item.Reason == RemoteReviewPlanBuilder.DocumentationOnlyToolSkipReason);
 
             // The real completion path builds before writing ReviewSubjectStore.
             // An explicit result envelope must therefore be sufficient for a
@@ -866,7 +877,7 @@ public sealed class BatchGateReviewPlanTests
     [InlineData("docs/pilot.md", true)]
     [InlineData("backend/Pilot.cs", false)]
     [InlineData("backend/Pilot.cs", true)]
-    public void OneChangedFileKeepsTheOrdinaryPlan(string path, bool batchGate)
+    public void OneChangedFileKeepsTheOrdinaryPlanUnlessItIsDocumentation(string path, bool batchGate)
     {
         var fixture = CreateFixture(LintCommand);
         try
@@ -888,6 +899,17 @@ public sealed class BatchGateReviewPlanTests
                 resultSha, [path], ResultRef);
 
             Assert.Equal(batchGate, plan.BuildTestDeferredToBatch);
+            if (DocsOnlyDeliveryPolicy.IsDocsOnly([path]))
+            {
+                // AGT-4771: the documentation-fit review replaces build, lint and their preparation.
+                Assert.Empty(plan.Preparation ?? []);
+                Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains("echo build")
+                    || command.Arguments.Contains("echo test"));
+                Assert.Contains(plan.SkippedAspects!, skip => skip.Aspect == (batchGate ? "review-verification" : "build-tests")
+                    && skip.Reason == RemoteReviewPlanBuilder.DocumentationOnlyToolSkipReason);
+                Assert.Equal("requirement-fit", Assert.Single(plan.Commands).Aspect);
+                return;
+            }
             Assert.NotEmpty(plan.Preparation ?? []);
             Assert.DoesNotContain(plan.SkippedAspects ?? [], skip =>
                 skip.Aspect is "build-tests" or "review-verification");
