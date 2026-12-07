@@ -1178,6 +1178,29 @@ public sealed partial class MergeIntoDevelopRunner
 
             return result;
         }
+        catch (RefMutationLeaseService.RepositoryHoldException hold) when (hold.HandoffOwner is not null)
+        {
+            // AGT-4749: another delivery's integration handoff still owns the
+            // ref. That says nothing about this delivery, so it is the same
+            // host fault as an interrupted gate: the bounded ladder replays the
+            // unchanged delivery once recovery settles the handoff.
+            _logger.LogWarning(
+                "merge-into-develop refused by integration handoff project={Project} job={JobId} branch={Branch} handoffOwner={Owner} handoffFence={Fence} evidence={Evidence}",
+                project, jobId, integrationBranch, hold.HandoffOwner, hold.HandoffFence, hold.FencePath);
+            var held = MergeIntoIntegrationResult.Failed(
+                AcceptedIntegrationFailureCodes.GateInterrupted, HandoffHoldReason(integrationBranch, hold));
+            try
+            {
+                held = await ConcludeAsync(
+                    project, jobId, jobFolderPath, watchPath, UnresolvedDelivery, integrationBranch, strategy,
+                    held, null, null, startedAt, ct, raiseIntervention: false).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                SilentCatch.Note(ex, "MergeIntoDevelopRunner: recording is best-effort");
+            }
+            return held;
+        }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "merge-into-develop post-step failed for {JobId}", jobId);
@@ -1200,6 +1223,16 @@ public sealed partial class MergeIntoDevelopRunner
 
     /// <summary>Delivery label for a log line written before the delivery ref was resolved.</summary>
     private const string UnresolvedDelivery = "unresolved";
+
+    /// <summary>Start of the plain reason for a merge refused by another delivery's integration handoff (AGT-4749).</summary>
+    internal const string HandoffHoldReasonPrefix = "Integration handoff hold:";
+
+    internal static string HandoffHoldReason(string integrationBranch, RefMutationLeaseService.RepositoryHoldException hold)
+        => $"{HandoffHoldReasonPrefix} the {integrationBranch} ref is held by the integration handoff of owner "
+           + $"{hold.HandoffOwner} (fence {hold.HandoffFence?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}, "
+           + $"evidence {hold.FencePath}). Its remote gate run has not settled yet. Nothing was merged; "
+           + "the same reviewed delivery is integrated again once interrupted-gate recovery releases the handoff, "
+           + "or with Retry integration.";
 
     /// <summary>
     /// The one exit of a merge attempt: names the typed failure code of an

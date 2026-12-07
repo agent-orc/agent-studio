@@ -1492,6 +1492,29 @@ handoff limits recovery admission to its branch and dependent release branch.
 Legacy journals, multi-host shards and other gate transports retain their
 existing recovery behavior.
 
+A handoff whose worker is gone settles like an interrupted gate (AGT-4749). The
+detached worker holds `worker-start.lock` in its run directory for its whole
+life. Each probe of the run takes that lock without waiting. A free lock, no
+`response.json`, and either a `started` marker or a launch older than
+`RemoteGate:DetachedWorkerStartGraceSeconds` (default 120) means the gate host
+restarted or the worker was killed. The probe then writes a `cancel` marker
+under the lock, so a launch that arrives later never starts a worker. While
+Studio runs, the waiting gate ends at its next five-second probe with a gate
+environment failure, rolls the merge back and releases the handoff. At startup,
+recovery rolls back or requeues the delivery with `gate-interrupted` and
+releases the handoff through `RefMutationLeaseService.ReleaseHandoff`. A
+handoff whose gate host or installation no longer matches the configuration
+settles the same way, because this installation can never read its run. A gate
+host that does not answer keeps the handoff and its branch held until a later
+pass reaches it. Each handoff decision writes one `integration-handoff-decision`
+log line with the decision, reason, owner, fence, run and branch.
+
+A merge that meets another delivery's handoff on its ref is refused with
+`gate-interrupted` and a reason that starts with `Integration handoff hold:` and
+names the handoff owner, fence and evidence file. Nothing is merged and no
+failure intervention is raised. The gate-environment ladder replays the same
+reviewed delivery, and Retry integration offers the same replay.
+
 ## Exact-SHA gate verdict cache
 
 `BuildTestGateRunner` reuses a deterministic terminal verdict only for an exact

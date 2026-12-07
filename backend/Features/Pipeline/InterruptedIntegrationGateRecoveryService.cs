@@ -313,13 +313,20 @@ public sealed class InterruptedIntegrationGateRecoveryService
             if (handoff.Acknowledged)
             {
                 var journal = handoffItem.Journal;
+                LogHandoffDecision(journal, handoff,
+                    RefMutationLeaseService.OwnsHandoff(lease, journal.Owner!, handoff.RefFence)
+                        ? "release" : "clear-not-owned",
+                    "publication-acknowledged");
                 RefMutationLeaseService.ReleaseHandoff(lease, journal.Owner!, handoff.RefFence);
                 ReleaseHandoffEvidence(handoff);
                 IntegrationGateJournal.ClearOwned(handoffItem.JobFolderPath, journal.Owner);
                 return (InterruptedGateRecoveryAction.None, 0);
             }
             if (RecoverHandoff(handoffItem, handoff, lease, publishedTip, ct))
+            {
+                LogHandoffDecision(handoffItem.Journal, handoff, "keep", "verdict-recovered-awaiting-replay");
                 return (InterruptedGateRecoveryAction.None, 0);
+            }
             publishedTip = _git.GetBranchTip(repoRoot, "origin/" + integrationBranch);
         }
 
@@ -377,6 +384,11 @@ public sealed class InterruptedIntegrationGateRecoveryService
             RecordRequeue(item, integrationBranch, decision, entry);
             if (item.Journal is { Handoff: { } retired, Owner: { } owner })
             {
+                var owned = RefMutationLeaseService.OwnsHandoff(lease, owner, retired.RefFence);
+                LogHandoffDecision(item.Journal, retired,
+                    owned ? decision.Action == InterruptedGateRecoveryAction.RollBack ? "rollback-release" : "requeue-release"
+                        : "requeue-not-owned",
+                    decision.Reason);
                 RefMutationLeaseService.ReleaseHandoff(lease, owner, retired.RefFence);
                 ReleaseHandoffEvidence(retired);
             }
@@ -433,15 +445,39 @@ public sealed class InterruptedIntegrationGateRecoveryService
         }
         catch (InvalidDataException ex)
         {
-            _logger.LogWarning(ex, "Integration handoff {RunId} has no usable verdict", handoff.RunId);
+            // AGT-4749: a worker that died with its gate host, or an unusable
+            // verdict, settles exactly like an interrupted gate: the policy below
+            // rolls back or requeues the delivery and releases the handoff.
+            LogHandoffDecision(journal, handoff, "settle-as-interrupted",
+                DetachedWorkerLost.Is(ex) ? "remote-worker-gone" : "no-usable-verdict", ex.Message);
             return false;
         }
-        if (gate is null) throw new HandoffPendingException();
+        catch (Exception ex) when (ex is IOException or TimeoutException)
+        {
+            // The gate host does not answer yet. The next pass asks again; once
+            // it answers, a worker lost in its restart is found by its free lock.
+            LogHandoffDecision(journal, handoff, "keep", "gate-host-unreachable", ex.Message);
+            throw new HandoffPendingException("The gate host of the integration handoff does not answer yet.");
+        }
+        if (gate is null)
+        {
+            LogHandoffDecision(journal, handoff, "keep", "remote-worker-running");
+            throw new HandoffPendingException();
+        }
         IntegrationGateJournal.RecordHandoff(item.JobFolderPath, owner, handoff with { RecoveredGate = gate });
         return true;
     }
 
-    private sealed class HandoffPendingException() : IOException("Waiting for the original integration gate verdict.");
+    /// <summary>AGT-4749: one line per handoff decision, naming the owner, the fence and the reason.</summary>
+    private void LogHandoffDecision(IntegrationGateJournalEntry journal, IntegrationGateHandoff handoff,
+        string decision, string reason, string? detail = null)
+        => _logger.LogWarning(
+            "integration-handoff-decision decision={Decision} reason={Reason} owner={Owner} fence={Fence} run={RunId} host={Host} job={JobId} repo={RepoRoot} branch={Branch} detail={Detail}",
+            decision, reason, journal.Owner, handoff.RefFence, handoff.RunId, handoff.Host, journal.JobId,
+            journal.RepoRoot, journal.IntegrationBranch, detail ?? string.Empty);
+
+    private sealed class HandoffPendingException(string message = "Waiting for the original integration gate verdict.")
+        : IOException(message);
 
     /// <summary>
     /// Git facts for one in-flight record, read against the branch as it stands
@@ -571,6 +607,8 @@ public sealed class InterruptedIntegrationGateRecoveryService
         InterruptedGateDecision decision,
         string? rollbackError = null)
     {
+        if (item.Journal.Handoff is { } held)
+            LogHandoffDecision(item.Journal, held, "keep-escalated", decision.Reason, rollbackError);
         var reason = rollbackError is not null
             ? $"The interrupted {integrationBranch} build gate could not be rolled back to "
               + $"{Short(decision.RollbackSha ?? "unknown")} ({rollbackError}); the unverified merge is still on "

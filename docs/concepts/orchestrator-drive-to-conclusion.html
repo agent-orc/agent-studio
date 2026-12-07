@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4749-lost-gate-handoff">
+          <td>2026-12-06</td>
+          <td><code>AGT-4749</code><br><span class="small">lost-gate-handoff</span></td>
+          <td>No CLI crashed. The gate host VM restarted under a detached develop integration gate. Its handoff (fence 1903) stayed reserved through a Studio restart. Every later merge into develop failed with a repository ref mutation hold. AGT-4725, AGT-4581, AGT-4715 and the repair card AGT-4737 escalated as <code>acceptance-integration-failed</code>.</td>
+          <td>The run folder survived the restart without a verdict or an exit marker. The probe could not tell a dead worker from a running one, so it reported the run as pending until its deadline. A merge refused by the hold was recorded as a generic integration error.</td>
+          <td>The probe takes the worker start lock. A free lock ends the live gate within one probe and lets startup recovery roll back or requeue the delivery and release the handoff. A refused merge is a replayable <code>gate-interrupted</code> fault that names the handoff. The regression fixtures kill a real worker process and reach a released handoff and a merge that enters.</td>
+        </tr>
         <tr id="case-agt-4215-review-command-cgroup-ownership">
           <td>2026-12-06</td>
           <td><code>AGT-4215</code><br><span class="small">review-command-cgroup-ownership</span></td>
