@@ -161,5 +161,11 @@
     "confirmedBy": "Operator",
     "spawnedTaskKeys": []
   },
-  "statusReason": "All four slices are built (batch gate, claimed gate step with Task Server gate lease, gate verdict cache, affected verify plan); D1, D2 and D10 are replaced by the default \"fast\" testing strategy (AGT-3965) (2026-12-06, AGT-4757)"
+  "statusReason": "All four slices are built (batch gate, claimed gate step with Task Server gate lease, gate verdict cache, affected verify plan); D1, D2 and D10 are replaced by the default \"fast\" testing strategy (AGT-3965) (2026-12-06, AGT-4757)",
+  "tags": [
+    "gates-and-review",
+    "decision",
+    "architecture"
+  ],
+  "taggingStatus": "tagged"
 }

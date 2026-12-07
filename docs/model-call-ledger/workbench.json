@@ -358,5 +358,10 @@
   ],
   "key": "AGT-W3474",
   "editedBy": "AGT-4392",
-  "statusReason": "Slices MC-1 to MC-10 are on develop (AGT-4435, AGT-4438 to AGT-4444, pricing follow-up AGT-4705, Codex call outbox in runner/ModelCalls); the Dossier describes the built ledger (2026-12-06, AGT-4757)"
+  "statusReason": "Slices MC-1 to MC-10 are on develop (AGT-4435, AGT-4438 to AGT-4444, pricing follow-up AGT-4705, Codex call outbox in runner/ModelCalls); the Dossier describes the built ledger (2026-12-06, AGT-4757)",
+  "tags": [
+    "token-economy",
+    "observability"
+  ],
+  "taggingStatus": "tagged"
 }

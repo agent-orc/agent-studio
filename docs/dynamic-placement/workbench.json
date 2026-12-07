@@ -112,5 +112,10 @@
       "reviewedBy": "AGT-4757",
       "note": "The k3s execution platform decision (AGT-W3479, Owner 2026-12-06) replaces D1 host pull as placement authority, D3 Docker work containers as default executor, D5 the own host allocator and D6 local host agent instead of k3s. D7 attempt credentials and D8 child-row visibility carry over. Built slices are documented in docs/system/domains/runner.md and docs/operations/setup/linux-runner-host.md."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "architecture"
+  ],
+  "taggingStatus": "tagged"
 }

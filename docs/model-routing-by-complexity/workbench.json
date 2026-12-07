@@ -44,5 +44,9 @@
       "reviewedBy": "AGT-4757",
       "note": "The complexity-class pair table is replaced by the economy dial (AGT-W3462, accepted 27 November 2026): provider-neutral rungs and a matrix per task kind, owned by Token Economy, resolved at claim inside model selection; kind is derived from signals now and an AGT-2815 plan step may set it later. The model names in the table predate the Codex-only decision (AGT-4729). Still open: whether analysis and plan steps are built at all."
     }
-  ]
+  ],
+  "tags": [
+    "token-economy"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -45,5 +45,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Archived on 2026-12-06 (AGT-4757). Slices 1 to 5 are in the product (orchestrator-context-header, -picker, -receipt, chat history); the AGT-2725 override gave each Dossier its own transcript."
     }
-  ]
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

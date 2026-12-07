@@ -121,5 +121,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Written before the Codex-only decision of 6 December 2026 (AGT-4729). The recommended cross-family critique cannot be a precondition: in a Codex-only installation the critique must run with a Codex critic or fall back to Single. Pattern ownership, critique, cascade, evidence and Copilot scope stay open."
     }
-  ]
+  ],
+  "tags": [
+    "gates-and-review",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }
