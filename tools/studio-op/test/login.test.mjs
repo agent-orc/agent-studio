@@ -63,8 +63,12 @@ function makeHome() {
   return home;
 }
 
-function run(args, home, url) {
-  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, STUDIO_OP_URL: url };
+/** Runs studio-op against `url`, set as the config url the way an Owner points studio-op at a Studio. */
+function run(args, home, url, extraEnv = {}) {
+  const config = path.join(home, '.config', 'agent-studio', 'studio-op.json');
+  const saved = fs.existsSync(config) ? JSON.parse(fs.readFileSync(config, 'utf8')) : {};
+  fs.writeFileSync(config, JSON.stringify({ ...saved, url }));
+  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, ...extraEnv };
   if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
   const child = spawn(process.execPath, [bin, ...args], { env, windowsHide: true });
   let stdout = '';
@@ -109,6 +113,9 @@ test('login writes a private operator-session and never prints it', async () => 
   const savedConfig = JSON.parse(fs.readFileSync(path.join(folder, 'studio-op.json'), 'utf8'));
   assert.equal(savedConfig.credential, 'operator-session');
   assert.deepEqual(savedConfig.hardwareDeviceKeys, hardwareDeviceKeys);
+  // The session records the origin it was signed in to.
+  assert.equal(fs.readFileSync(`${file}-origin`, 'utf8').trim(), studio.url);
+  assert.equal(result.json.origin, studio.url);
 
   const [start] = studio.requests;
   assert.equal(start.authorization, null);
@@ -150,6 +157,43 @@ test('login writes a private operator-session and never prints it', async () => 
   assert.equal(fs.readFileSync(file, 'utf8').trim(), session, 'a refused attach keeps the earlier session file');
   assert.equal(fs.readFileSync(metadataFile, 'utf8'), metadata, 'a refused attach keeps the earlier signer metadata');
   assert.equal((await run(['auth', 'status', '--json'], home, studio.url)).code, 0);
+});
+
+test('login signs in only to the config origin, and the session goes only to the origin login recorded', async () => {
+  const session = fakeToken('oas');
+  const studio = await signInStudio([{ status: 'session', interval: 1, token: session, sessionId: session.split('.')[1],
+    actor: 'operator-agent:opa_1/session:x', delegatedBy: 'human:owner', expiresAt: new Date(Date.now() + 3600_000).toISOString() }]);
+  const other = await signInStudio([]);
+  const home = makeHome();
+  const folder = path.join(home, '.config', 'agent-studio');
+  fs.writeFileSync(path.join(folder, 'studio-op.json'), JSON.stringify({ hardwareDeviceKeys: { win32: false, darwin: false, linux: false } }));
+
+  // An argument or environment variable cannot move the sign-in to another origin.
+  for (const [args, env] of [[['login', '--no-qr', '--url', other.url, '--json'], {}], [['login', '--no-qr', '--json'], { STUDIO_OP_URL: other.url }]]) {
+    const moved = await run(args, home, studio.url, env);
+    assert.equal(moved.code, 3, moved.stderr);
+    assert.equal(moved.json.error, 'origin-mismatch');
+  }
+  assert.equal(other.requests.length + studio.requests.length, 0);
+
+  const signedIn = await run(['login', '--no-qr', '--json'], home, studio.url);
+  assert.equal(signedIn.code, 0, signedIn.stderr);
+  const viaArgument = await run(['auth', 'status', '--url', other.url, '--json'], home, studio.url);
+  assert.equal(viaArgument.code, 3);
+  assert.equal(viaArgument.json.server.error, 'origin-mismatch');
+
+  // Editing the config url does not carry the session along: it stays bound to the origin it was signed in to.
+  const edited = await run(['triage', '--json'], home, other.url);
+  assert.equal(edited.code, 3);
+  assert.equal(edited.json.error, 'origin-mismatch');
+  assert.ok(edited.json.message.includes(studio.url) && edited.json.message.includes(other.url), edited.json.message);
+  assert.match(edited.json.message, /studio-op login/);
+  assert.equal(other.requests.length, 0, 'the other Studio received no request');
+  assert.ok(!edited.stdout.includes(session) && !edited.stderr.includes(session));
+
+  const back = await run(['auth', 'status', '--json'], home, studio.url);
+  assert.equal(back.code, 0, back.stderr);
+  assert.equal(back.json.credential.origin, studio.url);
 });
 
 for (const bindingKind of ['memory', 'tpm', 'secure-enclave']) test(`auth status labels ${bindingKind} binding`, async () => {

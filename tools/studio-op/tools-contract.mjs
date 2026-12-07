@@ -24,6 +24,7 @@ const files = [
   'tools/studio-op/test/cli.test.mjs',
   'tools/studio-op/test/login.test.mjs',
   'tools/studio-op/test/qr.test.mjs',
+  'tools/studio-op/test/studio.test.mjs',
 ];
 const options = ['--test', '--test-concurrency=1', '--test-timeout=60000'];
 const testPaths = files.map(file => '../' + file);
