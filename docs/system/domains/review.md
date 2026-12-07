@@ -67,7 +67,8 @@ filters exclude the cases that command covers. The plan retains the rest of
 an affected filter, including classes with the same short name in another
 namespace. Existing `ReviewBase` trait checks and the standalone engine
 contract remain in the plan. An unavailable delivery diff retains the required
-command. A known documentation-only diff keeps its usual plan.
+command. A known documentation-only diff keeps its usual fixed-check
+selection.
 
 When the planner can prove that a selected .NET class is wholly excluded by
 its command filter, it removes that class selector. A slice with no remaining
@@ -80,6 +81,23 @@ A successful VSTest command that explicitly reports no match records
 `EmptyTestSelection` as not applicable. The verdict includes the full filter
 even when VSTest abbreviates it in the console. A silent exit still needs a
 report. Required classes still need completed case receipts.
+
+## Documentation-only coding deliveries (AGT-4771)
+
+Remote Review checks the immutable result against its merge base with the
+selected integration target. A non-empty diff that satisfies
+`DocsOnlyDeliveryPolicy` can run one low-effort `requirement-fit` model
+aspect. It checks the card's acceptance scope and reviews changed
+`workbench.json` descriptors, external resource loads, local links and
+language rules. The recorded verdict uses the existing requirement-fit
+contract for settlement and acceptance.
+
+A mixed or unavailable delivery diff uses the normal semantic plan. Both
+paths of a rename count when classifying a delivery. Projects that disable
+requirement-fit or configure its custom prompt or non-blocking reviewer keep
+the normal plan. Concept cards use their own review. The documentation-only
+semantic route keeps the project's deterministic verification and integration
+policy. See the [historical integrations and review replay](../../operations/performance/docs-only-delivery-timing.md).
 
 The runner records the filter, checkout and tree, VSTest report digest, and
 individual case outcomes. Every required class must have an executed case.

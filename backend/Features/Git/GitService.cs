@@ -4387,7 +4387,9 @@ public partial class GitService
 
     /// <summary>
     /// Changed paths of a delivery relative to its merge base with the target
-    /// (<c>git diff --name-only target...source</c>). Returns null when the
+    /// (<c>git diff --name-only --no-renames target...source</c>). Both paths
+    /// of a rename count so moving code into docs still changes a code path.
+    /// Returns null when the
     /// diff could not be computed (unknown refs, no merge base, git failure) -
     /// callers must then take their conservative path and never assume a
     /// docs-only delivery.
@@ -4398,11 +4400,10 @@ public partial class GitService
         if (!IsLikelyBranchName(targetRef) || !IsLikelyBranchName(sourceRef)) return null;
 
         var (output, _, code) = RunGitArgs(
-            repoRoot, "diff", "--name-only", $"{targetRef}...{sourceRef}", RevisionsOnly);
+            repoRoot, "diff", "--name-only", "--no-renames", "-z", $"{targetRef}...{sourceRef}", RevisionsOnly);
         if (code != 0) return null;
 
-        return output.Replace("\r\n", "\n")
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        return output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
     }
