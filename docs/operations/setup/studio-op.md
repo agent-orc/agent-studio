@@ -115,9 +115,18 @@ The steps below set up a token by hand.
    `operator-token`. Connection keys are `url`, `tokenFile`, `credential` and `clientId`; the
    file never holds a token value. `hardwareDeviceKeys` configures login hardware.
    Use `--config <path>` or `STUDIO_OP_CONFIG` to select another config file;
-   a relative `tokenFile` resolves beside that config file. `--url` or `STUDIO_OP_URL` override the URL for one
-   call. Without any URL, `studio-op` uses the local stable backend
-   `http://127.0.0.1:5031`.
+   a relative `tokenFile` resolves beside that config file. Without a `url`,
+   `studio-op` uses the local stable backend `http://127.0.0.1:5031`.
+
+   The config `url` is the origin a credential belongs to. A token file or
+   token variable is sent only to that origin, and an `operator-session` only
+   to the origin `studio-op login` recorded for it. `--url` and
+   `STUDIO_OP_URL` may only repeat that origin (a different path on the same
+   origin is fine); any other origin is refused with `origin-mismatch` before
+   the first request. To move to another Studio, edit `url` in the config
+   file, and run `studio-op login` again for an operator session. A setup that
+   named a networked Studio only through `--url` or `STUDIO_OP_URL` now puts
+   that URL into the config.
 4. Check it:
 
    ```sh
@@ -144,7 +153,8 @@ Settings > Access. If a secret was exposed anywhere, revoke it at once.
 | `token-file-empty`, `token-file-invalid` | The file is empty or holds more than one value. |
 | `token-environment-refused` | An environment variable other than `STUDIO_OP_TOKEN` or `AGENT_STUDIO_API_TOKEN` holds a token-shaped value. |
 | `token-argument-refused` | A `--token` option or a token-shaped argument was given. |
-| `token-requires-https` | A token would travel over plain HTTP to a non-loopback host, or `login` would receive a session that way. |
+| `token-requires-https` | A token would travel over plain HTTP to a non-loopback host, or `login` would receive a session that way. Loopback is exactly `localhost`, `::1` and the IPv4 addresses 127.0.0.0/8; a DNS name such as `127.example.com` is not. |
+| `origin-mismatch` | `--url` or `STUDIO_OP_URL` names another origin than the one the credential belongs to: the config `url` (default `http://127.0.0.1:5031`), or for an operator session the origin `login` recorded. Also when `login` is pointed at another origin than the config `url`. The message names both origins; change the origin only in the config file. |
 | `device-key-permissions`, `device-key-owner`, `device-key-not-regular`, `device-key-invalid` | The `login` device key file is accessible to others, belongs to another user, is not a regular file, or holds no P-256 key. |
 
 In `auth status --json`, `credential.ownerOnly` reports the file permissions
@@ -174,16 +184,18 @@ Local usage errors return 2, credential setup errors 3, and an unreachable
 Studio 10. Every refusal includes the complete server answer in JSON output
 and its reason on stderr. Bulk writes stop at the first failure and report
 `completed` items and `failedCard`; already successful writes remain applied.
+`top` exits 1 with `top-not-applied` when its read-back does not show the
+named cards at the head of Ready.
 
 | Command | Behavior |
 |---|---|
 | `snap` | Counts every lane (Archive uses the paged endpoint's total), Progress with CLI, escalations with date and first reason line, Human Review with an `accept` verdict, gate slots and pending work per project, open batches. |
 | `card KEY... [--project NAME]` | Lane, CLI, model, reasoning level, parked reason, review verdict and integration state. |
-| `ready` | Ready in the API's queue order with model and level. |
+| `ready [--project NAME]` | Ready in the order the remote claim scan offers it, from [`GET /api/tasks/ready-queue`](../operator-api.md#ready-queue-order). Each line reads `POSITION KEY PROJECT MODEL LEVEL`. Within a project this is the dispatch order. Across projects the cards interleave by rank, so each project's head comes before any second card. This order is not the board list, which shows one project after the other. The claim skips cards that the asking runner cannot take, such as cards with an open dependency, and those cards keep their place. |
 | `deps [LANE...]` | Edges of open cards and each predecessor's current lane, including archived predecessors; missing targets say `not-found`. |
 | `continue KEY FILE [LEVEL] [CLI] [MODEL]` | Read the file and submit a round. Also accepts the existing `--prompt-file`, `--thinking`, `--cli` and `--model` options. Reports the actual server status: queued to Ready, started, or saved. |
 | `move LANE KEY...` | Move cards sequentially. Lane names such as `ready` and full states such as `2-ready` work. The existing `move KEY LANE` spelling also works. Use `accept` for completion. |
-| `top KEY...` | Promote cards to the front of Ready in the given order, using individually fenced moves with `targetIndex: 0`. |
+| `top KEY... [--project NAME]` | Put the cards first in their project's Ready queue in the given order. Cards outside Ready first move there with individually fenced moves (`targetIndex: 0`). If the queue does not then start with the named cards, `top` sends the whole lane in the new order to `POST /api/tasks/reorder`, as a drag and drop on the board does. This places every card in that lane. `top` then reads the queue back. It prints each card's position and exits 1 with `top-not-applied`, naming the actual positions, unless the named cards lead their project's queue in the given order. Cards of different projects each lead their own project. The guarantee is the claim order, not the next start: the claim still skips a head card that cannot run yet, such as one waiting for a dependency. |
 | `route CLI MODEL LEVEL KEY --host HOST --project PROJECT` | Preview a single atomic card route change for Owner confirmation. |
 | `depends KEY [DEP...]` | Replace dependencies, preserving the other reference relations; no DEP clears the list. |
 | `accept KEY...` | Apply the green-evidence check below, then request completion. An existing card with red or missing review evidence returns `accept-refused` and exits 4. |
@@ -281,7 +293,8 @@ between polls can be missed. Use [`watch --decisions`](#decision-watcher) to
 resume from a saved cursor and exit on the next actionable decision-stream
 event.
 `why` reads published capacity, not an atomic dispatch permit or an exhaustive
-scheduler trace. These commands add no endpoints.
+scheduler trace. Only `ready` and `top` use an endpoint added for them,
+`GET /api/tasks/ready-queue`.
 
 The existing advanced operator commands remain available:
 
@@ -294,8 +307,10 @@ The existing advanced operator commands remain available:
 | `triage [--project <p>]` | `GET /api/operator/batch-triage` | Flights, red and isolating members, pending pushes with age, next safe member operation. |
 | `eject <card> [--project <p>]` | `POST /api/projects/{p}/batch-gate/members/{card}/eject` | The only member action during isolation. |
 | `continue <card> --prompt-file <f> [--mode continue\|steer\|extend] [--reason] [--base-ref] [--model] [--cli] [--thinking]` | `POST /api/tasks/{card}/attention`, `POST /api/tasks/{card}/continue` | Studio starts from the card's latest result ref and returns it as `base`. |
-| `move <card> <lane> [--run-intent revoke\|steer]` | `.../attention`, `POST /api/tasks/{card}/move` | Refuses the accepted lanes with `use-accept`. |
+| `move <card> <lane> [--run-intent revoke\|steer] [--reason <text>]` | `.../attention`, `POST /api/tasks/{card}/move` | Refuses the accepted lanes with `use-accept`. A move to `7-archive` (or `archive`) needs `--reason`; see [Archive](#archive). |
 | `accept <card> [--reason <text>]` | `GET /api/tasks/{card}`, `GET .../review-projection`, `.../attention`, `.../move`, `POST /api/operator/log` | See [Accept](#accept). |
+| `archive <card>... --reason <text>` | `.../attention`, `POST /api/tasks/{card}/move` per card | See [Archive](#archive). |
+| `archive --batch <items.json> [--source <text>] [--project <p>] [--no-wait]` | `POST` and `GET /api/auth/operator-session/batches` | Protected cards only, for the Owner's confirmation; needs an elevated operator session with `cards.archive-override`. `accept --batch` works the same way for `cards.accept-override`. |
 | `create --project <p> --title <t> [--ready] [--prompt-file <f>] [--type] [--cli]` | `GET /api/watch-paths`, `POST /api/tasks/` | `--ready` creates in `2-ready`, otherwise `0-backlog`. |
 | `title <card> <title>` | `.../attention`, `PUT /api/tasks/{card}/title` | |
 | `capacity` | `GET /api/operator/capacity` | |
@@ -304,6 +319,8 @@ The existing advanced operator commands remain available:
 | `routing` | `GET /api/model-selection/policy`, `GET /api/operator/capacity` | Central model selection policy and pins. |
 | `routing set-step --step <id> --cli <cli> --host <runner> --project <p>` | `POST /api/projects/{p}/operator-admission/route-change/requests` | Preview one review aspect change. |
 | `routing apply <request> --project <p>` | `POST /api/projects/{p}/operator-admission/route-change/requests/{id}/apply` | Request exact Owner approval. |
+| `post-merge lift-stop --project <p> --reason <text> [--run <id>] [--approval <id>]` | `POST /api/projects/{p}/develop-check/lift-environment-stop` | `post-merge.stop-lift` (T2): without `--approval` exit 12 opens an Owner approval request; repeat the same command with `--approval`. See [develop stop from an environment fault](../develop-stop-environment-fault.md). |
+| `post-merge run-again --project <p> --reason <text>` | `POST /api/projects/{p}/develop-check/fresh-run` | `gate.rerun` (T1): one fresh post-merge run of the current develop tip, even when it has a receipt. |
 | `preflight restart\|deploy` | `GET /api/operator/preflight/{operation}` | Exit 8 with the named blockers. |
 | `deploy plan --target-version <v> [--window <minutes>]` | `POST /api/operator/deploy/plan` | Ordered, expiring plan: drain, Task Server, readiness, Engine, hosts. |
 | `host drain <client-id>` | `POST /api/clients/{id}/drain` | `host.drain` (T1): the runner identity claims no new run or review; running work finishes. |
@@ -363,6 +380,11 @@ It:
    `studio-op.json` when it selects another file, and reports the actor, the
    delegating Owner, the chosen end and the classes. The token is never printed;
    every later line masks it.
+6. records the Studio origin it signed in to in `operator-session-origin`
+   beside the session file (`origin` in `--json`). Login signs in only to the
+   config `url`; every later command sends the session only to the recorded
+   origin. A session written before origins were recorded belongs to the
+   config `url`.
 
 A denied sign-in exits 13 (`sign-in-denied`), an expired code 14
 (`sign-in-expired`). A denial, expiration or attachment refusal preserves the
@@ -445,6 +467,39 @@ with `completion-content-gap`, the CLI reports `accept-refused` with reason
 append a `did` entry to the operator log recording the acceptance as the
 operator agent's verdict. The card timeline names the token's own actor.
 
+### Archive
+
+Archiving is a routine operator operation (Owner decision 06.12.2026,
+AGT-4743). `studio-op archive AGT-3116 AGT-3117 --reason "Never ran;
+superseded by AGT-4724."` moves each named card to `7-archive` with the
+reason, which Studio records on the card timeline and in the operator log.
+The reason is one line of 8 to 500 characters; without it the command exits 2
+with `archive-reason-required` before any request. `studio-op move <card>
+7-archive --reason <text>` does the same for one card. Restore with a plain
+move back, for example `studio-op move AGT-3116 0-backlog`.
+
+The only exception is a card whose delivery is not in the integration branch:
+archiving it discards work. Studio refuses that card with 409
+`archive-needs-owner` and, for a Completed card, records the request on the
+card (`ownerRequested: true` in the result). The Owner confirms it on the card
+detail or from the attention view; nothing else is needed from the operator.
+The command archives every other card, prints one line per card, and exits
+with the code of the first refused card (6 for `archive-needs-owner`).
+`--json` returns `results` with `card`, `archived`, `error`, `message` and
+`ownerRequested` per card. An operator session needs a standing grant for the
+T1 operation `card.archive`; see
+[operator agent](operator-agent.md#overrides-accept-or-archive-a-card-with-a-written-reason).
+
+`--batch <items.json>` is the protected path only: an elevated operator
+session submits up to 25 `{ "card", "reason", "project" }` items for the
+Owner's confirmation in one dialog. `--source` states where the instruction
+came from; Studio keeps the trust class (`owner-chat`, `card`, ... or
+`unstated`) and shows your text beside it. The first line, written at once
+to stderr, is `Batch <id>: Owner confirmation at <link>`. Without `--no-wait`
+the command then waits for the Owner and prints each item's result;
+`--no-wait` returns right after submitting. A batch item that needs no Owner
+says so and names the routine command.
+
 ### Magazine
 
 `magazine publish` publishes or refreshes one magazine article
@@ -519,7 +574,7 @@ watcher entries in this table apply to decision mode.
 |---:|---|
 | 0 | Done. `watch` with `--timeout`: no event in time. |
 | 1 | Failure (Studio 5xx or an unexpected error). |
-| 2 | Usage error, invalid input, `use-accept`, `token-in-content`; Studio 400. |
+| 2 | Usage error, invalid input, `use-accept`, `archive-reason-required`, `token-in-content`; Studio 400. |
 | 3 | Credential refusal (table above) or Studio 401. |
 | 4 | Forbidden (Studio 403). |
 | 5 | Not found (Studio 404). |

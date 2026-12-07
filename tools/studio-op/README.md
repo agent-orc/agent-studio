@@ -2,7 +2,7 @@
 
 The operator CLI of Agent Studio: `login`, `watch`, `triage`, `continue`, `move`,
 `accept`, `create`, `title`, `capacity`, `backups`, `security`, `routing`,
-`preflight`, `deploy plan`, `log` and `magazine publish` over the documented operator REST routes. Node 22, no dependencies.
+`post-merge`, `preflight`, `deploy plan`, `log` and `magazine publish` over the documented operator REST routes. Node 22, no dependencies.
 
 ```sh
 npm install --global ./tools/studio-op   # or: node tools/studio-op/studio-op.mjs
@@ -14,7 +14,9 @@ The token is read from `--token-file`, `STUDIO_OP_TOKEN` (also
 `~/.config/agent-studio/operator-token` (mode 600 on Unix, a restricted ACL on
 Windows). Existing login sessions use
 `operator-session`, which `studio-op login` writes after the Owner confirms
-the terminal's code in Studio with a second factor. On Unix, the resident signer
+the terminal's code in Studio with a second factor. A credential is sent only to
+the origin it belongs to: `url` in `studio-op.json`, or the origin login recorded
+in `operator-session-origin`; `--url` and `STUDIO_OP_URL` may only repeat it. On Unix, the resident signer
 creates a private socket directory under `XDG_RUNTIME_DIR`, the system temp
 directory, or `/tmp`, in that order. It checks the complete endpoint's byte
 length before binding. The socket has mode 0600 and its directory has mode 0700.

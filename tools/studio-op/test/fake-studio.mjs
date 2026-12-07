@@ -61,7 +61,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
       const parsed = body ? safeJson(body) : null;
       requests.push({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams),
         authorization, ifMatch: req.headers['if-match'] ?? null, clientId: req.headers['x-client-id'] ?? null,
-        body: parsed });
+        approval: req.headers['x-operator-approval'] ?? null, body: parsed });
       const send = (status, payload) => {
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(Array.isArray(payload)
@@ -148,6 +148,14 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
       return preflightBlockers.length
         ? send(409, { operation: path.split('/').pop(), allowed: false, blockers: preflightBlockers })
         : send(200, { operation: path.split('/').pop(), allowed: true, blockers: [] });
+    // AGT-4760: the lift is T2; an operator token alone opens an approval request for the Owner.
+    if (method === 'POST' && /^\/api\/projects\/[^/]+\/develop-check\/lift-environment-stop$/.test(path))
+      return req.headers['x-operator-approval'] === 'approval-1'
+        ? send(200, { runId: body?.runId ?? 'red-run-1', tipSha: '2bc014b2'.padEnd(40, '0'), actor: 'operator-agent',
+            reason: body?.reason, approvedBy: 'owner-1', approvalId: 'approval-1', resolvedIncidents: ['962d4bf10feb910b'] })
+        : send(403, { error: 'approval-required', message: 'The Owner decides approval request approval-1 in Studio.' });
+    if (method === 'POST' && /^\/api\/projects\/[^/]+\/develop-check\/fresh-run$/.test(path))
+      return send(200, { tipSha: '2bc014b2'.padEnd(40, '0'), requestedBy: 'operator-agent', reason: body?.reason });
     if (method === 'POST' && path === '/api/operator/deploy/plan')
       return send(200, { createdAtUtc: '2026-11-05T10:00:00Z', expiresAtUtc: '2026-11-05T10:30:00Z',
         targetVersion: body?.targetVersion, steps: [
@@ -182,6 +190,9 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
       revision += 1;
       if (method === 'POST' && rest === '/move' && body?.targetState === '6-completed' && entry.contentGap)
         return send(409, { error: 'Completion refused: no content verdict (requirement-fit).', code: 'completion-content-gap' });
+      if (method === 'POST' && rest === '/move' && body?.targetState === '7-archive' && entry.archiveNeedsOwner)
+        return send(409, { error: 'archive-needs-owner', requested: true,
+          message: `${entry.card.key ?? 'The card'} has delivered work that is not in the integration branch (pending).` });
       if (method === 'POST' && rest === '/move') { entry.card.state = body?.targetState; return send(200, { moved: true }); }
       if (method === 'POST' && rest === '/continue')
         return send(202, { status: 'queued', base: { ref: 'refs/heads/agent-studio/results/run_demo/fence-1/abc', sha: 'b'.repeat(40), source: 'latest-result' } });

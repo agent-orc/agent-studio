@@ -1,0 +1,32 @@
+:host { display: block; min-width: 0; }
+
+// AGT-4743: an Owner decision on the card reads as a warn tint with the shared
+// status indicator, like the other pre-decision notices (R1: no accent bar).
+.archive-request {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  margin: var(--studio-spacing-2) var(--studio-spacing-3);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border: 1px solid color-mix(in srgb, var(--studio-accent-warn) 42%, var(--studio-border));
+  border-radius: var(--studio-radius-sm);
+  background: color-mix(in srgb, var(--studio-accent-warn) 8%, var(--studio-bg-elevated));
+  color: var(--studio-fg);
+  font-size: var(--studio-compat-type-13);
+  min-width: 0;
+}
+
+.archive-request__line,
+.archive-request__reason,
+.archive-request__hint,
+.archive-request__error { margin: var(--studio-spacing-0); overflow-wrap: anywhere; }
+.archive-request__line { color: var(--studio-fg-strong); font-weight: 600; }
+.archive-request__reason span { color: var(--studio-fg-muted); }
+.archive-request__hint { color: var(--studio-fg-muted); font-size: var(--studio-compat-type-10); }
+.archive-request__error { color: var(--studio-error); }
+
+.archive-request__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}

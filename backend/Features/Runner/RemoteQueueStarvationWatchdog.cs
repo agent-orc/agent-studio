@@ -122,11 +122,13 @@ public static class RemoteQueueStarvationPolicy
                 LastRejection = candidate.Task.RemoteDispatchRejection,
                 BlockReasonCode = candidate.LocalPlacementBlocked ? RemoteExecutionRequirement.Code
                     : !candidate.Gate.AllowsPickup ? "build-profile-gate"
-                    : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } disk ? disk.Code : null,
+                    : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } disk ? disk.Code
+                    : candidate.Task.RemoteDispatchRejection is { IsCompletionPending: true } completion ? completion.Code : null,
                 BlockReason = candidate.LocalPlacementBlocked
                     ? $"Project {candidate.Task.ProjectName} is placed at local execution, but local agent execution is disabled on this orchestrator."
                     : !candidate.Gate.AllowsPickup ? candidate.Gate.Reason
-                    : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } pressure ? pressure.Reason : null,
+                    : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } pressure ? pressure.Reason
+                    : candidate.Task.RemoteDispatchRejection is { IsCompletionPending: true } pending ? $"{pending.Code}: {pending.Reason}" : null,
             })
             .ToList();
         var hasRejections = items.Any(item => item.LastRejection is not null);

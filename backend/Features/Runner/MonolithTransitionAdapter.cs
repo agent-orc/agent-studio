@@ -76,6 +76,16 @@ public static class MonolithTransitionAdapter
     public static bool PostMergeMayShareGateLane(string? active, string? candidate)
         => PostMergeSchedulingPolicy.MayShareGateLane(active, candidate);
     public static int PostMergeQueuePriority(string? kind) => PostMergeSchedulingPolicy.QueuePriority(kind);
+    public static bool PostMergeHostMayExecute(string? advertisedEnvelope, string? lastReceiptEnvelope)
+        => PostMergeEnvironmentFaultPolicy.HostMayExecute(advertisedEnvelope, lastReceiptEnvelope);
+    public static bool PostMergeProvidesReferenceEnvelope(string? cgroupKind)
+        => PostMergeEnvironmentFaultPolicy.ProvidesReferenceEnvelope(cgroupKind);
+    public static string PostMergeTerminalStatus(string status, bool envelopeUnavailable, bool canaryFailed)
+        => PostMergeEnvironmentFaultPolicy.TerminalStatus(status, envelopeUnavailable, canaryFailed);
+    public static string PostMergeEnvironmentReason(bool envelopeUnavailable, bool canaryFailed)
+        => PostMergeEnvironmentFaultPolicy.EnvironmentReason(envelopeUnavailable, canaryFailed);
+    public static string? PostMergeStopLiftRefusal(bool developStopped, string? runStatus, bool newerRedReceipt)
+        => PostMergeEnvironmentFaultPolicy.LiftRefusal(developStopped, runStatus, newerRedReceipt);
 
     public static MachineBlockerDisposition ResolveIntegrationBlocker(IntegrationResolutionFacts facts)
         => IntegrationBlockerPolicy.Resolve(facts);
@@ -173,6 +183,8 @@ public static class MonolithTransitionAdapter
 
     public static DispatchPlan DispatchPlan(DispatchFacts facts, DispatchStrategy strategy)
         => DispatchPlanPolicy.Plan(facts, strategy);
+
+    public static int DispatchOrder(DispatchReadyCard a, DispatchReadyCard b) => DispatchPlanPolicy.CompareOrder(a, b);
 
     public static bool DispatchSemanticPair(bool deterministicRed, bool sameWindow, int members,
         bool namedByIsolation, IReadOnlyList<string> forecastOverlap)

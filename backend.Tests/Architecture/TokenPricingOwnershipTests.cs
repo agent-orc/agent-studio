@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Xunit;
 
@@ -28,6 +27,5 @@ public sealed class TokenPricingOwnershipTests
         Assert.DoesNotContain(folds, file => Regex.IsMatch(file.Source, @"\b(?:ITokenPricing|ITokenPriceProvider)\s+\w+|\.Estimate\("));
     }
 
-    private static string BackendRoot([CallerFilePath] string source = "")
-        => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "..", "..", "backend"));
+    private static string BackendRoot() => Path.Combine(CSharpSourceScanner.RepoRoot(), "backend");
 }

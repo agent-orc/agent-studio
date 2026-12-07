@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tests;
@@ -13,6 +12,6 @@ namespace AgentStudio.Tests;
 /// </summary>
 internal static class DiskProbeBootstrap
 {
-    [ModuleInitializer]
+    /// <summary>Called by <see cref="BackendTestModule"/>, the module initializer of every backend test assembly.</summary>
     internal static void PinDiskProbe() => HostFilesystemProbes.Default = FixedHostFilesystemProbe.Healthy;
 }

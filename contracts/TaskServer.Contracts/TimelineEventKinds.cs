@@ -80,6 +80,12 @@ public static class TimelineEventKinds
     public const string CommitSubjectKeyAttributionRepaired = "commit_subject_key_attribution_repaired";
     /// <summary>An operator move fenced a remote attempt while retaining its work as reference.</summary>
     public const string RunAttemptRevoked = "run_attempt_revoked";
+    /// <summary>
+    /// AGT-4774: an operator moved a card to Ready while its earlier run attempt
+    /// still owns a pending completion. The move is allowed; remote dispatch
+    /// skips the card until the server acknowledges that completion.
+    /// </summary>
+    public const string ReadyWithPendingCompletion = "ready_with_pending_completion";
     /// <summary>An operator withdrew a card from an active batch before moving its lane.</summary>
     public const string BatchWithdrawn = "batch_withdrawn";
     /// <summary>A remote result awaits an operator decision because its brief is older.</summary>
@@ -255,6 +261,11 @@ public static class TimelineEventKinds
     public const string LaneChanged = "lane_changed";
     /// <summary>An owner tried to move a card, but the transition refused it with a reason.</summary>
     public const string OwnerMoveRefused = "owner_move_refused";
+    /// <summary>
+    /// AGT-4743: an operator asked the Owner to archive a card whose delivery
+    /// is not integrated; the Owner confirms it on the card.
+    /// </summary>
+    public const string ArchiveRequested = "archive_requested";
     /// <summary>
     /// Another card was folded into this one via the consolidation API
     /// (sibling task). The merge endpoint mirrors the secondary's

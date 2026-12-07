@@ -65,9 +65,13 @@ public sealed class DiskProbeIsolationGuardTests
     public void Every_test_project_that_loads_a_disk_consumer_pins_the_probe()
     {
         var root = CSharpSourceScanner.RepoRoot();
+        var backendTests = Path.Combine(root, "backend.Tests") + Path.DirectorySeparatorChar;
         var missing = Directory.EnumerateFiles(root, "*.Tests.csproj", SearchOption.AllDirectories)
             .Where(project => !project.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}",
                 StringComparison.Ordinal))
+            // The backend test projects pin through their shared module initializer, checked below:
+            // after the split of AGT-4750 they take the backend reference from Directory.Build.props.
+            .Where(project => !project.StartsWith(backendTests, StringComparison.Ordinal))
             .Where(project => File.ReadAllText(project) is var text
                 && (text.Contains(@"..\backend\", StringComparison.Ordinal)
                     || text.Contains("../backend/", StringComparison.Ordinal)
@@ -79,8 +83,11 @@ public sealed class DiskProbeIsolationGuardTests
                 .Any(source => source.Contains("[ModuleInitializer]", StringComparison.Ordinal)
                     && source.Contains(PinStatement, StringComparison.Ordinal)))
             .Select(directory => Path.GetFileName(directory!))
-            .Order(StringComparer.Ordinal)
             .ToList();
+        if (!CSharpSourceScanner.BackendTestModuleRuns(root, "DiskProbeBootstrap.PinDiskProbe()",
+                "DiskProbeBootstrap.cs", PinStatement))
+            missing.Add("backend.Tests");
+        missing.Sort(StringComparer.Ordinal);
 
         Assert.True(missing.Count == 0,
             "Each of these test projects loads a disk-pressure consumer without a [ModuleInitializer] "
