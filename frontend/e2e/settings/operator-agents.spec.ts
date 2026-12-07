@@ -789,6 +789,29 @@ test('owner reviews a T2 request with its digest and source, and approves or rej
   await shoot(page, '[data-testid="operator-single-sheet"]', 'operator-approvals-decided');
 });
 
+/** AGT-4747: each waiting request names its confirmation level; a click request is approved without a step-up. */
+test('owner approves a click-level request with a click and sees the level of each request', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 1600 });
+  await stubNetworkedOwner(page);
+  const approvals = await stubApprovalRoutes(page);
+  Object.assign(approvals.approvals[0], { level: 'click', actor: 'service-account:sa_ops_token' });
+  Object.assign(approvals.approvals[1], { level: 'second-factor' });
+
+  await page.goto('/#/workspace/settings/access?approval=apr_wait', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  const section = page.getByTestId('operator-single-sheet').getByTestId('access-operator-approvals');
+  await expect(section.getByTestId('access-approval-level-apr_wait')).toHaveText('Click', { timeout: 30_000 });
+  await expect(section.getByTestId('access-approval-level-apr_web')).toHaveText('Second factor');
+  await expect(section.getByTestId('access-approval-apr_wait')).toContainText('service-account:sa_ops_token');
+  await expect(section.getByText('A Click request is decided with a click.', { exact: false })).toBeVisible();
+  await shoot(page, '[data-testid="operator-single-sheet"]', 'operator-approvals-levels');
+
+  await section.getByTestId('access-approval-approve-apr_wait').click();
+  await expect(section.getByTestId('access-approval-apr_wait')).toHaveAttribute('data-state', 'approved');
+  expect(approvals.stepUps).toEqual([]);
+  expect(approvals.decisions.map(item => [item.id, item.decision])).toEqual([['apr_wait', 'approve']]);
+});
+
 test('owner opens and closes a break-glass window with two fresh factor checks', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1400 });
   await stubNetworkedOwner(page);

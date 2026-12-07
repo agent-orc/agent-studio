@@ -76,7 +76,9 @@ public sealed partial class DecisionDeskActionTests
             Assert.Equal(actor, row.Actor);
             Assert.Equal("delegated", row.Decision!.Attribution);
             Assert.Equal(TimelineActors.Human(ownerId), row.Decision.DelegatedBy);
-            Assert.Equal(grantId, row.Decision.GrantId);
+            // AGT-4747: a send-back (card.steer) is free by default, so no standing grant admits it.
+            Assert.Null(row.Decision.GrantId);
+            Assert.NotNull(grantId);
             Assert.Equal(OtherCard, Assert.Single(row.CardKeys));
             Assert.Equal(delegated.ResolvedAtUtc!.Value.UtcDateTime, row.TimeUtc);
             Assert.Equal(Reason, row.Decision.Reason);

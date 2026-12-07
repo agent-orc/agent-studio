@@ -33,6 +33,7 @@
 /api/auth/iam/operator-approvals/	free	-	-	-
 /api/auth/iam/operator-batches	free	-	-	-
 /api/auth/iam/operator-catalogue	free	-	-	-
+/api/auth/iam/operator-confirmation-levels	free	-	-	-
 /api/auth/iam/operator-kill-switch/	free	-	-	-
 /api/auth/iam/session-limits	free	-	-	-
 /api/auth/iam/standing-grants/	free	-	-	-
@@ -146,6 +147,8 @@
 /api/integrations/quality-studio/open	free	-	-	-
 /api/integrations/quality-studio/status	free	-	-	-
 /api/operations/deploy-records	free	-	-	-
+/api/operator/access	free	-	-	-
+/api/operator/approvals/{id}	free	-	-	-
 /api/operator/attention	free	-	-	-
 /api/operator/attention/{project}/receipts/{receiptId}	free	-	-	-
 /api/operator/backups	free	-	-	-

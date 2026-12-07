@@ -318,8 +318,10 @@ public sealed partial class OperatorApprovalFlowTests : IDisposable
             Assert.Equal(TaskCrudEndpoints.OverrideReasonRequired, await Error(missing));
         }
         Assert.Empty(store.ListOperatorApprovals(agentId));
-        // AGT-4743: a plain archive is the routine T1 operation; without a standing grant it is refused.
-        await AssertRefused(Move(agent, "alpha-done", new { targetState = TaskStates.Archive, reason }), "grant-required");
+        // AGT-4747: a plain archive is free without a standing grant; this card's delivery is not
+        // integrated, so the move route refuses it and puts the request on the card for the Owner.
+        using (var plain = await Move(agent, "alpha-done", new { targetState = TaskStates.Archive, reason }))
+            Assert.Equal((HttpStatusCode.Conflict, OperatorArchivePolicy.NeedsOwner), (plain.StatusCode, await Error(plain)));
 
         var body = new { targetState = TaskStates.Archive, archiveOverride = true, reason };
         var refused = await AssertRefused(Move(agent, "alpha-done", body, source: "owner-chat"), "approval-required");

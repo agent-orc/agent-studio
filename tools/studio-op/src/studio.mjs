@@ -3,6 +3,9 @@ import { CredentialError } from './credential.mjs';
 import { EXIT, httpExitCode } from './exit-codes.mjs';
 
 const REQUEST_TIMEOUT_MS = 30_000;
+/** How often a waiting request reads its approval; the Owner decides within 15 minutes (AGT-4747). */
+const APPROVAL_POLL_MS = 3_000;
+const APPROVAL_WAIT_LIMIT_MS = 16 * 60_000;
 
 /** A failed operation with a stable code, the exit code, and the Studio answer. */
 export class OperationError extends Error {
@@ -27,7 +30,8 @@ function isLoopback(hostname) {
  * without a token file is refused before the first request.
  */
 export class StudioClient {
-  constructor({ url, credential, clientId, anonymous = false, configDir }) {
+  constructor({ url, credential, clientId, anonymous = false, configDir, notify = null, waitForApproval = false,
+    approvalPollMs = APPROVAL_POLL_MS, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
     let base;
     try { base = new URL(url); }
     catch { throw new OperationError('invalid-url', `The Studio URL "${url}" is not a URL.`, { exitCode: EXIT.USAGE }); }
@@ -46,6 +50,12 @@ export class StudioClient {
     this.credential = credential;
     this.clientId = clientId;
     this.configDir = configDir;
+    // AGT-4747: a request at level click or second-factor prints its link at once; with --wait it
+    // waits for the Owner's decision and repeats the exact request under the approval.
+    this.notify = notify;
+    this.waitForApproval = waitForApproval;
+    this.approvalPollMs = approvalPollMs;
+    this.sleep = sleep;
   }
 
   headers(extra = {}) {
@@ -101,11 +111,46 @@ export class StudioClient {
     return { status: response.status, body: parsed, headers: response.headers };
   }
 
-  /** Sends one request and throws an {@link OperationError} for any non-2xx answer. */
+  /**
+   * Sends one request and throws an {@link OperationError} for any non-2xx
+   * answer. A request that waits for the Owner (403 approval-required) prints
+   * its confirmation link at once; with --wait the client waits for the
+   * decision and repeats the exact request with the approval header.
+   */
   async request(method, path, options = {}) {
     const answer = await this.send(method, path, options);
     if (answer.status >= 200 && answer.status < 300) return answer.body;
-    throw failure(method, path, answer);
+    const waiting = waitingApproval(answer);
+    if (!waiting) throw failure(method, path, answer);
+    const root = this.base.href.endsWith('/') ? this.base.href : `${this.base.href}/`;
+    const link = waiting.link ?? `${root}#/workspace/settings/access?approval=${encodeURIComponent(waiting.approvalId)}`;
+    this.notify?.(`Waiting for the Owner: ${waiting.operation ?? 'this request'} at confirmation level ${waiting.level ?? 'second-factor'}. `
+      + `Confirm at ${link}`);
+    if (!this.waitForApproval) throw failure(method, path, answer);
+    const decided = await this.awaitApproval(waiting.approvalId);
+    if (decided.state !== 'approved')
+      throw new OperationError(`approval-${decided.state}`,
+        `${method} ${path}: the Owner's decision on approval ${waiting.approvalId} is ${decided.state}`
+          + `${decided.decisionNote ? ` (${decided.decisionNote})` : ''}. ${levelLine(waiting)}`,
+        { exitCode: decided.state === 'rejected' ? EXIT.FORBIDDEN : EXIT.APPROVAL_REQUIRED, status: 403,
+          body: { ...answer.body, approval: decided } });
+    const repeated = await this.send(method, path,
+      { ...options, headers: { ...options.headers, 'X-Operator-Approval': waiting.approvalId } });
+    if (repeated.status >= 200 && repeated.status < 300) return repeated.body;
+    throw failure(method, path, repeated);
+  }
+
+  /** Reads the caller's own approval request until the Owner decided it or it lapsed. */
+  async awaitApproval(approvalId) {
+    const path = `/api/operator/approvals/${encodeURIComponent(approvalId)}`;
+    const deadline = Date.now() + APPROVAL_WAIT_LIMIT_MS;
+    for (;;) {
+      const read = await this.send('GET', path);
+      if (read.status < 200 || read.status >= 300) throw failure('GET', path, read);
+      if (read.body?.state !== 'pending') return read.body;
+      if (Date.now() >= deadline) return { ...read.body, state: 'expired' };
+      await this.sleep(this.approvalPollMs);
+    }
   }
 
   /** Opens the decision stream; returns the fetch response with a readable body. */
@@ -134,6 +179,18 @@ export class StudioClient {
   }
 }
 
+/** The waiting approval of a 403 answer, or null. */
+function waitingApproval({ status, body }) {
+  const code = body?.error ?? body?.code;
+  return status === 403 && code === 'approval-required' && typeof body?.approvalId === 'string' && body.approvalId
+    ? body : null;
+}
+
+/** AGT-4747: every refusal that names a confirmation level also names the switch that changes it. */
+function levelLine(body) {
+  return body?.level ? `Level ${body.level}; the Owner changes it at ${body.levelSwitch ?? 'Settings > Access > Confirmation levels'}.` : '';
+}
+
 export function failure(method, path, { status, body }) {
   const slug = value => typeof value === 'string' && /^[a-z0-9-]+$/i.test(value) ? value : null;
   // Some routes answer `error: "<code>: <sentence>"`.
@@ -143,6 +200,7 @@ export function failure(method, path, { status, body }) {
   const detail = body?.message ?? (typeof body?.error === 'string' && body.error !== code ? body.error : null);
   const login = ['session-ended', 'renewal-device-key-missing', 'limit-lowered', 'dpop-required', 'dpop-key-mismatch'].includes(code)
     ? ' Run studio-op login.' : '';
-  return new OperationError(code, `${method} ${path} answered ${status} ${code}${detail ? `: ${detail}` : ''}${login}`,
+  const level = body?.level && !String(detail ?? '').includes(`confirmation level ${body.level}`) ? ` ${levelLine(body)}` : '';
+  return new OperationError(code, `${method} ${path} answered ${status} ${code}${detail ? `: ${detail}` : ''}${level}${login}`,
     { exitCode: httpExitCode(status, code), status, body });
 }

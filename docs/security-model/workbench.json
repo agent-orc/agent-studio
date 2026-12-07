@@ -7,12 +7,13 @@
   "status": "decision-pending",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-01T19:00:00Z",
+  "updatedAt": "2026-12-07T10:00:00Z",
   "sourceTaskKeys": [
     "AGT-3353"
   ],
   "relatedTaskKeys": [
-    "QS-130"
+    "QS-130",
+    "AGT-4747"
   ],
   "implementationTasks": [
     {

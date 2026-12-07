@@ -32,7 +32,7 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 | Quota and fallback | `studio-op capacity`, `studio-op routing` |
 | Check before restart or deploy, server-first plan | `studio-op preflight restart\|deploy`, `studio-op deploy plan` |
 | Write down why | `studio-op log append`, `studio-op log` |
-| Know what it may do | `studio-op auth status` |
+| Know what it may do and what waits for the Owner | `studio-op auth status` |
 
 Both watch modes use a local lock and the server's watcher lease. See the
 [decision watcher](setup/studio-op.md#decision-watcher) for resume options.
@@ -44,6 +44,25 @@ before requesting completion. Red, missing or disputed evidence, decision
 cards and open decisions return `accept-refused` with exit 4. A missing card
 returns exit 3. Studio enforces its completion checks on the move. See the
 [CLI exit codes](setup/studio-op.md#exit-codes) for other outcomes.
+
+## Access and confirmation levels
+
+Owner decision 06.12.2026 (AGT-4747): an API token with a role is enough; the
+role decides what is possible, and the Owner's confirmation level per
+catalogued operation (`free`, `click`, `second-factor`) decides what waits.
+The full contract, defaults and refusals are in the
+[security overview](security/overview.md#operator-access-by-token-role-and-confirmation-level-owner-decision-06122026).
+
+| Route | Answer |
+|---|---|
+| `GET /api/operator/access` (`workspace.read`) | The caller: `actor`, `kind` (`api-token`, `operator-session`, `user`, `local`), `delegatedBy`, `roles` (`role`, `scope`, `project`), `levels` (`operation`, `title`, `tier`, `level`, `defaultLevel`, `changeable`, `floor`, `refusedToOperatorSessions`, `changedAt`, `changedBy`) and `switch`. |
+| `GET /api/operator/approvals/{id}` (`workspace.read`) | The caller's own approval request: `id`, `operation`, `level`, `state` (`pending`, `approved`, `rejected`, `used`, `expired`, `cancelled`), `link`, `requestedAt`, `expiresAt`, `decidedBy`, `decidedAt`, `decisionNote`, `approvalExpiresAt`. Another principal's id answers 404 `approval-not-found`; a human session 403 `operator-principal-required`. |
+
+A request at `click` or `second-factor` answers 403 `approval-required` with
+`approvalId`, `operation`, `tier`, `level`, `levelSwitch` and the absolute
+confirmation `link`. Repeat the exact request (method, path, query and body)
+with `X-Operator-Approval: <approvalId>` once the approval's state is
+`approved`; `studio-op --wait` does both.
 
 ## Capacity
 

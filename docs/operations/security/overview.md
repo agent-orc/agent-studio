@@ -968,7 +968,131 @@ authorization pattern (RFC 8628) with a Studio step-up as the confirmation.
   `operator-device.forget`, and `operator-session.revoke` with the reason for
   each session an ending rule ended.
 
+### Operator access by token, role, and confirmation level (Owner decision 06.12.2026)
+
+The Owner decided on 06.12.2026 (card AGT-4747) how operators get into
+Studio: "Ich möchte studio-op über einen Token einfach Access geben. Mit Rollen
+und Rechten. Über zweiten Faktor bestätigen soll nur noch bei großen Dingen
+passieren und selten. Und hätte ich gerne auch Schalter, um das zu bestimmen."
+This supersedes, for operator API tokens and operator agent sessions, the
+parts of the security model that gated routine work: SM-4 standing grants as
+the gate for T1, SM-5 per-request approvals for operations the Owner sets to
+`free` or `click`, and ES-3 terminal login as the only path to an operator
+principal. The SM-4 and SM-5 sections below stay valid for persona
+principals, for the optional terminal session, and for every operation at
+`second-factor`.
+
+- **A token is enough.** An API token with role `operator` (it binds the
+  Operator agent role, optionally scoped to projects) runs every catalogued
+  operation its role allows. It needs no operator agent, no terminal login,
+  no standing grant, and no elevated class. `studio-op login` stays as an
+  optional, device-bound alternative with the same rules.
+- **The role decides what is possible, the level what is asked.** The role
+  checks, the route floors, and the hard refusals are unchanged: access
+  administration (`/api/auth/*`) and the Task Server plane (`/api/v1/*`) stay
+  Owner-only, and an operator session still never reaches secrets, access,
+  grants, the catalogue, keys, or production promotion. The policy step in
+  `AccessSecurityMiddleware` classifies every operator token and operator
+  session request through `OperatorOperationCatalog`. An uncatalogued write
+  stays refused to a session (`operation-not-catalogued`) and is left to a
+  token's role.
+- **Confirmation levels.** Each level-gated operation has exactly one level
+  (`OperatorConfirmationLevels`), stored as installation data in the access
+  state, not in code:
+  - `free`: runs at once and is audited.
+  - `click`: opens an approval request; the Owner approves it with a click in
+    Settings → Access → Approval requests, without a step-up.
+  - `second-factor`: opens an approval request; the Owner approves it after a
+    fresh step-up (SM-5 below).
+
+  The operation list stays code. Persona and Steering operations are not
+  level-gated; they keep their persona grants.
+- **Defaults** (the Owner can change them):
+
+  | Level | Operations |
+  |---|---|
+  | `free` | `observe`, `host.inspect`, `host.logs.collect`, `card.requeue`, `card.steer`, `card.attention`, `card.archive` (no unintegrated delivery), `card.accept` (a plain move into Completed or the Decision Desk accept, which the completion check admits only with green evidence), `attention.dismiss`, `operator-artifact.retry`, `operator-log.append`, `project.route-request.preview`, `project.route-request.apply` (card route or model, review step models, provider preference), `gate.rerun`, `host.drain`, `host.resume`, `service.restart`, `stage.deploy` (only with full gate evidence, SM-D2) |
+  | `click` | `card.accept-override`, `card.archive-override` (archive of a card with unintegrated delivery), `production.promote`, `host.configuration.apply`, `host.certificate.issue`, `host.certificate.revoke`, `project.testing.set`, `runner-capacity-trial`, `post-merge.stop-lift` |
+  | `second-factor` | `secrets.change`, `keys.rotate`, `access.change`, `exposure.change`, `data.delete`, `history.rewrite`, `gate.bypass`, `host.enrollment`, `grant.change`, `catalogue.change` (changing a level), `deploy.blocker-override` |
+
+  Deleting a card (`DELETE /api/tasks/{id}`) is `data.delete` and keeps the
+  second factor, because it cannot be undone; archiving is a card's routine
+  end. The Owner's list did not name host configuration, host certificates, the
+  testing strategy, the capacity trial, the develop-stop lift, or the deploy
+  blocker override. Routine host credentials and configuration wait for a
+  click; the blocker override, which can drop pending pushes, keeps the
+  second factor. Ending the kill switch is re-enabling an operator agent or
+  issuing a new token, which is access administration and stays with the
+  Owner's second factor.
+- **Fixed levels and floors.** `observe` is always `free`. `access.change`,
+  `grant.change`, and `catalogue.change` are always `second-factor`, so
+  changing a level is itself `second-factor`. Some handlers act only on an
+  Owner's decision of the exact request, so their level is at least `click`:
+  `card.accept-override` and `card.archive-override` (the override permission
+  comes only with the approval, ES-D8 A), `gate.bypass`,
+  `deploy.blocker-override`, and `post-merge.stop-lift`. A request below the
+  floor answers 409 `confirmation-level-below-floor`, a fixed one 409
+  `confirmation-level-fixed`.
+- **What waits, and how it is decided.** A request at `click` or
+  `second-factor` answers 403 `approval-required` with `approvalId`,
+  `operation`, `tier`, `level`, `levelSwitch` (`Settings > Access >
+  Confirmation levels`), and `link`, the absolute Studio URL
+  `.../#/workspace/settings/access?approval=<id>`. The message names the
+  level and the switch. The approval binds the principal, the token id (for a
+  token) or the session id (for a session), the operation, and the parameter
+  digest. The Owner decides it at the stricter of the level it was opened at
+  and the operation's current level, so raising a level also raises the
+  requests already waiting. An armed elevated class (ES) of a session still
+  admits its operations until the class ends.
+- **Override batches.** An operator token submits override batches
+  (`POST /api/auth/operator-session/batches`, ES-8) like a session, and
+  neither needs an elevated class. A batch records the level of its class's
+  operation; the Owner confirms a `click` batch with a click and a
+  `second-factor` batch with a step-up. An elevated class a session armed
+  still limits its hourly items.
+- **API.** Bodies are camelCase JSON.
+
+  | Method and route | Permission | Body and answer |
+  |---|---|---|
+  | `GET /api/auth/iam/operator-confirmation-levels` | `access.read` | Answers every level-gated operation: `operation`, `title`, `tier`, `level`, `defaultLevel`, `changeable`, `floor`, `refusedToOperatorSessions` (a hard refusal), `changedAt`, `changedBy`. |
+  | `PUT /api/auth/iam/operator-confirmation-levels/{operation}` | `access.manage`, active Owner's Studio session, fresh step-up | Takes `level` (`free`, `click`, or `second-factor`) and an optional `note` (at most 500 characters). Answers the operation's entry. Refusals: 400 `invalid-confirmation-level` or `invalid-note`, 403 `human-session-required`, `owner-required`, or `step-up-required`, 404 `operation-not-catalogued`, 409 `confirmation-level-fixed` or `confirmation-level-below-floor`. |
+  | `GET /api/operator/access` | `workspace.read` | The calling principal: `actor`, `kind` (`api-token`, `operator-session`, `user`, or `local`), `delegatedBy`, `roles` (`role`, `scope`, `project`), `levels` (as above), and `switch`. |
+  | `GET /api/operator/approvals/{id}` | `workspace.read`, the requesting token or session | The caller's own approval request: `id`, `operation`, `level`, `state`, `link`, `requestedAt`, `expiresAt`, `decidedBy`, `decidedAt`, `decisionNote`, `approvalExpiresAt`. Another principal's id answers 404 `approval-not-found`. |
+
+  The `/api/auth/iam` routes are refused to every bearer principal
+  (`token-route-denied`). A level change writes the IAM audit entry
+  `operator-confirmation-level.change` with the level before and after and
+  the note. The Settings page for the levels is a follow-up card; until it
+  ships the Owner uses the API.
+- **Traceability.** Every operator token request runs in the token's actor
+  scope: its audit line and every timeline event and control plane entry it
+  writes name `service-account:<id>` as actor and the Owner who created the
+  token as `delegatedBy`. A session keeps
+  `operator-agent:<id>/session:<sid>`. The audit line of a catalogued request
+  names the operation, its tier, its `level`, and the approval and approving
+  Owner when one admitted it. An approval request shows who asked, the exact
+  request, and the stated reason.
+- **Kill switch.** Ending all operator access also disables every API token
+  account bound to the Operator agent role and revokes its token in the same
+  save, and cancels its open approvals; the kill record lists them in
+  `apiTokenIds`. While an out-of-band kill waits to be applied, no operator
+  token is admitted. Viewer tokens are not operator tokens and keep working.
+- **Migration.** Existing operator tokens already bind the Operator agent
+  role (AGT-3186, OP-1) and need no change. Existing standing grants, the
+  terminal session path, and elevated classes keep working until they are
+  removed: grants can still be issued, renewed, and revoked, and persona
+  principals still need them, but an operator token or session at level
+  `free` needs none. Approval records written before the levels are decided
+  with a second factor. Note the change in the deploy record of the release
+  that ships it.
+
 ### Operator operation catalogue, tiers, and standing grants (SM-4)
+
+> Revised by the Owner decision of 06.12.2026 (AGT-4747, section above): for
+> an operator token or operator session, the role and the confirmation level
+> decide; a standing grant no longer gates T1, and T2 waits for the Owner only
+> at `click` or `second-factor`. The tiers stay as the catalogue's risk
+> weight. The rules below still apply to persona principals.
 
 Every operator session request passes the policy step in
 `AccessSecurityMiddleware` (security model SM-4, decisions SM-D2 option A,
@@ -991,18 +1115,19 @@ refused before any role binding is read.
   command passed (D2). Without it the same request is `gate.bypass`.
 - T2 high risk: `secrets.change`, `exposure.change`, `data.delete` (every
   catalogued delete), `history.rewrite`, `gate.bypass` (merge, external
-  completion, a move into Human review, or into Completed without
-  `operatorOverride`), `card.accept-override` (a move into Completed with
+  completion, or a move into Human review), `card.accept-override` (a move into Completed with
   `operatorOverride`), `card.archive-override` (a move into Archive with
   `archiveOverride`), `keys.rotate`, `host.enrollment`, `access.change`,
-  `grant.change`, and `catalogue.change`. A plain move into Archive is not
-  catalogued.
+  `grant.change`, and `catalogue.change`. A plain move into Archive is the T1
+  `card.archive` (AGT-4743), and a plain move into Completed the T1
+  `card.accept` (AGT-4747).
   A T2 request runs only under the Owner's approval of exactly that request
   (SM-5, next section); without one it is refused with `approval-required`.
   A T2 request on access administration or the Task Server plane
   (`/api/auth/*`, `/api/v1/*`) is refused there and never becomes an approval
-  request, because no operator session may call those routes. Changing the
-  catalogue is a code change through a card, so it is T2 by construction.
+  request, because no operator session may call those routes. The operation
+  list is code; the confirmation level of each operation is installation data
+  the Owner changes with a second factor (AGT-4747).
 - The operator agent has no operation that pushes a protected branch (D3). A
   change reaches `develop` or `main` as a card through the gate.
 - A T1 request is admitted only under a live standing grant of the operator
@@ -1097,8 +1222,9 @@ do.
 
 - **End all operator access** in Settings → Access → Kill switch
   (`POST /api/auth/iam/operator-kill-switch/end-all`, Owner only) disables
-  every operator agent and revokes every session in one save of the access
-  state. The next request of any session is refused (`401`), and no new
+  every operator agent and revokes every session and every operator API token
+  (an API token bound to the Operator agent role, AGT-4747; listed in
+  `apiTokenIds`) in one save of the access state. The next request of any session is refused (`401`), and no new
   session can be started for a disabled principal. The same step then revokes
   the operator's Operations Server principals and cancels their queued
   operations (running ones are asked to stop). The same save revokes every
@@ -1195,6 +1321,12 @@ logs the repeat count when the failure changes or the poll recovers, and goes
 back to 2 seconds after an answer.
 
 ### Owner approval with step-up (SM-5)
+
+> Revised by the Owner decision of 06.12.2026 (AGT-4747): an operator token or
+> operator session opens an approval request only for an operation at `click`
+> or `second-factor`. The Owner decides a `click` request without a step-up and
+> a `second-factor` request with one. A token's request binds its token id
+> where a session's binds the session id.
 
 A T2 operator request becomes an approval request instead of an effect
 (security model SM-5, decision SM-D8 option A: the Owner decides in Studio
