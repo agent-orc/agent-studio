@@ -7,7 +7,7 @@
   "status": "decision-pending",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-09T18:30:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3400"
   ],
@@ -119,5 +119,21 @@
       "promptMarkdown": "# Pre-merge batch planner fixes for projects that stay pre-merge (conditional)\n\n\u003E Status 9 November 2026: not built; condition not reached. Item 1 is partly covered by the \u0060calibration: empirical\u0060 default (orchestration-decisions/EmpiricalBatchPolicy.cs); apply it to \u0060calibration: legacy\u0060 only or drop it. AGT-3466 narrowed item 2 (queued pre-check partners hold a lone card).\n\nSource of truth: \u0060docs/review-gate-packages/index.html\u0060 (AGT-3400). Use the Dossier\u0027s recommended option for each open decision unless a recorded operator decision selects another, and record which option you implemented. Section 02 causes C1 and C3 to C6, decision PK8 (option B applies only when the condition holds).\n\n## Deliver\n\n1. \u0060BatchGateLookAheadPlanner\u0060: compute the target from the cost model over \u0060maximumSize\u0060 with an arrival estimate (observed review completions per hour over the last 7 days), not only the visible cards; close early only when the expected wait exceeds the deadline.\n2. Apply the idle-host shortcut only after the deadline.\n3. \u0060BatchGateSnapshotBuilder\u0060: keep overdue reviews as arriving with ETA now plus the median remaining time; include samples above 240 minutes.\n4. Add overlap value \u0060module\u0060.\n5. Risk history from manifests of the last 14 days only.\n6. Keep the planner pure and in \u0060orchestration-decisions/\u0060; update \u0060docs/operations/gates/batch-gate.md\u0060.\n\n## Acceptance criteria\n\n- Pure planner tests: two waiting cards, no arrivals, busy or idle host: wait until the deadline when the arrival estimate gives a partner inside it, else close; one card on an idle host waits until the deadline.\n- An overdue review stays arriving with a re-estimated ETA; a red batch older than 14 days no longer adds risk.\n- Overlap \u0060module\u0060 compares top-level module folders; \u0060separate\u0060 and \u0060adjacent\u0060 keep today\u0027s behaviour.\n- Replay of the S2 plan log shows the decision changes per reason.\n\nOut of scope: post-merge mode, review packages.\n\nRules: tests inject the clock (TestClockGuardTests), every ProcessStartInfo sets CreateNoWindow = true, no empty catch blocks, no whole-file line-ending rewrites, component-size baselines must not rise. Builds and tests run remotely. Report the result SHA in status.md."
     }
   ],
-  "key": "AGT-W3455"
+  "key": "AGT-W3455",
+  "review": {
+    "verdict": "current",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Gate side answered: testing strategy fast is the default for all projects (Owner, 20./22.11.), so PK1, PK2 and PK8 are superseded and the two-hour pre-merge fallback is gone (RT-1, AGT-4002). Built: S2 baseline, S3 parallel review aspects (AGT-3424), S4 package review in shadow (runner/PackageReviewExecutor.cs). Still open: whether package review goes live (S5 with PK6 and PK9). Checked 2026-12-06 (AGT-4757)."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "current",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Gate side answered: testing strategy fast is the default for all projects (Owner, 20./22.11.), so PK1, PK2 and PK8 are superseded and the two-hour pre-merge fallback is gone (RT-1, AGT-4002). Built: S2 baseline, S3 parallel review aspects (AGT-3424), S4 package review in shadow (runner/PackageReviewExecutor.cs). Still open: whether package review goes live (S5 with PK6 and PK9). Checked 2026-12-06 (AGT-4757)."
+    }
+  ]
 }

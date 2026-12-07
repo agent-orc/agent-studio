@@ -4,10 +4,10 @@
   "title": "Task switch performance",
   "summary": "A bounded task core within 100 ms, progressive detail resources, and versioned Git facts outside request paths. Preserves the 30-request Stable replay and both recovery-overlay captures; eight implementation scopes begin with missing stage and paint measurements.",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "archived",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-09-25T15:09:36.238136Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-2910"
   ],
@@ -162,5 +162,22 @@
       }
     }
   ],
-  "key": "AGT-W64"
+  "key": "AGT-W64",
+  "statusReason": "Built: bounded task core route (TaskCoreEndpoints), core-first selection, board record reuse and the task-switch budget e2e specs are on develop (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "historical",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Archived on 2026-12-06 (AGT-4757). The recommended options D1 to D6 were delivered in October 2026: /core route, progressive detail, board reuse, nonblocking recovery and frontend/e2e/perf/task-switch-budget*.spec.ts."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "historical",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Archived on 2026-12-06 (AGT-4757). The recommended options D1 to D6 were delivered in October 2026: /core route, progressive detail, board reuse, nonblocking recovery and frontend/e2e/perf/task-switch-budget*.spec.ts."
+    }
+  ]
 }

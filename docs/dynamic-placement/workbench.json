@@ -4,9 +4,9 @@
   "title": "Dynamic placement: work containers by load",
   "summary": "One host agent pulls eligible coding, review, gate and post work against a shared host budget, using fresh Linux work containers, a Windows process executor and attempt-scoped credentials.",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "archived",
   "phase": "decision-ready",
-  "updatedAt": "2026-10-16T19:39:44Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3171",
     "AGT-3192"
@@ -91,5 +91,26 @@
       }
     }
   ],
-  "key": "AGT-W80"
+  "key": "AGT-W80",
+  "statusReason": "All eight slices DP-S1 to DP-S8 are built (runner work containers, host agent, claimed gates, attempt credentials, Kubernetes Job adapter); the own host-pull placement and Docker launcher are replaced by the k3s decision AGT-W3479 of 2026-12-06 (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "superseded",
+    "supersededBy": [
+      "AGT-W3479"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "The k3s execution platform decision (AGT-W3479, Owner 2026-12-06) replaces D1 host pull as placement authority, D3 Docker work containers as default executor, D5 the own host allocator and D6 local host agent instead of k3s. D7 attempt credentials and D8 child-row visibility carry over. Built slices are documented in docs/system/domains/runner.md and docs/operations/setup/linux-runner-host.md."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "superseded",
+      "supersededBy": [
+        "AGT-W3479"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "The k3s execution platform decision (AGT-W3479, Owner 2026-12-06) replaces D1 host pull as placement authority, D3 Docker work containers as default executor, D5 the own host allocator and D6 local host agent instead of k3s. D7 attempt credentials and D8 child-row visibility carry over. Built slices are documented in docs/system/domains/runner.md and docs/operations/setup/linux-runner-host.md."
+    }
+  ]
 }

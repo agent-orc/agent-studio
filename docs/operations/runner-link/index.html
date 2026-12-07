@@ -128,6 +128,7 @@
     <span><b>Evidence:</b> keeper log, runner journal, Windows scheduler state, the August death diagnosis</span>
   </div>
 </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> archived - the LinkSupervisor (D1, AGT-2763) is built and hosts now connect outbound; the tunnel retirement and Phase B are replaced by the any-host decision of 28.11.2026 and the k3s platform AGT-W3479 (AGT-4757).</p>
 
 <nav class="box" aria-label="Contents">
   <h4>Contents</h4>
@@ -447,6 +448,7 @@ is the only state an operator sets by hand.</figcaption>
     <tr><td><b>S3</b></td><td>Migration: adopt the running forward, seven-day soak, disable the scheduled task, runbook update</td><td>AGT-2764 (depends on AGT-2763)</td><td><span class="pill queued">preparation</span></td></tr>
     <tr><td><b>S4</b></td><td>Codex sign-in from Execution Hosts (device-auth over SSH), the real provider case</td><td>AGT-2712</td><td><span class="pill queued">ready</span></td></tr>
     <tr><td><b>S5</b></td><td>Phase B: <code>task-server-01</code>, WireGuard, scoped credentials, connector, cutover and rollback rehearsal; gates 1 to 5 of the remote Task Server concept</td><td>Phase B cards after decision D2</td><td><span class="pill open">approval pending since 09.08.</span></td></tr>
+    <tr><td colspan="4"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the any-host decision of 28.11.2026 and the k3s execution platform decision (AGT-W3479, AGT-4731): hosts join by host identity plus GitHub App and the platform moves to k3s; S3 (AGT-2764) and Phase B are not pursued.</p></td></tr>
   </tbody>
 </table>
 
@@ -457,7 +459,9 @@ is the only state an operator sets by hand.</figcaption>
   <tbody>
     <tr><td><b>D1</b></td><td>Who owns the link in the interim: the Task Server process (Option B) or the Windows scheduler with the prepared assets (Option A)?</td><td>Option B. It is the only interim that makes the link a product fact with UI and self-healing, and its state carries into Phase B. <b>Decided 09.09.2026:</b> Option B, with the explicit requirement that the check runs silently inside the application (the scheduled task produced a console window on the desktop every minute). Cards AGT-2763 and AGT-2764.</td></tr>
     <tr><td><b>D2</b></td><td>Start Phase B now in parallel to S2, or after S2 and S3 have proven the state model?</td><td>Start the Phase B gate work now (credentials, connector, Windows fallback); they do not depend on S2. Cutover only after S3.</td></tr>
+    <tr><td colspan="3"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): the Task Server and later the Studio move into the k3s cluster instead of the task-server-01 and WireGuard Phase B.</p></td></tr>
     <tr><td><b>D3</b></td><td>Keep the SSH forward as an emergency administration path after Phase B?</td><td>Yes, as a documented manual path, never as a second monitored production route.</td></tr>
+    <tr><td colspan="3"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the any-host decision of 28.11.2026: no access is made by hand per host; host access uses host identity plus the GitHub App, short-lived and revocable.</p></td></tr>
   </tbody>
 </table>
 

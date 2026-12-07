@@ -148,6 +148,7 @@
       <span><b>Source</b> AGT-2777</span>
     </div>
   </header>
+  <p class="cleanup-note"><strong>Status 6 December 2026:</strong> archived - the Operations Server foundation is built and documented in the operations backchannel contract; the separate-service programme and the one-box Docker standard are replaced by the one-application decision and the k3s platform AGT-W3479 (AGT-4757).</p>
 
   <nav class="box" aria-label="Contents">
     <h4>Contents</h4>
@@ -596,6 +597,7 @@
       <label data-option-id="c-task-server-operations" data-option-label="C Task Server absorbs operations"><input type="radio" name="d1-architecture" value="c-task-server-operations"><span><b>C. Continue moving operations into the Task Server</b><span>Keep one central service, including executable host and dev-seat operations.</span></span></label>
       <label data-option-id="d-new-operations-server" data-option-label="D New Operations Server (recommended)"><input type="radio" name="d1-architecture" value="d-new-operations-server" checked><span><b>D. Create a new Operations Server</b><span>Use a browser-independent service and outbound Operations Agents beside the Task Server. This is the recommendation.</span></span></label>
       <p><b>Decision, 25 September 2026, operator: D, new Operations Server.</b> ADR-0076 records it; AGT-2907 delivered the foundation.</p>
+      <p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decisions that deploy, operations and access are areas of the one application and that any work runs on any host (28.11.2026): host operations are part of the one application, not a separately deployed operations product.</p>
       <div data-comment="Optional architecture note"><textarea placeholder="Optional architecture note"></textarea></div>
     </div>
 
@@ -605,6 +607,7 @@
       <label data-option-id="one-box-standard" data-option-label="One-box Docker (recommended)"><input type="radio" name="d2-standard-deployment" value="one-box-standard" checked><span><b>One-box Docker</b><span>Published images and one Compose project, with only the HTTPS edge exposed. This is the recommendation after full parity.</span></span></label>
       <label data-option-id="distributed-standard" data-option-label="Distributed WireGuard"><input type="radio" name="d2-standard-deployment" value="distributed-standard"><span><b>Distributed WireGuard</b><span>Control-plane services and agents on separate hosts; strongest fleet topology but the highest baseline operations burden.</span></span></label>
       <p><b>Decision, 25 September 2026, operator: one-box Docker after full parity.</b> Parity is not yet delivered; the operations rehearsal Compose project is not the product profile.</p>
+      <p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): server installations run on k3s with gVisor and Kata instead of a one-box Docker Compose standard.</p>
       <div data-comment="Optional deployment note"><textarea placeholder="Optional deployment note"></textarea></div>
     </div>
 

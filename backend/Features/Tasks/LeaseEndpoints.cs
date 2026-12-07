@@ -1920,6 +1920,7 @@ public static class LeaseEndpoints
             AiOperatorDecisionGateway aiOperator,
             OrchestratorDecisionStore decisionReceipts,
             ReviewInputDecisionGateway reviewInputDecisions,
+            AgentStudio.Projects.RunTimeRecorder runTime,
             IConfiguration configuration,
             ILoggerFactory loggerFactory,
             CancellationToken ct) =>
@@ -2189,6 +2190,8 @@ public static class LeaseEndpoints
                     req.TaskKey,
                     attemptId);
             }
+            // AGT-4740: the run-time breakdown reads the closed session window off the request path.
+            runTime.EnqueueCodingAttempt(task, attemptId, req.RunnerId);
             // Older settlements may have committed before the receipt write.
             tokenReceipt ??= PersistReceipt();
             if (tokenReceipt is { Persisted: false, StatusCommands: not null })
