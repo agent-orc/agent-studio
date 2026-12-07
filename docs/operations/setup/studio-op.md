@@ -131,16 +131,18 @@ Local usage errors return 2, credential setup errors 3, and an unreachable
 Studio 10. Every refusal includes the complete server answer in JSON output
 and its reason on stderr. Bulk writes stop at the first failure and report
 `completed` items and `failedCard`; already successful writes remain applied.
+`top` exits 1 with `top-not-applied` when its read-back does not show the
+named cards at the head of Ready.
 
 | Command | Behavior |
 |---|---|
 | `snap` | Counts every lane (Archive uses the paged endpoint's total), Progress with CLI, escalations with date and first reason line, Human Review with an `accept` verdict, gate slots and pending work per project, open batches. |
 | `card KEY... [--project NAME]` | Lane, CLI, model, reasoning level, parked reason, review verdict and integration state. |
-| `ready` | Ready in the API's queue order with model and level. |
+| `ready [--project NAME]` | Ready in the order the remote claim scan offers it, from [`GET /api/tasks/ready-queue`](../operator-api.md#ready-queue-order). Each line reads `POSITION KEY PROJECT MODEL LEVEL`. Within a project this is the dispatch order. Across projects the cards interleave by rank, so each project's head comes before any second card. This order is not the board list, which shows one project after the other. The claim skips cards that the asking runner cannot take, such as cards with an open dependency, and those cards keep their place. |
 | `deps [LANE...]` | Edges of open cards and each predecessor's current lane, including archived predecessors; missing targets say `not-found`. |
 | `continue KEY FILE [LEVEL] [CLI] [MODEL]` | Read the file and submit a round. Also accepts the existing `--prompt-file`, `--thinking`, `--cli` and `--model` options. Reports the actual server status: queued to Ready, started, or saved. |
 | `move LANE KEY...` | Move cards sequentially. Lane names such as `ready` and full states such as `2-ready` work. The existing `move KEY LANE` spelling also works. Use `accept` for completion. |
-| `top KEY...` | Promote cards to the front of Ready in the given order, using individually fenced moves with `targetIndex: 0`. |
+| `top KEY... [--project NAME]` | Put the cards first in their project's Ready queue in the given order. Cards outside Ready first move there with individually fenced moves (`targetIndex: 0`). If the queue does not then start with the named cards, `top` sends the whole lane in the new order to `POST /api/tasks/reorder`, as a drag and drop on the board does. This places every card in that lane. `top` then reads the queue back. It prints each card's position and exits 1 with `top-not-applied`, naming the actual positions, unless the named cards lead their project's queue in the given order. Cards of different projects each lead their own project. The guarantee is the claim order, not the next start: the claim still skips a head card that cannot run yet, such as one waiting for a dependency. |
 | `route CLI MODEL LEVEL KEY --host HOST --project PROJECT` | Preview a single atomic card route change for Owner confirmation. |
 | `depends KEY [DEP...]` | Replace dependencies, preserving the other reference relations; no DEP clears the list. |
 | `accept KEY...` | Apply the green-evidence check below, then request completion. An existing card with red or missing review evidence returns `accept-refused` and exits 4. |
@@ -238,7 +240,8 @@ between polls can be missed. Use [`watch --decisions`](#decision-watcher) to
 resume from a saved cursor and exit on the next actionable decision-stream
 event.
 `why` reads published capacity, not an atomic dispatch permit or an exhaustive
-scheduler trace. These commands add no endpoints.
+scheduler trace. Only `ready` and `top` use an endpoint added for them,
+`GET /api/tasks/ready-queue`.
 
 The existing advanced operator commands remain available:
 

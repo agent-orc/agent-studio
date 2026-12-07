@@ -600,10 +600,12 @@ public class TaskStateMachine
         // Build the new ordering: existing pending-intent jobs first (keep
         // their relative order), then the promoted job, then the other
         // placed jobs.
-        var pendingHead = ready.Where(j => j.Id != jobId && j.PendingIntent != null).ToList();
-        var rest = ready.Where(j => j.Id != jobId && j.PendingIntent == null
+        // AGT-4775: compare the resolved card id; jobId may be the card key.
+        var id = info.Id;
+        var pendingHead = ready.Where(j => j.Id != id && j.PendingIntent != null).ToList();
+        var rest = ready.Where(j => j.Id != id && j.PendingIntent == null
                                     && j.Order != LaneSortStrategies.UnpinnedOrder).ToList();
-        var target = ready.FirstOrDefault(j => j.Id == jobId)
+        var target = ready.FirstOrDefault(j => j.Id == id)
                      ?? _scanner.FindJob(jobId, watchPath); // post-move re-fetch
         if (target == null) return 0;
 
@@ -622,7 +624,7 @@ public class TaskStateMachine
         _scanner.InvalidateCache();
         _notifier?.PublishBulkChanged();
 
-        return ordered.FindIndex(j => j.Id == jobId) + 1;
+        return ordered.FindIndex(j => j.Id == id) + 1;
     }
 
     /// <summary>
@@ -1483,10 +1485,12 @@ public class TaskStateMachine
             .ThenBy(j => j.Id, StringComparer.Ordinal)
             .ToList();
 
-        var moved = laneJobs.FirstOrDefault(j => j.Id == jobId);
+        // AGT-4775: callers may address the card by key; FindJob resolves
+        // either, the lane rows carry the card id.
+        var moved = laneJobs.FirstOrDefault(j => j.Id == info.Id);
         if (moved == null) return false;
 
-        var others = laneJobs.Where(j => j.Id != jobId).ToList();
+        var others = laneJobs.Where(j => j.Id != info.Id).ToList();
         var slot = Math.Clamp(targetIndex, 0, others.Count);
         var ordered = new List<TaskInfo>(others.Count + 1);
         ordered.AddRange(others.Take(slot));
@@ -1519,6 +1523,9 @@ public class TaskStateMachine
         foreach (var info in _scanner.ScanAllJobs())
         {
             byKey[(info.WatchPath.ToLowerInvariant(), info.Id)] = info.FolderPath;
+            // AGT-4775: an operator client addresses cards by key.
+            if (!string.IsNullOrWhiteSpace(info.Key))
+                byKey.TryAdd((info.WatchPath.ToLowerInvariant(), info.Key), info.FolderPath);
         }
 
         for (int i = 0; i < jobs.Count; i++)
