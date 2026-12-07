@@ -66,6 +66,17 @@ Before the first schema-7 write, startup also preserves a complete, immutable
 live snapshot and archive shards for a rollback to a schema-6 build. It writes
 the complete schema-6 primary and `.bak` before moving either journal aside.
 
+Archived attempt reads (AGT-4793) are served from an in-memory cache of the
+archived run and review DTOs of one card, bounded by estimated bytes
+(`AttemptAuthority:ArchiveCardCacheBytes`, default 64 MiB). A second cache
+keeps whole parsed shards for cold card reads
+(`AttemptAuthority:ArchiveShardCacheBytes`, default 256 MiB, estimated as twice
+the shard text length); a shard unused for 10 minutes is dropped. `0` disables
+a cache. A cached card entry is used only
+while the index entry, length, and write time of every shard it was built from
+are unchanged; an archive write or a quarantine of a shard drops the entries
+built from it at once. Neither cache changes the shard files.
+
 ### Integration worktree (AGT-2832)
 
 Delivery merges do not run in the registered checkout. Studio derives one

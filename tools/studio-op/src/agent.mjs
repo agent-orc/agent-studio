@@ -6,6 +6,8 @@ import path from 'node:path';
 import { fork, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
+import { CredentialError } from './credential.mjs';
 
 const moduleFile = fileURLToPath(import.meta.url);
 export const AGENT_FILE = 'operator-session-agent.json';
@@ -22,12 +24,12 @@ export function proofFor(key, publicJwk, method, address, token) {
   return `${input}.${crypto.sign('sha256', Buffer.from(input), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url')}`;
 }
 
-/** A bounded one-message protocol. Only public keys and signed proofs leave the resident process. */
-export function agentCall(endpoint, request) {
+function exchange(endpoint, request) {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(endpoint);
     const timer = setTimeout(() => socket.destroy(new Error('Signer timed out.')), 3000);
     let text = '';
+    socket.setEncoding('utf8');
     socket.on('connect', () => socket.write(`${JSON.stringify(request)}\n`));
     socket.on('data', chunk => {
       text += chunk;
@@ -37,11 +39,24 @@ export function agentCall(endpoint, request) {
         const answer = JSON.parse(text.split('\n')[0]);
         if (answer.error) reject(new Error(answer.error)); else resolve(answer);
       } catch (error) { reject(error); }
-      socket.end();
+      socket.destroy();
     });
     socket.on('error', reject);
     socket.on('close', () => { clearTimeout(timer); if (!text.includes('\n')) reject(new Error('Signer closed.')); });
   });
+}
+
+/** A bounded one-message protocol. Only public keys and signed proofs leave the resident process. */
+export async function agentCall(endpoint, request) {
+  const retryUntil = performance.now() + 750;
+  for (;;) {
+    try { return await exchange(endpoint, request); }
+    catch (error) {
+      if (process.platform !== 'win32' || error.syscall !== 'connect'
+        || !['ENOENT', 'EBUSY', 'EAGAIN', 'ETIMEDOUT'].includes(error.code) || performance.now() >= retryUntil) throw error;
+      await delay(25);
+    }
+  }
 }
 
 export function startAgent(configDir) {
@@ -59,20 +74,42 @@ export function startAgent(configDir) {
   });
 }
 
+function readAgentMetadata(configDir) {
+  try { return JSON.parse(fs.readFileSync(path.join(configDir, AGENT_FILE), 'utf8')); }
+  catch { return null; }
+}
+
+function matchingAgent(metadata, tokenHash) {
+  if (metadata?.tokenHash === tokenHash) return metadata;
+  if (metadata?.previous?.tokenHash === tokenHash) return metadata.previous;
+  return null;
+}
+
+export function activeAgent(configDir) {
+  const metadata = readAgentMetadata(configDir);
+  if (!metadata?.previous) return metadata;
+  try {
+    const token = fs.readFileSync(path.join(configDir, 'operator-session'), 'utf8').trim();
+    return matchingAgent(metadata, digest(token)) ?? metadata;
+  } catch { return metadata; }
+}
+
 /** Missing agent metadata is intentional for unbound Settings sessions and copied session files. */
 export async function signFromAgent(configDir, token, method, url) {
-  let metadata;
-  try { metadata = JSON.parse(fs.readFileSync(path.join(configDir, AGENT_FILE), 'utf8')); }
-  catch { return null; }
-  if (metadata.tokenHash !== digest(token)) return null;
-  try { return (await agentCall(metadata.endpoint, { operation: 'sign', tokenHash: digest(token), method, url: String(url) })).proof; }
-  catch { return null; } // The server supplies the typed dpop-required refusal.
+  const tokenHash = digest(token);
+  const metadata = matchingAgent(readAgentMetadata(configDir), tokenHash);
+  if (!metadata) return null;
+  try {
+    const { proof } = await agentCall(metadata.endpoint, { operation: 'sign', tokenHash, method, url: String(url) });
+    if (typeof proof === 'string' && proof) return proof;
+  } catch { /* a bound session requires a proof */ }
+  throw new CredentialError('signer-unavailable', 'The resident signer could not provide a proof. Restart the signer or run studio-op login.');
 }
 
 export async function stopAgent(configDir) {
   try {
-    const metadata = JSON.parse(fs.readFileSync(path.join(configDir, AGENT_FILE), 'utf8'));
-    await agentCall(metadata.endpoint, { operation: 'stop' });
+    const metadata = activeAgent(configDir);
+    if (metadata) await agentCall(metadata.endpoint, { operation: 'stop' });
   } catch { /* already ended */ }
 }
 
@@ -100,6 +137,14 @@ export async function serveAgent(configDir, ready = () => {}, {
   let server;
   let bridge;
   let checking = false;
+  // The next key of a renewal whose answer did not arrive (AGT-4734). Studio may already hold it,
+  // so the resident retries with this same key; Studio still accepts the previous key meanwhile.
+  let pendingKey = null;
+  const sessionFile = path.join(configDir, 'operator-session');
+  const hasSessionFile = token => {
+    try { return fs.readFileSync(sessionFile, 'utf8').trim() === token; }
+    catch { return false; }
+  };
   const close = () => {
     if (ended) return;
     ended = true;
@@ -111,7 +156,7 @@ export async function serveAgent(configDir, ready = () => {}, {
   };
   const handle = message => {
     if (ended) throw new Error('Session ended.');
-    if (message.operation === 'stop') { setImmediate(close); return { stopped: true }; }
+    if (message.operation === 'stop') return { stopped: true };
     if (message.operation === 'certify') {
       if (session) throw new Error('Sign-in finished.');
       try { return { certification: certifySession(provider, thumbprint, message.signInId), note }; }
@@ -124,7 +169,8 @@ export async function serveAgent(configDir, ready = () => {}, {
       if (!Number.isFinite(expires) || expires <= now() || !message.token?.startsWith('oas.')) throw new Error('Invalid session.');
       if (message.bindingKind === 'memory') provider = memoryProvider;
       session = { token: message.token, expires, baseUrl: origin.href, sessionId: message.sessionId,
-        keyExpires: Date.parse(message.keyExpiresAt) || expires };
+        keyExpires: Date.parse(message.keyExpiresAt) || expires,
+        fileObserved: hasSessionFile(message.token), publishDeadline: now() + 15_000 };
       clearTimeout(pendingEnd);
       return { attached: true };
     }
@@ -151,12 +197,23 @@ export async function serveAgent(configDir, ready = () => {}, {
     if (!session || checking) return;
     checking = true;
     try {
-      const file = path.join(configDir, 'operator-session');
-      if (session.expires <= now() || session.keyExpires <= now() || !fs.existsSync(file) || fs.readFileSync(file, 'utf8').trim() !== session.token) return close();
+      if (session.expires <= now() || session.keyExpires <= now()) return close();
+      if (!hasSessionFile(session.token)) {
+        if (session.fileObserved || now() >= session.publishDeadline) close();
+        return;
+      }
+      session.fileObserved = true;
       const root = session.baseUrl.endsWith('/') ? session.baseUrl : session.baseUrl + '/';
+      const statusUrl = new URL('api/auth/operator-session/status', root);
+      const statusWith = (key, jwk) => fetchImpl(statusUrl, { headers: { Authorization: `Bearer ${session.token}`,
+        DPoP: proofFor(key, jwk, 'GET', statusUrl.href, session.token) }, redirect: 'manual', signal: AbortSignal.timeout(5000) });
       if (session.sessionId && session.keyExpires - now() <= 10 * 60_000) {
-        const next = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+        const next = pendingKey ??= crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
         const nextJwk = next.publicKey.export({ format: 'jwk' });
+        const adopt = keyExpiresAt => {
+          privateKey = next.privateKey; publicJwk = nextJwk; pendingKey = null;
+          session.keyExpires = Date.parse(keyExpiresAt) || session.keyExpires;
+        };
         const issuedAt = Math.floor(now() / 1000);
         const statement = `studio-op-session-renewal-v1\n${session.sessionId}\n${keyThumbprint(nextJwk)}\n${issuedAt}`;
         const renewalUrl = new URL('api/auth/operator-session/renew', root);
@@ -167,18 +224,19 @@ export async function serveAgent(configDir, ready = () => {}, {
         if (!renewed.ok) {
           await renewed.body?.cancel();
           if (renewed.status === 401 || renewed.status === 403) {
+            // A retry after the grace period: Studio may hold the next key already. If it proves the status, keep it.
+            const held = await statusWith(next.privateKey, nextJwk).catch(() => null);
+            if (held?.status === 200) return adopt((await held.json().catch(() => ({}))).keyExpiresAt);
+            await held?.body?.cancel();
             fs.writeFileSync(path.join(configDir, 'operator-session-ended'), 'Session renewal refused. Run studio-op login.\n', { mode: 0o600 });
             return close();
           }
+          // A 5xx answer: retry on the next check with the same next key.
           return;
         }
-        const answer = await renewed.json();
-        privateKey = next.privateKey; publicJwk = nextJwk;
-        session.keyExpires = Date.parse(answer.keyExpiresAt);
+        adopt((await renewed.json()).keyExpiresAt);
       }
-      const url = new URL('api/auth/operator-session/status', root);
-      const response = await fetchImpl(url, { headers: { Authorization: `Bearer ${session.token}`,
-        DPoP: proofFor(privateKey, publicJwk, 'GET', url.href, session.token) }, redirect: 'manual', signal: AbortSignal.timeout(5000) });
+      const response = await statusWith(privateKey, publicJwk);
       await response.body?.cancel();
       if (response.status === 401) close();
     } catch { /* transport loss grants no authority; the server still enforces expiry and revocation */ }
@@ -188,16 +246,20 @@ export async function serveAgent(configDir, ready = () => {}, {
   if (process.platform === 'win32') {
     // Windows PowerShell provides an explicit user-only pipe ACL; Node's default pipe ACL is insufficient.
     bridge = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
-      fileURLToPath(new URL('./agent-pipe.ps1', import.meta.url)), endpoint.split('\\').at(-1)],
+      fileURLToPath(new URL('./agent-pipe.ps1', import.meta.url)), endpoint.split('\\').at(-1), String(process.pid)],
     { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     const lines = readline.createInterface({ input: bridge.stdout });
-    await new Promise((resolve, reject) => {
-      bridge.once('error', reject); bridge.once('exit', () => { close(); reject(new Error('Pipe bridge exited.')); });
-      lines.on('line', line => {
-        if (line === 'READY') resolve();
-        else bridge.stdin.write(answer(line) + '\n');
+    try {
+      await new Promise((resolve, reject) => {
+        bridge.once('error', reject);
+        bridge.once('close', () => { close(); reject(new Error('Pipe bridge exited.')); });
+        bridge.stdin.on('error', error => { close(); reject(error); });
+        lines.on('line', line => {
+          if (line === 'READY') resolve();
+          else if (!ended) bridge.stdin.write(answer(line) + '\n');
+        });
       });
-    });
+    } catch (error) { close(); throw error; }
   } else {
     server = net.createServer(socket => {
       socket.setTimeout(3000, () => socket.destroy());
@@ -206,7 +268,10 @@ export async function serveAgent(configDir, ready = () => {}, {
       socket.on('data', chunk => {
         buffer += chunk;
         if (buffer.length > 8192) return socket.destroy();
-        if (buffer.includes('\n')) socket.end(answer(buffer.split('\n')[0]) + '\n');
+        if (buffer.includes('\n')) {
+          const response = answer(buffer.split('\n')[0]);
+          socket.end(response + '\n', response === '{"stopped":true}' ? close : undefined);
+        }
       });
     });
     try {

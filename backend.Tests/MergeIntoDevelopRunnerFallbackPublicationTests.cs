@@ -106,6 +106,46 @@ public sealed partial class MergeIntoDevelopRunnerTests
         Assert.Contains("backfilled", entry.Describe());
     }
 
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Backfill_stamps_the_receipt_time_and_keeps_a_full_branch_of_pushed_gates_across_restarts()
+    {
+        // AGT-4744: stamped with the repair time, every start re-added old
+        // receipts as the newest entries and the per-branch bound dropped the
+        // gates recorded by real pushes (691 entries in four minutes, bound 200).
+        var fixture = SeedLateGateFixture("backfill-bounded", "bounded", publishDelivery: true);
+        var published = RunGit(fixture.Repo, "rev-parse develop").Out.Trim();
+        WriteReceipt(fixture.Folder, 1, published, "Ok", "Executed", "test-level=full; selected=3; full-suite=map-fallback-and-run");
+        var receipt = Path.Combine(fixture.Folder, "post-steps", "pre-develop-build-gate-1.log");
+        // clock-independent: the receipt time and the pushed entries are fixture data compared only with each other.
+        var receiptWritten = new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(receipt, receiptWritten);
+        var backfill = Backfill(fixture);
+
+        Assert.Equal(1, backfill.Repair("Fixture", "bounded", fixture.Folder, fixture.WatchPath));
+        var entry = Assert.Single(PublishedGateEvidenceStore.Read(fixture.WatchPath));
+        Assert.Equal(new DateTimeOffset(receiptWritten), entry.RecordedAtUtc);
+
+        // A full branch of newer pushed gates: the old receipt stays out on
+        // every start, and no pushed entry is dropped for it.
+        var evidence = Path.Combine(fixture.WatchPath, PublishedGateEvidenceStore.FileName);
+        File.Delete(evidence);
+        var pushed = Enumerable.Range(0, PublishedGateEvidenceStore.MaxEntriesPerBranch)
+            .Select(index => new PublishedGateEvidence("Fixture", "develop", index.ToString("x40"),
+                "pre-develop-build-gate", "pushed-" + index, "Ok", "inline gate", index.ToString("x40"),
+                new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.Zero).AddMinutes(index)))
+            .ToList();
+        foreach (var gate in pushed) Assert.True(PublishedGateEvidenceStore.Append(fixture.WatchPath, gate));
+        var full = File.ReadAllBytes(evidence);
+
+        Assert.Equal(0, backfill.Repair("Fixture", "bounded", fixture.Folder, fixture.WatchPath));
+        Assert.Equal(0, backfill.Repair("Fixture", "bounded", fixture.Folder, fixture.WatchPath));
+
+        Assert.Equal(full, File.ReadAllBytes(evidence));
+        Assert.Equal(pushed.Select(gate => gate.TreeSha),
+            PublishedGateEvidenceStore.Read(fixture.WatchPath).Select(gate => gate.TreeSha));
+    }
+
     [Theory]
     [InlineData("test-level=build-only; selected=0; full-suite=not-run", "build-only")]
     [InlineData("test-level=work-package; selected=1; full-suite=not-run; omitted=2", "work-package")]

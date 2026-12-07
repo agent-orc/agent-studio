@@ -16,13 +16,14 @@
   @if (pending().length) {
     <div class="access-row">
       <app-owner-step-up [disabled]="!approvalsService.canDecide()" inputTestId="access-approval-code" />
-      <p class="access-hint approvals__code-hint">Approving or rejecting asks for a fresh second factor. An approval runs this exact request once, within 15 minutes.</p>
+      <p class="access-hint approvals__code-hint">A Click request is decided with a click. A Second factor request asks for a fresh second factor first. An approval runs this exact request once, within 15 minutes.</p>
     </div>
     <ul class="approvals__pending" aria-label="Waiting approval requests">
       @for (approval of pending(); track approval.id) {
         <li class="approvals__request" [attr.data-testid]="'access-approval-' + approval.id" [attr.data-approval-id]="approval.id" [attr.data-focused]="approval.id === focused() ? 'true' : null">
           <header class="approvals__head">
             <span class="access-badge" data-tier="T2">{{ tierText(approval.tier) }}</span>
+            <span class="access-badge" [attr.data-level]="approval.level ?? 'second-factor'" [attr.data-testid]="'access-approval-level-' + approval.id">{{ levelText(approval.level) }}</span>
             <strong>{{ approval.operationTitle }}</strong>
             <span class="approvals__meta">{{ approval.principalName ?? approval.principalId }}</span>
             <span class="approvals__meta access-numeric" [attr.data-testid]="'access-approval-expires-' + approval.id">Expires {{ time(approval.expiresAt) }}</span>
@@ -71,7 +72,7 @@
       }
     </ul>
   } @else if (approvalsService.state() === 'ready') {
-    <p class="access-hint" data-testid="access-approvals-empty">No approval requests are waiting. A high-risk (T2) request of an operator session appears here until you decide or it expires after 15 minutes.</p>
+    <p class="access-hint" data-testid="access-approvals-empty">No approval requests are waiting. A request of an operator token or session at level Click or Second factor appears here until you decide or it expires after 15 minutes.</p>
   }
 
   @if (focusedDecided(); as linked) {

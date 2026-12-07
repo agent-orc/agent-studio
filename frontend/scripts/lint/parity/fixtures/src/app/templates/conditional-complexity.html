@@ -1,0 +1,9 @@
+<div [class.active]="a && b && c && d && e && f && g"></div>
+<div [class.active]="a && b"></div>
+<p>{{ a || b || c || d || e || f }}</p>
+<p>{{ a ? (b ? c : d) : (e ? f : g) }}</p>
+<p>{{ a || b }}</p>
+<p>{{ (a && b && c && d && e && f) | json }}</p>
+<p>{{ a || b || c || d || e || f || g }}</p>
+<div [class.active]="(a && b && c && d && e && f && g) | json"></div>
+<p>{{ a ? (b ? (c ? d : e) : f) : (g ? (h ? i : j) : k) }}</p>

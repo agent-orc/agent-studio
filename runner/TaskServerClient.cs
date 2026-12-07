@@ -584,9 +584,11 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     ContextMode: route.CleanContext ? CodingAgentRunner.Model.CliContextModes.Clean : null,
                     FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
                     StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds,
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(acceptance.CommitCoAuthor),
                     LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode, TaskSummary: acceptance.Task.Summary)
                 : new RunSpecDto(FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
                     StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds,
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(acceptance.CommitCoAuthor),
                     LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode, TaskSummary: acceptance.Task.Summary),
             FreshRunReason: acceptance.MechanicalDelta is null
                 ? acceptance.MechanicalFreshRoute?.Reason : null,
@@ -845,6 +847,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             // v1 plane, so a ceiling changed in Studio takes effect on the next
             // poll without restarting the daemon.
             AdoptCentralMaxParallelism(legacy.DesiredMaxParallelism);
+            AdoptClaimLoadThreshold(legacy.ClaimLoadThreshold);
             return legacy;
         }
 
@@ -913,6 +916,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             RunSpec: !route.HasRoute && claim.MechanicalFreshRoute is null && claim.FollowUp is null
                 ? new RunSpecDto(BriefVersion: claim.Run.BriefVersion, TaskTitle: claim.Task.Title,
                     StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds,
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(claim.CommitCoAuthor),
                     LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode, TaskSummary: claim.Task.Summary)
                 : new RunSpecDto(
                     route.CliType,
@@ -923,6 +927,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     BriefVersion: claim.Run.BriefVersion,
                     TaskTitle: claim.Task.Title,
                     StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds,
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(claim.CommitCoAuthor),
                     LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode, TaskSummary: claim.Task.Summary),
             ContinuationBaseRef: claim.ContinuationBaseRef,
             ContinuationBaseSha: claim.ContinuationBaseSha,
@@ -1785,6 +1790,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             ct);
         _advertisementRoundTripMs = Math.Round(roundTrip.Elapsed.TotalMilliseconds, 1);
         AdoptRoleMaxParallelism(snapshot?.RoleMaxParallelism);
+        AdoptClaimLoadThreshold(snapshot?.ClaimLoadThreshold);
         if (snapshot is not null)
         {
             foreach (var sent in capabilities.Where(item => item.Category == "model-acceptance"))

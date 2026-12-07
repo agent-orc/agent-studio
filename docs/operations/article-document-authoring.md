@@ -8,30 +8,96 @@ contracts while naming changes are handled separately.
 ## Canonical source
 
 The copyable source is
-[`docs/app/templates/article-document-v2.html`](../app/templates/article-document-v2.html).
-It is also embedded into the backend and used by
+[`docs/app/templates/article-document-v3.html`](../app/templates/article-document-v3.html),
+the Dossier document style v3 (AGT-4770, owner decision E9 of 7 December
+2026). It is embedded into the backend and used by
 `ConceptWorkbenchContract.CreateScaffold`, so newly scaffolded documents and
-the author-facing template have one source.
+the author-facing template have one source. Every component is shown on one
+complete example page,
+[`article-document-v3-example.html`](../app/templates/article-document-v3-example.html);
+copy markup from there.
 
 The template is self-contained. Its CSS is the `<style
-data-article-template="v2">` block inside the HTML file. Keep that block inline:
-the isolated viewer denies external styles, fonts, and network access. Add
-document-specific CSS in a separate `<style>` block after the canonical block.
+data-article-template="v3">` block and its behaviour the `<script
+data-article-template="v3">` block, both inline in the HTML file. Copy both
+verbatim and keep them inline: the isolated viewer denies external styles,
+scripts, fonts, and network access. Add document-specific CSS in a separate
+`<style>` block after the canonical block. A backend test keeps the example
+page's two blocks identical to the template's; change both files together.
 
-The shared frame provides:
+The scaffold fills `{{title}}`, `{{summary}}`, `{{pattern}}`, `{{status}}`,
+`{{phase}}`, `{{updatedAt}}` (descriptor date, `YYYY-MM-DD`), and
+`{{sources}}` (the descriptor's `sourceTaskKeys`). The author then rewrites
+the header, replaces the placeholder key figures, and fills the sections.
 
-- a serif reading face at approximately `70ch`;
-- system fonts for headings, metadata, tables, captions, controls, and evidence;
-- light and dark palettes selected by `prefers-color-scheme`;
-- `.breakout` and `.media-breakout` for wide mockups and diagrams;
-- `.evidence-figure` for screenshot-backed claims with per-image capture dates;
-- responsive collapse and reduced-motion behavior;
-- surface tints, badges, and dots instead of decorative left accent bars.
+The earlier
+[`article-document-v2.html`](../app/templates/article-document-v2.html)
+stays in place for the pages and build scripts that already embed it
+(`docs/deployment-dashboard-charts/build.mjs` and its siblings) and as the
+fallback in repositories without v3. New documents use v3.
+
+## Dossier document style v3
+
+The owner prefers colourful diagrams and many tables over long prose. A v3
+page has these parts, in this order:
+
+1. **Header band** (`header.doc-band`): solid royal blue `#2c50d0` with white
+   text in both themes. The `h1` states the finding as a full sentence, not a
+   topic. Then one `.lede` paragraph with the proposal or summary, one
+   `.meta` line with date and sources (status and phase may follow), a
+   `ul.figures` row of three to five key figures (`<li class="figure"><b>65</b><span>caption</span></li>`:
+   large number, short caption, thin white top rule), and a `nav.jump` bar of
+   section links. Every key figure is measured; remove a figure rather than
+   invent one.
+2. **Sections** as direct children of `main`, each with an `id` for the jump
+   bar. They run full width and alternate white and light blue (`#e8edfb`;
+   dark `#16214a` on `#0b1430`). Prose keeps a bounded reading width of about
+   `72ch`; tables, charts, and figures use the wide column of `1120px`.
+3. The four required sections (`data-document-section` `alternatives`,
+   `recommendation`, `evidence`, `open-decisions`) and the bounded
+   Implementation section. Findings or flow sections may precede them.
+
+Colours, type, and language:
+
+- Theme tokens are `--article-*` custom properties written as
+  `light-dark(<light>, <dark>)`, with `color-scheme: light dark` on the root.
+  The Studio viewer sets the frame's colour scheme to the Studio theme; a
+  direct browser read follows the system setting.
+- Categorical colours, checked for contrast and colour-blind separation:
+  `.c1` `#257de0`, `.c2` `#f47230`, `.c3` `#00b894`, `.c4` `#f2a600`,
+  `.c5` `#ee7fac`, `.c6` `#008a17`, and the extras `.c7` violet `#7b5cd6` and
+  `.c8` grey `#8a93a5`. Each class sets `--c` and a paired text ink `--c-ink`
+  for counts printed inside a fill. A colour carries one meaning per page,
+  and the legend or caption names it.
+- System fonts only (`system-ui` stack and a monospace stack); no web fonts.
+- Sober language, plain-noun headings, no slogans.
+- Surface tints, badges, and dots carry status; never a coloured left edge.
+
+Components (markup in the example page):
+
+| Component | Markup | Behaviour |
+|---|---|---|
+| Stacked bar | `figure.chart` with `ul.legend > li.cN`, then `.stack-rows > .stack-row` holding `.stack-label`, `.stack` of `span.seg.cN` with `style="--n:18"` and the count as text, and `.stack-total` | Segment width follows `--n`. Hovering a segment or legend entry dims the other categories. Give `.stack` `role="img"` and an `aria-label` with the values. |
+| Matrix table | `table.matrix` with `td.num.heat` cells carrying `style="--v:69%"` (0% to 100% of the largest value); optional `style="--matrix-hue: var(--cat-7)"` | Cell background is `color-mix()` of the hue and the paper, capped at 50% so text stays readable in both themes. Add a `.ramp` key. |
+| Diagram | `.diagram-wrap > svg.diagram` with `g.node[data-node][tabindex="0"]` (a `rect`, a `text`, an optional `text.sub`) and `g.edge[data-edge="from to"]` (a `path` with an arrow marker and an optional `text` label) | Hover or focus on a node lights it, its edges, and its neighbours and dims the rest. An uncoloured node is neutral; `.cN` gives it a meaning. The figure scrolls horizontally on phones. |
+| Data table | `table` with `thead`, `td.id` first, `th scope="row"` for the row name, `.num` on figures, optional `tfoot` totals | Numbers are right-aligned with tabular figures. Below 640 px each row becomes a block and cells show their header as a label; add `.keep-grid` to keep a table as a scrolling grid. |
+| Decision | `div.decision[data-decision-id][data-decision-kind="single"][data-decision-label]` with `label[data-option-id][data-option-label]` options, a `.badge.accent` on the recommended one, and a `[data-comment]` textarea | The Studio viewer turns it into a decision control; the template has an inert copy in `<template data-article-example="decision">`. |
+| Reference (optional) | `data-ref="F1 Short label"` on any block; `data-ref-prefix` on `body` changes the default `Regarding` | Each block gets a toggle; a bar at the bottom copies one line such as `Regarding <document>: F1 Short label; R1 Recommendation`. German pages set `data-ref-prefix="Bezug auf"`. |
+| Callout, badge | `.callout[data-tone]` or `.box` with `.accent`, `.good`, `.warn`, or `.bad`; `.badge` with the same tones | Tinted surface and border. |
+
+The inline script fills table labels for phones, runs diagram highlighting,
+and builds the reference bar. It loads nothing and does nothing on a page
+without those elements. Copying in the Studio frame may fall back to showing
+the reference line for manual selection when the sandbox denies clipboard
+access.
+
+Check a new page at 1280 px and 390 px in both themes, for example with
+`node .agents/skills/visual-design/scripts/capture.mjs --target <page> --viewports 1280x900,390x844`.
 
 ## Descriptor pattern
 
 Add the optional `pattern` field to `workbench.json` when a document adopts the
-v2 template:
+v2 or v3 template:
 
 ```json
 {
@@ -60,6 +126,8 @@ For a `ui` document:
 1. Put comparable alternatives in `.variant-grid` and wrap each option in
    `.variant`.
 2. Use `.mockup`, `.breakout`, or `.media-breakout` for the actual visual proof.
+   In v3 the section column is already wide, so these classes only mark the
+   figure.
 3. Give every image useful alternative text and every comparison a caption.
 
 For a `concept` document:
@@ -160,8 +228,13 @@ Copy and replace this structure after the capture files exist:
 
 ## Migration policy and references
 
-Do not rewrite active documents in bulk. Adopt the template and add `pattern`
-only when a document is already being changed. The first references are:
+Do not rewrite active documents in bulk. An existing page moves to the v3
+style when an agent next revises its content, for example a concept card that
+reworks the Dossier; add `pattern` at the same time. An implementation-log
+update from a delivery card is byte-stable outside the log (see
+`DossierImplementationContract`) and never restyles the page. The v3
+reference is the [example page](../app/templates/article-document-v3-example.html).
+Earlier v2 references are:
 
 - [`deck-icon-exploration`](deck-icon-exploration/index.html), `pattern: ui`;
 - [`workbench-konzept`](workbench-konzept/index.html), `pattern: concept`;
@@ -169,8 +242,12 @@ only when a document is already being changed. The first references are:
   reference once its owning card is integrated.
 
 When adapting an older document, preserve its evidence and local visual proof,
-replace the common page frame with the canonical v2 block, then keep only the
-CSS that is genuinely specific to that document.
+replace the common page frame with the canonical v3 style and script blocks,
+rebuild the header as a v3 header band (finding headline, summary, date and
+sources, key figures, jump bar), turn number-heavy paragraphs into tables or
+charts, and keep only the CSS that is genuinely specific to that document.
+Keep the decision blocks' `data-decision-*` attributes and the implementation
+section markers unchanged.
 
 ## Website follow-up
 

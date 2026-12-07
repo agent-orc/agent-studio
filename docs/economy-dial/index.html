@@ -849,133 +849,150 @@
 <h2><span class="number">11</span> Open decisions</h2>
 <p>Each question has a preselected recommendation. Implementation cards work with it unless another answer is recorded.</p>
 
-<div class="decision" data-decision-id="ed-scope" data-decision-kind="single" data-decision-label="D1 Scope">
+<div class="decision" data-decision-id="ed-scope" data-decision-kind="single" data-decision-label="D1 Scope" data-decision-status="decided" data-selected-option-id="workspace-project">
   <h3>D1 · Where does the dial apply?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option workspace-project: decided by the Owner's acceptance of concept AGT-3951 on 2026-11-27; marked decided 2026-12-07 (AGT-3951).</p>
   <label data-option-id="workspace-project" data-option-label="Workspace dial with an optional project position (Recommendation)"><input type="radio" name="ed-scope" value="workspace-project" checked><span><b>Workspace with optional project position (Recommendation)</b><span class="d">One value for everyday steering; a project with different stakes, for example a public product repository, can sit at another position and is listed as a deviation.</span></span></label>
   <label data-option-id="workspace-only" data-option-label="Workspace only"><input type="radio" name="ed-scope" value="workspace-only"><span><b>Workspace only</b><span class="d">Simplest. Projects that need more strength fall back to step and override pins, which is the scatter this Dossier removes.</span></span></label>
   <label data-option-id="project-only" data-option-label="Per project only"><input type="radio" name="ed-scope" value="project-only"><span><b>Per project only</b><span class="d">Fine-grained; a provider switch again means visiting every project.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ed-positions" data-decision-kind="single" data-decision-label="D2 Positions">
+<div class="decision" data-decision-id="ed-positions" data-decision-kind="single" data-decision-label="D2 Positions" data-decision-status="decided" data-selected-option-id="five">
   <h3>D2 · How many positions?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option five: decided by the Owner's acceptance of concept AGT-3951 on 2026-11-27; marked decided 2026-12-07 (AGT-3951).</p>
   <label data-option-id="five" data-option-label="Five named positions: Frugal, Lean, Balanced, Thorough, Strong; Balanced is the default (Recommendation)"><input type="radio" name="ed-positions" value="five" checked><span><b>Five named positions (Recommendation)</b><span class="d">Two steps either side of the decided default; each step changes a few rows of the matrix, so the effect of a move is readable.</span></span></label>
   <label data-option-id="three" data-option-label="Three positions: Frugal, Balanced, Strong"><input type="radio" name="ed-positions" value="three"><span><b>Three positions</b><span class="d">Easier to explain; each move changes many rows at once.</span></span></label>
   <label data-option-id="continuous" data-option-label="Continuous value from 0 to 100"><input type="radio" name="ed-positions" value="continuous"><span><b>Continuous 0 to 100</b><span class="d">Looks precise, but the ladder has five rungs, so most values change nothing.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ed-governs" data-decision-kind="single" data-decision-label="D3 What the dial governs">
+<div class="decision" data-decision-id="ed-governs" data-decision-kind="single" data-decision-label="D3 What the dial governs" data-decision-status="decided" data-selected-option-id="all-llm">
   <h3>D3 · Which runs does the dial govern?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option all-llm: decided by the Owner's acceptance of concept AGT-3951 on 2026-11-27; marked decided 2026-12-07 (AGT-3951).</p>
   <label data-option-id="all-llm" data-option-label="Every model consumer: new cards, follow-up rounds, review aspects and grade, deep review, research and concept, enrichment, orchestrator chat and decisions, merge resolution; outside: deterministic steps, measurement and A/B runs, host acceptance probes, interactive sessions with a chosen model (Recommendation)"><input type="radio" name="ed-governs" value="all-llm" checked><span><b>Every model consumer, with the listed exclusions (Recommendation)</b><span class="d">One control for all spend. Reviews are held at Opus 5.5 low by a row that does not move until the review measurement exists.</span></span></label>
   <label data-option-id="coding-only" data-option-label="Coding runs only"><input type="radio" name="ed-governs" value="coding-only"><span><b>Coding runs only</b><span class="d">Covers 98 percent of spend; review, enrichment and chat stay on separate controls.</span></span></label>
   <label data-option-id="coding-review" data-option-label="Coding runs and reviews"><input type="radio" name="ed-governs" value="coding-review"><span><b>Coding and reviews</b><span class="d">Middle ground; contradicts the decision to hold reviews for now unless the review row is fixed.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ed-pins" data-decision-kind="single" data-decision-label="D4 Card pins">
+<div class="decision" data-decision-id="ed-pins" data-decision-kind="single" data-decision-label="D4 Card pins" data-decision-status="decided" data-selected-option-id="pin-wins-visible">
   <h3>D4 · How do card pins relate to the dial?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option pin-wins-visible: decided by the Owner's acceptance of concept AGT-3951 on 2026-11-27; marked decided 2026-12-07 (AGT-3951).</p>
   <label data-option-id="pin-wins-visible" data-option-label="An explicit pin wins and is shown as a deviation on the card and in the dial's deviation count; a pin below the task kind's floor needs hard mode and shows a warning (Recommendation)"><input type="radio" name="ed-pins" value="pin-wins-visible" checked><span><b>Pin wins, deviation visible (Recommendation)</b><span class="d">Keeps today's pin semantics, including preference pins switching under quota, and makes every exception countable.</span></span></label>
   <label data-option-id="dial-wins-preference" data-option-label="The dial overrides preference pins; only hard pins win"><input type="radio" name="ed-pins" value="dial-wins-preference"><span><b>Dial overrides preference pins</b><span class="d">Stronger control; every pin set in the UI today is a preference pin and would silently stop working.</span></span></label>
   <label data-option-id="pin-expires" data-option-label="Pins expire when the dial moves"><input type="radio" name="ed-pins" value="pin-expires"><span><b>Pins expire on a dial move</b><span class="d">Clears script pins automatically; also clears deliberate human pins.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ed-floors" data-decision-kind="single" data-decision-label="D5 Floors per task kind">
+<div class="decision" data-decision-id="ed-floors" data-decision-kind="single" data-decision-label="D5 Floors per task kind" data-decision-status="decided" data-selected-option-id="never">
   <h3>D5 · May the dial go below a floor?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option never: decided by the Owner's acceptance of concept AGT-3951 on 2026-11-27; marked decided 2026-12-07 (AGT-3951).</p>
   <label data-option-id="never" data-option-label="Never: each task kind has a floor (bug medium, hard medium, critical xhigh, coding and research low); text and plan floors raise further (Recommendation)"><input type="radio" name="ed-floors" value="never" checked><span><b>Never (Recommendation)</b><span class="d">Matches the routing policy: quota and cost never lower a correctness floor. Frugal saves on routine work only.</span></span></label>
   <label data-option-id="frugal-warn" data-option-label="At Frugal, floors except critical may drop one rung with a visible warning"><input type="radio" name="ed-floors" value="frugal-warn"><span><b>Frugal may drop one rung with a warning</b><span class="d">More saving at the bottom; spends correctness margin, which the policy forbids.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ed-provider" data-decision-kind="single" data-decision-label="D6 Provider choice and quota fallback">
+<div class="decision" data-decision-id="ed-provider" data-decision-kind="single" data-decision-label="D6 Provider choice and quota fallback" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D6 · How is the provider chosen, and what does quota fallback do?</h3>
   <label data-option-id="headroom-same-rung" data-option-label="Separate provider preference with three values: Claude first, Codex first, follow headroom; default follow headroom with the existing 10-point, 30-minute hysteresis, sticky within a card; quota fallback uses the same rung on the other provider (Recommendation)"><input type="radio" name="ed-provider" value="headroom-same-rung" checked><span><b>Follow headroom, same-rung fallback (Recommendation)</b><span class="d">Removes the roughly 15 manual switches a year. Sticky per card keeps sessions and caches; the hysteresis prevents flapping.</span></span></label>
   <label data-option-id="manual-same-rung" data-option-label="Manual preference (Claude first or Codex first), same-rung fallback"><input type="radio" name="ed-provider" value="manual-same-rung"><span><b>Manual preference, same-rung fallback</b><span class="d">The operator still decides each switch, but as one action instead of a script.</span></span></label>
   <label data-option-id="split-kind" data-option-label="Fixed provider per task kind, part of the matrix"><input type="radio" name="ed-provider" value="split-kind"><span><b>Provider per task kind</b><span class="d">Lets each provider do what it measures best at; doubles the matrix and moves the switch question into every row.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Codex-only decision (AGT-4729, AGT-W3477): every rung must resolve on Codex alone; same-rung fallback to the other provider and a provider preference apply only where a second provider is signed in.</p>
 
-<div class="decision" data-decision-id="ed-kind" data-decision-kind="single" data-decision-label="D7 Task kind">
+<div class="decision" data-decision-id="ed-kind" data-decision-kind="single" data-decision-label="D7 Task kind" data-decision-status="decided" data-selected-option-id="derive-then-plan">
   <h3>D7 · How is a card's task kind determined?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option derive-then-plan: decided by the Owner's acceptance of concept AGT-3951 on 2026-11-27; marked decided 2026-12-07 (AGT-3951).</p>
   <label data-option-id="derive-then-plan" data-option-label="Now: derive from consumer class, task type, mode and the existing text floors; hard means a raised floor or an explicit hard flag at creation; later the AGT-2815 plan step sets the kind and requalifies (Recommendation)"><input type="radio" name="ed-kind" value="derive-then-plan" checked><span><b>Derive now, plan step later (Recommendation)</b><span class="d">Works with today's data; the complexity estimate of AGT-2815 replaces the hard flag when it ships, without changing the matrix.</span></span></label>
   <label data-option-id="wait-2815" data-option-label="Wait for the AGT-2815 complexity estimate before shipping the dial"><input type="radio" name="ed-kind" value="wait-2815"><span><b>Wait for AGT-2815</b><span class="d">Better kinds from day one; delays the dial by the whole analysis and plan pipeline.</span></span></label>
   <label data-option-id="manual-kind" data-option-label="Manual task kind field on every card"><input type="radio" name="ed-kind" value="manual-kind"><span><b>Manual field</b><span class="d">Explicit; one more thing to set on every card, often wrong for generated cards.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ed-followup" data-decision-kind="single" data-decision-label="D8 Follow-up and fix rounds">
+<div class="decision" data-decision-id="ed-followup" data-decision-kind="single" data-decision-label="D8 Follow-up and fix rounds" data-decision-status="decided" data-selected-option-id="sticky-escalate">
   <h3>D8 · What do follow-up and fix rounds run on?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option sticky-escalate: decided by the Owner's acceptance of concept AGT-3951 on 2026-11-27; marked decided 2026-12-07 (AGT-3951).</p>
   <label data-option-id="sticky-escalate" data-option-label="Keep the card's current route; after a semantic failure the next fresh attempt goes one rung up; after two failures at the stronger rung, stop escalating (Recommendation)"><input type="radio" name="ed-followup" value="sticky-escalate" checked><span><b>Sticky, one rung up after a semantic failure (Recommendation)</b><span class="d">Keeps session and cache; implements the reissue rule that today exists only in documentation.</span></span></label>
   <label data-option-id="re-resolve" data-option-label="Re-resolve with the current dial on every round"><input type="radio" name="ed-followup" value="re-resolve"><span><b>Re-resolve each round</b><span class="d">Dial moves take effect faster; a provider change mid-card loses the session.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ed-surface" data-decision-kind="single" data-decision-label="D9 Surface">
+<div class="decision" data-decision-id="ed-surface" data-decision-kind="single" data-decision-label="D9 Surface" data-decision-status="decided" data-selected-option-id="cli-management">
   <h3>D9 · Where does the dial live in the product?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option cli-management: decided by the Owner's acceptance of concept AGT-3951 on 2026-11-27; marked decided 2026-12-07 (AGT-3951).</p>
   <label data-option-id="cli-management" data-option-label="Top section of CLI Management replacing the economy toggle; position named in the usage sheet; no new header element; card chip shows pin deviations (Recommendation)"><input type="radio" name="ed-surface" value="cli-management" checked><span><b>CLI Management, no header element (Recommendation)</b><span class="d">Keeps the header usage cockpit decision against a global model chip; the dial sits next to the selection log and quota caps it interacts with.</span></span></label>
   <label data-option-id="header" data-option-label="Compact dial in the header"><input type="radio" name="ed-surface" value="header"><span><b>Header control</b><span class="d">Always reachable; invites frequent moves and contradicts the header decision.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ed-cost" data-decision-kind="single" data-decision-label="D10 Expected cost and weekly percent">
+<div class="decision" data-decision-id="ed-cost" data-decision-kind="single" data-decision-label="D10 Expected cost and weekly percent" data-decision-status="decided" data-selected-option-id="ledger-first">
   <h3>D10 · Which figures does the dial show?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option ledger-first: decided by the Owner's acceptance of concept AGT-3951 on 2026-11-27; marked decided 2026-12-07 (AGT-3951).</p>
   <label data-option-id="ledger-first" data-option-label="Cost per accepted card from our ledger when a cell has at least ten accepted cards in 28 days, otherwise a Token Economy estimate labelled estimate; weekly percent per provider from the last four weeks' task mix (Recommendation)"><input type="radio" name="ed-cost" value="ledger-first" checked><span><b>Own ledger first, labelled estimates otherwise (Recommendation)</b><span class="d">Shows what our cards actually cost; never presents an estimate as a measurement.</span></span></label>
   <label data-option-id="te-only" data-option-label="Token Economy estimates only"><input type="radio" name="ed-cost" value="te-only"><span><b>Token Economy only</b><span class="d">Consistent across installations; ignores our cache behaviour, which is three quarters of Sol cost.</span></span></label>
   <label data-option-id="no-figures" data-option-label="No figures, only routes"><input type="radio" name="ed-cost" value="no-figures"><span><b>Routes only</b><span class="d">Nothing to measure; the operator cannot see what a move costs.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ed-measure" data-decision-kind="single" data-decision-label="D11 Claude weight measurement">
+<div class="decision" data-decision-id="ed-measure" data-decision-kind="single" data-decision-label="D11 Claude weight measurement" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D11 · How is the Claude weight per model measured?</h3>
   <label data-option-id="controlled" data-option-label="Controlled batches: five cells, twelve fixture cards each, measurement lease on the Claude account, weekly percent before and after, least-squares weight per token class, quarterly repeat (Recommendation)"><input type="radio" name="ed-measure" value="controlled" checked><span><b>Controlled batches (Recommendation)</b><span class="d">The only way to separate one model's weight from parallel runs; costs two quiet windows per round.</span></span></label>
   <label data-option-id="passive" data-option-label="Passive regression over production runs"><input type="radio" name="ed-measure" value="passive"><span><b>Passive regression</b><span class="d">No extra runs; parallel runs of different models in the same window make the weights unstable.</span></span></label>
   <label data-option-id="direction" data-option-label="Use list-price ratios as a proxy"><input type="radio" name="ed-measure" value="direction"><span><b>List-price proxy</b><span class="d">Free; Anthropic gives no number, so the dial would show invented subscription costs.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Codex-only decision (AGT-4729, AGT-W3477): Claude weight measurement is only needed where Claude is signed in; the dial must not depend on it.</p>
 
-<div class="decision" data-decision-id="ed-migration" data-decision-kind="single" data-decision-label="D12 Migration">
+<div class="decision" data-decision-id="ed-migration" data-decision-kind="single" data-decision-label="D12 Migration" data-decision-status="decided" data-selected-option-id="replace-keep-expert">
   <h3>D12 · How do today's controls migrate?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option replace-keep-expert: decided by the Owner's acceptance of concept AGT-3951 on 2026-11-27; marked decided 2026-12-07 (AGT-3951).</p>
   <label data-option-id="replace-keep-expert" data-option-label="Replace economy mode, client default model and level, the step economy checkbox, quota profiles equal to same-rung, and the re-pin scripts; keep step, project and orchestrator routes as expert settings; inherit values equal to the dial; dry-run pin inventory with operator confirmation; no change to running cards (Recommendation)"><input type="radio" name="ed-migration" value="replace-keep-expert" checked><span><b>Replace the levers, keep expert routes (Recommendation)</b><span class="d">One control in daily use, nothing lost for special cases, no surprise for cards in flight.</span></span></label>
   <label data-option-id="remove-all" data-option-label="Remove every other control"><input type="radio" name="ed-migration" value="remove-all"><span><b>Remove everything else</b><span class="d">Cleanest; loses legitimate exceptions such as a cheaper model for one bounded step.</span></span></label>
   <label data-option-id="layer-only" data-option-label="Add the dial and keep every existing control unchanged"><input type="radio" name="ed-migration" value="layer-only"><span><b>Add only</b><span class="d">No migration work; ten controls instead of nine.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ed-creative-kind" data-decision-kind="single" data-decision-label="D13 Creative task kind">
+<div class="decision" data-decision-id="ed-creative-kind" data-decision-kind="single" data-decision-label="D13 Creative task kind" data-decision-status="decided" data-selected-option-id="own-kind-ladder">
   <h3>D13 · How is creative and visual work handled?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option own-kind-ladder: decided by the Owner's acceptance of concept AGT-3951 on 2026-11-27; marked decided 2026-12-07 (AGT-3951).</p>
   <label data-option-id="own-kind-ladder" data-option-label="Own task kind (i) on the creative ladder of TE-83; (b) split into feature logic and UI work accepted on visual quality, which is (i); the acceptance criterion decides; correctness-critical wins over (i); coding benchmark conclusions apply to coding kinds only (Recommendation)"><input type="radio" name="ed-creative-kind" value="own-kind-ladder" checked><span><b>Own kind (i), own ladder, (b) split by acceptance (Recommendation)</b><span class="d">Follows Token Economy's kind list and keeps coding evidence out of creative routing.</span></span></label>
   <label data-option-id="feature-coding" data-option-label="No new kind; UI cards stay standard features on the coding ladder with the existing visual verdict"><input type="radio" name="ed-creative-kind" value="feature-coding"><span><b>Stay on the coding ladder</b><span class="d">Nothing new to build; coding conclusions then decide creative routes without evidence.</span></span></label>
   <label data-option-id="always-max" data-option-label="Creative work always at the top rung, outside the dial"><input type="radio" name="ed-creative-kind" value="always-max"><span><b>Always at the top rung</b><span class="d">Safe for quality; the most expensive route becomes the default for all visual work.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ed-creative-detect" data-decision-kind="single" data-decision-label="D14 Detecting the creative kind">
+<div class="decision" data-decision-id="ed-creative-detect" data-decision-kind="single" data-decision-label="D14 Detecting the creative kind" data-decision-status="decided" data-selected-option-id="layered-signals">
   <h3>D14 · How does Studio recognise an (i) card?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option layered-signals: decided by the Owner's acceptance of concept AGT-3951 on 2026-11-27; marked decided 2026-12-07 (AGT-3951).</p>
   <label data-option-id="layered-signals" data-option-label="In order: explicit kind on the card; project default kind (Platform UI Lab, generated apps and games); card origin (design variants, playthrough findings on design or game feel, feedback rounds); tags and acceptance text only together with UI pipeline routing; UI pipeline routing alone keeps the coding kind; the deciding signal is recorded (Recommendation)"><input type="radio" name="ed-creative-detect" value="layered-signals" checked><span><b>Explicit, project, origin, then signals with UI routing (Recommendation)</b><span class="d">Reliable for visual projects from day one; does not move UI bugs onto the creative ladder.</span></span></label>
   <label data-option-id="ui-pipeline" data-option-label="Every card routed to the UI iteration pipeline is (i)"><input type="radio" name="ed-creative-detect" value="ui-pipeline"><span><b>UI pipeline routing means (i)</b><span class="d">No new field; the heuristic matches every bug, so most (i) cards would be defect fixes.</span></span></label>
   <label data-option-id="explicit-only" data-option-label="Only an explicit kind on the card"><input type="radio" name="ed-creative-detect" value="explicit-only"><span><b>Explicit only</b><span class="d">Never wrong; generated and playthrough cards would miss it.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ed-creative-ladder" data-decision-kind="single" data-decision-label="D15 Provisional creative ladder">
+<div class="decision" data-decision-id="ed-creative-ladder" data-decision-kind="single" data-decision-label="D15 Provisional creative ladder" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D15 · What does the creative ladder use until TE-83 ships?</h3>
   <label data-option-id="opus-sonnet-max" data-option-label="Provisional mirror: Opus 5.5 low, medium, high for c-low to c-high, Sonnet 5.5 max for c-max, gpt-6.1-sol at the same levels on Codex marked unmeasured; matrix row (i) c-low, c-low, c-medium, c-high, c-max with floor c-low; Sonnet 5.5 high against Opus 5.5 low decided by the blind batch (Recommendation)"><input type="radio" name="ed-creative-ladder" value="opus-sonnet-max" checked><span><b>Opus rungs, Sonnet at max, A/B for the cheap rungs (Recommendation)</b><span class="d">Uses the only creative evidence where it applies and measures the open question before it changes routes.</span></span></label>
   <label data-option-id="opus-only" data-option-label="Opus 5.5 at every creative rung until measured"><input type="radio" name="ed-creative-ladder" value="opus-only"><span><b>Opus only until measured</b><span class="d">One fewer model in play; ignores the reported parity at max.</span></span></label>
   <label data-option-id="sonnet-throughout" data-option-label="Sonnet 5.5 at every creative rung"><input type="radio" name="ed-creative-ladder" value="sonnet-throughout"><span><b>Sonnet throughout</b><span class="d">Cheaper per turn; extends one observation at max to every level without data.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Codex-only decision (AGT-4729, AGT-W3477): the creative ladder needs Codex rungs that work alone; the Opus and Sonnet rungs apply only where Claude is signed in.</p>
 
-<div class="decision" data-decision-id="ed-creative-acceptance" data-decision-kind="single" data-decision-label="D16 Creative acceptance raster">
+<div class="decision" data-decision-id="ed-creative-acceptance" data-decision-kind="single" data-decision-label="D16 Creative acceptance raster" data-decision-status="decided" data-selected-option-id="raster-mixed">
   <h3>D16 · Who judges an (i) card, and on what?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option raster-mixed: decided by the Owner's acceptance of concept AGT-3951 on 2026-11-27; marked decided 2026-12-07 (AGT-3951).</p>
   <label data-option-id="raster-mixed" data-option-label="Four dimensions scored 1 to 5: technical by an automatic scripted check as a gate; design partly automatic (defect verdict, style and token rules, contrast) plus agent grade from captures; game feel by agent with video plus Robert; originality by Robert; acceptance = technical passes, no clear defect, Robert finishes in the Human Gate; ratings optional, agent scores labelled advisory (Recommendation)"><input type="radio" name="ed-creative-acceptance" value="raster-mixed" checked><span><b>Automatic, agent and Robert by dimension (Recommendation)</b><span class="d">Each dimension is judged by whoever can judge it; Robert spends time only on taste.</span></span></label>
   <label data-option-id="robert-only" data-option-label="Robert judges all four dimensions"><input type="radio" name="ed-creative-acceptance" value="robert-only"><span><b>Robert judges everything</b><span class="d">Highest fidelity; Robert's time becomes the throughput limit and technical faults reach him.</span></span></label>
   <label data-option-id="agent-only" data-option-label="An agent judges all four dimensions"><input type="radio" name="ed-creative-acceptance" value="agent-only"><span><b>Agent judges everything</b><span class="d">Fast; originality and feel by an uncalibrated model are not evidence.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ed-creative-evidence" data-decision-kind="single" data-decision-label="D17 Creative evidence to Token Economy">
+<div class="decision" data-decision-id="ed-creative-evidence" data-decision-kind="single" data-decision-label="D17 Creative evidence to Token Economy" data-decision-status="decided" data-selected-option-id="records-pairwise">
   <h3>D17 · How do creative results reach the ladder?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option records-pairwise: decided by the Owner's acceptance of concept AGT-3951 on 2026-11-27; marked decided 2026-12-07 (AGT-3951).</p>
   <label data-option-id="records-pairwise" data-option-label="One creative-evidence record per finished, abandoned or capped (i) card with route, course, cost, scores with rater, and blind pairwise picks, exported to TE-83; agent scores count only after calibration (within one point on at least 80 percent of the last 20 jointly rated cards); a rung changes only after at least 20 comparisons with a clear preference (Recommendation)"><input type="radio" name="ed-creative-evidence" value="records-pairwise" checked><span><b>Per-card records plus blind pairwise picks (Recommendation)</b><span class="d">Arena-style evidence from our own work, with the rater recorded so taste and checks stay apart.</span></span></label>
   <label data-option-id="finish-only" data-option-label="Only finish or feedback per card"><input type="radio" name="ed-creative-evidence" value="finish-only"><span><b>Finish or feedback only</b><span class="d">No new UI; a binary signal per card separates routes very slowly.</span></span></label>
   <label data-option-id="external-only" data-option-label="Use external arena results only"><input type="radio" name="ed-creative-evidence" value="external-only"><span><b>External benchmarks only</b><span class="d">No Studio work; says nothing about our briefs, our design system or our games.</span></span></label>

@@ -808,7 +808,11 @@ settlement reconciliation stay registered across profile changes. Each checks
 the current transition owner before acting on a card. Coding post-processing
 and the legacy queue recovery scan wait while either `CodingCompletion` or
 `ReviewReport` selects Engine; evidence projection and settlement wait while
-`ReviewReport` selects Engine. The delivery resume entry point also waits if
+`ReviewReport` selects Engine. In that mode the evidence worker and the
+settlement reconciler still write the attempt-named Remote Review grade file,
+an inert record the review projection reads; they write no lane, timeline or
+pipeline state (AGT-4801). A failed grade write is journaled and retried like
+any evidence projection failure. The delivery resume entry point also waits if
 either profile selects Engine. Auto Review recovery continues to repair
 superseded canonical ReviewAttempts every 30 seconds in Engine mode. The legacy
 queue scan reruns after a runtime rollback, and recurring settlement and review
@@ -849,12 +853,25 @@ RT-D6 B, RT-D7 B and RT-D9 B. The lifecycle contract is:
 | Two latest covering passes in the standard envelope on tips containing the repair | `Lift` |
 | Held expiry at 24 hours with the repair in Progress or Auto Review | One `Renew` for 24 hours, bounded by 48 hours from the original start |
 | Line stop at 60 minutes, held renewal limit, cap breach, confirmed seven-day relapse or T2 request | `AskOwner` with typed reason, options and recommendation |
+| Open incident without quarantine or line stop, two latest covering passes in the standard envelope (AGT-4760) | `ResolveIncident` |
 
 Owner questions describe decisions for the owning host to present. Returning a
 question does not grant its recommended option or change a project's strategy.
-The legacy `RedDevelopRepairPolicy` retains RT-1's two-hour owner question for
-existing callers and delegates its safe-revert and exact-file hold predicates
-to the new policies.
+The legacy `RedDevelopRepairPolicy` delegates its safe-revert and exact-file
+hold predicates to the new policies. AGT-4760 restores one owner question for a
+stopped line: with `LineStopped` and an incident age of two hours it returns
+`AskOwner` with the options `RevertAttributedMerge`, `KeepFixingForward`,
+`SwitchProjectToStrict` and `LiftEnvironmentStop`, recommending the lift when
+`EnvironmentEvidence` is set. Without `LineStopped` it keeps the AGT-4102
+behaviour and never asks.
+
+`PostMergeEnvironmentFaultPolicy` (AGT-4760) decides the environment-fault
+rules of post-merge measurement: `ProvidesReferenceEnvelope` (every cgroup kind
+except `unavailable`), `HostMayExecute` (the reported envelope, else the host's
+latest receipt), `TerminalStatus` (red without the envelope or with a failed
+canary is `inconclusive`) and `LiftRefusal` for the Owner's lift of the current
+stop. `PostMergeVerification.ForPlacement` measures the newest pending tip
+while a fresh-run request exists.
 
 RT-3 (AGT-4004) adds two pure entry points for the post-merge runner, which
 records facts and never acts on them. `RedTestTriagePolicy.ClassificationHint`

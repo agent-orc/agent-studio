@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,10 +23,14 @@ import host_adapter as adapter
 import remote_host as remote
 
 
-def rendered_stack(env_file, generation=None):
+def rendered_stack(env_file, generation=None, catalog_mode=True):
     env = remote.env_read(env_file)
+    catalog = {"type": "bind", "read_only": catalog_mode, "target": remote.CATALOG_MOUNT,
+               "source": str(Path(env["STUDIO_DATA_DIR"]) / remote.CATALOG_DIRECTORY)}
     return json.dumps({"services": {
-        "api": {"environment": {"ServingGeneration__Requested": generation or env.get("STUDIO_SERVING_GENERATION")}},
+        "api": {"environment": {"ServingGeneration__Requested": generation or env.get("STUDIO_SERVING_GENERATION"),
+                                "RuntimeCompatibility__ArtifactRoot": remote.CATALOG_MOUNT},
+                "volumes": [catalog]},
         "frontend": {"volumes": [{"type": "bind", "read_only": True, "target": "/srv/retained",
                                   "source": str(Path(env["STUDIO_DATA_DIR"]) / "web-assets" / env[remote.WEB_ASSET_PATH])}]},
     }})
@@ -121,6 +126,19 @@ class HostAdapterTests(unittest.TestCase):
                 stage.assert_not_called()
             self.assertEqual(original, env.read_text())
             self.assertEqual([], list(Path(folder).glob(".networked-env-*")))
+
+    def test_switch_refuses_a_compose_file_without_the_read_only_catalog_mount(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            original = f"STUDIO_DATA_DIR={folder}\n"
+            env.write_text(original)
+            host = {"envFile": str(env), "composeDir": folder}
+            with patch.object(remote, "stage_switch_web_assets") as stage, \
+                    patch.object(remote, "run", side_effect=lambda argv, **_: rendered_stack(argv[3], catalog_mode=False)):
+                with self.assertRaisesRegex(RuntimeError, "runtime compatibility catalog read-only"):
+                    remote.switch_server(host, "incoming", "web-image", {"STUDIO_API_DIGEST": "incoming-digest"})
+                stage.assert_not_called()
+            self.assertEqual(original, env.read_text())
 
     def test_switch_rejects_an_old_edge_or_stale_live_routing_before_staging(self):
         for version, routing, message in (
@@ -808,6 +826,12 @@ class HostAdapterTests(unittest.TestCase):
                     before = remote.main(request)["value"]
                 self.assertIsNone(before["gateSshHost"])
                 self.assertIsNone(before["workerPath"])
+            running_env = ("RemoteGate__SshHost=kori-gate\nRemoteGate__WorkerPath=/old/worker\n"
+                           "RuntimeCompatibility__SshReleases__kori-gate__Release=old-gate\n"
+                           "RuntimeCompatibility__SshReleases__kori-gate__Revision=" + "a" * 40)
+            with patch.object(remote, "run", side_effect=snapshot_run):
+                recorded = remote.main(request)["value"]
+            self.assertEqual(("old-gate", "a" * 40), (recorded["gateRelease"], recorded["gateRevision"]))
             self.assertEqual(before["apiImage"], "repo/api:old-tag")
             self.assertEqual(before["apiDigest"], "a" * 64)
             self.assertEqual(before["apiImageId"], ids["api"])
@@ -823,7 +847,7 @@ class HostAdapterTests(unittest.TestCase):
                 if "{{.State.Health.Status}}" in argv:
                     return "healthy"
                 return ""
-            fence = {"owner": "deploy-64", "deadlineUtc": 150, "expiresUtc": 300,
+            fence = {"owner": "deploy-64", "deadlineUtc": 150, "expiresUtc": 300, "gateRelease": "e" * 64,
                      "commit": "b" * 40, "previous": before, "workerPath": "/new/worker",
                      "apiImage": f"repo/api@sha256:{digest}", "webImage": f"repo/web@sha256:{digest}"}
             with patch.object(remote, "run", side_effect=fake_run) as commands, \
@@ -836,6 +860,10 @@ class HostAdapterTests(unittest.TestCase):
                                                                fence["workerPath"], json.dumps(fence)])
                 self.assertTrue(remote.main(request)["switched"])
                 self.assertEqual(remote.env_read(env)["STUDIO_GATE_WORKER_PATH"], "/new/worker")
+                # AGT-4758: the recorded gate release moves with the worker path.
+                self.assertEqual(remote.env_read(env)["STUDIO_GATE_RELEASE"], "e" * 64)
+                self.assertEqual(remote.env_read(env)["STUDIO_GATE_REVISION"], "b" * 40)
+                self.assertTrue((root / remote.CATALOG_DIRECTORY).is_dir())
                 request.update(action="rollback_server", fields=[json.dumps(before), json.dumps(fence)])
                 with self.assertRaisesRegex(RuntimeError, "approved window"):
                     remote.main(request)
@@ -855,6 +883,8 @@ class HostAdapterTests(unittest.TestCase):
             self.assertEqual(remote.env_read(env)["STUDIO_API_DIGEST"], "a" * 64)
             self.assertNotIn("STUDIO_GATE_SSH_HOST", remote.env_read(env))
             self.assertNotIn("STUDIO_GATE_WORKER_PATH", remote.env_read(env))
+            self.assertNotIn("STUDIO_GATE_RELEASE", remote.env_read(env))
+            self.assertNotIn("STUDIO_GATE_REVISION", remote.env_read(env))
 
     def test_confirmed_candidate_lease_refuses_a_newer_switch(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -1088,6 +1118,156 @@ class QuietPointTests(unittest.TestCase):
         self.assertEqual(work["flights"], [{"id": "P/b1", "phase": "running", "startedAtUtc": "2026-11-09T17:40:00Z"}])
         self.assertEqual(work["runningGates"], ["P/T-1"])
         self.assertEqual(work["pendingPushes"], [{"jobId": "P/T-2", "sinceUtc": "2026-11-09T17:59:00Z"}])
+
+
+def release_tar(path, files, prefix=""):
+    target = {"fileobj": path} if isinstance(path, io.BytesIO) else {"name": path}
+    with tarfile.open(mode="w:gz" if str(path).endswith(".gz") else "w", **target) as archive:
+        for name, data in files.items():
+            info = tarfile.TarInfo(prefix + name)
+            info.size = len(data)
+            info.mode = 0o755 if name.endswith("agent-host") else 0o644
+            archive.addfile(info, io.BytesIO(data))
+    return path
+
+
+class RuntimeCatalogTests(unittest.TestCase):
+    """AGT-4758: the networked deploy writes the runtime compatibility artifact catalog."""
+
+    API = "repo/api@sha256:" + "a" * 64
+    REVIEW = "repo/review@sha256:" + "e" * 64
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.root = Path(self.folder.name)
+        (self.root / "data").mkdir()
+        self.env = self.root / "server.env"
+        self.env.write_text(f"STUDIO_DATA_DIR={self.root / 'data'}\n")
+        self.catalog = self.root / "data" / remote.CATALOG_DIRECTORY
+        self.host = {"id": "server", "role": "server", "envFile": str(self.env)}
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def write(self, owner, commit, studio=None):
+        runner = release_tar(self.root / f"agent-{owner}.tar.gz",
+                             {"agent-host.dll": commit.encode(), "agent-host.deps.json": b"{}",
+                              "agent-host": b"apphost"})
+        gate = release_tar(self.root / f"gate-{owner}.tar.gz", {"OrchestratorApi.dll": b"gate " + commit.encode()})
+        files = studio or {"OrchestratorApi.dll": b"studio " + commit.encode(), "agent-rules/core.md": b"rules"}
+        spec = {"owner": owner, "commit": commit, "apiImage": self.API, "readers": [
+            {"role": "gate", "release": "gate-" + commit[:12], "archive": "gate_worker"},
+            {"role": "runner", "host": "coding", "release": "coding-" + commit[:12], "integrity": None,
+             "archive": "agent_host"},
+            {"role": "runner", "host": "review", "release": "review-" + commit[:12], "integrity": self.REVIEW,
+             "archive": "agent_host"}]}
+
+        def docker(argv, cwd=None, timeout=None):
+            if argv[:2] == ["docker", "create"]:
+                self.assertEqual(self.API, argv[2])
+                return "studio-container"
+            if argv[:2] == ["docker", "rm"]:
+                return ""
+            self.assertEqual(["docker", "image", "inspect", "--format", remote.IMAGE_REVISION, self.API], argv)
+            return commit
+
+        def copy(argv, stdout, stderr, timeout):
+            # docker cp of a directory streams a tar whose entries start with its name.
+            self.assertEqual(["docker", "cp", "studio-container:/app", "-"], argv)
+            buffer = io.BytesIO()
+            release_tar(buffer, files, "app/")
+            stdout.write(buffer.getvalue())
+            return subprocess.CompletedProcess(argv, 0, None, b"")
+
+        fields = [json.dumps(spec), str(runner), remote.digest(runner), str(gate), remote.digest(gate)]
+        with patch.object(remote, "run", side_effect=docker), patch.object(remote.subprocess, "run", side_effect=copy):
+            return remote.main({"action": "runtime_catalog", "host": self.host,
+                                "settings": {"images": {"api": "repo/api"}}, "fields": fields})
+
+    def records(self):
+        return json.loads((self.catalog / "catalog.json").read_text())
+
+    def test_one_record_per_reader_role_names_an_archive_with_its_sha256(self):
+        commit = "1" * 40
+        result = self.write("a" * 32, commit)
+
+        catalog = self.records()
+        self.assertEqual(catalog, result["records"])
+        self.assertEqual([("studio", "untagged", None), ("gate", "gate-111111111111", None),
+                          ("runner", "coding-111111111111", None), ("runner", "review-111111111111", self.REVIEW)],
+                         [(record["role"], record["release"], record["integrity"]) for record in catalog])
+        entry_points = {"studio": "OrchestratorApi.dll", "gate": "OrchestratorApi.dll", "runner": "agent-host.dll"}
+        for record in catalog:
+            self.assertEqual(commit, record["revision"])
+            self.assertEqual(entry_points[record["role"]], record["entryPoint"])
+            archive = self.catalog / record["archive"]
+            self.assertEqual(record["sha256"], remote.digest(archive))
+            self.assertEqual(record["archive"], record["sha256"] + ".zip")
+            self.assertEqual(0o644, archive.stat().st_mode & 0o777)
+            with zipfile.ZipFile(archive) as content:
+                self.assertIn(record["entryPoint"], content.namelist())
+                self.assertFalse(any(name.startswith("app/") for name in content.namelist()))
+        # Coding and review runners of one release share its archive.
+        self.assertEqual(catalog[2]["archive"], catalog[3]["archive"])
+        self.assertEqual(3, len(list(self.catalog.glob("*.zip"))))
+        self.assertEqual(0o644, (self.catalog / "catalog.json").stat().st_mode & 0o777)
+        # The same deploy writes identical archives again.
+        self.assertEqual(catalog, self.write("a" * 32, commit)["records"])
+
+    def test_studio_record_reports_the_build_manifest_identity(self):
+        published = "2" * 40
+        manifest = {"schemaVersion": 1, "tag": "v1.2.3", "commit": "1" * 40, "dirty": False,
+                    "integrity": "sha256-studio"}
+        result = self.write("a" * 32, "1" * 40, {"OrchestratorApi.dll": b"studio",
+                                                  "build-manifest.json": json.dumps(manifest).encode(),
+                                                  "RELEASE-SHA": (published + "\n").encode()})
+        studio = result["records"][0]
+        self.assertEqual(("v1.2.3", published, "sha256-studio"),
+                         (studio["release"], studio["revision"], studio["integrity"]))
+
+    def test_keeps_the_previous_deploy_and_hand_records_and_prunes_older_releases(self):
+        self.catalog.mkdir()
+        hand = {"role": "runner", "release": "hand", "revision": "f" * 40, "integrity": None,
+                "archive": "hand.zip", "sha256": "0" * 64, "entryPoint": "agent-host.dll"}
+        (self.catalog / "catalog.json").write_text(json.dumps([hand]))
+        first = self.write("a" * 32, "1" * 40)["records"]
+        second = self.write("b" * 32, "2" * 40)["records"]
+        # A retry of the same deploy replaces its generation instead of adding one.
+        self.write("b" * 32, "2" * 40)
+        self.assertEqual([hand, *first, *second], self.records())
+
+        third = self.write("c" * 32, "3" * 40)
+
+        self.assertEqual([hand, *second, *third["records"]], self.records())
+        self.assertEqual(first, third["pruned"])
+        self.assertEqual(sorted({record["archive"] for record in first}), third["removedArchives"])
+        on_disk = {path.name for path in self.catalog.glob("*.zip")}
+        self.assertEqual({record["archive"] for record in second + third["records"]}, on_disk)
+        generations = json.loads((self.catalog / "deploy-generations.json").read_text())
+        self.assertEqual(["b" * 32, "c" * 32], [item["owner"] for item in generations])
+
+    def test_an_unreadable_catalog_fails_before_any_change(self):
+        self.catalog.mkdir()
+        (self.catalog / "catalog.json").write_text("[{")
+        with self.assertRaisesRegex(RuntimeError, "rebuild it by hand"):
+            self.write("a" * 32, "1" * 40)
+        self.assertEqual("[{", (self.catalog / "catalog.json").read_text())
+        self.assertEqual([], list(self.catalog.glob("*.zip")))
+
+    def test_a_reader_without_a_known_release_fails_and_names_its_role(self):
+        manifest = {"hosts": [{"id": "server", "role": "server"}, {"id": "coding", "role": "coding"},
+                              {"id": "review", "role": "review"}]}
+        state = {"id": "a" * 32, "commit": "1" * 40, "artifacts": {"api": {"ref": self.API}},
+                 "gateRelease": "gate", "runnerReleases": {"coding": {"release": "coding", "integrity": None}}}
+        with self.assertRaisesRegex(deploy.DeployError, "no runner release on review"):
+            deploy.runtime_catalog_spec(manifest, state)
+        state["runnerReleases"]["review"] = {"release": "review", "integrity": self.REVIEW}
+        del state["gateRelease"]
+        with self.assertRaisesRegex(deploy.DeployError, "no gate release"):
+            deploy.runtime_catalog_spec(manifest, state)
+        state["gateRelease"] = "gate"
+        self.assertEqual(["gate", "coding", "review"],
+                         [reader["release"] for reader in deploy.runtime_catalog_spec(manifest, state)["readers"]])
 
 
 if __name__ == "__main__":

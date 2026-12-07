@@ -789,6 +789,29 @@ test('owner reviews a T2 request with its digest and source, and approves or rej
   await shoot(page, '[data-testid="operator-single-sheet"]', 'operator-approvals-decided');
 });
 
+/** AGT-4747: each waiting request names its confirmation level; a click request is approved without a step-up. */
+test('owner approves a click-level request with a click and sees the level of each request', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 1600 });
+  await stubNetworkedOwner(page);
+  const approvals = await stubApprovalRoutes(page);
+  Object.assign(approvals.approvals[0], { level: 'click', actor: 'service-account:sa_ops_token' });
+  Object.assign(approvals.approvals[1], { level: 'second-factor' });
+
+  await page.goto('/#/workspace/settings/access?approval=apr_wait', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  const section = page.getByTestId('operator-single-sheet').getByTestId('access-operator-approvals');
+  await expect(section.getByTestId('access-approval-level-apr_wait')).toHaveText('Click', { timeout: 30_000 });
+  await expect(section.getByTestId('access-approval-level-apr_web')).toHaveText('Second factor');
+  await expect(section.getByTestId('access-approval-apr_wait')).toContainText('service-account:sa_ops_token');
+  await expect(section.getByText('A Click request is decided with a click.', { exact: false })).toBeVisible();
+  await shoot(page, '[data-testid="operator-single-sheet"]', 'operator-approvals-levels');
+
+  await section.getByTestId('access-approval-approve-apr_wait').click();
+  await expect(section.getByTestId('access-approval-apr_wait')).toHaveAttribute('data-state', 'approved');
+  expect(approvals.stepUps).toEqual([]);
+  expect(approvals.decisions.map(item => [item.id, item.decision])).toEqual([['apr_wait', 'approve']]);
+});
+
 test('owner opens and closes a break-glass window with two fresh factor checks', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1400 });
   await stubNetworkedOwner(page);
@@ -877,3 +900,46 @@ for (const [kind, label] of [['tpm', 'TPM key (not yet verified on real hardware
     }
   });
 }
+
+test('terminal sign-in without an operator agent explains why and links to Operator agents', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  mkdirSync(resultDir, { recursive: true });
+  const state = await stubNetworkedOwner(page);
+  const agent = state.agents[0];
+  let agents: { id: string; name: string }[] = [];
+  await page.route('**/api/auth/iam/operator-sign-ins/lookup', route => json(route, {
+    signInId: 'signin-empty', userCode: 'WDJB-MJHT', state: 'pending', deviceLabel: 'agent@workstation',
+    keyThumbprint: 'NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs', knownForAgentIds: [], requestedAgent: null, requestedAgentId: null,
+    requestedClasses: [], requestedAddress: '198.51.100.7', browserAddress: '198.51.100.7', addressMatches: true,
+    createdAt: created, expiresAt: new Date(Date.now() + 600_000).toISOString(), lifetimeHours: [8], defaultLifetimeHours: 8, agents,
+  }));
+  await page.goto('/#/terminal-sign-in?code=WDJBMJHT');
+  const panel = page.getByTestId('terminal-sign-in');
+  await expect(panel.getByTestId('terminal-sign-in-no-agents')).toContainText('No operator agent is available. Create one first.');
+  await expect(panel.getByTestId('terminal-sign-in-agent')).toHaveCount(0);
+  await expect(panel.getByTestId('terminal-sign-in-factor')).toHaveCount(0);
+  await expect(panel.getByTestId('terminal-sign-in-confirm')).toHaveCount(0);
+  await expect(panel.getByTestId('terminal-sign-in-deny')).toBeVisible();
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await panel.screenshot({ path: join(resultDir, `terminal-sign-in-no-agent-${theme}--mocked.png`) });
+  }
+  await panel.getByTestId('terminal-sign-in-create-agent').click();
+  await expect(page).toHaveURL(/#\/workspace\/settings\/access$/);
+  await expect(page.locator('#access-operators')).toBeInViewport();
+
+  // With an agent but nothing chosen yet, the grey Confirm names the missing step.
+  agents = [{ id: agent.id, name: agent.name }, { id: 'opa_second', name: 'second agent' }];
+  await page.goto('/#/terminal-sign-in?code=WDJBMJHT');
+  await expect(panel.getByTestId('terminal-sign-in-confirm')).toBeDisabled();
+  await expect(panel.getByTestId('terminal-sign-in-confirm-reason')).toHaveText('Choose an operator agent.');
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await panel.screenshot({ path: join(resultDir, `terminal-sign-in-confirm-reason-${theme}--mocked.png`) });
+  }
+  await panel.getByTestId('terminal-sign-in-agent').selectOption(agent.id);
+  await expect(panel.getByTestId('terminal-sign-in-confirm-reason')).toContainText('Compare the code with your terminal');
+  await panel.getByTestId('terminal-sign-in-code-match').check();
+  await expect(panel.getByTestId('terminal-sign-in-confirm')).toBeEnabled();
+  await expect(panel.getByTestId('terminal-sign-in-confirm-reason')).toHaveCount(0);
+});

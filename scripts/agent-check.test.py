@@ -115,7 +115,8 @@ class AgentCheckTests(unittest.TestCase):
             '#!/bin/sh\nif [ -n "$EDIT_INPUT" ]; then printf "\\n" >> "$EDIT_INPUT"; fi\n'
         )
         projects = [
-            *agent_check.PROJECTS.values(),
+            "backend.Tests/OrchestratorApi.Tests.csproj",
+            *agent_check.OTHER_PROJECTS.values(),
             "sample/Sample.csproj",
             "consumer/Consumer.csproj",
             "unrelated/Unrelated.csproj",
@@ -793,10 +794,104 @@ class AgentCheckTests(unittest.TestCase):
         project_config = (SCRIPT.parent.parent / ".agent-studio/project.yml").read_text()
         test_section = project_config.split("  test:\n", 1)[1].split("  lint:\n", 1)[0]
         projects = re.findall(r"(?m)^    - dotnet test (\S+) --no-build", test_section)
+        # After the split of backend.Tests (AGT-4750) its guards run in its Guards project only.
+        guards = [project for project in projects if re.fullmatch(r"backend\.Tests/Guards/[^/]+\.csproj", project)]
+        guardless = {agent_check.OTHER_PROJECTS[name] for name in agent_check.GUARDLESS_PROJECTS}
+        expected = []
+        for project in (project for project in projects if project not in guardless):
+            listed = guards if guards and project.startswith("backend.Tests/") else [project]
+            expected.extend(listed if listed[0] not in expected else [])
         _, commands = agent_check.check_commands(agent_check.parse_check(["guards"]))
-        self.assertEqual([command[2] for command in commands], projects)
+        self.assertEqual([command[2] for command in commands], expected)
         guard_filter = "(Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard)"
-        self.assertEqual([command[-1] for command in commands], [guard_filter] * len(projects))
+        self.assertEqual([command[-1] for command in commands], [guard_filter] * len(expected))
+
+    def split_checkout(self):
+        """A checkout with backend.Tests split into an area, Guards and Support (AGT-4750)."""
+        checkout = self.results / "split"
+        for name, source in (("Runner", "public sealed class LeaseTests { }"),
+                             ("Guards", "internal sealed partial class LayerTests { }"),
+                             ("Support", "public static class Builders { }")):
+            folder = checkout / "backend.Tests" / name
+            (folder / "obj").mkdir(parents=True)
+            (folder / f"OrchestratorApi.{name}.Tests.csproj").write_text("<Project />")
+            (folder / "obj" / "Stale.csproj").write_text("<Project />")
+            (folder / f"{name}.cs").write_text(f"namespace AgentStudio.Tests;\n{source}\n")
+        return checkout
+
+    def test_split_backend_projects_get_area_aliases_and_guards_run_in_the_guards_project(self):
+        checkout = self.split_checkout()
+        with patch.object(agent_check, "ROOT", checkout):
+            aliases = agent_check.project_aliases()
+            self.assertEqual([str(project) for project in aliases["backend"]], [
+                "backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj",
+                "backend.Tests/Runner/OrchestratorApi.Runner.Tests.csproj",
+                "backend.Tests/Support/OrchestratorApi.Support.Tests.csproj",
+            ])
+            self.assertEqual(aliases["backend-runner"], [Path("backend.Tests/Runner/OrchestratorApi.Runner.Tests.csproj")])
+            _, guards = agent_check.check_commands(agent_check.parse_check(["guards"]))
+            self.assertEqual([command[2] for command in guards], [
+                "backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj",
+                *(path for name, path in agent_check.OTHER_PROJECTS.items() if name not in agent_check.GUARDLESS_PROJECTS)])
+
+            # Without the solution filter every backend project runs on its own;
+            # with it one parallel run replaces them.
+            _, separate = agent_check.check_commands(agent_check.parse_check(["test", "LeaseTests", "--project", "backend"]))
+            self.assertEqual(len(separate), 3)
+            (checkout / agent_check.BACKEND_SOLUTION_FILTER).write_text("{}")
+            seconds, combined = agent_check.check_commands(agent_check.parse_check(["test", "LeaseTests", "--project", "backend"]))
+            self.assertEqual([command[2] for command in combined], ["backend.Tests/OrchestratorApi.Tests.slnf"])
+            self.assertEqual(seconds, 900)
+            _, everything = agent_check.check_commands(agent_check.parse_check(["test", "LeaseTests"]))
+            self.assertEqual([command[2] for command in everything],
+                             ["backend.Tests/OrchestratorApi.Tests.slnf", *agent_check.OTHER_PROJECTS.values()])
+
+            self.assertEqual(agent_check.declaring_project(aliases["backend"], "AgentStudio.Tests.LayerTests"),
+                             Path("backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj"))
+            with self.assertRaisesRegex(ValueError, "declared in 0 of these projects"):
+                agent_check.declaring_project(aliases["backend"], "MissingTests")
+
+            # Shared module sources need no focused test class.
+            self.assertEqual(agent_check.shared_test_sources(), set())
+            (checkout / "backend.Tests/Directory.Build.props").write_text(
+                '<Project><ItemGroup><Compile Include="$(MSBuildThisFileDirectory)Module\\BackendTestModule.cs" '
+                'Link="Module\\BackendTestModule.cs" /></ItemGroup></Project>')
+            self.assertEqual(agent_check.shared_test_sources(), {Path("backend.Tests/Module/BackendTestModule.cs")})
+
+    def test_scope_reads_references_of_directory_build_files(self):
+        checkout = self.results / "scope"
+        for path, text in {
+            "Directory.Build.props": "<Project><PropertyGroup><Version>1</Version></PropertyGroup></Project>",
+            "backend.Tests/Directory.Build.props": (
+                "<Project><Import Project=\"$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', "
+                "'$(MSBuildThisFileDirectory)../'))\" /><ItemGroup><ProjectReference "
+                "Include=\"$(MSBuildThisFileDirectory)../backend/Backend.csproj\" /></ItemGroup></Project>"),
+            "backend.Tests/Runner/Runner.Tests.csproj": "<Project />",
+            "backend/Backend.csproj": "<Project />",
+            "unrelated/Unrelated.csproj": "<Project />",
+        }.items():
+            (checkout / path).parent.mkdir(parents=True, exist_ok=True)
+            (checkout / path).write_text(text)
+        projects = {Path("backend.Tests/Runner/Runner.Tests.csproj"), Path("backend/Backend.csproj"),
+                    Path("unrelated/Unrelated.csproj")}
+        cwd = os.getcwd()
+        os.chdir(checkout)
+        try:
+            affected, references = agent_check.scope.affected_projects("", projects, set(), {Path("backend/Backend.csproj")})
+            self.assertEqual(references[Path("backend.Tests/Runner/Runner.Tests.csproj")], {Path("backend/Backend.csproj")})
+            self.assertEqual(affected, {Path("backend/Backend.csproj"), Path("backend.Tests/Runner/Runner.Tests.csproj")})
+            # A shared source of a Directory.Build file roots every project below it.
+            (checkout / "backend.Tests/Directory.Build.props").write_text(
+                "<Project><ItemGroup><Compile Include=\"$(MSBuildThisFileDirectory)Module/Init.cs\" />"
+                "</ItemGroup></Project>")
+            affected, _ = agent_check.scope.affected_projects("", projects, {Path("backend.Tests/Module/Init.cs")}, set())
+            self.assertEqual(affected, {Path("backend.Tests/Runner/Runner.Tests.csproj")})
+            # Any other import in a Directory.Build file needs the full solution.
+            (checkout / "backend.Tests/Directory.Build.props").write_text(
+                "<Project><Import Project=\"shared.props\" /></Project>")
+            self.assertIsNone(agent_check.scope.affected_projects("", projects, set(), set()))
+        finally:
+            os.chdir(cwd)
 
     def test_frontend_specs_forward_paths_to_the_existing_scripts(self):
         cases = [

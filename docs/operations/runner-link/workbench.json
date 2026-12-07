@@ -4,10 +4,10 @@
   "title": "Runner link as part of the application",
   "summary": "The SSH reverse tunnel between the Windows control plane and agent-runner-01 is today an operations script outside the product: a scheduled task that nothing in Studio observes, supervises, or can restart. Evidence from six outages (August stalls, 05.08. sleep outage, the disabled keeper task on 02.09. that Ready reported as a missing Codex sign-in), the failure classes, requirements for a link the application owns, four options, a two-stage recommendation (LinkSupervisor inside the Task Server process now, tunnel retired with the remote Task Server in Phase B), the LinkSupervisor design, the programme table, and three decisions.",
   "entrypoint": "index.html",
-  "status": "active",
+  "status": "archived",
   "phase": "testing",
-  "statusReason": "D1 decided 2026-09-09: Option B, LinkSupervisor inside the Task Server process, silent by contract. S2 = AGT-2763 (Ready), S3 = AGT-2764 (preparation, depends on AGT-2763). D2 and D3 remain as recommended.",
-  "updatedAt": "2026-09-09T16:30:00Z",
+  "statusReason": "D1 is built (LinkSupervisor, AGT-2763; link status in host detail, AGT-3402); hosts now connect outbound, and the tunnel retirement and Phase B plan are replaced by the any-host decision of 28.11.2026 and the k3s platform AGT-W3479 (2026-12-06, AGT-4757)",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [],
   "relatedTaskKeys": [
     "AGT-2763",
@@ -19,13 +19,13 @@
   ],
   "key": "AGT-W43",
   "review": {
-    "verdict": "partially-superseded",
+    "verdict": "superseded",
     "supersededBy": [
-      "AGT-W49"
+      "AGT-W3479"
     ],
-    "reviewedAt": "2026-09-25T05:22:58Z",
-    "reviewedBy": "AGT-2894",
-    "note": "AGT-2763 delivered the Task Server LinkSupervisor and AGT-W49 owns the later operations topology, but AGT-2764 remains escalated on production enablement and tunnel retirement."
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Historical record of the Windows reverse SSH link. AGT-2763 delivered the LinkSupervisor; AGT-2764 (migration and tunnel retirement) was not found on develop. Phase B (task-server-01, WireGuard) and the SSH emergency path are replaced by the any-host decision of 28.11.2026 (host identity plus GitHub App, no access by hand per host) and the k3s decision of 06.12.2026 (AGT-W3479, AGT-4731)."
   },
   "reviewHistory": [
     {
@@ -45,6 +45,15 @@
       "reviewedAt": "2026-09-25T05:22:58Z",
       "reviewedBy": "AGT-2894",
       "note": "AGT-2763 delivered the Task Server LinkSupervisor and AGT-W49 owns the later operations topology, but AGT-2764 remains escalated on production enablement and tunnel retirement."
+    },
+    {
+      "verdict": "superseded",
+      "supersededBy": [
+        "AGT-W3479"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Historical record of the Windows reverse SSH link. AGT-2763 delivered the LinkSupervisor; AGT-2764 (migration and tunnel retirement) was not found on develop. Phase B (task-server-01, WireGuard) and the SSH emergency path are replaced by the any-host decision of 28.11.2026 (host identity plus GitHub App, no access by hand per host) and the k3s decision of 06.12.2026 (AGT-W3479, AGT-4731)."
     }
   ]
 }

@@ -202,24 +202,27 @@
 </div>
 
 <h2 id="s6"><span class="no">§6</span>Entscheidungen</h2>
-<div class="decision" data-decision-id="scope-schalter" data-decision-kind="single" data-decision-label="Bedienelement für den Projekt-Scope">
+<div class="decision" data-decision-id="scope-schalter" data-decision-kind="single" data-decision-label="Bedienelement für den Projekt-Scope" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D1 · Welche Alternative wird umgesetzt?</h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by the consolidation into AGT-W60, whose D5 project scope switch is on the Owner list of the December cleanup. Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="a-segment" data-option-label="A · Segment in der Kopfzeile, Status-Chip getrennt, Explorer zeigt nur an (Empfehlung)"><input type="radio" name="scope-schalter" value="a-segment"><span><b>A · Segment in der Kopfzeile</b><span class="d">Alle | Projekt ▾ nebeneinander, ein Klick in jede Richtung; Auto-Pickup als eigenes Chip; Rasterknopf im Explorer entfällt.</span></span></label>
   <label data-option-id="b-explorer" data-option-label="B · Explorer als einziger Besitzer, Kopfzeile nur Anzeige"><input type="radio" name="scope-schalter" value="b-explorer"><span><b>B · Explorer als einziger Besitzer</b><span class="d">Projektliste mit „Alle Projekte" fest oben; Kopfzeile ohne Picker.</span></span></label>
   <label data-option-id="c-minimal" data-option-label="C · Nur Tastenkürzel und Zuletzt-Umschalter"><input type="radio" name="scope-schalter" value="c-minimal"><span><b>C · Minimal</b><span class="d">Ctrl+Shift+A und Command-Palette, Elemente bleiben.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="scope-tabs" data-decision-kind="single" data-decision-label="Verhalten des Scopes beim Tab-Wechsel">
+<div class="decision" data-decision-id="scope-tabs" data-decision-kind="single" data-decision-label="Verhalten des Scopes beim Tab-Wechsel" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D2 · Darf ein Tab-Wechsel den Scope ändern?</h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by the consolidation into AGT-W60, whose D5 project scope switch is on the Owner list of the December cleanup. Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="sticky" data-option-label="A · Nein: der Scope hält, Tabs zeigen ihren Projektkontext im Tab und im Kopf der Ansicht (Empfehlung)"><input type="radio" name="scope-tabs" value="sticky"><span><b>A · Scope hält, Tabs zeigen Kontext</b><span class="d">Ein fremdes Projekt im Tab wird als Chip im Tab und im Ansichtskopf sichtbar; Zähler und Filter bleiben beim gewählten Scope.</span></span></label>
   <label data-option-id="follow" data-option-label="B · Ja, wie heute: der Scope folgt dem aktiven Tab"><input type="radio" name="scope-tabs" value="follow"><span><b>B · Scope folgt dem Tab</b><span class="d">Wie heute; „Alle" hält nur, bis ein Projekt-Tab aktiv wird.</span></span></label>
   <label data-option-id="ask" data-option-label="C · Beim ersten Widerspruch fragen und Antwort merken"><input type="radio" name="scope-tabs" value="ask"><span><b>C · Einmal fragen, Antwort merken</b><span class="d">Kleiner Dialog beim ersten Tab außerhalb des Scopes; Einstellung in den Darstellungsoptionen.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="pickup-chip" data-decision-kind="single" data-decision-label="Platz des Auto-Pickup-Schalters">
+<div class="decision" data-decision-id="pickup-chip" data-decision-kind="single" data-decision-label="Platz des Auto-Pickup-Schalters" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D3 · Wo sitzt der Auto-Pickup-Schalter?</h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by the consolidation into AGT-W60, whose D5 project scope switch is on the Owner list of the December cleanup. Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="chip-kopfzeile" data-option-label="A · Eigenes Status-Chip rechts neben dem Segment, mit Menü statt Toggle (Empfehlung)"><input type="radio" name="pickup-chip" value="chip-kopfzeile"><span><b>A · Status-Chip neben dem Segment, Menü statt Toggle</b><span class="d">Zeigt Modus und laufend/Parallelität; Klick öffnet Auto, Pausiert, Manuell; bei „Alle" die Fleet-Summe.</span></span></label>
   <label data-option-id="im-pill" data-option-label="B · Im Projekt-Pill wie heute"><input type="radio" name="pickup-chip" value="im-pill"><span><b>B · Im Pill wie heute</b><span class="d">Vier Klickziele bleiben.</span></span></label>
   <label data-option-id="explorer-zeile" data-option-label="C · An der Projektzeile im Explorer"><input type="radio" name="pickup-chip" value="explorer-zeile"><span><b>C · An der Projektzeile im Explorer</b><span class="d">Sichtbar nur bei offenem Panel.</span></span></label>

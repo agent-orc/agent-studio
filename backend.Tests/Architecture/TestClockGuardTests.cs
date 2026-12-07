@@ -37,13 +37,16 @@ namespace AgentStudio.Tests.Architecture;
 public sealed partial class TestClockGuardTests
 {
     private const string BaselinePath = "backend.Tests/Architecture/Fixtures/test-clock-baseline.txt";
+    // Repository sources are fixed for a test process; both checks inspect the same complete scan.
+    private static readonly Lazy<IReadOnlyList<ClockFinding>> ProjectFindings = new(() =>
+        ScanTestProjects(CSharpSourceScanner.RepoRoot()));
 
     [Fact]
     public void Test_files_do_not_read_the_wall_clock_or_date_data_without_a_clock()
     {
         var root = CSharpSourceScanner.RepoRoot();
         var baseline = ReadBaseline(root);
-        var findings = ScanTestProjects(root);
+        var findings = ProjectFindings.Value;
         var violations = new List<string>();
 
         foreach (var finding in findings)
@@ -82,7 +85,7 @@ public sealed partial class TestClockGuardTests
     {
         var root = CSharpSourceScanner.RepoRoot();
         var baseline = ReadBaseline(root);
-        var findings = ScanTestProjects(root).ToDictionary(finding => finding.File, StringComparer.Ordinal);
+        var findings = ProjectFindings.Value.ToDictionary(finding => finding.File, StringComparer.Ordinal);
         var stale = new List<string>();
 
         foreach (var (file, count) in baseline.WallClock)

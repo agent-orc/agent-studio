@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Org Security Audit recheck | December 2026</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-1: #fcfcfb;
+    --surface-2: #f2f1ee;
+    --surface-3: #e9e8e3;
+    --ink-1: #0b0b0b;
+    --ink-2: #52514e;
+    --ink-3: #8a8983;
+    --line: #d8d6cf;
+    --develop: #2a78d6;
+    --ok: #008300;
+    --bad: #c93736;
+    --warn: #9a6b00;
+    --accent-soft: #eaf1fb;
+    --bad-soft: #fbecec;
+    --ok-soft: #eaf4ea;
+    --warn-soft: #f8f0dd;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-1: #1a1a19;
+      --surface-2: #232322;
+      --surface-3: #2c2c2a;
+      --ink-1: #ffffff;
+      --ink-2: #c3c2b7;
+      --ink-3: #8a8983;
+      --line: #3d3d3a;
+      --develop: #3987e5;
+      --ok: #4eae4e;
+      --bad: #e66767;
+      --warn: #d9a63f;
+      --accent-soft: #1e2a3a;
+      --bad-soft: #382222;
+      --ok-soft: #1f2f1f;
+      --warn-soft: #33301e;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 0 0 80px;
+    background: var(--surface-1);
+    color: var(--ink-1);
+    font: 16px/1.6 system-ui, "Segoe UI", sans-serif;
+  }
+  main { max-width: 1240px; margin: 0 auto; padding: 0 28px; }
+  header.page {
+    border-bottom: 1px solid var(--line);
+    padding: 44px 0 26px; margin-bottom: 8px;
+  }
+  .kicker { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3); margin: 0 0 10px; }
+  h1 { font-size: 34px; line-height: 1.2; margin: 0 0 12px; }
+  .lede { font-size: 18px; color: var(--ink-2); max-width: 62ch; margin: 0; }
+  .meta { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 18px; font-size: 13px; color: var(--ink-3); }
+  .meta b { color: var(--ink-2); font-weight: 600; }
+  h2 { font-size: 24px; margin: 56px 0 6px; scroll-margin-top: 20px; }
+  p  { max-width: 82ch; }
+  p.dim { color: var(--ink-2); }
+  .box {
+    border: 1px solid var(--line); border-radius: 10px;
+    background: var(--surface-2); padding: 18px 22px; margin: 20px 0;
+  }
+  .box.accent { background: var(--accent-soft); border-color: color-mix(in srgb, var(--develop) 30%, var(--line)); }
+  .box h4 { margin: 0 0 8px; font-size: 15px; }
+  .box p:last-child, .box ul:last-child { margin-bottom: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 18px 0; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+  td b { font-weight: 600; }
+  td p { margin: 0 0 6px; }
+  td p:last-child { margin-bottom: 0; }
+  code { font: 12.5px/1.5 ui-monospace, Consolas, monospace; background: var(--surface-3); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; }
+  .pill { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 99px; padding: 2px 10px; vertical-align: 1px; white-space: nowrap; }
+  .pill.done { background: var(--ok-soft); color: var(--ok); }
+  .pill.part { background: var(--warn-soft); color: var(--warn); }
+  .pill.open { background: var(--bad-soft); color: var(--bad); }
+  .pill.sev-high { background: var(--bad-soft); color: var(--bad); }
+  .pill.sev-med  { background: var(--warn-soft); color: var(--warn); }
+  .pill.sev-low  { background: var(--accent-soft); color: var(--develop); }
+  ul { padding-left: 22px; }
+  li { margin: 5px 0; max-width: 82ch; }
+  .lbl { font-weight: 600; color: var(--ink-1); }
+  .card-title { font-weight: 600; margin-bottom: 4px; }
+  .none { color: var(--ink-3); }
+  .table-wrap { overflow-x: auto; margin: 18px 0; }
+  .table-wrap table { margin: 0; min-width: 1100px; }
+  .table-wrap td:nth-child(5) { min-width: 300px; }
+  .table-wrap td:nth-child(6) { min-width: 320px; }
+  .counts td b { font-variant-numeric: tabular-nums; }
+  @media (max-width: 760px) { h1 { font-size: 27px; } }
+</style>
+</head>
+<body>
+<main>
+
+<header class="page">
+  <p class="kicker">Security Audit recheck · Agent Studio</p>
+  <h1>Org Security Audit: is it still current?</h1>
+  <p class="lede">A finding-by-finding recheck of the August 2026 audit
+  (<a href="../org-security-audit-2026-08/index.html">AGT-W41</a>) against the code of every owning
+  repository as it stands on 6 December 2026.</p>
+  <div class="meta">
+    <span><b>Date:</b> 2026-12-06</span>
+    <span><b>Card:</b> AGT-4765</span>
+    <span><b>Method:</b> read-only code, route-list and git-history review; no live site was probed, nothing was run from the other repositories</span>
+    <span><b>Fixes:</b> none made here; open findings carry a ready fix card</span>
+  </div>
+</header>
+
+<section id="answer" class="box accent">
+  <h4>Answer</h4>
+  <p><b>Partly.</b> Of the eight items, three are fixed, three are partly fixed and two are still present.
+  No finding turned out to be wrong. Six fix cards below are ready to create: five for open findings and one
+  small residual card for F2. The most important open item is F1 in this repository, which must be closed
+  before the public demo launches.</p>
+  <table class="counts">
+    <thead><tr><th>Status today</th><th>Count</th><th>Findings</th></tr></thead>
+    <tbody>
+      <tr><td><span class="pill done">Fixed</span></td><td><b>3</b></td><td>F6 (High), M1 (originally High), F2 (Medium; one stale doc sentence left)</td></tr>
+      <tr><td><span class="pill part">Partly fixed</span></td><td><b>3</b></td><td>F3, F4, F5 (Medium, Quality Studio)</td></tr>
+      <tr><td><span class="pill open">Still present</span></td><td><b>2</b></td><td>F1 (Medium, agent-studio), F7 (Low, ai-patterns.dev)</td></tr>
+      <tr><td>No longer reachable</td><td><b>0</b></td><td>The surface of every finding still exists. Only F1's cycle-time route is now blocked for anonymous public-demo callers.</td></tr>
+    </tbody>
+  </table>
+  <p class="dim">The audit's high-severity item (F6) was fixed on the day of the audit. The fix cards are in the
+  last column of the table.</p>
+</section>
+
+<section class="box">
+  <h4>Code that was checked</h4>
+  <table class="counts">
+    <thead><tr><th>Repository</th><th>Revision checked</th><th>Findings</th></tr></thead>
+    <tbody>
+      <tr><td>agent-orc/agent-studio (this repository)</td><td><code>2bc014b29d</code>, develop, 2026-12-06</td><td>F1, F2, M1</td></tr>
+      <tr><td>agent-orc/quality-studio</td><td><code>5ece78ced3</code>, HEAD, 2026-11-23 (audit read <code>e31089c</code>)</td><td>F3, F4, F5</td></tr>
+      <tr><td>RobertMischke/ai-patterns.dev</td><td><code>7938db8112</code>, HEAD, 2026-11-02</td><td>F6, F7</td></tr>
+    </tbody>
+  </table>
+  <p class="dim">Both other repositories were readable from the task environment and were cloned read-only.
+  The audit's Appendix&nbsp;B low and informational notes are outside this recheck; it covers F1 to F7 and the
+  reclassified M1.</p>
+</section>
+
+<section id="reachability" class="box">
+  <h4>Reachability without login</h4>
+  <p>Decided from route lists, edge configuration and auth code only; no live site was contacted.</p>
+  <ul>
+    <li><span class="lbl">Agent Studio public demo (F1, F2, M1).</span> It runs <code>public-demo-readonly</code>
+    (<code>docs/operations/demo-instanz/index.html:526</code>), where the edge issues an anonymous viewer cookie
+    instead of a login (<code>PublicDemoEdgeMiddleware.cs:80</code>). The F1 routes <code>/api/tasks</code>,
+    <code>/api/tasks/{jobId}</code>, <code>/api/watch-paths</code>, <code>/api/runner/orchestrator-feed</code> and
+    <code>/hubs/jobs</code> are on the read allowlist and so <b>would be readable without login</b>; the cycle-time route
+    is not. Writes (M1) and the anonymous replay POST (F2) are refused. The demo is not live today: slice S6, the
+    dedicated-VM launch rehearsal, is "Not started" and the Dossier says the demo does not start until it passes
+    (<code>docs/operations/demo-instanz/index.html:980,986</code>). F1 must therefore be fixed before launch.</li>
+    <li><span class="lbl">Agent Studio networked installation.</span> Every Studio path sits behind the identity-aware
+    access layer (<code>forward_auth</code> to <code>/verify</code>, <code>deploy/compose/monolith-networked/Caddyfile.public:25-26</code>)
+    and Studio sign-in; <code>AccessSecurityMiddleware</code> answers 401 <code>authentication-required</code> to <code>/api</code> and
+    <code>/hubs</code> calls without a session (<code>AccessSecurityMiddleware.cs:439,585-600</code>). None of the F1 routes is reachable there without login.</li>
+    <li><span class="lbl">Quality Studio public installation (F3, F4, F5).</span> The <code>quality</code> profile of the same
+    stack runs QS in <code>Hosted</code> mode (<code>compose.yaml:15-16</code>) on its own hostname, which has no
+    <code>forward_auth</code> access layer (<code>Caddyfile.public:66-91</code>), so QS's own auth is the only gate. In
+    Hosted mode every <code>/api</code> request without a valid client token or Studio session gets 401
+    (QS <code>Program.cs:223-240</code>); registration needs <code>CanRegisterRepositories</code> or an Owner session, and
+    review, handover and sensor scans need the Operator role. <b>No affected route is reachable without login.</b>
+    The committed default <code>Local</code> mode gives every caller full access but refuses a non-loopback bind
+    (QS <code>LocalModeBindingGuard.cs:34-56</code>), so it is reachable only from the same machine.</li>
+    <li><span class="lbl">ai-patterns.dev (F6, F7).</span> A public site with no login by design: <code>patterns/:id</code>
+    has no guard. F6's sink is now allowlist-gated; F7 applies to every visitor.</li>
+  </ul>
+</section>
+
+<h2 id="findings">Findings, sorted by severity</h2>
+<p class="dim">Severity is the audit's confirmed rating; M1 keeps its original High rating and its reclassification.
+Within one severity, open findings come first. Line numbers refer to the revisions above.</p>
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>Finding</th><th>Severity</th><th>Repo</th><th>Status today</th><th>Evidence</th><th>Fix card to create</th></tr>
+  </thead>
+  <tbody>
+    <tr id="f6">
+      <td><b>F6</b> · Pattern figure-SVG validator is bypassable, leading to stored XSS on ai-patterns.dev</td>
+      <td><span class="pill sev-high">High</span></td>
+      <td>ai-patterns.dev</td>
+      <td><span class="pill done">Fixed</span><p>by <code>75abd49</code> (2026-08-25) "fix(security): allowlist-sanitize pattern figure markup, close SVG XSS bypass".</p></td>
+      <td>
+        <p><code>scripts/lib/catalog.mjs:108-111</code>: the regex denylist is gone; figures go through <code>scripts/lib/svg-sanitizer.mjs</code>, which parses with jsdom and walks the nodes. It rejects every attribute starting with <code>on</code> whatever the separator (<code>:120</code>), allows only listed attributes, so no <code>href</code>/<code>xlink:href</code> at all (<code>:124</code>), and allows 14 SVG elements without <code>animate</code>, <code>set</code>, <code>use</code>, <code>foreignObject</code> or <code>style</code> (<code>:29-33</code>). Figure violations are errors even without <code>--strict</code> (<code>catalog.mjs:311-312</code>).</p>
+        <p>The sink is gated as well: <code>app/src/app/pages/pattern-detail/pattern-detail.page.ts:164-171</code> re-runs the same allowlist in the browser and only trusts the re-serialized clean output, dropping a failing figure. Regression fixtures cover the audit's bypass classes (<code>scripts/tests/validate-data.test.mjs:350-361</code>, <code>figure-svg-sanitizer.spec.ts:24-33</code>).</p>
+        <p>Residue, not a defect: the allowlist exists twice (<code>.mjs</code> and <code>.ts</code>) and is kept in sync by hand; there is still no CSP as a second layer (F7).</p>
+      </td>
+      <td class="none">None needed. Optional hardening: single-source the two allowlist copies and add a test that fails when they diverge.</td>
+    </tr>
+    <tr id="m1">
+      <td><b>M1</b> · <code>public-demo-readonly</code> does not make the instance read-only (reclassified to verified-mitigated)</td>
+      <td><span class="pill sev-high">High</span><p>originally; reclassified</p></td>
+      <td>agent-studio</td>
+      <td><span class="pill done">Fixed</span><p>by <code>7fce9aedd</code> and <code>dee335e80</code> (AGT-2669): the app-layer default-deny gate the audit asked for now exists.</p></td>
+      <td>
+        <p><code>contracts/TaskServer.Contracts/PublicDemoEdgeContracts.cs:44-58</code>: in the public-demo profile every method other than GET, HEAD and OPTIONS is denied (<code>public-demo-read-only</code>), and safe methods pass only for allowlisted routes. <code>PublicDemoEdgeMiddleware.cs:110-116</code> applies it to every request except the authenticated replay POST and the SignalR negotiate POST.</p>
+        <p><code>PublicDemoReadOnlyEdgeTests.cs:175-192</code> proves an unsafe method on a mutation route without execution metadata gets the typed denial, and <code>:194-216</code> covers raw unsafe probes on other paths. Because the rule is method-based, <code>POST /api/clients/register</code> and the task CRUD routes the audit listed are denied the same way.</p>
+      </td>
+      <td class="none">None needed.</td>
+    </tr>
+    <tr id="f1">
+      <td><b>F1</b> · Absolute server filesystem paths leak from anonymous read endpoints</td>
+      <td><span class="pill sev-med">Medium</span></td>
+      <td>agent-studio</td>
+      <td><span class="pill open">Still present</span><p>Cycle-time row is no longer reachable anonymously; the other surfaces remain, and <code>/api/watch-paths</code> adds more paths.</p></td>
+      <td>
+        <p><code>backend/Shared/Models/TaskInfo.cs:61,63</code>: <code>WatchPath</code> and <code>FolderPath</code> are still public and carry no <code>[JsonIgnore]</code>; no commit since the audit changed that.</p>
+        <p>Serialized today by <code>GET /api/tasks</code> and <code>/grouped</code> (<code>BoardCardSummary.cs:174</code>, <code>watchPath</code>), by <code>GET /api/tasks/{jobId}</code> (full <code>TaskInfo</code>, <code>TaskCrudEndpoints.cs:483</code>), by <code>GET /api/runner/orchestrator-feed</code> (<code>RunnerEndpoints.cs:68</code>), by <code>GET /api/watch-paths</code> (<code>Path</code>, <code>RootPath</code>, <code>RepositoryPath</code>; only Product sessions are redacted, <code>SystemEndpoints.cs:27-28</code>), and by <code>/hubs/jobs</code> <code>jobCreated</code>/<code>jobUpdated</code> (full <code>TaskInfo</code>, <code>TaskHubBroadcaster.cs:103</code>).</p>
+        <p>All of these sit on the public-demo read allowlist (<code>PublicDemoReadAllowlist.cs:17-27,29</code>). <code>GET /api/projects/{p}/cycle-time</code> is not on it, so the edge denies it (<code>PublicDemoEdgeMiddleware.cs:110-116</code>). No test asserts that paths are stripped.</p>
+      </td>
+      <td>
+        <p class="card-title">Strip absolute server paths from public-demo responses</p>
+        <p>Under <code>public-demo-readonly</code>, the allowlisted anonymous reads <code>GET /api/tasks</code>, <code>/api/tasks/grouped</code>, <code>/api/tasks/{jobId}</code>, <code>/api/watch-paths</code>, <code>/api/runner/orchestrator-feed</code> and the <code>/hubs/jobs</code> task pushes still serialize live absolute paths (<code>TaskInfo.WatchPath</code>/<code>FolderPath</code>, <code>WatchPathEntry.Path</code>/<code>RootPath</code>/<code>RepositoryPath</code>, the feed's <code>watchPath</code>). Add one public-demo response projection that replaces each of these with the project handle or an opaque stable id, keeps a path out of <code>TaskKey</code>, and leaves local and networked responses unchanged; follow the Product-session redaction in <code>SystemEndpoints.cs:27-28</code> and keep the demo board's task links working. Prove it with a <code>PublicDemoReadOnlyEdgeTests</code> case that boots the public-demo profile, reads every allowlisted route above plus one hub push, and asserts that no body contains the datastore root or any rooted path.</p>
+      </td>
+    </tr>
+    <tr id="f3">
+      <td><b>F3</b> · <code>AllowedRoots</code> widened to <code>C:\Projects</code> (QS-53/R-09 recurrence)</td>
+      <td><span class="pill sev-med">Medium</span></td>
+      <td>quality-studio</td>
+      <td><span class="pill part">Partly fixed</span><p>The widening was never committed and is not in the shipped config; the recurrence guard the audit asked for does not exist.</p></td>
+      <td>
+        <p><code>backend/QualityStudio.Api/appsettings.json:10-13</code> (moved from <code>src/</code>): <code>RepositoryRoot</code> and the only <code>AllowedRoots</code> entry are <code>"../.."</code>; no other <code>appsettings*.json</code> is tracked. <code>git log -S'"../../.."'</code> finds only the temporary <code>backend/src/</code> move (<code>0ef7011</code>, <code>9355df8</code>), where it still meant the repository root.</p>
+        <p>Open: nothing in <code>backend/tests</code>, <code>scripts</code> or <code>.github/workflows/build.yml</code> checks shipped roots; the QS risk register still lists R-09 as a recommendation (<code>docs/operations/security/index.html:303,410</code>). Roots still resolve against ContentRoot (<code>RepositoryRegistry.cs:109,552-553</code>) and admit any path inside a root that holds <code>.git</code> (<code>:450-464</code>).</p>
+        <p>Public installation: <code>AllowedRoots__0</code> is set to the runner checkout root (this repo's <code>deploy/compose/monolith-networked/compose.yaml:30-31</code>), which replaces the single committed entry.</p>
+      </td>
+      <td>
+        <p class="card-title">Guard shipped AllowedRoots with a tracked-config test</p>
+        <p>Quality Studio still has no check that stops a widened <code>AllowedRoots</code> from being committed again (R-09), and <code>RepositoryRegistry.cs:109</code> resolves roots against ContentRoot. Add a test in <code>backend/tests/QualityStudio.Api.Tests</code> that loads every tracked <code>appsettings*.json</code> and fails on any <code>AllowedRoots</code> or <code>RepositoryRoot</code> entry that is absolute, carries a drive letter, or resolves above the repository root, and resolve relative roots from a fixed repository-root base instead of ContentRoot. Verify that the test fails on fixtures containing <code>"../../.."</code> and <code>"C:\\Projects"</code>, passes on the current file, and that the existing registry tests stay green.</p>
+      </td>
+    </tr>
+    <tr id="f4">
+      <td><b>F4</b> · <code>SpendRequestsPerMinute</code> bypass: rate-limit partition keyed on an attacker-chosen <code>X-Client-Id</code></td>
+      <td><span class="pill sev-med">Medium</span></td>
+      <td>quality-studio</td>
+      <td><span class="pill part">Partly fixed</span><p>Hosted mode now keys on a verified identity; Local mode, the uncovered expensive routes and the unbounded queue remain.</p></td>
+      <td>
+        <p><code>backend/QualityStudio.Api/Program.cs:124-129</code>: the <code>spend</code> partition is the session user for Studio hand-off sessions (<code>63b0919</code>), else the raw <code>X-Client-Id</code> header, else the remote IP. In Hosted mode a POST is refused unless that header equals the token's client id (<code>ApiSecurity.cs:151-152</code>), so the key is effectively per token.</p>
+        <p>Open: in Local mode (the committed default, <code>appsettings.json:33</code>) <code>IsMutationClientHeaderValid</code> still returns true, so any header value opens a fresh window. <code>spend</code> is still missing on <code>POST /api/sensors/{id}/scan</code> (<code>Program.cs:418-419</code>), <code>GET /api/security/scan</code> (<code>:410-411</code>) and <code>GET /api/security/attack-coverage</code> (<code>:412-413</code>); the review queue is unbounded (<code>ReviewJobs.cs:162</code>) and the global limiter is one shared 32-permit concurrency pool (<code>Program.cs:116-121</code>).</p>
+      </td>
+      <td>
+        <p class="card-title">Key Quality Studio spend limits on identity and cover the scan routes</p>
+        <p>In Local mode the <code>spend</code> limiter in <code>backend/QualityStudio.Api/Program.cs:124-129</code> still partitions on the unvalidated <code>X-Client-Id</code> header, the sensor scan, security scan and attack-coverage routes carry no spend policy, and the review queue in <code>ReviewJobs.cs:162</code> is unbounded. Partition on a constant (or the remote IP) in Local mode and on the resolved <code>identity.Id</code> in Hosted mode, never on the raw header; add <code>RequireRateLimiting("spend")</code> to those three routes; and replace the queue with a bounded channel that answers 429 or 503 when full. Verify with API tests that six review POSTs with rotating <code>X-Client-Id</code> values in Local mode get a 429, that sensor scans are throttled, and that a full queue is refused.</p>
+      </td>
+    </tr>
+    <tr id="f5">
+      <td><b>F5</b> · Default dependencies sensor runs <code>npm audit</code> / <code>dotnet list</code> in untrusted repos, honoring repo-controlled config</td>
+      <td><span class="pill sev-med">Medium</span></td>
+      <td>quality-studio</td>
+      <td><span class="pill part">Partly fixed</span><p>Timeout and output cap added; repo config, inherited environment and default-on remain.</p></td>
+      <td>
+        <p><code>backend/AgentOrchestrator.CodeQuality/DependencyVulnerabilitySensor.cs:23-25,93-131</code>: a 5-minute timeout with process-tree kill and a 1,000,000-character cap per stream (<code>92003b1</code>, 2026-09-06).</p>
+        <p>Open: the child inherits the full host environment (<code>:67-74</code>); <code>npm audit</code> and <code>dotnet list package --vulnerable</code> still run in the repository directory with no pinned registry (<code>:276,293</code>), so <code>.npmrc</code> and <code>nuget.config</code> apply; the sensor is still enabled by default (<code>backend/QualityStudio.Api/RepositoryRegistry.cs:66,694</code>); there is no isolated worker.</p>
+        <p>Shipped image: the runtime is <code>dotnet/aspnet:10.0</code> plus ca-certificates, curl and git (<code>Dockerfile:49-61</code>), with no npm and no .NET SDK, so the tool probe (<code>:239-240</code>) reports the sensor unavailable there. The risk applies to bare-metal and developer hosts.</p>
+      </td>
+      <td>
+        <p class="card-title">Isolate the Quality Studio dependencies sensor from repository-controlled config</p>
+        <p>The dependencies sensor in <code>backend/AgentOrchestrator.CodeQuality/DependencyVulnerabilitySensor.cs</code> runs <code>npm audit</code> and <code>dotnet list package --vulnerable</code> inside the reviewed repository with the full host environment, so a committed <code>.npmrc</code> or <code>nuget.config</code> can redirect traffic and read inherited secrets, and <code>RepositoryRegistry</code> enables it by default. Start the child from an empty environment with a short allowlist, pin the registry and ignore repository config (a host npm user config and <code>--registry</code>, a host NuGet config for dotnet), and make <code>dependencies</code> opt-in for new registrations. Verify with sensor tests on a fake command runner that assert no inherited secret variable, the pinned registry arguments, and a disabled default, and check that the existing timeout tests still pass.</p>
+      </td>
+    </tr>
+    <tr id="f2">
+      <td><b>F2</b> · The <code>demo.replay</code> exclusive-scope defense is inert in the profile the demo runs</td>
+      <td><span class="pill sev-med">Medium</span></td>
+      <td>agent-studio</td>
+      <td><span class="pill done">Fixed</span><p>by <code>54ad1fbb6</code> (AGT-2669, 2026-08-25); one stale doc sentence remains.</p></td>
+      <td>
+        <p><code>backend/Features/Security/AccessSecurityMiddleware.cs:91-118</code>: under the public-demo profile the replay POST now requires a Runner bearer (401 <code>runner-authentication-required</code>) and the <code>demo.replay</code> scope (403 <code>runner-scope-denied</code>). The audit's anonymous pass-through at the old line 35 is gone for this route.</p>
+        <p><code>backend.Tests/PublicDemoReadOnlyEdgeTests.cs:218-261</code> boots <code>public-demo-readonly</code> and proves the anonymous ingest gets 401 and a scoped credential reaches the admission policy. App-layer rate limiting now covers every public-demo request, the ingest included (<code>backend/Host/Program.cs:2028-2043</code>, <code>:2232-2238</code>, from <code>7fce9aedd</code>).</p>
+        <p>Residue: <code>docs/operations/demo-instanz/replay-only-runner.md:98-99</code> still says scopes are enforced by "the networked security profile, which is what the public demo runs". No public-demo test covers a credential without <code>demo.replay</code>.</p>
+      </td>
+      <td>
+        <p class="card-title">Correct the replay-scope profile note and cover the wrong-scope case</p>
+        <p><code>docs/operations/demo-instanz/replay-only-runner.md:98-99</code> still claims the public demo runs the networked profile, while it runs <code>public-demo-readonly</code> and <code>AccessSecurityMiddleware.cs:91-118</code> now enforces the <code>demo.replay</code> scope in that profile itself. Rewrite the paragraph to name the actual boundary (public-demo profile, Runner bearer with the exclusive scope, then trace pin, seal and epoch) and add one case to <code>PublicDemoReadOnlyEdgeTests</code> that posts with a Runner credential lacking <code>demo.replay</code>. Verify that the new test expects 403 <code>runner-scope-denied</code>, fails when the scope check is removed, and that the doc link from <code>docs/start/README.md</code> still resolves.</p>
+      </td>
+    </tr>
+    <tr id="f7">
+      <td><b>F7</b> · ai-patterns.dev ships with no Content-Security-Policy or security headers at the app layer</td>
+      <td><span class="pill sev-low">Low</span></td>
+      <td>ai-patterns.dev</td>
+      <td><span class="pill open">Still present</span><p>in the repository; none of the files has changed since before the audit (last change <code>c2fd825</code>, 2026-05-13).</p></td>
+      <td>
+        <p><code>app/src/index.html:1-18</code>: no CSP meta; fonts still load from <code>fonts.googleapis.com</code>/<code>fonts.gstatic.com</code> (<code>:11-13</code>), which blocks a tight <code>default-src 'self'</code>.</p>
+        <p><code>app/src/server.ts:30-48</code>: Express serves static files and SSR with no header middleware; <code>app/angular.json:37-39</code> sets only <code>allowedHosts</code>, no <code>autoCsp</code>. No host config (Caddyfile, nginx, <code>_headers</code>) is in the repository; <code>.github/workflows/release.yml:36-58</code> only packs a tarball.</p>
+        <p>Reachable without login: <code>patterns/:id</code> is a public route with no guard (<code>app/src/app/app.routes.ts:27-29</code>) and every pattern is prerendered (<code>app.routes.server.ts:5-9</code>). Whether the production host adds headers outside the repository was not checked.</p>
+      </td>
+      <td>
+        <p class="card-title">Add a CSP and baseline security headers to ai-patterns.dev and self-host its fonts</p>
+        <p>ai-patterns.dev emits no CSP or security headers: <code>app/src/index.html</code> has no CSP meta and loads Google Fonts, <code>app/src/server.ts</code> has no header middleware, and <code>app/angular.json</code> does not enable <code>autoCsp</code>. Self-host the WOFF2 fonts under <code>app/public</code>, enable <code>autoCsp</code>, and add header middleware before <code>express.static</code> in <code>server.ts</code> (CSP with <code>object-src 'none'</code>, <code>base-uri 'none'</code>, <code>frame-ancestors 'none'</code>, plus <code>X-Content-Type-Options: nosniff</code>, <code>Referrer-Policy</code> and HSTS), and commit the same headers for whichever static host serves the prerendered output. Verify with a server test that asserts the headers on <code>/</code> and on a prerendered <code>/patterns/&lt;id&gt;</code> page with a figure, and load that page in a browser with no CSP violation reported in the console.</p>
+      </td>
+    </tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="limits">Limits of this recheck</h2>
+<ul>
+  <li>Status is decided from repository code and history. Whether a deployed site runs that revision, and which
+  headers a host outside the repository adds, was not observed, because the card forbids probing live sites.</li>
+  <li>No finding was exploited and no secret value was read. Payloads were reasoned about, not executed.</li>
+  <li>The Dossier files of AGT-W41 are unchanged; AGT-4757 and AGT-4762 own their statuses.</li>
+</ul>
+
+</main>
+</body>
+</html>

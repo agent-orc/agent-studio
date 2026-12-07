@@ -56,6 +56,7 @@
     <span><b>Phase</b> Entscheidungsreif</span>
   </div>
 </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> archived - a July 2026 plan, absorbed into the North star (AGT-W14) in September; its container and self-push premises are replaced by the k3s platform (AGT-W3479) and platform-owned Git (AGT-4757).</p>
 
 <nav><ul class="toc">
   <li><a href="#lage">1 · Ausgangslage (Karten)</a></li>
@@ -90,6 +91,7 @@
     <li><b>Worktree-Modell bleibt.</b> Jedes Projekt hat <b>einen Git-Checkout</b>, darin die Worktrees je Karte.</li>
   </ul>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): agent work runs in k3s with gVisor and Kata sandboxes on any host, not as a local container default chosen by the installer.</p>
 <div class="box accent">
   <h4>Autonomie: Self-Push &amp; Tokens</h4>
   <ul>
@@ -98,10 +100,12 @@
     <li><b>Perspektivisch kein SSH-Tunnel mehr</b> dafür — jedenfalls nicht über Task-Server etc.; alles per <b>API-Zugriff</b>. → das Konzept muss hier erweitert werden (§5).</li>
   </ul>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by platform-owned Git (ADR-0052, one fenced publication lease) and the Owner decision of 28.11.2026 (host identity plus GitHub App, short-lived and revocable, no access made by hand per host): agents do not push with their own Git tokens.</p>
 <div class="box accent">
   <h4>Images (E3)</h4>
   <p><b>Gepflegte Basis-Images pro Komponente</b> (Task-Server, agent-host, Studio …), damit ein <code>docker-compose up</code> alles Benötigte startet.</p>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): components are deployed as workloads in the k3s cluster, not started together by docker-compose.</p>
 
 <h2 id="phasen"><span class="no">3</span>Der Plan in vier Phasen</h2>
 <div class="box accent">

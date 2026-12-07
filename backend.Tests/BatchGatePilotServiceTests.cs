@@ -940,6 +940,12 @@ public sealed class BatchGatePilotPlanningTests : BatchGatePilotServiceTests
 /// </summary>
 public sealed class BatchGatePilotFormationTests : BatchGatePilotServiceTests
 {
+    public BatchGatePilotFormationTests()
+    {
+        // Transition failures reopen real files; none simulates kernel or power loss.
+        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+    }
+
     [Fact]
     public async Task Operator_close_now_overrides_an_advisor_veto_hold()
     {
@@ -2152,6 +2158,12 @@ public sealed class BatchGatePilotPublicationTests : BatchGatePilotServiceTests
 /// </summary>
 public sealed class BatchGatePilotRecoveryTests : BatchGatePilotServiceTests
 {
+    public BatchGatePilotRecoveryTests()
+    {
+        // Transition failures reopen real files; none simulates kernel or power loss.
+        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+    }
+
     [Fact]
     public async Task Broken_published_manifest_does_not_block_the_next_batch()
     {

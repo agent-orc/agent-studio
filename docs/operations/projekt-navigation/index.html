@@ -109,6 +109,7 @@
     <span><b>Baut auf</b> Bereitstellung nach Octopus-Muster (<code>docs/operations/bereitstellung</code>), Integrierte Plattform §8</span>
   </div>
 </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> archived - Deploy and Operations as main items, board grouping by Dossier and the epic removal are on develop (AGT-4757).</p>
 
 <nav class="toc">
   <a href="#s1">§1 Anlass</a><br>
@@ -187,23 +188,26 @@
 
 <h2 id="s7"><span class="no">§7</span>Entscheidungen</h2>
 
-<div class="decision" data-decision-id="ep-bestand" data-decision-kind="single" data-decision-label="EP-D1 Bestehende Epics">
+<div class="decision" data-decision-id="ep-bestand" data-decision-kind="single" data-decision-label="EP-D1 Bestehende Epics" data-decision-status="decided" data-selected-option-id="dossier-zuordnen">
   <h3>EP-D1 · Was passiert mit der Epic-Karte und den drei Karten mit Epic-Bezug?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (dossier-zuordnen), built by NV-3; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="dossier-zuordnen" data-option-label="A · Karten einem passenden Dossier zuordnen, die Epic-Karte archivieren (Empfehlung)"><input type="radio" name="ep-bestand" value="dossier-zuordnen"><span><b>A · Dossier zuordnen, Epic archivieren</b><span class="d">Der Zusammenhang bleibt erhalten, ohne das Epic-Modell zu behalten.</span></span></label>
   <label data-option-id="archivieren" data-option-label="B · Alles archivieren"><input type="radio" name="ep-bestand" value="archivieren"><span><b>B · Archivieren</b><span class="d">Am einfachsten; der Zusammenhang geht verloren.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 <p>NV-3 implemented EP-D1 option A: the three referenced Token Economy cards were assigned to the Evidence Base Dossier and had their retired parent field cleared; the TE-8 parent card was archived.</p>
 
-<div class="decision" data-decision-id="nv-reihenfolge" data-decision-kind="single" data-decision-label="NV-D1 Reihenfolge der Hauptpunkte">
+<div class="decision" data-decision-id="nv-reihenfolge" data-decision-kind="single" data-decision-label="NV-D1 Reihenfolge der Hauptpunkte" data-decision-status="decided" data-selected-option-id="board-dossiers-deploy-ops">
   <h3>NV-D1 · In welcher Reihenfolge stehen die Hauptpunkte?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (board-dossiers-deploy-ops), built by NV-1; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="board-dossiers-deploy-ops" data-option-label="A · Board, Dossiers, Deploy, Operations, Wiki, Deck (Empfehlung)"><input type="radio" name="nv-reihenfolge" value="board-dossiers-deploy-ops"><span><b>A · Board, Dossiers, Deploy, Operations, Wiki, Deck</b><span class="d">Folgt dem Weg einer Änderung: planen, bauen, bereitstellen, betreiben.</span></span></label>
   <label data-option-id="board-deploy-ops-dossiers" data-option-label="B · Board, Deploy, Operations, Dossiers, Wiki, Deck"><input type="radio" name="nv-reihenfolge" value="board-deploy-ops-dossiers"><span><b>B · Board, Deploy, Operations, Dossiers, Wiki, Deck</b><span class="d">Betrieb weiter oben; Dossiers als Nachschlagewerk.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="nv-dossier-bezug" data-decision-kind="single" data-decision-label="NV-D2 Karte und Dossier">
+<div class="decision" data-decision-id="nv-dossier-bezug" data-decision-kind="single" data-decision-label="NV-D2 Karte und Dossier" data-decision-status="decided" data-selected-option-id="eines">
   <h3>NV-D2 · Wie viele Dossiers kann eine Karte haben?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (eines), built by NV-2; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="eines" data-option-label="A · Höchstens eines als Klammer, weitere nur als Verweis (Empfehlung)"><input type="radio" name="nv-dossier-bezug" value="eines"><span><b>A · Ein Dossier, weitere als Verweis</b><span class="d">Eindeutige Gruppierung im Board und klarer Fortschritt je Dossier.</span></span></label>
   <label data-option-id="mehrere" data-option-label="B · Mehrere gleichrangige Dossiers"><input type="radio" name="nv-dossier-bezug" value="mehrere"><span><b>B · Mehrere gleichrangig</b><span class="d">Flexibler; Gruppierung und Fortschritt werden mehrdeutig.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>

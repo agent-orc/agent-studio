@@ -75,6 +75,22 @@ internal sealed class GateHostMemory(
         return new GateHostMemory(lockPrefix, limit.Value, groups, read) { IsReplay = replay };
     }
 
+    /// <summary>
+    /// AGT-4744: the innermost memory limit among this process's cgroups and
+    /// that group's usage without inactive file cache, the figure
+    /// <c>docker stats</c> shows. Null outside a limited cgroup v2 group.
+    /// </summary>
+    internal static (long Limit, long? Used)? ReadProcessLimit(Func<string, string[]>? read = null)
+    {
+        if (!OperatingSystem.IsLinux() && read is null) return null;
+        read ??= ReadLines;
+        var group = ReadCgroups(read).Where(group => group.Limit is not null).MinBy(group => group.Limit);
+        if (group is null) return null;
+        var current = ParseNumber(read(group.File("memory.current")).FirstOrDefault());
+        var inactiveFile = ReadField(read(group.File("memory.stat")), "inactive_file") ?? 0;
+        return (group.Limit!.Value, current is { } used ? Math.Max(0, used - inactiveFile) : null);
+    }
+
     private static List<Cgroup> ReadCgroups(Func<string, string[]> read)
     {
         const string root = "/sys/fs/cgroup";

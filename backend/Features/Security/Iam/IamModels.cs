@@ -138,6 +138,7 @@ public sealed record ServiceAccount
     public string? PersonaWorkspaceId { get; init; }
     public string? PersonaId { get; init; }
     public string? PersonaRoleId { get; init; }
+    public int? SteeringActivationRevision { get; init; }
     public List<string>? PersonaProjects { get; init; }
 }
 
@@ -206,8 +207,11 @@ public sealed record ServiceAccountToken
 public sealed record ServiceAccountPrincipal(
     string AccountId, string AccountName, string TokenId, string? Origin = null, string? CreatedBy = null,
     AgentStudio.Shared.OperatorActor? Operator = null, string? OccurrenceId = null,
-    string? PersonaWorkspaceId = null, string? PersonaId = null, string? BoundKeyThumbprint = null)
+    string? PersonaWorkspaceId = null, string? PersonaId = null, string? BoundKeyThumbprint = null,
+    string? GraceKeyThumbprint = null)
 {
+    internal bool ScopedSteering { get; init; }
+
     /// <summary>
     /// How handlers, audit records, and card timelines attribute the account's
     /// actions: the one non-human actor id <c>service-account:&lt;id&gt;</c>,
