@@ -440,6 +440,7 @@
 /api/tasks/code-review/defaults	free	-	-	-
 /api/tasks/commit-owner/{sha}	free	-	-	-
 /api/tasks/grouped	free	-	-	-
+/api/tasks/ready-queue	free	-	-	-
 /api/tasks/{jobId}	free	-	-	-
 /api/tasks/{jobId}/agent-work-detail	free	-	-	-
 /api/tasks/{jobId}/agent-work-summary	free	-	-	-

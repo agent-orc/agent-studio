@@ -27,7 +27,7 @@ async function fixture(t) {
   let routePreview;
   const revisions = new Map();
   const leases = new Set();
-  const state = { cards, requests, refuse: null, stale: false, blocked: true, boardReads: 0, mutateAfterBaseline: false, red: false, watcher: false, heartbeatSeconds: 30, loseWatcher: false };
+  const state = { cards, requests, ignoreReorder: false, refuse: null, stale: false, blocked: true, boardReads: 0, mutateAfterBaseline: false, red: false, watcher: false, heartbeatSeconds: 30, loseWatcher: false };
   const refusal = 'Completion refused: ' + 'The delivery has not reached the integration branch. '.repeat(20) + 'Final refusal detail.';
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -66,6 +66,22 @@ async function fixture(t) {
       const grouped = Object.groupBy(values.sort((a, b) => (a.order ?? 999) - (b.order ?? 999)), card => laneNames[card.state] ?? card.state);
       grouped.review = values.filter(card => card.state === '4-auto-review');
       return send(200, grouped);
+    }
+    // The server's claim order within one project: by order, unplaced cards last.
+    const readyOf = project => [...cards.values()].filter(card => card.state === '2-ready' && (!project || card.projectName === project))
+      .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+    if (route === '/api/tasks/ready-queue' && req.method === 'GET') {
+      const project = url.searchParams.get('project');
+      return send(200, { cards: readyOf(project).map((card, index) => ({ position: index + 1, projectPosition: index + 1,
+        key: card.key, id: card.id, project: card.projectName, watchPath: '/resolved/demo', order: card.order ?? 999,
+        cliType: card.cliType, model: card.model, thinkingLevel: card.thinkingLevel })) });
+    }
+    if (route === '/api/tasks/reorder' && req.method === 'POST') {
+      if (!state.ignoreReorder) body.jobs.forEach((job, index) => {
+        const card = [...cards.values()].find(item => item.id === job.jobId && job.watchPath === '/resolved/demo');
+        if (card) card.order = index + 1;
+      });
+      return send(200, {});
     }
     if (route === '/api/operator/batch-triage') return send(200, { projects: [{ project: 'Demo',
       flights: [{ batchId: 'batch-1', phase: state.red ? 'red' : 'running', phaseReason: state.red ? 'Tests failed' : null }],
@@ -118,7 +134,8 @@ async function fixture(t) {
       revisions.set(key, revision + 1);
       leases.delete(key);
       if (suffix === '/move') {
-        if (body.targetState === '2-ready' && body.targetIndex === 0) {
+        // Like the server, the slot applies only to a lane change.
+        if (body.targetState === '2-ready' && body.targetIndex === 0 && card.state !== '2-ready') {
           for (const other of cards.values()) if (other.state === '2-ready') other.order = (other.order ?? 0) + 1;
           card.order = 0;
         }
@@ -260,10 +277,51 @@ test('not found is 3; attention-held and stale revisions are 4 and never blindly
   assert.equal(f.requests.filter(req => req.route.endsWith('/model')).length, 1);
 });
 
+const readyKeys = f => [...f.cards.values()].filter(card => card.state === '2-ready').sort((a, b) => (a.order ?? 999) - (b.order ?? 999)).map(card => card.key);
+
+test('top reorders cards already in Ready through the lane reorder and reads the order back', async t => {
+  const f = await fixture(t);
+  assert.deepEqual(readyKeys(f), ['DEMO-5', 'DEMO-1']);
+  const value = await f.run(['top', 'DEMO-1']);
+  assert.equal(value.code, 0, value.stderr);
+  assert.deepEqual(readyKeys(f), ['DEMO-1', 'DEMO-5']);
+  assert.ok(!f.requests.some(req => req.route.endsWith('/move')), 'a card in Ready is not moved');
+  const reorder = f.requests.find(req => req.route === '/api/tasks/reorder');
+  assert.deepEqual(reorder.body.jobs, [{ jobId: 'one', watchPath: '/resolved/demo' }, { jobId: 'five', watchPath: '/resolved/demo' }]);
+  assert.deepEqual(value.data.positions, [{ key: 'DEMO-1', project: 'Demo', position: 1, of: 2 }]);
+  assert.match((await f.run(['ready'], { json: false })).stdout, /^1 DEMO-1 Demo test-model high\n2 DEMO-5 Demo other-model low/);
+  const reads = f.requests.length;
+  assert.equal((await f.run(['top', 'DEMO-1'])).code, 0);
+  assert.ok(!f.requests.slice(reads).some(req => req.method === 'POST'), 'a card already first is left alone');
+});
+
+test('top with several keys leaves them first in the given order across lanes', async t => {
+  const f = await fixture(t);
+  f.cards.get('DEMO-4').state = '0-backlog';
+  const value = await f.run(['top', 'DEMO-5', 'DEMO-4', 'DEMO-1'], { json: false });
+  assert.equal(value.code, 0, value.stderr);
+  assert.deepEqual(readyKeys(f), ['DEMO-5', 'DEMO-4', 'DEMO-1']);
+  const moves = f.requests.filter(req => req.route.endsWith('/move'));
+  assert.deepEqual(moves.map(req => [req.route, req.body]), [['/api/tasks/DEMO-4/move', { targetState: '2-ready', targetIndex: 0 }]]);
+  assert.match(value.stdout, /DEMO-5 1 in Ready of Demo\nDEMO-4 2 in Ready of Demo\nDEMO-1 3 in Ready of Demo/);
+  assert.equal((await f.run(['top', 'DEMO-1', 'DEMO-1'])).code, 2);
+});
+
+test('top fails with the actual positions when the read-back differs', async t => {
+  const f = await fixture(t);
+  f.state.ignoreReorder = true;
+  for (const json of [true, false]) {
+    const value = await f.run(['top', 'DEMO-1'], { json });
+    assert.equal(value.code, 1);
+    assert.match(value.stderr, /Ready of Demo does not start with DEMO-1: DEMO-1 at 2 of 2\./);
+  }
+  assert.deepEqual(readyKeys(f), ['DEMO-5', 'DEMO-1']);
+});
+
 test('top preserves requested order; bulk acceptance and moves report completed items on partial failure', async t => {
   const f = await fixture(t);
   await f.run(['top', 'DEMO-2', 'DEMO-1', 'DEMO-5']);
-  assert.deepEqual([...f.cards.values()].filter(card => card.state === '2-ready').sort((a, b) => a.order - b.order).map(card => card.key), ['DEMO-2', 'DEMO-1', 'DEMO-5']);
+  assert.deepEqual(readyKeys(f), ['DEMO-2', 'DEMO-1', 'DEMO-5']);
   const moved = await f.run(['move', 'humanReview', 'DEMO-2', 'MISSING', 'DEMO-1']);
   assert.equal(moved.code, 3); assert.equal(moved.data.answer.completed[0].key, 'DEMO-2');
   f.cards.get('DEMO-2').reviewProjection = reviewProjection();

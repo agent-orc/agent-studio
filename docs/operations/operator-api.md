@@ -202,6 +202,37 @@ is retained in memory for up to 24 hours, subject to the evidence count bounds.
 Persisted watcher and checkout-recovery receipts can still appear after a
 server restart with an unconfirmed claim outcome.
 
+## Ready queue order
+
+`GET /api/tasks/ready-queue[?project=<name>]` lists Ready cards in the order
+the remote claim scan offers them (AGT-4775). It needs `project.read` and lists
+only visible projects. It reads the workspace index that the claim reads and
+plans or records nothing. Within a project, the cards follow the project's
+Ready sort strategy: cards with an `order` value come first by that value,
+then unplaced cards (`order` 999) with the newest lane entry first. A
+`dispatch.mode: live` project follows the dispatch plan's rule instead,
+which places urgent unplaced cards before other unplaced cards. Across projects,
+the cards interleave by their rank in their own project, so every project's
+head comes before any project's second card.
+
+Each item has `position` (1-based, overall), `projectPosition`, `key`, `id`,
+`project`, `watchPath`, `order`, `enteredLaneAt`, `cliType`, `model`,
+`thinkingLevel` and `waitingForEngineDecision`. The claim then skips cards that
+are not eligible for the asking runner, for example because of an open
+dependency, a missing assignment or a quota wait. Those cards keep their
+position.
+
+The board (`GET /api/tasks/grouped`) shows each project's Ready lane one
+project after the other in alphabetical order. A card can therefore be first
+in its project and still appear far down a board list that spans projects.
+
+To change the order, `POST /api/tasks/reorder` with
+`{ "jobs": [{ "jobId": "<id or key>", "watchPath": "<path>" }, ...] }` writes
+`order` 1..N in the given sequence. This is the call a drag and drop within a
+board lane sends. A move with `targetIndex` applies the slot only when the lane
+changes. The move routes, `move-to-top` and the reorder accept a card key or
+its `id`.
+
 ## Attention
 
 `GET /api/operator/attention` returns the current visible occurrences in
