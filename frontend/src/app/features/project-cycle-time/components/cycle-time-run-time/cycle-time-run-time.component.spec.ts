@@ -4,7 +4,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { CycleTimeRunTimeComponent } from './cycle-time-run-time.component';
-import { runTimeCardsFixture, runTimeFixture } from './run-time-fixtures';
+import { runTimeCardsFixture, runTimeDocsOnlyFixture, runTimeFixture } from './run-time-fixtures';
 import { dayColumns, formatHours, formatShare, shareSegments } from './run-time-format';
 
 describe('CycleTimeRunTimeComponent', () => {
@@ -27,6 +27,7 @@ describe('CycleTimeRunTimeComponent', () => {
     expect(request.request.params.get('window')).toBe('7d');
     request.flush(runTimeFixture());
     http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time/cards').flush(runTimeCardsFixture());
+    http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time/docs-only').flush(runTimeDocsOnlyFixture());
     fixture.detectChanges();
     await fixture.whenStable();
     const root: HTMLElement = fixture.nativeElement;
@@ -56,6 +57,7 @@ describe('CycleTimeRunTimeComponent', () => {
     const cards = http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time/cards');
     expect(cards.request.params.get('window')).toBe('7d');
     cards.flush(runTimeCardsFixture());
+    http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time/docs-only').flush(runTimeDocsOnlyFixture());
     fixture.detectChanges();
     await fixture.whenStable();
     const root: HTMLElement = fixture.nativeElement;
@@ -91,6 +93,7 @@ describe('CycleTimeRunTimeComponent', () => {
     http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time').flush(runTimeFixture());
     http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time/cards')
       .flush({ error: 'cards failed' }, { status: 500, statusText: 'Server Error' });
+    http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time/docs-only').flush(runTimeDocsOnlyFixture());
     fixture.detectChanges();
     await fixture.whenStable();
     const root: HTMLElement = fixture.nativeElement;
@@ -99,10 +102,40 @@ describe('CycleTimeRunTimeComponent', () => {
     http.verify();
   });
 
+  it('renders the documentation-only cards with their time sinks and opens a card', async () => {
+    const { fixture, http } = await mount();
+    http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time').flush(runTimeFixture());
+    http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time/cards').flush(runTimeCardsFixture());
+    const docs = http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time/docs-only');
+    expect(docs.request.params.get('window')).toBe('7d');
+    expect(docs.request.params.get('limit')).toBe('20');
+    docs.flush(runTimeDocsOnlyFixture());
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const root: HTMLElement = fixture.nativeElement;
+
+    expect(root.querySelector('[data-testid="run-time-docs-only-coverage"]')?.textContent).toContain('36 changed a path outside');
+    expect(root.querySelector('[data-metric="claim-to-integrated"] strong')?.textContent).toContain('40.0 min');
+    expect(root.querySelector('[data-metric="sinks"] strong')?.textContent).toContain('Ready before claim, Coding round');
+    const largest = Array.from(root.querySelectorAll('[data-testid="run-time-docs-only-stages"] tr.rtd__largest'))
+      .map(e => e.getAttribute('data-stage'));
+    expect(largest).toEqual(['ready', 'coding']);
+    const card = root.querySelector('[data-testid="run-time-docs-only-cards"] tr[data-task="DOC-3"]')?.textContent ?? '';
+    expect(card).toContain('gpt-5.4-mini');
+    expect(card).toContain('$1.90');
+
+    const opened: { jobId: string; watchPath: string }[] = [];
+    fixture.componentInstance.openTask.subscribe(e => opened.push(e));
+    (root.querySelector('[data-testid="run-time-docs-only-cards"] tr[data-task="DOC-1"] button') as HTMLButtonElement).click();
+    expect(opened).toEqual([{ jobId: 'DOC-1', watchPath: '/srv/demo' }]);
+    http.verify();
+  });
+
   it('switches the hours-per-day chart to reviews and shows the empty and error states', async () => {
     const { fixture, http } = await mount();
     http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time').flush(runTimeFixture());
     http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time/cards').flush(runTimeCardsFixture());
+    http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time/docs-only').flush(runTimeDocsOnlyFixture());
     fixture.detectChanges();
     await fixture.whenStable();
     const root: HTMLElement = fixture.nativeElement;
@@ -119,6 +152,7 @@ describe('CycleTimeRunTimeComponent', () => {
     empty.coverage = { ...empty.coverage, codingAttempts: 0, reviews: 0, integrationChecks: 0 };
     http.expectOne(r => r.url.endsWith('/run-time') && r.params.get('window') === '30d').flush(empty);
     http.expectOne(r => r.url.endsWith('/cards') && r.params.get('window') === '30d').flush(runTimeCardsFixture());
+    http.expectOne(r => r.url.endsWith('/docs-only') && r.params.get('window') === '30d').flush(runTimeDocsOnlyFixture());
     fixture.detectChanges();
     await fixture.whenStable();
     expect(root.querySelector('[data-testid="run-time-empty"]')).not.toBeNull();
@@ -128,6 +162,7 @@ describe('CycleTimeRunTimeComponent', () => {
     await fixture.whenStable();
     http.expectOne(r => r.url.endsWith('/run-time') && r.params.get('window') === '7d').flush({ error: 'boom' }, { status: 500, statusText: 'Server Error' });
     http.expectOne(r => r.url.endsWith('/cards') && r.params.get('window') === '7d').flush(runTimeCardsFixture());
+    http.expectOne(r => r.url.endsWith('/docs-only') && r.params.get('window') === '7d').flush(runTimeDocsOnlyFixture());
     fixture.detectChanges();
     await fixture.whenStable();
     expect(root.querySelector('[data-testid="run-time-error"]')?.textContent).toContain('boom');

@@ -1,5 +1,11 @@
 import type { CycleTimeAggregate } from '../../models/project-cycle-time.model';
-import type { ProjectRunTimeCardsResponse, ProjectRunTimeResponse, RunTimeCategoryShare } from '../../models/project-run-time.model';
+import type {
+  ProjectRunTimeCardsResponse,
+  ProjectRunTimeDocsOnlyResponse,
+  ProjectRunTimeResponse,
+  RunTimeCategoryShare,
+  RunTimeDocsOnlyRow,
+} from '../../models/project-run-time.model';
 
 function shares(entries: [string, string, number][]): RunTimeCategoryShare[] {
   const total = entries.reduce((sum, [, , seconds]) => sum + seconds, 0);
@@ -118,5 +124,35 @@ export function runTimeCardsFixture(): ProjectRunTimeCardsResponse {
       waitSeconds: { codingSlot: 90_000, reviewSlot: 1_100_000 + index * 50_000, integration: 45_000, human: 150_000 },
     })),
     rows,
+  };
+}
+
+/** Three accepted documentation-only cards (AGT-4771) for unit specs and mocked Playwright. */
+export function runTimeDocsOnlyFixture(): ProjectRunTimeDocsOnlyResponse {
+  const row = (key: string, day: string, claim: number, cost: number): RunTimeDocsOnlyRow => ({
+    taskId: key, taskKey: key, watchPath: '/srv/demo', title: `Docs card ${key}`, completedAt: `${day}T10:00:00Z`,
+    changedPaths: 2, readySeconds: 1_200, codingRuns: 1, codingSeconds: 960, codingPreparationSeconds: 240,
+    codingCheckSeconds: 300, reviewWaitSeconds: 300, reviews: 1, reviewSteps: 5, reviewAspects: 1,
+    reviewModels: ['gpt-5.4-mini'], reviewSeconds: 840, reviewCheckSeconds: 600, integrationWaitSeconds: 120,
+    integrationChecks: 1, integrationSeconds: 90, humanWaitSeconds: 0, claimToIntegratedSeconds: claim,
+    costUsd: cost, tokens: 1_200_000, unpricedCalls: 0,
+  });
+  return {
+    project: 'Demo', window: '7d', capturedAt: '2026-12-06T12:00:00Z', since: '2026-11-29T12:00:00Z',
+    until: '2026-12-06T12:00:00Z', completedSince: null, limit: 20, completedCards: 41, docsOnlyCards: 3,
+    excludedCards: 36, unclassifiedCards: 2, targetSeconds: 900,
+    p50ClaimToIntegratedSeconds: 2_400, p90ClaimToIntegratedSeconds: 2_880, cardsWithinTarget: 0,
+    p50CostUsd: 1.9, totalCostUsd: 5.8,
+    stages: [
+      { key: 'ready', label: 'Ready before claim', p50Seconds: 1_200, p90Seconds: 1_200, totalSeconds: 3_600, share: 0.3101 },
+      { key: 'coding', label: 'Coding round', p50Seconds: 960, p90Seconds: 960, totalSeconds: 2_880, share: 0.2481 },
+      { key: 'review', label: 'Review', p50Seconds: 840, p90Seconds: 840, totalSeconds: 2_520, share: 0.2171 },
+      { key: 'reviewWait', label: 'Waiting for review', p50Seconds: 300, p90Seconds: 300, totalSeconds: 900, share: 0.0775 },
+      { key: 'integrationWait', label: 'Waiting for integration', p50Seconds: 120, p90Seconds: 120, totalSeconds: 360, share: 0.031 },
+      { key: 'integration', label: 'Integration', p50Seconds: 90, p90Seconds: 90, totalSeconds: 270, share: 0.0233 },
+      { key: 'human', label: 'Human wait', p50Seconds: 0, p90Seconds: 0, totalSeconds: 0, share: 0 },
+    ],
+    largestTimeSinks: ['ready', 'coding'],
+    rows: [row('DOC-3', '2026-12-05', 2_400, 1.9), row('DOC-2', '2026-12-04', 2_880, 2.1), row('DOC-1', '2026-12-03', 2_220, 1.8)],
   };
 }
