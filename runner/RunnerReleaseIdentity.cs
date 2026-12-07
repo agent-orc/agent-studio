@@ -174,6 +174,30 @@ internal static class RunnerReleaseIdentity
             image is not null && PinnedImage.IsMatch(image) ? image : null);
     }
 
+    /// <summary>
+    /// AGT-4805: the release identity of a detached review worker this daemon
+    /// adopted, reported with the attempt at registration. A worker of this
+    /// daemon's own release answers the full current identity. A worker of
+    /// another release, for example one an earlier generation started before a
+    /// promotion, answers only what its release id and installed release folder
+    /// prove: never this daemon's commit, version or image. An unknown worker
+    /// release answers null.
+    /// </summary>
+    internal static Contract.RunnerReleaseIdentityDto? DescribeWorker(string? workerReleaseId, string? workerBinaryPath)
+    {
+        if (!Contract.ReviewWorkerProvenancePolicy.IsKnown(workerReleaseId)) return null;
+        var releaseId = workerReleaseId!.Trim();
+        if (string.Equals(releaseId, Current, StringComparison.Ordinal)) return CurrentIdentity;
+        var directory = Contract.ReviewWorkerProvenancePolicy.IsKnown(workerBinaryPath)
+            ? Path.GetDirectoryName(workerBinaryPath)
+            : null;
+        return new Contract.RunnerReleaseIdentityDto(
+            releaseId,
+            "unknown",
+            ParseReleaseIdCommit(releaseId) ?? (directory is { Length: > 0 } ? ReadCommitMarker(directory) : null),
+            ParseReleaseStamp(releaseId));
+    }
+
     /// <summary>The commit in the release folder's <see cref="CommitMarkerFile"/>, when it is a sha.</summary>
     internal static string? ReadCommitMarker(string directory)
     {

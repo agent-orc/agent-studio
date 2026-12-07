@@ -108,79 +108,90 @@
 <section id="open-decisions" data-concept-section="open-decisions">
 <h2>Open decisions</h2>
 <p>Each decision has a recommended working option; it stands until the owner records another.</p>
-<!--g:DECISIONS--><div class="decision" id="D1" data-decision-id="lsc-renderer" data-decision-kind="single">
-<h3>D1 · Canvas renderer</h3><p>Which renderer draws the structure canvas, and every canvas of the Studio?</p>
+<!--g:DECISIONS--><div class="decision" id="D1" data-decision-id="lsc-renderer" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-renderer-a">
+<h3>D1 · Canvas renderer</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-renderer-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>Which renderer draws the structure canvas, and every canvas of the Studio?</p>
 <label data-option-id="lsc-renderer-a"><input type="radio" name="D1"><span><b>A</b> · Own Canvas 2D engine, ported to a lazy Angular component<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-renderer-b"><input type="radio" name="D1"><span><b>B</b> · PixiJS 8 (WebGL 2D)</span></label>
 <label data-option-id="lsc-renderer-c"><input type="radio" name="D1"><span><b>C</b> · Cytoscape.js 3</span></label>
 <p class="dim">Meets the frame budget on CPU raster, cheapest particles and tokens, smallest chunk; PixiJS stays the measured fallback behind the same interfaces.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D2" data-decision-id="lsc-charts" data-decision-kind="single">
-<h3>D2 · Chart library</h3><p>Which single chart library draws the hosting area's charts (AGT-3950)?</p>
+<div class="decision" id="D2" data-decision-id="lsc-charts" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-charts-a">
+<h3>D2 · Chart library</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-charts-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>Which single chart library draws the hosting area's charts (AGT-3950)?</p>
 <label data-option-id="lsc-charts-a"><input type="radio" name="D2"><span><b>A</b> · uPlot<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-charts-b"><input type="radio" name="D2"><span><b>B</b> · Apache ECharts</span></label>
 <label data-option-id="lsc-charts-c"><input type="radio" name="D2"><span><b>C</b> · Chart.js</span></label>
 <p class="dim">Smallest chunk and fastest live update for time series and bars; other forms as small SVG components, not a second library.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D3" data-decision-id="lsc-dimension" data-decision-kind="single">
-<h3>D3 · 2D, 2.5D or 3D</h3><p>Which projection does the canvas use?</p>
+<div class="decision" id="D3" data-decision-id="lsc-dimension" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-dimension-a">
+<h3>D3 · 2D, 2.5D or 3D</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-dimension-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>Which projection does the canvas use?</p>
 <label data-option-id="lsc-dimension-a"><input type="radio" name="D3"><span><b>A</b> · 2D by default with a 2.5D overview switch<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-dimension-b"><input type="radio" name="D3"><span><b>B</b> · 2D only</span></label>
 <label data-option-id="lsc-dimension-c"><input type="radio" name="D3"><span><b>C</b> · 3D</span></label>
 <p class="dim">2D reads best at every level; 2.5D is the playful overview on the same engine at little cost; 3D adds cost and no fact.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D4" data-decision-id="lsc-default-layer" data-decision-kind="single">
-<h3>D4 · Default layers</h3><p>Which layers are on when a user opens the canvas for the first time?</p>
+<div class="decision" id="D4" data-decision-id="lsc-default-layer" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-default-layer-a">
+<h3>D4 · Default layers</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-default-layer-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>Which layers are on when a user opens the canvas for the first time?</p>
 <label data-option-id="lsc-default-layer-a"><input type="radio" name="D4"><span><b>A</b> · Performance and network, Health, Construction sites; remembered per user<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-default-layer-b"><input type="radio" name="D4"><span><b>B</b> · Health only</span></label>
 <label data-option-id="lsc-default-layer-c"><input type="radio" name="D4"><span><b>C</b> · The layers the selected persona suggests</span></label>
 <p class="dim">Answers 'is it live and is anything broken' at once; missing backups are marked in every combination anyway.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D5" data-decision-id="lsc-motion" data-decision-kind="single">
-<h3>D5 · Motion level</h3><p>How much moves by default?</p>
+<div class="decision" id="D5" data-decision-id="lsc-motion" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-motion-a">
+<h3>D5 · Motion level</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-motion-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>How much moves by default?</p>
 <label data-option-id="lsc-motion-a"><input type="radio" name="D5"><span><b>A</b> · Lively: flow particles and event motion while visible, Off with reduced motion<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-motion-b"><input type="radio" name="D5"><span><b>B</b> · Calm: event motion only, flow as width</span></label>
 <label data-option-id="lsc-motion-c"><input type="radio" name="D5"><span><b>C</b> · Off</span></label>
 <p class="dim">The owner asked for movement; every motion has a cause, runs at most at 30 fps and stops when hidden.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D6" data-decision-id="lsc-replace" data-decision-kind="single">
-<h3>D6 · Replace the Structure view</h3><p>Does the canvas replace the current Structure view?</p>
+<div class="decision" id="D6" data-decision-id="lsc-replace" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-replace-a">
+<h3>D6 · Replace the Structure view</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-replace-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>Does the canvas replace the current Structure view?</p>
 <label data-option-id="lsc-replace-a"><input type="radio" name="D6"><span><b>A</b> · Yes, after parity (outline, deep links, project scope, Version, Drift); classic view one more release<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-replace-b"><input type="radio" name="D6"><span><b>B</b> · Both side by side</span></label>
 <label data-option-id="lsc-replace-c"><input type="radio" name="D6"><span><b>C</b> · Keep the current view; canvas as a separate Live tab</span></label>
 <p class="dim">Two drawings of the same machines drift apart; parity first keeps every link working.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D7" data-decision-id="lsc-backup-target" data-decision-kind="single">
-<h3>D7 · Backup target the Backup layer checks</h3><p>Which off-host target should the backup job use and the Backup layer check against?</p>
+<div class="decision" id="D7" data-decision-id="lsc-backup-target" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-backup-target-a">
+<h3>D7 · Backup target the Backup layer checks</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-backup-target-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>Which off-host target should the backup job use and the Backup layer check against?</p>
 <label data-option-id="lsc-backup-target-a"><input type="radio" name="D7"><span><b>A</b> · SFTP to the home lab's storage, a second site the owner controls<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-backup-target-b"><input type="radio" name="D7"><span><b>B</b> · S3-compatible bucket at another provider, with versioning</span></label>
 <label data-option-id="lsc-backup-target-c"><input type="radio" name="D7"><span><b>C</b> · Mounted directory share</span></label>
 <label data-option-id="lsc-backup-target-d"><input type="radio" name="D7"><span><b>D</b> · Git remote only, as today</span></label>
 <p class="dim">Off-host and off-site with no new account; supported by the backup feature; a bucket can follow as a second copy.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D8" data-decision-id="lsc-key-custody" data-decision-kind="single">
-<h3>D8 · Key custody</h3><p>Where are the backup key and the secret store key escrowed?</p>
+<div class="decision" id="D8" data-decision-id="lsc-key-custody" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-key-custody-a">
+<h3>D8 · Key custody</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-key-custody-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>Where are the backup key and the secret store key escrowed?</p>
 <label data-option-id="lsc-key-custody-a"><input type="radio" name="D8"><span><b>A</b> · Two separate password manager entries, attested by fingerprint<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-key-custody-b"><input type="radio" name="D8"><span><b>B</b> · Printed and stored offline</span></label>
 <label data-option-id="lsc-key-custody-c"><input type="radio" name="D8"><span><b>C</b> · Next to the backups</span></label>
 <p class="dim">The restore runbook requires the keys apart from the backups and from each other; attestation lets the view show the date.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D9" data-decision-id="lsc-roles" data-decision-kind="single">
-<h3>D9 · Roles that assess</h3><p>Which personas assess the installation for the canvas?</p>
+<div class="decision" id="D9" data-decision-id="lsc-roles" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-roles-a">
+<h3>D9 · Roles that assess</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-roles-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>Which personas assess the installation for the canvas?</p>
 <label data-option-id="lsc-roles-a"><input type="radio" name="D9"><span><b>A</b> · Operations warden and reliability engineer<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-roles-b"><input type="radio" name="D9"><span><b>B</b> · Operations warden only</span></label>
 <label data-option-id="lsc-roles-c"><input type="radio" name="D9"><span><b>C</b> · Every aspect persona</span></label>
 <p class="dim">Backup, credentials and escrow belong to the warden; hosts, links and capacity to the reliability engineer; both exist in the catalogue.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D10" data-decision-id="lsc-cadence" data-decision-kind="single">
-<h3>D10 · Refresh cadence</h3><p>When do the personas reassess?</p>
+<div class="decision" id="D10" data-decision-id="lsc-cadence" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-cadence-a">
+<h3>D10 · Refresh cadence</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-cadence-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>When do the personas reassess?</p>
 <label data-option-id="lsc-cadence-a"><input type="radio" name="D10"><span><b>A</b> · On relevant fact changes, coalesced, plus every 12 hours, within budget<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-cadence-b"><input type="radio" name="D10"><span><b>B</b> · Every hour</span></label>
 <label data-option-id="lsc-cadence-c"><input type="radio" name="D10"><span><b>C</b> · Only on demand</span></label>
 <p class="dim">Fresh after a change, cheap otherwise: about $0.15 a day for two personas, within their weekly allowances.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D11" data-decision-id="lsc-composition" data-decision-kind="single">
-<h3>D11 · How much the model composes</h3><p>How much of the view may be LLM-composed?</p>
+<div class="decision" id="D11" data-decision-id="lsc-composition" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-composition-b">
+<h3>D11 · How much the model composes</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option B (lsc-composition-b): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>How much of the view may be LLM-composed?</p>
 <label data-option-id="lsc-composition-a"><input type="radio" name="D11"><span><b>A</b> · Facts only</span></label>
 <label data-option-id="lsc-composition-b"><input type="radio" name="D11"><span><b>B</b> · Assessment on top of facts: callouts, emphasis, ranking, goals, judgement, layer suggestions<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-composition-c"><input type="radio" name="D11"><span><b>C</b> · Model-composed view including grouping, order and default layers</span></label>

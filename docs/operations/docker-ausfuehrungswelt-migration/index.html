@@ -428,7 +428,7 @@ devServer:
 
 <h2 id="s11"><span class="no">§11</span>Entscheidungen</h2>
 
-<div class="decision" data-decision-id="windows-isolation" data-decision-kind="single" data-decision-label="Isolationstechnik auf Windows">
+<div class="decision" data-decision-id="windows-isolation" data-decision-kind="single" data-decision-label="Isolationstechnik auf Windows" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D1 · Welche Isolationstechnik stellt der Installer auf Windows als Standard her?</h3>
   <label data-option-id="wsl2-sandbox" data-option-label="A · WSL2-Distribution des Produkts mit Sandbox-Prozessen; Docker erkannt und optional (Empfehlung)"><input type="radio" name="windows-isolation" value="wsl2-sandbox"><span><b>A · WSL2-Distribution mit Sandbox-Prozessen, Docker optional</b><span class="d">Linux-Semantik für Vorbereitung und Isolation, keine Docker-Pflicht, keine Lizenzfrage; Docker Desktop oder docker-ce wird genutzt, wenn vorhanden.</span></span></label>
   <label data-option-id="job-objects" data-option-label="B · Native Windows-Sandbox (Job-Objekte, eigener Nutzer), WSL2 optional"><input type="radio" name="windows-isolation" value="job-objects"><span><b>B · Native Windows-Sandbox</b><span class="d">Keine WSL2-Abhängigkeit, aber schwächere Isolation und Windows-spezifische Skripte (.ps1) je Projekt.</span></span></label>
@@ -437,7 +437,7 @@ devServer:
 </div>
 <p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479) and the Codex-only decision (AGT-4729, AGT-W3477): the recorded choice C, Docker mandatory, no longer applies; servers run k3s with gVisor or Kata, and the product must work Codex-only on every host.</p>
 
-<div class="decision" data-decision-id="reihenfolge" data-decision-kind="single" data-decision-label="Reihenfolge der Migration">
+<div class="decision" data-decision-id="reihenfolge" data-decision-kind="single" data-decision-label="Reihenfolge der Migration" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D2 · In welcher Reihenfolge?</h3>
   <label data-option-id="linux-zuerst" data-option-label="A · Vorbereitung und Isolation auf dem Linux-Runner zuerst, Orchestrator parallel, Workstation zuletzt (Empfehlung)"><input type="radio" name="reihenfolge" value="linux-zuerst"><span><b>A · Linux-Runner zuerst, Orchestrator parallel, Workstation zuletzt</b><span class="d">Nutzt, was läuft; Installer und Host-Manager reifen an Linux.</span></span></label>
   <label data-option-id="orchestrator-zuerst" data-option-label="B · Orchestrator zuerst, dann Vorbereitung und Isolation"><input type="radio" name="reihenfolge" value="orchestrator-zuerst"><span><b>B · Orchestrator zuerst</b><span class="d">Heilt die heutigen Vorfälle früher, aber ohne Manifest, Isolation und Historie fehlen ihm die Werkzeuge.</span></span></label>
@@ -445,8 +445,9 @@ devServer:
 </div>
 <p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the any-host decision of 28 November 2026 and the k3s decision (AGT-W3479): there is no Linux-runner-first and workstation-last order; any work runs on any host, and KORI, the memucho node, runner-01 and the web VM join one k3s cluster.</p>
 
-<div class="decision" data-decision-id="pilotprojekte" data-decision-kind="multi" data-decision-label="Pilotprojekte für M1/M2">
+<div class="decision" data-decision-id="pilotprojekte" data-decision-kind="multi" data-decision-label="Pilotprojekte für M1/M2" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D3 · Welche Projekte gehen als Piloten in M1 und M2?</h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by the k3s execution platform decision of 2026-12-06 (AGT-W3479, AGT-4731): M1 shipped (AGT-2787); the clean-slate cluster replaces the per-host migration waves. Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="te" data-option-label="Token Economy (klein, dotnet)"><input type="checkbox" name="pilotprojekte" value="te"><span><b>Token Economy</b><span class="d">Kleinster Stack, Deploy in CI.</span></span></label>
   <label data-option-id="qs" data-option-label="Quality Studio (eigenes Dockerfile, flaky Gates)"><input type="checkbox" name="pilotprojekte" value="qs"><span><b>Quality Studio</b><span class="d">Referenz für „Image aus prepare"; erster Fall der Test-Stabilisierung.</span></span></label>
   <label data-option-id="web" data-option-label="Agent Studio Website (erstes lokales Projekt)"><input type="checkbox" name="pilotprojekte" value="web"><span><b>Agent Studio Website</b><span class="d">Beweist Screenshots, privates Repo, Kindprozess-Ende, Deploy als Stufe.</span></span></label>
@@ -454,23 +455,26 @@ devServer:
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="windows-tests" data-decision-kind="single" data-decision-label="Zukunft der Windows-Tests">
+<div class="decision" data-decision-id="windows-tests" data-decision-kind="single" data-decision-label="Zukunft der Windows-Tests" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D4 · Was passiert mit den Windows-spezifischen Tests?</h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by the k3s execution platform decision of 2026-12-06 (AGT-W3479, AGT-4731): hosts join the cluster instead of keeping a Windows executor profile. Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="profil" data-option-label="A · Profil windows-host: nur Host-Manager, Installer, Connector (Empfehlung)"><input type="radio" name="windows-tests" value="profil"><span><b>A · Profil windows-host</b><span class="d">Kleine Suite für die nativen Bausteine.</span></span></label>
   <label data-option-id="behalten" data-option-label="B · Windows-Gate für AGT komplett behalten"><input type="radio" name="windows-tests" value="behalten"><span><b>B · Windows-Gate komplett behalten</b><span class="d">Doppelte Gate-Zeit für Pfade, die es nicht mehr gibt.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="definition-besitz" data-decision-kind="single" data-decision-label="Ort und Besitz der Projekt-Definition">
+<div class="decision" data-decision-id="definition-besitz" data-decision-kind="single" data-decision-label="Ort und Besitz der Projekt-Definition" data-decision-status="decided" data-selected-option-id="im-repo">
   <h3>D5 · Wo liegen Vorbereitungs-, Bau-, Test- und Pipeline-Regeln eines Projekts?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (im-repo), built by AGT-2787, AGT-3906; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="im-repo" data-option-label="A · Im Repo des Projekts (project.yml + prepare), vom Orchestrator mit dem Nutzer entwickelt, Bausteine und Caches vom Produkt, nur begründet übersteuert (Empfehlung)"><input type="radio" name="definition-besitz" value="im-repo"><span><b>A · Im Repo, vom Orchestrator mit dem Nutzer entwickelt, Bausteine vom Produkt</b><span class="d">Regeln reisen mit dem Commit; Gate liest aus dem Subjekt; das Produkt liefert stabile Checkouts, Technologie-Bausteine und Caches; der Orchestrator ist Mitautor des Skripts.</span></span></label>
   <label data-option-id="studio-zentral" data-option-label="B · Zentral im Studio wie heute"><input type="radio" name="definition-besitz" value="studio-zentral"><span><b>B · Zentral im Studio</b><span class="d">Drift zwischen Commit und Regel bleibt.</span></span></label>
   <label data-option-id="hybrid" data-option-label="C · Studio-Standard, Repo-Definition optional"><input type="radio" name="definition-besitz" value="hybrid"><span><b>C · Studio-Standard, Repo optional</b><span class="d">Zwei Quellen dauerhaft.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="orchestrator-heilung" data-decision-kind="multi" data-decision-label="Heilungen des Orchestrators">
+<div class="decision" data-decision-id="orchestrator-heilung" data-decision-kind="multi" data-decision-label="Heilungen des Orchestrators" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D6 · Welche Heilungen darf der Orchestrator ohne Rückfrage ausführen? (deckungsgleich mit AGT-W50 D3, hier auf Vorbereitung und Tests erweitert)</h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by the Engine decision (AGT-W73, AGT-W65 D14): only the Orchestrator Engine decides and acts through Task Server intents; flaky tests follow red test isolation (AGT-W3465). Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="cache-prepare" data-option-label="Cache verwerfen und Vorbereitung wiederholen"><input type="checkbox" name="orchestrator-heilung" value="cache-prepare"><span><b>Cache verwerfen, Vorbereitung wiederholen</b><span class="d">Reversibel.</span></span></label>
   <label data-option-id="version-install" data-option-label="Fehlende Tool-Version installieren und wiederholen"><input type="checkbox" name="orchestrator-heilung" value="version-install"><span><b>Fehlende Tool-Version installieren</b><span class="d">Innerhalb des Executor-Profils.</span></span></label>
   <label data-option-id="test-quarantaene" data-option-label="Flaky Test unter Quarantäne stellen und Stabilisierungs-Karte anlegen"><input type="checkbox" name="orchestrator-heilung" value="test-quarantaene"><span><b>Flaky Test quarantänisieren, Stabilisierungs-Karte anlegen</b><span class="d">Nur mit Historie als Beweis; Quarantäne mit Ablauf.</span></span></label>
@@ -480,14 +484,16 @@ devServer:
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="parallelbetrieb" data-decision-kind="confirm" data-decision-label="Grenze für den Parallelbetrieb">
+<div class="decision" data-decision-id="parallelbetrieb" data-decision-kind="confirm" data-decision-label="Grenze für den Parallelbetrieb" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D7 · Zwei Welten laufen je Stufe höchstens bis zum Abschaltkriterium, spätestens 4 Wochen; danach wird abgeschaltet, nicht verlängert.</h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by the k3s execution platform decision of 2026-12-06 (AGT-W3479, AGT-4731). Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="bestaetigt" data-option-label="Bestätigt"><input type="checkbox" name="parallelbetrieb" value="bestaetigt"><span><b>Bestätigt</b></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="ci-feature" data-decision-kind="single" data-decision-label="CI/CD als Produktfeature">
+<div class="decision" data-decision-id="ci-feature" data-decision-kind="single" data-decision-label="CI/CD als Produktfeature" data-decision-status="decided" data-selected-option-id="ci-integriert">
   <h3>D8 · Wird die Pipeline im Werkzeug die CI des Projekts?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (ci-integriert), built by Owner decision 2026-09-12, AGT-3906, AGT-W81 IP-D11; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="ci-integriert" data-option-label="A · Ja: Pipeline-Engine mit Stufen aus project.yml, Testlauf-Historie, Integrationsbranch-Läufe, Deploy als Stufe; externe CI optional (Empfehlung)"><input type="radio" name="ci-feature" value="ci-integriert"><span><b>A · Ja, „CI/CD integrated"</b><span class="d">Ein Projekt braucht keine zweite Pipeline außerhalb; Test-Inventar und Historie sind Produktdaten; die Baseline ist ein CI-Lauf.</span></span></label>
   <label data-option-id="gate-nur" data-option-label="B · Nein: Gate bleibt Kartenprüfung, CI bleibt extern (GitHub Actions), nur Testhistorie wird ergänzt"><input type="radio" name="ci-feature" value="gate-nur"><span><b>B · Gate bleibt Kartenprüfung, CI extern</b><span class="d">Kleinerer Umbau; Deploy und Integrationsbranch-Läufe bleiben außerhalb des Werkzeugs sichtbar.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>

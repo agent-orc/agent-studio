@@ -224,30 +224,142 @@ public sealed class MergeIntoDevelopRunnerFailureCodeTests : IDisposable
     [Fact]
     public void RebaseAttributionFailed_NamesItsCodeInResultStepAndLog()
     {
-        var repo = SeedRepo("rebase-attribution");
-        RunGit(repo, "checkout -q -b develop");
-        File.WriteAllText(Path.Combine(repo, "shared.txt"), "a\n");
-        Commit(repo, "chore: shared base");
-
-        // The delivery first makes the change develop also makes, then builds
-        // on it. A direct three-way merge conflicts (base a, ours b, theirs c);
-        // replaying commit by commit onto develop is clean.
-        RunGit(repo, "checkout -q -b task/rebase");
-        File.WriteAllText(Path.Combine(repo, "shared.txt"), "b\n");
-        File.WriteAllText(Path.Combine(repo, "delivery-a.txt"), "delivery a");
-        Commit(repo, "feat: delivery step a");
-        File.WriteAllText(Path.Combine(repo, "shared.txt"), "c\n");
-        Commit(repo, "feat: delivery step b");
-        RunGit(repo, "checkout -q develop");
-        File.WriteAllText(Path.Combine(repo, "shared.txt"), "b\n");
-        File.WriteAllText(Path.Combine(repo, "integration.txt"), "integration work");
-        Commit(repo, "chore: develop moved on");
-        var developBefore = RunGit(repo, "rev-parse develop").Out.Trim();
-
+        var (repo, developBefore, _) = SeedRebaseScenario("rebase-attribution", "rebase");
         var (git, log) = Build(repo);
         // The job folder carries no persisted commit chain, so the mechanical
         // rebase attribution cannot be written and the merge is rolled back.
         var jobFolder = BeginRun(log, "rebase");
+        var logger = new RecordingLogger<MergeIntoDevelopRunner>();
+        var runner = new MergeIntoDevelopRunner(git, log, logger, taskMutations: BuildMutations());
+
+        var outcome = runner.Run("Fixture", "rebase", jobFolder, repo, "develop");
+
+        AssertTypedError(
+            outcome, log, jobFolder, logger, AcceptedIntegrationFailureCodes.RebaseAttributionFailed);
+        Assert.Contains("rolled back", outcome.Error);
+        // AGT-4802: the reason names the refusal and the record that refused it.
+        // A refusal the chain decided is not retried.
+        Assert.Contains(
+            $"after 1 attempt(s) ({MechanicalRebaseAttributionRefusals.EmptyChainUnseeded} in {MechanicalRebaseAttributionStores.ReviewSubject})",
+            outcome.Error);
+        Assert.Equal(developBefore, IntegrationTip(repo));
+    }
+
+    /// <summary>
+    /// AGT-4802: a store error on the attribution write is retried with a
+    /// fresh read. When the retry persists it, the rebased delivery integrates.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void RebaseAttributionWrite_ThatFailsOnce_IsRetriedAndIntegrates()
+    {
+        var (repo, developBefore, delivery) = SeedRebaseScenario("rebase-attribution-retry", "rebase-retry");
+        var (git, log) = Build(repo);
+        var jobFolder = BeginRun(log, "rebase-retry");
+        SeedCommitChain(jobFolder, "rebase-retry", delivery);
+        var writer = new FaultingTaskWriter(failures: 1);
+        var logger = new RecordingLogger<MergeIntoDevelopRunner>();
+        var runner = new MergeIntoDevelopRunner(git, log, logger, taskMutations: BuildMutations(writer));
+
+        var outcome = runner.Run("Fixture", "rebase-retry", jobFolder, repo, "develop");
+
+        Assert.Equal(MergeIntoIntegrationOutcome.MergedAfterRebase, outcome.Outcome);
+        Assert.Equal(2, writer.Attempts);
+        Assert.NotEqual(developBefore, IntegrationTip(repo));
+        Assert.Equal(outcome.MergedSha, IntegrationTip(repo));
+        Assert.Contains(logger.Messages, message => message.StartsWith("rebase-attribution-refused ", StringComparison.Ordinal)
+            && message.Contains($"refusal={MechanicalRebaseAttributionRefusals.CommitStateWriteFailed}", StringComparison.Ordinal)
+            && message.Contains("exception=System.IO.IOException", StringComparison.Ordinal)
+            && message.Contains("retry=True", StringComparison.Ordinal));
+        Assert.Contains(logger.Messages, message => message.StartsWith("rebase-attribution-persisted ", StringComparison.Ordinal)
+            && message.Contains("attempt=2/3", StringComparison.Ordinal));
+        var chain = TaskMutationService.ReadPersistedCommitChain(jobFolder)!;
+        Assert.All(delivery, sha => Assert.NotNull(
+            Assert.Single(chain, commit => commit.Sha == sha).SupersededBySha));
+    }
+
+    /// <summary>
+    /// AGT-4802: a store error that outlasts the bounded retries rolls develop
+    /// back and names the exception and the store in the reason and the log.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void RebaseAttributionWrite_ThatKeepsFailing_RollsBackAndLogsItsCause()
+    {
+        var (repo, developBefore, delivery) = SeedRebaseScenario("rebase-attribution-persistent", "rebase-persistent");
+        var (git, log) = Build(repo);
+        var jobFolder = BeginRun(log, "rebase-persistent");
+        SeedCommitChain(jobFolder, "rebase-persistent", delivery);
+        var writer = new FaultingTaskWriter(failures: int.MaxValue);
+        var logger = new RecordingLogger<MergeIntoDevelopRunner>();
+        var runner = new MergeIntoDevelopRunner(git, log, logger, taskMutations: BuildMutations(writer));
+
+        var outcome = runner.Run("Fixture", "rebase-persistent", jobFolder, repo, "develop");
+
+        AssertTypedError(
+            outcome, log, jobFolder, logger, AcceptedIntegrationFailureCodes.RebaseAttributionFailed);
+        var attempts = MergeIntoDevelopRunner.RebaseAttributionRetryDelays.Count + 1;
+        Assert.Equal(attempts, writer.Attempts);
+        Assert.Contains($"after {attempts} attempt(s) ({MechanicalRebaseAttributionRefusals.CommitStateWriteFailed} "
+            + $"in {MechanicalRebaseAttributionStores.TaskCommits}: IOException: {FaultingTaskWriter.Message})", outcome.Error);
+        Assert.Contains("develop was rolled back and nothing was pushed", outcome.Error);
+        Assert.Equal(developBefore, IntegrationTip(repo));
+        Assert.Equal(attempts, logger.Messages.Count(message =>
+            message.StartsWith("rebase-attribution-refused ", StringComparison.Ordinal)));
+        Assert.Contains(logger.Messages, message => message.Contains($"attempt={attempts}/{attempts}", StringComparison.Ordinal)
+            && message.Contains("retry=False", StringComparison.Ordinal));
+        Assert.All(TaskMutationService.ReadPersistedCommitChain(jobFolder)!,
+            commit => Assert.Null(commit.SupersededBySha));
+
+        var failure = AcceptedIntegrationFailurePolicy.Classify(
+            PipelineStepStatus.Failed, "error", outcome.Error, verdictSummary: null,
+            persistedCode: outcome.FailureCode);
+        Assert.True(failure!.ReplayAvailable);
+        Assert.StartsWith($"[{AcceptedIntegrationFailureCodes.RebaseAttributionFailed}] Mechanical rebase attribution",
+            RemoteDeliveryParkReason.For(outcome));
+    }
+
+    // The delivery first makes the change develop also makes, then builds on
+    // it. A direct three-way merge conflicts (base a, ours b, theirs c);
+    // replaying commit by commit onto develop is clean.
+    private (string Repo, string DevelopBefore, string[] Delivery) SeedRebaseScenario(string name, string jobId)
+    {
+        var repo = SeedRepo(name);
+        RunGit(repo, "checkout -q -b develop");
+        File.WriteAllText(Path.Combine(repo, "shared.txt"), "a\n");
+        Commit(repo, "chore: shared base");
+
+        RunGit(repo, $"checkout -q -b task/{jobId}");
+        File.WriteAllText(Path.Combine(repo, "shared.txt"), "b\n");
+        File.WriteAllText(Path.Combine(repo, "delivery-a.txt"), "delivery a");
+        Commit(repo, "feat: delivery step a");
+        var first = RunGit(repo, "rev-parse HEAD").Out.Trim();
+        File.WriteAllText(Path.Combine(repo, "shared.txt"), "c\n");
+        Commit(repo, "feat: delivery step b");
+        var second = RunGit(repo, "rev-parse HEAD").Out.Trim();
+        RunGit(repo, "checkout -q develop");
+        File.WriteAllText(Path.Combine(repo, "shared.txt"), "b\n");
+        File.WriteAllText(Path.Combine(repo, "integration.txt"), "integration work");
+        Commit(repo, "chore: develop moved on");
+        return (repo, RunGit(repo, "rev-parse develop").Out.Trim(), [first, second]);
+    }
+
+    // The merge lands on the integration lane ref once one exists.
+    private static string IntegrationTip(string repo)
+        => RunGit(repo, $"rev-parse --verify -q {GitService.IntegrationLaneRef("develop")}") is { Code: 0 } lane
+            ? lane.Out.Trim()
+            : RunGit(repo, "rev-parse develop").Out.Trim();
+
+    private static void SeedCommitChain(string jobFolder, string id, IEnumerable<string> shas)
+        => File.WriteAllText(Path.Combine(jobFolder, "task.json"), System.Text.Json.JsonSerializer.Serialize(new
+        {
+            id,
+            title = id,
+            commits = shas.Select(sha => new { sha, shortSha = sha[..9] }).ToArray(),
+        }));
+
+    private TaskMutationService BuildMutations(IAtomicJsonFileWriter? writer = null)
+    {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["WatchPaths:0:Name"] = "Fixture",
@@ -258,21 +370,31 @@ public sealed class MergeIntoDevelopRunnerFailureCodeTests : IDisposable
             config,
             NullLogger<TaskScannerService>.Instance,
             new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
-        var mutations = new TaskMutationService(
+        return new TaskMutationService(
             scanner,
             new ClientIdentityStore(config, NullLogger<ClientIdentityStore>.Instance),
             new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance),
             new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance),
-            NullLogger<TaskMutationService>.Instance);
-        var logger = new RecordingLogger<MergeIntoDevelopRunner>();
-        var runner = new MergeIntoDevelopRunner(git, log, logger, taskMutations: mutations);
+            NullLogger<TaskMutationService>.Instance,
+            fileWriter: writer);
+    }
 
-        var outcome = runner.Run("Fixture", "rebase", jobFolder, repo, "develop");
+    /// <summary>Refuses the first <c>failures</c> task.json rewrites with an I/O error.</summary>
+    private sealed class FaultingTaskWriter(int failures) : IAtomicJsonFileWriter
+    {
+        public const string Message = "The process cannot access the file because another process holds it.";
+        private int _attempts;
 
-        AssertTypedError(
-            outcome, log, jobFolder, logger, AcceptedIntegrationFailureCodes.RebaseAttributionFailed);
-        Assert.Contains("rolled back", outcome.Error);
-        Assert.Equal(developBefore, RunGit(repo, "rev-parse develop").Out.Trim());
+        public int Attempts => _attempts;
+
+        public void Write(string path, string content) => new AtomicJsonFileWriter().Write(path, content);
+
+        public void ReplaceExisting(string path, string content)
+        {
+            if (Path.GetFileName(path) == "task.json" && Interlocked.Increment(ref _attempts) <= failures)
+                throw new IOException(Message);
+            new AtomicJsonFileWriter().ReplaceExisting(path, content);
+        }
     }
 
     [Fact]

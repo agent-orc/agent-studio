@@ -51,6 +51,55 @@ public sealed class RunnerActiveAttemptReporterTests : IDisposable
         Assert.Empty(active);
     }
 
+    /// <summary>
+    /// AGT-4805: an adopted worker of an older release is reported with that
+    /// release, never with the reporting daemon's identity, so Studio's runtime
+    /// compatibility cohort resolves the worker by the release it runs.
+    /// </summary>
+    [Fact]
+    public void Live_adopted_worker_is_reported_with_its_own_release()
+    {
+        const string older = "20261204T1011Z-v0.9.4-6759fe303";
+        var releaseFolder = Path.Combine(_root, "releases", older);
+        Directory.CreateDirectory(releaseFolder);
+        var slot = Slot(withDurableResult: false, live: true) with
+        {
+            WorkerReleaseId = older,
+            WorkerBinaryPath = Path.Combine(releaseFolder, "agent-host"),
+        };
+
+        var worker = Assert.Single(RunnerActiveAttemptReporter.Review([slot])).WorkerRelease;
+
+        Assert.NotNull(worker);
+        Assert.Equal(older, worker.ReleaseId);
+        Assert.Equal("6759fe303", worker.Commit);
+        Assert.Null(worker.ImageRef);
+        // clock-independent: the build stamp is parsed from the release id and never meets now.
+        Assert.Equal(new DateTime(2026, 12, 4, 10, 11, 0, DateTimeKind.Utc), worker.BuiltAt);
+    }
+
+    [Fact]
+    public void Worker_of_the_daemons_own_release_is_reported_with_the_full_current_identity()
+    {
+        var slot = Slot(withDurableResult: false, live: true) with
+        {
+            WorkerReleaseId = RunnerReleaseIdentity.Current,
+            WorkerBinaryPath = RunnerReleaseIdentity.CurrentBinaryPath,
+        };
+
+        Assert.Equal(RunnerReleaseIdentity.CurrentIdentity,
+            Assert.Single(RunnerActiveAttemptReporter.Review([slot])).WorkerRelease);
+    }
+
+    [Fact]
+    public void Worker_of_an_unknown_release_is_reported_without_a_release()
+    {
+        var slot = Slot(withDurableResult: false, live: true);
+
+        Assert.Null(Assert.Single(RunnerActiveAttemptReporter.Review([slot])).WorkerRelease);
+        Assert.Null(RunnerReleaseIdentity.DescribeWorker(ReviewWorkerProvenancePolicy.Unknown, "unknown"));
+    }
+
     private PersistedReviewSlot Slot(bool withDurableResult, bool live)
     {
         var workerDirectory = Path.Combine(_root, Guid.NewGuid().ToString("N"));

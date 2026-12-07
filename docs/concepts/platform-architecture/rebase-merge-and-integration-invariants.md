@@ -226,7 +226,7 @@ merge-into-develop project=<p> job=<id> delivery=<ref> integration=<branch> stra
 | The project has no server checkout, or its integration base is missing after fetch | `server-checkout-missing` (the card offers checkout setup instead of reissue; once the checkout exists, `replayAvailable` is set and Retry integration replays the same delivery) |
 | The integration branch cannot be synchronized with origin (diverged, fetch or fast-forward failure) | `branch-sync-failed` |
 | `main` is not an ancestor of `develop`, so the release line cannot advance | `lineage-blocked` |
-| A mechanical rebase merged but its attribution could not be persisted; the merge was rolled back | `rebase-attribution-failed` |
+| A mechanical rebase merged but its attribution could not be persisted; the merge was rolled back | `rebase-attribution-failed` (the reason names the refusal, store and exception; a store I/O error is retried twice before rollback; after a successful rollback `replayAvailable` is set and Retry integration replays the same delivery, see [Rebase attribution failures](../task-integration-and-merge-workflow.md#rebase-attribution-failures-agt-4802)) |
 | The release source is not rebased onto `main` | `source-needs-rebase` (legacy records only; since AGT-3435 such a delivery is merged and the full suite runs on the merge result) |
 | `main` moved during each of the bounded full-suite runs on the merge result; the lane was rolled back | `release-line-moving` |
 | An exact branch, tip, or merge-result SHA cannot be resolved | `integration-ref-unresolved` |

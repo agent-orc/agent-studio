@@ -664,7 +664,45 @@ at most 4 members, within the material budget, never waiting for coding).
 Remote Review subjects retain the source coding host, and each claimed attempt
 retains its review host. A review claim on the coding host yields to another
 idle eligible review executor on a different host. When no such executor is
-idle, the same host claims immediately. Set
+idle, the same host claims immediately.
+
+**Idle means it can start soon (AGT-4803).** In the monolith a host counts as
+an idle alternative only when its heartbeat is fresh, its admission is open,
+its active review leases are below its parallelism, *and* no fresh telemetry
+reading (at most three minutes old) of any identity on that host says it is
+loaded. A host is loaded when its claim load gate is `closed`, or when its CPU
+is above the target load that `HostCapacityPolicy` applies to coding on that
+host (the identity's central target, default 80%; an `aggressive` ramp ignores
+the CPU target there and here). A host without a fresh reading counts as idle,
+as before. Example, 7 December 2026: runner-01 had 8 review slots, 9 review
+processes, load average 40.8 on 12 cores and a closed coding load gate. It
+still counted as idle, so kori-review, kori-review-2 and kori-review-3 (load
+4.5 on 28 cores) answered `different-review-host-preferred` from 09:52 to
+12:57 UTC and started no review. Under this rule runner-01 is loaded, and
+KORI's own review executors take KORI-coded reviews.
+
+**Bounded wait.** A review that yields keeps its yield start per attempt. When
+no other host has claimed it after `ReviewHostPlacementPolicy.PreferenceWait`
+(5 minutes), the coding host takes it. An idle host claims on its next poll,
+seconds after the review is queued, and a host that stops polling leaves the
+alternatives after the two-minute heartbeat window, so five minutes covers both
+with margin. The clock is in memory; a server restart restarts the wait. It
+never lifts a required separation.
+
+**Published reason.** Every same-host verdict carries a `placement`
+(`decision`, `reason`, `detail`, `codingHostId`, `yieldingSince`) in the claim
+answer: on the empty answer for `different-review-host-preferred` and
+`different-review-host-required`, and on the `claimed` answer when the coding
+host takes its own review. The admit reasons are
+`review-host-other-hosts-loaded` (the detail names each host and its gate or
+CPU fact), `review-host-preference-expired` and `review-host-no-other-host`.
+`GET /api/runner/auto-review-queue` lists the latest verdict of each pending
+or running attempt as `reviewPlacements`, and `studio-op why KEY` prints it
+for a card in Auto Review. The server logs `review-host-placement` when an
+attempt's verdict changes. The standalone Task Server still uses the
+slot-only check without the load rule or the bounded wait.
+
+Set
 `PUT /api/projects/{projectName}/review-host-requirement` with
 `{"required":true}` to require different hosts for that project. Its frozen
 review plan carries `requireDifferentHostFailureDomain`, so a same-host claim

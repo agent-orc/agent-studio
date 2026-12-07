@@ -206,7 +206,8 @@ async function createCards(ctx, file) {
 
 async function why(ctx, key, project) {
   const card = await readCard(ctx, key, project);
-  if (card.state !== lanes.ready) return result({ key, lane: card.state, reasons: [] }, `${key} is in ${card.state}; why applies to Ready cards.`);
+  if (card.state === lanes.autoReview) return whyReview(ctx, key, card);
+  if (card.state !== lanes.ready) return result({ key, lane: card.state, reasons: [] }, `${key} is in ${card.state}; why applies to Ready and Auto Review cards.`);
   const capacity = await ctx.client.request('GET', '/api/operator/coding-capacity');
   const pool = (capacity.projects ?? []).find(pool => sameKey(pool.project, project ?? card.projectName));
   const entry = (pool?.cards ?? capacity.fleet?.cards ?? []).find(item => sameKey(item.cardKey, keyOf(card)));
@@ -216,6 +217,23 @@ async function why(ctx, key, project) {
   if (!reasons.length) reasons.push({ class: 'unexplained', reason: 'No published blocker; claimable capacity is a snapshot, not a dispatch permit. Check runner mode and the next pickup tick.' });
   return result({ key, lane: card.state, reasons, slots: pool ? { total: pool.totalSlots, used: pool.usedSlots, free: pool.freeSlots } : null },
     reasons.map(reason => `${key} ${reason.class}: ${reason.reason}`).join('\n'));
+}
+
+// AGT-4803: the claim endpoint publishes why a review is held for another host
+// or taken by its coding host. The review queue snapshot carries the latest verdict.
+async function whyReview(ctx, key, card) {
+  const queue = await ctx.client.request('GET', '/api/runner/auto-review-queue');
+  const reasons = (queue.reviewPlacements ?? []).filter(item => sameKey(item.taskKey, keyOf(card))).map(item => ({
+    class: 'review-host', code: item.placement.reason, decision: item.placement.decision, attemptId: item.attemptId,
+    executorId: item.executorId, codingHost: item.placement.codingHostId, yieldingSince: item.placement.yieldingSince ?? null,
+    observedAt: item.observedAt, reason: item.placement.detail,
+  }));
+  if (queue.unclaimableReason && sameKey(queue.oldestPendingTaskKey, keyOf(card)))
+    reasons.push({ class: 'unclaimable', code: queue.unclaimableReason, attemptId: queue.oldestPendingAttemptId,
+      reason: (queue.unclaimableMissingCapabilities ?? []).join(', ') || queue.unclaimableReason });
+  if (!reasons.length) reasons.push({ class: 'unexplained', reason: 'No published review placement; no executor on the coding host has evaluated this review. Check the review queue and executor claims.' });
+  return result({ key, lane: card.state, reasons },
+    reasons.map(reason => `${key} ${reason.class}: ${reason.code ? `${reason.code}: ` : ''}${reason.reason}`).join('\n'));
 }
 
 async function raw(ctx, method, args) {
@@ -430,7 +448,7 @@ export function workingSetCommands(existing) {
       const data = await readClaims(ctx, options);
       return result(data, claimsText(data));
     }, { runner: 'string', since: 'string', card: 'string', limit: 'string' }),
-    why: command('why [KEY]: published dependency, dispatch, quota and slot blockers; without a key, the queue.', async (ctx, args, options) => {
+    why: command('why [KEY]: Ready blockers (dependency, dispatch, quota, slot) or the Auto Review host placement; without a key, the queue.', async (ctx, args, options) => {
       if (args.length > 1) throw usage('unexpected-argument', 'why [KEY]');
       if (!args.length) {
         const data = await readQueue(ctx, options.project);

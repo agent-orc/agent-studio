@@ -668,8 +668,9 @@
 <h2><span class="number">10</span> Offene Entscheidungen</h2>
 <p>WI-D1 stellt IP-D10 mit den geschärften Optionen neu. WI-D2 bis WI-D7 sind Teilentscheidungen. Jede Frage hat eine vorausgewählte Empfehlung; Umsetzungskarten arbeiten mit ihr, solange keine andere Antwort festgehalten ist.</p>
 
-<div class="decision" data-decision-id="wi-modell" data-decision-kind="single" data-decision-label="WI-D1 Workload-Identität (IP-D10 neu gestellt)">
+<div class="decision" data-decision-id="wi-modell" data-decision-kind="single" data-decision-label="WI-D1 Workload-Identität (IP-D10 neu gestellt)" data-decision-status="decided" data-selected-option-id="a1-stufenweise">
   <h3>WI-D1 · Wie weisen sich Aufträge, Hosts und Apps aus?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A1 (a1-stufenweise): decided by the Owner's acceptance of the concept on 2026-11-28 (AGT-3876); marked decided 2026-12-07 (AGT-3876, AGT-4340).</p>
   <label data-option-id="a1-stufenweise" data-option-label="A1 · Studio als Aussteller kurzlebiger JWT-SVIDs, SPIFFE-Namen ab Tag eins, Föderation wo das Ziel sie kann, SSH-Zertifikate für Server, mTLS und App-Identität später (Empfehlung)"><input type="radio" name="wi-modell" value="a1-stufenweise" checked><span><b>A1 · Studio als Aussteller, schrittweise (Empfehlung)</b><span class="d">Größter Gewinn je Aufwand, kein weiterer Dienst auf dem Einzelplatz, Weg zu SPIRE bleibt offen.</span></span></label>
   <label data-option-id="a2-spire" data-option-label="A2 · Volle SPIFFE-Infrastruktur mit SPIRE sofort"><input type="radio" name="wi-modell" value="a2-spire"><span><b>A2 · SPIRE sofort</b><span class="d">Vollständig, mit mTLS intern; zwei weitere Dienste je Installation und laufende Nachführung der Registrierungen.</span></span></label>
   <label data-option-id="b-gespeichert" data-option-label="B · Gespeicherte Schlüssel je Ziel, mit Schutz und Rotation"><input type="radio" name="wi-modell" value="b-gespeichert"><span><b>B · Gespeicherte Schlüssel</b><span class="d">Wenig Bauaufwand; jeder Schlüssel muss rotiert und geschützt werden, der Aufwand wächst mit jedem Ziel.</span></span></label>
@@ -677,47 +678,53 @@
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="wi-reihenfolge" data-decision-kind="single" data-decision-label="WI-D2 Reihenfolge der Einführung">
+<div class="decision" data-decision-id="wi-reihenfolge" data-decision-kind="single" data-decision-label="WI-D2 Reihenfolge der Einführung" data-decision-status="decided" data-selected-option-id="cloud-zuerst">
   <h3>WI-D2 · In welcher Reihenfolge?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option cloud-zuerst: decided by the Owner's acceptance of the concept on 2026-11-28 (AGT-3876); marked decided 2026-12-07 (AGT-3876, AGT-4340).</p>
   <label data-option-id="cloud-zuerst" data-option-label="Cloud-Deploy-Ziele zuerst (W1), dann Modell-APIs und SSH-Zertifikate (W2), Inventar parallel (W3), Hosts und Apps später (W4) (Empfehlung)"><input type="radio" name="wi-reihenfolge" value="cloud-zuerst" checked><span><b>Cloud-Ziele zuerst (Empfehlung)</b><span class="d">Produktion verliert zuerst ihre dauerhaften Schlüssel; der Cloud-Run-Adapter wartet bereits auf einen Aussteller.</span></span></label>
   <label data-option-id="modelle-zuerst" data-option-label="Modell-APIs zuerst, dann Cloud-Ziele"><input type="radio" name="wi-reihenfolge" value="modelle-zuerst"><span><b>Modell-APIs zuerst</b><span class="d">Trifft jeden Lauf heute; hängt aber davon ab, ob die CLIs den Austausch unterstützen, und hilft nur bei Konten mit API-Abrechnung.</span></span></label>
   <label data-option-id="hosts-zuerst" data-option-label="Host-Zertifikate und mTLS zuerst"><input type="radio" name="wi-reihenfolge" value="hosts-zuerst"><span><b>Hosts zuerst</b><span class="d">Ersetzt die 30-Tage-Bearer; SM-9 hat diese bereits gebunden und befristet, der Zusatzgewinn ist kleiner.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="wi-veroeffentlichung" data-decision-kind="single" data-decision-label="WI-D3 Veröffentlichung der öffentlichen Schlüssel">
+<div class="decision" data-decision-id="wi-veroeffentlichung" data-decision-kind="single" data-decision-label="WI-D3 Veröffentlichung der öffentlichen Schlüssel" data-decision-status="decided" data-selected-option-id="edge-oder-statisch">
   <h3>WI-D3 · Wo veröffentlicht Studio seine öffentlichen Schlüssel?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option edge-oder-statisch: decided by the Owner's acceptance of the concept on 2026-11-28 (AGT-3876); marked decided 2026-12-07 (AGT-3876, AGT-4340).</p>
   <label data-option-id="edge-oder-statisch" data-option-label="Über die Edge der Installation, ohne öffentliche Adresse als zwei statische Dateien bei einem HTTPS-Host nach Wahl; Upload der Schlüsselliste, wo das Ziel es erlaubt (Empfehlung)"><input type="radio" name="wi-veroeffentlichung" value="edge-oder-statisch" checked><span><b>Edge oder statisch, Upload als Rückfall (Empfehlung)</b><span class="d">Funktioniert für alle Ziele, auch auf dem Einzelplatz hinter NAT; enthält nur öffentliche Schlüssel.</span></span></label>
   <label data-option-id="nur-upload" data-option-label="Nur Upload der Schlüsselliste bei jedem Ziel"><input type="radio" name="wi-veroeffentlichung" value="nur-upload"><span><b>Nur Upload</b><span class="d">Nichts öffentlich; AWS und Azure bleiben außen vor, jeder Schlüsselwechsel muss zu jedem Ziel.</span></span></label>
   <label data-option-id="nur-oeffentlich" data-option-label="Föderation nur für Installationen mit eigener öffentlicher Adresse"><input type="radio" name="wi-veroeffentlichung" value="nur-oeffentlich"><span><b>Nur mit öffentlicher Adresse</b><span class="d">Einfacher; der Einzelplatz ohne Adresse bleibt bei gespeicherten Schlüsseln.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="wi-verwahrung" data-decision-kind="single" data-decision-label="WI-D4 Verwahrung des Signatur-Schlüssels">
+<div class="decision" data-decision-id="wi-verwahrung" data-decision-kind="single" data-decision-label="WI-D4 Verwahrung des Signatur-Schlüssels" data-decision-status="decided" data-selected-option-id="wie-kek-plus-kms">
   <h3>WI-D4 · Wo liegt der Signatur-Schlüssel?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option wie-kek-plus-kms: decided by the Owner's acceptance of the concept on 2026-11-28 (AGT-3876); marked decided 2026-12-07 (AGT-3876, AGT-4340).</p>
   <label data-option-id="wie-kek-plus-kms" data-option-label="Wie der Haupt-Schlüssel des Secret-Speichers (Schlüsselspeicher des Betriebssystems oder Datei außerhalb des Arbeitsbereichs), mit Adapter für KMS, HSM oder Vault Transit (Empfehlung)"><input type="radio" name="wi-verwahrung" value="wie-kek-plus-kms" checked><span><b>Wie der Haupt-Schlüssel, KMS als Adapter (Empfehlung)</b><span class="d">Einzelplatz ohne weiteren Dienst; Firmen geben die Signatur an ihr KMS ab und Studio sieht den Schlüssel nie.</span></span></label>
   <label data-option-id="immer-kms" data-option-label="Immer in einem externen KMS oder HSM"><input type="radio" name="wi-verwahrung" value="immer-kms"><span><b>Immer extern</b><span class="d">Stärkster Schutz; jede Installation braucht ein KMS.</span></span></label>
   <label data-option-id="datei" data-option-label="Als Datei im Datenverzeichnis von Studio"><input type="radio" name="wi-verwahrung" value="datei"><span><b>Datei bei den Daten</b><span class="d">Am einfachsten; mit jeder Sicherung oder Übernahme des Servers liegt er offen.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="wi-laufzeiten" data-decision-kind="single" data-decision-label="WI-D5 Laufzeiten">
+<div class="decision" data-decision-id="wi-laufzeiten" data-decision-kind="single" data-decision-label="WI-D5 Laufzeiten" data-decision-status="decided" data-selected-option-id="kurz">
   <h3>WI-D5 · Wie lange gelten Ausweise und Zugänge?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option kurz: decided by the Owner's acceptance of the concept on 2026-11-28 (AGT-3876); marked decided 2026-12-07 (AGT-3876, AGT-4340).</p>
   <label data-option-id="kurz" data-option-label="Ausweis 5 bis 10 Minuten, Ziel-Zugang höchstens 1 Stunde, SSH-Zertifikat für Deploys 5 Minuten, App-Identität 24 Stunden mit Erneuerung ab der Hälfte, Signatur-Schlüssel alle 90 Tage (Empfehlung)"><input type="radio" name="wi-laufzeiten" value="kurz" checked><span><b>Kurz (Empfehlung)</b><span class="d">Ein gestohlener Ausweis ist nach Minuten wertlos; Apps überstehen einen halben Tag ohne Studio.</span></span></label>
   <label data-option-id="mittel" data-option-label="Ausweis 1 Stunde, Ziel-Zugang 8 Stunden, SSH-Zertifikat 1 Stunde, App-Identität 7 Tage"><input type="radio" name="wi-laufzeiten" value="mittel"><span><b>Mittel</b><span class="d">Weniger Austausch und mehr Spielraum bei Ausfällen; ein gestohlener Zugang wirkt einen Arbeitstag lang.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="wi-rueckfall" data-decision-kind="single" data-decision-label="WI-D6 Gespeicherte Schlüssel als Rückfall">
+<div class="decision" data-decision-id="wi-rueckfall" data-decision-kind="single" data-decision-label="WI-D6 Gespeicherte Schlüssel als Rückfall" data-decision-status="decided" data-selected-option-id="sichtbar-mit-ablauf">
   <h3>WI-D6 · Was gilt für gespeicherte Schlüssel?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option sichtbar-mit-ablauf: decided by the Owner's acceptance of the concept on 2026-11-28 (AGT-3876); marked decided 2026-12-07 (AGT-3876, AGT-4340).</p>
   <label data-option-id="sichtbar-mit-ablauf" data-option-label="Erlaubt, wo ein Ziel keine Föderation kann; im Inventar als dauerhaft markiert, mit Halter, Ablauf, Rotationsplan und Warnung (Empfehlung)"><input type="radio" name="wi-rueckfall" value="sichtbar-mit-ablauf" checked><span><b>Sichtbarer Rückfall (Empfehlung)</b><span class="d">Nichts bricht; der Rest an dauerhaften Schlüsseln ist bekannt und hat einen Plan.</span></span></label>
   <label data-option-id="gesperrt-bei-foederation" data-option-label="Für Ziele mit Föderation gesperrt, sonst erlaubt"><input type="radio" name="wi-rueckfall" value="gesperrt-bei-foederation"><span><b>Gesperrt, wo Föderation geht</b><span class="d">Erzwingt den Umstieg; ein Ziel ohne erreichbaren Aussteller lässt sich dann nicht mehr bedienen.</span></span></label>
   <label data-option-id="frei" data-option-label="Frei wählbar ohne Kennzeichnung"><input type="radio" name="wi-rueckfall" value="frei"><span><b>Frei</b><span class="d">Kein Aufwand; dauerhafte Schlüssel bleiben unsichtbar.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="wi-app-laufzeit" data-decision-kind="single" data-decision-label="WI-D7 Geheimnisse gehosteter Apps">
+<div class="decision" data-decision-id="wi-app-laufzeit" data-decision-kind="single" data-decision-label="WI-D7 Geheimnisse gehosteter Apps" data-decision-status="decided" data-selected-option-id="erst-lieferung">
   <h3>WI-D7 · Wie kommen gehostete Apps an ihre Geheimnisse?</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option erst-lieferung: decided by the Owner's acceptance of the concept on 2026-11-28 (AGT-3876); marked decided 2026-12-07 (AGT-3876, AGT-4340).</p>
   <label data-option-id="erst-lieferung" data-option-label="Zunächst per Deploy wie in IP-D7 und Lieferweg 7.7; eigene Laufzeit-Identität der App in W4 (Empfehlung)"><input type="radio" name="wi-app-laufzeit" value="erst-lieferung" checked><span><b>Erst per Deploy, Identität in W4 (Empfehlung)</b><span class="d">Apps hängen im Betrieb nicht von Studio ab; der Deploy sieht die Werte weiterhin.</span></span></label>
   <label data-option-id="sofort-identitaet" data-option-label="Apps bekommen sofort eine eigene Laufzeit-Identität und holen ihre Werte selbst"><input type="radio" name="wi-app-laufzeit" value="sofort-identitaet"><span><b>Sofort eigene Identität</b><span class="d">Der Deploy sieht keine Werte mehr; jede App braucht dafür Unterstützung im Code oder einen Begleitprozess.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>

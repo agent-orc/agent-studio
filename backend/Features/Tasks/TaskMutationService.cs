@@ -864,6 +864,18 @@ public partial class TaskMutationService
         string folderPath,
         IReadOnlyList<RebasedCommitReplacement> replacements,
         ReviewSubjectRecord? seedEmptyChainFor = null)
+        => TryRecordMechanicalRebaseOnFolder(folderPath, replacements, seedEmptyChainFor).Persisted;
+
+    /// <summary>
+    /// <see cref="RecordMechanicalRebaseOnFolder"/> with the reason a refused
+    /// write was refused: the typed refusal, the store that refused it, and the
+    /// exception when the store threw (AGT-4802). The merge runner logs it and
+    /// retries a <see cref="MechanicalRebaseAttributionWrite.Transient"/> refusal.
+    /// </summary>
+    public MechanicalRebaseAttributionWrite TryRecordMechanicalRebaseOnFolder(
+        string folderPath,
+        IReadOnlyList<RebasedCommitReplacement> replacements,
+        ReviewSubjectRecord? seedEmptyChainFor = null)
     {
         var metadata = PrepareCommitMetadata(folderPath,
             replacements.SelectMany(item => new[]
@@ -873,9 +885,17 @@ public partial class TaskMutationService
             }).ToList());
         lock (TaskJsonFile.SyncRoot(folderPath))
         {
-            if (!Directory.Exists(folderPath) || replacements.Count == 0) return false;
-            var persisted = ReadPersistedCommitChain(folderPath);
-            if (persisted is null) return false;
+            if (!Directory.Exists(folderPath))
+                return MechanicalRebaseAttributionWrite.Refused(
+                    MechanicalRebaseAttributionRefusals.TaskFolderMissing, MechanicalRebaseAttributionStores.TaskFolder);
+            if (replacements.Count == 0)
+                return MechanicalRebaseAttributionWrite.Refused(
+                    MechanicalRebaseAttributionRefusals.NoReplacements, MechanicalRebaseAttributionStores.Replacements);
+            var persisted = ReadPersistedCommitChain(folderPath, out var readError);
+            if (persisted is null)
+                return MechanicalRebaseAttributionWrite.Refused(
+                    MechanicalRebaseAttributionRefusals.CommitChainUnreadable,
+                    MechanicalRebaseAttributionStores.TaskCommits, readError);
             if (persisted.Count == 0)
             {
                 persisted = SeedChainFromReviewedDelivery(folderPath, replacements, seedEmptyChainFor);
@@ -884,7 +904,9 @@ public partial class TaskMutationService
                     _logger.LogWarning(
                         "rebase-attribution-empty-chain folder={Folder} subject={Subject}: no reviewed delivery covers the replaced commits.",
                         folderPath, seedEmptyChainFor?.ResultSha ?? "(none)");
-                    return false;
+                    return MechanicalRebaseAttributionWrite.Refused(
+                        MechanicalRebaseAttributionRefusals.EmptyChainUnseeded,
+                        MechanicalRebaseAttributionStores.ReviewSubject);
                 }
             }
 
@@ -893,7 +915,9 @@ public partial class TaskMutationService
                     && !string.IsNullOrWhiteSpace(item.RebasedSha))
                 .GroupBy(item => item.OriginalSha, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.Last(), StringComparer.OrdinalIgnoreCase);
-            if (replacementByOriginal.Count == 0) return false;
+            if (replacementByOriginal.Count == 0)
+                return MechanicalRebaseAttributionWrite.Refused(
+                    MechanicalRebaseAttributionRefusals.NoReplacements, MechanicalRebaseAttributionStores.Replacements);
 
             var chain = new List<TaskCommitInfo>(persisted.Count + replacementByOriginal.Count);
             var derived = new List<TaskCommitInfo>();
@@ -926,9 +950,16 @@ public partial class TaskMutationService
                 });
             }
 
-            if (matched == 0) return false;
+            if (matched == 0)
+                return MechanicalRebaseAttributionWrite.Refused(
+                    MechanicalRebaseAttributionRefusals.NoChainCommitReplaced,
+                    MechanicalRebaseAttributionStores.TaskCommits);
             chain.AddRange(derived);
-            return WriteCommitState(folderPath, ApplyCommitMetadata(chain, metadata));
+            return WriteCommitState(folderPath, ApplyCommitMetadata(chain, metadata), out var writeError)
+                ? MechanicalRebaseAttributionWrite.Written
+                : MechanicalRebaseAttributionWrite.Refused(
+                    MechanicalRebaseAttributionRefusals.CommitStateWriteFailed,
+                    MechanicalRebaseAttributionStores.TaskCommits, writeError);
         }
     }
 
@@ -1348,7 +1379,16 @@ public partial class TaskMutationService
         List<TaskCommitInfo> chain,
         bool allowEmptyReplacement = false,
         Dictionary<string, object>? additionalFields = null)
+        => WriteCommitState(folderPath, chain, out _, allowEmptyReplacement, additionalFields);
+
+    private bool WriteCommitState(
+        string folderPath,
+        List<TaskCommitInfo> chain,
+        out Exception? error,
+        bool allowEmptyReplacement = false,
+        Dictionary<string, object>? additionalFields = null)
     {
+        error = null;
         try
         {
             // No-wipe guard: never shrink a non-empty persisted chain to empty.
@@ -1384,6 +1424,7 @@ public partial class TaskMutationService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to write commit state to {Folder}", folderPath);
+            error = ex;
             return false;
         }
     }
@@ -2005,7 +2046,11 @@ public partial class TaskMutationService
     }
 
     internal static List<TaskCommitInfo>? ReadPersistedCommitChain(string folderPath)
+        => ReadPersistedCommitChain(folderPath, out _);
+
+    internal static List<TaskCommitInfo>? ReadPersistedCommitChain(string folderPath, out Exception? error)
     {
+        error = null;
         try
         {
             var taskJsonPath = Path.Combine(folderPath, "task.json");
@@ -2044,6 +2089,7 @@ public partial class TaskMutationService
             SilentCatch.Note(
                 ex,
                 "TaskMutationService: best-effort persisted commit chain for generation union.");
+            error = ex;
             return null;
         }
     }

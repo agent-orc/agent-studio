@@ -193,6 +193,25 @@ public sealed class AcceptedIntegrationFailurePolicyTests
         Assert.False(failure.RebaseRecoveryAvailable);
     }
 
+    /// <summary>
+    /// AGT-4802: a rolled-back attribution write leaves the reviewed delivery
+    /// replayable with Retry integration; a failed rollback needs manual repair.
+    /// </summary>
+    [Theory]
+    [InlineData("Mechanical rebase attribution could not be persisted after 3 attempt(s) (x); develop was rolled back and nothing was pushed.", true)]
+    [InlineData("Mechanical rebase attribution could not be persisted after 3 attempt(s) (x) and rollback failed (boom); manual repair is required.", false)]
+    public void Classify_RebaseAttributionFailed_IsAnInfrastructureReplayUnlessRollbackFailed(string reason, bool replay)
+    {
+        var failure = AcceptedIntegrationFailurePolicy.Classify(
+            PipelineStepStatus.Failed, "error", reason, verdictSummary: null,
+            persistedCode: AcceptedIntegrationFailureCodes.RebaseAttributionFailed);
+
+        Assert.NotNull(failure);
+        Assert.Equal(replay, failure.ReplayAvailable);
+        Assert.Equal(RunFailureClass.Infrastructure, failure.FailureClass);
+        Assert.Equal(replay, RemoteDeliveryParkReason.ReplayableRebaseAttribution(reason) is not null);
+    }
+
     [Theory]
     [InlineData("Release source 'origin/task' is not a fast-forward of 'main'.")]
     [InlineData("Source or target branch moved after the pre-main test run; release merge was not attempted.")]

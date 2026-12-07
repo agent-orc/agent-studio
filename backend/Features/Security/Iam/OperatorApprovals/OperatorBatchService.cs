@@ -127,9 +127,12 @@ public sealed class OperatorBatchService(AccessSecurityStore store, TaskScannerS
     {
         var batch = store.DecideOperatorBatch(id, request, owner);
         if (!request.Approve) return batch;
-        using var scope = OperatorActorScope.Enter(new(batch.PrincipalId, batch.SessionId, batch.OwnerId)
-            { ApprovalId = batch.Id, ApprovedBy = owner.User.Id, BatchId = batch.Id });
-        // Do not forward the deciding human to the move path. The service account is the actor.
+        var actor = store.BatchExecutionActor(batch);
+        using var scope = OperatorActorScope.Enter(actor with { ApprovalId = batch.Id, ApprovedBy = owner.User.Id, BatchId = batch.Id });
+        // Do not forward the deciding human to the move path. The service account is the actor:
+        // an operator session, or an operator API token named service-account:<id> (AGT-4747).
+        // Studio executes the confirmed items itself, so the token's per-request attention
+        // lease does not apply; the item's revision snapshot guards against a changed card.
         var execution = new DefaultHttpContext { RequestServices = context.RequestServices };
         execution.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] = new ServiceAccountPrincipal(batch.PrincipalId,
             batch.PrincipalId, batch.SessionId, Operator: OperatorActorScope.Current);

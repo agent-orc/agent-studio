@@ -832,7 +832,7 @@
       </tbody>
     </table>
 
-    <div class="decision" id="pk1-gate-package" data-decision-id="pk1-gate-package" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="post-merge-window" data-decision-label="PK1 Gate package">
+    <div class="decision" id="pk1-gate-package" data-decision-id="pk1-gate-package" data-decision-kind="single" data-recommended-option-id="post-merge-window" data-decision-label="PK1 Gate package" data-decision-status="decided" data-decision-outcome="superseded">
       <h3>PK1 Gate package &middot; What does the gate test together?</h3>
       <label data-option-id="post-merge-window" data-option-label="G-B &middot; The post-merge T3 window; activate D1 for Agent Studio (recommended)"><input type="radio" name="pk1-gate-package" value="post-merge-window"><span><b>G-B &middot; The post-merge T3 window; activate D1 for Agent Studio (recommended)</b><span class="d">The full suite leaves every card's path; package size no longer costs waiting.</span></span></label>
       <label data-option-id="tune-pre-merge" data-option-label="G-A &middot; Tune the pre-merge batch"><input type="radio" name="pk1-gate-package" value="tune-pre-merge"><span><b>G-A &middot; Tune the pre-merge batch</b><span class="d">Develop stays green by construction; bigger batches cost hours of waiting at today's arrival rate.</span></span></label>
@@ -841,7 +841,7 @@
       <div data-comment="Comment (optional)"><textarea placeholder="Comment (optional)"></textarea></div>
     </div>
 <p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decision that testing strategy "fast" is the default for all projects (20./22.11.): every project tests after merge with affected tests per card, and the automatic two-hour fallback to pre-merge was removed (RT-1, AGT-4002).</p>
-    <div class="decision" id="pk2-switch" data-decision-id="pk2-switch" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="median-20" data-decision-label="PK2 Switch condition">
+    <div class="decision" id="pk2-switch" data-decision-id="pk2-switch" data-decision-kind="single" data-recommended-option-id="median-20" data-decision-label="PK2 Switch condition" data-decision-status="decided" data-decision-outcome="superseded">
       <h3>PK2 Switch condition &middot; When may Agent Studio switch to post-merge?</h3>
       <label data-option-id="median-20" data-option-label="A &middot; T1 replay median at most 20 min and p90 at most 30 min; 10 min stays the target (recommended)"><input type="radio" name="pk2-switch" value="median-20"><span><b>A &middot; T1 replay median at most 20 min and p90 at most 30 min; 10 min stays the target (recommended)</b><span class="d">T1 replaces about 71 minutes of two full suites, so even 20 minutes is a large gain.</span></span></label>
       <label data-option-id="median-10" data-option-label="B &middot; Keep the documented 10-minute median"><input type="radio" name="pk2-switch" value="median-10"><span><b>B &middot; Keep the documented 10-minute median</b><span class="d">Stricter; the switch may wait for further selection work.</span></span></label>
@@ -849,8 +849,9 @@
       <div data-comment="Comment (optional)"><textarea placeholder="Comment (optional)"></textarea></div>
     </div>
 <p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decision that testing strategy "fast" is the default (20./22.11.): the switch to post-merge testing no longer waits for a replay condition.</p>
-    <div class="decision" id="pk3-review-unit" data-decision-id="pk3-review-unit" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="dossier-wave" data-decision-label="PK3 Review package unit">
+    <div class="decision" id="pk3-review-unit" data-decision-id="pk3-review-unit" data-decision-kind="single" data-recommended-option-id="dossier-wave" data-decision-label="PK3 Review package unit" data-decision-status="decided" data-selected-option-id="dossier-wave">
       <h3>PK3 Review package unit &middot; Which cards share a review?</h3>
+      <p class="superseded-note"><strong>Decided by delivery.</strong> Option dossier-wave, built by S4 package review in shadow (ReviewPackageFormationService, runner/PackageReviewExecutor.cs); decided by delivery, working assumption confirmed 2026-12-07.</p>
       <label data-option-id="dossier-wave" data-option-label="A &middot; Cards of one Dossier (dossier.path); cards without a Dossier stay per card (recommended)"><input type="radio" name="pk3-review-unit" value="dossier-wave"><span><b>A &middot; Cards of one Dossier (<code>dossier.path</code>); cards without a Dossier stay per card (recommended)</b><span class="d">Shared intent and decisions; enables the cross-card consistency check.</span></span></label>
       <label data-option-id="same-area" data-option-label="B &middot; Cards that touch the same area"><input type="radio" name="pk3-review-unit" value="same-area"><span><b>B &middot; Cards that touch the same area</b><span class="d">Shared code context, unrelated intents.</span></span></label>
       <label data-option-id="time-window" data-option-label="C &middot; Time window"><input type="radio" name="pk3-review-unit" value="time-window"><span><b>C &middot; Time window</b><span class="d">Shared overhead only.</span></span></label>
@@ -880,14 +881,15 @@
       <p class="consequence">Consequence of the recommendation: settlement submits one fact per member through the existing decision library; lane rules are unchanged.</p>
       <div data-comment="Comment (optional)"><textarea placeholder="Comment (optional)"></textarea></div>
     </div>
-    <div class="decision" id="pk7-parallel" data-decision-id="pk7-parallel" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="parallel-4" data-decision-label="PK7 Aspect execution">
+    <div class="decision" id="pk7-parallel" data-decision-id="pk7-parallel" data-decision-kind="single" data-recommended-option-id="parallel-4" data-decision-label="PK7 Aspect execution" data-decision-status="decided" data-selected-option-id="parallel-4">
       <h3>PK7 Aspect execution &middot; Do Remote Review aspects run in parallel?</h3>
+      <p class="superseded-note"><strong>Decided by delivery.</strong> Option parallel-4, built by AGT-3424; decided by delivery, working assumption confirmed 2026-12-07.</p>
       <label data-option-id="parallel-4" data-option-label="X-B &middot; Parallel within one attempt, cap 4; tool commands first (recommended)"><input type="radio" name="pk7-parallel" value="parallel-4"><span><b>X-B &middot; Parallel within one attempt, cap 4; tool commands first (recommended)</b><span class="d">Wall time becomes the longest aspect; tokens unchanged.</span></span></label>
       <label data-option-id="serial" data-option-label="X-A &middot; Serial (today)"><input type="radio" name="pk7-parallel" value="serial"><span><b>X-A &middot; Serial (today)</b><span class="d">Predictable load; wall time is the sum.</span></span></label>
       <p class="consequence">Consequence of the recommendation: S3 changes the agent part of the command loop in <code>runner/RemoteReviewWorkspace.cs</code> and keeps checkpoints per aspect.</p>
       <div data-comment="Comment (optional)"><textarea placeholder="Comment (optional)"></textarea></div>
     </div>
-    <div class="decision" id="pk8-planner" data-decision-id="pk8-planner" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="settings-now" data-decision-label="PK8 Pre-merge planner">
+    <div class="decision" id="pk8-planner" data-decision-id="pk8-planner" data-decision-kind="single" data-recommended-option-id="settings-now" data-decision-label="PK8 Pre-merge planner" data-decision-status="decided" data-decision-outcome="superseded">
       <h3>PK8 Pre-merge planner &middot; Fix the batch planner?</h3>
       <label data-option-id="settings-now" data-option-label="A &middot; Settings now (overlap adjacent); code fixes only if a project stays pre-merge 30 days after S1 (recommended)"><input type="radio" name="pk8-planner" value="settings-now"><span><b>A &middot; Settings now (<code>overlap: adjacent</code>); code fixes only if a project stays pre-merge 30 days after S1 (recommended)</b><span class="d">No code for a mode that becomes the fallback.</span></span></label>
       <label data-option-id="code-now" data-option-label="B &middot; Fix C1, C3, C4, C5, C6 in code now"><input type="radio" name="pk8-planner" value="code-now"><span><b>B &middot; Fix C1, C3, C4, C5, C6 in code now</b><span class="d">Better batches for pre-merge projects; effort spent before need is shown.</span></span></label>

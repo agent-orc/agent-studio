@@ -307,6 +307,9 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
             return "The review verdict no longer matches the current delivery, so it cannot be accepted.";
         if (status?.Failure is { Code: AcceptedIntegrationFailureCodes.GitCommandTimeout, Reason: { } timeout })
             return RemoteDeliveryParkReason.ForGitCommandTimeout(timeout);
+        if (status?.Failure is { Code: AcceptedIntegrationFailureCodes.RebaseAttributionFailed, ReplayAvailable: true } attribution
+            && RemoteDeliveryParkReason.ReplayableRebaseAttribution(attribution.Reason) is { } replay)
+            return replay;
         var fact = category == "missing-delivery"
             ? "No delivery branch was found for this card, so its work cannot be integrated"
             : "The delivery could not be integrated";

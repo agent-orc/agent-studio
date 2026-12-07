@@ -146,9 +146,11 @@ public sealed partial class OperatorApprovalFlowTests
         using var factory = BuildFactory(("alpha-done", TaskStates.Completed), ("alpha-skip", TaskStates.Completed), ("alpha-stale", TaskStates.Completed));
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();
         var (agentId, _, unboundToken) = StartSession(factory, installationScope: true);
+        // AGT-4747: a session needs no elevated class to submit; the batch still needs 1 to 25 items.
         using (var unbound = BearerClient(factory, unboundToken))
-            await AssertRefused(unbound.PostAsJsonAsync(OperatorBatchEndpoints.SessionPath,
-                new SubmitOperatorBatchRequest("cards.archive-override", [], "owner-chat")), "batch-class-required");
+        using (var empty = await unbound.PostAsJsonAsync(OperatorBatchEndpoints.SessionPath,
+                   new SubmitOperatorBatchRequest("cards.archive-override", [], "owner-chat")))
+            Assert.Equal((HttpStatusCode.BadRequest, "batch-size-invalid"), (empty.StatusCode, await Error(empty)));
         var login = store.Login("first.owner", Password, "batch confirmation", CurrentCode());
         var human = store.AuthenticateSession(login.SessionToken)!;
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -158,6 +160,11 @@ public sealed partial class OperatorApprovalFlowTests
         store.VerifyStepUp(human, CurrentCode());
         store.ConfirmOperatorSignIn(new(start.UserCode, agentId, ["cards.archive-override", "cards.accept-override"], 8), human, "127.0.0.1");
         var issued = store.PollOperatorSignIn(start.PollHandle);
+        // AGT-4747: a batch waits at the level of its class's operation. The Owner raises the
+        // archive override to second-factor here, so deciding the batch needs a step-up.
+        store.VerifyStepUp(human, CurrentCode());
+        store.SetOperatorConfirmationLevel(OperatorOperationIds.CardArchiveOverride,
+            new SetOperatorConfirmationLevelRequest(OperatorConfirmationLevels.SecondFactor, null), human);
         using var agent = BearerClient(factory, issued.Token!);
         using var owner = await OwnerClientAsync(factory);
         async Task<HttpResponseMessage> SendBatch(string classId, params OperatorBatchItemRequest[] items)
@@ -224,6 +231,40 @@ public sealed partial class OperatorApprovalFlowTests
         var nonqualifying = await Submit("cards.accept-override", new OperatorBatchItemRequest("alpha-card", TaskStates.Completed, "Accept with reservation", "alpha", "Naming concern"));
         Assert.NotEqual(JsonValueKind.Null, nonqualifying.GetProperty("items")[0].GetProperty("refusal").ValueKind);
     }
+    /// <summary>
+    /// AGT-4747: an operator API token submits an override batch without a
+    /// terminal session or elevated class; at the default level click the
+    /// Owner confirms it with a click, and the card timeline names the token.
+    /// </summary>
+    [Fact]
+    public async Task An_operator_token_submits_a_batch_the_owner_confirms_with_a_click()
+    {
+        using var factory = BuildFactory(("alpha-done", TaskStates.Completed));
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var ownerId = store.ListUsers().Single(user => user.Username == "first.owner").Id;
+        var (_, secret) = store.CreateApiToken(new CreateApiTokenRequest("ops token", StudioRoles.Operator, ["alpha"]), ownerId);
+        var actor = store.AuthenticateServiceAccount(secret, recordOperatorUse: false)!.ActorId;
+        using var agent = BearerClient(factory, secret);
+        using var owner = await OwnerClientAsync(factory);
+
+        var batch = await ReadOk(agent.PostAsJsonAsync(OperatorBatchEndpoints.SessionPath, new SubmitOperatorBatchRequest("cards.archive-override",
+            [new OperatorBatchItemRequest("alpha-done", TaskStates.Archive, "Duplicate without delivery", "alpha")], "owner-chat")));
+        var id = batch.GetProperty("id").GetString()!;
+        Assert.Equal((OperatorConfirmationLevels.Click, actor),
+            (batch.GetProperty("level").GetString(), batch.GetProperty("actor").GetString()));
+        Assert.Equal(JsonValueKind.Null, batch.GetProperty("items")[0].GetProperty("refusal").ValueKind);
+
+        // A click: no step-up.
+        var result = await ReadOk(owner.PostAsJsonAsync($"/api/auth/iam/operator-batches/{id}/decide", new { selected = new[] { 0 } }));
+        Assert.Equal(("confirmed", "executed"),
+            (result.GetProperty("state").GetString(), result.GetProperty("items")[0].GetProperty("state").GetString()));
+        Assert.Equal(TaskStates.Archive, CardState(factory, "alpha-done"));
+        Assert.Equal("confirmed", (await ReadOk(agent.GetAsync(OperatorBatchEndpoints.SessionPath + "/" + id))).GetProperty("state").GetString());
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob("alpha-done", ProjectPath("alpha"))!;
+        var entry = Assert.Single(factory.Services.GetRequiredService<TimelineLog>().ReadAll(card.FolderPath), evt => evt.Kind == "archive_override");
+        Assert.Equal((actor, id), (entry.Actor, entry.Details!["batchId"]));
+    }
+
     /// <summary>
     /// AGT-4743: the 06.12.2026 batch showed every item as unselectable with a
     /// generic text and "Source: Not stated". Each item now names its real

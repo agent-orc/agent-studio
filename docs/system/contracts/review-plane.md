@@ -61,6 +61,20 @@ Operations feed. The Task Server records the repair in the workspace under
 replays unfinished writes after restart. Both logs recognize the same receipt
 ID, and the watchdog removes the pending record after both writes succeed.
 
+## Host placement in the claim answer (AGT-4803)
+
+`ReviewClaimResponse.placement` (`ReviewHostPlacementDto`) is optional and
+additive. The monolith sets it when the claiming executor shares the review's
+coding host: on an empty answer with reason `different-review-host-preferred`
+or `different-review-host-required`, and on a `claimed` answer for the coding
+host's own review. It carries `decision` (`admit`, `yield-to-other-host`,
+`wait-for-required-host`), `reason` (one of `ReviewHostPlacementReasons`),
+`detail`, `codingHostId` and `yieldingSince`. A claim on another host, and
+every standalone Task Server answer, omit it. Executors need not read it; the
+empty answer's `message` repeats `detail`, so the runner's empty-claim log
+names the idle or loaded hosts. The rules are in
+[review.md](../domains/review.md#review-host-placement-d19-a-agt-3069).
+
 ## Package subjects (AGT-3400 S4)
 
 `contracts/TaskServer.Contracts/ReviewPackageContracts.cs` pins review subject
