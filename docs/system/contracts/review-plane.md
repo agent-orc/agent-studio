@@ -210,6 +210,11 @@ The file-backed endpoint has these durable and asynchronous parts:
    repair `review-evidence-projection-failed` at once, without retries. Failure
    count, next attempt time, completion, and repair reason are journaled.
    A projection over 30s logs `remote-review-evidence-projection-slow`.
+   While the `ReviewReport` transition selects Engine, the worker writes only
+   the grade markdown and artifact files (with the same retry schedule) and
+   leaves the shared projection and the journal's completion to the Monolith
+   owner (AGT-4801). The review projection reads the grade markdown, so an
+   engine-settled card still lists its attempts.
 
 `RemoteReviewSettlementReconciler` scans current settled attempts at startup
 and every 30 seconds. It restores a missing delivery sidecar from the journal,
@@ -226,6 +231,11 @@ A repair is logged once per task and review generation, not on every tick. An
 archived card has no lane continuation: once its current review reconciles to
 `Complete`, `NoWork` or `Repair`, ordinary ticks skip it until a new review
 generation appears; a restarted process reconciles the whole archive once.
+While `ReviewReport` selects Engine the reconciler replays nothing. Each tick
+instead writes the missing grade markdown of every journaled report the
+attempt authority accepted, current or superseded, and nothing else
+(AGT-4801). A task is checked again only when its current review generation
+changes.
 The integration coordinator checks the review generation again when a queued
 delivery starts, after any wait behind another delivery. For a review-driven
 delivery it also checks that the card is still in `4-auto-review` and that the

@@ -494,6 +494,15 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Contains(pending.AttemptId, rejection!.Reason);
         Assert.Contains(pending.CompletionPendingSince!.Value.ToString("O"), rejection.Reason);
         Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, TaskKey)));
+
+        // AGT-4780: the operator reads both decisions of this claim over the route, not the log.
+        using var decisions = JsonDocument.Parse(await http.GetStringAsync(
+            $"/api/operator/claim-decisions?runner={RunnerId}&sinceSeconds=900"));
+        var entries = decisions.RootElement.GetProperty("decisions").EnumerateArray()
+            .Select(entry => (Kind: entry.GetProperty("kind").GetString(), Task: entry.GetProperty("taskKey").GetString(),
+                Code: entry.GetProperty("code").GetString())).ToArray();
+        Assert.Contains(("rejected", (string?)first, (string?)RemoteDispatchRejection.CompletionPendingCode), entries);
+        Assert.Contains(("claimed", (string?)secondKey, (string?)null), entries);
     }
 
     [Fact]

@@ -236,10 +236,12 @@ public sealed class RemoteReviewEvidenceProjectionWorker : BackgroundService
     /// <summary>Processes one queued projection. Exposed for deterministic tests.</summary>
     internal async Task ProcessAsync(RemoteReviewEvidenceProjectionRequest request, CancellationToken ct)
     {
-        if (_configuration is not null && MonolithTransitionSwitch.For(_configuration, "ReviewReport")
-            == OrchestrationExecutionMode.Engine) return;
+        // AGT-4801: while the engine owns ReviewReport this worker still writes
+        // the attempt-named grade file, the inert record the review projection
+        // reads. It skips the cause breakers and the shared task projection.
+        var engineOwned = EngineOwnsReviewReport();
         var settledProbe = _authority.GetReview(request.AttemptId);
-        if (settledProbe is { Outcome: ReviewTerminalOutcome.Pass, TerminalAt: not null }
+        if (!engineOwned && settledProbe is { Outcome: ReviewTerminalOutcome.Pass, TerminalAt: not null }
             && settledProbe.Reports.Any(report => report.AuthorityStatus == AttemptWriteStatus.Accepted))
             _causeBreakers?.ObserveGreen(settledProbe.TaskKey, settledProbe.AttemptId);
 
@@ -266,7 +268,7 @@ public sealed class RemoteReviewEvidenceProjectionWorker : BackgroundService
         var current = _authority.GetTaskProjection(entry.TaskKey).CurrentReviewAttempt;
         if (current is null || !RemoteReviewSettlementPolicy.MatchesAcceptedReview(entry, current))
             return;
-        if (current.Outcome == ReviewTerminalOutcome.Pass)
+        if (!engineOwned && current.Outcome == ReviewTerminalOutcome.Pass)
             _causeBreakers?.ObserveGreen(current.TaskKey, current.AttemptId);
         if (entry.EvidenceComplete || entry.RepairReason is not null) return;
 
@@ -287,8 +289,13 @@ public sealed class RemoteReviewEvidenceProjectionWorker : BackgroundService
             // successor created during this work is never overwritten.
             ct.ThrowIfCancellationRequested();
             BeforeFencedProjection?.Invoke();
-            if (_configuration is not null && MonolithTransitionSwitch.For(_configuration, "ReviewReport")
-                == OrchestrationExecutionMode.Engine) return;
+            if (EngineOwnsReviewReport())
+            {
+                _logger.LogInformation(
+                    "remote-review-evidence-grade-only attempt={AttemptId} task={TaskKey} reason=engine-owns-review-report",
+                    request.AttemptId, request.TaskKey);
+                return;
+            }
             if (!_authority.TryApplyForCurrentReview(current.AttemptId, () => _projector.Project(
                     task,
                     current,
@@ -381,6 +388,10 @@ public sealed class RemoteReviewEvidenceProjectionWorker : BackgroundService
                 request.AttemptId, request.TaskKey);
         }
     }
+
+    private bool EngineOwnsReviewReport()
+        => _configuration is not null && MonolithTransitionSwitch.For(_configuration, "ReviewReport")
+            == OrchestrationExecutionMode.Engine;
 
     /// <summary>Failures a later pass can outlive: disk, permission and timeout faults.</summary>
     private static bool IsTransient(Exception exception)

@@ -1,3 +1,4 @@
+import net from 'node:net';
 import { signFromAgent, stopAgent } from './agent.mjs';
 import { CredentialError } from './credential.mjs';
 import { EXIT, httpExitCode } from './exit-codes.mjs';
@@ -16,23 +17,33 @@ export class OperationError extends Error {
   }
 }
 
-function isLoopback(hostname) {
-  return hostname === 'localhost' || hostname === '::1' || hostname === '[::1]' || /^127\./.test(hostname);
+/**
+ * A URL host name that is a loopback address: exactly `localhost`, `::1`, or
+ * an IPv4 literal in 127.0.0.0/8. A DNS name such as `127.example.com` is not.
+ */
+export function isLoopback(hostname) {
+  if (hostname === 'localhost' || hostname === '::1' || hostname === '[::1]') return true;
+  return net.isIPv4(hostname) && Number(hostname.split('.')[0]) === 127;
 }
 
 /**
  * The HTTP client of one invocation. Every request carries the bearer from
  * the token file, when there is one, and the client attribution header. A
- * token goes only over HTTPS or to a loopback address; a networked origin
- * without a token file is refused before the first request.
+ * token goes only to the origin it belongs to (`origin`), and only over HTTPS
+ * or to a loopback address; a networked origin without a token file is
+ * refused before the first request.
  */
 export class StudioClient {
-  constructor({ url, credential, clientId, anonymous = false, configDir }) {
+  constructor({ url, credential, clientId, anonymous = false, configDir, origin = null }) {
     let base;
     try { base = new URL(url); }
     catch { throw new OperationError('invalid-url', `The Studio URL "${url}" is not a URL.`, { exitCode: EXIT.USAGE }); }
     if (base.protocol !== 'http:' && base.protocol !== 'https:')
       throw new OperationError('invalid-url', 'The Studio URL must use HTTP or HTTPS.', { exitCode: EXIT.USAGE });
+    if (origin !== null && base.origin !== origin)
+      throw new CredentialError('origin-mismatch', credential
+        ? `The credential belongs to ${origin}, not ${base.origin}. Change the origin only through "url" in studio-op.json${credential.kind === 'operator-session' ? ', then run studio-op login' : ''}.`
+        : `studio-op.json binds the sign-in to ${origin}, not ${base.origin}. Change the origin only through "url" in studio-op.json.`);
     const loopback = isLoopback(base.hostname);
     if (credential && base.protocol === 'http:' && !loopback)
       throw new CredentialError('token-requires-https', 'A token is sent only over HTTPS or to a loopback address.');

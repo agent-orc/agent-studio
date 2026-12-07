@@ -115,6 +115,9 @@ async function fixture(t) {
       ? send(409, { error: 'watcher-lease-lost', holder: 'owner' }) : send(200, {});
     if (route === '/api/operator/watcher/lease/watch-1' && req.method === 'DELETE') { state.watcher = false; return send(200, {}); }
     if (route === '/api/operator/log') return send(200, {});
+    if (route === '/api/auth/operator-session/batches' && req.method === 'POST')
+      return send(200, { id: 'opb_1', state: 'executed', items: body.items.map(item =>
+        ({ request: item, state: 'executed', resultReason: 'Owner confirmed' })) });
     if (route === '/api/echo') return send(200, { method: req.method, body, echoed: token });
     if ((route === '/api/tasks' || route === '/api/tasks/') && req.method === 'POST') {
       const key = `DEMO-${cards.size + 1}`;
@@ -162,6 +165,9 @@ async function fixture(t) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
+  // The config url is the origin every credential belongs to; STUDIO_OP_URL below only repeats it.
+  fs.mkdirSync(path.join(home, '.config', 'agent-studio'), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(home, '.config', 'agent-studio', 'studio-op.json'), JSON.stringify({ url }));
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); fs.rmSync(home, { recursive: true, force: true }); });
   async function run(args, { json = true, env = {}, config = false } = {}) {
     let stdout = '', stderr = '';
@@ -352,6 +358,27 @@ test('top preserves requested order; bulk acceptance and moves report completed 
   assert.equal(accepted.code, 0); assert.equal(accepted.data.items.length, 2);
 });
 
+test('accept --batch submits the override batch with or without a card key (AGT-4801)', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'items.json');
+  fs.writeFileSync(file, JSON.stringify([{ card: 'DEMO-4', project: 'Demo', reason: 'All review commands passed.',
+    reservation: 'The review projection shows no attempt.' }]));
+  for (const keys of [[], ['DEMO-4']]) {
+    f.requests.length = 0;
+    const output = await f.run(['accept', ...keys, '--batch', file, '--source', 'owner-chat']);
+    assert.equal(output.code, 0, output.stderr);
+    assert.equal(output.data.state, 'executed');
+    const posts = f.requests.filter(req => req.route === '/api/auth/operator-session/batches');
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].body.class, 'cards.accept-override');
+    assert.equal(posts[0].body.instructionSource, 'owner-chat');
+    assert.deepEqual(posts[0].body.items.map(item => [item.card, item.targetLane]), [['DEMO-4', '6-completed']]);
+    // The batch never takes the per-card acceptance path.
+    assert.ok(!f.requests.some(req => req.route.startsWith('/api/tasks/')));
+  }
+  assert.equal((await f.run(['accept'])).code, 2);
+});
+
 test('bulk create validates local references and cycles before any writes and reports partial create keys', async t => {
   const f = await fixture(t);
   const file = path.join(f.home, 'invalid.json');
@@ -379,7 +406,8 @@ test('origin and token configuration support env, explicit file, and config-rela
   assert.equal((await f.run(['quota'], { config: true, env: { AGENT_STUDIO_API_TOKEN: f.token } })).code, 0);
   assert.equal((await f.run(['quota', '--config', config], { config: true })).code, 0);
   assert.equal(fs.readFileSync(f.tokenFile, 'utf8'), f.token);
-  assert.deepEqual(fs.readdirSync(f.home).sort(), ['connection.json', 'credential', 'prompt.md']);
+  assert.deepEqual(fs.readdirSync(f.home).sort(), ['.config', 'connection.json', 'credential', 'prompt.md']);
+  assert.deepEqual(fs.readdirSync(path.join(f.home, '.config', 'agent-studio')), ['studio-op.json']);
   const invalid = await f.run(['post', 'https://elsewhere.invalid/api/echo', '{}']);
   assert.equal(invalid.code, 2); assert.match(invalid.data.message, /API path/);
 });

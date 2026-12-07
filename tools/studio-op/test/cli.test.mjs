@@ -20,10 +20,12 @@ const token = fakeToken();
 const outputs = [];
 let studio;
 
-function makeHome(value = token) {
+function makeHome(value = token, url = studio.url) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-op-home-'));
   const folder = path.join(home, '.config', 'agent-studio');
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  // The config url is the origin the credential belongs to.
+  fs.writeFileSync(path.join(folder, 'studio-op.json'), JSON.stringify({ url }));
   if (value !== null) {
     const file = path.join(folder, 'operator-token');
     writePrivateFile(file, value + '\n');
@@ -32,7 +34,7 @@ function makeHome(value = token) {
 }
 
 function environment(home, extra = {}) {
-  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, STUDIO_OP_URL: studio.url, ...extra };
+  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, ...extra };
   if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
   return env;
 }
@@ -277,8 +279,8 @@ test('preflight names its blockers and exits with the preflight code', async () 
   const blocked = await startFakeStudio({ preflightBlockers: [
     { code: 'pending-push', project: 'Demo App', subject: 'DEMO-7', detail: 'Push pending for 9 minutes.' }] });
   try {
-    const home = makeHome();
-    const result = await run(['preflight', 'restart'], { home, env: { STUDIO_OP_URL: blocked.url } });
+    const home = makeHome(token, blocked.url);
+    const result = await run(['preflight', 'restart'], { home });
     assert.equal(result.code, 8);
     assert.match(result.stdout + result.stderr, /pending-push.*DEMO-7/s);
   } finally { await blocked.close(); }
@@ -358,6 +360,37 @@ test('accepts the named environment token and refuses secret arguments before re
   assert.equal(argument.code, 3);
   assert.equal(argument.json.error, 'token-argument-refused');
   assert.equal(studio.requests.length, afterEnvironment);
+});
+
+test('a credential goes only to its config origin: --url and STUDIO_OP_URL elsewhere are refused before any request', async () => {
+  const other = await startFakeStudio({});
+  try {
+    const before = studio.requests.length;
+    for (const [args, env] of [
+      [['triage', '--url', other.url, '--json'], {}],
+      [['snap', '--json'], { STUDIO_OP_URL: other.url }],
+      [['triage', '--url', other.url, '--json'], { STUDIO_OP_TOKEN: token }],
+    ]) {
+      const result = await run(args, { home: makeHome(env.STUDIO_OP_TOKEN ? null : token), env });
+      assert.equal(result.code, 3, result.stdout + result.stderr);
+      assert.equal(result.json.error, 'origin-mismatch');
+      assert.ok(result.json.message.includes(studio.url) && result.json.message.includes(other.url), result.json.message);
+    }
+    const status = await run(['auth', 'status', '--url', other.url, '--json'], { home: makeHome() });
+    assert.equal(status.code, 3);
+    assert.equal(status.json.server.error, 'origin-mismatch');
+    assert.equal(other.requests.length, 0, 'the other Studio received no request');
+    assert.equal(studio.requests.length, before, 'nothing was sent to the own Studio either');
+
+    const invalid = await run(['snap', '--url', 'https://example.invalid', '--json'], { home: makeHome() });
+    assert.equal(invalid.code, 3);
+    assert.equal(invalid.json.error, 'origin-mismatch');
+
+    // Repeating the config origin is still accepted.
+    const repeated = await run(['triage', '--url', `${studio.url}/`, '--json'], { home: makeHome(), env: { STUDIO_OP_URL: studio.url } });
+    assert.equal(repeated.code, 0, repeated.stdout + repeated.stderr);
+    assert.equal((await run(['auth', 'status', '--json'], { home: makeHome() })).json.credential.origin, studio.url);
+  } finally { await other.close(); }
 });
 
 test('refuses a token file readable by others', async () => {
