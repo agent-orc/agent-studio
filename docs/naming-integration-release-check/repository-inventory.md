@@ -199,7 +199,7 @@ backend.Tests/Runner/CompletionGateTests.cs	CompletionGateTests	C-review	-	-	-	-
 backend.Tests/Cross/ComposeRenderGateTests.cs	ComposeRenderGateTests	C-review	40,61,118,134-136,150,163,170,172-174,176,206-208,299,303,310,315-316,321	-	-	-	13,15,18,37,46,50,54,59,69,81-82,87,90,94,97,99,112,116,120,132,137,146,158,193,197,202,210,231,272,317	-	-	-	-
 backend.Tests/Pipeline/ConceptDeliveryPostStepsTests.cs	-	-	-	-	-	-	92	-	-	-	-
 backend.Tests/Agents/ConceptDocsServiceTests.cs	-	-	-	-	-	-	-	-	-	-	11,59
-backend.Tests/Pipeline/ConceptPipelineTests.cs	-	-	-	-	-	-	467,706,742	-	-	-	575,676
+backend.Tests/Guards/ReviewRequired/ConceptPipelineTests.cs	-	-	-	-	-	-	467,706,742	-	-	-	575,676
 backend.Tests/Pipeline/ConceptPlacementRetryTests.cs	-	-	16,68,263,273,283,341,344,346-347,353-354	-	-	-	-	-	-	-	-
 backend.Tests/Pipeline/ConnectorLaunchEnvironmentTests.cs	-	-	-	-	-	-	-	-	-	-	22,25
 backend.Tests/Operations/ConnectorNegativeMatrixTests.cs	-	-	-	-	-	-	-	-	-	-	17
@@ -399,7 +399,7 @@ backend.Tests/Gates/OperatorBatchTriageTests.cs	-	-	25-26,231,268,360,363,368,37
 backend.Tests/Tasks/OperatorCandidateVerificationEndpointTests.cs	-	-	99,207,229	-	-	-	-	-	-	-	-
 backend.Tests/Operations/OperatorCandidateVerificationTests.cs	-	-	112	-	-	-	-	-	-	-	-
 backend.Tests/Orchestration/OperatorDecisionPolicyTests.cs	-	-	197,230,244,332,334-335,338,341	-	-	-	-	-	335	-	115,143,241-242,251,275,323
-backend.Tests/Orchestration/OperatorDecisionPublisherTests.cs	-	-	37,40,54,66,74,132,134,142,229,231-232,237,243,245-246,249-250	-	-	-	-	-	246	-	103,233
+backend.Tests/Guards/ReviewRequired/OperatorDecisionPublisherTests.cs	-	-	37,40,54,66,74,132,134,142,229,231-232,237,243,245-246,249-250	-	-	-	-	-	246	-	103,233
 backend.Tests/Operations/OperatorListenerEffectfulReadTests.cs	-	-	-	-	-	-	-	-	-	-	126
 backend.Tests/Guards/OperatorOperationCatalogInventoryTests.cs	-	-	-	-	-	-	-	-	-	-	46,55,133,139-142,171
 backend.Tests/Operations/OperatorPolicyTests.cs	-	-	-	-	-	-	-	-	-	-	176-177,180,188,190,193,195,200
@@ -495,7 +495,7 @@ backend.Tests/Runner/RemoteRunnerEndToEndTests.cs	-	-	1402,1404,4137,4139,4144,4
 backend.Tests/Runner/RemoteRunnerInvariantTests.cs	-	-	-	-	-	4,41,43	-	-	-	-	63-64,67,74,78
 backend.Tests/Tasks/RemoteUsageLedgerTimelineTests.cs	-	-	284	-	-	-	-	-	-	-	350,374
 backend.Tests/Pipeline/ReviewBaselineTests.cs	-	-	416	-	-	-	272,282	-	-	-	-
-backend.Tests/Runner/ReviewClaimCapabilityRegistrationTests.cs	-	-	-	-	-	-	158	-	-	-	-
+backend.Tests/Guards/ReviewRequired/ReviewClaimCapabilityRegistrationTests.cs	-	-	-	-	-	-	158	-	-	-	-
 backend.Tests/Cross/ReviewCommandVerdictPolicyTests.cs	-	-	48,167	-	-	-	-	-	-	-	25
 backend.Tests/Pipeline/ReviewDecisionOrchestratorCompletionGateTests.ProjectDefinition.cs	ReviewDecisionOrchestratorCompletionGateTests	C-review	25-26,55-56	-	-	-	8-9,11,14,28,34,43,57,61	-	-	-	-
 backend.Tests/Pipeline/ReviewDecisionOrchestratorCompletionGateTests.Strategy.cs	ReviewDecisionOrchestratorCompletionGateTests	C-review	11-12,15	-	-	-	5,8,10,18	-	-	-	-

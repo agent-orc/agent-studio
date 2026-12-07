@@ -1,29 +1,8 @@
 [
   {
-    "suite": "backend-pipeline-routine",
-    "paths": ["*"],
-    "requiredClasses": ["AgentStudio.Tests.ConceptPipelineTests"]
-  },
-  {
     "suite": "backend-gates-routine",
     "paths": ["*"],
     "category": "ReviewBase"
-  },
-  {
-    "suite": "backend-runner-routine",
-    "paths": ["*"],
-    "category": "ReviewBase",
-    "requiredClasses": [
-      "AgentStudio.Tests.ReviewClaimCapabilityRegistrationTests",
-      "AgentStudio.Tests.QuotaFallbackCrossPathTests",
-      "AgentStudio.Tests.PrivateRepositoryReviewClaimTests",
-      "AgentStudio.Tests.MonolithOrchestrationEndpointTests"
-    ]
-  },
-  {
-    "suite": "backend-orchestration-routine",
-    "paths": ["*"],
-    "requiredClasses": ["AgentStudio.Tests.OperatorDecisionPublisherTests"]
   },
   {
     "suite": "backend-tasks-routine",
@@ -38,9 +17,16 @@
   {
     "suite": "backend-guards-routine",
     "paths": ["*"],
+    "category": "ReviewBase",
     "requiredClasses": [
       "AgentStudio.Tests.CliInvocationCentralizationGuardTests",
-      "AgentStudio.Tests.WikiPathCentralizationGuardTests"
+      "AgentStudio.Tests.WikiPathCentralizationGuardTests",
+      "AgentStudio.Tests.OperatorDecisionPublisherTests",
+      "AgentStudio.Tests.ConceptPipelineTests",
+      "AgentStudio.Tests.ReviewClaimCapabilityRegistrationTests",
+      "AgentStudio.Tests.QuotaFallbackCrossPathTests",
+      "AgentStudio.Tests.PrivateRepositoryReviewClaimTests",
+      "AgentStudio.Tests.MonolithOrchestrationEndpointTests"
     ]
   },
   {

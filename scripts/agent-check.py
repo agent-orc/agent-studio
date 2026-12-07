@@ -61,11 +61,14 @@ VERIFY_TEMP_ROOT = Path("/tmp")
 
 
 def backend_projects():
-    """The backend test projects: one before the split of AGT-4750, one per area after it."""
+    """The backend test projects: one before the split of AGT-4750, one per area after it.
+    After the split the root holds only the review compatibility entry, which runs the
+    Guards project again."""
     folder = ROOT / BACKEND_TESTS
     found = sorted(path.relative_to(ROOT) for path in folder.rglob("*.csproj")
                    if not {"bin", "obj"} & set(path.relative_to(folder).parts))
-    return found or [BACKEND_TESTS / "OrchestratorApi.Tests.csproj"]
+    split = [project for project in found if project.parent != BACKEND_TESTS]
+    return split or found or [BACKEND_TESTS / "OrchestratorApi.Tests.csproj"]
 
 
 def project_aliases():

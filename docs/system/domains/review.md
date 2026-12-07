@@ -1587,7 +1587,7 @@ budget.
 Operator setup: [linux-runner-host.md](../../operations/setup/linux-runner-host.md#private-repositories).
 Tests: `runner.Tests/ReviewPrivateRepositoryTests.cs` (clone through a local
 Basic-auth smart-HTTP server), `runner.Tests/ReviewRepositoryAccessPolicyTests.cs`,
-`backend.Tests/Runner/PrivateRepositoryReviewClaimTests.cs`,
+`backend.Tests/Guards/ReviewRequired/PrivateRepositoryReviewClaimTests.cs`,
 `backend.Tests/Cross/GitHubAppBrokerTests.cs`, and
 `task-server.Tests/RemoteReviewAuthorityTests.PrivateRepository.cs`.
 

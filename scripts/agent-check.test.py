@@ -817,6 +817,8 @@ class AgentCheckTests(unittest.TestCase):
             (folder / f"OrchestratorApi.{name}.Tests.csproj").write_text("<Project />")
             (folder / "obj" / "Stale.csproj").write_text("<Project />")
             (folder / f"{name}.cs").write_text(f"namespace AgentStudio.Tests;\n{source}\n")
+        # The review compatibility entry in the root is no backend project of its own.
+        (checkout / "backend.Tests" / "OrchestratorApi.Tests.csproj").write_text("<Project />")
         return checkout
 
     def test_split_backend_projects_get_area_aliases_and_guards_run_in_the_guards_project(self):

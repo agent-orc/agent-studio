@@ -15,7 +15,10 @@ namespace AgentStudio.Tests.Architecture;
 /// compiles into every project (a module initializer) must sit outside every
 /// project folder. With the split layout the guard also keeps
 /// guard tests in the Guards project, which <c>agent-check guards</c> runs, and
-/// keeps the Guards project referencing every other backend test project.
+/// keeps the Guards project referencing every other backend test project. A
+/// project without an SDK (the review compatibility entry
+/// <c>backend.Tests/OrchestratorApi.Tests.csproj</c>) has no compile glob and
+/// owns no source.
 /// </summary>
 public sealed class TestProjectLayoutGuardTests
 {
@@ -67,6 +70,7 @@ public sealed class TestProjectLayoutGuardTests
             Write("backend.Tests/Runner/Architecture/LayerProbeTests.cs",
                 "namespace AgentStudio.Tests.Architecture;\npublic sealed class LayerProbeTests { [Fact] public void Holds() { } }\n");
             Write("backend.Tests/LeftInRootTests.cs", "namespace AgentStudio.Tests;\n");
+            Write("backend.Tests/OrchestratorApi.Tests.csproj", "<Project><Target Name=\"VSTest\" /></Project>");
             Write("backend.Tests/Fixtures/Sample.cs", "namespace AgentStudio.Tests;\n");
             Write("backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
             Write("backend.Isolated.Tests/CrashTests.cs", "namespace AgentStudio.Tests;\n");
@@ -104,7 +108,8 @@ internal static partial class TestProjectLayout
             .Select(Path.GetFileName).OfType<string>()
             .Where(name => name.StartsWith("backend.", StringComparison.Ordinal) && name.EndsWith("Tests", StringComparison.Ordinal))
             .Order(StringComparer.Ordinal).ToList();
-        var projects = roots.SelectMany(root => Files(repoRoot, root, "*.csproj")).ToList();
+        var projects = roots.SelectMany(root => Files(repoRoot, root, "*.csproj"))
+            .Where(project => UsesSdk(Path.Combine(repoRoot, project))).ToList();
         foreach (var project in projects)
         {
             var text = File.ReadAllText(Path.Combine(repoRoot, project));
@@ -169,6 +174,14 @@ internal static partial class TestProjectLayout
             shared.Add("backend.Tests/" + include["$(MSBuildThisFileDirectory)".Length..].Replace('\\', '/'));
         }
         return shared;
+    }
+
+    /// <summary>Only an SDK project compiles the sources below its folder by default.</summary>
+    private static bool UsesSdk(string projectFile)
+    {
+        var root = XDocument.Load(projectFile).Root!;
+        return root.Attribute("Sdk") is not null || root.Elements("Sdk").Any()
+            || root.Elements("Import").Any(import => import.Attribute("Sdk") is not null);
     }
 
     private static string Folder(string project) => Path.GetDirectoryName(project)!.Replace('\\', '/');

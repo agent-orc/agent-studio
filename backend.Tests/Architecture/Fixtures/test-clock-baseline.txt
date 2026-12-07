@@ -61,7 +61,7 @@ wall-clock backend.Tests/Agents/CodexOneShotTests.cs 2
 wall-clock backend.Tests/Agents/CodexOutputRendererTests.cs 3
 wall-clock backend.Tests/Projects/CommitCandidateWithholdingTests.cs 1
 wall-clock backend.Tests/Tasks/CompletedLaneAuditServiceTests.cs 2
-wall-clock backend.Tests/Pipeline/ConceptPipelineTests.cs 2
+wall-clock backend.Tests/Guards/ReviewRequired/ConceptPipelineTests.cs 2
 wall-clock backend.Tests/Operations/ConnectorNegativeMatrixTests.cs 2
 wall-clock backend.Tests/Operations/ConnectorProfileTests.cs 5
 wall-clock backend.Tests/Runner/ContinueModeGuardServiceTests.cs 2
@@ -136,7 +136,7 @@ wall-clock backend.Tests/Agents/Projection/ConversationProjectionTests.cs 4
 wall-clock backend.Tests/Runner/ProviderLimitRegistryTests.cs 1
 wall-clock backend.Tests/Operations/PublicDemoReadOnlyEdgeTests.cs 1
 wall-clock backend.Tests/Projects/PublishTargetServiceTests.cs 1
-wall-clock backend.Tests/Runner/QuotaFallbackCrossPathTests.cs 4
+wall-clock backend.Tests/Guards/ReviewRequired/QuotaFallbackCrossPathTests.cs 4
 wall-clock backend.Tests/Agents/QuotaServiceGracefulDegradationTests.cs 1
 wall-clock backend.Tests/Agents/QuotaServiceSuspiciousSnapshotTests.cs 1
 wall-clock backend.Tests/Runner/RealTlsTransportTests.cs 5

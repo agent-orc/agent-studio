@@ -1,0 +1,29 @@
+<Project>
+
+  <!-- Compatibility entry for the review selection deployed before AGT-4751.
+       That reviewer plans its required checks from the merge base's
+       .agent-studio/review-base.json and project.yml, which still name this
+       path, and accepts one VSTest report per command. `dotnet test` on this
+       file runs the Guards project, which holds every guard and architecture
+       test and, in Guards/ReviewRequired, the required review classes.
+       Not an SDK project: it compiles no source and is not in the solution;
+       restore, build and test go to the Guards project. Remove it, and move
+       Guards/ReviewRequired back to the area projects, once the deployed
+       review selection reads the split layout. -->
+  <PropertyGroup>
+    <GuardsTestProject>$(MSBuildThisFileDirectory)Guards/OrchestratorApi.Guards.Tests.csproj</GuardsTestProject>
+  </PropertyGroup>
+
+  <Target Name="Restore">
+    <MSBuild Projects="$(GuardsTestProject)" Targets="Restore" />
+  </Target>
+
+  <Target Name="Build">
+    <MSBuild Projects="$(GuardsTestProject)" Targets="Build" />
+  </Target>
+
+  <Target Name="VSTest">
+    <MSBuild Projects="$(GuardsTestProject)" Targets="VSTest" />
+  </Target>
+
+</Project>

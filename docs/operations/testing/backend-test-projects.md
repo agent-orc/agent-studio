@@ -16,7 +16,7 @@ the layout it produced, and how to add and run tests in that layout.
 | Reviewed plan | `tools/dependency-map/backend-tests.plan.json` | The placements a re-run keeps (`--previous-plan`); new files are planned fresh. |
 | Templates | `tools/dependency-map/templates/` | The shared `Directory.Build.props` and run settings the move installs. They are inert until then. |
 | Move script | `scripts/split-backend-tests.py` | Plans with the tool, creates the projects, moves every file with `git mv`, and updates the solution and every consumer that names the old project. It stages its changes and never commits. |
-| Layout guard | `TestProjectLayoutGuardTests` | Fails when a backend test source compiles in no project or in two, and, once split, when a guard test sits outside the Guards project. |
+| Layout guard | `TestProjectLayoutGuardTests` | Fails when a backend test source compiles in no project or in two, and, once split, when a guard test sits outside the Guards project. A project without an SDK owns no source. |
 
 Run the tool with `dotnet run --project tools/dependency-map/src -- --config
 tools/dependency-map/backend-tests-split.json --plan <file> --summary <file>`.
@@ -50,8 +50,20 @@ backend. The tool is not part of the solution; its tests run with
 ## Layout after the split
 
 - One folder per project: `backend.Tests/<Name>/OrchestratorApi.<Name>.Tests.csproj`.
-  No project sits in the `backend.Tests` root, so a `.cs` file left there
+  No SDK project sits in the `backend.Tests` root, so a `.cs` file left there
   compiles nowhere; the layout guard catches it.
+- `backend.Tests/OrchestratorApi.Tests.csproj` is a compatibility entry for
+  the review selection deployed before the split. That reviewer takes its
+  required checks from the merge base's `.agent-studio/review-base.json` and
+  `project.yml`, which name this path, and accepts one VSTest report per
+  command. The file is not an SDK project: it compiles nothing, is not in the
+  solution and forwards restore, build and `dotnet test` to the `Guards`
+  project. For the same reason the required review classes of
+  `review-base.json` sit in `backend.Tests/Guards/ReviewRequired/` instead of
+  their area projects. Once the deployed review selection reads the split
+  layout, delete the entry and move those six files back to their areas
+  (`ConceptPipelineTests` to `Pipeline`, `OperatorDecisionPublisherTests` to
+  `Orchestration`, the other four to `Runner`).
 - `backend.Tests/Directory.Build.props` holds everything the projects share:
   target framework, packages, production references and their aliases,
   global usings, fixture copy items, the test case orderer attribute and
