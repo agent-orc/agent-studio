@@ -7,6 +7,7 @@ import { OperationError } from './studio.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { acquireLocalLock } from './watch.mjs';
 import { isTokenShaped } from './credential.mjs';
+import { claimsText, queueText, readClaims, readQueue } from './queue.mjs';
 
 const enc = encodeURIComponent;
 const lanes = {
@@ -419,8 +420,22 @@ export function workingSetCommands(existing) {
       });
       return result({ subscriptions }, subscriptions.map(item => `${item.cliType} ${item.subscriptionKey ?? '-'} ${item.window} ${item.usedPercent ?? '?'}% reset=${item.resetAt ?? 'unknown'} ${item.status}`).join('\n') || 'No subscription readings.');
     }),
-    why: command('why KEY: published dependency, dispatch, quota and slot blockers.', (ctx, args, options) => {
-      if (args.length !== 1) throw usage('missing-argument', 'why KEY');
+    queue: command('Ready in dispatch order with the reason each card is not claimed, project limits and free slots per runner.', async (ctx, args, options) => {
+      if (args.length) throw usage('unexpected-argument', 'queue [--project NAME]');
+      const data = await readQueue(ctx, options.project);
+      return result(data, queueText(data));
+    }, { project: 'string' }),
+    claims: command('Recent claim decisions per runner: claimed, refused with code, lease refused, starvation.', async (ctx, args, options) => {
+      if (args.length) throw usage('unexpected-argument', 'claims [--runner NAME] [--since 15m] [--card KEY] [--limit N]');
+      const data = await readClaims(ctx, options);
+      return result(data, claimsText(data));
+    }, { runner: 'string', since: 'string', card: 'string', limit: 'string' }),
+    why: command('why [KEY]: published dependency, dispatch, quota and slot blockers; without a key, the queue.', async (ctx, args, options) => {
+      if (args.length > 1) throw usage('unexpected-argument', 'why [KEY]');
+      if (!args.length) {
+        const data = await readQueue(ctx, options.project);
+        return result(data, queueText(data));
+      }
       return why(ctx, args[0], options.project);
     }, { project: 'string' }),
     watch: { ...existing.watch, taskProtocol: true,

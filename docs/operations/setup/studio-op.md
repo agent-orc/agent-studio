@@ -202,7 +202,9 @@ named cards at the head of Ready.
 | `accept-with-reason KEY "reason"` | Submit `operatorOverride: true` and the written reason to the completion route. The server decides authority and may refuse, including when Owner approval is required. |
 | `create FILE` | Create the JSON array below in Backlog, resolve local ids to stable keys, set all dependencies, then promote and order each project's cards in Ready. |
 | `quota` | Per-subscription window used percent, reset time and reading status from `/api/operator/capacity` (also available as cached readings to project-scoped tokens). Missing readings stay unknown. |
-| `why KEY [--project NAME]` | Show every published dependency, dispatch-rule and quota blocker plus exhausted project coding slots. Uses `/api/operator/coding-capacity`; no blocker is reported as an unexplained wait, not a promise to dispatch. |
+| `queue [--project NAME]` | Ready in dispatch order with the reason each card is not claimed now. Reads `GET /api/tasks/ready-queue`, `GET /api/operator/coding-capacity` and [`GET /api/operator/claim-decisions`](../operator-api.md#claim-decisions) in parallel, three calls for the whole queue. Header lines read `project NAME: limit USED of LIMIT (KEYS); slots USED/TOTAL used, FREE free, N admissible; ready R, claimable C` and `runner NAME: FREE free of TOTAL (USED used, N admissible)`. Each card line reads `POSITION KEY MODEL LEVEL CLASS[@RUNNER]: REASON`, with `(xN)` for a refusal repeated N times and `[+N]` when more reasons apply (JSON lists all under `reasons`). Classes: `dependency`, `parked`, `pending-completion`, `earlier-run-leased`, `overlap`, `project-limit`, `capability` (host capability or model acceptance), `quota`, `refused` (another claim refusal code), `dispatch-rule`, `admission`, `slot`, `behind` (claimable, but enough claimable cards are ahead for the admissible slots) and `claimable` (no blocker; names the starvation watchdog's cause when one is recorded). The runner is named when the reason comes from a runner's claim refusal. A refusal recorded before the card entered Ready is ignored. On a Studio without the claim decision route the reasons come from capacity alone and a line says so. |
+| `claims [--runner NAME] [--since 15m] [--card KEY] [--limit N]` | Recent claim decisions from [`GET /api/operator/claim-decisions`](../operator-api.md#claim-decisions), oldest first: `TIME RUNNER KIND KEY [xN since TIME] CODE: REASON` for `claimed`, `rejected` and `lease-refused`, and `TIME fleet starvation waiting=N availableSlots=N: KEY: CAUSE; ...` for watchdog summaries. `--since` takes `90s`, `15m`, `2h` or bare minutes; the server keeps 60 minutes. `--runner` matches the runner name or id and keeps fleet summaries. |
+| `why [KEY] [--project NAME]` | With a key: show every published dependency, dispatch-rule and quota blocker plus exhausted project coding slots. Uses `/api/operator/coding-capacity`; no blocker is reported as an unexplained wait, not a promise to dispatch. Without a key: the same output as `queue`. |
 | `watch [--interval SECONDS] [--timeout SECONDS]` | Continuously poll board and batch snapshots for lane changes, new escalations and newly red batch or member gates. The default interval is 2 seconds. Ctrl-C or timeout releases the watcher lease and local lock and exits 0. |
 | `get PATH`, `post PATH JSON`, `put PATH JSON` | Call an API path on the configured Studio origin. Card writes automatically acquire attention using the same query and send `If-Match`. Authorization remains the server's responsibility. |
 
@@ -227,12 +229,15 @@ the owner-only token file beside it:
 ```sh
 export STUDIO_OP_CONFIG="$HOME/.config/agent-studio/connection.json"
 studio-op snap
-studio-op ready --json
+studio-op queue
+studio-op claims --runner kori-coding --since 15m
 studio-op why AGT-4100
 studio-op deps ready
 ```
 
-A `dependency` reason names the predecessor. A `dispatch-rule` reason retains
+`queue` gives one reason per Ready card in dispatch order; `claims` shows what
+the server decided for that runner, such as a head card refused every 7
+seconds with `completion-pending` while cards behind it wait. A `dependency` reason names the predecessor. A `dispatch-rule` reason retains
 the API's distinction between a current rejection and a last observed claim
 refusal. A `quota` reason names the wait; `slot` means the project's published
 coding pool has no free slot. Read `card` for the predecessor before acting.
@@ -292,9 +297,11 @@ takes its first snapshot as an in-memory baseline, so short-lived states
 between polls can be missed. Use [`watch --decisions`](#decision-watcher) to
 resume from a saved cursor and exit on the next actionable decision-stream
 event.
-`why` reads published capacity, not an atomic dispatch permit or an exhaustive
-scheduler trace. Only `ready` and `top` use an endpoint added for them,
-`GET /api/tasks/ready-queue`.
+`why` and `queue` read published capacity, not an atomic dispatch permit or an
+exhaustive scheduler trace. `ready`, `top` and `queue` use
+`GET /api/tasks/ready-queue`; `queue` and `claims` use
+`GET /api/operator/claim-decisions`, an in-memory record of the last 60 minutes
+that a restart empties.
 
 The existing advanced operator commands remain available:
 
