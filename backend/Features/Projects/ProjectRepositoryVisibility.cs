@@ -21,6 +21,15 @@ public sealed class ProjectRepositoryVisibility(
         => ReviewRepositoryAccessPolicy.EffectiveVisibility(projectSetting,
             github?.ReportedPrivate(RemoteProjectRepositoryResolver.ResolveRepositoryUrl(project)));
 
+    // A provider report of public visibility vetoes a locally marked private repository.
+    internal bool AllowsPrivateSteering(ProjectRecord project, string? projectSetting)
+        => github?.ReportedPrivate(RemoteProjectRepositoryResolver.ResolveRepositoryUrl(project)) switch
+        {
+            true => true,
+            false => false,
+            null => ReviewRepositoryAccessPolicy.IsPrivate(projectSetting),
+        };
+
     /// <param name="projectSettings">The settings the caller already read; null reads them again.</param>
     public string Effective(TaskInfo task, ProjectSettings? projectSettings = null)
         => Effective(

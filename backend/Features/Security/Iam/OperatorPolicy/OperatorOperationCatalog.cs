@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using AgentStudio.Operations.Contracts;
+using AgentStudio.Personas;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Security;
@@ -147,12 +148,19 @@ public static class OperatorOperationCatalog
         internal string[] Segments { get; } = Pattern.Split('/', StringSplitOptions.RemoveEmptyEntries);
     }
 
+    /// <summary>Operations admitted through the typed Steering request with no generic operator route.</summary>
+    internal static IReadOnlyList<string> ScopedPersonaOperations => SteeringPolicy.Operations;
+
     public static readonly IReadOnlyList<OperatorOperation> Operations =
     [
         new(OperatorOperationIds.Observe, OperatorTier.T0, OperatorScopeKinds.Workspace,
             "Read board, cards, runs, logs, metrics, host status, audit and credential metadata"),
         new(OperatorOperationIds.HostInspect, OperatorTier.T0, OperatorScopeKinds.Host, "Inspect a host"),
         new(OperatorOperationIds.RouteRequestPreview, OperatorTier.T0, OperatorScopeKinds.Project, "Preview one scoped route request"),
+        new(SteeringPolicy.Read, OperatorTier.T1, OperatorScopeKinds.Project, "Read scoped Steering evidence"),
+        new(SteeringPolicy.Publish, OperatorTier.T1, OperatorScopeKinds.Project, "Publish a redacted Steering finding"),
+        new(SteeringPolicy.Create, OperatorTier.T1, OperatorScopeKinds.Project, "Create an ordinary Steering card"),
+        new(SteeringPolicy.Steer, OperatorTier.T1, OperatorScopeKinds.Project, "Continue an ordinary Steering card"),
         new(OperatorOperationIds.CardRequeue, OperatorTier.T1, OperatorScopeKinds.Project, "Requeue a card"),
         new(OperatorOperationIds.CardSteer, OperatorTier.T1, OperatorScopeKinds.Project, "Steer a card's run"),
         new(OperatorOperationIds.CardAttention, OperatorTier.T1, OperatorScopeKinds.Project, "Take card attention"),

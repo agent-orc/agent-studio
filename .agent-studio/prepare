@@ -5,6 +5,5 @@ dotnet restore backend/OrchestratorApi.csproj --locked-mode
 dotnet restore agent-taskboard.sln --locked-mode
 bash scripts/npm-frontend.sh ci --prefer-offline
 
-: "${PLAYWRIGHT_BROWSERS_PATH:?}"
-# Playwright checks the revisions required by the installed package.
+# Playwright selects the cache location and checks the required revisions.
 (cd frontend && npx playwright install chromium)

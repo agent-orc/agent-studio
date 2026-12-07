@@ -12,9 +12,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { card, fakeToken, remoteAttempt, reviewProjection, startFakeStudio } from './fake-studio.mjs';
+import { writePrivateFile } from '../src/login.mjs';
+import { grantReadToOthers } from './credential-fixtures.mjs';
 
 const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'studio-op.mjs');
-const posix = process.platform !== 'win32';
 const token = fakeToken();
 const outputs = [];
 let studio;
@@ -25,8 +26,7 @@ function makeHome(value = token) {
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
   if (value !== null) {
     const file = path.join(folder, 'operator-token');
-    fs.writeFileSync(file, value + '\n', { mode: 0o600 });
-    fs.chmodSync(file, 0o600);
+    writePrivateFile(file, value + '\n');
   }
   return home;
 }
@@ -324,12 +324,16 @@ test('accepts the named environment token and refuses secret arguments before re
   assert.equal(studio.requests.length, afterEnvironment);
 });
 
-test('refuses a token file readable by others', { skip: !posix }, async () => {
+test('refuses a token file readable by others', async () => {
   const home = makeHome();
-  fs.chmodSync(path.join(home, '.config', 'agent-studio', 'operator-token'), 0o644);
+  grantReadToOthers(path.join(home, '.config', 'agent-studio', 'operator-token'));
+  const before = studio.requests.length;
   const result = await run(['auth', 'status', '--json'], { home });
   assert.equal(result.code, 3);
   assert.equal(result.json.error, 'token-file-permissions');
+  assert.equal(result.json.credential.ownedByUser, true);
+  assert.equal(result.json.credential.ownerOnly, false);
+  assert.equal(studio.requests.length, before);
 });
 
 test('auth status reports a missing token file with ok false and exit 3', async () => {

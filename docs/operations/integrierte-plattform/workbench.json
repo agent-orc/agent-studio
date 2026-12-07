@@ -4,10 +4,10 @@
   "title": "Integrierte Plattform: von der Planung bis zum Hosting",
   "summary": "Operator-Vorgaben 16.10.2026 abends: eine voll integrierte Plattform von Planung ueber Entwicklung, CI/CD bis Hosting, sicher aber integriert; E1 (eigener Scheduler fuer die Arbeitszone) entschieden; Zugriffs-Management fuer alle Tokens, nicht nur Git; Secret-Provider mit Industrie-Standards; mehrnutzerfaehiges Secret-Management mit Nutzern und Berechtigungen; gross gedacht, sofort als Einzelner nutzbar; MemoWikis als erster echter Fall. Inhalt: fuenf Zonen (Werkzeug, Steuerung, Vertrauen, Arbeit, Laufzeit) mit erlaubten Verbindungen, durchgehender Fluss mit dem Artefakt als einziger Naht zwischen CI und CD, gleiche Bausteine mit getrennten Regeln fuer Arbeit und Laufzeit, acht feste Sicherheitsgrenzen, Hosting-Optionen (eigene Laufzeit plus Adapter empfohlen), Geheimnisse und Zugriff (drei Arten, Secret-Provider mit eingebautem Speicher und Adaptern, Bereiche und Verweise, Rechte an Geheimnissen, Nutzer, Gruppen, Rollen je Bereich, Dienstkonten, Einzelplatz im selben Modell, Lieferweg zur App), Verhaeltnis zu Kubernetes, Bestand und Karten, Stufen S1 bis S5, Entscheidungen IP-D1 bis IP-D10. Ergaenzt 16.10.: §6 Pipelines, Releases und Umgebungen nach dem Octopus-Muster (project.yml Schema 2 mit pipeline, artifacts, environments, lifecycles, deploy, variables, runbooks; Release, Lebenszyklus, Kanal, Deploy-Prozess, Runbook, Dashboard; Hosting als Schritt; jede Karte zeigt ihre Umgebungen) mit IP-D11 bis IP-D13 und IP-10 bis IP-13. Ergaenzt 16.10.: §8 Betrieb (Health, Monitoring, Nutzung, Last, Logs, Kosten je App; Alarm wird Karte, Deploy-Markierungen, DORA; OpenTelemetry, eingebauter Speicher plus Export; IP-D14; IP-14 bis IP-16).",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "documented",
   "phase": "decision-ready",
   "pattern": "architecture",
-  "updatedAt": "2026-11-16T09:00:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [],
   "relatedTaskKeys": [
     "AGT-3171",
@@ -112,5 +112,26 @@
       "promptMarkdown": "# Managed database for hosted apps\n\nSource: docs/operations/integrierte-plattform/index.html with the recorded operator decisions; the owner answered IP-D5 with B on 16 November 2026. Read AGENTS.md first.\n\nImplement IP-D5 option B: a hosted app declares managed PostgreSQL databases per environment in project.yml schema 2 (`databases`: name, engine, version, size); the run zone provisions each on deploy as a container with its own named volume, reachable only from that environment's app containers, with resource limits from the declared size; Studio generates the credentials, stores them through the secret provider as secret:// references bound to the environment, and the app receives its connection string through its environment without a plain value in logs, project.yml or the UI. The Bereitstellung area shows each database (engine, version, size, state, volume usage); removing a database from project.yml keeps its data until an owner deletes it with confirmation. Minor upgrades are a deploy step; a major version change is refused. Backups, restore and health follow in MD-2. Delivered by AGT-3877.\n\nRules: tests inject the clock (TestClockGuardTests), every ProcessStartInfo sets CreateNoWindow = true, no empty catch blocks, no whole-file line-ending rewrites. Report the result SHA in status.md."
     }
   ],
-  "key": "AGT-W81"
+  "key": "AGT-W81",
+  "statusReason": "Decisions IP-D3, IP-D5, IP-D7 to IP-D10 and IP-D14 are recorded and most slices IP-1 to IP-17 are built (environments, releases, runbooks, secret provider, managed databases, operations view); the own work scheduler (E1) and the Docker plus Caddy run zone (IP-D2) are superseded by the k3s execution platform AGT-W3479 (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "partially-superseded",
+    "supersededBy": [
+      "AGT-W3479"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Zones, flow, pipelines, releases, secrets, rights and operations stay the reference and are largely built. The E1 decision of 16.10.2026 (own scheduler for the work zone) and IP-D2 (own Docker plus Caddy run zone) are replaced by the Owner's k3s decision of 06.12.2026 (AGT-W3479, AGT-4731): agent work, checks and hosting run on k3s with gVisor and Kata; the any-host decision of 28.11.2026 also applies."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "partially-superseded",
+      "supersededBy": [
+        "AGT-W3479"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Zones, flow, pipelines, releases, secrets, rights and operations stay the reference and are largely built. The E1 decision of 16.10.2026 (own scheduler for the work zone) and IP-D2 (own Docker plus Caddy run zone) are replaced by the Owner's k3s decision of 06.12.2026 (AGT-W3479, AGT-4731): agent work, checks and hosting run on k3s with gVisor and Kata; the any-host decision of 28.11.2026 also applies."
+    }
+  ]
 }

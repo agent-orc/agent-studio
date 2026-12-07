@@ -1,0 +1,1906 @@
+[
+  {
+    "rule": "no-restricted-imports",
+    "file": "projects/studio-ui-catalogue/src/catalogue-import.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "'../../../src/app/features/board/components/board-column/board-column.component' import is restricted from being used by a pattern. Cross-feature imports must use the feature barrel (./features/<name>), not deep paths. See frontend/AGENTS.md."
+  },
+  {
+    "rule": "@angular-eslint/component-selector",
+    "file": "projects/studio-ui/src/angular/selectors.ts",
+    "line": 9,
+    "severity": 2,
+    "message": "The selector should start with one of these prefixes: \"sui\" or \"app\" (https://angular.dev/style-guide#choosing-component-selectors)"
+  },
+  {
+    "rule": "@angular-eslint/directive-selector",
+    "file": "projects/studio-ui/src/angular/selectors.ts",
+    "line": 18,
+    "severity": 2,
+    "message": "The selector should start with one of these prefixes: \"sui\", \"app\" or \"cac\""
+  },
+  {
+    "rule": "no-restricted-imports",
+    "file": "projects/studio-ui/src/imports/host-import.spec.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "'../../../../src/app/services/task.service' import is restricted from being used by a pattern. studio-ui cannot depend on the Studio host. Use a host provider."
+  },
+  {
+    "rule": "no-restricted-imports",
+    "file": "projects/studio-ui/src/imports/host-import.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "'../../../../src/app/services/task.service' import is restricted from being used by a pattern. studio-ui cannot depend on the Studio host. Use a host provider."
+  },
+  {
+    "rule": "no-restricted-imports",
+    "file": "projects/studio-ui/src/imports/host-import.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "'coding-agent-chat' import is restricted from being used by a pattern. studio-ui cannot depend on the Studio host. Use a host provider."
+  },
+  {
+    "rule": "no-restricted-imports",
+    "file": "projects/studio-ui/src/imports/host-import.ts",
+    "line": 4,
+    "severity": 2,
+    "message": "'coding-agent-chat/models' import is restricted from being used by a pattern. studio-ui cannot depend on the Studio host. Use a host provider."
+  },
+  {
+    "rule": "@angular-eslint/component-max-inline-declarations",
+    "file": "src/app/angular/component-max-inline-declarations.ts",
+    "line": 6,
+    "severity": 2,
+    "message": "`template` has too many lines (1). Maximum allowed is 0"
+  },
+  {
+    "rule": "@angular-eslint/component-max-inline-declarations",
+    "file": "src/app/angular/component-max-inline-declarations.ts",
+    "line": 9,
+    "severity": 2,
+    "message": "`styles` has too many lines (1). Maximum allowed is 0"
+  },
+  {
+    "rule": "@angular-eslint/component-max-inline-declarations",
+    "file": "src/app/angular/component-max-inline-declarations.ts",
+    "line": 10,
+    "severity": 2,
+    "message": "`animations` has too many lines (1). Maximum allowed is 0"
+  },
+  {
+    "rule": "@angular-eslint/component-selector",
+    "file": "src/app/angular/component-selector.ts",
+    "line": 9,
+    "severity": 2,
+    "message": "The selector should start with one of these prefixes: \"app\" or \"mockup\" (https://angular.dev/style-guide#choosing-component-selectors)"
+  },
+  {
+    "rule": "@angular-eslint/component-selector",
+    "file": "src/app/angular/component-selector.ts",
+    "line": 12,
+    "severity": 2,
+    "message": "The selector should be kebab-case and start with one of these prefixes: \"app\" or \"mockup\" (https://angular.dev/style-guide#choosing-component-selectors and https://angular.dev/style-guide#choosing-component-selectors)"
+  },
+  {
+    "rule": "@angular-eslint/component-selector",
+    "file": "src/app/angular/component-selector.ts",
+    "line": 15,
+    "severity": 2,
+    "message": "The selector should be used as an element (https://angular.dev/style-guide#choosing-component-selectors)"
+  },
+  {
+    "rule": "@angular-eslint/component-selector",
+    "file": "src/app/angular/component-selector.ts",
+    "line": 21,
+    "severity": 2,
+    "message": "The selector should be kebab-case and start with one of these prefixes: \"app\" or \"mockup\" (https://angular.dev/style-guide#choosing-component-selectors and https://angular.dev/style-guide#choosing-component-selectors)"
+  },
+  {
+    "rule": "unused-disable-directive",
+    "file": "src/app/angular/component-selector.ts",
+    "line": 36,
+    "severity": 1,
+    "message": "Unused eslint-disable directive (no problems were reported from '@angular-eslint/component-selector')."
+  },
+  {
+    "rule": "@angular-eslint/computed-must-return",
+    "file": "src/app/angular/computed-must-return.ts",
+    "line": 11,
+    "severity": 2,
+    "message": "computed() is missing a return value"
+  },
+  {
+    "rule": "@angular-eslint/computed-must-return",
+    "file": "src/app/angular/computed-must-return.ts",
+    "line": 15,
+    "severity": 2,
+    "message": "computed() is missing a return value"
+  },
+  {
+    "rule": "@angular-eslint/computed-must-return",
+    "file": "src/app/angular/computed-must-return.ts",
+    "line": 19,
+    "severity": 2,
+    "message": "computed() is missing a return value"
+  },
+  {
+    "rule": "@angular-eslint/contextual-lifecycle",
+    "file": "src/app/angular/contextual-lifecycle.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Angular will not invoke the `ngOnInit` lifecycle method within `@Injectable()` classes"
+  },
+  {
+    "rule": "@angular-eslint/use-lifecycle-interface",
+    "file": "src/app/angular/contextual-lifecycle.ts",
+    "line": 5,
+    "severity": 1,
+    "message": "Lifecycle interface 'OnInit' should be implemented for method 'ngOnInit'. (https://angular.dev/style-guide#use-lifecycle-hook-interfaces)"
+  },
+  {
+    "rule": "@angular-eslint/contextual-lifecycle",
+    "file": "src/app/angular/contextual-lifecycle.ts",
+    "line": 20,
+    "severity": 2,
+    "message": "Angular will not invoke the `ngAfterViewInit` lifecycle method within `@Pipe()` classes"
+  },
+  {
+    "rule": "@angular-eslint/use-lifecycle-interface",
+    "file": "src/app/angular/contextual-lifecycle.ts",
+    "line": 20,
+    "severity": 1,
+    "message": "Lifecycle interface 'AfterViewInit' should be implemented for method 'ngAfterViewInit'. (https://angular.dev/style-guide#use-lifecycle-hook-interfaces)"
+  },
+  {
+    "rule": "@angular-eslint/use-lifecycle-interface",
+    "file": "src/app/angular/contextual-lifecycle.ts",
+    "line": 27,
+    "severity": 1,
+    "message": "Lifecycle interface 'DoBootstrap' should be implemented for method 'ngDoBootstrap'. (https://angular.dev/style-guide#use-lifecycle-hook-interfaces)"
+  },
+  {
+    "rule": "@angular-eslint/contextual-lifecycle",
+    "file": "src/app/angular/contextual-lifecycle.ts",
+    "line": 31,
+    "severity": 2,
+    "message": "Angular will not invoke the `ngOnChanges` lifecycle method within `@NgModule()` classes"
+  },
+  {
+    "rule": "@angular-eslint/use-lifecycle-interface",
+    "file": "src/app/angular/contextual-lifecycle.ts",
+    "line": 31,
+    "severity": 1,
+    "message": "Lifecycle interface 'OnChanges' should be implemented for method 'ngOnChanges'. (https://angular.dev/style-guide#use-lifecycle-hook-interfaces)"
+  },
+  {
+    "rule": "@angular-eslint/directive-selector",
+    "file": "src/app/angular/directive-selector.ts",
+    "line": 6,
+    "severity": 2,
+    "message": "The selector should start with one of these prefixes: \"app\""
+  },
+  {
+    "rule": "@angular-eslint/directive-selector",
+    "file": "src/app/angular/directive-selector.ts",
+    "line": 9,
+    "severity": 2,
+    "message": "The selector should be camelCase"
+  },
+  {
+    "rule": "@angular-eslint/directive-selector",
+    "file": "src/app/angular/directive-selector.ts",
+    "line": 12,
+    "severity": 2,
+    "message": "The selector should be used as an attribute"
+  },
+  {
+    "rule": "@angular-eslint/directive-selector",
+    "file": "src/app/angular/directive-selector.ts",
+    "line": 15,
+    "severity": 2,
+    "message": "There should be a selector after the \"app\" prefix"
+  },
+  {
+    "rule": "@angular-eslint/directive-selector",
+    "file": "src/app/angular/directive-selector.ts",
+    "line": 18,
+    "severity": 2,
+    "message": "The selector should be camelCase"
+  },
+  {
+    "rule": "@angular-eslint/component-selector",
+    "file": "src/app/angular/disabled-spec-host.spec.ts",
+    "line": 7,
+    "severity": 2,
+    "message": "The selector should start with one of these prefixes: \"app\" or \"mockup\" (https://angular.dev/style-guide#choosing-component-selectors)"
+  },
+  {
+    "rule": "@angular-eslint/no-async-lifecycle-method",
+    "file": "src/app/angular/no-async-lifecycle-method.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Angular Lifecycle method should not be async"
+  },
+  {
+    "rule": "@angular-eslint/no-empty-lifecycle-method",
+    "file": "src/app/angular/no-empty-lifecycle-method.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Lifecycle methods should not be empty"
+  },
+  {
+    "rule": "no-empty-function",
+    "file": "src/app/angular/no-empty-lifecycle-method.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Unexpected empty method 'ngOnInit'."
+  },
+  {
+    "rule": "@angular-eslint/no-implicit-take-until-destroyed",
+    "file": "src/app/angular/no-implicit-take-until-destroyed.ts",
+    "line": 15,
+    "severity": 2,
+    "message": "`takeUntilDestroyed()` must be called with an explicit `DestroyRef` parameter when used outside of an injection context. See more at https://angular.dev/guide/di/dependency-injection-context and https://angular.dev/ecosystem/rxjs-interop/take-until-destroyed"
+  },
+  {
+    "rule": "@angular-eslint/no-implicit-take-until-destroyed",
+    "file": "src/app/angular/no-implicit-take-until-destroyed.ts",
+    "line": 23,
+    "severity": 2,
+    "message": "`takeUntilDestroyed()` must be called with an explicit `DestroyRef` parameter when used outside of an injection context. See more at https://angular.dev/guide/di/dependency-injection-context and https://angular.dev/ecosystem/rxjs-interop/take-until-destroyed"
+  },
+  {
+    "rule": "@angular-eslint/no-input-rename",
+    "file": "src/app/angular/no-input-rename.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Input bindings should not be aliased (https://angular.dev/guide/components/inputs#choosing-input-names)"
+  },
+  {
+    "rule": "@angular-eslint/no-input-rename",
+    "file": "src/app/angular/no-input-rename.ts",
+    "line": 6,
+    "severity": 2,
+    "message": "Input bindings should not be aliased (https://angular.dev/guide/components/inputs#choosing-input-names)"
+  },
+  {
+    "rule": "@angular-eslint/no-input-rename",
+    "file": "src/app/angular/no-input-rename.ts",
+    "line": 9,
+    "severity": 2,
+    "message": "Input bindings should not be aliased (https://angular.dev/guide/components/inputs#choosing-input-names)"
+  },
+  {
+    "rule": "@angular-eslint/no-input-rename",
+    "file": "src/app/angular/no-input-rename.ts",
+    "line": 10,
+    "severity": 2,
+    "message": "Input bindings should not be aliased (https://angular.dev/guide/components/inputs#choosing-input-names)"
+  },
+  {
+    "rule": "@angular-eslint/no-input-rename",
+    "file": "src/app/angular/no-inputs-metadata-property.ts",
+    "line": 9,
+    "severity": 2,
+    "message": "Input bindings should not be aliased (https://angular.dev/guide/components/inputs#choosing-input-names)"
+  },
+  {
+    "rule": "@angular-eslint/no-inputs-metadata-property",
+    "file": "src/app/angular/no-inputs-metadata-property.ts",
+    "line": 9,
+    "severity": 2,
+    "message": "Use `@Input` rather than the `inputs` metadata property"
+  },
+  {
+    "rule": "@angular-eslint/no-output-native",
+    "file": "src/app/angular/no-output-native.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Output bindings, including aliases, should not be named as standard DOM events"
+  },
+  {
+    "rule": "@angular-eslint/prefer-output-emitter-ref",
+    "file": "src/app/angular/no-output-native.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Use `OutputEmitterRef` via `output()` for Component and Directive outputs rather than the legacy `@Output()` decorator"
+  },
+  {
+    "rule": "@angular-eslint/no-output-native",
+    "file": "src/app/angular/no-output-native.ts",
+    "line": 6,
+    "severity": 2,
+    "message": "Output bindings, including aliases, should not be named as standard DOM events"
+  },
+  {
+    "rule": "@angular-eslint/no-output-rename",
+    "file": "src/app/angular/no-output-native.ts",
+    "line": 6,
+    "severity": 2,
+    "message": "Output bindings should not be aliased (https://angular.dev/guide/components/outputs#choosing-event-names)"
+  },
+  {
+    "rule": "@angular-eslint/prefer-output-emitter-ref",
+    "file": "src/app/angular/no-output-native.ts",
+    "line": 6,
+    "severity": 2,
+    "message": "Use `OutputEmitterRef` via `output()` for Component and Directive outputs rather than the legacy `@Output()` decorator"
+  },
+  {
+    "rule": "@angular-eslint/no-output-native",
+    "file": "src/app/angular/no-output-native.ts",
+    "line": 7,
+    "severity": 2,
+    "message": "Output bindings, including aliases, should not be named as standard DOM events"
+  },
+  {
+    "rule": "@angular-eslint/no-output-on-prefix",
+    "file": "src/app/angular/no-output-on-prefix.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Output bindings, including aliases, should not be named \"on\", nor prefixed with it (https://angular.dev/guide/components/outputs#choosing-event-names)"
+  },
+  {
+    "rule": "@angular-eslint/prefer-output-emitter-ref",
+    "file": "src/app/angular/no-output-on-prefix.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Use `OutputEmitterRef` via `output()` for Component and Directive outputs rather than the legacy `@Output()` decorator"
+  },
+  {
+    "rule": "@angular-eslint/no-output-on-prefix",
+    "file": "src/app/angular/no-output-on-prefix.ts",
+    "line": 6,
+    "severity": 2,
+    "message": "Output bindings, including aliases, should not be named \"on\", nor prefixed with it (https://angular.dev/guide/components/outputs#choosing-event-names)"
+  },
+  {
+    "rule": "@angular-eslint/no-output-native",
+    "file": "src/app/angular/no-output-on-prefix.ts",
+    "line": 7,
+    "severity": 2,
+    "message": "Output bindings, including aliases, should not be named as standard DOM events"
+  },
+  {
+    "rule": "@angular-eslint/no-output-rename",
+    "file": "src/app/angular/no-output-rename.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Output bindings should not be aliased (https://angular.dev/guide/components/outputs#choosing-event-names)"
+  },
+  {
+    "rule": "@angular-eslint/prefer-output-emitter-ref",
+    "file": "src/app/angular/no-output-rename.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Use `OutputEmitterRef` via `output()` for Component and Directive outputs rather than the legacy `@Output()` decorator"
+  },
+  {
+    "rule": "@angular-eslint/no-output-rename",
+    "file": "src/app/angular/no-output-rename.ts",
+    "line": 6,
+    "severity": 2,
+    "message": "Output bindings should not be aliased (https://angular.dev/guide/components/outputs#choosing-event-names)"
+  },
+  {
+    "rule": "@angular-eslint/prefer-output-emitter-ref",
+    "file": "src/app/angular/no-output-rename.ts",
+    "line": 12,
+    "severity": 2,
+    "message": "Use `OutputEmitterRef` via `output()` for Component and Directive outputs rather than the legacy `@Output()` decorator"
+  },
+  {
+    "rule": "@angular-eslint/no-outputs-metadata-property",
+    "file": "src/app/angular/no-outputs-metadata-property.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Use `@Output` rather than the `outputs` metadata property"
+  },
+  {
+    "rule": "@angular-eslint/no-queries-metadata-property",
+    "file": "src/app/angular/no-queries-metadata-property.ts",
+    "line": 6,
+    "severity": 2,
+    "message": "Use @Output rather than the `queries` metadata property"
+  },
+  {
+    "rule": "@angular-eslint/prefer-inject",
+    "file": "src/app/angular/prefer-inject.ts",
+    "line": 13,
+    "severity": 2,
+    "message": "Prefer using the inject() function over constructor parameter injection. Use Angular's migration schematic to automatically refactor: ng generate @angular/core:inject"
+  },
+  {
+    "rule": "@angular-eslint/prefer-inject",
+    "file": "src/app/angular/prefer-inject.ts",
+    "line": 14,
+    "severity": 2,
+    "message": "Prefer using the inject() function over constructor parameter injection. Use Angular's migration schematic to automatically refactor: ng generate @angular/core:inject"
+  },
+  {
+    "rule": "@angular-eslint/prefer-inject",
+    "file": "src/app/angular/prefer-inject.ts",
+    "line": 15,
+    "severity": 2,
+    "message": "Prefer using the inject() function over constructor parameter injection. Use Angular's migration schematic to automatically refactor: ng generate @angular/core:inject"
+  },
+  {
+    "rule": "@angular-eslint/prefer-on-push-component-change-detection",
+    "file": "src/app/angular/prefer-on-push-component-change-detection.ts",
+    "line": 6,
+    "severity": 2,
+    "message": "The component's `changeDetection` value should be set to `ChangeDetectionStrategy.OnPush`"
+  },
+  {
+    "rule": "@angular-eslint/prefer-on-push-component-change-detection",
+    "file": "src/app/angular/prefer-on-push-component-change-detection.ts",
+    "line": 9,
+    "severity": 2,
+    "message": "The component's `changeDetection` value should be set to `ChangeDetectionStrategy.OnPush`"
+  },
+  {
+    "rule": "@angular-eslint/prefer-on-push-component-change-detection",
+    "file": "src/app/angular/prefer-on-push-component-change-detection.ts",
+    "line": 12,
+    "severity": 2,
+    "message": "The component's `changeDetection` value should be set to `ChangeDetectionStrategy.OnPush`"
+  },
+  {
+    "rule": "@angular-eslint/prefer-output-emitter-ref",
+    "file": "src/app/angular/prefer-output-emitter-ref.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Use `OutputEmitterRef` via `output()` for Component and Directive outputs rather than the legacy `@Output()` decorator"
+  },
+  {
+    "rule": "@angular-eslint/prefer-output-emitter-ref",
+    "file": "src/app/angular/prefer-output-readonly.ts",
+    "line": 7,
+    "severity": 2,
+    "message": "Use `OutputEmitterRef` via `output()` for Component and Directive outputs rather than the legacy `@Output()` decorator"
+  },
+  {
+    "rule": "@angular-eslint/prefer-output-readonly",
+    "file": "src/app/angular/prefer-output-readonly.ts",
+    "line": 7,
+    "severity": 2,
+    "message": "Prefer to declare `@Output` as `readonly` since they are not supposed to be reassigned"
+  },
+  {
+    "rule": "@angular-eslint/prefer-output-emitter-ref",
+    "file": "src/app/angular/prefer-output-readonly.ts",
+    "line": 8,
+    "severity": 2,
+    "message": "Use `OutputEmitterRef` via `output()` for Component and Directive outputs rather than the legacy `@Output()` decorator"
+  },
+  {
+    "rule": "@angular-eslint/prefer-output-readonly",
+    "file": "src/app/angular/prefer-output-readonly.ts",
+    "line": 9,
+    "severity": 2,
+    "message": "Prefer to declare `OutputEmitterRef` as `readonly` since they are not supposed to be reassigned"
+  },
+  {
+    "rule": "@angular-eslint/prefer-output-readonly",
+    "file": "src/app/angular/prefer-output-readonly.ts",
+    "line": 11,
+    "severity": 2,
+    "message": "Prefer to declare `OutputEmitterRef` as `readonly` since they are not supposed to be reassigned"
+  },
+  {
+    "rule": "@angular-eslint/prefer-output-readonly",
+    "file": "src/app/angular/prefer-output-readonly.ts",
+    "line": 12,
+    "severity": 2,
+    "message": "Prefer to declare `OutputRef` as `readonly` since they are not supposed to be reassigned"
+  },
+  {
+    "rule": "@angular-eslint/prefer-output-readonly",
+    "file": "src/app/angular/prefer-output-readonly.ts",
+    "line": 13,
+    "severity": 2,
+    "message": "Prefer to declare `OutputRef` as `readonly` since they are not supposed to be reassigned"
+  },
+  {
+    "rule": "@angular-eslint/prefer-standalone",
+    "file": "src/app/angular/prefer-standalone.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Components, Directives and Pipes should not opt out of standalone. Following this guide is highly recommended: https://angular.dev/reference/migrations/standalone"
+  },
+  {
+    "rule": "@angular-eslint/prefer-standalone",
+    "file": "src/app/angular/prefer-standalone.ts",
+    "line": 9,
+    "severity": 2,
+    "message": "Components, Directives and Pipes should not opt out of standalone. Following this guide is highly recommended: https://angular.dev/reference/migrations/standalone"
+  },
+  {
+    "rule": "@angular-eslint/prefer-standalone",
+    "file": "src/app/angular/prefer-standalone.ts",
+    "line": 12,
+    "severity": 2,
+    "message": "Components, Directives and Pipes should not opt out of standalone. Following this guide is highly recommended: https://angular.dev/reference/migrations/standalone"
+  },
+  {
+    "rule": "@angular-eslint/use-lifecycle-interface",
+    "file": "src/app/angular/use-lifecycle-interface.ts",
+    "line": 20,
+    "severity": 1,
+    "message": "Lifecycle interface 'DoCheck' should be implemented for method 'ngDoCheck'. (https://angular.dev/style-guide#use-lifecycle-hook-interfaces)"
+  },
+  {
+    "rule": "@angular-eslint/use-pipe-transform-interface",
+    "file": "src/app/angular/use-pipe-transform-interface.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Pipes should implement `PipeTransform` interface"
+  },
+  {
+    "rule": "@angular-eslint/template/alt-text",
+    "file": "src/app/templates/alt-text.html",
+    "line": 1,
+    "severity": 2,
+    "message": "<img/> element must have a text alternative."
+  },
+  {
+    "rule": "@angular-eslint/template/alt-text",
+    "file": "src/app/templates/alt-text.html",
+    "line": 4,
+    "severity": 2,
+    "message": "<input/> element must have a text alternative."
+  },
+  {
+    "rule": "@angular-eslint/template/alt-text",
+    "file": "src/app/templates/alt-text.html",
+    "line": 7,
+    "severity": 2,
+    "message": "<object/> element must have a text alternative."
+  },
+  {
+    "rule": "@angular-eslint/template/alt-text",
+    "file": "src/app/templates/alt-text.html",
+    "line": 9,
+    "severity": 2,
+    "message": "<area/> element must have a text alternative."
+  },
+  {
+    "rule": "@angular-eslint/template/banana-in-box",
+    "file": "src/app/templates/banana-in-box.html",
+    "line": 1,
+    "severity": 2,
+    "message": "Invalid binding syntax. Use [(expr)] instead"
+  },
+  {
+    "rule": "@angular-eslint/template/banana-in-box",
+    "file": "src/app/templates/banana-in-box.html",
+    "line": 3,
+    "severity": 2,
+    "message": "Invalid binding syntax. Use [(expr)] instead"
+  },
+  {
+    "rule": "@angular-eslint/template/click-events-have-key-events",
+    "file": "src/app/templates/click-events-have-key-events.html",
+    "line": 1,
+    "severity": 2,
+    "message": "click must be accompanied by either keyup, keydown or keypress event for accessibility."
+  },
+  {
+    "rule": "@angular-eslint/template/interactive-supports-focus",
+    "file": "src/app/templates/click-events-have-key-events.html",
+    "line": 1,
+    "severity": 2,
+    "message": "Elements with interaction handlers must be focusable."
+  },
+  {
+    "rule": "@angular-eslint/template/conditional-complexity",
+    "file": "src/app/templates/conditional-complexity.html",
+    "line": 1,
+    "severity": 2,
+    "message": "The conditional complexity 6 exceeds the defined limit 5"
+  },
+  {
+    "rule": "@angular-eslint/template/conditional-complexity",
+    "file": "src/app/templates/conditional-complexity.html",
+    "line": 7,
+    "severity": 2,
+    "message": "The conditional complexity 6 exceeds the defined limit 5"
+  },
+  {
+    "rule": "@angular-eslint/template/conditional-complexity",
+    "file": "src/app/templates/conditional-complexity.html",
+    "line": 8,
+    "severity": 2,
+    "message": "The conditional complexity 6 exceeds the defined limit 5"
+  },
+  {
+    "rule": "unused-disable-directive",
+    "file": "src/app/templates/directives.html",
+    "line": 3,
+    "severity": 1,
+    "message": "Unused eslint-disable directive (no problems were reported from '@angular-eslint/template/alt-text')."
+  },
+  {
+    "rule": "@angular-eslint/template/table-scope",
+    "file": "src/app/templates/directives.html",
+    "line": 9,
+    "severity": 2,
+    "message": "The `scope` attribute should only be on the `<th>` element"
+  },
+  {
+    "rule": "@angular-eslint/template/not-a-rule",
+    "file": "src/app/templates/directives.html",
+    "line": 10,
+    "severity": 2,
+    "message": "Definition for rule '@angular-eslint/template/not-a-rule' was not found."
+  },
+  {
+    "rule": "unused-disable-directive",
+    "file": "src/app/templates/directives.html",
+    "line": 12,
+    "severity": 1,
+    "message": "Unused eslint-disable directive (no problems were reported from 'no-console')."
+  },
+  {
+    "rule": "unused-disable-directive",
+    "file": "src/app/templates/directives.html",
+    "line": 14,
+    "severity": 1,
+    "message": "Unused eslint-disable directive (no problems were reported from '@angular-eslint/template/eqeqeq')."
+  },
+  {
+    "rule": "unused-disable-directive",
+    "file": "src/app/templates/directives.html",
+    "line": 16,
+    "severity": 1,
+    "message": "Unused eslint-disable directive (no problems were reported from '@angular-eslint/template/valid-aria')."
+  },
+  {
+    "rule": "parse-error",
+    "file": "src/app/templates/directives.html",
+    "line": 18,
+    "severity": 1,
+    "message": "Unused eslint-enable directive (no matching eslint-disable directives were found for '@angular-eslint/template/no-autofocus')."
+  },
+  {
+    "rule": "parse-error",
+    "file": "src/app/templates/directives.html",
+    "line": 20,
+    "severity": 2,
+    "message": "eslint-disable-line comment should not span multiple lines."
+  },
+  {
+    "rule": "@angular-eslint/template/no-distracting-elements",
+    "file": "src/app/templates/directives.html",
+    "line": 22,
+    "severity": 2,
+    "message": "Do not use <blink> elements as they can create visual accessibility issues and are deprecated"
+  },
+  {
+    "rule": "@angular-eslint/template/elements-content",
+    "file": "src/app/templates/elements-content.html",
+    "line": 1,
+    "severity": 2,
+    "message": "<button> should have content"
+  },
+  {
+    "rule": "@angular-eslint/template/elements-content",
+    "file": "src/app/templates/elements-content.html",
+    "line": 4,
+    "severity": 2,
+    "message": "<a> should have content"
+  },
+  {
+    "rule": "@angular-eslint/template/elements-content",
+    "file": "src/app/templates/elements-content.html",
+    "line": 6,
+    "severity": 2,
+    "message": "<h3> should have content"
+  },
+  {
+    "rule": "@angular-eslint/template/eqeqeq",
+    "file": "src/app/templates/eqeqeq.html",
+    "line": 1,
+    "severity": 2,
+    "message": "Expected `===` but received `==`"
+  },
+  {
+    "rule": "@angular-eslint/template/eqeqeq",
+    "file": "src/app/templates/eqeqeq.html",
+    "line": 3,
+    "severity": 2,
+    "message": "Expected `!==` but received `!=`"
+  },
+  {
+    "rule": "@angular-eslint/template/eqeqeq",
+    "file": "src/app/templates/eqeqeq.html",
+    "line": 5,
+    "severity": 2,
+    "message": "Expected `===` but received `==`"
+  },
+  {
+    "rule": "@angular-eslint/template/eqeqeq",
+    "file": "src/app/templates/eqeqeq.html",
+    "line": 8,
+    "severity": 2,
+    "message": "Expected `===` but received `==`"
+  },
+  {
+    "rule": "@angular-eslint/template/alt-text",
+    "file": "src/app/templates/inline-host.component.spec.ts",
+    "line": 7,
+    "severity": 2,
+    "message": "<img/> element must have a text alternative."
+  },
+  {
+    "rule": "@angular-eslint/template/elements-content",
+    "file": "src/app/templates/inline-host.component.spec.ts",
+    "line": 7,
+    "severity": 2,
+    "message": "<button> should have content"
+  },
+  {
+    "rule": "@angular-eslint/template/no-distracting-elements",
+    "file": "src/app/templates/inline-host.component.spec.ts",
+    "line": 16,
+    "severity": 2,
+    "message": "Do not use <marquee> elements as they can create visual accessibility issues and are deprecated"
+  },
+  {
+    "rule": "unused-disable-directive",
+    "file": "src/app/templates/inline-host.component.spec.ts",
+    "line": 17,
+    "severity": 1,
+    "message": "Unused eslint-disable directive (no problems were reported from '@angular-eslint/template/alt-text')."
+  },
+  {
+    "rule": "@angular-eslint/template/eqeqeq",
+    "file": "src/app/templates/inline-host.component.spec.ts",
+    "line": 18,
+    "severity": 2,
+    "message": "Expected `===` but received `==`"
+  },
+  {
+    "rule": "parse-error",
+    "file": "src/app/templates/inline-parse-error.component.spec.ts",
+    "line": 8,
+    "severity": 2,
+    "message": "Parsing error: Unexpected closing tag \"span\". It may happen when the tag has already been closed by another tag. For more info see https://www.w3.org/TR/html5/syntax.html#closing-elements-that-have-implied-end-tags"
+  },
+  {
+    "rule": "@angular-eslint/template/interactive-supports-focus",
+    "file": "src/app/templates/interactive-supports-focus.html",
+    "line": 1,
+    "severity": 2,
+    "message": "Elements with interaction handlers must be focusable."
+  },
+  {
+    "rule": "@angular-eslint/template/label-has-associated-control",
+    "file": "src/app/templates/label-has-associated-control.html",
+    "line": 1,
+    "severity": 2,
+    "message": "A label component must be associated with a form element"
+  },
+  {
+    "rule": "@angular-eslint/template/mouse-events-have-key-events",
+    "file": "src/app/templates/mouse-events-have-key-events.html",
+    "line": 1,
+    "severity": 2,
+    "message": "`mouseover` must be accompanied by `focus` for accessibility (https://www.w3.org/WAI/WCAG21/Understanding/keyboard)"
+  },
+  {
+    "rule": "@angular-eslint/template/mouse-events-have-key-events",
+    "file": "src/app/templates/mouse-events-have-key-events.html",
+    "line": 3,
+    "severity": 2,
+    "message": "`mouseout` must be accompanied by `blur` for accessibility (https://www.w3.org/WAI/WCAG21/Understanding/keyboard)"
+  },
+  {
+    "rule": "@angular-eslint/template/no-autofocus",
+    "file": "src/app/templates/no-autofocus.html",
+    "line": 1,
+    "severity": 2,
+    "message": "The `autofocus` attribute should not be used, as it reduces usability and accessibility for users"
+  },
+  {
+    "rule": "@angular-eslint/template/no-autofocus",
+    "file": "src/app/templates/no-autofocus.html",
+    "line": 3,
+    "severity": 2,
+    "message": "The `autofocus` attribute should not be used, as it reduces usability and accessibility for users"
+  },
+  {
+    "rule": "@angular-eslint/template/no-distracting-elements",
+    "file": "src/app/templates/no-distracting-elements.html",
+    "line": 1,
+    "severity": 2,
+    "message": "Do not use <marquee> elements as they can create visual accessibility issues and are deprecated"
+  },
+  {
+    "rule": "@angular-eslint/template/no-distracting-elements",
+    "file": "src/app/templates/no-distracting-elements.html",
+    "line": 2,
+    "severity": 2,
+    "message": "Do not use <blink> elements as they can create visual accessibility issues and are deprecated"
+  },
+  {
+    "rule": "@angular-eslint/template/no-empty-control-flow",
+    "file": "src/app/templates/no-empty-control-flow.html",
+    "line": 1,
+    "severity": 2,
+    "message": "Unexpected empty control flow block."
+  },
+  {
+    "rule": "@angular-eslint/template/no-empty-control-flow",
+    "file": "src/app/templates/no-empty-control-flow.html",
+    "line": 4,
+    "severity": 2,
+    "message": "Unexpected empty control flow block."
+  },
+  {
+    "rule": "@angular-eslint/template/no-empty-control-flow",
+    "file": "src/app/templates/no-empty-control-flow.html",
+    "line": 6,
+    "severity": 2,
+    "message": "Unexpected empty control flow block."
+  },
+  {
+    "rule": "@angular-eslint/template/no-empty-control-flow",
+    "file": "src/app/templates/no-empty-control-flow.html",
+    "line": 7,
+    "severity": 2,
+    "message": "Unexpected empty control flow block."
+  },
+  {
+    "rule": "@angular-eslint/template/no-empty-control-flow",
+    "file": "src/app/templates/no-empty-control-flow.html",
+    "line": 15,
+    "severity": 2,
+    "message": "Unexpected empty control flow block."
+  },
+  {
+    "rule": "@angular-eslint/template/no-empty-control-flow",
+    "file": "src/app/templates/no-empty-control-flow.html",
+    "line": 21,
+    "severity": 2,
+    "message": "Unexpected empty control flow block."
+  },
+  {
+    "rule": "@angular-eslint/template/no-inline-styles",
+    "file": "src/app/templates/no-inline-styles.html",
+    "line": 1,
+    "severity": 1,
+    "message": "<div/> element should not have inline styles via style attribute. Please use classes instead."
+  },
+  {
+    "rule": "@angular-eslint/template/no-inline-styles",
+    "file": "src/app/templates/no-inline-styles.html",
+    "line": 5,
+    "severity": 1,
+    "message": "<img/> element should not have inline styles via style attribute. Please use classes instead."
+  },
+  {
+    "rule": "@angular-eslint/template/no-inline-styles",
+    "file": "src/app/templates/no-inline-styles.html",
+    "line": 6,
+    "severity": 1,
+    "message": "<div/> element should not have inline styles via style attribute. Please use classes instead."
+  },
+  {
+    "rule": "@angular-eslint/template/no-negated-async",
+    "file": "src/app/templates/no-negated-async.html",
+    "line": 1,
+    "severity": 2,
+    "message": "Async pipe results should not be negated. Use `(observable | async) === false`, `(observable | async) === null`, or `(observable | async) === undefined` to check its value instead"
+  },
+  {
+    "rule": "@angular-eslint/template/no-negated-async",
+    "file": "src/app/templates/no-negated-async.html",
+    "line": 2,
+    "severity": 2,
+    "message": "Values used with the async pipe should not be negated."
+  },
+  {
+    "rule": "parse-error",
+    "file": "src/app/templates/parse-error.html",
+    "line": 3,
+    "severity": 2,
+    "message": "Parsing error: Unexpected closing tag \"span\". It may happen when the tag has already been closed by another tag. For more info see https://www.w3.org/TR/html5/syntax.html#closing-elements-that-have-implied-end-tags"
+  },
+  {
+    "rule": "@angular-eslint/template/prefer-control-flow",
+    "file": "src/app/templates/prefer-control-flow.html",
+    "line": 1,
+    "severity": 2,
+    "message": "Use built-in control flow instead of directive ngIf."
+  },
+  {
+    "rule": "@angular-eslint/template/prefer-control-flow",
+    "file": "src/app/templates/prefer-control-flow.html",
+    "line": 2,
+    "severity": 2,
+    "message": "Use built-in control flow instead of directive ngForOf."
+  },
+  {
+    "rule": "@angular-eslint/template/prefer-control-flow",
+    "file": "src/app/templates/prefer-control-flow.html",
+    "line": 3,
+    "severity": 2,
+    "message": "Use built-in control flow instead of directive ngSwitch."
+  },
+  {
+    "rule": "@angular-eslint/template/prefer-control-flow",
+    "file": "src/app/templates/prefer-control-flow.html",
+    "line": 7,
+    "severity": 2,
+    "message": "Use built-in control flow instead of directive ngIf."
+  },
+  {
+    "rule": "@angular-eslint/template/role-has-required-aria",
+    "file": "src/app/templates/role-has-required-aria.html",
+    "line": 1,
+    "severity": 2,
+    "message": "The div with role=\"checkbox\" does not have required ARIA properties: aria-checked"
+  },
+  {
+    "rule": "@angular-eslint/template/role-has-required-aria",
+    "file": "src/app/templates/role-has-required-aria.html",
+    "line": 5,
+    "severity": 2,
+    "message": "The div with role=\"combobox\" does not have required ARIA properties: aria-controls, aria-expanded"
+  },
+  {
+    "rule": "@angular-eslint/template/table-scope",
+    "file": "src/app/templates/table-scope.html",
+    "line": 2,
+    "severity": 2,
+    "message": "The `scope` attribute should only be on the `<th>` element"
+  },
+  {
+    "rule": "@angular-eslint/template/table-scope",
+    "file": "src/app/templates/table-scope.html",
+    "line": 3,
+    "severity": 2,
+    "message": "The `scope` attribute should only be on the `<th>` element"
+  },
+  {
+    "rule": "@angular-eslint/template/valid-aria",
+    "file": "src/app/templates/valid-aria.html",
+    "line": 1,
+    "severity": 2,
+    "message": "The `aria-foo` is an invalid ARIA attribute"
+  },
+  {
+    "rule": "@angular-eslint/template/valid-aria",
+    "file": "src/app/templates/valid-aria.html",
+    "line": 2,
+    "severity": 2,
+    "message": "The `aria-hidden` has an invalid value. Check the valid values at https://raw.githack.com/w3c/aria/stable/#roles"
+  },
+  {
+    "rule": "@angular-eslint/template/valid-aria",
+    "file": "src/app/templates/valid-aria.html",
+    "line": 5,
+    "severity": 2,
+    "message": "The `aria-level` has an invalid value. Check the valid values at https://raw.githack.com/w3c/aria/stable/#roles"
+  },
+  {
+    "rule": "@angular-eslint/template/valid-aria",
+    "file": "src/app/templates/valid-aria.html",
+    "line": 8,
+    "severity": 2,
+    "message": "The `aria-sort` has an invalid value. Check the valid values at https://raw.githack.com/w3c/aria/stable/#roles"
+  },
+  {
+    "rule": "adjacent-overload-signatures",
+    "file": "src/app/ts-rules/adjacent-overload-signatures.ts",
+    "line": 4,
+    "severity": 2,
+    "message": "All a signatures should be adjacent."
+  },
+  {
+    "rule": "array-type",
+    "file": "src/app/ts-rules/array-type.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Array type using 'Array<number>' is forbidden. Use 'number[]' instead."
+  },
+  {
+    "rule": "array-type",
+    "file": "src/app/ts-rules/array-type.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Array type using 'Array<T>' is forbidden. Use 'T[]' instead."
+  },
+  {
+    "rule": "array-type",
+    "file": "src/app/ts-rules/array-type.ts",
+    "line": 4,
+    "severity": 2,
+    "message": "Array type using 'ReadonlyArray<number>' is forbidden. Use 'readonly number[]' instead."
+  },
+  {
+    "rule": "ban-ts-comment",
+    "file": "src/app/ts-rules/ban-ts-comment.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Use \"@ts-expect-error\" instead of \"@ts-ignore\", as \"@ts-ignore\" will do nothing if the following line is error-free."
+  },
+  {
+    "rule": "ban-ts-comment",
+    "file": "src/app/ts-rules/ban-ts-comment.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Include a description after the \"@ts-expect-error\" directive to explain why the @ts-expect-error is necessary. The description must be 3 characters or longer."
+  },
+  {
+    "rule": "ban-tslint-comment",
+    "file": "src/app/ts-rules/ban-tslint-comment.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "tslint comment detected: \"// tslint:disable-next-line\""
+  },
+  {
+    "rule": "class-literal-property-style",
+    "file": "src/app/ts-rules/class-literal-property-style.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Literals should be exposed using readonly fields."
+  },
+  {
+    "rule": "consistent-generic-constructors",
+    "file": "src/app/ts-rules/consistent-generic-constructors.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "The generic type arguments should be specified as part of the constructor type arguments."
+  },
+  {
+    "rule": "consistent-indexed-object-style",
+    "file": "src/app/ts-rules/consistent-indexed-object-style.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "A record is preferred over an index signature."
+  },
+  {
+    "rule": "consistent-type-assertions",
+    "file": "src/app/ts-rules/consistent-type-assertions.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Use 'as number' instead of '<number>'."
+  },
+  {
+    "rule": "consistent-type-definitions",
+    "file": "src/app/ts-rules/consistent-type-definitions.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Use an `interface` instead of a `type`."
+  },
+  {
+    "rule": "unused-disable-directive",
+    "file": "src/app/ts-rules/disable-directives.ts",
+    "line": 3,
+    "severity": 1,
+    "message": "Unused eslint-disable directive (no problems were reported from 'no-console')."
+  },
+  {
+    "rule": "no-explicit-any",
+    "file": "src/app/ts-rules/disable-directives.ts",
+    "line": 10,
+    "severity": 2,
+    "message": "Unexpected any. Specify a different type."
+  },
+  {
+    "rule": "unused-disable-directive",
+    "file": "src/app/ts-rules/disable-directives.ts",
+    "line": 10,
+    "severity": 1,
+    "message": "Unused eslint-disable directive (no problems were reported from 'no-var')."
+  },
+  {
+    "rule": "for-direction",
+    "file": "src/app/ts-rules/for-direction.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "The update clause in this loop moves the variable in the wrong direction."
+  },
+  {
+    "rule": "no-array-constructor",
+    "file": "src/app/ts-rules/no-array-constructor.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "The array literal notation [] is preferable."
+  },
+  {
+    "rule": "no-array-constructor",
+    "file": "src/app/ts-rules/no-array-constructor.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "The array literal notation [] is preferable."
+  },
+  {
+    "rule": "no-async-promise-executor",
+    "file": "src/app/ts-rules/no-async-promise-executor.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Promise executor functions should not be async."
+  },
+  {
+    "rule": "no-case-declarations",
+    "file": "src/app/ts-rules/no-case-declarations.ts",
+    "line": 4,
+    "severity": 2,
+    "message": "Unexpected lexical declaration in case block."
+  },
+  {
+    "rule": "prefer-const",
+    "file": "src/app/ts-rules/no-case-declarations.ts",
+    "line": 4,
+    "severity": 2,
+    "message": "'value' is never reassigned. Use 'const' instead."
+  },
+  {
+    "rule": "no-compare-neg-zero",
+    "file": "src/app/ts-rules/no-compare-neg-zero.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Do not use the '===' operator to compare against -0."
+  },
+  {
+    "rule": "no-useless-assignment",
+    "file": "src/app/ts-rules/no-cond-assign.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "The value assigned to 'value' is not used in subsequent statements."
+  },
+  {
+    "rule": "no-cond-assign",
+    "file": "src/app/ts-rules/no-cond-assign.ts",
+    "line": 4,
+    "severity": 2,
+    "message": "Expected a conditional expression and instead saw an assignment."
+  },
+  {
+    "rule": "no-useless-assignment",
+    "file": "src/app/ts-rules/no-cond-assign.ts",
+    "line": 4,
+    "severity": 2,
+    "message": "The value assigned to 'value' is not used in subsequent statements."
+  },
+  {
+    "rule": "no-confusing-non-null-assertion",
+    "file": "src/app/ts-rules/no-confusing-non-null-assertion.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Confusing combination of non-null assertion and equality test like `a! == b`, which looks very similar to `a !== b`."
+  },
+  {
+    "rule": "no-confusing-non-null-assertion",
+    "file": "src/app/ts-rules/no-confusing-non-null-assertion.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Confusing combination of non-null assertion and equality test like `a! == b`, which looks very similar to `a !== b`."
+  },
+  {
+    "rule": "no-constant-binary-expression",
+    "file": "src/app/ts-rules/no-constant-binary-expression.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Unexpected constant binary expression. Compares constantly with the right-hand side of the `===`."
+  },
+  {
+    "rule": "no-constant-binary-expression",
+    "file": "src/app/ts-rules/no-constant-binary-expression.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Unexpected constant binary expression. Compares constantly with the right-hand side of the `==`."
+  },
+  {
+    "rule": "no-constant-condition",
+    "file": "src/app/ts-rules/no-constant-condition.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Unexpected constant condition."
+  },
+  {
+    "rule": "no-constant-condition",
+    "file": "src/app/ts-rules/no-constant-condition.ts",
+    "line": 11,
+    "severity": 2,
+    "message": "Unexpected constant condition."
+  },
+  {
+    "rule": "no-control-regex",
+    "file": "src/app/ts-rules/no-control-regex.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Unexpected control character(s) in regular expression: \\x1f."
+  },
+  {
+    "rule": "no-debugger",
+    "file": "src/app/ts-rules/no-debugger.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Unexpected 'debugger' statement."
+  },
+  {
+    "rule": "prefer-const",
+    "file": "src/app/ts-rules/no-delete-var.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "'doomed' is never reassigned. Use 'const' instead."
+  },
+  {
+    "rule": "no-delete-var",
+    "file": "src/app/ts-rules/no-delete-var.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Variables should not be deleted."
+  },
+  {
+    "rule": "no-dupe-else-if",
+    "file": "src/app/ts-rules/no-dupe-else-if.ts",
+    "line": 4,
+    "severity": 2,
+    "message": "This branch can never execute. Its condition is a duplicate or covered by previous conditions in the if-else-if chain."
+  },
+  {
+    "rule": "no-duplicate-case",
+    "file": "src/app/ts-rules/no-duplicate-case.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Duplicate case label."
+  },
+  {
+    "rule": "no-duplicate-enum-values",
+    "file": "src/app/ts-rules/no-duplicate-enum-values.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Duplicate enum member value 1."
+  },
+  {
+    "rule": "no-empty-character-class",
+    "file": "src/app/ts-rules/no-empty-character-class.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Empty class."
+  },
+  {
+    "rule": "no-empty-function",
+    "file": "src/app/ts-rules/no-empty-function.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Unexpected empty function 'bad'."
+  },
+  {
+    "rule": "no-empty-function",
+    "file": "src/app/ts-rules/no-empty-function.ts",
+    "line": 7,
+    "severity": 2,
+    "message": "Unexpected empty method 'method'."
+  },
+  {
+    "rule": "no-empty-function",
+    "file": "src/app/ts-rules/no-empty-function.ts",
+    "line": 9,
+    "severity": 2,
+    "message": "Unexpected empty arrow function."
+  },
+  {
+    "rule": "no-empty-object-type",
+    "file": "src/app/ts-rules/no-empty-object-type.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "An empty interface declaration allows any non-nullish value, including literals like `0` and `\"\"`.\n- If that's what you want, disable this lint rule with an inline comment or configure the 'allowInterfaces' rule option.\n- If you want a type meaning \"any object\", you probably want `object` instead.\n- If you want a type meaning \"any value\", you probably want `unknown` instead."
+  },
+  {
+    "rule": "consistent-type-definitions",
+    "file": "src/app/ts-rules/no-empty-object-type.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Use an `interface` instead of a `type`."
+  },
+  {
+    "rule": "no-empty-object-type",
+    "file": "src/app/ts-rules/no-empty-object-type.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "The `{}` (\"empty object\") type allows any non-nullish value, including literals like `0` and `\"\"`.\n- If that's what you want, disable this lint rule with an inline comment or configure the 'allowObjectTypes' rule option.\n- If you want a type meaning \"any object\", you probably want `object` instead.\n- If you want a type meaning \"any value\", you probably want `unknown` instead."
+  },
+  {
+    "rule": "no-empty-object-type",
+    "file": "src/app/ts-rules/no-empty-object-type.ts",
+    "line": 6,
+    "severity": 2,
+    "message": "An interface declaring no members is equivalent to its supertype."
+  },
+  {
+    "rule": "no-empty-pattern",
+    "file": "src/app/ts-rules/no-empty-pattern.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Unexpected empty object pattern."
+  },
+  {
+    "rule": "no-empty-pattern",
+    "file": "src/app/ts-rules/no-empty-pattern.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Unexpected empty object pattern."
+  },
+  {
+    "rule": "no-empty-static-block",
+    "file": "src/app/ts-rules/no-empty-static-block.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Unexpected empty static block."
+  },
+  {
+    "rule": "no-empty",
+    "file": "src/app/ts-rules/no-empty.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Empty block statement."
+  },
+  {
+    "rule": "no-empty",
+    "file": "src/app/ts-rules/no-empty.ts",
+    "line": 6,
+    "severity": 2,
+    "message": "Empty block statement."
+  },
+  {
+    "rule": "no-ex-assign",
+    "file": "src/app/ts-rules/no-ex-assign.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Do not assign to the exception parameter."
+  },
+  {
+    "rule": "no-explicit-any",
+    "file": "src/app/ts-rules/no-explicit-any.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Unexpected any. Specify a different type."
+  },
+  {
+    "rule": "no-explicit-any",
+    "file": "src/app/ts-rules/no-explicit-any.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Unexpected any. Specify a different type."
+  },
+  {
+    "rule": "no-extra-boolean-cast",
+    "file": "src/app/ts-rules/no-extra-boolean-cast.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Redundant double negation."
+  },
+  {
+    "rule": "no-extra-boolean-cast",
+    "file": "src/app/ts-rules/no-extra-boolean-cast.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Redundant double negation."
+  },
+  {
+    "rule": "no-extra-non-null-assertion",
+    "file": "src/app/ts-rules/no-extra-non-null-assertion.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Forbidden extra non-null assertion."
+  },
+  {
+    "rule": "no-fallthrough",
+    "file": "src/app/ts-rules/no-fallthrough.ts",
+    "line": 6,
+    "severity": 2,
+    "message": "Expected a 'break' statement before 'case'."
+  },
+  {
+    "rule": "no-global-assign",
+    "file": "src/app/ts-rules/no-global-assign.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Read-only global 'Object' should not be modified."
+  },
+  {
+    "rule": "no-global-assign",
+    "file": "src/app/ts-rules/no-global-assign.ts",
+    "line": 4,
+    "severity": 2,
+    "message": "Read-only global 'undefined' should not be modified."
+  },
+  {
+    "rule": "no-inferrable-types",
+    "file": "src/app/ts-rules/no-inferrable-types.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Type number trivially inferred from a number literal, remove type annotation."
+  },
+  {
+    "rule": "no-inferrable-types",
+    "file": "src/app/ts-rules/no-inferrable-types.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Type boolean trivially inferred from a boolean literal, remove type annotation."
+  },
+  {
+    "rule": "no-invalid-regexp",
+    "file": "src/app/ts-rules/no-invalid-regexp.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Invalid regular expression: /[/: Unterminated character class."
+  },
+  {
+    "rule": "no-irregular-whitespace",
+    "file": "src/app/ts-rules/no-irregular-whitespace.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Irregular whitespace not allowed."
+  },
+  {
+    "rule": "no-irregular-whitespace",
+    "file": "src/app/ts-rules/no-irregular-whitespace.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Irregular whitespace not allowed."
+  },
+  {
+    "rule": "no-irregular-whitespace",
+    "file": "src/app/ts-rules/no-irregular-whitespace.ts",
+    "line": 4,
+    "severity": 2,
+    "message": "Irregular whitespace not allowed."
+  },
+  {
+    "rule": "no-loss-of-precision",
+    "file": "src/app/ts-rules/no-loss-of-precision.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "This number literal will lose precision at runtime."
+  },
+  {
+    "rule": "no-misleading-character-class",
+    "file": "src/app/ts-rules/no-misleading-character-class.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Unexpected combined character in character class."
+  },
+  {
+    "rule": "no-misused-new",
+    "file": "src/app/ts-rules/no-misused-new.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Interfaces cannot be constructed, only classes."
+  },
+  {
+    "rule": "no-misused-new",
+    "file": "src/app/ts-rules/no-misused-new.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Interfaces cannot be constructed, only classes."
+  },
+  {
+    "rule": "no-namespace",
+    "file": "src/app/ts-rules/no-namespace.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "ES2015 module syntax is preferred over namespaces."
+  },
+  {
+    "rule": "no-non-null-asserted-optional-chain",
+    "file": "src/app/ts-rules/no-non-null-asserted-optional-chain.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Optional chain expressions can return undefined by design - using a non-null assertion is unsafe and wrong."
+  },
+  {
+    "rule": "parse-error",
+    "file": "src/app/ts-rules/no-nonoctal-decimal-escape.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Parsing error: Escape sequence '\\8' is not allowed."
+  },
+  {
+    "rule": "parse-error",
+    "file": "src/app/ts-rules/no-octal.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Parsing error: Octal literals are not allowed. Use the syntax '0o10'."
+  },
+  {
+    "rule": "no-prototype-builtins",
+    "file": "src/app/ts-rules/no-prototype-builtins.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Do not access Object.prototype method 'hasOwnProperty' from target object."
+  },
+  {
+    "rule": "no-regex-spaces",
+    "file": "src/app/ts-rules/no-regex-spaces.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Spaces are hard to count. Use {3}."
+  },
+  {
+    "rule": "no-require-imports",
+    "file": "src/app/ts-rules/no-require-imports.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "A `require()` style import is forbidden."
+  },
+  {
+    "rule": "no-restricted-imports",
+    "file": "src/app/ts-rules/no-restricted-imports.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "'../features/board/components/board-column/board-column.component' import is restricted from being used by a pattern. Cross-feature imports must use the feature barrel (./features/<name>), not deep paths. See frontend/AGENTS.md."
+  },
+  {
+    "rule": "no-self-assign",
+    "file": "src/app/ts-rules/no-self-assign.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "'b' is assigned to itself."
+  },
+  {
+    "rule": "no-self-assign",
+    "file": "src/app/ts-rules/no-self-assign.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "'state.a' is assigned to itself."
+  },
+  {
+    "rule": "no-shadow-restricted-names",
+    "file": "src/app/ts-rules/no-shadow-restricted-names.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Shadowing of global property 'undefined'."
+  },
+  {
+    "rule": "no-shadow-restricted-names",
+    "file": "src/app/ts-rules/no-shadow-restricted-names.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Shadowing of global property 'globalThis'."
+  },
+  {
+    "rule": "no-sparse-arrays",
+    "file": "src/app/ts-rules/no-sparse-arrays.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Unexpected comma in middle of array."
+  },
+  {
+    "rule": "no-this-alias",
+    "file": "src/app/ts-rules/no-this-alias.ts",
+    "line": 4,
+    "severity": 2,
+    "message": "Unexpected aliasing of 'this' to local variable."
+  },
+  {
+    "rule": "no-unassigned-vars",
+    "file": "src/app/ts-rules/no-unassigned-vars.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "'never' is always 'undefined' because it's never assigned."
+  },
+  {
+    "rule": "prefer-const",
+    "file": "src/app/ts-rules/no-unassigned-vars.ts",
+    "line": 4,
+    "severity": 2,
+    "message": "'later' is never reassigned. Use 'const' instead."
+  },
+  {
+    "rule": "no-unexpected-multiline",
+    "file": "src/app/ts-rules/no-unexpected-multiline.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Unexpected newline between function and ( of function call."
+  },
+  {
+    "rule": "no-unnecessary-type-constraint",
+    "file": "src/app/ts-rules/no-unnecessary-type-constraint.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Constraining the generic type `T` to `unknown` does nothing and is unnecessary."
+  },
+  {
+    "rule": "no-unsafe-declaration-merging",
+    "file": "src/app/ts-rules/no-unsafe-declaration-merging.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Unsafe declaration merging between classes and interfaces."
+  },
+  {
+    "rule": "no-unsafe-declaration-merging",
+    "file": "src/app/ts-rules/no-unsafe-declaration-merging.ts",
+    "line": 4,
+    "severity": 2,
+    "message": "Unsafe declaration merging between classes and interfaces."
+  },
+  {
+    "rule": "no-unsafe-finally",
+    "file": "src/app/ts-rules/no-unsafe-finally.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "Unsafe usage of ReturnStatement."
+  },
+  {
+    "rule": "no-unsafe-function-type",
+    "file": "src/app/ts-rules/no-unsafe-function-type.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "The `Function` type accepts any function-like value.\nPrefer explicitly defining any function parameters and return type."
+  },
+  {
+    "rule": "no-unsafe-optional-chaining",
+    "file": "src/app/ts-rules/no-unsafe-optional-chaining.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Unsafe usage of optional chaining. If it short-circuits with 'undefined' the evaluation will throw TypeError."
+  },
+  {
+    "rule": "no-unused-expressions",
+    "file": "src/app/ts-rules/no-unused-expressions.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Expected an assignment or function call and instead saw an expression."
+  },
+  {
+    "rule": "no-unused-expressions",
+    "file": "src/app/ts-rules/no-unused-expressions.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Expected an assignment or function call and instead saw an expression."
+  },
+  {
+    "rule": "no-unused-expressions",
+    "file": "src/app/ts-rules/no-unused-expressions.ts",
+    "line": 6,
+    "severity": 2,
+    "message": "Expected an assignment or function call and instead saw an expression."
+  },
+  {
+    "rule": "no-unused-labels",
+    "file": "src/app/ts-rules/no-unused-labels.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "'unused:' is defined but never used."
+  },
+  {
+    "rule": "no-unused-private-class-members",
+    "file": "src/app/ts-rules/no-unused-private-class-members.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "'#unused' is defined but never used."
+  },
+  {
+    "rule": "no-unused-vars",
+    "file": "src/app/ts-rules/no-unused-vars.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "'resolve' is defined but never used."
+  },
+  {
+    "rule": "no-unused-vars",
+    "file": "src/app/ts-rules/no-unused-vars.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "'unusedConst' is assigned a value but never used."
+  },
+  {
+    "rule": "no-unused-vars",
+    "file": "src/app/ts-rules/no-unused-vars.ts",
+    "line": 7,
+    "severity": 2,
+    "message": "'err' is defined but never used."
+  },
+  {
+    "rule": "no-unused-vars",
+    "file": "src/app/ts-rules/no-unused-vars.ts",
+    "line": 11,
+    "severity": 2,
+    "message": "'T' is defined but never used."
+  },
+  {
+    "rule": "no-useless-assignment",
+    "file": "src/app/ts-rules/no-useless-assignment.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "The value assigned to 'value' is not used in subsequent statements."
+  },
+  {
+    "rule": "no-useless-backreference",
+    "file": "src/app/ts-rules/no-useless-backreference.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Backreference '\\1' will be ignored. It references group '(a)' which is in another alternative."
+  },
+  {
+    "rule": "no-useless-catch",
+    "file": "src/app/ts-rules/no-useless-catch.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Unnecessary try/catch wrapper."
+  },
+  {
+    "rule": "no-useless-escape",
+    "file": "src/app/ts-rules/no-useless-escape.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Unnecessary escape character: \\-."
+  },
+  {
+    "rule": "no-useless-escape",
+    "file": "src/app/ts-rules/no-useless-escape.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Unnecessary escape character: \\:."
+  },
+  {
+    "rule": "no-var",
+    "file": "src/app/ts-rules/no-var.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Unexpected var, use let or const instead."
+  },
+  {
+    "rule": "no-wrapper-object-types",
+    "file": "src/app/ts-rules/no-wrapper-object-types.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Prefer using the primitive `string` as a type name, rather than the upper-cased `String`."
+  },
+  {
+    "rule": "no-inferrable-types",
+    "file": "src/app/ts-rules/no-wrapper-object-types.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Type string trivially inferred from a string literal, remove type annotation."
+  },
+  {
+    "rule": "no-unused-vars",
+    "file": "src/app/ts-rules/oxlint-stricter.ts",
+    "line": 7,
+    "severity": 2,
+    "message": "'T' is defined but never used."
+  },
+  {
+    "rule": "prefer-as-const",
+    "file": "src/app/ts-rules/prefer-as-const.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Expected a `const` instead of a literal type assertion."
+  },
+  {
+    "rule": "prefer-as-const",
+    "file": "src/app/ts-rules/prefer-as-const.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Expected a `const` assertion instead of a literal type annotation."
+  },
+  {
+    "rule": "prefer-const",
+    "file": "src/app/ts-rules/prefer-const.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "'fixed' is never reassigned. Use 'const' instead."
+  },
+  {
+    "rule": "prefer-const",
+    "file": "src/app/ts-rules/prefer-const.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "'a' is never reassigned. Use 'const' instead."
+  },
+  {
+    "rule": "prefer-for-of",
+    "file": "src/app/ts-rules/prefer-for-of.ts",
+    "line": 3,
+    "severity": 2,
+    "message": "Expected a `for-of` loop instead of a `for` loop with this simple iteration."
+  },
+  {
+    "rule": "prefer-function-type",
+    "file": "src/app/ts-rules/prefer-function-type.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Interface only has a call signature, you should use a function type instead."
+  },
+  {
+    "rule": "no-namespace",
+    "file": "src/app/ts-rules/prefer-namespace-keyword.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "ES2015 module syntax is preferred over namespaces."
+  },
+  {
+    "rule": "no-unused-vars",
+    "file": "src/app/ts-rules/prefer-namespace-keyword.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "'Bad' is defined but never used."
+  },
+  {
+    "rule": "prefer-namespace-keyword",
+    "file": "src/app/ts-rules/prefer-namespace-keyword.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Use 'namespace' instead of 'module' to declare custom TypeScript modules."
+  },
+  {
+    "rule": "prefer-rest-params",
+    "file": "src/app/ts-rules/prefer-rest-params.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Use the rest parameters instead of 'arguments'."
+  },
+  {
+    "rule": "prefer-spread",
+    "file": "src/app/ts-rules/prefer-spread.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Use the spread operator instead of '.apply()'."
+  },
+  {
+    "rule": "preserve-caught-error",
+    "file": "src/app/ts-rules/preserve-caught-error.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "There is no `cause` attached to the symptom error being thrown."
+  },
+  {
+    "rule": "require-yield",
+    "file": "src/app/ts-rules/require-yield.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "This generator function does not have 'yield'."
+  },
+  {
+    "rule": "triple-slash-reference",
+    "file": "src/app/ts-rules/triple-slash-reference.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Do not use a triple slash reference for ./types.d.ts, use `import` style instead."
+  },
+  {
+    "rule": "no-empty-object-type",
+    "file": "src/app/ts-rules/types.d.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "An empty interface declaration allows any non-nullish value, including literals like `0` and `\"\"`.\n- If that's what you want, disable this lint rule with an inline comment or configure the 'allowInterfaces' rule option.\n- If you want a type meaning \"any object\", you probably want `object` instead.\n- If you want a type meaning \"any value\", you probably want `unknown` instead."
+  },
+  {
+    "rule": "no-explicit-any",
+    "file": "src/app/ts-rules/types.d.ts",
+    "line": 2,
+    "severity": 2,
+    "message": "Unexpected any. Specify a different type."
+  },
+  {
+    "rule": "use-isnan",
+    "file": "src/app/ts-rules/use-isnan.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Use the isNaN function to compare with NaN."
+  },
+  {
+    "rule": "use-isnan",
+    "file": "src/app/ts-rules/use-isnan.ts",
+    "line": 5,
+    "severity": 2,
+    "message": "'case NaN' can never match. Use Number.isNaN before the switch."
+  },
+  {
+    "rule": "valid-typeof",
+    "file": "src/app/ts-rules/valid-typeof.ts",
+    "line": 1,
+    "severity": 2,
+    "message": "Invalid typeof comparison value."
+  }
+]

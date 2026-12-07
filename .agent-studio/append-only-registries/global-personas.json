@@ -1,0 +1,5 @@
+{
+  "path": "docs/global-personas/index.html",
+  "startMarker": "<!-- agent-studio:implementation-log:start -->",
+  "endMarker": "<!-- agent-studio:implementation-log:end -->"
+}
