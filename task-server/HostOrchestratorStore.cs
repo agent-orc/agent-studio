@@ -824,7 +824,8 @@ public sealed partial class TaskServerStore
             PhysicalGrant: grant,
             StatusCommandIntervalSeconds: statusCommandInterval
                 ?? await ReadStatusCommandIntervalAsync(connection, transaction, task.ProjectId, ct),
-            ModelSelection: selectionJson is null ? null : JsonSerializer.Deserialize<SelectionResult>(selectionJson));
+            ModelSelection: selectionJson is null ? null : JsonSerializer.Deserialize<SelectionResult>(selectionJson),
+            CommitCoAuthor: await ReadCommitCoAuthorAsync(connection, transaction, task.ProjectId, ct));
     }
 
     private static async Task<PostStepPlanDto> ReadPostStepAsync(

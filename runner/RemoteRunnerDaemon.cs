@@ -962,7 +962,8 @@ public sealed class RemoteRunnerDaemon
                                 sourceRunAttemptId: claim.RunId
                                     ?? claim.Lease.AttemptId
                                     ?? claim.Lease.LeaseId,
-                                fencingToken: claim.Lease.FencingToken);
+                                fencingToken: claim.Lease.FencingToken,
+                                commitCoAuthor: claim.RunSpec?.CommitCoAuthor);
                             var slot = state.Create(
                                 claim.TaskKey, claim.Lease, workspace.RepoPath,
                                 claim.RunId, claim.LeaseInstanceId, claim.ProjectId,
