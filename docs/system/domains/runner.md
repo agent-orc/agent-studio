@@ -58,6 +58,15 @@ artifact checkout retains its previous indexed history or legacy JSONL while
 other evidence can commit. A subsequent flush retries publication after the
 blocker clears.
 
+## Human co-author on runner commits
+
+Claims and permit acceptances carry the project's `commitCoAuthor`
+(`{name, email}` or absent) into the run spec. The runner adds one
+`Co-authored-by` trailer with it to the card commit and the merge commits it
+writes, and the integration daemon to its integration merge. An older runner
+ignores the field; an older server omits it. See
+[commit-co-author.md](../../operations/git/commit-co-author.md).
+
 ## Repeated status commands
 
 Detached Linux coding workers use the project setting `statusCommandIntervalSeconds`

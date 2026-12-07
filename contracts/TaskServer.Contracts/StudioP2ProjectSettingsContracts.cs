@@ -39,7 +39,8 @@ public sealed record StudioProjectSettingsDto(
     string OrchestratorModel,
     string? QuotaWaitPolicyJson,
     DateTime UpdatedAt,
-    int StatusCommandIntervalSeconds = StatusCommandInterval.DefaultSeconds);
+    int StatusCommandIntervalSeconds = StatusCommandInterval.DefaultSeconds,
+    CommitCoAuthor? CommitCoAuthor = null);
 
 public sealed record UpdateStudioProjectRequest(string? Name);
 

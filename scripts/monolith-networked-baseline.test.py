@@ -21,7 +21,7 @@ class WebsiteBaselineTests(unittest.TestCase):
     def test_reference_and_removed_settings(self):
         with tempfile.TemporaryDirectory() as directory:
             stack = pathlib.Path(directory)
-            for name in ("compose.yaml", "Caddyfile.public", "Caddyfile.cloudflare", "Caddyfile.private",
+            for name in ("compose.yaml", "runtime-compatibility.yaml", "Caddyfile.public", "Caddyfile.cloudflare", "Caddyfile.private",
                          "Caddyfile.frontend", "check-edge-config.sh", "backup-encrypted.sh",
                          "restore-to-scratch.sh", "monitor-baseline.py"):
                 shutil.copy2(STACK / name, stack / name)

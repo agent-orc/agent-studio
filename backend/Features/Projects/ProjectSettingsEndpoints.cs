@@ -373,6 +373,7 @@ public static class ProjectSettingsEndpoints
                     remoteExecutionEnabled = kv.Value.RemoteExecutionEnabled,
                     orchestratorModel = kv.Value.OrchestratorModel,
                     statusCommandIntervalSeconds = kv.Value.StatusCommandIntervalSeconds ?? StatusCommandInterval.DefaultSeconds,
+                    commitCoAuthor = AgentStudio.TaskServer.Contracts.CommitCoAuthor.Normalize(kv.Value.CommitCoAuthor),
                     codingEmergencyLimitSeconds = kv.Value.CodingEmergencyLimitSeconds,
                     effectiveCodingEmergencyLimitSeconds = defaults.ResolveCodingEmergencyLimit(kv.Key).Seconds,
                     codingEmergencyLimitSource = defaults.ResolveCodingEmergencyLimit(kv.Key).Source,
@@ -1779,6 +1780,20 @@ public static class ProjectSettingsEndpoints
             settings.SetStatusCommandInterval(projectName, request.Seconds);
             return Results.Ok(new { statusCommandIntervalSeconds = request.Seconds ?? StatusCommandInterval.DefaultSeconds });
         }).RequirePermission(IamPermissions.ProjectSettingsWrite);
+
+        // AGT-4784: the human co-author is a person's identity in public
+        // history, so only the Owner sets it. Both fields empty clears it.
+        app.MapPut("/api/projects/{projectName}/commit-co-author", (
+            string projectName, AgentStudio.TaskServer.Contracts.SetCommitCoAuthorRequest request,
+            ProjectSettingsService settings, TaskScannerService scanner) =>
+        {
+            if (!scanner.GetWatchPaths().Any(entry => string.Equals(entry.Name, projectName, StringComparison.OrdinalIgnoreCase)))
+                return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
+            if (!AgentStudio.TaskServer.Contracts.CommitCoAuthor.TryCreate(request.Name, request.Email, out var coAuthor, out var error))
+                return Results.BadRequest(new { error });
+            settings.SetCommitCoAuthor(projectName, coAuthor);
+            return Results.Ok(new { commitCoAuthor = coAuthor });
+        }).RequirePermission(IamPermissions.WorkspaceAdminister);
 
         // ADR-0026: per-project autonomy slider for the orchestrator-prep
         // loop. Returns the resolved level (default 2 when not set) so the
