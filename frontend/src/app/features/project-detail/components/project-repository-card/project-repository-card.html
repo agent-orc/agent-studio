@@ -32,6 +32,28 @@
     <small>Leave empty to follow the repository's origin/HEAD.</small>
   </div>
 
+  <fieldset class="repository-card__field" data-setting-key="commit-co-author" data-testid="project-commit-co-author">
+    <legend>Human co-author</legend>
+    <div class="repository-card__co-author">
+      <input type="text" spellcheck="false" placeholder="Name" aria-label="Co-author name"
+             data-testid="project-commit-co-author-name" [value]="coAuthorName()" [disabled]="saving()"
+             (input)="coAuthorName.set($any($event.target).value)" (keydown.enter)="saveCoAuthor()" />
+      <input type="email" spellcheck="false" placeholder="12345+login@users.noreply.github.com"
+             aria-label="Co-author email" data-testid="project-commit-co-author-email"
+             [value]="coAuthorEmail()" [disabled]="saving()"
+             (input)="coAuthorEmail.set($any($event.target).value)" (keydown.enter)="saveCoAuthor()" />
+      <button type="button" data-testid="project-commit-co-author-save"
+              [disabled]="saving() || coAuthorUnchanged()" (click)="saveCoAuthor()">Save</button>
+    </div>
+    <small>
+      Every commit Studio and its runners write for this project names this person in a
+      Co-authored-by line; the agents stay author and committer. Use your GitHub noreply address
+      (id+login&#64;users.noreply.github.com) so no private email lands in public history. GitHub
+      counts the commit on your profile once it reaches the default branch. Only the Owner can change
+      it; clear both fields to turn it off.
+    </small>
+  </fieldset>
+
   @if (error(); as message) {
     <p class="repository-card__error" role="alert">{{ message }}</p>
   }

@@ -52,7 +52,7 @@ public partial class GitService
                 ["GIT_AUTHOR_DATE"] = fields[2],
             };
             var (rebased, commitError, commitCode) = RunGitArgs(repoRoot,
-                ["commit-tree", tree, "-p", tip, "-F", "-"], fields[3], environment);
+                ["commit-tree", tree, "-p", tip, "-F", "-"], WithCommitCoAuthor(repoRoot, fields[3], fields[1]), environment);
             if (commitCode != 0)
                 return MechanicalRebaseAttempt.Failed($"Mechanical replay could not write a commit: {commitError.Trim()}");
             tip = rebased.Trim();
