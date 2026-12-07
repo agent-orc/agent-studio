@@ -3084,7 +3084,8 @@ public partial class GitService
             if (treeCode != 0)
                 return new GitCommitResult(false, null, treeErr.Trim(), gate);
 
-            var boundMessage = AppendCommitGateProvenance(message, gate);
+            var boundMessage = WithCommitCoAuthor(repoRoot, AppendCommitGateProvenance(message, gate),
+                environment.GetValueOrDefault("GIT_AUTHOR_EMAIL"), environment);
             var (sha, commitErr, commitCode) = RunGitArgs(
                 repoRoot, ["commit-tree", tree.Trim(), "-p", parent.Trim(), "-F", "-"],
                 stdin: boundMessage, environment: environment);
@@ -6801,6 +6802,8 @@ public partial class GitService
         CancellationToken ct,
         string? detachedBase = null)
     {
+        // AGT-4784: every merge commit below, the fallbacks included, uses this message.
+        mergeSubject = CoAuthoredMergeSubject(repoRoot, mergeSubject, sourceRef);
         var integrationLine = detachedBase ?? IntegrationLineAt(repoRoot, integrationBranch);
         if (GetBranchTip(repoRoot, integrationLine) is null)
             return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error: $"Integration branch '{integrationBranch}' does not exist.");
@@ -7305,7 +7308,7 @@ public partial class GitService
             worktreePath,
             "-c", "rerere.enabled=false",
             "merge", "--no-ff", "--no-edit",
-            "-m", $"Batch gate: merge {immutableResultRef}",
+            "-m", WithCommitCoAuthor(worktreePath, $"Batch gate: merge {immutableResultRef}"),
             resultSha);
         if (mergeCode != 0)
         {
@@ -7674,7 +7677,9 @@ public partial class GitService
         };
         var (candidate, commitError, commitCode) = Run(
             ["commit-tree", tree, "-p", integrationTip, "-F", "-"],
-            $"Integrate net change from {AbbreviateSha(sourceSha)}\n\nAgent-Studio-Net-Change-Of: {sourceSha}\n", environment);
+            WithCommitCoAuthor(repoRoot,
+                $"Integrate net change from {AbbreviateSha(sourceSha)}\n\nAgent-Studio-Net-Change-Of: {sourceSha}\n",
+                author[1]), environment);
         if (commitCode != 0)
             return MechanicalRebaseAttempt.Failed($"Net-change replay could not write a commit: {commitError.Trim()}");
         var sha = candidate.Trim();
@@ -9372,21 +9377,25 @@ public partial class GitService
         args.Add(repoRelPath.Replace('\\', '/'));
         var (output, _, code) = RunGitArgs(root, args.ToArray());
         if (code != 0 || string.IsNullOrWhiteSpace(output)) return null;
-        return ParseModelTrailer(output);
+        // AGT-4784: the project's human co-author is a person, not the model.
+        return ParseModelTrailer(output, CommitCoAuthorFor(root)?.Email);
     }
 
     /// <summary>
     /// Extracts a display model name from a <c>Co-authored-by</c> trailer
     /// value-list ("Name &lt;email&gt;", possibly several, US-separated). Takes
-    /// the first non-empty entry and strips the address. Split out for tests.
+    /// the first non-empty entry and strips the address. An entry with
+    /// <paramref name="humanCoAuthorEmail"/> is skipped. Split out for tests.
     /// </summary>
-    internal static string? ParseModelTrailer(string trailerOutput)
+    internal static string? ParseModelTrailer(string trailerOutput, string? humanCoAuthorEmail = null)
     {
         if (string.IsNullOrWhiteSpace(trailerOutput)) return null;
         var first = trailerOutput
             .Replace("\r", "")
             .Split('\n', '\x1f')
-            .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+            .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)
+                && (humanCoAuthorEmail is null
+                    || !s.Contains($"<{humanCoAuthorEmail}>", StringComparison.OrdinalIgnoreCase)));
         if (string.IsNullOrWhiteSpace(first)) return null;
         var lt = first.IndexOf('<');
         var name = (lt > 0 ? first[..lt] : first).Trim();
@@ -9806,8 +9815,8 @@ public partial class GitService
         if (string.IsNullOrWhiteSpace(message)) return new GitCommitResult(false, null, "Commit message is required.");
         var commitArgs = new List<string> { "commit", "-F", "-", "--" };
         commitArgs.AddRange(pathspecs);
-        var (_, commitErr, commitCode) = RunGitArgs(root, commitArgs.ToArray(), message,
-            _studioCommitIdentity.GitEnvironment());
+        var (_, commitErr, commitCode) = RunGitArgs(root, commitArgs.ToArray(),
+            WithCommitCoAuthor(root, message, _studioCommitIdentity.Email), _studioCommitIdentity.GitEnvironment());
         if (commitCode != 0)
         {
             if (commitErr.Contains("nothing to commit", StringComparison.OrdinalIgnoreCase))

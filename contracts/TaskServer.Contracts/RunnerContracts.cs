@@ -196,7 +196,9 @@ public sealed record ClaimResponse(
     SelectionResult? ModelSelection = null,
     PhysicalHostGrant? PhysicalGrant = null,
     int? StatusCommandIntervalSeconds = null,
-    SelectionPins? PrimaryRoute = null);
+    SelectionPins? PrimaryRoute = null,
+    // AGT-4784: the project's human co-author for runner commits; null adds none.
+    CommitCoAuthor? CommitCoAuthor = null);
 
 /// <summary>A run-scoped sibling route selected after a provider refusal.</summary>
 public sealed record ProviderModelFallback(
