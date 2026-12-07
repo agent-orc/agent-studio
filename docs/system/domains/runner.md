@@ -952,9 +952,15 @@ remain with the Owner.
 ## Key Code
 
 The coding runner samples load per core before each claim. Once load stays above
-`RUNNER_CLAIM_MAX_LOAD_PER_CORE` for the configured sustained interval, it stops
-new claims while active slots continue. The capability telemetry snapshot carries
-the gate state, measured load, threshold, duration, close time, and active slots.
+the claim load threshold for the configured sustained interval, it stops
+new claims while active slots continue. The threshold is a field of the runner
+record (AGT-4781): every legacy claim poll answer and capability advertisement
+answer carries `claimLoadThreshold`, and the daemon applies a change before its
+next admission decision without a restart. `RUNNER_CLAIM_MAX_LOAD_PER_CORE` is
+the bootstrap value for a record without a central value. The capability
+telemetry snapshot carries the gate state, measured load, threshold and its
+source (`central` or `bootstrap`), duration, close time, and active slots. The
+review role reports its immediate admission decision in the same shape.
 Task Server retains that snapshot and records one stream event on each close and
 open transition, including the elapsed closed interval on recovery. A transition
 forces the runner's next capability advertisement rather than waiting for its
@@ -2282,7 +2288,8 @@ unreported claim expires with its lease and is queued again.
   Auto Review lifecycle.
 - Review slot admission is host-load aware and immediate. Before each claim the
   Review Executor captures a fresh one-minute load sample and admits at most one
-  new slot per poll only when `Load1 < CpuCores * ClaimMaxLoadPerCore`. Missing
+  new slot per poll only when `Load1 < CpuCores * ClaimMaxLoadPerCore`, the
+  runner record's central threshold or the bootstrap environment value. Missing
   load or core evidence closes admission. The configured slot ceiling remains a
   hard upper bound, and an admission decision never cancels an active review.
   Immutable ReviewPlans normalize every direct or shell-wrapped `dotnet build`

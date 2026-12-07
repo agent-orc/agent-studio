@@ -267,6 +267,8 @@ public static class OperatorOperationCatalog
         new("POST", "/api/clients/{}/resume", OperatorOperationIds.HostResume),
         new("POST", "/api/clients/{}/deploy-switch", OperatorOperationIds.HostDrain),
         new("POST", "/api/clients/{}/deploy-cancel", OperatorOperationIds.HostResume),
+        // AGT-4781: re-probing one capability of a runner identity inspects the host.
+        new("POST", "/api/clients/{}/capabilities/reprobe", OperatorOperationIds.HostInspect),
         new("POST", "/api/hosts/{}/logs", OperatorOperationIds.HostLogsCollect),
         new("POST", "/api/hosts/{}/configuration", OperatorOperationIds.HostConfigurationApply),
         new("POST", "/api/tasks/{}/integration/retry", OperatorOperationIds.GateRerun),

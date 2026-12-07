@@ -186,8 +186,9 @@ Deploy a gate-verified release to the installation. The networked deploy
 script runs this order itself; the steps below are the same order by hand
 ([deploy drain procedure](../../../docs/operations/deploy-drain-procedure.md)).
 
-0. `studio-op host drain <client-id>` for every runner identity on the hosts
-   you will update. Repeat `studio-op host status <client-id>` until no review
+0. `studio-op host drain <runner>` (name or id, see `studio-op hosts`) for every
+   runner identity on the hosts you will update. Repeat
+   `studio-op host status <runner>` until no review
    is running, and read `studio-op triage` until no batch is forming,
    green or publishing.
 1. `studio-op preflight deploy`. On exit 8 stop: each blocker
@@ -199,7 +200,7 @@ script runs this order itself; the steps below are the same order by hand
 3. Execute the steps in that order inside the window, through the typed host
    operations the Owner granted. Hosts follow the server in the same window; a
    host refuses a protocol newer than its server, so never update a host first.
-4. After each host is updated and verified, `studio-op host resume <client-id>`
+4. After each host is updated and verified, `studio-op host resume <runner>`
    for its runner identities.
 5. When the window expired before the last step, the plan is void: run
    preflight and make a new plan.
@@ -340,6 +341,14 @@ two reads below; do not read the API log or SSH to a host.
   under isolation.
 - Title repair: `studio-op title <card> "<new title>"`.
 - Capacity: `studio-op capacity` (quota per CLI, fallbacks, waits, pins).
+- Runner hosts: `studio-op hosts` (every runner identity with kind, mode,
+  heartbeat, slots, load gate with threshold and source, model acceptance per
+  CLI with probe age). Read it instead of SSH or the API log. A model that a
+  runner no longer accepts: `studio-op host reprobe <runner> --cli <name>`,
+  then read `hosts` again after a minute. The claim load threshold is central
+  (`studio-op host set <runner> --load-threshold <x>`) with the authority of
+  the slots; an operator-agent session gets exit 4, so propose the value to
+  the Owner with the `hosts` gate line as evidence.
 - Backups: `studio-op backups` (last good backup, age, restore verification,
   off-host copy, warnings). A `backup-stale`, `backup-failed`,
   `verification-failed` or `offhost-failed` warning goes to the Owner with the

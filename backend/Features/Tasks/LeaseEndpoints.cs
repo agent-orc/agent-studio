@@ -699,6 +699,7 @@ public static class LeaseEndpoints
                     TargetLoadPercent = capacityTargets?.TargetLoadPercent,
                     RampStrategy = capacityTargets?.RampStrategy,
                     AdmissionReason = admissionReason ?? response.AdmissionReason,
+                    ClaimLoadThreshold = client is null ? null : new(client.RunnerClaimMaxLoadPerCore),
                 };
             if (securedRunner is not null && !accessSecurity.RunnerAcceptsClaims(securedRunner.Id))
                 return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
