@@ -16,6 +16,7 @@ import tarfile
 import tempfile
 import time
 import uuid
+import zipfile
 
 
 CODEX_CLI_VERSION = "0.172.0"
@@ -162,6 +163,9 @@ API_WAIT_SECONDS = 60
 API_SWITCH_SECONDS = 75
 WEB_ASSET_PATH = "STUDIO_WEB_ASSET_PATH"
 WEB_ASSET_BASE_PATH = "STUDIO_WEB_ASSET_BASE_PATH"
+# AGT-4758: deployed reader releases for integration publication, below STUDIO_DATA_DIR.
+CATALOG_DIRECTORY = "runtime-compatibility"
+CATALOG_MOUNT = "/run/runtime-compatibility"
 
 
 def has_edge_api_hold(config):
@@ -359,6 +363,9 @@ def switch_server_locked(host, api_image, web_image, changes, env_file, check=No
     managed = managed or bool(env.get("STUDIO_SERVING_GENERATION"))
     if not data.is_absolute():
         fail("server switch needs an absolute STUDIO_DATA_DIR")
+    # Created by this account before Compose would create the bind source as root.
+    catalog = data / CATALOG_DIRECTORY
+    catalog.mkdir(mode=0o755, exist_ok=True)
     generation = verify_serving_candidate(api_image, workspace, data / "home") if managed else None
     if generation is not None:
         changes = {**changes, "STUDIO_SERVING_GENERATION": str(generation)}
@@ -379,6 +386,12 @@ def switch_server_locked(host, api_image, web_image, changes, env_file, check=No
                        and volume.get("type") == "bind" and volume.get("read_only") is True
                        for volume in rendered["frontend"].get("volumes", [])):
                 fail("installed Compose file does not isolate the retained web assets")
+            api = rendered["api"]
+            if api.get("environment", {}).get("RuntimeCompatibility__ArtifactRoot") != CATALOG_MOUNT \
+                    or not any(volume.get("target") == CATALOG_MOUNT and volume.get("source") == str(catalog)
+                               and volume.get("type") == "bind" and volume.get("read_only") is True
+                               for volume in api.get("volumes", [])):
+                fail("installed Compose file does not mount the runtime compatibility catalog read-only")
             verify_edge_proxy(directory, staged)
             base_path = stage_switch_web_assets(directory, env_file, retained, snapshot, web_image)
             env_set(staged, {WEB_ASSET_BASE_PATH: base_path})
@@ -570,8 +583,11 @@ def server_snapshot(host, config):
             running_env = run(["docker", "inspect", "--format", '{{range .Config.Env}}{{println .}}{{end}}',
                                container]).splitlines()
             values = dict(line.split("=", 1) for line in running_env if "=" in line)
-            images.update(workerPath=values.get("RemoteGate__WorkerPath") or None,
-                          gateSshHost=values.get("RemoteGate__SshHost") or None)
+            gate = values.get("RemoteGate__SshHost") or None
+            recorded = f"RuntimeCompatibility__SshReleases__{gate}__"
+            images.update(workerPath=values.get("RemoteGate__WorkerPath") or None, gateSshHost=gate,
+                          gateRelease=values.get(recorded + "Release") or None if gate else None,
+                          gateRevision=values.get(recorded + "Revision") or None if gate else None)
     if len(revisions) != 1 or not re.fullmatch(r"[a-f0-9]{40}", next(iter(revisions))):
         fail("running API and web need the same exact commit")
     return {**images, "commit": revisions.pop(), "switchOwner": env_read(host["envFile"]).get(SERVER_OWNER)}
@@ -597,10 +613,14 @@ def require_no_foreign_lease(env_file, owner):
 
 
 def candidate_settings(host, fence):
+    # The recorded gate release changes with the worker path it describes (AGT-4758).
+    release = fence.get("gateRelease")
     return {"STUDIO_API_DIGEST": fence["apiImage"].rsplit("@sha256:", 1)[1],
             "STUDIO_WEB_DIGEST": fence["webImage"].rsplit("@sha256:", 1)[1],
             "STUDIO_GATE_SSH_HOST": host["gateSshHost"],
-            "STUDIO_GATE_WORKER_PATH": fence["workerPath"], SERVER_OWNER: fence["owner"]}
+            "STUDIO_GATE_WORKER_PATH": fence["workerPath"],
+            "STUDIO_GATE_RELEASE": release, "STUDIO_GATE_REVISION": fence["commit"] if release else None,
+            SERVER_OWNER: fence["owner"]}
 
 
 def owns_candidate(host, fence, env_file):
@@ -674,7 +694,9 @@ def restore_server(host, config, fence):
                 check_serving_generation(container, generation)
 
     changes = {"STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
-               "STUDIO_GATE_SSH_HOST": previous["gateSshHost"], "STUDIO_GATE_WORKER_PATH": previous["workerPath"]}
+               "STUDIO_GATE_SSH_HOST": previous["gateSshHost"], "STUDIO_GATE_WORKER_PATH": previous["workerPath"],
+               "STUDIO_GATE_RELEASE": previous.get("gateRelease"),
+               "STUDIO_GATE_REVISION": previous.get("gateRevision")}
     with server_switch_lock(host) as env_file:
         def check(path):
             if not fence["deadlineUtc"] <= time.time() < fence["expiresUtc"]:
@@ -1002,6 +1024,203 @@ def advance_worker_roll(host, rollout, old, candidate, path, owner, expected, im
 
     return result()
 
+# Catalog generations a deploy keeps: its own and the one before. Readers of the
+# previous deploy are drained before the switch but can still hold unresolved work.
+CATALOG_GENERATIONS = 2
+CATALOG_ENTRY_POINTS = {"studio": "OrchestratorApi.dll", "gate": "OrchestratorApi.dll", "runner": "agent-host.dll"}
+# RuntimeAssetPublication refuses to extract archives beyond these limits.
+CATALOG_MAX_ENTRIES = 20000
+CATALOG_MAX_BYTES = 2 * 1024 * 1024 * 1024
+
+
+def catalog_key(record):
+    return [record.get("role"), record.get("release"), record.get("revision"), record.get("integrity")]
+
+
+def write_catalog_file(path, value):
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w") as stream:
+            json.dump(value, stream, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def release_zip(source, root, role, prefix=""):
+    """Deterministic zip of a release tar's regular files. Returns its name, digest and small identity files."""
+    identity = {}
+    descriptor, temporary = tempfile.mkstemp(prefix=".archive-", suffix=".zip", dir=root)
+    os.close(descriptor)
+    try:
+        with tarfile.open(source) as stream:
+            entries = []
+            for member in stream.getmembers():
+                name = member.name.removeprefix("./")
+                if not member.isfile() or not name.startswith(prefix):
+                    continue
+                name = name[len(prefix):]
+                if not name or name.startswith("/") or ".." in name.split("/"):
+                    fail(f"runtime compatibility catalog: the {role} release has an unsafe path {member.name}")
+                entries.append((name, member))
+            entries.sort(key=lambda entry: entry[0])
+            if len(entries) > CATALOG_MAX_ENTRIES or sum(member.size for _, member in entries) > CATALOG_MAX_BYTES:
+                fail(f"runtime compatibility catalog: the {role} release exceeds the publication extraction limit")
+            if CATALOG_ENTRY_POINTS[role] not in (name for name, _ in entries):
+                fail(f"runtime compatibility catalog: the {role} release lacks {CATALOG_ENTRY_POINTS[role]}")
+            with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
+                for name, member in entries:
+                    info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.external_attr = (0o755 if member.mode & 0o111 else 0o644) << 16
+                    with stream.extractfile(member) as content, archive.open(info, "w") as target:
+                        shutil.copyfileobj(content, target)
+                    if name in ("build-manifest.json", "RELEASE-SHA"):
+                        with stream.extractfile(member) as content:
+                            identity[name] = content.read(64 * 1024)
+        sha256 = digest(temporary)
+        name = f"{sha256}.zip"
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, Path(root) / name)
+        return name, sha256, identity
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def studio_release(image, scratch):
+    """The API image's /app as a tar, read without starting the container."""
+    container = run(["docker", "create", image])
+    try:
+        path = Path(scratch) / "studio.tar"
+        with path.open("wb") as stream:
+            copied = subprocess.run(["docker", "cp", f"{container}:/app", "-"], stdout=stream,
+                                    stderr=subprocess.PIPE, timeout=600)
+        if copied.returncode:
+            fail(f"docker cp exited {copied.returncode}: {copied.stderr.decode(errors='replace').strip()}")
+        return path
+    finally:
+        run(["docker", "rm", container])
+
+
+def studio_identity(files, image_revision):
+    """The release, revision and integrity StudioRuntimeReaders reports for this image.
+
+    Mirrors BuildIdentity.Load and PublishedArtifactSha.Load: an image without a
+    build manifest reports the legacy identity "untagged" with its source revision.
+    """
+    marker = files.get("RELEASE-SHA", b"").decode("utf-8", errors="replace").strip()
+    published = marker if re.fullmatch(r"[0-9a-fA-F]{40}", marker) else None
+    if "build-manifest.json" not in files:
+        return "untagged", published or image_revision, None
+    manifest = {key.lower(): value for key, value in json.loads(files["build-manifest.json"]).items()}
+    if manifest.get("legacy") is True:
+        return manifest.get("tag"), published or manifest.get("commit"), None
+    if manifest.get("dirty") is True:
+        fail("runtime compatibility catalog: the studio image is a dirty build and reports no revision")
+    return manifest.get("tag"), published or manifest.get("commit"), manifest.get("integrity")
+
+
+def merge_catalog(existing, history, owner, records):
+    """Adds this deploy's records and prunes the records of deploy generations that fell out of retention.
+
+    Records no deploy generation lists, such as rows an operator added by hand, stay.
+    """
+    added = {json.dumps(catalog_key(record)) for record in records}
+    generations = [item for item in history if item.get("owner") != owner]
+    generations.append({"owner": owner, "records": [catalog_key(record) for record in records]})
+    kept = generations[-CATALOG_GENERATIONS:]
+    retained = {json.dumps(key) for item in kept for key in item["records"]}
+    dropped = {json.dumps(key) for item in generations[:-CATALOG_GENERATIONS] for key in item["records"]} - retained
+    catalog, pruned = [], []
+    for record in existing:
+        key = json.dumps(catalog_key(record))
+        if key in added:
+            continue
+        (pruned if key in dropped else catalog).append(record)
+    catalog.extend(records)
+    return catalog, kept, pruned
+
+
+def runtime_catalog(host, config, spec, archives):
+    """Writes one catalog record and archive per reader release the deploy installed (AGT-4758)."""
+    owner, commit, image = spec["owner"], spec["commit"], spec["apiImage"]
+    if not re.fullmatch(r"[0-9a-f]{32}", owner) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        fail("runtime compatibility catalog needs the deploy owner and exact commit")
+    if not re.fullmatch(re.escape(config["images"]["api"]) + r"@sha256:[0-9a-f]{64}", image):
+        fail("runtime compatibility catalog needs the pinned candidate API image")
+    data = Path(env_read(host["envFile"]).get("STUDIO_DATA_DIR", ""))
+    if not data.is_absolute():
+        fail("runtime compatibility catalog needs an absolute STUDIO_DATA_DIR")
+    for reader in spec["readers"]:
+        if reader.get("role") not in ("gate", "runner") or reader.get("archive") not in archives:
+            fail("runtime compatibility catalog has an unknown reader")
+        if not isinstance(reader.get("release"), str) or not reader["release"].strip():
+            fail(f"runtime compatibility catalog cannot write a {reader['role']} record: its release is unknown")
+    root = data / CATALOG_DIRECTORY
+    root.mkdir(mode=0o755, exist_ok=True)
+    for path, expected in archives.values():
+        if digest(path) != expected:
+            fail("transferred release digest mismatch")
+    with (root / ".catalog.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail("another runtime compatibility catalog update is in progress")
+        catalog_path, history_path = root / "catalog.json", root / "deploy-generations.json"
+        try:
+            existing = json.loads(catalog_path.read_text()) if catalog_path.exists() else []
+            history = json.loads(history_path.read_text()) if history_path.exists() else []
+        except ValueError:
+            fail("runtime compatibility catalog is unreadable; rebuild it by hand before deploying")
+        if not isinstance(existing, list) or not isinstance(history, list) \
+                or not all(isinstance(record, dict) for record in existing) \
+                or not all(isinstance(item, dict) and isinstance(item.get("records"), list) for item in history):
+            fail("runtime compatibility catalog is unreadable; rebuild it by hand before deploying")
+
+        records = []
+        with tempfile.TemporaryDirectory(prefix="networked-catalog-") as scratch:
+            source = studio_release(image, scratch)
+            name, sha256, files = release_zip(source, root, "studio", "app/")
+            release, revision, integrity = studio_identity(
+                files, run(["docker", "image", "inspect", "--format", IMAGE_REVISION, image]))
+            records.append({"role": "studio", "release": release, "revision": revision, "integrity": integrity,
+                            "archive": name, "sha256": sha256, "entryPoint": CATALOG_ENTRY_POINTS["studio"]})
+        converted = {}
+        for reader in spec["readers"]:
+            role, release = reader["role"], reader["release"]
+            if reader["archive"] not in converted:
+                converted[reader["archive"]] = release_zip(archives[reader["archive"]][0], root, role)[:2]
+            name, sha256 = converted[reader["archive"]]
+            records.append({"role": role, "release": release, "revision": commit,
+                            "integrity": reader.get("integrity"), "archive": name, "sha256": sha256,
+                            "entryPoint": CATALOG_ENTRY_POINTS[role]})
+        studio = records[0]
+        if not isinstance(studio["release"], str) or not studio["release"].strip() \
+                or not isinstance(studio["revision"], str) \
+                or not re.fullmatch(r"[0-9a-fA-F]{40,64}", studio["revision"]):
+            fail("runtime compatibility catalog cannot write a studio record: its release or full revision is unknown")
+        unique = {json.dumps(catalog_key(record)): record for record in records}
+        catalog, kept, pruned = merge_catalog(existing, history, owner, list(unique.values()))
+        # The catalog never names a missing archive: archives first, then the catalog,
+        # then retention, and only then removal of archives no record names.
+        write_catalog_file(catalog_path, catalog)
+        write_catalog_file(history_path, kept)
+        referenced = {record.get("archive") for record in catalog}
+        removed = []
+        for path in root.iterdir():
+            if re.fullmatch(r"[0-9a-f]{64}\.zip", path.name) and path.name not in referenced:
+                path.unlink()
+                removed.append(path.name)
+    return {"records": list(unique.values()), "pruned": pruned, "removedArchives": sorted(removed),
+            "catalogSha256": digest(catalog_path)}
+
+
 def main(request):
     action = request["action"]
     host = request["host"]
@@ -1043,7 +1262,7 @@ def main(request):
         if not (destination / "OrchestratorApi.dll").is_file():
             fail("gate worker release lacks OrchestratorApi.dll")
         replace_link(host["gateCurrent"], destination)
-        return {"commit": commit, "artifactRef": original,
+        return {"commit": commit, "artifactRef": original, "release": destination.name,
                 "workerPath": str(Path(host["gateCurrent"]).resolve() / "OrchestratorApi.dll")}
     if action == "gate_verify":
         archive, expected, commit = fields
@@ -1132,7 +1351,7 @@ def main(request):
             run(["sudo", "/usr/local/sbin/agent-runner-deploy", "--restart-review-drain"])
         else:
             run(["sudo", "/usr/local/sbin/agent-runner-deploy"])
-        return {"installed": True}
+        return {"installed": True, "releaseId": release_id}
     if action == "coding_health":
         expected = fields[0]
         if installed_commit(host["runnerCurrent"]) != expected:
@@ -1181,6 +1400,10 @@ def main(request):
         return {"commit": expected_commit, "agentHostSha256": agent_sha,
                 "planDigest": plan, "imageRef": f"{image}@{digest_value}",
                 "releaseId": release_id, "builtAt": built_at}
+    if action == "runtime_catalog":
+        spec, runner_archive, runner_sha, gate_archive, gate_sha = fields
+        return runtime_catalog(host, config, json.loads(spec), {"agent_host": (runner_archive, runner_sha),
+                                                                "gate_worker": (gate_archive, gate_sha)})
     if action == "review_idle":
         require_idle(host)
         return {"idle": True}

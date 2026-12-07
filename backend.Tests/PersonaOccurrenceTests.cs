@@ -122,6 +122,50 @@ public sealed class PersonaOccurrenceTests : IDisposable
     }
 
     [Fact]
+    public void Replayed_observation_keeps_its_own_floor_after_a_later_update_raises_the_shared_floor()
+    {
+        var store = new PersonaItemStore(_root);
+        // Impact 1, urgency 1 and confidence 0 compute a score of 2, so the floors decide the scores.
+        var draft = Draft("Alpha", "card:one") with { Impact = 1, Urgency = 1, Confidence = 0 };
+        var observedA = store.Upsert("main", "prs_one", "operations-warden", "occ-a", draft, 2, Now,
+            replaySafe: true);
+        var updateB = store.Upsert("main", "prs_one", "operations-warden", "occ-b",
+            draft with { Title = "Later fact" }, 5, Now.AddHours(1), replaySafe: true);
+        Assert.Equal((2, 2), (observedA.Floor, observedA.Importance));
+        Assert.Equal((observedA.Id, 5, 5), (updateB.Id, updateB.Floor, updateB.Importance));
+
+        var replayA = store.Upsert("main", "prs_one", "operations-warden", "occ-a", draft, 2, Now,
+            replaySafe: true);
+
+        Assert.Equal((observedA.Id, 2, 2), (replayA.Id, replayA.Floor, replayA.Importance));
+        Assert.True(replayA.Importance >= replayA.Floor);
+        Assert.Equal("occ-a", Assert.Single(replayA.History).OccurrenceKey);
+        var stored = Assert.Single(new PersonaItemStore(_root).List("main"));
+        Assert.Equal((5, 5, "Later fact"), (stored.Floor, stored.Importance, stored.Title));
+        Assert.Equal(new[] { "occ-a", "occ-b" }, stored.History.Select(change => change.OccurrenceKey));
+    }
+
+    [Fact]
+    public void Replayed_legacy_observation_without_a_recorded_floor_stays_at_or_below_its_score()
+    {
+        var store = new PersonaItemStore(_root);
+        var draft = Draft("Alpha", "card:one") with { Impact = 1, Urgency = 1, Confidence = 0 };
+        store.Upsert("main", "prs_one", "operations-warden", "occ-a", draft, 2, Now);
+        store.Upsert("main", "prs_one", "operations-warden", "occ-b", draft, 5, Now.AddHours(1));
+        // Records written before the per-occurrence floor existed carry no floor in their history.
+        var file = Assert.Single(Directory.GetFiles(_root, "*.json", SearchOption.AllDirectories));
+        File.WriteAllText(file, System.Text.RegularExpressions.Regex.Replace(
+            File.ReadAllText(file), @",\s*""floor"":\s*\d+(?=\s*\})", ""));
+        var legacy = new PersonaItemStore(_root);
+        Assert.All(Assert.Single(legacy.List("main")).History, change => Assert.Null(change.Floor));
+
+        var replayA = legacy.Upsert("main", "prs_one", "operations-warden", "occ-a", draft, 2, Now,
+            replaySafe: true);
+
+        Assert.Equal((2, 2), (replayA.Floor, replayA.Importance));
+    }
+
+    [Fact]
     public void Exhausted_allowance_has_stub_and_model_free_fact_at_floor()
     {
         var activation = Warden();

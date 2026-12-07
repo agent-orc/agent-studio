@@ -1514,6 +1514,8 @@ builder.Services.AddSingleton<IAiOperatorEffect, IntakeRoutingEffect>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<IntakeHostedService>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.StudioRuntimeReaders>();
+if (!publicDemoExecutionProfile)
+    builder.Services.AddHostedService<AgentStudio.Pipeline.RuntimeCompatibilityStartupCheck>();
 builder.Services.AddSingleton(sp => new RuntimeAssetPublication(
     builder.Configuration["RuntimeCompatibility:ArtifactRoot"],
     AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(builder.Environment.ContentRootPath,
