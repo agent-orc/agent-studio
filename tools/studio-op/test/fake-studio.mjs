@@ -39,7 +39,7 @@ export function card(key, overrides = {}) {
  * Starts the fake. `cards` maps a card key to { card, projection }. Returns
  * helpers to push decision events to open streams and to inspect requests.
  */
-export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null } = {}) {
+export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null, hosts = null } = {}) {
   const requests = [];
   const streams = new Set();
   const events = [];
@@ -119,6 +119,27 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         lastRestore: { backupId: 'studio-backup-20261104T000000Z-def456', archiveCreatedAt: '2026-11-04T00:00:00+00:00',
           restoredAt: '2026-11-04T09:00:00+00:00', restoredBy: 'owner@host-b' },
         warnings: [{ code: 'backup-stale', severity: 'danger', message: 'The newest good backup is 13 hours old.' }] });
+    // AGT-4781: runner identities, the hosts read, the central load threshold and re-probes.
+    if (hosts && method === 'GET' && path === '/api/clients') return send(200, hosts.clients);
+    if (hosts && method === 'GET' && path === '/api/operator/coding-capacity') return send(200, hosts.capacity);
+    if (hosts && method === 'GET' && path === '/api/operator/hosts')
+      return hosts.registry ? send(200, hosts.registry) : send(404, { error: 'not-found' });
+    const runnerCapacity = path.match(/^\/api\/clients\/([^/]+)\/runner-capacity$/);
+    if (hosts && runnerCapacity && method === 'PUT') {
+      if (hosts.forbidCapacity) return send(403, { error: 'permission-denied', message: 'workspace.settings.write is required.' });
+      const identity = hosts.clients.find(item => item.id === decodeURIComponent(runnerCapacity[1]));
+      if (!identity) return send(404, { error: 'client-not-found-or-retired' });
+      identity.runnerClaimMaxLoadPerCore = body?.clearClaimMaxLoadPerCore ? null : body?.claimMaxLoadPerCore;
+      return send(200, identity);
+    }
+    const reprobe = path.match(/^\/api\/clients\/([^/]+)\/capabilities\/reprobe$/);
+    if (hosts && reprobe && method === 'POST') {
+      const role = hosts.registry?.runners.find(item => item.runnerId === decodeURIComponent(reprobe[1]));
+      if (!role) return send(404, { error: 'runner-not-registered' });
+      return (role.registered ?? []).includes(body?.capability)
+        ? send(202, { runnerId: role.runnerId, capability: body.capability, requested: true })
+        : send(400, { error: 'unknown-capability' });
+    }
     if (method === 'POST' && /^\/api\/clients\/[^/]+\/(drain|resume)$/.test(path))
       return send(200, { id: decodeURIComponent(path.split('/')[3]) });
     if (method === 'GET' && /^\/api\/clients\/[^/]+\/drain-status$/.test(path))

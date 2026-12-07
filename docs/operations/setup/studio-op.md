@@ -371,12 +371,70 @@ The existing advanced operator commands remain available:
 | `post-merge run-again --project <p> --reason <text>` | `POST /api/projects/{p}/develop-check/fresh-run` | `gate.rerun` (T1): one fresh post-merge run of the current develop tip, even when it has a receipt. |
 | `preflight restart\|deploy` | `GET /api/operator/preflight/{operation}` | Exit 8 with the named blockers. |
 | `deploy plan --target-version <v> [--window <minutes>]` | `POST /api/operator/deploy/plan` | Ordered, expiring plan: drain, Task Server, readiness, Engine, hosts. |
-| `host drain <client-id>` | `POST /api/clients/{id}/drain` | `host.drain` (T1): the runner identity claims no new run or review; running work finishes. |
-| `host status <client-id>` | `GET /api/clients/{id}/drain-status` | `draining`, `drained` and the leased attempts it still runs. |
-| `host resume <client-id>` | `POST /api/clients/{id}/resume` | `host.resume` (T1): lifts the drain. A drain that ends in retirement stays. |
+| `hosts` | `GET /api/clients`, `GET /api/operator/coding-capacity`, [`GET /api/operator/hosts`](../operator-api.md#runner-hosts) | Every runner identity in one block; see [Runner hosts](#runner-hosts). |
+| `host drain <runner>` | `GET /api/clients`, `POST /api/clients/{id}/drain` | `host.drain` (T1): the runner identity claims no new run or review; running work finishes. |
+| `host status <runner>` | `GET /api/clients`, `GET /api/clients/{id}/drain-status` | `draining`, `drained` and the leased attempts it still runs. |
+| `host resume <runner>` | `GET /api/clients`, `POST /api/clients/{id}/resume` | `host.resume` (T1): lifts the drain. A drain that ends in retirement stays. |
+| `host set <runner> --load-threshold <x>\|default` | `GET /api/clients`, `PUT /api/clients/{id}/runner-capacity` | The central claim load threshold; see [Runner hosts](#runner-hosts). Needs `workspace.settings.write`, the permission of the slots. |
+| `host reprobe <runner> (--capability <key> \| --cli <name>)` | `GET /api/clients`, `POST /api/clients/{id}/capabilities/reprobe` | `host.inspect` (T0): the runner re-probes one capability on its next claim answer. `--cli claude` means `provider-auth:claude`. |
 | `log [--project <p>] [--after <cursor>]` | `GET /api/operator/log` | |
 | `log append --project <p> --kind observed\|decided\|did\|handoff (--text <t> \| --text-file <f>) [--card <key>]... [--audit <id>]...` | `POST /api/operator/log` | |
 | `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--persona <name>]` | `GET` and `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
+
+### Runner hosts
+
+`studio-op hosts` (AGT-4781) prints one block per runner identity: enrolled
+runner ids and identities a runner daemon reported from. People, retired
+identities and unreadable identity files are left out.
+
+```text
+kori-coding runner_1f023d42aa18406fa6e6053976f07617 coding, admitting, heartbeat 2026-12-06T23:59:40Z (20 s ago)
+  slots      1 used of 8 configured (bootstrap 4, adopted 8)
+  load gate  open since 2026-12-06T08:00:00Z: 0.84 per core, threshold 2.00 (central)
+  accepts    claude/claude-opus-5-5 unavailable, probed 19 min ago: The provider refused this model for the host login.
+             claude/claude-sonnet-5-5 ready, probed 3 min ago
+```
+
+- The first line holds the name, id, kind (`coding`, `review`, `gate`,
+  `integration` or `post`), mode (`admitting`, `drained since`, `retiring`) and
+  the last heartbeat of the current instance.
+- `slots` comes from the coding capacity read for coding runners: used and
+  configured slots, the bootstrap value (`RUNNER_MAX_PARALLELISM`) and the
+  adopted ceiling. A review runner shows its active slots and its role ceiling.
+- `load gate` is what the runner reported in its last heartbeat: open or
+  closed, since when, load per core and the threshold with its source, either
+  `central` (the runner record) or `bootstrap` (the host's
+  `RUNNER_CLAIM_MAX_LOAD_PER_CORE`). `central X not adopted yet` means the
+  runner has not reported the new value yet. A runner that reports no gate
+  shows its load per core and the central threshold.
+- `accepts` lists model acceptance per CLI and model, as the runner last
+  advertised it, with the age of the probe. `unavailable` includes a provider
+  refusal that Studio holds for the host login. Models not probed yet for the
+  current login fold into one line per CLI, such as
+  `claude: 3 models not probed yet (...)`; `--json` lists each one.
+
+`--json` returns the same facts under `runners[]` with `slots`, `loadGate`,
+`threshold` (`central`, `reported`, `pending`) and `acceptance[]`, plus
+`sources` naming the reads that answered. On a Studio without
+`/api/operator/hosts`, the blocks show identities and slots and a closing line
+names what is missing.
+
+`studio-op host set NAME --load-threshold X` stores the claim load threshold
+(load per core, 0.1 to 100) on the runner record. The running daemon adopts it
+without a restart: a coding runner on its next claim poll, every runner on its
+next capability advertisement (at most a minute). The daemon logs
+`claim-load-gate threshold=X previous=Y source=central; applied without a restart`,
+and the next `claim-load-gate closed` line names the new threshold.
+`--load-threshold default` removes the central value; the runner returns to
+its bootstrap `RUNNER_CLAIM_MAX_LOAD_PER_CORE`. The threshold has the authority
+of the slots: the write needs `workspace.settings.write`. An `operator-agent`
+session does not hold it, so `host set` exits 4 there and the Owner sets the
+value.
+
+Every `host` command takes the runner name or its id. A name that two live
+identities share is refused with both ids (exit 2); an unknown name exits 5.
+On a Studio whose identity list is not readable, the argument is used as the
+id.
 
 For a networked installation, use the
 [networked deploy procedure](networked-deploy.md#prepare-and-approve-one-plan)

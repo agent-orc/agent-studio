@@ -1,7 +1,7 @@
 # studio-op
 
 The operator CLI of Agent Studio: `login`, `watch`, `triage`, `continue`, `move`,
-`accept`, `create`, `title`, `capacity`, `backups`, `security`, `routing`,
+`accept`, `create`, `title`, `capacity`, `hosts`, `host`, `backups`, `security`, `routing`,
 `post-merge`, `preflight`, `deploy plan`, `log` and `magazine publish` over the documented operator REST routes. Node 22, no dependencies.
 
 ```sh
