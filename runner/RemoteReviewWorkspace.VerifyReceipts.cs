@@ -267,27 +267,28 @@ public sealed partial class RemoteReviewWorkspace
     /// <summary>
     /// The version an SDK or runtime reports in the checkout (for .NET this
     /// honours <c>global.json</c>). A missing tool and a failed probe are
-    /// distinct values, so neither matches a working toolchain.
+    /// distinct values, so neither matches a working toolchain. The probe runs
+    /// through the host-owned <c>--version</c> metadata probe of
+    /// <see cref="RunnerCapabilityProbe.ReadCliVersionOutput"/>, the one place
+    /// in the runner that starts a resolved executable for its version only.
     /// </summary>
     private async Task<string> ToolVersionAsync(string tool, CancellationToken ct)
     {
         var environment = ProcessEnvironment();
-        if (ResolveExecutable(tool, environment) is null) return "absent";
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(60));
-        try
-        {
-            var result = await ProcessRunner.RunAsync(
-                tool, ["--version"], RepositoryPath, environment: environment, clearEnvironment: true, ct: timeout.Token);
-            var version = result.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .LastOrDefault();
-            return result.ExitCode == 0 && !string.IsNullOrEmpty(version) ? version : $"unavailable:exit={result.ExitCode}";
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return "unavailable:timeout";
-        }
+        var path = ResolveExecutable(tool, environment);
+        if (path is null) return "absent";
+        var result = await Task.Run(
+            () => RunnerCapabilityProbe.ReadCliVersionOutput(
+                path, ToolVersionTimeoutMilliseconds, RepositoryPath,
+                new Dictionary<string, string?>(environment, StringComparer.Ordinal)),
+            ct);
+        if (result is null) return "unavailable:probe";
+        var version = result.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .LastOrDefault();
+        return result.ExitCode == 0 && !string.IsNullOrEmpty(version) ? version : $"unavailable:exit={result.ExitCode}";
     }
+
+    private const int ToolVersionTimeoutMilliseconds = 60_000;
 }
 
 /// <summary>Pure reuse rules of the review executor over receipts (AGT-4753).</summary>
