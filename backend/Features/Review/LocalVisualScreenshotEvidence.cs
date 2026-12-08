@@ -4,7 +4,7 @@ using AgentStudio.Prompts;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Shared;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>Supplies local review screenshots to the multimodal one-shot adapter.</summary>
 internal static class LocalVisualScreenshotEvidence

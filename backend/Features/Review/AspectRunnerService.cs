@@ -6,7 +6,7 @@ using AgentStudio.Persistence;
 using AgentStudio.Prompts;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Runs the multi-aspect quality pass over a 4-auto-review job whose

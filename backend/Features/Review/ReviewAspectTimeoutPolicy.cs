@@ -1,6 +1,6 @@
 using Contract = AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Per-toolchain base budget for one review aspect call (AGT-2749 addendum,
