@@ -103,6 +103,8 @@ internal static class CapacityClaimability
     {
         var blocks = new List<CapacityBlock>();
         if (task.ParkedBlocker is not null) blocks.Add(new("parked", task.ParkedBlocker.Reason));
+        // AGT-4782: the operator's park reason, as card and queue show it.
+        if (task.OperatorPark is { } park) blocks.Add(new("parked", $"Parked by {park.ParkedBy} at {park.ParkedAt:u}: {park.Reason}"));
         if (forecast.Plan.Outcome is QuotaAdmissionOutcome.Wait or QuotaAdmissionOutcome.Throttle)
             blocks.Add(new("quota", forecast.Plan.Reason));
         if (forecast.Plan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
@@ -114,7 +116,7 @@ internal static class CapacityClaimability
         if (!ProjectExecutionPolicy.AllowsAutomaticPickup(project))
             blocks.Add(new("dispatch-rule", "Automatic pickup is paused or manual"));
         else if (eligible.Length == 0) blocks.Add(new("dispatch-rule", "No fresh coding host at the project execution location"));
-        else if (!references.EvaluateWaitsOn(task, integration, project.IntegrationBranch).Blocked
+        else if (task.OperatorPark is null && !references.EvaluateWaitsOn(task, integration, project.IntegrationBranch).Blocked
             && !eligible.Any(host => ProjectExecutionPolicy.IsLocalExecution(project)
             ? AgentTypes.IsAutoPickupEligible(task.Agent) && !TaskKinds.IsDecision(task.Kind)
                 && !RetiredContainerTask.IsRetired(task) && !TaskSlugs.IsHumanDecisionNeeded(task.Id)

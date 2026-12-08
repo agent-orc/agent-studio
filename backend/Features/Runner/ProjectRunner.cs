@@ -9244,6 +9244,8 @@ public class ProjectRunner
         => AgentTypes.IsAutoPickupEligible(job.Agent)
            && !job.Fixture
            && !job.WaitingForEngineDecision
+           // AGT-4782: an operator park holds the card in Ready until it is unparked.
+           && job.OperatorPark is null
            && !IsUnpickableDecision(job)
            && !RetiredContainerTask.IsRetired(job)
            // Hard safety net for the human-decision-needed marker:
@@ -10974,6 +10976,7 @@ public class ProjectRunner
         => AgentTypes.IsAutoPickupEligible(job.Agent)
            && !job.Fixture
            && !job.WaitingForEngineDecision
+           && job.OperatorPark is null
            && !TaskKinds.IsDecision(job.Kind)
            && !RetiredContainerTask.IsRetired(job)
            && !TaskSlugs.IsHumanDecisionNeeded(job.Id)

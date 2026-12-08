@@ -75,7 +75,8 @@ public static class RemoteQueueStarvationPolicy
             .FirstOrDefault();
 
         var routedReadyTasks = tasks
-            .Where(task => task.State == TaskStates.Ready && !task.Fixture)
+            // AGT-4782: a parked card waits by the operator's choice, not for a runner.
+            .Where(task => task.State == TaskStates.Ready && !task.Fixture && task.OperatorPark is null)
             .Where(task =>
             {
                 var settings = projectSettings(task.ProjectName);

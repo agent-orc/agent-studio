@@ -379,6 +379,13 @@
       "strategy": "Extract route mappings for project and task intake, runner and permit lifecycle, and run completion into feature-owned extensions. Preserve the shared API group, route order, and per-endpoint authorization and protocol metadata.",
       "lines": 1708,
       "bytes": 109418
+    },
+    {
+      "path": "docs/operations/setup/studio-op.md",
+      "status": "measured-backlog",
+      "strategy": "Split the command reference by feature into pages beside it (board working set, single-card operations, login and session, decision watcher, batches, routing, hosts), linked from this page. Keep install, credentials and the one exit code table here as the single entry point that tools/studio-op/README.md points to.",
+      "lines": 975,
+      "bytes": 67649
     }
   ]
 }

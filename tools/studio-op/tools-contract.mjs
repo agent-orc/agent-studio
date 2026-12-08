@@ -23,6 +23,7 @@ const files = [
   'tools/studio-op/test/json-output.test.mjs',
   'tools/studio-op/test/queue.test.mjs',
   'tools/studio-op/test/hosts.test.mjs',
+  'tools/studio-op/test/card-ops.test.mjs',
   'tools/studio-op/test/watch-policy.test.mjs',
   'tools/studio-op/test/cli.test.mjs',
   'tools/studio-op/test/login.test.mjs',
