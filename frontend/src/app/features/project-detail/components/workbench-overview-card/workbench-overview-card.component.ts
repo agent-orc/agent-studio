@@ -12,6 +12,7 @@ import { ProjectLookupService } from '../../../../services/project-lookup.servic
 import { WorkbenchReviewTagComponent } from '../workbench-review-tag/workbench-review-tag.component';
 import { documentStateCheckDetail, dossierStatusLabel, dossierStatusTone } from '../../../../models/dossier-presentation';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { ProductStateBadgeComponent, type ProductStateValue } from '@studio/ui';
 
 type OverviewCardMode = 'decision' | 'current' | 'invalid' | 'history';
 
@@ -26,6 +27,7 @@ type OverviewCardMode = 'decision' | 'current' | 'invalid' | 'history';
     TaskReferenceMicrocardComponent,
     WorkbenchReviewTagComponent,
     StatusIndicatorComponent,
+    ProductStateBadgeComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workbench-overview-card.component.html',
@@ -43,6 +45,8 @@ export class WorkbenchOverviewCardComponent {
   readonly mode = input.required<OverviewCardMode>();
   readonly references = input<readonly TaskReferenceStatus[]>([]);
   readonly referencesLoading = input(false);
+  /** Product state of the document (AGT-4785); null until the board's batch read answers. */
+  readonly productState = input<ProductStateValue | null>(null);
   readonly excerptExpanded = input(false);
   readonly excerptCanExpand = input(false);
   readonly openRequested = output<void>();

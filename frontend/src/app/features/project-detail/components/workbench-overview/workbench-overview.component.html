@@ -72,6 +72,7 @@
               @for (item of decisionPending(); track item.projectName + ':' + item.workbench.id) {
                 <app-workbench-overview-card mode="decision" [item]="item"
                   [references]="referenceStatuses(item)" [referencesLoading]="referenceStatusesLoading()"
+                  [productState]="productState(item)"
                   [excerptExpanded]="excerptExpanded(item)" [excerptCanExpand]="excerptCanExpand(item)"
                   (openRequested)="open(item)"
                   (excerptToggleRequested)="toggleExcerpt(item)" />
@@ -98,6 +99,7 @@
               @for (item of current(); track item.projectName + ':' + item.workbench.id) {
                 <app-workbench-overview-card mode="current" [item]="item"
                   [references]="referenceStatuses(item)" [referencesLoading]="referenceStatusesLoading()"
+                  [productState]="productState(item)"
                   [excerptExpanded]="excerptExpanded(item)" [excerptCanExpand]="excerptCanExpand(item)"
                   (openRequested)="open(item)" (excerptToggleRequested)="toggleExcerpt(item)" />
               }
@@ -181,6 +183,7 @@
                 <div id="workbench-overview-completed-list" class="workbench-overview__history-list" data-testid="workbench-overview-completed-list">
                   @for (item of documented(); track item.projectName + ':' + item.workbench.id) {
                     <app-workbench-overview-card mode="history" [item]="item"
+                      [productState]="productState(item)"
                       [excerptExpanded]="excerptExpanded(item)" [excerptCanExpand]="excerptCanExpand(item)"
                       (openRequested)="open(item)" (excerptToggleRequested)="toggleExcerpt(item)" />
                   } @empty { <p class="workbench-overview__history-empty">No current documents.</p> }

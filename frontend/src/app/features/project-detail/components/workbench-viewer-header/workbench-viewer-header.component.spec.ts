@@ -180,6 +180,20 @@ describe('WorkbenchViewerHeaderComponent', () => {
       .toContain('3 open');
 
     const http = TestBed.inject(HttpTestingController);
+    const productState = http.expectOne(request => request.url === '/api/product-state');
+    expect([productState.request.params.get('project'), productState.request.params.get('documents')])
+      .toEqual(['Agent Studio', 'viewer-header']);
+    productState.flush({
+      project: 'Agent Studio', availability: 'complete', detail: null, computedAtUtc: '2026-12-08T09:00:00Z',
+      branch: 'develop', tip: 'abc123', environments: [], releases: [], cards: [], paths: [],
+      documents: [{
+        subject: 'viewer-header', kind: 'document', state: 'on-develop', release: null, changedAfterRelease: false,
+        plannedNotDeployed: ['Production'],
+        environments: [{ environmentId: 'studio-instance', name: 'Production', kind: 'production', state: 'partial',
+          release: null, sinceUtc: null, planned: true, liveCount: 1, total: 2 }],
+        counts: { planned: 0, onDevelop: 1, released: 0, live: 1, noDelivery: 0, unknown: 0 },
+      }],
+    });
     http.expectOne('/api/projects/Agent%20Studio/workbenches/AGT-W4/references').flush({
       projectName: 'Agent Studio',
       workbenchKey: 'AGT-W4',
@@ -221,6 +235,9 @@ describe('WorkbenchViewerHeaderComponent', () => {
     expect(check?.getAttribute('data-tone')).toBe('warning');
     expect(header.querySelector('[data-testid="workbench-viewer-owner"]')?.textContent?.trim()).toBe('Owner: Product manager');
     expect(header.querySelector('[data-testid="workbench-viewer-task-AGT-10"]')).toBeTruthy();
+    const productStateBadge = header.querySelector('[data-testid="workbench-viewer-product-state"]') as HTMLElement;
+    expect(productStateBadge.textContent?.trim()).toBe('On develop · 1 of 2 live');
+    expect(productStateBadge.dataset['tone']).toBe('info');
 
     const taskLink = header.querySelector(
       '[data-testid="workbench-viewer-task-AGT-11"] a',
@@ -303,6 +320,15 @@ describe('WorkbenchViewerHeaderComponent', () => {
     http.expectOne('/api/projects/Agent%20Studio/workbenches/AGT-W4/references').flush({
       projectName: 'Agent Studio', workbenchKey: 'AGT-W4', workbenchId: 'viewer-header', legacyTaskKeys: [], items: [],
     });
+    // An unknown product state renders no header block.
+    http.expectOne(request => request.url === '/api/product-state').flush({
+      project: 'Agent Studio', availability: 'complete', detail: null, computedAtUtc: null, branch: null, tip: null,
+      environments: [], releases: [], cards: [], paths: [],
+      documents: [{ subject: 'viewer-header', kind: 'document', state: 'unknown', release: null,
+        changedAfterRelease: false, environments: [], plannedNotDeployed: [] }],
+    });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="workbench-viewer-product-state"]')).toBeNull();
 
     (fixture.nativeElement.querySelector('[data-testid="workbench-record-review"]') as HTMLButtonElement).click();
     fixture.detectChanges();

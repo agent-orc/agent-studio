@@ -34,6 +34,7 @@ import { focusLost } from '../workbench-decision-panel/workbench-decision-focus.
 import { WorkbenchReviewTagComponent } from '../workbench-review-tag/workbench-review-tag.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { DocumentStateMenuComponent } from '../document-state-menu/document-state-menu.component';
+import { DocumentProductStateComponent } from '../document-product-state/document-product-state.component';
 
 import {
   ghostStatus,
@@ -55,6 +56,7 @@ const MAX_INLINE_TASKS = 8;
     WorkbenchReviewTagComponent,
     StatusIndicatorComponent,
     DocumentStateMenuComponent,
+    DocumentProductStateComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workbench-viewer-header.component.html',

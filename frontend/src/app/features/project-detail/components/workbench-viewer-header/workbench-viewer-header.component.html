@@ -35,6 +35,9 @@
     [projectName]="projectName()"
   />
 
+  <app-document-product-state [projectName]="projectName()" [documentId]="document().workbench.id"
+                              testId="workbench-viewer-product-state" />
+
   <div class="viewer-head__review-action">
     <button type="button" data-testid="workbench-record-review" [disabled]="readOnly()"
             appTooltip="Record whether this document is still current. Concept-fit reviews of the concept card are separate."
