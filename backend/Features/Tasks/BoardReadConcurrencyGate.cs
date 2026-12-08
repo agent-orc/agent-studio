@@ -18,7 +18,8 @@ public sealed record BoardReadBody(byte[] Bytes, string ETag);
 /// (body length plus its tag, <see cref="ApiCacheBudgets.BoardBodiesBytes"/>):
 /// above the budget or above <see cref="MaxBodies"/> the least recently read
 /// body goes first, never the one just read. A build still in flight is shared
-/// and not yet charged. A single body larger than the whole budget is served
+/// and not yet charged; it is charged when it ends, even if every waiter has
+/// canceled. A single body larger than the whole budget is served
 /// but not kept.
 /// </remarks>
 public sealed class BoardReadConcurrencyGate : IApiBudgetedCache
@@ -62,17 +63,7 @@ public sealed class BoardReadConcurrencyGate : IApiBudgetedCache
     public async Task<BoardReadBody> GetOrBuildAsync(string signature, string scope,
         Func<byte[]> build, CancellationToken cancellationToken)
     {
-        var entry = _bodies.GetOrAdd(signature, _ => new Entry(new Lazy<Task<BoardReadBody>>(
-            () =>
-            {
-                Interlocked.Increment(ref _builds);
-                return Task.Run(() =>
-                {
-                    var bytes = build();
-                    return new BoardReadBody(bytes, BoardReadValidator.ContentETag(scope, bytes));
-                });
-            },
-            LazyThreadSafetyMode.ExecutionAndPublication)));
+        var entry = _bodies.GetOrAdd(signature, _ => NewEntry(signature, scope, build));
         try
         {
             // Disconnecting one waiter does not cancel the shared build.
@@ -94,28 +85,74 @@ public sealed class BoardReadConcurrencyGate : IApiBudgetedCache
     internal static long EstimatedBytes(BoardReadBody body)
         => CacheEntrySize.OfBytes(body.Bytes) + CacheEntrySize.OfString(body.ETag);
 
-    /// <summary>Marks the body most recently read, charges it once, then trims.</summary>
+    /// <summary>
+    /// A shared build that charges its body when the build ends, not when a
+    /// reader resumes: if every waiter cancels, the finished body is still
+    /// counted against the budget (or dropped when it alone exceeds it), so it
+    /// can be evicted; a failed build leaves the cache.
+    /// </summary>
+    private Entry NewEntry(string signature, string scope, Func<byte[]> build)
+    {
+        Entry? entry = null;
+        entry = new Entry(new Lazy<Task<BoardReadBody>>(
+            () =>
+            {
+                Interlocked.Increment(ref _builds);
+                var task = Task.Run(() =>
+                {
+                    var bytes = build();
+                    return new BoardReadBody(bytes, BoardReadValidator.ContentETag(scope, bytes));
+                });
+                _ = task.ContinueWith(built => Built(signature, entry!, built), CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                return task;
+            },
+            LazyThreadSafetyMode.ExecutionAndPublication));
+        return entry;
+    }
+
+    private void Built(string signature, Entry entry, Task<BoardReadBody> built)
+    {
+        if (!built.IsCompletedSuccessfully)
+        {
+            _bodies.TryRemove(new KeyValuePair<string, Entry>(signature, entry));
+            return;
+        }
+        lock (_trimLock)
+        {
+            if (entry.LastRead == 0) entry.LastRead = ++_clock;
+            if (Charge(signature, entry, built.Result)) Trim(signature);
+        }
+    }
+
+    /// <summary>Marks the body most recently read, charges it if the build has not yet, then trims.</summary>
     private void Keep(string signature, Entry entry, BoardReadBody body)
     {
         lock (_trimLock)
         {
             entry.LastRead = ++_clock;
-            if (entry.Bytes < 0)
-            {
-                // An entry trimmed while this reader waited is not charged again.
-                if (!_bodies.TryGetValue(signature, out var current) || !ReferenceEquals(current, entry)) return;
-                var bytes = EstimatedBytes(body);
-                if (bytes > BudgetBytes)
-                {
-                    _bodies.TryRemove(new KeyValuePair<string, Entry>(signature, entry));
-                    return;
-                }
-                entry.Bytes = bytes;
-                _bytes += bytes;
-                _charged++;
-            }
-            Trim(signature);
+            if (Charge(signature, entry, body)) Trim(signature);
         }
+    }
+
+    /// <summary>
+    /// Charges a built body once. Returns false when the entry is no longer
+    /// cached: trimmed while a reader waited, or larger than the whole budget.
+    /// </summary>
+    private bool Charge(string signature, Entry entry, BoardReadBody body)
+    {
+        if (!_bodies.TryGetValue(signature, out var current) || !ReferenceEquals(current, entry)) return false;
+        if (entry.Bytes >= 0) return true;
+        var bytes = EstimatedBytes(body);
+        if (bytes > BudgetBytes)
+        {
+            _bodies.TryRemove(new KeyValuePair<string, Entry>(signature, entry));
+            return false;
+        }
+        entry.Bytes = bytes;
+        _bytes += bytes;
+        _charged++;
+        return true;
     }
 
     private void Trim(string current)

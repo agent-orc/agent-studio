@@ -179,6 +179,41 @@ public sealed class BoardReadConcurrencyGateTests
     }
 
     [Fact]
+    public async Task A_body_whose_waiters_all_canceled_is_charged_and_can_be_evicted()
+    {
+        var cache = new BoardReadConcurrencyGate(budgetBytes: 4 * MiB);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        byte[] Build()
+        {
+            started.TrySetResult();
+            release.Task.GetAwaiter().GetResult();
+            return new byte[MiB];
+        }
+        using (var canceled = new CancellationTokenSource())
+        {
+            var waiter = cache.GetOrBuildAsync("orphan", "tasks/grouped", Build, canceled.Token);
+            await started.Task;
+            canceled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter);
+        }
+        release.TrySetResult();
+
+        Assert.True(SpinWait.SpinUntil(() => cache.CachedBodies == 1, TimeSpan.FromSeconds(10)),
+            "the finished body was never charged against the budget");
+        Assert.InRange(cache.CachedBytes, MiB, 2 * MiB);
+
+        for (var generation = 0; generation < 10; generation++)
+            await cache.GetOrBuildAsync($"generation-{generation}", "tasks/grouped",
+                () => new byte[MiB], CancellationToken.None);
+        Assert.InRange(cache.CachedBytes, MiB, 4 * MiB);
+        Assert.Equal(3, cache.CachedBodies);
+        var builds = cache.Builds;
+        await cache.GetOrBuildAsync("orphan", "tasks/grouped", () => new byte[MiB], CancellationToken.None);
+        Assert.Equal(builds + 1, cache.Builds);
+    }
+
+    [Fact]
     public async Task Small_bodies_stay_bounded_by_count()
     {
         var cache = new BoardReadConcurrencyGate();
