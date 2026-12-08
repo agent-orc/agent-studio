@@ -676,11 +676,6 @@ every refusal reason. A missing card returns exit 5.
 | `evidence-red` | The latest review is not `Pass`, build or tests failed, an aspect blocks, the delivery gate failed, or the verdict is reissue. |
 | `evidence-disputed` | The latest local review reports concerns. |
 
-A build-tests step that is `not-applicable` with `EmptyTestSelection` (its
-test filter matched no tests) neither fails nor proves build and tests. The
-other build-tests steps decide; when that step is the only one, the evidence
-is not proven (AGT-4808).
-
 When the evidence is green, the CLI requests a move to `6-completed`. Studio
 enforces its completion checks, including integration proof. If Studio refuses
 with `completion-content-gap`, the CLI reports `accept-refused` with reason
