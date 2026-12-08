@@ -205,6 +205,15 @@ public static class TimelineEventKinds
     public const string CompletionContentRefused = "completion_content_refused";
     /// <summary>The authored brief changed after a delivery or review.</summary>
     public const string BriefChanged = "brief_changed";
+    /// <summary>
+    /// AGT-4746: an operator set the card's route (CLI, model, thinking level
+    /// and pin mode) in one write. <see cref="TimelineEvent.Details"/> carries
+    /// the previous and the new value of each field (<c>fromCliType</c>,
+    /// <c>toCliType</c>, <c>fromModel</c>, <c>toModel</c>,
+    /// <c>fromThinkingLevel</c>, <c>toThinkingLevel</c>, <c>fromPinMode</c>,
+    /// <c>toPinMode</c>).
+    /// </summary>
+    public const string RouteChanged = "route_changed";
     /// <summary>An owner requested a content-only review of the current brief.</summary>
     public const string ContentReviewRequested = "content_review_requested";
     /// <summary>

@@ -372,6 +372,37 @@ two reads below; do not read the API log or SSH to a host.
      claims output to the Owner.
 4. `studio-op log append --kind observed --project <project> --text "<head card>: <reason> on <runner>"`.
 
+### 8. Switch the fleet to one provider and back
+
+Use one provider's quota first, for example Claude's weekly window before it
+resets, while Codex keeps its quota. Running cards are never re-routed.
+
+1. Read the starting point: `studio-op quota` and `studio-op routing prefer`
+   (no preference set). Note the reset time of the window to use up.
+2. List the cards that must stay on their provider (a model only one
+   provider has, a card mid-way through a provider-specific investigation) in
+   a keep file, one key per line.
+3. Set the preference with both ends: the reset time, and a quota level that
+   leaves room for the rest of the window:
+   `studio-op routing prefer claude --until <reset time with Z> --until 90% --keep-file <keep.txt> --reason "<why>"`.
+   It logs a `did` entry. A card that must stay on its provider for good gets
+   a hard pin instead: `studio-op route <cli> <model> <level> <card>`.
+4. Check that it applies: `studio-op routing prefer` reads `active`. Each
+   card switched at its claim appears in the selection events with rule
+   `operator-switch` and a reason that names the preference:
+   `studio-op get "/api/model-selection/events?rule=operator-switch"`. The
+   card itself keeps its stored route. A card with no usable Claude
+   equivalent keeps Codex; that is expected, not a failure.
+5. Watch as usual. `studio-op watch --decisions` wakes on `quota.*` events
+   (exit 26); `studio-op quota` shows the used percent.
+6. Switch back: the preference ends by itself at the time or quota level.
+   End it early with `studio-op routing prefer --off --reason "<why>"`. New
+   and waiting cards then run on their own routes again; nothing needs
+   undoing, because no card's stored route was changed.
+7. Review step models moved for the same reason are undone separately:
+   `studio-op routing changes --project <project>`, then
+   `studio-op routing undo <sr-id> --project <project>`, newest first.
+
 ## Other routine operations
 
 - Continue a card: write the prompt to a file, then
@@ -400,10 +431,20 @@ two reads below; do not read the API log or SSH to a host.
   `--soon` keeps what needs action within 14 days. It only reads: report an
   entry to the Owner, because credentials, second factors and the kill switch
   stay with the Owner.
-- Review step models use [scoped route requests](../../../docs/operations/setup/studio-op.md#routing).
-  Preview one project step with `studio-op routing set-step` and ask the Owner
-  to confirm the exact request. Read the one-canary receipt before requesting
-  extension. The central policy stays with the Owner.
+- Card route: `studio-op route <cli> <model> <level> <card>... --reason "<why>"`
+  pins cards that are not running (hard pin by default) and logs the change.
+  A running card is refused (`card-running`, exit 6) and keeps its route; set
+  it after the run ends. Preview with `--dry-run`.
+- Prompt addendum: write the section to a file whose first line is a unique
+  heading, then `studio-op prompt append <card>... --file <section.md>`. A
+  card that already holds the heading is skipped, so a rerun is safe. Never
+  append to a running card; steer it with `continue --mode steer` instead.
+- Review step models ([routing](../../../docs/operations/setup/studio-op.md#routing)):
+  `studio-op routing set-step --project <project> --category <type> --match <regex> --cli <cli> --model <model> --thinking <level> --reason "<why>"`
+  applies at once and logs the undo id; `--dry-run` first when the pattern is
+  new. `studio-op routing undo <sr-id> --project <project>` restores it;
+  `studio-op routing changes --project <project>` lists the ids. The central
+  consumer policy stays with the Owner.
 
 ## Anti-patterns
 

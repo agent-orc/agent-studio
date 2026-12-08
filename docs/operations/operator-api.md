@@ -28,7 +28,9 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 | Continue round from the card's result ref | `studio-op continue <card> --prompt-file <file>` |
 | Lane moves and acceptance | `studio-op move <card> <lane>`, `studio-op accept <card>` (green evidence and no open decision, OA-D5) |
 | Create cards in Ready, repair titles | `studio-op create --ready`, `studio-op title` |
-| Preview a review step model change for Owner confirmation | `studio-op routing set-step --step <id> --cli <cli> --host <runner> --project <project>`, once per project |
+| Pin the route of cards that are not running, append a prompt section | `studio-op route <cli> <model> <level> <card>...`, `studio-op prompt append <card>... --file <section.md>` |
+| Set or undo review step models per project and category | `studio-op routing set-step --project <project> --match <regex> --cli <cli> --model <model> --thinking <level>`, `studio-op routing undo <id> --project <project>` |
+| Prefer one provider for new and waiting cards | `studio-op routing prefer claude --until <time\|N%>`, `studio-op routing prefer --off` |
 | Quota and fallback | `studio-op capacity`, `studio-op routing` |
 | Why Ready cards are not claimed, recent claim decisions | `studio-op queue`, `studio-op claims --runner <name> --since 15m` |
 | Runner slots, load gate, threshold and model acceptance | `studio-op hosts`, `studio-op host set <runner> --load-threshold <x>`, `studio-op host reprobe <runner> --cli <name>` |

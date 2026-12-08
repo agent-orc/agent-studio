@@ -132,6 +132,7 @@ public static class EndpointMapping
         AgentStudio.Personas.InstallationAssignmentEndpoints.Map(app);
         AgentStudio.Personas.InstallationTeamEndpoints.Map(app);
         app.MapProjectSettingsEndpoints();
+        app.MapStepRouteEndpoints();
         app.MapDispatchEndpoints();
         app.MapOperatorBatchTriageEndpoints();
         app.MapProjectCheckoutEndpoints();

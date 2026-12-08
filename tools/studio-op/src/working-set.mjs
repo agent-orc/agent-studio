@@ -1,7 +1,7 @@
 // The board-oriented operator commands share the existing client and write fence.
 import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CLI_TYPES, cardWrite, checkedText, previewRoute, readCard, readText, watchPathFor } from './commands.mjs';
+import { CLI_TYPES, cardWrite, checkedText, readCard, readText, watchPathFor } from './commands.mjs';
 import { usage, positiveInteger, required } from './args.mjs';
 import { OperationError, failure } from './studio.mjs';
 import { EXIT } from './exit-codes.mjs';
@@ -565,14 +565,6 @@ export function workingSetCommands(existing) {
         return batch(keys, key => existing.move.run(ctx, [key, lane], options).then(answer => answer.data));
       } },
     top: command('top KEY...: put cards first in their project\'s Ready queue in the given order and read it back.', (ctx, keys, options) => top(ctx, keys, options.project), { project: 'string' }),
-    route: command('route CLI MODEL LEVEL KEY: preview a scoped card route.', async (ctx, args, options) => {
-      const [cli, model, thinking, target] = args;
-      if (args.length !== 4 || !options.project || !options.host)
-        throw usage('missing-argument', 'route CLI MODEL LEVEL KEY --project PROJECT --host HOST');
-      return previewRoute(ctx, options.project, {
-        kind: 'card', target, cli, model, thinking, pin: options.pinMode ?? 'preference', host: options.host,
-      });
-    }, { project: 'string', host: 'string', pinMode: 'string' }),
     depends: command('depends KEY DEP...: replace dependencies and preserve other relations.', async (ctx, [key, ...deps], options) => {
       needKeys([key]);
       const answer = await dependencies(ctx, key, deps, options.project);

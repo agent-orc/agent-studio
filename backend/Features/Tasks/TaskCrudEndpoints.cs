@@ -1286,6 +1286,37 @@ public static class TaskCrudEndpoints
             return RoutingWriteResult(ok, jobId, watchPath, scanner);
         });
 
+        // AGT-4746: the whole route in one fenced write, recorded on the card timeline.
+        // A running card keeps the route its run started with.
+        group.MapPut("/{jobId}/route", (string jobId, string? project, string? watchPath, SetJobRouteRequest req,
+            HttpContext context, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        {
+            if (req is null || !CliTypes.IsValid(req.CliType))
+                return Results.BadRequest(new { error = "invalid-cli-type", message = $"cliType must be one of {string.Join(", ", CliTypes.All)}." });
+            if (req.PinMode is not ("preference" or "hard"))
+                return Results.BadRequest(new { error = "invalid-pin-mode", message = "pinMode must be preference or hard." });
+            watchPath = ResolveWatchPath(projects, project, watchPath);
+            // Like the move route: an operator API token holds the card's attention lease and sends its revision.
+            if (context.RequestServices.GetRequiredService<TaskScannerService>().FindJob(jobId, watchPath) is not { } card)
+                return Results.NotFound(new { error = "not-found" });
+            if (CheckCardWriteCoordination(context, card,
+                    context.RequestServices.GetRequiredService<AgentStudio.Operator.OperatorCoordinationStore>(), requireRevision: false) is { } refusal)
+                return refusal;
+            var write = mutations.SetJobRoute(jobId, req.CliType, req.Model, req.ThinkingLevel, req.PinMode, watchPath,
+                OperatorActor(context));
+            return write.Status switch
+            {
+                CardRouteWriteStatus.Applied => Results.Ok(new { from = write.From, to = write.To }),
+                CardRouteWriteStatus.NotFound => Results.NotFound(new { error = "not-found" }),
+                CardRouteWriteStatus.Running => Results.Conflict(new
+                {
+                    error = "card-running",
+                    message = "The card is running; its run keeps the route it started with. Set the route after the run ends.",
+                }),
+                _ => Results.Conflict(new { error = "card-route-refused", message = "Card routing could not be changed in its current state." }),
+            };
+        });
+
         group.MapPut("/{jobId}/dossier", (string jobId, string? project, string? watchPath,
             TaskDossier? req, TaskScannerService scanner, TaskMutationService mutations,
             AgentStudio.Registry.ProjectRegistry projects, AgentStudio.Docs.WorkbenchCatalogueService workbenches) =>

@@ -52,6 +52,7 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
   [TIMELINE_KIND.steeringFeedback]: 'Steering receipt',
   [TIMELINE_KIND.continuationBaseRecorded]: 'Run base recorded',
   [TIMELINE_KIND.briefChanged]: 'Brief changed',
+  [TIMELINE_KIND.routeChanged]: 'Route changed',
   [TIMELINE_KIND.completionContentRefused]: 'Acceptance refused',
   [TIMELINE_KIND.completionContentOverridden]: 'Accepted with a reason',
   [TIMELINE_KIND.contentReviewRequested]: 'Content review requested',

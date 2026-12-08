@@ -122,6 +122,7 @@
 /api/model-selection/active	free	-	-	-
 /api/model-selection/policy	free	-	-	-
 /api/model-selection/policy/pace	free	-	-	-
+/api/model-selection/policy/provider-preference	free	-	-	-
 /api/model-selection/events	free	-	-	-
 /api/model-selection/plan	free	-	-	-
 /api/gate-artifacts/{runId}	free	-	-	-
@@ -329,6 +330,7 @@
 /api/projects/{projectName}/steering	free	-	-	-
 /api/projects/{projectName}/steering/files/{**relPath}	free	-	-	-
 /api/projects/{projectName}/steering/read-analytics	free	-	-	-
+/api/projects/{projectName}/step-routes	free	-	-	-
 /api/projects/{projectName}/studio-releases/	free	-	-	-
 /api/projects/{projectName}/studio-releases/cards/{key}	free	-	-	-
 /api/projects/{projectName}/style-guides	free	-	-	-

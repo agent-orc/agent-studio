@@ -890,6 +890,22 @@ public record SetJobCliTypeRequest
     public string PinMode { get; init; } = "preference";
 }
 
+/// <summary>
+/// Body for <c>PUT /api/tasks/{id}/route</c> (AGT-4746): the whole card route
+/// in one write. The operator pins it, so <see cref="PinMode"/> defaults to
+/// <c>hard</c>.
+/// </summary>
+public record SetJobRouteRequest
+{
+    public string CliType { get; init; } = "";
+    public string? Model { get; init; }
+    public string? ThinkingLevel { get; init; }
+    public string PinMode { get; init; } = "hard";
+}
+
+/// <summary>Body for <c>POST /api/tasks/{id}/prompt/append</c> (AGT-4746): one Markdown section.</summary>
+public sealed record AppendPromptSectionRequest(string? Section);
+
 public sealed record SetJobSummaryRequest(string? Summary);
 
 public record SetJobTitleRequest

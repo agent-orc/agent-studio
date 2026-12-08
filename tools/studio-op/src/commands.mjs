@@ -515,20 +515,6 @@ export const COMMANDS = {
     },
   },
 
-  'routing set-step': {
-    summary: 'Preview a scoped route change for one future review step; routing apply runs it.',
-    spec: { step: 'string', cli: 'string', model: 'string', thinking: 'string', pinMode: 'string',
-      pipelineType: 'string', project: 'string', host: 'string' },
-    async run(ctx, positionals, options) {
-      if (positionals.length) throw usage('unexpected-argument', 'routing set-step takes options only.');
-      return previewRoute(ctx, required(options, 'project'), {
-        kind: 'review-step', target: required(options, 'step'), pipelineType: options.pipelineType ?? 'task',
-        cli: required(options, 'cli'), model: options.model, thinking: options.thinking,
-        pin: options.pinMode ?? 'preference', host: required(options, 'host'),
-      });
-    },
-  },
-
   'routing receipt': {
     summary: 'Read a scoped route request and its review usage receipt.',
     spec: { project: 'string', attempt: 'string' },
