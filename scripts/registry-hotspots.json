@@ -393,6 +393,13 @@
       "strategy": "Split the command reference by feature into pages beside it (board working set, single-card operations, login and session, decision watcher, batches, routing, hosts), linked from this page. Keep install, credentials and the one exit code table here as the single entry point that tools/studio-op/README.md points to.",
       "lines": 975,
       "bytes": 67649
+    },
+    {
+      "path": "CHANGELOG.md",
+      "status": "measured-backlog",
+      "strategy": "Released sections are already generated from the release record (AGT-4788, scripts/release/changelog-section.sh). Move the hand-written [Unreleased] entries into the Studio's release notes so that section is generated the same way. Until then each card adds its own bullet at the top of its subsection and never rewrites another card's bullet, so integration conflicts stay add/add.",
+      "lines": 663,
+      "bytes": 58166
     }
   ]
 }
