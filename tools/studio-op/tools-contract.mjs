@@ -20,6 +20,7 @@ const files = [
   'tools/studio-op/test/accept-policy.test.mjs',
   'tools/studio-op/test/credential.test.mjs',
   'tools/studio-op/test/working-set.test.mjs',
+  'tools/studio-op/test/json-output.test.mjs',
   'tools/studio-op/test/queue.test.mjs',
   'tools/studio-op/test/hosts.test.mjs',
   'tools/studio-op/test/watch-policy.test.mjs',
