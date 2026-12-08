@@ -489,6 +489,47 @@ file. When the cards' text exceeds the budget, the least recently read cards
 are read from disk again on the next query. Raise `SearchTaskTextMiB` if the
 `search-task-text` row stays at its budget.
 
+## Append-only log cache (AGT-4796, AGT-4821)
+
+`AppendOnlyLogCache` keeps the parsed rows of the card timelines and the
+orchestrator journals with the byte position read so far, so an unchanged log
+is not read again and a grown one reads only its new bytes. Its retained size
+is estimated as twice the text plus 64 bytes per row, and all logs share one
+budget, `AppendOnlyLogCache:BudgetBytes` (bytes; `0` disables the cache). A log
+estimated above the budget is read without caching, on every read.
+
+On 8 December 2026 (Deploy 75, `caaa49b8dd`) the Task Server allocated
+1.35 GB/s; 27 % came from `OrchestratorLog.ReadEntries` ->
+`AppendOnlyLogCache.Read` parsing the whole Agent Studio journal again. That
+journal held 18.8 MB in four segments (23,544 lines), an estimate of about
+39 MB, above the old 32 MiB default budget, so it was never kept.
+
+AGT-4821 raised the default budget to **256 MiB**. It keeps that journal
+beside the card timelines and the smaller project journals until the journal
+grows about five-fold, and it is the upper bound of the cache: under 2 % of
+the 15 GiB heap limit of a 20 GiB container. If a journal outgrows it, its
+reads stop being cached again; raise `AppendOnlyLogCache:BudgetBytes` rather
+than trimming the journal.
+
+Readers that show only recent entries call `OrchestratorLog.ReadLatest`, which
+reads the newest 2 MiB of the journal (about 2,600 entries at the measured
+800 bytes per entry) or serves them from a cached whole read, and reads the
+whole journal only when that tail holds fewer entries than requested:
+
+| Reader | Read |
+|---|---|
+| `GET /api/runner/orchestrator-feed` (newest 500 of all projects and the workspace) | Newest 500 per journal |
+| Project snapshot (`ProjectSnapshotEndpoints`, latest 5) | Newest 5 |
+| Project orchestrator boot context (`ProjectRunner`, latest 10) | Newest 10 |
+| `GET /api/runner/{projectName}/orchestrator-log` (returns every entry, no paging) | Whole journal |
+| Duplicate checks before an append (`PipelineHealthService.BatchAdmissionFailed`, `DecisionReminderSweep`, `AutoTaggingService`, the engine admission and applier checks, receipt replays in `OrchestratorLog.Append`) | Whole journal |
+| `BetterCandidateUsageReportService` (admissions of every job in a date range) | Whole journal |
+
+The whole-journal readers keep the full journal in the cache, so the bounded
+readers are served from it without reading; the bounded tail matters when the
+cache holds no whole read, for example after a restart or an eviction.
+`WatcherActivityProjector` and `StallInterventionReceipts` only append.
+
 ## Bounded caches (AGT-4799)
 
 On 7 December 2026 the operator measured the live API (`a01bcc72c1`) at a
