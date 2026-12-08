@@ -185,9 +185,10 @@ session context with an active coding run: the composition root
 stable [`TaskCleanContextStore`](../../../cli-hosting/TaskCleanContextStore.cs)
 home, keyed by the fixed identity `ProviderAuthProbe.CleanContextIdentity`
 rather than a task id, and runs the status command with that home's directory
-as both `CLAUDE_CONFIG_DIR`/`CODEX_HOME` and the working directory. The OAuth
-credential is linked in (so a refresh still writes through to the operator's
-real token) but no project transcript or run history ever reaches it, so the
+as both `CLAUDE_CONFIG_DIR`/`CODEX_HOME` and the working directory. The Claude
+probe receives its daemon credential through the environment and refuses an
+interactive file before launching. The Codex probe links its host credential
+file. No project transcript or run history ever reaches either probe, so the
 probe can never read back another run's session JSONL by sharing a
 `<home>/projects/<cwd>` bucket. As defense in depth,
 [`ProviderAuthProbe.Interpret`](../../../runner/RunnerCapabilityProbe.cs)
@@ -237,7 +238,7 @@ Clean context is implemented with a relocated config home, not a CLI flag. The h
 
 | CLI | Support | Host environment | Seed policy |
 |---|---|---|---|
-| Claude | clean or shared | `CLAUDE_CONFIG_DIR` | Link `.credentials.json`; copy `settings.json`; exclude user memory and project history. |
+| Claude | clean or shared | `CLAUDE_CONFIG_DIR` | Managed clean homes use the daemon credential and omit `.credentials.json`. Studio-local clean homes link `.credentials.json`. Both copy `settings.json` and exclude user memory and project history. |
 | Codex | clean or shared | `CODEX_HOME` | Link `auth.json`; copy `config.toml`; exclude history and prior rollouts. |
 | Antigravity, persisted as `gemini` | shared only | none documented for `agentapi` | No isolated-home claim is made. |
 
@@ -247,7 +248,7 @@ The home survives attempt teardown and backend or Agent Host restart. A continue
 
 **CAR bridge.** CAR 0.7.0 owns a clean home for one process, while Studio needs the task boundary above. Both local and remote CAR consumers therefore acquire the shared host lease, ask CAR to run in `shared` mode, and pass `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in `CliRunRequest.ExtraEnvironment`. CAR still owns the launch but does not create a second process-scoped home. The upstream public lease seam remains tracked in PROJ-011 as `public-clean-context-lease`; hosts must not duplicate the path composition while that package boundary remains.
 
-Credential files are linked back to the operator home so a refresh writes through to the authoritative token. Base configuration remains an isolated copy. Link creation falls back to copying when the filesystem cannot support the link, with a warning that concurrent refresh protection is reduced for that run.
+Where the seed policy links credentials, link creation falls back to copying when the filesystem cannot support the link, with a warning that concurrent refresh protection is reduced for that run. Managed Claude clean homes remove old native credentials on reuse. Claude rotates its refresh token and can replace the credential file, so managed coding requires an environment credential even in shared mode.
 
 Context mode resolution remains task override, then project setting, then the `clean` default, narrowed to `shared` for Antigravity. Disposing an attempt lease refreshes the task home's last-use marker without deleting rollout state. Retention deletion is bounded, ownership-checked, best-effort per directory, and idempotent.
 

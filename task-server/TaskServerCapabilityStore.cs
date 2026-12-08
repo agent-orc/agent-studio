@@ -453,8 +453,10 @@ public sealed partial class TaskServerStore
                 ct);
 
             var wholeHost = WholeHostCapabilities.Contains(capability.Key);
-            var unauthorizedProvider = capability.Key.StartsWith("provider-auth:", StringComparison.Ordinal)
-                && request.Classification == "ProviderUnauthorized";
+            var signInExpired = capability.Key == CapabilityProtocol.ProviderAuthentication("claude")
+                && request.Classification == nameof(ExecutionOutcomeKind.ProviderSignInExpired);
+            var unauthorizedProvider = signInExpired || (capability.Key.StartsWith("provider-auth:", StringComparison.Ordinal)
+                && request.Classification == "ProviderUnauthorized");
             var sandboxUnavailable = capability.Key == ReviewCapabilities.CodexCheckoutRead
                 && request.Classification == ReviewCheckoutReadPolicy.FailureClassification;
             var failures = capability.ConsecutiveFailures + 1;
@@ -482,6 +484,10 @@ public sealed partial class TaskServerStore
                 UPDATE runner_capabilities
                    SET health_state = $state,
                        reason = $reason,
+                       advertised_status = CASE WHEN $expired = 1 THEN 'unavailable' ELSE advertised_status END,
+                       signal = CASE WHEN $expired = 1 THEN $signal ELSE signal END,
+                       health_outcome = CASE WHEN $expired = 1 THEN 'credential_invalid' ELSE health_outcome END,
+                       credential_health = CASE WHEN $expired = 1 THEN 'invalid' ELSE credential_health END,
                        first_failure_at = COALESCE(first_failure_at, $occurred),
                        last_failure_at = $occurred,
                        cooldown_until = $cooldown,
@@ -492,7 +498,10 @@ public sealed partial class TaskServerStore
                  WHERE runner_id = $runner AND capability_key = $capability;
                 """, ct, transaction,
                 ("$state", nextState),
-                ("$reason", $"{request.Classification}: {request.Reason}"),
+                ("$expired", signInExpired ? 1 : 0),
+                ("$signal", request.Reason == ProviderAccessClassifier.InteractiveClaudeUnsupported
+                    ? ProviderAccessClassifier.InteractiveSignInUnsupportedSignal : ProviderAccessClassifier.SignInExpiredSignal),
+                ("$reason", signInExpired ? request.Reason : $"{request.Classification}: {request.Reason}"),
                 ("$occurred", Iso(occurredAt)),
                 ("$cooldown", cooldownUntil is null ? null : Iso(cooldownUntil.Value)),
                 ("$failures", failures),
@@ -500,8 +509,7 @@ public sealed partial class TaskServerStore
                 ("$updated", Iso(UtcNow)),
                 ("$runner", request.RunnerId),
                 ("$capability", capability.Key));
-            if (capability.Key.StartsWith("provider-auth:", StringComparison.Ordinal)
-                && request.Classification == "ProviderUnauthorized")
+            if (unauthorizedProvider)
             {
                 var healthVersion = await ScalarAsync(connection, """
                     SELECT health_outcome FROM runner_capabilities
@@ -522,7 +530,7 @@ public sealed partial class TaskServerStore
                             occurredAt, 180, 1, [], CredentialHealthVersion: 2),
                         new AdvertisedCapabilityDto(capability.Key, "provider-auth",
                             CredentialGeneration: generation as string, CredentialObservedAt: occurredAt,
-                            EffectiveSource: source as string, HealthOutcome: "indeterminate",
+                            EffectiveSource: source as string, HealthOutcome: signInExpired ? "credential_invalid" : "indeterminate",
                             ServiceAvailability: "unknown"), ct);
                 }
             }

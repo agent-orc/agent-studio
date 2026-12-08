@@ -455,27 +455,86 @@ public sealed class GitStateIndexService : BackgroundService
                 .Distinct(FileSystemPathComparer.Instance);
             foreach (var path in paths)
             {
-                var fsw = new FileSystemWatcher(path)
-                {
-                    IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName
-                        | NotifyFilters.DirectoryName | NotifyFilters.Size,
-                    InternalBufferSize = 32 * 1024,
-                };
-                fsw.Changed += (_, e) => OnGitDirectoryEvent(state, e.FullPath);
-                fsw.Created += (_, e) => OnGitDirectoryEvent(state, e.FullPath);
-                fsw.Deleted += (_, e) => OnGitDirectoryEvent(state, e.FullPath);
-                fsw.Renamed += (_, e) => OnGitDirectoryEvent(state, e.FullPath);
-                fsw.Error += (_, e) => _logger.LogDebug(
-                    e.GetException(), "git-state-watcher-error repository={Repository}", state.ProjectName);
-                fsw.EnableRaisingEvents = true;
-                state.Watchers.Add(fsw);
+                var root = path;
+                // AGT-4800: only the Git directory's own files and its refs
+                // are watched, not objects/, logs/, hooks/ or other worktrees.
+                var watcher = new SelectiveDirectoryWatcher(
+                    GitWatchOwner,
+                    root,
+                    directory => IsUnwatchedGitDirectory(root, directory),
+                    change => OnGitDirectoryEvent(state, change.FullPath),
+                    error => _logger.LogDebug(error, "git-state-watcher-error repository={Repository}", state.ProjectName),
+                    _logger);
+                state.Watchers.Add(watcher);
+                _logger.LogInformation(
+                    "file-watch-started owner={Owner} repository={Repository} gitDir={GitDir} directories={Directories} "
+                        + "excludedSubtrees={Excluded} mode={Mode}",
+                    GitWatchOwner, state.ProjectName, root, watcher.WatchedDirectoryCount,
+                    watcher.ExcludedSubtreeCount, watcher.Mode);
             }
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to start git-state watcher for {Project} at {GitDir}", state.ProjectName, gitDirectory);
         }
+    }
+
+    internal const string GitWatchOwner = "git-state";
+
+    /// <summary>
+    /// Remote-tracking namespaces of per-attempt branches. Production holds
+    /// about 15,800 directories below <c>refs/remotes/origin/agent-studio/results</c>
+    /// and <c>salvage</c> alone; neither <see cref="GitRefSignature"/> nor
+    /// <see cref="ReadOnlyGitRefFingerprint"/> reads them, so a write there
+    /// never changes a run's input.
+    /// </summary>
+    private static readonly string[][] UnwatchedRemoteNamespaces =
+    [
+        ["task"], ["runner"], ["delivery"],
+        ["agent-studio", "results"], ["agent-studio", "salvage"], ["agent-studio", "quarantine"],
+    ];
+
+    /// <summary>
+    /// The exclusion rule of the Git watcher (AGT-4800). Below a Git
+    /// directory only <c>refs/</c> and <c>reftable/</c> are watched; the
+    /// top-level files (<c>HEAD</c>, <c>packed-refs</c>, <c>index</c>,
+    /// <c>FETCH_HEAD</c>, <c>config</c>) are entries of the watched root.
+    /// <c>objects/</c>, <c>logs/</c>, <c>hooks/</c>, <c>worktrees/</c> (a
+    /// linked worktree's own Git directory is a root of its own), remotes
+    /// other than <c>origin</c> and per-attempt remote-tracking namespaces
+    /// are not. Every path
+    /// <see cref="IsIndexRelevantGitPath"/> accepts stays watched, except the
+    /// per-attempt remote refs that no index input reads.
+    /// </summary>
+    internal static bool IsUnwatchedGitDirectory(string gitRoot, string directory)
+    {
+        string relative;
+        try { relative = Path.GetRelativePath(gitRoot, directory); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            SilentCatch.Note(ex, "GitStateIndexService: git watch relative path failed");
+            return false;
+        }
+        if (relative == "." || Path.IsPathRooted(relative)) return false;
+        var parts = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0 || parts[0] == "..") return false;
+        var names = FileSystemPathComparer.Instance;
+        if (!names.Equals(parts[0], "refs") && !names.Equals(parts[0], "reftable")) return true;
+        if (parts.Length < 3 || !names.Equals(parts[0], "refs") || !names.Equals(parts[1], "remotes")) return false;
+        // Both fingerprints read origin only; another remote's refs (for
+        // example a salvage or results remote) never change an input.
+        if (!names.Equals(parts[2], "origin")) return true;
+        // refs/remotes/origin/<namespace...>
+        if (parts.Length < 4) return false;
+        foreach (var ns in UnwatchedRemoteNamespaces)
+        {
+            if (parts.Length != 3 + ns.Length) continue;
+            var match = true;
+            for (var i = 0; i < ns.Length && match; i++) match = names.Equals(parts[3 + i], ns[i]);
+            if (match) return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -1283,7 +1342,7 @@ public sealed class GitStateIndexService : BackgroundService
         public string ProjectName { get; } = projectName;
         public string WatchPath { get; } = watchPath;
         public string RepositoryPath { get; } = repositoryPath;
-        public readonly List<FileSystemWatcher> Watchers = [];
+        public readonly List<SelectiveDirectoryWatcher> Watchers = [];
         public GitRefSignature LastSweepSignature;
         public string? LastSweepConfig;
         public string? LastSettingsVersion;

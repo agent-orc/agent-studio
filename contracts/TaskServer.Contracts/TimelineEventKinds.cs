@@ -205,8 +205,30 @@ public static class TimelineEventKinds
     public const string CompletionContentRefused = "completion_content_refused";
     /// <summary>The authored brief changed after a delivery or review.</summary>
     public const string BriefChanged = "brief_changed";
+    /// <summary>
+    /// AGT-4746: an operator set the card's route (CLI, model, thinking level
+    /// and pin mode) in one write. <see cref="TimelineEvent.Details"/> carries
+    /// the previous and the new value of each field (<c>fromCliType</c>,
+    /// <c>toCliType</c>, <c>fromModel</c>, <c>toModel</c>,
+    /// <c>fromThinkingLevel</c>, <c>toThinkingLevel</c>, <c>fromPinMode</c>,
+    /// <c>toPinMode</c>).
+    /// </summary>
+    public const string RouteChanged = "route_changed";
     /// <summary>An owner requested a content-only review of the current brief.</summary>
     public const string ContentReviewRequested = "content_review_requested";
+    /// <summary>AGT-4727: the brief check found no problem; the card stays in Ready.</summary>
+    public const string BriefCheckPassed = "brief_check_passed";
+    /// <summary>AGT-4727: the brief check recorded findings; details carry the checklist items.</summary>
+    public const string BriefCheckFindings = "brief_check_findings";
+    /// <summary>
+    /// AGT-4727: the brief check failed or timed out and the card runs anyway.
+    /// The feed records the same failure with the topic <c>brief-check-unavailable</c>.
+    /// </summary>
+    public const string BriefCheckUnavailable = "brief_check_unavailable";
+    /// <summary>AGT-4727: an owner or operator chose "run anyway" despite findings.</summary>
+    public const string BriefCheckReleased = "brief_check_released";
+    /// <summary>AGT-4727: an owner or operator exempted the card from the brief check.</summary>
+    public const string BriefCheckSkipped = "brief_check_skipped";
     /// <summary>
     /// AGT-3467: the settlement journal of the card's current review reads as
     /// repair, so completion has no content verdict. Written once per review
@@ -265,6 +287,13 @@ public static class TimelineEventKinds
     /// release-gated dependents the decision unblocks.
     /// </summary>
     public const string TaskReleased = "task_released";
+
+    /// <summary>
+    /// AGT-4782: an operator parked the card out of dispatch in its lane, or
+    /// unparked it. <see cref="TimelineEvent.Details"/> carries <c>parked</c>,
+    /// the lane and the reason.
+    /// </summary>
+    public const string OperatorParked = "operator_parked";
 
     /// <summary>A repository package release containing this card was pushed.</summary>
     public const string PackageReleased = "package_released";

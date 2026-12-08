@@ -80,7 +80,10 @@ Machine-bound tests follow the declared suite's filter.
 A successful VSTest command that explicitly reports no match records
 `EmptyTestSelection` as not applicable. The verdict includes the full filter
 even when VSTest abbreviates it in the console. A silent exit still needs a
-report. Required classes still need completed case receipts.
+report. Required classes still need completed case receipts. The review
+projection's build-tests result reads such a step as neither failed nor
+passed: the other build-tests verdicts decide, and a review whose only
+build-tests verdict is an empty selection stays `not-proven` (AGT-4808).
 
 ## Documentation-only coding deliveries (AGT-4771)
 

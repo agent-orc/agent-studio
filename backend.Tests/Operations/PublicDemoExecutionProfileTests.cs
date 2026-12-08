@@ -252,7 +252,10 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // settles or closes a run attempt from server evidence, so public demo
         // denies it. Its GET pending-completions list stays unmarked like the
         // other read-only attempt projections.
-        Assert.Equal(181, routes.Count);
+        // The review verify receipt routes (fd44f424) add two runner routes on Continue.
+        // AGT-4727 adds the brief check evaluation on Preview: one model call,
+        // like title generation and prompt enhancement.
+        Assert.Equal(184, routes.Count);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -270,6 +273,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/projects/{project}/review-capability-blockers/{attemptId}/replan", ExecutionAdmissionPath.Review),
             ("/api/tasks/{jobId}/human-review/accept", ExecutionAdmissionPath.Start),
             ("/api/tasks/{jobId}/human-review/send-back", ExecutionAdmissionPath.Continue),
+            ("/api/projects/{projectName}/brief-check/evaluate", ExecutionAdmissionPath.Preview),
         })
             Assert.Contains(routes, route => route.RoutePattern.RawText == routePath
                 && route.Metadata.GetMetadata<ExecutionRouteMetadata>()?.Path == path);
@@ -393,10 +397,10 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             {
                 [ExecutionAdmissionPath.Claim] = 15,
                 [ExecutionAdmissionPath.Start] = 45,
-                [ExecutionAdmissionPath.Continue] = 41,
+                [ExecutionAdmissionPath.Continue] = 43,
                 [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 9,
-                [ExecutionAdmissionPath.Preview] = 33,
+                [ExecutionAdmissionPath.Preview] = 34,
                 [ExecutionAdmissionPath.PostStep] = 27,
             },
             routes.GroupBy(route => route.Metadata.GetMetadata<ExecutionRouteMetadata>()!.Path)

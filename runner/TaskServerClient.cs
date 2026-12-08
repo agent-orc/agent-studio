@@ -238,7 +238,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     : RunnerCapabilityProbe.ReviewRegistrationCapabilities(options)]
                 : [
                     Contract.ReviewCapabilities.CodingExecutor,
-                    .. (options.PostMergeEnabled ? new[] { Contract.CapabilityProtocol.CodingPostMerge } : []),
+                    .. (options.PostMergeEnabled && PostMergeEnvelopeRefusal is null ? new[] { Contract.CapabilityProtocol.CodingPostMerge } : []),
                     "claim",
                     "events",
                     "artifacts",
@@ -438,6 +438,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     public bool UsesHostOrchestrator => _useV1 && _supportsHostOrchestrator;
     internal bool HasAcceptedHostWork(string taskKey)
         => _hostAcceptedWork.ContainsKey(taskKey);
+    internal string? PostMergeEnvelopeRefusal { get; set; }
+    internal string? PostMergeAdmissionRefusal { get; set; }
+
     internal string RunnerInstanceId => _runnerInstanceIdOverride
                                         ?? $"{_options?.Hostname ?? Environment.MachineName}:{Environment.ProcessId}";
     internal int HostMaxParallelism => Math.Clamp(
@@ -852,6 +855,12 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         }
 
         var applied = AppliedAllocationVersion();
+        var requiredCapabilities = _options is null ? null
+            : _options.CliType == CliSelection.ClaudeCli
+                && ProviderAuthProbe.Shared.Current(_options.ClaudeCliBin).Signal is
+                    (Contract.ProviderAccessClassifier.SignInExpiredSignal or Contract.ProviderAccessClassifier.InteractiveSignInUnsupportedSignal)
+                ? RunnerCapabilityProbe.CodingHostRequirements(_options)
+                : RunnerCapabilityProbe.CodingRequirements(_options);
         var claim = await PostJsonAsync<Contract.ClaimRequest, Contract.ClaimResponse>(
             $"/api/v1/runners/{Uri.EscapeDataString(req.RunnerId)}/claims",
             new Contract.ClaimRequest(
@@ -860,7 +869,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 req.RequestedTtlSeconds ?? 120,
                 req.AvailableSlots,
                 ToContract(req.Inventory),
-                _options is null ? null : RunnerCapabilityProbe.CodingRequirements(_options),
+                requiredCapabilities,
                 req.EffectiveMaxParallelism ?? HostMaxParallelism,
                 applied, PhysicalLaunchReady(applied)),
             ct);
@@ -2165,6 +2174,31 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         _hostAcceptedWork.TryRemove(taskKey, out _);
     }
 
+    /// <summary>
+    /// Best-effort diagnostic event on the card's runner-event journal, which
+    /// the card timeline reads. The durable Task Server records the same text
+    /// through the shipped log line instead. A failed write is logged, never thrown.
+    /// </summary>
+    public async Task RecordRunnerDiagnosticAsync(string taskKey, RunLeaseInfoDto lease, string code,
+        string message, Action<string>? log, CancellationToken ct)
+    {
+        if (_useV1) return;
+        try
+        {
+            await PostJsonWithoutResponseAsync(
+                "/api/runner/events",
+                new RunnerEventIngestRequest(
+                    taskKey, "diagnostic", DateTime.UtcNow, message, lease.RunnerId, lease.LeaseId,
+                    lease.FencingToken, $"{code}:{lease.AttemptId ?? lease.LeaseId}", Severity: "warning", Code: code),
+                ct);
+        }
+        catch (Exception ex) when (ex is TaskServerException or HttpRequestException or TaskCanceledException
+                                       && !ct.IsCancellationRequested)
+        {
+            log?.Invoke($"runner-diagnostic-event-failed task={taskKey} code={code}: {ex.Message}");
+        }
+    }
+
     public async Task<LogIngestResponse?> IngestLogsAsync(LogIngestRequest req, CancellationToken ct)
     {
         if (!_useV1)
@@ -2450,6 +2484,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             Contract.ExecutionOutcomeKind.MechanicalFallback.ToString(), StringComparison.Ordinal)
             || string.Equals(typedOutcome,
                 Contract.ExecutionOutcomeKind.TransientModelCapacity.ToString(), StringComparison.Ordinal)
+            || req.OutcomeDecision?.Outcome == Contract.ExecutionOutcomeKind.ProviderSignInExpired
             ? "2-ready"
             : !string.IsNullOrWhiteSpace(req.NeedsInputMessage)
                 || req.OutcomeDecision?.Outcome == Contract.ExecutionOutcomeKind.ProviderRejectedRequest

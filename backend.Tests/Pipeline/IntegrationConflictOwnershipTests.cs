@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentStudio.Persistence;
 using AgentStudio.Shared;
+using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -110,6 +111,77 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         var claim = Claim(leases, _original);
         Assert.True(claim.Granted);
         Assert.Null(ownership.Owned(_original, claim.Lease!.AttemptId!, claim.Lease.FencingToken, "develop"));
+    }
+
+    [Fact]
+    public void Claim_hold_names_the_fenced_resolution_wait_before_any_lease_is_taken()
+    {
+        // AGT-4815 replay of 8 December: AGT-4791 owned its own conflict, which
+        // waited for its fenced resolution. Only the guarded acquire saw that,
+        // after it had taken a lease, so every claim spent its key and ended empty.
+        Link(_delivery, Sha('b'));
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority, utcNow: null, ownership);
+        var earlier = Claim(leases, _original).Lease!;
+        leases.Release(new RunLeaseReleaseRequest(earlier.TaskKey, earlier.LeaseId, earlier.FencingToken,
+            earlier.RunnerId, earlier.AttemptId, earlier.AuthorityEpoch, "earlier-release"));
+        Assert.Equal("Free", leases.Peek(_original.TaskKey).Outcome);
+        // The retired owner's own card may claim again.
+        Assert.Null(leases.ConflictHold(_original, "develop"));
+
+        RecordPublicationCandidate(_original);
+
+        Assert.Equal(IntegrationConflictOwnership.FencedResolutionHold, leases.ConflictHold(_original, "develop"));
+        Assert.Equal(earlier.AttemptId, authority.GetTaskProjection(_original.TaskKey).CurrentRunAttempt?.AttemptId);
+        // The guarded acquire keeps the same answer.
+        var guarded = Claim(leases, _original);
+        Assert.False(guarded.Granted);
+        Assert.Equal(IntegrationConflictOwnership.FencedResolutionHold, guarded.Message);
+    }
+
+    /// <summary>An approved, not yet published candidate on the card's conflict record.</summary>
+    internal static void RecordPublicationCandidate(TaskInfo original)
+    {
+        var path = Assert.Single(Directory.GetFiles(original.FolderPath, "integration-conflict-ownership-*.json")
+            .Where(file => file.EndsWith(".json", StringComparison.Ordinal)));
+        var record = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        record["candidate"] = new JsonObject
+        {
+            ["sha"] = new string('c', 40), ["gateId"] = "gate-approved", ["reason"] = "Exact tree passed.",
+        };
+        File.WriteAllText(path, record.ToJsonString());
+    }
+
+    [Fact]
+    public void Claim_hold_names_the_saved_sha_and_the_recorded_resolution_sha_and_ref()
+    {
+        Link(_delivery, Sha('b'));
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority,
+            utcNow: null, new IntegrationConflictOwnership(_scanner));
+        var earlier = Claim(leases, _repair).Lease!;
+        leases.Release(new RunLeaseReleaseRequest(earlier.TaskKey, earlier.LeaseId, earlier.FencingToken,
+            earlier.RunnerId, earlier.AttemptId, earlier.AuthorityEpoch, "earlier-release"));
+        var resolution = SeedRecordedResolution(_original, earlier);
+
+        Assert.Equal("The linked integration conflict is waiting for its fenced resolution: "
+            + $"the saved base aaaaaaaaa does not match the recorded resolution ccccccccc ({resolution.Ref}).",
+            leases.ConflictHold(_repair, "develop"));
+        Assert.Equal(earlier.AttemptId, authority.GetTaskProjection(_repair.TaskKey).CurrentRunAttempt?.AttemptId);
+    }
+
+    internal static ContinuationBaseRecord SeedRecordedResolution(TaskInfo original, RunLeaseInfoDto lease)
+    {
+        var sha = Sha('c');
+        var resolution = new ContinuationBaseRecord(
+            FencedGitRefs.ImmutableResult(lease.AttemptId!, lease.FencingToken, sha), sha,
+            ContinueRoundBasePolicy.Reason, lease.AttemptId!, FixedTime, RetainUntilIntegrated: true);
+        var path = Assert.Single(Directory.GetFiles(original.FolderPath, "integration-conflict-ownership-*.json"));
+        var record = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        record["resolution"] = JsonSerializer.SerializeToNode(resolution, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        File.WriteAllText(path, record.ToJsonString());
+        return resolution;
     }
 
     [Fact, Trait("Category", "MachineBound")]

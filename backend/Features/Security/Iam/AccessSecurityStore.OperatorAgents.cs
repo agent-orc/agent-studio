@@ -21,16 +21,29 @@ public sealed partial class AccessSecurityStore
 
     /// <summary>
     /// Validates a proof from the bound key or, during its renewal grace, from the key the last
-    /// renewal replaced (AGT-4734). <paramref name="thumbprint"/> names the key that proved it.
+    /// renewal replaced (AGT-4734). The replaced key proves exactly one request: a <c>POST</c> to
+    /// <see cref="OperatorSessionEndpoints.RenewPath"/>, which the renewal handler answers with the
+    /// renewal Studio already holds (AGT-4813). On every other route and method only the bound key
+    /// proves a request. <paramref name="thumbprint"/> names the key that proved it.
     /// </summary>
     public string? ValidateBoundOperatorProof(HttpRequest request, string token, ServiceAccountPrincipal principal, out string? thumbprint)
     {
         thumbprint = principal.BoundKeyThumbprint;
         if (thumbprint is null) return null;
         var refusal = ValidateOperatorProof(request, token, thumbprint);
-        if (refusal != "dpop-key-mismatch" || principal.GraceKeyThumbprint is not { } grace) return refusal;
+        if (refusal != "dpop-key-mismatch" || principal.GraceKeyThumbprint is not { } grace || !IsRenewalRetry(request))
+            return refusal;
         thumbprint = grace;
         return ValidateOperatorProof(request, token, grace);
+    }
+
+    /// <summary>The only request the key a renewal replaced may still prove: the renewal itself, retried.</summary>
+    private static bool IsRenewalRetry(HttpRequest request)
+    {
+        var path = request.Path.Value ?? "";
+        if (path.Length > 1) path = path.TrimEnd('/');
+        return HttpMethods.IsPost(request.Method)
+            && path.Equals(OperatorSessionEndpoints.RenewPath, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Null when the middleware already verified this request's proof for the session's key, else the proof check.</summary>
@@ -38,7 +51,7 @@ public sealed partial class AccessSecurityStore
     {
         if (principal.BoundKeyThumbprint is null) return null;
         var verified = context.Items[ProofThumbprintItem] as string;
-        if (verified is not null && (verified == principal.BoundKeyThumbprint || verified == principal.GraceKeyThumbprint)) return null;
+        if (verified is not null && verified == principal.BoundKeyThumbprint) return null;
         return ValidateBoundOperatorProof(context.Request, token, principal, out _);
     }
     public static readonly TimeSpan MaxOperatorSessionLifetime = TimeSpan.FromHours(8);

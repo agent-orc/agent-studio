@@ -1,13 +1,14 @@
 // The board-oriented operator commands share the existing client and write fence.
 import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CLI_TYPES, cardWrite, checkedText, previewRoute, readCard, readText, watchPathFor } from './commands.mjs';
+import { CLI_TYPES, cardWrite, checkedText, createdKey, readCard, readText, watchPathFor } from './commands.mjs';
 import { usage, positiveInteger, required } from './args.mjs';
-import { OperationError, failure } from './studio.mjs';
+import { OperationError, apiPath, failure, restoredPathNote } from './studio.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { acquireLocalLock, keepLease } from './watch.mjs';
 import { isTokenShaped } from './credential.mjs';
 import { claimsText, queueText, readClaims, readQueue } from './queue.mjs';
+import { checkedSummary } from './card-ops.mjs';
 
 const enc = encodeURIComponent;
 const lanes = {
@@ -56,7 +57,8 @@ async function board(ctx) {
 function summary(card) {
   return { key: keyOf(card), lane: card.state, cli: card.cliType ?? card.agent ?? null,
     model: card.model ?? null, level: card.thinkingLevel ?? null,
-    parkedReason: card.parkedBlocker?.reason ?? null,
+    // AGT-4782: an operator park holds a card in its lane; a lane park waits for a decision.
+    parkedReason: card.operatorPark?.reason ?? card.parkedBlocker?.reason ?? null,
     reviewVerdict: card.orchestratorVerdict ?? card.reviewProjection?.latestOutcome ?? null,
     integration: card.integration ?? null };
 }
@@ -181,9 +183,18 @@ function validateCards(input) {
       throw usage('invalid-card', `Card ${index + 1} needs a title and project.`);
     card.localId = card.id ?? String(index + 1);
     if (typeof card.localId !== 'string' || byId.has(card.localId)) throw usage('invalid-local-id', 'Card local ids must be unique strings.');
+    // The server stores an unknown type as chore; refuse it before any card exists.
+    if (card.type !== undefined && !['bug', 'feature', 'chore'].includes(card.type))
+      throw usage('invalid-card', `${card.localId}: type must be bug, feature or chore.`);
+    if (card.cli !== undefined && !CLI_TYPES.includes(card.cli))
+      throw usage('invalid-card', `${card.localId}: cli must be ${CLI_TYPES.join(', ')}.`);
     for (const relation of RELATIONS)
       if (card[relation] !== undefined && (!Array.isArray(card[relation]) || card[relation].some(key => typeof key !== 'string')))
         throw usage('invalid-dependencies', `${card.localId}: ${relation} must be an array of local ids or card keys.`);
+    if (card.summary !== undefined) {
+      if (typeof card.summary !== 'string') throw usage('invalid-summary', `${card.localId}: summary must be a string.`);
+      card.summary = checkedSummary(card.summary);
+    }
     byId.set(card.localId, card);
   }
   // A name that is not a local id of this file must be the key of an existing card.
@@ -236,8 +247,9 @@ function utcTime(value) {
 }
 
 /**
- * Creates one card and returns its stable key. The create route answers
- * `{ id, routing }` without the key, so the key is read from the card detail.
+ * Creates one card and returns its stable key. Studio answers `taskKey`
+ * beside the folder id; an older Studio answers `{ id, routing }` only, so
+ * the key is then read from the card detail (AGT-4742).
  * When the answer is lost (timeout, unreachable, 5xx), the card may exist
  * already: studio-op looks for it before it sends the create again.
  */
@@ -257,15 +269,22 @@ async function postCard(ctx, body, project, taken) {
       ctx.output.note(`Create of "${body.title}" failed (${error.code}) and Studio has no such card; sending it again.`);
     }
   }
-  const key = answer?.key ?? (answer?.id ? keyOf(await readCard(ctx, answer.id, project)) : null);
-  if (!key) throw new OperationError('created-key-missing', 'Studio created the card but its stable key could not be read.', { body: { answer } });
+  // The card exists from here on: a failed key read names its id, so nobody sends the create again blindly.
+  let key;
+  try { key = await createdKey(ctx, answer, project); }
+  catch (error) {
+    if (error instanceof OperationError) error.body = { ...(error.body ?? {}), createdId: answer?.id ?? null };
+    throw error;
+  }
+  if (!key) throw new OperationError('created-key-missing', `Studio created card ${answer?.id ?? body.title}, but its stable key could not be read from the create answer or the card detail.`,
+    { body: { answer, createdId: answer?.id ?? null } });
   return { key, id: answer.id, answer };
 }
 
 function createBody(fields, watchPath, targetState) {
   return {
     id: fields.id, title: fields.title, watchPath, targetState, mode: fields.mode, taskType: fields.type ?? 'chore',
-    thinkingLevel: fields.level, model: fields.model, promptMarkdown: fields.prompt,
+    thinkingLevel: fields.level, model: fields.model, promptMarkdown: fields.prompt, summary: fields.summary,
     ...(fields.cli ? { agent: fields.cli, cliType: fields.cli } : {}),
     creationSource: CREATION_SOURCE, createdBy: 'studio-op',
   };
@@ -312,6 +331,8 @@ async function createOne(ctx, options) {
   const project = required(options, 'project');
   const title = checkedText(required(options, 'title'), 'title');
   const prompt = options.promptFile ? readText(options.promptFile, 'prompt-file') : undefined;
+  // AGT-4782: the card's short summary, at most 1,000 characters.
+  const shortSummary = options.summary === undefined ? undefined : checkedSummary(options.summary);
   if (options.type && !['bug', 'feature', 'chore'].includes(options.type))
     throw usage('invalid-option', '--type must be bug, feature or chore.');
   if (options.cli && !CLI_TYPES.includes(options.cli)) throw usage('invalid-option', `--cli must be ${CLI_TYPES.join(', ')}.`);
@@ -324,7 +345,7 @@ async function createOne(ctx, options) {
   // card goes to the readable project's resolved watch path. A card with dependencies reaches
   // Ready only after its edges exist.
   const made = await postCard(ctx, createBody({ id: options.id, title, type: options.type, cli: options.cli, mode: options.mode,
-    model: options.model, level: options.thinking, prompt }, target.path, dependsOn.length ? lanes.backlog : lane), target.name, new Set());
+    model: options.model, level: options.thinking, prompt, summary: shortSummary }, target.path, dependsOn.length ? lanes.backlog : lane), target.name, new Set());
   try {
     if (dependsOn.length) {
       await dependencies(ctx, made.key, dependsOn, target.name);
@@ -379,15 +400,47 @@ async function whyReview(ctx, key, card) {
     reasons.map(reason => `${key} ${reason.class}: ${reason.code ? `${reason.code}: ` : ''}${reason.reason}`).join('\n'));
 }
 
-async function raw(ctx, method, args) {
-  const [route, json] = args;
-  if (!route || (method !== 'GET' && json === undefined) || args.length > (method === 'GET' ? 1 : 2))
-    throw usage('missing-argument', `${method.toLowerCase()} PATH${method === 'GET' ? '' : ' JSON'}`);
-  let body;
-  if (json !== undefined) {
-    if (isTokenShaped(json)) throw usage('token-in-content', 'The JSON contains a token-shaped value.');
-    try { body = JSON.parse(json); } catch { throw usage('invalid-json', 'The request body must be valid JSON.'); }
+/** Request bodies of put and post: inline, --body-file FILE, or stdin with - (AGT-4783). */
+const RAW_BODY_MAX_BYTES = 4 * 1024 * 1024;
+
+async function readStdin(stdin) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of stdin) {
+    const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    size += bytes.length;
+    if (size > RAW_BODY_MAX_BYTES) throw usage('body-too-large', `The request body is larger than ${RAW_BODY_MAX_BYTES / 1024 / 1024} MB.`);
+    chunks.push(bytes);
   }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function rawBody(ctx, method, json, bodyFile) {
+  if (method === 'GET') return { text: undefined, source: null };
+  if (json !== undefined && bodyFile !== undefined)
+    throw usage('body-ambiguous', 'Give the body once: inline JSON, - for stdin, or --body-file FILE.');
+  if (bodyFile === '-' || (bodyFile === undefined && json === '-')) return { text: await readStdin(ctx.stdin), source: 'stdin' };
+  if (bodyFile !== undefined) return { text: readText(bodyFile, 'body-file', RAW_BODY_MAX_BYTES), source: '--body-file' };
+  return { text: json, source: 'argument' };
+}
+
+async function raw(ctx, method, args, options = {}) {
+  const verb = method.toLowerCase();
+  const shape = `${verb} PATH${method === 'GET' ? '' : ' (JSON | - | --body-file FILE)'}`;
+  const [argument, json] = args;
+  if (!argument || args.length > (method === 'GET' ? 1 : 2))
+    throw usage('missing-argument', shape);
+  const { text, source } = await rawBody(ctx, method, json, options.bodyFile);
+  if (method !== 'GET' && text === undefined) throw usage('missing-argument', shape);
+  let body;
+  if (text !== undefined) {
+    if (isTokenShaped(text)) throw usage('token-in-content', 'The JSON contains a token-shaped value.');
+    try { body = JSON.parse(text); }
+    catch { throw usage('invalid-json', `The request body (${source}) must be valid JSON; nothing was sent.`); }
+  }
+  const normalized = apiPath(argument);
+  if (normalized.restoredFrom) ctx.output.note(restoredPathNote(normalized));
+  const route = normalized.path;
   // Validate the origin before acquiring attention. Preserve the original query on both calls.
   const target = ctx.client.url(route);
   const match = target.pathname.match(/\/api\/tasks\/([^/]+)(\/.*)?$/);
@@ -565,14 +618,18 @@ export function workingSetCommands(existing) {
         return batch(keys, key => existing.move.run(ctx, [key, lane], options).then(answer => answer.data));
       } },
     top: command('top KEY...: put cards first in their project\'s Ready queue in the given order and read it back.', (ctx, keys, options) => top(ctx, keys, options.project), { project: 'string' }),
-    route: command('route CLI MODEL LEVEL KEY: preview a scoped card route.', async (ctx, args, options) => {
-      const [cli, model, thinking, target] = args;
-      if (args.length !== 4 || !options.project || !options.host)
-        throw usage('missing-argument', 'route CLI MODEL LEVEL KEY --project PROJECT --host HOST');
-      return previewRoute(ctx, options.project, {
-        kind: 'card', target, cli, model, thinking, pin: options.pinMode ?? 'preference', host: options.host,
-      });
-    }, { project: 'string', host: 'string', pinMode: 'string' }),
+    reroute: command('reroute CLI MODEL LEVEL KEY...: change the CLI, model and level of unclaimed cards.', async (ctx, args, options) => {
+      const [cli, model, thinking, ...keys] = args;
+      if (args.length < 4) throw usage('missing-argument', 'reroute CLI MODEL LEVEL KEY...');
+      if (!CLI_TYPES.includes(cli)) throw usage('invalid-option', `CLI must be ${CLI_TYPES.join(', ')}.`);
+      // The CLI write first, so the model write is normalized against the new CLI. Both writes are idempotent.
+      const answer = await batch(keys, async key => ({
+        cli: await cardWrite(ctx, key, options.project, 'PUT', '/cli-type', { cliType: cli }),
+        model: await cardWrite(ctx, key, options.project, 'PUT', '/model', { model, thinkingLevel: thinking }),
+      }));
+      answer.text = keys.map(key => `${key} ${cli}/${model}/${thinking}`).join('\n');
+      return answer;
+    }, { project: 'string' }),
     depends: command('depends KEY DEP...: replace dependencies and preserve other relations.', async (ctx, [key, ...deps], options) => {
       needKeys([key]);
       const answer = await dependencies(ctx, key, deps, options.project);
@@ -589,13 +646,13 @@ export function workingSetCommands(existing) {
       const answer = await cardWrite(ctx, key, options.project, 'POST', '/move', { targetState: '6-completed', operatorOverride: true, reason });
       return result({ key, answer }, `Accepted ${key}: ${reason}`);
     }, { project: 'string' }),
-    create: command('Create a card (--project, --title; in Ready with --ready), or every card of a JSON file: create FILE.',
+    create: command('Create a card (--project, --title; in Ready with --ready; --summary sets its short summary), or every card of a JSON file: create FILE.',
       (ctx, args, options) => {
         if (!args.length) return createOne(ctx, options);
         if (args.length !== 1) throw usage('unexpected-argument', 'create FILE');
         return createCards(ctx, args[0]);
       }, { ready: 'boolean', project: 'string', title: 'string', promptFile: 'string', type: 'string', cli: 'string',
-        id: 'string', mode: 'string', model: 'string', thinking: 'string', dependsOn: 'list' }),
+        id: 'string', mode: 'string', model: 'string', thinking: 'string', dependsOn: 'list', summary: 'string' }),
     quota: command('Subscription usage percent and reset times.', async ctx => {
       const { quota = [] } = await ctx.client.request('GET', '/api/operator/capacity');
       const subscriptions = quota.flatMap(item => {
@@ -634,7 +691,9 @@ export function workingSetCommands(existing) {
           return existing.watch.run(ctx, args, options);
         return watchBoard(ctx, options);
       } },
-    ...Object.fromEntries(['get', 'post', 'put'].map(verb => [verb,
-      command(`${verb} PATH${verb === 'get' ? '' : ' JSON'}: call the API, fencing card writes.`, (ctx, args) => raw(ctx, verb.toUpperCase(), args))])),
+    get: command('get PATH: call the API; PATH may also be written without its leading slash (api/...).', (ctx, args, options) => raw(ctx, 'GET', args, options)),
+    ...Object.fromEntries(['post', 'put'].map(verb => [verb,
+      command(`${verb} PATH (JSON | - | --body-file FILE): call the API with a JSON body from the argument, stdin or a file, fencing card writes.`,
+        (ctx, args, options) => raw(ctx, verb.toUpperCase(), args, options), { bodyFile: 'string' })])),
   };
 }

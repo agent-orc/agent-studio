@@ -49,12 +49,70 @@ public sealed partial class AccessSecurityStore
     /// </summary>
     public OperatorConfirmationLevelView SetOperatorConfirmationLevel(
         string operationId, SetOperatorConfirmationLevelRequest request, HumanPrincipal owner)
+        => SetOperatorConfirmationLevels(new SetOperatorConfirmationLevelsRequest(
+            [new OperatorConfirmationLevelChange(operationId, request.Level)], request.Note), owner, single: true)[0];
+
+    /// <summary>
+    /// Saves several levels at once (AGT-4748): the Owner's levels page asks
+    /// for one second factor per save, not per row. Every change is checked
+    /// before the step-up is spent; one refused change refuses the whole save,
+    /// so nothing is half saved. Each change goes to the IAM audit on its own.
+    /// </summary>
+    public IReadOnlyList<OperatorConfirmationLevelView> SetOperatorConfirmationLevels(
+        SetOperatorConfirmationLevelsRequest request, HumanPrincipal owner)
+        => SetOperatorConfirmationLevels(request, owner, single: false);
+
+    private IReadOnlyList<OperatorConfirmationLevelView> SetOperatorConfirmationLevels(
+        SetOperatorConfirmationLevelsRequest request, HumanPrincipal owner, bool single)
     {
+        var requested = request.Changes ?? [];
+        if (requested.Count == 0 || requested.Count > OperatorOperationCatalog.Operations.Count)
+            throw new SecurityOperationException(400, "invalid-confirmation-level-changes",
+                "Send at least one change and at most one change per operation.");
+        var changes = requested.Select(change => ValidateLevelChange(change, single)).ToList();
+        var duplicate = changes.GroupBy(change => change.Operation.Id).FirstOrDefault(group => group.Count() > 1);
+        if (duplicate is not null)
+            throw new SecurityOperationException(400, "duplicate-confirmation-level-change",
+                $"'{duplicate.Key}' is named more than once in this save.");
+        var note = request.Note?.Trim();
+        if (note is { Length: > MaxLevelNoteLength })
+            throw new SecurityOperationException(400, "invalid-note", $"A note has at most {MaxLevelNoteLength} characters.");
+        if (string.IsNullOrEmpty(note)) note = null;
+        lock (_gate)
+        {
+            var next = Copy(StateLocked());
+            if (!ActiveOwnerIds(next.Users, next.RoleBindings, next.Groups).Contains(owner.User.Id))
+                throw new SecurityOperationException(403, "owner-required", "Only an active Owner changes a confirmation level.");
+            ConsumeStepUpLocked(next, owner, "Verify a second factor before changing a confirmation level.");
+            var audits = new List<(string Operation, string Before, string Level)>();
+            foreach (var (operation, level) in changes)
+            {
+                var before = ConfirmationLevelLocked(next, operation.Id);
+                next.OperatorConfirmationLevels.RemoveAll(setting => setting.Operation == operation.Id);
+                next.OperatorConfirmationLevels.Add(new OperatorConfirmationLevelSetting
+                {
+                    Operation = operation.Id, Level = level, ChangedAt = Now, ChangedBy = owner.User.Id, Note = note,
+                });
+                audits.Add((operation.Id, before, level));
+            }
+            SaveLocked(next);
+            foreach (var (operation, before, level) in audits)
+                AppendIamAudit(owner.User.Id, "operator-confirmation-level.change", "operator-operation", operation,
+                    new { before, level, note }, owner.Session.Id);
+            return changes.Select(change => ConfirmationLevelViewLocked(next, change.Operation)).ToList();
+        }
+    }
+
+    /// <summary>One change as the save applies it; refused with the same codes the single change had.</summary>
+    private static (OperatorOperation Operation, string Level) ValidateLevelChange(OperatorConfirmationLevelChange change, bool single)
+    {
+        var operationId = change.Operation?.Trim() ?? "";
         var operation = OperatorOperationCatalog.Find(operationId) is { } found && OperatorConfirmationLevels.Applies(found.Id)
             ? found
-            : throw new SecurityOperationException(404, "operation-not-catalogued",
-                "This operation is not in the operator catalogue or is not asked by level.");
-        var level = request.Level?.Trim().ToLowerInvariant();
+            // A single change names its operation in the route, so an unknown one is not found; in a save it is a bad body.
+            : throw new SecurityOperationException(single ? 404 : 400, "operation-not-catalogued",
+                $"'{operationId}' is not in the operator catalogue or is not asked by level.");
+        var level = change.Level?.Trim().ToLowerInvariant();
         if (!OperatorConfirmationLevels.IsKnown(level))
             throw new SecurityOperationException(400, "invalid-confirmation-level",
                 $"Choose {string.Join(", ", OperatorConfirmationLevels.All)}.");
@@ -65,27 +123,7 @@ public sealed partial class AccessSecurityStore
         if (OperatorConfirmationLevels.Rank(level) < OperatorConfirmationLevels.Rank(floor))
             throw new SecurityOperationException(409, "confirmation-level-below-floor",
                 $"'{operation.Id}' runs only on the Owner's decision of the exact request, so its level is at least {floor}.");
-        var note = request.Note?.Trim();
-        if (note is { Length: > MaxLevelNoteLength })
-            throw new SecurityOperationException(400, "invalid-note", $"A note has at most {MaxLevelNoteLength} characters.");
-        lock (_gate)
-        {
-            var next = Copy(StateLocked());
-            if (!ActiveOwnerIds(next.Users, next.RoleBindings, next.Groups).Contains(owner.User.Id))
-                throw new SecurityOperationException(403, "owner-required", "Only an active Owner changes a confirmation level.");
-            ConsumeStepUpLocked(next, owner, "Verify a second factor before changing a confirmation level.");
-            var before = ConfirmationLevelLocked(next, operation.Id);
-            next.OperatorConfirmationLevels.RemoveAll(setting => setting.Operation == operation.Id);
-            next.OperatorConfirmationLevels.Add(new OperatorConfirmationLevelSetting
-            {
-                Operation = operation.Id, Level = level!, ChangedAt = Now, ChangedBy = owner.User.Id,
-                Note = string.IsNullOrEmpty(note) ? null : note,
-            });
-            SaveLocked(next);
-            AppendIamAudit(owner.User.Id, "operator-confirmation-level.change", "operator-operation", operation.Id,
-                new { before, level, note = string.IsNullOrEmpty(note) ? null : note }, owner.Session.Id);
-            return ConfirmationLevelViewLocked(next, operation);
-        }
+        return (operation, level!);
     }
 
     /// <summary>

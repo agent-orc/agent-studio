@@ -215,6 +215,16 @@ public static class GitReadSpawnScenarios
                 await host.Get(host.TaskUrl(GitFactsBoardFixture.IntegratedReview,
                     "result-history/local-0001"));
             }),
+        Scenario("Instructions catalogue: list, detail, persona link (AGT-4787)", "Instructions",
+            ["/api/admin/instructions/", "/api/admin/instructions/detail", "/api/admin/instructions/personas/{personaId}"],
+            async host =>
+            {
+                // The first read starts the history producer outside the request; the later reads serve its snapshot.
+                await host.Get("/api/admin/instructions/");
+                await host.Get("/api/admin/instructions/detail?id=charter:quality-lead");
+                await host.Get("/api/admin/instructions/personas/quality-lead");
+                await host.Get("/api/admin/instructions/");
+            }),
         Scenario("R12 project integration view: cold, warm, moved ref", "R12",
             ["/api/git/integration"],
             async host =>
