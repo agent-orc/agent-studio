@@ -60,6 +60,9 @@ public sealed record RemoteReviewSettlementRead(
     RemoteReviewSettlementEntry? Entry = null,
     string? Reason = null);
 
+internal sealed class RemoteReviewSettlementSizeException()
+    : IOException("The review settlement metadata exceeds its 512 KiB journal limit.");
+
 public static class RemoteReviewSettlementJournal
 {
     private const string Prefix = "remote-review-settlement-";
@@ -102,6 +105,7 @@ public static class RemoteReviewSettlementJournal
     public const int CurrentVersion = 3;
     public const int MaximumFileBytes = 512 * 1024;
     public const int MaximumStepTailBytes = 64 * 1024;
+    private const int MaximumEvidenceCharacters = 4096;
 
     /// <summary>Canonical report hash: the idempotency identity of a report payload.</summary>
     public static string Hash(Contract.ReviewReportRequest report)
@@ -392,10 +396,14 @@ public static class RemoteReviewSettlementJournal
             ? entry.AcceptedReportSha256 ?? entry.ReportSha256
             : ReportHash(entry);
         string? serialized = null;
-        foreach (var streamBytes in new[] { MaximumStepTailBytes / 2, 8 * 1024, 0 })
+        foreach (var (streamBytes, compactText) in new[]
+                 {
+                     (MaximumStepTailBytes / 2, false), (8 * 1024, false), (0, false),
+                     (8 * 1024, true), (0, true),
+                 })
         {
-            var boundedReport = BoundReport(entry.Report, streamBytes);
-            serialized = JsonSerializer.Serialize(entry with
+            var boundedReport = BoundReport(entry.Report, streamBytes, compactText);
+            var boundedEntry = entry with
             {
                 Version = CurrentVersion,
                 Report = boundedReport,
@@ -403,18 +411,25 @@ public static class RemoteReviewSettlementJournal
                 ReportSha256 = HashBoundedReport(boundedReport, acceptedHash),
                 SubmittedReportSha256 = entry.Version == LegacyVersion ? null : entry.SubmittedReportSha256,
                 DeliverySha256 = HashDelivery(entry.Delivery),
-                ReviewBudgetSha256 = HashReviewBudget(entry),
+                ReviewBudgetOriginalVerdicts = compactText
+                    ? entry.ReviewBudgetOriginalVerdicts?.Select(BoundVerdict).ToArray()
+                    : entry.ReviewBudgetOriginalVerdicts,
                 ContinuationSha256 = HashContinuation(entry.Continuation),
+            };
+            serialized = JsonSerializer.Serialize(boundedEntry with
+            {
+                ReviewBudgetSha256 = HashReviewBudget(boundedEntry),
             }, Json);
             if (Encoding.UTF8.GetByteCount(serialized) <= MaximumFileBytes) break;
             serialized = null;
         }
         if (serialized is null)
-            throw new IOException("The review settlement metadata exceeds its 512 KiB journal limit.");
+            throw new RemoteReviewSettlementSizeException();
         (writer ?? new AtomicJsonFileWriter()).Write(path, serialized);
     }
 
-    private static Contract.ReviewReportRequest BoundReport(Contract.ReviewReportRequest report, int streamBytes)
+    private static Contract.ReviewReportRequest BoundReport(
+        Contract.ReviewReportRequest report, int streamBytes, bool compactText)
     {
         var artifacts = report.Artifacts.GroupBy(artifact => artifact.Sha256, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
@@ -434,12 +449,82 @@ public static class RemoteReviewSettlementJournal
         return report with
         {
             Artifacts = boundedArtifacts,
-            Commands = report.Commands.Select(command => command with
+            Commands = report.Commands.Select(command =>
             {
-                OutputTail = BoundTail(command, artifacts, streamBytes),
+                var withTail = command with { OutputTail = BoundTail(command, artifacts, streamBytes) };
+                return compactText ? BoundCommandText(withTail) : withTail;
             }).ToArray(),
+            Verdicts = compactText ? report.Verdicts.Select(BoundVerdict).ToArray() : report.Verdicts,
         };
     }
+
+    private static Contract.ReviewCommandEvidenceDto BoundCommandText(Contract.ReviewCommandEvidenceDto command)
+        => command with
+        {
+            Arguments = BoundTextList(command.Arguments),
+            Diagnosis = BoundDiagnosis(command.Diagnosis),
+            FailureMessages = command.FailureMessages?.ToDictionary(
+                item => item.Key, item => BoundText(item.Value)),
+            AssertionEvidence = command.AssertionEvidence.Select(item => item with
+            {
+                Repeat = item.Repeat is { } repeat ? BoundCommandText(repeat) : null,
+                Control = item.Control is { } control ? BoundCommandText(control) : null,
+            }).ToArray(),
+        };
+
+    private static Contract.ReviewVerdictDto BoundVerdict(Contract.ReviewVerdictDto verdict)
+    {
+        var secondary = verdict.NonBlockingReview;
+        return verdict with
+        {
+            Summary = BoundText(verdict.Summary),
+            Diagnosis = BoundDiagnosis(verdict.Diagnosis),
+            NonBlockingReview = secondary is null ? null : secondary with
+            {
+                Summary = BoundText(secondary.Summary),
+                Command = secondary.Command is { } command ? BoundCommandText(command) : null,
+            },
+        };
+    }
+
+    private static Contract.DeliveryFailureDiagnosisResult? BoundDiagnosis(Contract.DeliveryFailureDiagnosisResult? diagnosis)
+        => diagnosis is null ? null : diagnosis with { Evidence = BoundTextList(diagnosis.Evidence) };
+
+    private static string BoundText(string value)
+    {
+        if (value.Length <= MaximumEvidenceCharacters) return value;
+        var marker = TruncationMarker(value.Length);
+        return PrefixText(value, MaximumEvidenceCharacters - marker.Length - 1) + " " + marker;
+    }
+
+    private static IReadOnlyList<string> BoundTextList(IReadOnlyList<string> values)
+    {
+        // Count one separator per item after the first, including empty items.
+        var length = values.Sum(value => (long)value.Length) + Math.Max(0, values.Count - 1);
+        if (length <= MaximumEvidenceCharacters) return values;
+        var marker = TruncationMarker(length);
+        var remaining = MaximumEvidenceCharacters - marker.Length - 1;
+        var prefix = new List<string>();
+        foreach (var value in values)
+        {
+            if (remaining <= 0) break;
+            if (value.Length > remaining)
+            {
+                prefix.Add(PrefixText(value, remaining));
+                break;
+            }
+            prefix.Add(value);
+            remaining -= value.Length + 1;
+        }
+        prefix.Add(marker);
+        return prefix;
+    }
+
+    private static string TruncationMarker(long length)
+        => FormattableString.Invariant($"[truncated, original length {length} characters]");
+
+    private static string PrefixText(string value, int characters)
+        => value[..(char.IsHighSurrogate(value[characters - 1]) ? characters - 1 : characters)];
 
     private static Contract.ReviewCommandOutputTailDto? BoundTail(
         Contract.ReviewCommandEvidenceDto command,
