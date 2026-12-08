@@ -48,13 +48,19 @@ public sealed class RunLeaseService
             _utcNow);
     }
 
+    /// <summary>
+    /// The linked-conflict refusal a claim of this card would meet, read before
+    /// any lease is taken (AGT-4815), or null when the card may try to acquire.
+    /// </summary>
     internal string? ConflictHold(TaskInfo card, string branch)
-        => _conflicts?.ClaimHold(card, branch);
+        => _conflicts?.ClaimHold(card, branch, PreviousConflictAttemptRetired);
+
+    private bool PreviousConflictAttemptRetired(AgentStudio.OrchestrationDecisions.ConflictOwner prior)
+        => _authority.GetRun(prior.AttemptId) is not { State: AttemptLifecycleState.Leased, Lease: { } lease }
+           || lease.ExpiresAt <= _utcNow();
 
     internal RunLeaseResponse GuardClaim(TaskInfo card, string branch, Func<RunLeaseResponse> acquire)
-        => _conflicts?.Acquire(card, branch, acquire,
-            prior => _authority.GetRun(prior.AttemptId) is not { State: AttemptLifecycleState.Leased, Lease: { } lease }
-                || lease.ExpiresAt <= _utcNow(),
+        => _conflicts?.Acquire(card, branch, acquire, PreviousConflictAttemptRetired,
             lease => Release(new RunLeaseReleaseRequest(lease.TaskKey, lease.LeaseId, lease.FencingToken,
                 lease.RunnerId, lease.AttemptId, lease.AuthorityEpoch, $"conflict-claim-refused:{lease.LeaseId}")))
             ?? acquire();
@@ -172,8 +178,7 @@ public sealed class RunLeaseService
     /// </summary>
     internal PendingRunCompletion? PendingCompletion(string taskKey)
         => Current(taskKey) is { CompletionPending: true } run
-            ? new PendingRunCompletion(run.AttemptId,
-                run.CompletionPendingSince ?? run.TerminalAt ?? run.Lease?.LastHeartbeat ?? run.CreatedAt)
+            ? new PendingRunCompletion(run.AttemptId, PendingCompletionRecoveryPolicy.PendingSince(run))
             : null;
 
     public RunLeaseResponse Peek(string taskKey)

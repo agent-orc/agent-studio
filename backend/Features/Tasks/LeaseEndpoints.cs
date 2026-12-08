@@ -7,6 +7,7 @@ using CodexRoutingPolicy = AgentStudio.TaskServer.Contracts.CodexRoutingPolicy;
 using CapabilityProtocol = AgentStudio.TaskServer.Contracts.CapabilityProtocol;
 using ClaudeCliRelease = AgentStudio.TaskServer.Contracts.ClaudeCliRelease;
 using InstalledCliVersionPolicy = AgentStudio.TaskServer.Contracts.InstalledCliVersionPolicy;
+using ProjectDefinitionIssueText = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssueText;
 
 namespace AgentStudio.Tasks;
 
@@ -393,6 +394,17 @@ public static class LeaseEndpoints
                     if (task is not null && route == RemoteLeaseReleaseRoute.LostWorker)
                         budget.Reset(task);
                     if (task is { State: TaskStates.Progress }
+                        && route == RemoteLeaseReleaseRoute.ProjectDefinitionIncompatible)
+                    {
+                        var moved = await humanReviewEscalation.EscalateAsync(
+                            task.Id, task.WatchPath, task.ProjectName, ProjectDefinitionIssueText.Incompatibility,
+                            req.Detail ?? ProjectDefinitionIssueText.CompatibilityRecovery,
+                            ct, releaseWrite, expectedSourceState: TaskStates.Progress);
+                        if (moved.Status is not (MoveJobStatus.Success or MoveJobStatus.SourceStateMismatch))
+                            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                                title: "Unable to park the incompatible project definition.", detail: moved.Message);
+                    }
+                    if (task is { State: TaskStates.Progress }
                         && route == RemoteLeaseReleaseRoute.ContinuationBaseUnavailable)
                     {
                         await humanReviewEscalation.EscalateAsync(
@@ -699,6 +711,7 @@ public static class LeaseEndpoints
                     TargetLoadPercent = capacityTargets?.TargetLoadPercent,
                     RampStrategy = capacityTargets?.RampStrategy,
                     AdmissionReason = admissionReason ?? response.AdmissionReason,
+                    ClaimLoadThreshold = client is null ? null : new(client.RunnerClaimMaxLoadPerCore),
                 };
             if (securedRunner is not null && !accessSecurity.RunnerAcceptsClaims(securedRunner.Id))
                 return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
@@ -1578,6 +1591,10 @@ public static class LeaseEndpoints
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                             Message: "The selected card is being deleted; retry the claim.")));
                     var currentRoute = FindTask(scanner, taskKey);
+                    // AGT-4782: a park written before this mark was taken holds the card.
+                    if (currentRoute?.OperatorPark is not null)
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
+                            Message: "The selected card was parked by an operator; retry the claim.")));
                     if (currentRoute is null || currentRoute.CliType != candidate.CliType ||
                         currentRoute.Model != candidate.Model || currentRoute.ThinkingLevel != candidate.ThinkingLevel ||
                         currentRoute.PinMode != candidate.PinMode || currentRoute.ModelExplicit != candidate.ModelExplicit ||
@@ -1601,7 +1618,8 @@ public static class LeaseEndpoints
                             ? await File.ReadAllTextAsync(promptPath, ct)
                             : string.Empty;
                         enrichmentPreparation =
-                            promptEnrichment.Prepare(candidate, authoredPrompt, runSpec.Model);
+                            promptEnrichment.Prepare(candidate, authoredPrompt, runSpec.Model,
+                                launchCli: runSpec.CliType);
                     }
                     catch (Exception ex)
                     {
@@ -2171,6 +2189,23 @@ public static class LeaseEndpoints
             }
             if (settled.RunAttempt?.CompletionReceipt is { } receipt)
                 return Results.Ok(receipt);
+            // AGT-4790: the authority matched this replay to a settlement whose
+            // settle key was trimmed. Once the card has left Progress, the
+            // completion's lane hand-off has been overtaken: record the receipt
+            // from server evidence and never move the card. A refusal is not a
+            // displacement, so the runner keeps its completion and retries.
+            if (settled.Message == AttemptAuthorityService.SettleReplayRecovered
+                && !string.Equals(task.State, TaskStates.Progress, StringComparison.OrdinalIgnoreCase))
+            {
+                var recovered = context.RequestServices.GetRequiredService<PendingCompletionRecoveryService>()
+                    .RecoverRunnerReplay(task, attemptId, req.RunnerId);
+                return recovered.Receipt is { } recoveredReceipt
+                    ? Results.Ok(recoveredReceipt)
+                    : Results.Conflict(new RemoteRunCompletionResponse(
+                        req.TaskKey, reportedOutcome, task.State, recovered.Message,
+                        RunAttemptId: attemptId,
+                        FailureClassification: AttemptWriteStatus.InvalidState.ToString()));
+            }
 
             IResult Acknowledge(RemoteRunCompletionResponse response)
             {
@@ -2474,7 +2509,10 @@ public static class LeaseEndpoints
                             RemoteCommitAttributionGuard.CardReferencedKeys(task),
                             task.Commits,
                             parent => git.IsAncestor(repoRoot, parent, integrationRefForParents),
-                            continuationRange);
+                            continuationRange,
+                            context.RequestServices.GetService<IntegrationConflictOwnership>()
+                                ?.RepairedSource(task) is { } repairedSource
+                                ? repairedSource.Key ?? repairedSource.Id : null);
                         attributionWarning = string.Join(" ", new[]
                             { deliveryRange.Warning, remoteAttribution.Warning }
                             .Where(value => !string.IsNullOrWhiteSpace(value)));
@@ -2525,6 +2563,22 @@ public static class LeaseEndpoints
                     if (targetState == TaskStates.Escalated)
                         mutations.AddJobTag(
                             task.Id, OutOfBandStampPolicy.UnverifiedDeliveryTag, task.WatchPath);
+                }
+
+                // GP-D8 B: a Steering delivery outside its live grant, including
+                // either side of a rename or a deleted path, never reaches review.
+                if (unverifiedDelivery is null && !string.IsNullOrWhiteSpace(repoRoot)
+                    && !string.IsNullOrWhiteSpace(resultSha)
+                    && context.RequestServices.GetService<AgentStudio.Pipeline.SteeringDeliveryScope>() is { } steeringScope
+                    && steeringScope.RefuseBeforeReview(task, repoRoot,
+                        ReviewSubjectStore.IsValidResultSha(deliveryRange?.MergeBaseSha)
+                            ? deliveryRange!.MergeBaseSha!
+                            : "refs/remotes/origin/" + TaskIntegrationBranch.Name(deliveryRange?.IntegrationBranch ?? req.IntegrationBranch),
+                        resultSha) is { } steeringRefusal)
+                {
+                    unverifiedDelivery = AgentStudio.Pipeline.SteeringDeliveryScope.ParkPrefix + steeringRefusal;
+                    targetState = TaskStates.Escalated;
+                    mutations.AddJobTag(task.Id, AgentStudio.Pipeline.SteeringDeliveryScope.RefusedTag, task.WatchPath);
                 }
             }
 

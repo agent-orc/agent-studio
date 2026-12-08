@@ -234,6 +234,77 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
         Assert.Equal(0, gate.Invocations);
     }
 
+    /// <summary>
+    /// AGT-4812 (AGT-4810 and AGT-4811 on 8 December): a repair round starts
+    /// from the repaired card's result and may add nothing but the runner's
+    /// develop merge. Its delivery carries the repaired card's commits, is
+    /// attributable through the repair link, and integrates; the repaired
+    /// card's chain lists its commits again and that card ends integrated.
+    /// </summary>
+    [Theory, Trait("Category", "MachineBound")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReviewedAttribution_LinkedRepairCarryingTheSourceCommitsIntegratesBothCards(bool ownCommit)
+    {
+        const string repairKey = "AGT-4810";
+        const string repairId = "repair-delivery";
+        var sourceSha = PublishDelivery("repaired-source.txt", "source change\n");
+        var gate = new CountingBuildTestGateRunner();
+        var deps = Build(sourceSha, gateRunner: gate, canonicalRepository: true);
+        var source = EmptyReviewedChain(deps);
+        var sourceSubject = ReviewSubjectStore.Read(source.FolderPath)!;
+
+        RunGit(_repo, "checkout", "-qb", "develop-advance", "origin/develop");
+        File.WriteAllText(Path.Combine(_repo, "develop-only.txt"), "develop change\n");
+        RunGit(_repo, "add", "develop-only.txt");
+        RunGit(_repo, "commit", "-qm", "Unrelated develop change");
+        RunGit(_repo, "push", "-q", "origin", "HEAD:refs/heads/develop");
+        RunGit(_repo, "checkout", "-qb", "repair-round", sourceSha);
+        if (ownCommit)
+        {
+            File.WriteAllText(Path.Combine(_repo, "repair-only.txt"), "repair change\n");
+            RunGit(_repo, "add", "repair-only.txt");
+            RunGit(_repo, "commit", "-qm", $"{repairKey}: resolve the conflict");
+        }
+        RunGit(_repo, "merge", "--no-ff", "-qm", "Merge origin/develop into delivery", "origin/develop");
+        var repairSha = Git(_repo, "rev-parse", "HEAD").Out.Trim();
+        RunGit(_repo, "push", "-q", "origin", $"HEAD:refs/heads/runner/agent-runner-01/{repairKey}");
+        RunGit(_repo, "checkout", "-q", "main");
+
+        // Build pins the pickup base to the merge's first parent, so the
+        // pickup range holds only the develop merge, as on 8 December.
+        var repairDeps = Build(repairSha, taskKey: repairKey, slug: repairId, canonicalRepository: true);
+        var repair = repairDeps.Scanner.FindJob(repairId, _watchPath)!;
+        Assert.True(TaskJsonFile.UpdateField(repair.FolderPath, "commits", Array.Empty<TaskCommitInfo>(), NullLogger.Instance));
+        Assert.True(TaskJsonFile.UpdateField(repair.FolderPath, "commit", null!, NullLogger.Instance));
+        Assert.True(TaskJsonFile.UpdateField(repair.FolderPath, "creationSource",
+            IntegrationConflictOwnership.SourceFor(source, "develop"), NullLogger.Instance));
+        IntegrationConflictOwnership.LinkRepair(repair, source);
+        repair = repairDeps.Scanner.FindJob(repairId, _watchPath)!;
+
+        var result = await RunAttributionAsync(deps, repair, gate, repairSha);
+
+        Assert.True(result.Outcome.IsSuccessfulIntegration(), $"{result.Outcome} {result.FailureCode}: {result.Error}");
+        Assert.Equal(1, gate.Invocations);
+        var repairChain = TaskMutationService.ReadPersistedCommitChain(repair.FolderPath)!.Select(commit => commit.Sha).ToList();
+        Assert.Contains(sourceSha, repairChain);
+        Assert.Contains(repairSha, repairChain);
+        Assert.Equal(ownCommit ? 3 : 2, repairChain.Count);
+        var recorded = Assert.Single(TaskMutationService.ReadPersistedCommitChain(source.FolderPath)!);
+        Assert.Equal(sourceSha, recorded.Sha);
+        Assert.Equal(sourceSubject.RunAttemptId, recorded.RunAttemptId);
+        Assert.Equal(sourceSubject.ResultSha, recorded.ResultSha);
+
+        // Auto-push is off in this fixture; publish the repair's integration as the push step would.
+        RunGit(_repo, "push", "-q", "origin", $"{GitService.IntegrationLaneRef("develop")}:refs/heads/develop");
+        source = deps.Scanner.FindJob(source.Id, _watchPath)!;
+        var sourceResult = await RunAttributionAsync(deps, source, gate, sourceSha);
+        Assert.True(sourceResult.Outcome.IsSuccessfulIntegration(),
+            $"{sourceResult.Outcome} {sourceResult.FailureCode}: {sourceResult.Error}");
+        Assert.Equal(IntegrationStatuses.Integrated,
+            deps.Integration.BuildForAcceptance(deps.Scanner.FindJob(source.Id, _watchPath)!).Status);
+    }
+
     private TaskInfo EmptyReviewedChain(Deps deps)
     {
         var card = deps.Scanner.FindJob(Slug, _watchPath)!;

@@ -717,7 +717,8 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             relocationSection,
             reservation,
             repair,
-            needsHostCustody);
+            needsHostCustody,
+            GateEnvironmentRetryFactsReader.IsHandoffHold(status));
     }
 
     /// <summary>
@@ -980,12 +981,15 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         if (reservation is not null) source = reservation.Source;
         if (!GateEnvironmentRetrySources.RestartsLadder(source) && evaluation.ShutdownInterruption)
             source = GateEnvironmentRetrySources.Shutdown;
+        else if (!GateEnvironmentRetrySources.RestartsLadder(source) && evaluation.HandoffHold)
+            source = GateEnvironmentRetrySources.HandoffHold;
         var isOperator = source == GateEnvironmentRetrySources.Operator;
         var evidenceReplay = evaluation.Facts.GateEvidenceFailure;
         if (evidenceReplay && isOperator) source = GateEnvironmentRetrySources.GateEvidenceOperator;
         var restartsLadder = GateEnvironmentRetrySources.RestartsLadder(source);
         var isShutdown = source == GateEnvironmentRetrySources.Shutdown;
-        var rung = reservation?.Rung ?? (isOperator || restartsLadder || isShutdown ? 0
+        var isHandoffHold = source == GateEnvironmentRetrySources.HandoffHold;
+        var rung = reservation?.Rung ?? (isOperator || restartsLadder || isShutdown || isHandoffHold ? 0
             : evidenceReplay ? 1 : evaluation.Ledger.AttemptsSpent + 1);
         var maximum = evidenceReplay ? 1 : evaluation.Facts.Backoff.Count;
         var deliveryIdentity = DeliveryIdentity(job, subject);
@@ -1033,6 +1037,9 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 : isShutdown
                 ? $"Resumed the integration of {Short(deliverySha)} into {evaluation.IntegrationBranch} after the "
                   + "service's own stop interrupted its gate, reusing review clearance without spending a retry."
+                : isHandoffHold
+                ? $"Resumed the integration of {Short(deliverySha)} into {evaluation.IntegrationBranch} after "
+                  + "another delivery's integration handoff held the ref, reusing review clearance without spending a retry."
                 : $"Gate-environment retry {rung}/{maximum} replayed the integration of "
                   + $"{Short(deliverySha)} into {evaluation.IntegrationBranch}, reusing review clearance.",
             AdmissionDetails(evaluation, "started"), reservation?.Id);
@@ -1440,6 +1447,8 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
     {
         var attempt = source == GateEnvironmentRetrySources.Shutdown
             ? "The resumed integration after a service stop"
+            : source == GateEnvironmentRetrySources.HandoffHold
+            ? "The resumed integration after another delivery's handoff hold"
             : source == GateEnvironmentRetrySources.TransportRecovered
             ? "The integration replay after the gate transport recovered"
             : rung == 0
@@ -1469,7 +1478,8 @@ internal sealed record GateEnvironmentRetryEvaluation(
     string? RelocationSection = null,
     GateEnvironmentReplayReservation? Reservation = null,
     TaskInfo? RepairCard = null,
-    bool NeedsHostCustody = false);
+    bool NeedsHostCustody = false,
+    bool HandoffHold = false);
 
 /// <summary>
 /// AGT-4694: the relocation destination that is no configured shard host but

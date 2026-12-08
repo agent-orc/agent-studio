@@ -2,7 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
-import { runTimeCardsFixture, runTimeFixture } from '../../src/app/features/project-cycle-time/components/cycle-time-run-time/run-time-fixtures';
+import { runTimeCardsFixture, runTimeDocsOnlyFixture, runTimeFixture } from '../../src/app/features/project-cycle-time/components/cycle-time-run-time/run-time-fixtures';
 
 /**
  * Project Deck "Cycle Time" rail. Fully mocked (only the frontend is needed):
@@ -255,6 +255,10 @@ async function installRoutes(page: Page): Promise<void> {
     const url = new URL(route.request().url());
     return json(route, { ...runTimeCardsFixture(), window: url.searchParams.get('window') ?? '7d' });
   });
+  await page.route(/\/api\/projects\/[^/]+\/cycle-time\/run-time\/docs-only(?:\?|$)/, route => {
+    const url = new URL(route.request().url());
+    return json(route, { ...runTimeDocsOnlyFixture(), window: url.searchParams.get('window') ?? '7d' });
+  });
   await page.route(/\/api\/projects\/[^/]+\/cycle-time\/run-time\/tasks\/[^/?]+(?:\?|$)/, route => {
     const key = decodeURIComponent(route.request().url().split('/run-time/tasks/')[1].split('?')[0]);
     return json(route, { project: PROJECT_NAME, taskKey: key, capturedAt: '2026-12-06T12:00:00Z', attempts: taskRunTime(key) });
@@ -391,6 +395,11 @@ test('run time section shows shares, hours per day, checks, host load, builds an
   await expect(page.locator('[data-testid="run-time-waits-table"] tr[data-wait="reviewSlot"]')).toContainText('5.9 h');
   await expect(page.locator('[data-testid="run-time-card-days-table"] tbody tr')).toHaveCount(6);
   await expect(page.locator('[data-testid="run-time-card-table"] tbody tr')).toHaveCount(25);
+
+  // AGT-4771: documentation-only cards with the two largest time sinks.
+  await expect(page.locator('[data-testid="run-time-docs-only-cards"] tbody tr')).toHaveCount(3);
+  await expect(section.locator('[data-metric="sinks"] strong')).toHaveText('Ready before claim, Coding round');
+  await expect(page.locator('[data-testid="run-time-docs-only-stages"] tr.rtd__largest')).toHaveCount(2);
 
   // The drill-down row carries the card's own attempts.
   await page.getByTestId('cycle-time-expand-CYC-2').click();

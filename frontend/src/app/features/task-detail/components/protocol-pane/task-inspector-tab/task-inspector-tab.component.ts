@@ -23,6 +23,27 @@ export class TaskInspectorTabComponent {
   readonly jobId = input<string | null>(null);
   readonly watchPath = input<string | null>(null);
   readonly enrichmentExpanded = signal(readEnrichmentExpanded());
+  readonly decisions = computed(() => {
+    const report = this.enrichmentReport();
+    if (!report) return [];
+    return [
+      ...(report.ruleBlocks ?? []).map((rule) => ({
+        key: `${rule.source}/${rule.sourcePath}`,
+        title: rule.version ? `${rule.id} · v${rule.version}` : rule.id,
+        status: `${rule.decision} · ${rule.reason}`,
+        source: `${rule.source} · ${rule.sourcePath}`,
+        digest: rule.digestSha256,
+      })),
+      ...report.candidates.map((candidate) => ({
+        key: candidate.id,
+        title: candidate.title || candidate.id,
+        status: `${candidate.decision} · ${candidate.reason} · ~${candidate.estimatedTokens} tokens`,
+        source: candidate.source,
+        digest: null,
+      })),
+    ];
+  });
+
 
   readonly imageResolver = computed<(src: string) => string>(() => {
     const jobId = this.jobId();
@@ -75,7 +96,7 @@ export class TaskInspectorTabComponent {
   }
 
   messageCount(report: PromptEnrichmentReport): number {
-    return report.warnings.length + report.errors.length;
+    return report.warnings.length + report.errors.length + (report.ruleWarnings?.length ?? 0);
   }
 
   formatCost(report: PromptEnrichmentReport): string {

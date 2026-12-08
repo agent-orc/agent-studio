@@ -70,6 +70,14 @@ public sealed record RunTimeBreakdown
     /// <summary>Review only: summed duration per category, the parallel view next to the exclusive <see cref="Categories"/>.</summary>
     public IReadOnlyDictionary<string, double>? CategorySums { get; init; }
     public IReadOnlyList<RunTimeAspect>? Aspects { get; init; }
+    /// <summary>Review only: changed paths of the reviewed delivery, from its settlement's change size.</summary>
+    public int? DeliveryPathCount { get; init; }
+    /// <summary>
+    /// Review only (AGT-4771): true when every changed path of the reviewed
+    /// delivery is documentation by <see cref="AgentStudio.Pipeline.DocsOnlyDeliveryPolicy"/>,
+    /// false when one is not, null when the delivery's paths were not known.
+    /// </summary>
+    public bool? DocsOnly { get; init; }
     /// <summary>Coding only: <c>project-prepare</c> duration before the CLI started.</summary>
     public double? PreparationSeconds { get; init; }
     public double? CpuSeconds { get; init; }

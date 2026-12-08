@@ -4,6 +4,7 @@ import { ProjectCycleTimeService } from '../../services/project-cycle-time.servi
 import type { CycleTimeWindow } from '../../models/project-cycle-time.model';
 import type {
   ProjectRunTimeCardsResponse,
+  ProjectRunTimeDocsOnlyResponse,
   ProjectRunTimeResponse,
   RunTimeComposition,
   RunTimeGroupRow,
@@ -12,6 +13,7 @@ import { RunTimeSharesComponent } from '../run-time-shares/run-time-shares.compo
 import { RunTimeDaysComponent } from '../run-time-days/run-time-days.component';
 import { RunTimeChecksComponent } from '../run-time-checks/run-time-checks.component';
 import { RunTimeCardsComponent } from '../run-time-cards/run-time-cards.component';
+import { RunTimeDocsOnlyComponent } from '../run-time-docs-only/run-time-docs-only.component';
 import { formatHours, formatMinutes, formatShare } from './run-time-format';
 
 interface Metric {
@@ -29,7 +31,7 @@ interface Metric {
 @Component({
   selector: 'app-cycle-time-run-time',
   standalone: true,
-  imports: [RunTimeSharesComponent, RunTimeDaysComponent, RunTimeChecksComponent, RunTimeCardsComponent],
+  imports: [RunTimeSharesComponent, RunTimeDaysComponent, RunTimeChecksComponent, RunTimeCardsComponent, RunTimeDocsOnlyComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './cycle-time-run-time.component.html',
   styleUrl: './cycle-time-run-time.component.scss',
@@ -46,6 +48,8 @@ export class CycleTimeRunTimeComponent {
   readonly loading = signal(false);
   readonly cards = signal<ProjectRunTimeCardsResponse | null>(null);
   readonly cardsError = signal<string | null>(null);
+  readonly docsOnly = signal<ProjectRunTimeDocsOnlyResponse | null>(null);
+  readonly docsOnlyError = signal<string | null>(null);
 
   readonly hasData = computed(() => {
     const coverage = this.data()?.coverage;
@@ -102,9 +106,11 @@ export class CycleTimeRunTimeComponent {
 
   private requestSeq = 0;
   private cardsSeq = 0;
+  private docsOnlySeq = 0;
 
   private refresh(name: string, window: CycleTimeWindow): void {
     this.refreshCards(name, window);
+    this.refreshDocsOnly(name, window);
     const seq = ++this.requestSeq;
     this.loading.set(true);
     this.error.set(null);
@@ -137,6 +143,23 @@ export class CycleTimeRunTimeComponent {
         if (seq !== this.cardsSeq) return;
         this.cards.set(null);
         this.cardsError.set(err?.error?.error ?? err?.message ?? 'Could not load builds and waits per card.');
+      },
+    });
+  }
+
+  /** The docs-only view (AGT-4771) joins the same read model; it loads on its own like the cards view. */
+  private refreshDocsOnly(name: string, window: CycleTimeWindow): void {
+    const seq = ++this.docsOnlySeq;
+    this.docsOnlyError.set(null);
+    this.api.loadRunTimeDocsOnly(name, window).subscribe({
+      next: response => {
+        if (seq !== this.docsOnlySeq) return;
+        this.docsOnly.set(response?.stages ? response : null);
+      },
+      error: (err: HttpErrorResponse) => {
+        if (seq !== this.docsOnlySeq) return;
+        this.docsOnly.set(null);
+        this.docsOnlyError.set(err?.error?.error ?? err?.message ?? 'Could not load the documentation-only cards.');
       },
     });
   }

@@ -197,6 +197,13 @@ builder.Services.AddSingleton<DecisionRuleVersionStore>();
 // Persona team PT-1: built-in catalogue and per-workspace activations.
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaCatalogue>(_ => new AgentStudio.Personas.PersonaCatalogue());
 builder.Services.AddSingleton<AgentStudio.Personas.SteeringScopeResolver>();
+builder.Services.AddSingleton<AgentStudio.Personas.SteeringEvidence>();
+builder.Services.AddSingleton<AgentStudio.Personas.SteeringCaseLedger>();
+builder.Services.AddSingleton<AgentStudio.Personas.ISteeringProjectRevision, AgentStudio.Personas.GitSteeringProjectRevision>();
+builder.Services.AddSingleton<AgentStudio.Personas.ISteeringRevisionHistory, AgentStudio.Personas.GitSteeringRevisionHistory>();
+builder.Services.AddSingleton<AgentStudio.Personas.SteeringCaseCards>();
+builder.Services.AddSingleton<AgentStudio.Pipeline.ISteeringDeliveryDiff, AgentStudio.Pipeline.GitSteeringDeliveryDiff>();
+builder.Services.AddSingleton<AgentStudio.Pipeline.SteeringDeliveryScope>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaActivationStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaSchedulingService>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaItemStore>();
@@ -554,6 +561,11 @@ builder.Services.AddOperatorKillSwitch();
 builder.Services.AddSecurityPosture();
 builder.Services.AddBreakGlassWindows();
 builder.Services.AddHostedService<AgentStudio.Diagnostics.LastSeenPersistenceService>();
+// AGT-4739: per-route call counts by caller class, seeded once from the audit log.
+builder.Services.AddSingleton<AgentStudio.Diagnostics.RouteUsageStore>();
+builder.Services.AddSingleton<AgentStudio.Diagnostics.RouteTemplateResolver>();
+builder.Services.AddSingleton<AgentStudio.Diagnostics.RouteUsageReportBuilder>();
+builder.Services.AddHostedService<AgentStudio.Diagnostics.RouteUsageService>();
 builder.Services.AddSingleton<IKeyEncryptionKeySource, ConfiguredKeyEncryptionKeySource>();
 builder.Services.AddHttpClient("secret-external", client => client.Timeout = TimeSpan.FromSeconds(10))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
@@ -723,6 +735,8 @@ builder.Services.AddSingleton<AgentStudio.Tasks.CompletedLaneAuditService>();
 builder.Services.AddSingleton<AgentStudio.Tasks.DeliveryClaimSweep>();
 builder.Services.AddSingleton<FixtureMigrationService>();
 builder.Services.AddSingleton<TaskSessionLog>();
+// AGT-4796: one byte budget for the parsed timeline and orchestrator journal tails.
+builder.Services.AddSingleton<AgentStudio.Shared.AppendOnlyLogCache>();
 builder.Services.AddSingleton<TimelineLog>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.OperatorCandidateAuditRepair>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Pipeline.OperatorCandidateAuditRepair>());
@@ -957,6 +971,10 @@ builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensusServi
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.MemoryFootprintCensusService>());
 // AGT-4744: warns at 70 % of the API's memory limit, before an OutOfMemoryException.
 builder.Services.AddSingleton<AgentStudio.Diagnostics.ApiMemoryMonitor>();
+// AGT-4798: the byte-budgeted caches the memory monitor reports (ApiMemory:CacheBudgets).
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<GitService>());
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<BoardReadConcurrencyGate>());
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<AgentStudio.Search.GlobalSearchIndexes>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.ApiMemoryMonitor>());
 // Board card enrichment shared by the board routes and the persisted board
 // (Git facts S5): the persister writes the slim cards of each published
@@ -1067,6 +1085,10 @@ builder.Services.AddSingleton<VisualQaService>();
 builder.Services.AddSingleton<IVisualQaService>(provider => provider.GetRequiredService<VisualQaService>());
 builder.Services.AddSingleton<PromptReviewService>();
 builder.Services.AddSingleton<PromptAdminService>();
+// Instructions family (AGT-4787): one catalogue of prompts, skills, agent docs and charters.
+builder.Services.AddSingleton(_ => new AgentStudio.Instructions.InstructionOwnerMap());
+builder.Services.AddSingleton<AgentStudio.Instructions.InstructionHistoryService>();
+builder.Services.AddSingleton<AgentStudio.Instructions.InstructionCatalogService>();
 builder.Services.AddSingleton<TitleGenerationService>();
 builder.Services.AddSingleton<PromptEnhancementService>();
 builder.Services.AddSingleton<AgentStudio.AdHoc.AdHocUsageRecorder>();
@@ -1080,7 +1102,10 @@ builder.Services.AddSingleton<AttemptAuthorityService>();
 builder.Services.AddHostedService<AttemptArchiveIndexWarmupService>();
 builder.Services.AddSingleton<ReviewAttemptTaskLifecycleService>();
 builder.Services.AddSingleton<V1ReviewExecutorRegistry>();
+// AGT-4753: green review verification results, reused by later reviews of the same tree.
+builder.Services.AddSingleton<ReviewVerifyReceiptStore>();
 builder.Services.AddSingleton<ReviewClaimUnclaimableLog>();
+builder.Services.AddSingleton<ReviewHostPlacementLog>();
 builder.Services.AddSingleton<ReviewQueueEvidence>();
 builder.Services.AddSingleton<AgentStudio.Watcher.QueueEvidenceProjection>();
 builder.Services.AddSingleton<RemoteDispatchRejectionStore>();
@@ -1105,10 +1130,14 @@ builder.Services.AddSingleton(sp => PublishedArtifactSha.Load(
 builder.Services.AddSingleton(sp => StableReleaseIdentity.FromBuildIdentity(
     sp.GetRequiredService<BuildIdentity>()));
 builder.Services.AddSingleton<HostReleaseDriftWatchdog>();
+// AGT-4790: settles completions the server never acknowledged, and alarms on them.
+builder.Services.AddSingleton<PendingCompletionRecoveryService>();
+builder.Services.AddSingleton<CompletionPendingWatchdog>();
 if (!publicDemoExecutionProfile)
 {
     builder.Services.AddHostedService(sp => sp.GetRequiredService<RemoteQueueStarvationWatchdog>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<HostReleaseDriftWatchdog>());
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<CompletionPendingWatchdog>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<AutoReviewQueueStagnationWatchdog>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<AdaptiveReviewParallelismAdvisor>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<CodingYieldAdvisor>());
@@ -1529,6 +1558,15 @@ builder.Services.AddSingleton<IntakeRunner>();
 builder.Services.AddSingleton<IAiOperatorEffect, IntakeRoutingEffect>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<IntakeHostedService>();
+// AGT-4727: the brief check on every entry into Ready. The entry hook writes a
+// pending record only while the worker runs; BriefCheck:Enabled=false turns
+// the check off on this host.
+builder.Services.AddSingleton<BriefCheckEntry>();
+builder.Services.AddSingleton<BriefCheckRunner>();
+builder.Services.AddSingleton<BriefCheckService>();
+builder.Services.AddSingleton<IAiOperatorEffect, BriefCheckRoutingEffect>();
+if (!publicDemoExecutionProfile)
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<BriefCheckService>());
 builder.Services.AddSingleton<AgentStudio.Pipeline.StudioRuntimeReaders>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<AgentStudio.Pipeline.RuntimeCompatibilityStartupCheck>();
@@ -1825,6 +1863,7 @@ if (!publicDemoExecutionProfile)
     builder.Services.AddSingleton<AgentStudio.Personas.FleetOperatorScope>();
     builder.Services.AddSingleton<AgentStudio.Personas.FleetOperatorJournal>();
     builder.Services.AddHostedService<AgentStudio.Personas.FleetOperatorSubscriber>();
+    builder.Services.AddHostedService<AgentStudio.Personas.SteeringCaseSubscriber>();
 }
 // AGT-3207: the AI Operator acts on the stall events (A0/A1), proposes A2
 // actions and never takes A3 ones; receipts, follow-up checks, rate limits.
@@ -1906,6 +1945,7 @@ builder.Services.AddHostedService<WikiPublicationSyncService>();
 builder.Services.AddSingleton<WikiSearchService>();
 builder.Services.AddSingleton<ProjectStyleGuideService>();
 builder.Services.AddSingleton<PromptEnrichmentService>();
+builder.Services.AddSingleton<CardWritingGuide>();
 builder.Services.AddSingleton<ManagedRepositoryMutationService>();
 builder.Services.AddSingleton<WorkbenchCatalogueService>();
 builder.Services.AddSingleton<DossierCardsService>();
@@ -2100,6 +2140,8 @@ if (builder.Environment.IsEnvironment("Test"))
     builder.Services.ConfigureAll<Microsoft.Extensions.Http.HttpClientFactoryOptions>(options =>
         options.HandlerLifetime = Timeout.InfiniteTimeSpan);
 
+// Fail before accepting work if the installed mandatory rule catalogue is incomplete.
+_ = PromptRuleCatalogue.Default;
 var app = builder.Build();
 // Test-host overrides and deployment configuration are final only after Build().
 // Reject a mistyped public-edge setting before the host accepts requests.
@@ -2178,6 +2220,10 @@ if (networkedSecurityProfile) app.UseStudioResponseHeaders();
 // same legacy handlers, guards, and security checks as before (AGT-2983).
 app.UseStudioV1LegacyRouteAlias(TaskServerPlaneProxy.IsConfigured(app.Configuration));
 app.UseRouting();
+// Count each request by its route template and caller class (AGT-4739). The
+// template comes from the endpoint routing selected; the caller class is read
+// after the access middleware below has run.
+app.UseMiddleware<AgentStudio.Diagnostics.RouteUsageMiddleware>();
 // Every matched GET runs in a Git read scope keyed by its route template, so
 // a read that starts Git outside the frozen S1 exceptions is counted, warned
 // and, in strict mode, rejected (AGT-3321).
@@ -2727,6 +2773,13 @@ watcher.OnJobChanged += _ => jobStatsMetadataCache.Invalidate();
 // the board response also projects generated sidecars, so the validator folds
 // in a counter over the raw path stream.
 app.Services.GetRequiredService<TaskSidecarGeneration>().Attach(watcher);
+// AGT-4800: archived card folders are not watched. A card the API restores
+// from the archive is watched again at once instead of at the next timed pass.
+app.Services.GetRequiredService<TaskChangeNotifier>().TaskMoved += move =>
+{
+    if (string.Equals(move.FromState, TaskStates.Archive, StringComparison.Ordinal))
+        _ = Task.Run(watcher.ReconcileArchivedCards);
+};
 
 // Central wiki read model: bind the process-wide cache and rebuild it eagerly
 // on debounced docs/ watcher events. All wiki endpoints then read an

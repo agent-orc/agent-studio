@@ -254,6 +254,8 @@ public record TaskInfo
     public PendingIntent? PendingIntent { get; init; }
     /// <summary>A remote result held for a decision because the card brief changed after claim.</summary>
     public AgentStudio.Tasks.OlderBriefDeliveryOffer? OlderBriefDelivery { get; init; }
+    /// <summary>AGT-4727: brief check state from <c>task.json</c>; null when the card was never checked.</summary>
+    public AgentStudio.Tasks.BriefCheckRecord? BriefCheck { get; init; }
     /// <summary>
     /// AGT-3076: set on the detail read when a Human Review card's RunAttempt
     /// is missing from the current authority epoch, so acceptance needs an
@@ -560,6 +562,14 @@ public record TaskInfo
     public RemoteDispatchRejection? RemoteDispatchRejection { get; init; }
 
     /// <summary>
+    /// AGT-4782: an operator park. The card keeps its lane and its queue
+    /// position, but neither the remote claim scan nor the local pickup takes
+    /// it until it is unparked. Persisted as <c>task.json.operatorPark</c>.
+    /// Not the <see cref="ParkedBlocker"/> of a human-decision lane.
+    /// </summary>
+    public OperatorPark? OperatorPark { get; init; }
+
+    /// <summary>
     /// AGT-2818 - read-time projection of why a card sitting in a pickup lane
     /// cannot be picked: the mechanism, the specific reason, when it started,
     /// how long it has been true, and the ways out. Folded on by
@@ -845,6 +855,24 @@ public record TaskExecutionLocation
     /// disconnected or stale remote run. Null while the run is live.
     /// </summary>
     public string? LastRunnerEvent { get; init; }
+}
+
+/// <summary>
+/// AGT-4782: why and by whom an operator took a card out of dispatch without
+/// moving it. Written by <c>POST /api/tasks/{id}/park</c>, removed by
+/// <c>POST /api/tasks/{id}/unpark</c>.
+/// </summary>
+public sealed record OperatorPark
+{
+    public const string FieldName = "operatorPark";
+    public const int ReasonMaxLength = 500;
+
+    [JsonPropertyName("reason")]
+    public string Reason { get; init; } = "";
+    [JsonPropertyName("parkedAt")]
+    public DateTime ParkedAt { get; init; }
+    [JsonPropertyName("parkedBy")]
+    public string ParkedBy { get; init; } = "";
 }
 
 /// <summary>Durable reason why a remote runner did not claim an offered task.</summary>

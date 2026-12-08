@@ -726,7 +726,7 @@ public record TaskHygieneContext(
 /// Thin wrapper around git CLI for the per-task Git view. Operates on the
 /// project's configured repository path, not on the job folder.
 /// </summary>
-public partial class GitService
+public partial class GitService : IApiBudgetedCache
 {
     private readonly ILogger<GitService> _logger;
     private readonly TaskScannerService _scanner;
@@ -771,6 +771,11 @@ public partial class GitService
         _projectSettings = projectSettings;
         _lockJanitor = lockJanitor;
         _studioCommitIdentity = StudioCommitIdentity.From(config);
+        var budgets = ApiCacheBudgets.From(config);
+        _shaRangeCache = new ByteBudgetLru<object>("git-sha-range", nameof(GitService), budgets.GitShaRangeBytes,
+            CacheEntrySize.Method, ShaRangeCacheLimit, budgets.GitShaRangeBytes / 8);
+        _headKeyedCache = new ByteBudgetLru<HeadKeyedEntry>("git-head-keyed", nameof(GitService),
+            budgets.GitHeadKeyedBytes, CacheEntrySize.Method, HeadKeyedCacheLimit, budgets.GitHeadKeyedBytes / 4);
         _runtimeAssetPublication = runtimeAssetPublication ?? new RuntimeAssetPublication(null, string.Empty,
             _ => throw new InvalidDataException("The deployed reader cohort is unavailable."), typeof(GitService).Assembly);
         // Give the ambient git-spawn telemetry a logger for out-of-scope
@@ -849,64 +854,33 @@ public partial class GitService
     // AGT-4744: the entries are whole diffs and file contents, so the count
     // alone did not bound the memory: 512 large diffs could pin gigabytes.
     // The cache also holds an estimated byte budget, and an answer larger
-    // than one entry's share is returned without being kept.
+    // than one entry's share (an eighth of the budget) is returned without
+    // being kept. AGT-4798: the size is estimated from the whole value
+    // (CacheEntrySize), so commit lists count their message bodies, and the
+    // budget is configurable (ApiCacheBudgets).
     private const int ShaRangeCacheLimit = 512;
-    internal const long ShaRangeCacheBudgetBytes = 64L * 1024 * 1024;
-    internal const long ShaRangeEntryMaxBytes = 8L * 1024 * 1024;
-    private readonly object _shaRangeLock = new();
-    private readonly LinkedList<string> _shaRangeOrder = new();
-    private readonly Dictionary<string, (LinkedListNode<string> Node, object Value, long Bytes)> _shaRangeCache = new(StringComparer.Ordinal);
-    private long _shaRangeBytes;
+    private readonly ByteBudgetLru<object> _shaRangeCache;
 
-    internal long ShaRangeCachedBytes { get { lock (_shaRangeLock) return _shaRangeBytes; } }
+    internal long ShaRangeCachedBytes => _shaRangeCache.Bytes;
+    internal long ShaRangeCacheBudgetBytes => _shaRangeCache.BudgetBytes;
+    internal long ShaRangeEntryMaxBytes => _shaRangeCache.MaxEntryBytes;
 
     internal bool TryGetShaRangeCached<T>(string key, out T value) where T : class
     {
-        lock (_shaRangeLock)
+        if (_shaRangeCache.TryGet(key, out var entry) && entry is T typed)
         {
-            if (_shaRangeCache.TryGetValue(key, out var entry) && entry.Value is T typed)
-            {
-                _shaRangeOrder.Remove(entry.Node);
-                _shaRangeOrder.AddLast(entry.Node);
-                value = typed;
-                return true;
-            }
+            value = typed;
+            return true;
         }
         value = null!;
         return false;
     }
 
     internal void StoreShaRangeCached(string key, object value)
-    {
-        var bytes = EstimatedCacheBytes(value);
-        lock (_shaRangeLock)
-        {
-            if (_shaRangeCache.Remove(key, out var existing))
-            {
-                _shaRangeOrder.Remove(existing.Node);
-                _shaRangeBytes -= existing.Bytes;
-            }
-            if (bytes > ShaRangeEntryMaxBytes) return;
-            var node = _shaRangeOrder.AddLast(key);
-            _shaRangeCache[key] = (node, value, bytes);
-            _shaRangeBytes += bytes;
-            while ((_shaRangeCache.Count > ShaRangeCacheLimit || _shaRangeBytes > ShaRangeCacheBudgetBytes)
-                   && _shaRangeOrder.First is { } first)
-            {
-                _shaRangeOrder.RemoveFirst();
-                if (_shaRangeCache.Remove(first.Value, out var evicted)) _shaRangeBytes -= evicted.Bytes;
-            }
-        }
-    }
+        => _shaRangeCache.Set(key, value, CacheEntrySize.Of(value));
 
-    /// <summary>Retained size estimate: UTF-16 text, or a per-item allowance for lists of commits and files.</summary>
-    internal static long EstimatedCacheBytes(object value) => value switch
-    {
-        string text => 32 + 2L * text.Length,
-        System.Collections.ICollection items => 64 + 256L * items.Count,
-        WikiDocGitInfo info => 64 + 256L * info.Commits.Count,
-        _ => 1024,
-    };
+    /// <inheritdoc />
+    public IEnumerable<ApiCacheReading> CacheReadings() => [_shaRangeCache.Reading(), _headKeyedCache.Reading()];
 
     // ---- HEAD-keyed git memoization (AGT-2013, shared primitive with AGT-2007) ----
     //
@@ -929,11 +903,16 @@ public partial class GitService
     private readonly object _wikiSnapshotLock = new();
     private readonly Dictionary<string, WikiBranchSnapshot> _wikiSnapshots = new(StringComparer.Ordinal);
 
+    // AGT-4798: the values are whole file indexes, commit windows and wiki
+    // payloads of any size, so the 256-entry count is joined by a byte budget.
+    // One entry may take a quarter of it; a larger answer is returned and
+    // computed again on the next call instead of displacing every other entry.
     private const int HeadKeyedCacheLimit = 256;
-    private readonly object _headKeyedLock = new();
-    private readonly LinkedList<string> _headKeyedOrder = new();
-    private readonly Dictionary<string, (LinkedListNode<string> Node, string Head, object Value)> _headKeyedCache =
-        new(StringComparer.Ordinal);
+    private readonly ByteBudgetLru<HeadKeyedEntry> _headKeyedCache;
+    private sealed record HeadKeyedEntry(string Head, object Value);
+
+    internal long HeadKeyedCachedBytes => _headKeyedCache.Bytes;
+    internal long HeadKeyedCacheBudgetBytes => _headKeyedCache.BudgetBytes;
 
     /// <summary>
     /// HEAD sha at <paramref name="root"/>, cached for ~2s so a burst of wiki
@@ -1153,34 +1132,13 @@ public partial class GitService
         var head = GetHeadShaCached(root);
         if (head == null) return compute();
 
-        lock (_headKeyedLock)
-        {
-            if (_headKeyedCache.TryGetValue(logicalKey, out var e) && e.Head == head && e.Value is T hit)
-            {
-                _headKeyedOrder.Remove(e.Node);
-                _headKeyedOrder.AddLast(e.Node);
-                return hit;
-            }
-        }
+        if (_headKeyedCache.TryGet(logicalKey, out var e) && e.Head == head && e.Value is T hit)
+            return hit;
 
         var value = compute();
         if (value == null) return value;
 
-        lock (_headKeyedLock)
-        {
-            if (_headKeyedCache.TryGetValue(logicalKey, out var existing))
-            {
-                _headKeyedOrder.Remove(existing.Node);
-                _headKeyedCache.Remove(logicalKey);
-            }
-            var node = _headKeyedOrder.AddLast(logicalKey);
-            _headKeyedCache[logicalKey] = (node, head, value);
-            while (_headKeyedCache.Count > HeadKeyedCacheLimit && _headKeyedOrder.First is { } first)
-            {
-                _headKeyedOrder.RemoveFirst();
-                _headKeyedCache.Remove(first.Value);
-            }
-        }
+        _headKeyedCache.Set(logicalKey, new HeadKeyedEntry(head, value), CacheEntrySize.Of(value));
         return value;
     }
 
@@ -1204,11 +1162,7 @@ public partial class GitService
     internal void InvalidateHeadKeyedCaches()
     {
         _headShaCache.Clear();
-        lock (_headKeyedLock)
-        {
-            _headKeyedCache.Clear();
-            _headKeyedOrder.Clear();
-        }
+        _headKeyedCache.Clear();
     }
 
     /// <summary>
@@ -4421,7 +4375,9 @@ public partial class GitService
 
     /// <summary>
     /// Changed paths of a delivery relative to its merge base with the target
-    /// (<c>git diff --name-only target...source</c>). Returns null when the
+    /// (<c>git diff --name-only --no-renames target...source</c>). Both paths
+    /// of a rename count so moving code into docs still changes a code path.
+    /// Returns null when the
     /// diff could not be computed (unknown refs, no merge base, git failure) -
     /// callers must then take their conservative path and never assume a
     /// docs-only delivery.
@@ -4432,11 +4388,10 @@ public partial class GitService
         if (!IsLikelyBranchName(targetRef) || !IsLikelyBranchName(sourceRef)) return null;
 
         var (output, _, code) = RunGitArgs(
-            repoRoot, "diff", "--name-only", $"{targetRef}...{sourceRef}", RevisionsOnly);
+            repoRoot, "diff", "--name-only", "--no-renames", "-z", $"{targetRef}...{sourceRef}", RevisionsOnly);
         if (code != 0) return null;
 
-        return output.Replace("\r\n", "\n")
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        return output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
     }

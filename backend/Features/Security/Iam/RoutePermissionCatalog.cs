@@ -408,6 +408,9 @@ public static class RoutePermissionCatalog
         // AGT-4780: recent claim decisions per runner; the handler keeps only
         // decisions about cards of projects the caller may read.
         Add("R", IamPermissions.ProjectRead, "/api/operator/claim-decisions");
+        // AGT-4781: every runner role with its load gate, threshold and model
+        // acceptance. Installation-wide runner facts, like /api/clients.
+        Add("R", IamPermissions.WorkspaceOperate, "/api/operator/hosts");
         AddProjectChecked("POST", IamPermissions.ProjectCardsWrite, "/api/operator/log", "/api/operator/log/article");
         Under("R", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-admission/{}", "review", "state");
         Under("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/operator-admission/{}", "preview");
@@ -446,7 +449,8 @@ public static class RoutePermissionCatalog
         // address. They must not inherit project-scoped workspace.read.
         Add("R", IamPermissions.WorkspaceAdminister, "/api/filesystem-layer/**");
         Add("R", IamPermissions.WorkspaceOperate,
-            "/api/attempts/tasks/{}", "/api/attempts/runs/{}", "/api/attempts/reviews/{}");
+            "/api/attempts/tasks/{}", "/api/attempts/runs/{}", "/api/attempts/reviews/{}",
+            "/api/attempts/pending-completions");
         Add("R", IamPermissions.WorkspaceOperate,
             "/api/pipeline/acceptance-rail", "/api/pipeline/integration-bounce/metrics");
         // Static CLI catalogues carry no host state. Session transcripts,
@@ -466,7 +470,7 @@ public static class RoutePermissionCatalog
         // These collections expose installation-wide prompts, runner identity,
         // recovery and operational records without per-project filtering.
         Add("R", IamPermissions.WorkspaceOperate,
-            "/api/admin/prompts/**", "/api/admin/config/**", "/api/admin/git-telemetry/**", "/api/clients/**",
+            "/api/admin/prompts/**", "/api/admin/instructions/**", "/api/admin/config/**", "/api/admin/git-telemetry/**", "/api/clients/**",
             "/api/host/filesystems",
             "/api/watcher/**", "/api/crash-recovery/**", "/api/cause-breakers/**",
             "/api/workspace/summary", "/api/workspaces/{}/quota/**",
@@ -514,7 +518,9 @@ public static class RoutePermissionCatalog
             "cli-type", "thinking-level", "requires-integration", "move", "move-to-top", "attachments",
             "preview-comments", "change-project", "intake", "review-priority", "decision", "decision/migrate",
             "decision/reopen", "promote-concept", "concept-dossier", "planning-closure",
-            "magazine-deliverable", "magazine-deliverable/preview");
+            "magazine-deliverable", "magazine-deliverable/preview",
+            // AGT-4782: an operator park holds a card in its lane, like a move to Backlog did.
+            "park", "unpark");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/tasks/{}",
             "review-observations", "review-observations/{}/later-evidence", "review-observations/{}/finding-outcomes");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/projects/{}", "auto-tag/backfill", "auto-tag/backfill-jobs", "tag-maintenance/**");
@@ -525,7 +531,9 @@ public static class RoutePermissionCatalog
             "pipeline/**", "review-results", "integration/**", "integration-records", "commits/integration", "git/**", "code-review",
             "external-completion", "summary/**", "context-usage/refresh", "conversation/invalidate",
             "older-brief-delivery/decision", "open-in-vscode", "review-evidence/**", "preview-feedback",
-            "merge", "merge/**", "content-review");
+            "merge", "merge/**", "content-review",
+            // AGT-4727: the handlers also require owner or operator authority.
+            "brief-check/run-anyway", "brief-check/skip");
         Under("W", IamPermissions.ProjectRunsOperate, "/api/runner/{}",
             "start", "stop", "mode", "orchestrator-log/override");
         Add("W", IamPermissions.ProjectRunsOperate,
@@ -535,7 +543,9 @@ public static class RoutePermissionCatalog
             "pipeline-steps/**", "completed-lane/**", "delivery-claims/**", "external-verifications", "test-runs/**",
             "publish/package", "publish/website", "model-migrations/**", "security/audit", "skill-readiness/**",
             "proposals/**", "proposals", "design/**", "graph/**", "wiki/grading/**", "visual-evidence/**",
-            "execution/proposal", "checkout/**", "gate-result-cache", "urls/{}/start", "urls/test", "urls/{}/process");
+            "execution/proposal", "checkout/**", "gate-result-cache", "urls/{}/start", "urls/test", "urls/{}/process",
+            // AGT-4727: one brief check model call without a card.
+            "brief-check/evaluate");
         Add("POST", IamPermissions.WorkspaceOperate, "/api/projects/{}/operator-candidate-verifications");
         Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/batch-gate/queue-stalls/release");
         Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/cycle-time/run-time/backfill");

@@ -592,7 +592,8 @@ static void PrintUsage()
           --workdir <path>        Checkout + results dir      (RUNNER_WORKDIR)
           --review-workdir <path> Disposable review root      (RUNNER_REVIEW_WORKDIR)
           --state-dir <path>      Durable slot/process state  (RUNNER_STATE_DIR)
-          RUNNER_CLAIM_MAX_LOAD_PER_CORE                      Load/core threshold (default 1.5)
+          RUNNER_CLAIM_MAX_LOAD_PER_CORE                      Bootstrap load/core threshold (default 1.5);
+                                                              a central value in Studio wins
           RUNNER_LOAD_GATE_SUSTAINED_SECONDS                  High-load window (default 120)
           --cli-type <type>       Default provider            (RUNNER_CLI_TYPE, claude|codex)
           --claude-cli <bin>      Claude card binary           (RUNNER_CLAUDE_CLI_BIN)

@@ -73,7 +73,6 @@ public sealed class OperatorAgentRoleTests : IClassFixture<OperatorAgentRoleTest
         { "GET", "/api/deploy/matrix", "/api/deploy/matrix" },
         { "GET", "/api/projects/{}/deploy/status", "/api/projects/mine/deploy/status" },
         { "GET", "/api/projects/{}/deploy/releases", "/api/projects/mine/deploy/releases" },
-        { "POST", "/api/projects/{}/environments/releases", "/api/projects/mine/environments/releases" },
     };
 
     /// <summary>What stays with the Owner: secrets, production, access, installation-wide settings.</summary>
@@ -158,6 +157,28 @@ public sealed class OperatorAgentRoleTests : IClassFixture<OperatorAgentRoleTest
         var result = await Invoke(store, configuration, method, pattern, path, all);
 
         Assert.True(result.Response.StatusCode == 200, $"{method} {path}: {result.Response.StatusCode} {Body(result)}");
+    }
+
+    /// <summary>
+    /// AGT-4747: an operator token's stage release is free only with full gate
+    /// evidence (SM-D2); without it the request is a gate bypass and waits for
+    /// the Owner at its confirmation level instead of running.
+    /// </summary>
+    [Fact]
+    public async Task Operator_token_stage_release_without_gate_evidence_waits_for_the_owner()
+    {
+        var (store, configuration) = NewStore();
+        var owner = Owner(store);
+        var all = OperatorToken(store, owner, ProjectAccessAuthorization.AllProjectsGrant);
+
+        var result = await Invoke(store, configuration, "POST", "/api/projects/{}/environments/releases",
+            "/api/projects/mine/environments/releases", all);
+
+        Assert.True(result.Response.StatusCode == 403, Body(result));
+        using var body = System.Text.Json.JsonDocument.Parse(Body(result));
+        Assert.Equal(("approval-required", OperatorOperationIds.GateBypass, OperatorConfirmationLevels.SecondFactor),
+            (body.RootElement.GetProperty("error").GetString(), body.RootElement.GetProperty("operation").GetString(),
+                body.RootElement.GetProperty("level").GetString()));
     }
 
     [Theory]

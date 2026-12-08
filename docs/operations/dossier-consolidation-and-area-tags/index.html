@@ -241,6 +241,7 @@
 <p><strong>Tags.</strong> Two kinds. Area tags name the area a document or card belongs to; a card may carry more than one. Facet tags name a cross-cutting aspect: decision, incident, evidence, guideline, migration. Both live in one registry per project with a product default that every project inherits; a project may add its own areas in its project definition.</p>
 <p><strong>Auto-tagging.</strong> A pipeline step that runs on card creation and on Dossier creation in every project by default: it reads title and body, the registry as a closed list, and the area glossaries as context, and returns area tags plus facet tags with a confidence. Below the confidence threshold it proposes instead of assigns. A backfill job tags the existing cards and Dossiers once. This is classification over a short text with a closed list; a cheap model class is the right tool, with an explicit route in model routing so it never falls to the coding class.</p>
 <p><strong>Maintenance.</strong> A periodic step reviews tag usage: unused tags are proposed for retirement, frequently co-occurring free terms are proposed as new tags, near-duplicates are proposed for merging, and Dossier decisions and ADRs feed new terms into the area glossary. Proposals go to the operator as decision cards (W54); nothing changes silently.</p>
+<p><strong>Status 7 December 2026 (AGT-4763).</strong> Auto-tagging had not reached Dossiers. Its excerpt of a Dossier page held only the page's inline stylesheet, so every classification stayed below the threshold as a proposal nobody saw on the Dossier list. Dossiers whose descriptor carried free words were never classified at all. Both are fixed: the step now reads the summary and the readable page text, and treats a Dossier with ids outside the vocabulary as untagged. All 112 Dossiers, archived ones included, now carry <code>taggingStatus: tagged</code> with one area and up to three facets. Seven have no area yet: five security and operator access Dossiers wait for the Owner question "Add an area security-and-access?" in <a href="../dossier-cleanup-2026-12/index.html#still-open">the December cleanup</a>, and the North star and Luhmann Dossiers have no fitting area. The product area <code>security</code> already exists, so it is not used as a facet meanwhile.</p>
 </section>
 
 <section id="s6" data-concept-section="alternatives">
@@ -280,46 +281,52 @@
 <section id="s9" data-concept-section="open-decisions">
 <h2><span class="no">§9</span>Decisions</h2>
 
-<div class="decision" data-decision-id="target-set" data-decision-kind="single" data-decision-label="Target set of Dossiers">
+<div class="decision" data-decision-id="target-set" data-decision-kind="single" data-decision-label="Target set of Dossiers" data-decision-status="decided" data-selected-option-id="sixteen">
   <h3>D1 · Consolidate to the sixteen-Dossier target set from §2?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (sixteen), built by AGT-2798 to AGT-2806; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="sixteen" data-option-label="A · Yes, sixteen as proposed (recommendation)"><input type="radio" name="target-set" value="sixteen"><span><b>A · Yes, sixteen as proposed</b><span class="d">Four new theme Dossiers, North star rewritten, eleven kept.</span></span></label>
   <label data-option-id="fewer" data-option-label="B · Fewer: also fold W49 and W51 into the rewritten North star"><input type="radio" name="target-set" value="fewer"><span><b>B · Fewer: fold W49 and W51 into the North star</b><span class="d">One architecture Dossier, but two fresh decision records get rewritten a day after they were decided.</span></span></label>
   <label data-option-id="more" data-option-label="C · More: keep W37 and W36 separate from their theme Dossiers"><input type="radio" name="target-set" value="more"><span><b>C · More: keep W37 and W36 separate</b><span class="d">Eighteen Dossiers; the two newest gate and merge decisions stay standalone.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="archive-rule" data-decision-kind="single" data-decision-label="Archiving rule">
+<div class="decision" data-decision-id="archive-rule" data-decision-kind="single" data-decision-label="Archiving rule" data-decision-status="decided" data-selected-option-id="artefact-when-missing">
   <h3>D2 · When may an implemented Dossier be archived?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (artefact-when-missing), built by AGT-2798 to AGT-2806; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="artefact-when-missing" data-option-label="A · When its durable knowledge has a documentation home; the consolidation card writes the artefact if it is missing (recommendation)"><input type="radio" name="archive-rule" value="artefact-when-missing"><span><b>A · When the knowledge has a documentation home; write the artefact if missing</b><span class="d">The §4 table names the artefact per Dossier; the card verifies before archiving.</span></span></label>
   <label data-option-id="always-artefact" data-option-label="B · Always write a dedicated docs page per archived Dossier"><input type="radio" name="archive-rule" value="always-artefact"><span><b>B · Always a dedicated page</b><span class="d">Complete, but produces pages for negative results and dated reports that History already keeps readable.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="area-taxonomy" data-decision-kind="single" data-decision-label="Area taxonomy">
+<div class="decision" data-decision-id="area-taxonomy" data-decision-kind="single" data-decision-label="Area taxonomy" data-decision-status="decided" data-selected-option-id="ten-areas">
   <h3>D3 · Which areas form the product default?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (ten-areas), built by AGT-2798 to AGT-2806; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="ten-areas" data-option-label="A · The ten areas from §5, refined per project (recommendation)"><input type="radio" name="area-taxonomy" value="ten-areas"><span><b>A · The ten areas from §5, refined per project</b><span class="d">Execution and runner, delivery chain, gates and review, observation, task and board UI, Dossiers and documentation, websites, security, retention, token economy.</span></span></label>
   <label data-option-id="six-categories" data-option-label="B · Exactly the six review categories"><input type="radio" name="area-taxonomy" value="six-categories"><span><b>B · Exactly the six review categories</b><span class="d">Smaller, but execution and delivery share one area and token economy has none.</span></span></label>
   <label data-option-id="derive" data-option-label="C · Derive areas from the domain maps in docs/concepts first"><input type="radio" name="area-taxonomy" value="derive"><span><b>C · Derive from the domain maps first</b><span class="d">Most rigorous; delays the first tags by one analysis card.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="autotag-scope" data-decision-kind="multi" data-decision-label="Auto-tagging scope">
+<div class="decision" data-decision-id="autotag-scope" data-decision-kind="multi" data-decision-label="Auto-tagging scope" data-decision-status="decided" data-selected-option-id="cards dossiers backfill">
   <h3>D4 · Where does auto-tagging run?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option cards dossiers backfill, built by AGT-2798 to AGT-2806; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="cards" data-option-label="On card creation in every project (recommendation)"><input type="checkbox" name="autotag-scope" value="cards"><span><b>On card creation in every project</b><span class="d">Pipeline default; projects opt out in their definition.</span></span></label>
   <label data-option-id="dossiers" data-option-label="On Dossier creation and on the wiki articles (recommendation)"><input type="checkbox" name="autotag-scope" value="dossiers"><span><b>On Dossier creation and wiki articles</b><span class="d">Descriptor and article front matter get tags.</span></span></label>
   <label data-option-id="backfill" data-option-label="Backfill of existing cards and Dossiers (recommendation)"><input type="checkbox" name="autotag-scope" value="backfill"><span><b>Backfill of existing cards and Dossiers</b><span class="d">One batch run, about 900 items, reviewable report.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="tag-model" data-decision-kind="single" data-decision-label="Model class for tagging">
+<div class="decision" data-decision-id="tag-model" data-decision-kind="single" data-decision-label="Model class for tagging" data-decision-status="decided" data-selected-option-id="cheap-route">
   <h3>D5 · Which model class tags?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (cheap-route), built by AGT-2798 to AGT-2806; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="cheap-route" data-option-label="A · A new classification route in model routing: cheapest available model, low thinking (recommendation)"><input type="radio" name="tag-model" value="cheap-route"><span><b>A · New classification route, cheapest model, low thinking</b><span class="d">Claude Haiku 4.5 or gpt-5.6-sol at low thinking; closed list makes the task easy; cost stays below one cent per item.</span></span></label>
   <label data-option-id="project-default" data-option-label="B · The project's default model"><input type="radio" name="tag-model" value="project-default"><span><b>B · The project's default model</b><span class="d">No new route; ten to twenty times the cost per item.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="maintenance" data-decision-kind="single" data-decision-label="Tag maintenance">
+<div class="decision" data-decision-id="maintenance" data-decision-kind="single" data-decision-label="Tag maintenance" data-decision-status="decided" data-selected-option-id="proposals">
   <h3>D6 · How are tags and areas maintained?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (proposals), built by AGT-2798 to AGT-2806; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="proposals" data-option-label="A · Periodic proposals as decision cards: retire, merge, add, glossary updates (recommendation)"><input type="radio" name="maintenance" value="proposals"><span><b>A · Periodic proposals as decision cards</b><span class="d">Nothing changes silently; uses W54 once it exists, prose cards until then.</span></span></label>
   <label data-option-id="auto-apply" data-option-label="B · Automatic changes with a report"><input type="radio" name="maintenance" value="auto-apply"><span><b>B · Automatic changes with a report</b><span class="d">Faster, but a renamed tag breaks filters people saved.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
@@ -372,6 +379,10 @@
   <li data-implementation-entry="" data-task-key="AGT-2797" data-delivered-at="2026-10-06" data-slice="Program umbrella integration check">
     <strong>AGT-2797 &middot; Program umbrella integration check</strong>
     <span>Delivered: a check that all nine program cards are integrated on the delivery line. AGT-2798 (North star rewrite), AGT-2799 (Delivery chain), AGT-2800 (Observation), AGT-2801 (Gates) and AGT-2802 (Task and board UI) arrived as operator card-scoped merges 5d480157f, 495dc597b, 1b7d8ef54, bc98a2566 and e94bb4649. The theme Dossiers delivery-chain, observation, gates and task-and-board-ui exist under docs/operations. AGT-2803 to AGT-2806 (tag backend, auto-tagging, tag UI, tag maintenance) are ancestors of HEAD and have their own entries above. Those five merges added no entries of their own to this log, and this entry does not write them on their behalf. No product code changed in this slice. Open follow-up from AGT-2804: operator approval of the tagging golden set.</span>
+  </li>
+  <li data-implementation-entry="" data-task-key="AGT-4763" data-delivered-at="2026-12-07" data-slice="Dossier auto-tagging and backfill">
+    <strong>AGT-4763 &middot; Dossier auto-tagging and backfill</strong>
+    <span>Delivered: Dossier classification reads the summary and the readable page text instead of the first 4,000 characters of the page, which were its stylesheet, and a Dossier with ids outside the vocabulary counts as untagged. A test creates a Dossier after the baseline and proves it ends with area and facet tags and taggingStatus tagged through WorkbenchTagService. Backfill of all 112 Dossiers from the operator's proposal, checked against each page: 3 areas corrected, 1 new Dossier tagged, 7 without area pending the Owner question on security-and-access.</span>
   </li>
 <!-- agent-studio:implementation-log:end -->
   </ol>

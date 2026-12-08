@@ -38,6 +38,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.CardSteer, OperatorTier.T1 },
         { OperatorOperationIds.CardAttention, OperatorTier.T1 },
         { OperatorOperationIds.CardArchive, OperatorTier.T1 },
+        { OperatorOperationIds.CardAccept, OperatorTier.T1 },
         { OperatorOperationIds.AttentionDismiss, OperatorTier.T1 },
         { OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1 },
         { OperatorOperationIds.OperatorLogAppend, OperatorTier.T1 },
@@ -136,15 +137,17 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
     /// <summary>
     /// ES-2: a card move resolves by its target lane and its override flags.
     /// An override acceptance and an archive override are their own T2
-    /// operations; other moves into a delivered lane stay a gate bypass, and a
-    /// plain move into Archive is the routine T1 archive (AGT-4743).
+    /// operations; a plain move into Completed is the acceptance the
+    /// completion check admits only with green evidence (AGT-4747), other
+    /// moves into a delivered lane stay a gate bypass, and a plain move into
+    /// Archive is the routine T1 archive (AGT-4743).
     /// </summary>
     [Theory]
     [InlineData(TaskStates.Ready, false, false, OperatorOperationIds.CardRequeue)]
     [InlineData(TaskStates.Ready, true, true, OperatorOperationIds.CardRequeue)]
     [InlineData(TaskStates.HumanReview, false, false, OperatorOperationIds.GateBypass)]
     [InlineData(TaskStates.HumanReview, true, false, OperatorOperationIds.GateBypass)]
-    [InlineData(TaskStates.Completed, false, false, OperatorOperationIds.GateBypass)]
+    [InlineData(TaskStates.Completed, false, false, OperatorOperationIds.CardAccept)]
     [InlineData(TaskStates.Completed, false, true, OperatorOperationIds.GateBypass)]
     [InlineData(TaskStates.Completed, true, false, OperatorOperationIds.CardAcceptOverride)]
     [InlineData(TaskStates.Archive, false, true, OperatorOperationIds.CardArchiveOverride)]

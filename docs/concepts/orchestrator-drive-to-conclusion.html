@@ -404,6 +404,20 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4790-pending-completion-recovery">
+          <td>2026-12-07</td>
+          <td><code>AGT-4790</code><br><span class="small">pending-completion-recovery</span></td>
+          <td>No CLI crashed. After the Task Server restart at 21:57:38 UTC on 2026-12-06, seven attempts (AGT-4719, 4721, 4735, 4738, 4739, 4742, 4745) kept a pending completion for hours. Six had settled <code>done</code>. The kori-coding runner replayed five of them every minute (706 to 716 retries per slot by 11:17 UTC) and got 409 <code>RunAttempt is Completed and no longer has write authority</code>; AGT-4735 ran on runner-01, whose state was not inspected. AGT-4719 never became terminal: its runner set the completion pending with a finalizing renew, pushed its result ref, and then dropped its slot without a server receipt. Every claim of the seven cards was refused.</td>
+          <td>The first deliveries settled the attempts but never reached the acknowledgement, and the idempotency-key trim then dropped their settle keys (fixed for new attempts by AGT-4774). Nothing alarmed on a completion pending for hours.</td>
+          <td>The authority answers a replay that matches the recorded settlement as a duplicate. Once the card has left Progress, the server records the receipt from its own evidence after checking the pushed result ref, and does not move the card. <code>POST /api/attempts/runs/{id}/recover-completion</code> lets an operator settle a terminal attempt pending for 30 minutes or more, or close a never-terminal attempt whose lease expired, with a written reason. A watchdog raises one <code>completion_pending_overdue</code> operator-feed alarm per attempt after 30 minutes. Terminal: the five kori-coding settled attempts reach their receipt by runner replay after the deploy; AGT-4735 does too if runner-01 still holds its completion, otherwise by the operator action; AGT-4719 needs the operator close.</td>
+        </tr>
+        <tr id="case-agt-4805-adopted-review-reader-hold">
+          <td>2026-12-07</td>
+          <td><code>AGT-4805</code><br><span class="small">adopted-review-reader-hold</span></td>
+          <td>No CLI crashed. A planned restart of the runner-01 review service at 12:57Z handed three running reviews to the replacement instance. From 12:58Z every publication that changes runtime assets failed with <code>runtime-compatibility-unavailable</code>, because Studio listed the handed-off leases under the old instance without a release identity. While the refused delivery AGT-4733 held the develop handoff, other integrations failed with a repository hold, and AGT-4791 was escalated.</td>
+          <td>Registration adoption renewed the old lease but recorded neither the adopting instance nor the worker release, so the reader cohort added each adopted worker as an unknown runner reader. A merge refused by another delivery's handoff spent a rung of the gate-environment ladder like a host fault.</td>
+          <td>The replacement reports each adopted worker's release in <code>ActiveAttempts</code>; Studio records the adopter and the worker release on the lease, and the cohort resolves the worker by that release (the adopter's reader when equal). A lease without a recorded release still holds publication. A merge refused by a handoff hold replays on the first rung's timing with source <code>handoff-hold</code>, spends no rung and never parks.</td>
+        </tr>
         <tr id="case-agt-4749-held-publication-handoff">
           <td>2026-12-06</td>
           <td><code>AGT-4749</code><br><span class="small">held-publication-handoff</span></td>
@@ -3395,6 +3409,14 @@
           <td>The per-task fallback escalated every non-green gate result. A budget spent waiting for a slot was treated like a red suite, although the gate never ran.</td>
           <td>The observed terminal was <span class="lane">5e-escalated</span> with blocker <code>operator-decision</code>. A queue-phase overrun now keeps the card in <span class="lane">4-auto-review</span> and returns its request to the batch queue; one stall event is raised per queue episode, and a backlogged queue makes the planners prefer batches. An execution-phase overrun still escalates. Parked cards return to the queue by one release action in the escalation summary. Follow-up of 20.10.: the summed queue wait of a review generation is capped at four queue budgets, after which the card reaches <span class="lane">5e-escalated</span> with blocker <code>gate-capacity</code>; the stall episode is durable and re-raised every four hours while it stays open; cards deferred behind a backlog age out to a per-task gate after two batch deadlines. Follow-up of 20.10. (19./20.10. incident): a gate result that returned after a person moved the card, a follow-up was queued or a newer review generation started had parked the card in <span class="lane">5e-escalated</span> from <span class="lane">2-ready</span>, <span class="lane">3-progress</span> or <span class="lane">5-human-review</span>, because the escalation named no source lane. Such a result, of any verdict, now resolves as superseded and the card keeps its lane; the escalation requires <span class="lane">4-auto-review</span> as its source, and the release refuses cards parked from another lane or with a pending follow-up. A batch gate queue overrun requeues its members for the next batch instead of a same-candidate retry and a GateInfra pause.</td>
         </tr>
+        <tr id="case-agt-4722-project-definition-incompatible">
+          <td>2026-12-06</td>
+          <td><code>AGT-4722</code><br><span class="small">project-definition-incompatible</span></td>
+          <td>No CLI started. A follow-up to AGT-4714 checked out a definition with an unknown <code>stages</code> field.</td>
+          <td>Three preparation refusals parked the card in <code>5e-escalated</code> as <code>runner-environment-broken</code>.</td>
+          <td>Preparation now parks on the first incompatibility without spending the host budget. Gate refusals charge the delivery. Publication validates the exact Git definition with deployed readers, and a newer schema returns <code>requires-platform</code> with the required schema version.</td>
+        </tr>
+
         <tr id="case-verify-definition-missing">
           <td>2026-11-02</td>
           <td><code>AOW-15 / AGT-3428</code><br><span class="small">verify-definition-missing</span></td>
@@ -4020,6 +4042,13 @@
           <td>Deploy 67 left an active review on the earlier image until 01:38:45. An engine process stop also cancelled an active orchestration stage.</td>
           <td>The coordinator closed all configured identities before its quiet point. The engine claim loop used the process stop token for stage execution.</td>
           <td>With an approved compatible release pair, each candidate first acknowledges standby. Its previous slot finishes admitted claims and stops after the last role acknowledgement. Capacity exhaustion leaves the previous slot admitting. A failed canary terminates with the previous slot serving.</td>
+        </tr>
+        <tr id="case-agt-4738-post-merge-missing-reference-envelope">
+          <td>2026-12-06</td>
+          <td><code>AGT-4738</code><br><span class="small">post-merge-missing-reference-envelope</span></td>
+          <td>A KORI coding run reached red develop after its envelope canary failed. Integration stopped.</td>
+          <td>The daemon had no delegated worker envelope. Triage accepted the other failures as reference-envelope evidence.</td>
+          <td>The patched triage reaches an inconclusive disposition. The next planning tick withdraws stops based only on that evidence.</td>
         </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">

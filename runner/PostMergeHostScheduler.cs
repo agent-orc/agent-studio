@@ -11,6 +11,9 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
     Func<int> maxSlots, IReadOnlyList<string> stateDirectories, TimeProvider clock,
     Func<CoverageHostLoad> probeHost, Action<string> log, RunnerOptions? hostOptions = null)
 {
+    internal Action<string?>? AdmissionChanged { get; init; }
+    private readonly Dictionary<string, string> _refusals = [];
+    private readonly object _refusalGate = new();
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(1);
     private readonly Dictionary<PostMergeProjectTarget, DateTimeOffset> _deniedRepositories = [];
     internal static readonly IReadOnlyDictionary<string, string?> GitEnvironment = new Dictionary<string, string?>() { ["GIT_TERMINAL_PROMPT"] = "0" };
@@ -63,7 +66,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             {
                 var load = CoverageRunCommand.ProbeHost(StateDirectories());
                 return load with { ActiveSlots = Math.Max(occupiedSlots(), load.ActiveSlots) };
-            }, log, options);
+            }, log, options) { AdmissionChanged = reason => client.PostMergeAdmissionRefusal = reason };
         while (!ct.IsCancellationRequested && !IsDrained(options))
         {
             try
@@ -113,6 +116,10 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
                         nightlyCandidates.Add(project);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.Conflict)
+                {
+                    ReportRefusal(project.ProjectId, exception.Message);
+                }
                 catch (Exception exception)
                 {
                     log($"post-merge project={project.ProjectId}: {exception.GetType().Name}: {exception.Message}");
@@ -154,8 +161,13 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         using var response = await http.PostAsJsonAsync(StateUrl(project.ProjectId) + "/claim",
             new PostMergeClaimRequest(project.RepositoryUrl, project.Branch, tip, load.ActiveSlots,
                 load.LoadPerCore, journal?.Owner) { PlacementOnly = placementOnly }, ct);
-        if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound) return ProjectOutcome.None;
-        response.EnsureSuccessStatusCode();
+        if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound)
+        {
+            if (Refusal(response) is { } refusal) ReportRefusal(project.ProjectId, "claim: " + refusal);
+            return ProjectOutcome.None;
+        }
+        EnsureAccepted(response, "claim");
+        ReportRefusal(project.ProjectId, null);
         var grant = await response.Content.ReadFromJsonAsync<PostMergeGrant>(ct)
             ?? throw new IOException("Post-merge claim response was empty.");
 
@@ -170,7 +182,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             if (nightly)
             {
                 var now = clock.GetUtcNow();
-                var state = await http.GetFromJsonAsync<PostMergeProjectState>(StateUrl(project.ProjectId), lifetime.Token);
+                var state = await ReadStateAsync(http, StateUrl(project.ProjectId), lifetime.Token);
                 recoveryOnly = !NightlyHours(now) || !NeedsNightly(state, now);
                 if (recoveryOnly && (journal is null || grant.PlacementOnly)) return ProjectOutcome.None;
             }
@@ -180,7 +192,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             if (journal?.Started.Kind == "nightly") return ProjectOutcome.NightlyCandidate;
             var completedAt = clock.GetUtcNow();
             return NightlyHours(completedAt) && NeedsNightly(
-                await http.GetFromJsonAsync<PostMergeProjectState>(StateUrl(project.ProjectId), lifetime.Token), completedAt)
+                await ReadStateAsync(http, StateUrl(project.ProjectId), lifetime.Token), completedAt)
                 ? ProjectOutcome.NightlyCandidate : ProjectOutcome.None;
         }
         finally
@@ -235,6 +247,10 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.Conflict)
+            {
+                ReportRefusal(project.ProjectId, exception.Message);
+            }
             catch (Exception exception)
             {
                 log($"post-merge project={project.ProjectId}: active window observation failed: {exception.GetType().Name}");
@@ -281,7 +297,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(20));
                 using var response = await http.PostAsync(StateUrl(projectId) + "/grant", null, deadline.Token);
-                response.EnsureSuccessStatusCode();
+                EnsureAccepted(response, "grant renewal");
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -290,6 +306,43 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             lifetime.Cancel();
             throw;
         }
+    }
+
+    private void ReportRefusal(string projectId, string? reason)
+    {
+        lock (_refusalGate)
+        {
+            if (reason is null)
+            {
+                if (!_refusals.Remove(projectId)) return;
+            }
+            else
+            {
+                if (_refusals.GetValueOrDefault(projectId) == reason) return;
+                _refusals[projectId] = reason;
+                log($"post-merge project={projectId}: {reason}");
+            }
+            AdmissionChanged?.Invoke(_refusals.Select(pair => $"{pair.Key} {pair.Value}").FirstOrDefault());
+        }
+    }
+
+    private static string? Refusal(HttpResponseMessage response)
+        => response.Headers.TryGetValues(PostMergeClaimProtocol.RefusalHeader, out var values)
+            && values.FirstOrDefault() is { Length: > 0 and <= 200 } reason ? reason : null;
+
+    internal static void EnsureAccepted(HttpResponseMessage response, string operation)
+    {
+        if (response.StatusCode == HttpStatusCode.Conflict)
+            throw new HttpRequestException($"{operation} (409): {Refusal(response) ?? "Studio refused post-merge custody."}",
+                null, response.StatusCode);
+        response.EnsureSuccessStatusCode();
+    }
+
+    internal static async Task<PostMergeProjectState?> ReadStateAsync(HttpClient client, string path, CancellationToken ct)
+    {
+        using var response = await client.GetAsync(path, ct);
+        EnsureAccepted(response, "state read");
+        return await response.Content.ReadFromJsonAsync<PostMergeProjectState>(ct);
     }
 
     private async Task<string?> ProbeRepositoryAsync(PostMergeProjectTarget project, CancellationToken ct)

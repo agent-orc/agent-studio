@@ -16,7 +16,8 @@ public static class PlanningPromotion
     /// Extracts the body the new coding task's <c>prompt.md</c> should start
     /// with. When the report carries the stable <c>## Proposed task prompt</c>
     /// heading, returns everything from after it up to the next level-1/2
-    /// heading (a level-3+ sub-heading stays inside the section). When the
+    /// heading (a level-3+ sub-heading and the card-writing guide's Summary,
+    /// Goal, Why, Do, Not in this card and Acceptance sections stay inside it). When the
     /// heading is absent, falls back to the whole report so the user still
     /// gets a populated prompt to trim by hand.
     /// </summary>
@@ -73,11 +74,16 @@ public static class PlanningPromotion
             StringComparison.OrdinalIgnoreCase);
     }
 
+    // A proposed brief written by the card-writing guide carries its own
+    // level-2 sections; they belong to the proposed prompt, not after it.
     private static bool IsSectionBoundary(string line)
     {
         var trimmed = line.TrimStart();
-        return trimmed.StartsWith("# ", StringComparison.Ordinal)
-            || trimmed.StartsWith("## ", StringComparison.Ordinal);
+        if (trimmed.StartsWith("# ", StringComparison.Ordinal)) return true;
+        if (!trimmed.StartsWith("## ", StringComparison.Ordinal)) return false;
+        var heading = trimmed[3..].Trim();
+        return !heading.Equals("Summary", StringComparison.OrdinalIgnoreCase)
+            && !AgentStudio.Tasks.CardBrief.SectionHeadings.Contains(heading, StringComparer.OrdinalIgnoreCase);
     }
 
     private static string? FirstHeading(string? statusMarkdown)

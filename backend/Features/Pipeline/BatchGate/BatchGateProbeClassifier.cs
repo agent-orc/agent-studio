@@ -16,7 +16,7 @@ public static class BatchGateProbeClassifier
         if (!testedCandidate) return BatchGateFailureClass.InfrastructureRed;
         if (gate.Verdict == BuildTestGateVerdict.Ok) return BatchGateFailureClass.Pass;
         if (gate.Verdict != BuildTestGateVerdict.Fail) return BatchGateFailureClass.InfrastructureRed;
-        if (gate.ExitCode is not null && !gate.IsInfrastructureFailure)
+        if (gate.ProjectDefinitionIncompatible || gate.ExitCode is not null && !gate.IsInfrastructureFailure)
             return BatchGateFailureClass.DeterministicSuiteRed;
         return CompletedParsedTestRed(gate)
             ? BatchGateFailureClass.DeterministicSuiteRed

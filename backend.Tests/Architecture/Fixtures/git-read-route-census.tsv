@@ -6,6 +6,9 @@
 /api/admin/board-source	free	-	-	-
 /api/admin/config/orchestrator	free	-	-	-
 /api/admin/git-telemetry	free	-	-	-
+/api/admin/instructions/	reachable	measured-zero	-	-
+/api/admin/instructions/detail	reachable	measured-zero	-	-
+/api/admin/instructions/personas/{personaId}	reachable	measured-zero	-	-
 /api/admin/prompts/	reachable	frozen	Prompt administration	Prompt revisions from the Git fact store
 /api/admin/prompts/coverage	free	-	-	-
 /api/admin/prompts/{name}	reachable	frozen	Prompt administration	Prompt revisions from the Git fact store
@@ -16,6 +19,7 @@
 /api/analysis/{project}/reports/{reportId}	free	-	-	-
 /api/analysis/{project}/schedule	free	-	-	-
 /api/attempts/health	free	-	-	-
+/api/attempts/pending-completions	free	-	-	-
 /api/attempts/reviews/{attemptId}	free	-	-	-
 /api/attempts/runs/{attemptId}	free	-	-	-
 /api/attempts/tasks/{taskKey}	free	-	-	-
@@ -24,6 +28,8 @@
 /api/auth/audit/backups	free	-	-	-
 /api/auth/audit/factors	free	-	-	-
 /api/auth/audit/operator-activity	free	-	-	-
+/api/auth/audit/route-usage	free	-	-	-
+/api/auth/audit/route-usage.csv	free	-	-	-
 /api/auth/directory	free	-	-	-
 /api/auth/invite/preview	free	-	-	-
 /api/auth/iam/	free	-	-	-
@@ -33,6 +39,7 @@
 /api/auth/iam/operator-approvals/	free	-	-	-
 /api/auth/iam/operator-batches	free	-	-	-
 /api/auth/iam/operator-catalogue	free	-	-	-
+/api/auth/iam/operator-confirmation-levels	free	-	-	-
 /api/auth/iam/operator-kill-switch/	free	-	-	-
 /api/auth/iam/session-limits	free	-	-	-
 /api/auth/iam/standing-grants/	free	-	-	-
@@ -146,6 +153,8 @@
 /api/integrations/quality-studio/open	free	-	-	-
 /api/integrations/quality-studio/status	free	-	-	-
 /api/operations/deploy-records	free	-	-	-
+/api/operator/access	free	-	-	-
+/api/operator/approvals/{id}	free	-	-	-
 /api/operator/attention	free	-	-	-
 /api/operator/attention/{project}/receipts/{receiptId}	free	-	-	-
 /api/operator/backups	free	-	-	-
@@ -155,6 +164,7 @@
 /api/operator/coding-capacity	free	-	-	-
 /api/operator/decisions	free	-	-	-
 /api/operator/decisions/stream	free	-	-	-
+/api/operator/hosts	free	-	-	-
 /api/operator/log	free	-	-	-
 /api/operator/preflight/deploy	free	-	-	-
 /api/operator/preflight/restart	free	-	-	-
@@ -224,7 +234,9 @@
 /api/projects/{projectName}/batch-gate/run-evidence	free	-	-	-
 /api/projects/{projectName}/batch-gate/run-log	free	-	-	-
 /api/projects/{projectName}/batch-gate/state	free	-	-	-
+/api/projects/{projectName}/brief-check	free	-	-	-
 /api/projects/{projectName}/build-profile	reachable	gap	Pipeline	Pipeline reads from the Git fact store
+/api/projects/{projectName}/card-writing-guide	free	-	-	-
 /api/projects/{projectName}/chat-metadata	free	-	-	-
 /api/projects/{projectName}/checkout/status	reachable	gap	Registry and diagnostics	Repository facts from the Git fact store
 /api/projects/{projectName}/cli-context-modes	free	-	-	-
@@ -232,6 +244,7 @@
 /api/projects/{projectName}/cycle-time	free	-	-	-
 /api/projects/{projectName}/cycle-time/run-time	free	-	-	-
 /api/projects/{projectName}/cycle-time/run-time/cards	free	-	-	-
+/api/projects/{projectName}/cycle-time/run-time/docs-only	free	-	-	-
 /api/projects/{projectName}/cycle-time/run-time/tasks/{taskKey}	free	-	-	-
 /api/projects/{projectName}/cycle-time/tasks/{taskKey}	free	-	-	-
 /api/projects/{projectName}/deploy/actions	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -574,6 +587,7 @@
 /api/workspaces/{id}/personas/reports	free	-	-	-
 /api/workspaces/{id}/personas/reports/ratings	free	-	-	-
 /api/workspaces/{id}/personas/steering/activation-preview	free	-	-	-
+/api/workspaces/{id}/personas/steering/cases	free	-	-	-
 /api/workspaces/{id}/personas/research-card-projects	free	-	-	-
 /api/workspaces/{id}/personas/issues	free	-	-	-
 /api/workspaces/{id}/personas/issues/{issueId}	free	-	-	-

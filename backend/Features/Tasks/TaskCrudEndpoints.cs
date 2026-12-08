@@ -1325,6 +1325,27 @@ public static class TaskCrudEndpoints
             return Results.Ok(new { summary = result.Value, revision = result.Revision });
         }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
 
+        // AGT-4782: an operator park takes a card out of dispatch without moving
+        // it; the claim scan and the local pickup skip it until it is unparked.
+        group.MapPost("/{jobId}/park", (HttpContext context, string jobId, OperatorParkRequest? req,
+            TaskMutationService mutations, TaskRunnerService runner, RunLeaseService leases) =>
+        {
+            var reason = req?.Reason?.Trim();
+            if (string.IsNullOrEmpty(reason) || reason.Length > OperatorPark.ReasonMaxLength || reason.Contains('\n') || reason.Contains('\r'))
+                return Results.BadRequest(new { error = "park-reason-required",
+                    message = $"Give one line of 1 to {OperatorPark.ReasonMaxLength} characters saying why the card is parked." });
+            var watchPath = AddressedTaskProject(context)?.WatchPath;
+            var outcome = mutations.SetOperatorPark(jobId, watchPath, reason, OperatorActor(context),
+                card => LiveRun(card, runner, leases));
+            return OperatorParkResult(context, outcome);
+        }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
+
+        group.MapPost("/{jobId}/unpark", (HttpContext context, string jobId, TaskMutationService mutations) =>
+        {
+            var watchPath = AddressedTaskProject(context)?.WatchPath;
+            return OperatorParkResult(context, mutations.SetOperatorPark(jobId, watchPath, null, OperatorActor(context), _ => null));
+        }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
+
         group.MapPut("/{jobId}/task-type", (HttpContext context, string jobId, string? project, string? watchPath, SetJobTaskTypeRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.TaskType))
@@ -1624,6 +1645,43 @@ public static class TaskCrudEndpoints
     internal static readonly string ArchiveOverrideAuthorityRequired =
         "archiveOverride needs project.cards.override in this project: the Admin or Owner role, "
         + "or for an operator session the Owner's approval of this request.";
+
+    /// <summary>
+    /// AGT-4782: the live run of a card, local or remote, or null. A local CLI
+    /// execution or an unexpired run lease counts; a run whose completion is
+    /// pending has ended and does not. A runner may hold the lease under the
+    /// card's key, task key or id, so each is read.
+    /// </summary>
+    private static string? LiveRun(TaskInfo card, TaskRunnerService runner, RunLeaseService leases)
+    {
+        if (runner.IsJobLive(card.Id, card.WatchPath)) return "local CLI run";
+        return new[] { card.Key, card.TaskKey, card.Id }
+            .Where(key => !string.IsNullOrWhiteSpace(key)).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(key => leases.Peek(key!).Lease).FirstOrDefault(lease => lease is not null) is { } held
+            ? $"run attempt {held.AttemptId ?? held.LeaseId} held by {held.RunnerName}" : null;
+    }
+
+    private static IResult OperatorParkResult(HttpContext context, OperatorParkOutcome outcome)
+    {
+        var card = outcome.Card;
+        if (card is not null && outcome.Status is OperatorParkStatus.Done or OperatorParkStatus.Unchanged)
+            context.Response.Headers.ETag = AgentStudio.Operator.OperatorCoordinationStore.Revision(card.FolderPath);
+        return outcome.Status switch
+        {
+            OperatorParkStatus.Done or OperatorParkStatus.Unchanged => Results.Ok(new
+            {
+                key = card!.Key ?? card.Id,
+                state = card.State,
+                operatorPark = outcome.Park,
+                wasParked = outcome.Park is null ? (bool?)(outcome.Status == OperatorParkStatus.Done) : null,
+            }),
+            OperatorParkStatus.NotFound => Results.NotFound(),
+            OperatorParkStatus.Busy => Results.Conflict(new { error = "card-park-busy", message = outcome.Message }),
+            OperatorParkStatus.RunLive => Results.Conflict(new { error = "run-live", message = outcome.Message }),
+            OperatorParkStatus.Terminal => Results.Conflict(new { error = "card-terminal", message = outcome.Message }),
+            _ => TaskWriteError(outcome.Write),
+        };
+    }
 
     private static IResult TaskWriteError(TaskJsonWriteStatus status) => status switch
     {
@@ -2151,9 +2209,10 @@ public static class TaskCrudEndpoints
         }
         var jobId = destination is null ? null : mutations.CreateJobWithMagazineDeclaration(req, declaration, destination);
         if (jobId is not null) autoTag.Wake();
+        // `taskKey` is the stable card key clients address the card by; `id` stays the folder id.
         return jobId is null
             ? Results.Conflict("Job already exists or invalid input")
-            : Results.Ok(new { id = jobId, routing = resolvedRouting });
+            : Results.Ok(new { id = jobId, taskKey = mutations.CreatedTaskKey(jobId, destination!), routing = resolvedRouting });
     }
 
     internal static string? AppendDeliveryAcceptanceCriteria(

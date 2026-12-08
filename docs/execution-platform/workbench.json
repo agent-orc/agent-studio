@@ -222,5 +222,11 @@
       "reviewedBy": "AGT-4757",
       "note": "Owner decision of 2026-12-06 (operator log): k3s with gVisor and Kata. Substrate is answered for servers (E1 rejected); runtime is answered (gVisor where no KVM, Kata where KVM); review-boundary follows AGT-W3477 CO-D1 option B. Still open: native start for a single developer (H versus K), Jobs versus Agent Sandbox, and reclaim rules on shared nodes. No slice is built yet."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "architecture",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

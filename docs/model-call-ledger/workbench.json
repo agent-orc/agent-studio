@@ -35,8 +35,16 @@
       "recommended": "A",
       "recommendation": "A. Task Server SQLite with a host outbox",
       "rationale": "One Task Server needs durable writes and arbitrary pivots at modest ingest rate. Use one local data volume and migrate when active multi-node writes or measured operational limits require it.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-28 by the Owner\u0027s acceptance of the concept (AGT-4392): option A as recommended."
+      "status": "decided",
+      "resolved": "Answered on 2026-11-28 by the Owner\u0027s acceptance of the concept (AGT-4392): option A as recommended.",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4392",
+        "AGT-4435",
+        "AGT-4438 to AGT-4444",
+        "AGT-4705"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "MC-D2",
@@ -51,8 +59,16 @@
       "recommended": "A",
       "recommendation": "A. Persistent outbox and durable ACK",
       "rationale": "Persist before advancing the reader, replay after reconnect, and signal any coverage gaps.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-28 by the Owner\u0027s acceptance of the concept (AGT-4392): option A as recommended."
+      "status": "decided",
+      "resolved": "Answered on 2026-11-28 by the Owner\u0027s acceptance of the concept (AGT-4392): option A as recommended.",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4392",
+        "AGT-4435",
+        "AGT-4438 to AGT-4444",
+        "AGT-4705"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "MC-D3",
@@ -67,8 +83,16 @@
       "recommended": "A",
       "recommendation": "A. Dated list rates alongside attributable provider points",
       "rationale": "Store resolved components and basis. Store recorded comparable points only where a provider reports and attributes them.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-28 by the Owner\u0027s acceptance of the concept (AGT-4392): option A as recommended."
+      "status": "decided",
+      "resolved": "Answered on 2026-11-28 by the Owner\u0027s acceptance of the concept (AGT-4392): option A as recommended.",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4392",
+        "AGT-4435",
+        "AGT-4438 to AGT-4444",
+        "AGT-4705"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "MC-D4",
@@ -83,8 +107,16 @@
       "recommended": "A",
       "recommendation": "A. 180 days plus durable privacy-minimized rollups",
       "rationale": "Balances detail for comparisons and diagnostics against volume and personal data.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-28 by the Owner\u0027s acceptance of the concept (AGT-4392): option A as recommended."
+      "status": "decided",
+      "resolved": "Answered on 2026-11-28 by the Owner\u0027s acceptance of the concept (AGT-4392): option A as recommended.",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4392",
+        "AGT-4435",
+        "AGT-4438 to AGT-4444",
+        "AGT-4705"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "MC-D5",
@@ -99,8 +131,16 @@
       "recommended": "A",
       "recommendation": "A. Explicit primary plus a shared bucket",
       "rationale": "Preserves additive rankings and links every co-trigger in detail.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-28 by the Owner\u0027s acceptance of the concept (AGT-4392): option A as recommended."
+      "status": "decided",
+      "resolved": "Answered on 2026-11-28 by the Owner\u0027s acceptance of the concept (AGT-4392): option A as recommended.",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4392",
+        "AGT-4435",
+        "AGT-4438 to AGT-4444",
+        "AGT-4705"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "MC-D6",
@@ -115,8 +155,16 @@
       "recommended": "A",
       "recommendation": "A. Explorer, fixed pipeline and lifecycle, and daily/weekly Magazine",
       "rationale": "Start with the measured night in product; promote interaction and issues on the same query contracts.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-28 by the Owner\u0027s acceptance of the concept (AGT-4392): option A as recommended."
+      "status": "decided",
+      "resolved": "Answered on 2026-11-28 by the Owner\u0027s acceptance of the concept (AGT-4392): option A as recommended.",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4392",
+        "AGT-4435",
+        "AGT-4438 to AGT-4444",
+        "AGT-4705"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "MC-D7",
@@ -131,8 +179,16 @@
       "recommended": "A",
       "recommendation": "A. Measured night then audited 30 days",
       "rationale": "Fast proof with exact coverage, then a bounded comparison against existing reports.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-28 by the Owner\u0027s acceptance of the concept (AGT-4392): option A as recommended."
+      "status": "decided",
+      "resolved": "Answered on 2026-11-28 by the Owner\u0027s acceptance of the concept (AGT-4392): option A as recommended.",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4392",
+        "AGT-4435",
+        "AGT-4438 to AGT-4444",
+        "AGT-4705"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     }
   ],
   "implementationTasks": [
@@ -302,5 +358,10 @@
   ],
   "key": "AGT-W3474",
   "editedBy": "AGT-4392",
-  "statusReason": "Slices MC-1 to MC-10 are on develop (AGT-4435, AGT-4438 to AGT-4444, pricing follow-up AGT-4705, Codex call outbox in runner/ModelCalls); the Dossier describes the built ledger (2026-12-06, AGT-4757)"
+  "statusReason": "Slices MC-1 to MC-10 are on develop (AGT-4435, AGT-4438 to AGT-4444, pricing follow-up AGT-4705, Codex call outbox in runner/ModelCalls); the Dossier describes the built ledger (2026-12-06, AGT-4757)",
+  "tags": [
+    "token-economy",
+    "observability"
+  ],
+  "taggingStatus": "tagged"
 }

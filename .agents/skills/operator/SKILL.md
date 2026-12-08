@@ -38,15 +38,42 @@ and `studio-op move` cover the single-card cases.
 studio-op auth status
 ```
 
-It names the token file, its mode, the identity check, the routes an operator
-credential never reaches, and what stays with the Owner. Installation and token
-setup are in [docs/operations/setup/studio-op.md](../../../docs/operations/setup/studio-op.md).
-If it reports `token-file-missing`, `token-file-permissions` or exit 3, stop
-and ask the Owner; do not work around it. When the Owner wants a fresh
-operator session, run `studio-op login --agent "<agent name>"` and tell the
+It names the token file, its mode, the identity check, your actor and role,
+which operations wait for the Owner at `click` and at `second-factor`, the
+routes an operator credential never reaches, and what stays with the Owner.
+Installation and token setup are in [docs/operations/setup/studio-op.md](../../../docs/operations/setup/studio-op.md).
+An API token with role `operator` is the default credential (Owner decision
+06.12.2026): it needs no terminal login and no standing grant. If it reports
+`token-file-missing`, `token-file-permissions` or exit 3, stop and ask the
+Owner; do not work around it. Exit 15 (or `Server: not authenticated
+(session-ended)`) means the session ended or the token was revoked: ask the
+Owner for a new token or login. A 403 with the role binding hint means the
+operator agent has no role binding; the Owner adds one in Settings > Access >
+Role bindings. Only when the Owner wants a device-bound
+session instead, run `studio-op login --agent "<agent name>"` and tell the
 Owner the code it prints; the Owner confirms it in Studio with a second factor.
 Never ask for the token itself, and never confirm a sign-in on the Owner's
 behalf.
+
+## Confirmation levels
+
+Your role decides what you can do; the Owner's confirmation level per
+operation decides what is asked first:
+
+- `free` runs at once. By default: card create, edit, move, requeue, steer,
+  archive, route or model, prompt append, accept with green evidence, review
+  step models, gate rerun, host drain and resume, service restart, and stage
+  deploys with full gate evidence.
+- `click` and `second-factor` wait for the Owner. The command prints the
+  confirmation link as its first stderr line and exits 12
+  (`approval-required`). Give the Owner that link and say what you asked for
+  and why. Run the command with `--wait` to wait for the decision and repeat
+  the exact request once it is approved; a rejection exits 4. Never retry a
+  waiting request with changed arguments: the approval binds the exact
+  request.
+- A refusal names the level and the switch (Settings > Access > Confirmation
+  levels). Only the Owner changes a level, with a second factor; never ask for
+  a level to be lowered to get past a refusal.
 
 ## Guardrails
 
@@ -71,20 +98,22 @@ this text is the last line, not the only one.
 3. **Deploys run server first.** Task Server, then Engine, then hosts, in one
    window: `studio-op deploy plan` prints that order and an expiry. An expired
    plan is void; make a new one.
-4. **One watcher at a time.** `studio-op watch` takes the installation's
-   watcher lease and a local lock. Exit 9 means another watcher is active:
-   report the holder, do not start a second loop. `--take-over --reason` is
-   audited; use it only when the Owner says the other watcher is gone.
+4. **One watcher at a time.** Both `studio-op watch` modes take the
+   installation's watcher lease and a local lock. Exit 9 means another watcher
+   is active: report the holder, do not start a second loop. Exit 28 means the
+   lease is lost (taken over, refused, or not renewable); do not take it back
+   without the Owner. `--take-over --reason` is audited; use it only when the
+   Owner says the other watcher is gone.
 5. **No rounds to members of a batch under isolation.** During isolation,
    eject is the only member action. Studio refuses continue, steer and requeue
    with exit 11 (`batch-isolation-active`).
 6. **Check pending pushes before a restart.** Run `studio-op preflight restart`
    (or `deploy`) right before acting. Exit 8 names the blockers. Overriding a
-   blocker is T2: the Owner approves the exact request after step-up.
+   blocker waits for the Owner (`second-factor` by default).
 7. **Continue rounds carry the result ref.** Studio starts a round from the
    card's latest result ref and prints it as `Run base`. Do not type refs into
    prompts; pass `--base-ref` only to pick another ref of the same card.
-8. **Accept only green.** `studio-op accept` refuses (exit 7) unless the latest
+8. **Accept only green.** `studio-op accept` refuses (exit 7, `accept-refused`) unless the latest
    review passed with proven build and tests, nothing blocks, and no decision is
    open (OA-D5). A refused card needs an Owner decision: use the
    [batch confirmation workflow](#owner-confirmed-override-batches) when it
@@ -95,19 +124,21 @@ this text is the last line, not the only one.
    in-app chat. Read the log at each wake for `handoff` entries from the Owner.
 10. **The Owner always wins.** Card writes take a short attention lease and send
     the card revision. A 409 `attention-held` or 412 `stale-card-revision`
-    means someone else is acting: re-read the card, do not retry blindly.
+    (exit 6) means someone else is acting: re-read the card, do not retry
+    blindly. A missing card exits 5.
 
 ### What stays with the Owner
 
 Credentials and secret values, consent clicks (device code, OAuth, provider
-terms), installation-wide settings (access, roles, tokens, grants, operation
-catalogue, retention), the second factor (step-up, T2 approvals, break-glass,
-kill switch), and product decisions (decision cards, Dossier acceptance, cards
-whose evidence is not green). The authoritative list and the tiers are in the
-[security model](../../../docs/security-model/index.html) and the
+terms), installation-wide settings (access, roles, tokens, confirmation
+levels, retention), confirmations (operations at `click` or `second-factor`,
+break-glass, kill switch), and product decisions (decision cards, Dossier
+acceptance, cards whose evidence is not green). The authoritative list is in
+the [security overview](../../../docs/operations/security/overview.md#operator-access-by-token-role-and-confirmation-level-owner-decision-06122026),
+the [security model](../../../docs/security-model/index.html) and the
 [operator agent setup](../../../docs/operations/setup/operator-agent.md).
 When a step needs one of these, stop and ask; exit 12 (`approval-required`)
-means Studio already opened an approval for the Owner.
+means Studio already opened an approval for the Owner and printed its link.
 
 For a networked Studio host, prepare the service and run
 `agent-host --request-enrollment <https-installation-url> --name <host> --purpose coding|review|deploy`
@@ -131,8 +162,8 @@ overrides in one dialog. See
 
 When the Owner asks for override acceptances or archive overrides, read
 [Confirm a batch in Needs you (ES-8)](../../../docs/operations/setup/operator-agent.md#confirm-a-batch-in-needs-you-es-8)
-for the item schema, qualification rules and results. The session must have the
-matching `cards.accept-override` or `cards.archive-override` class. Submit up to
+for the item schema, qualification rules and results. A token or a session
+submits batches; no elevated class is needed (Owner decision 06.12.2026). Submit up to
 25 items with a written reason per card using
 `studio-op accept --batch items.json --source owner-chat` or
 `studio-op archive --batch items.json --source owner-chat`; add `--no-wait`
@@ -141,8 +172,9 @@ carry the review's reservation in one line. Set `--source` to the actual
 instruction source.
 
 Give the Owner the confirmation link printed by the CLI. The Owner selects
-items in Needs you and confirms with one passkey or authenticator step-up;
-never confirm on their behalf. The CLI waits for Studio's per-item results.
+items in Needs you and confirms once: with a click at level `click` (the
+default for overrides), with a passkey or authenticator step-up at
+`second-factor`; never confirm on their behalf. The CLI waits for Studio's per-item results.
 Read and log those results: deselected, changed and nonqualifying items do not
 execute, and rejection or the 30-minute lapse executes nothing. After an
 interruption, inspect the batch result and card timelines before submitting
@@ -151,14 +183,18 @@ existing `studio-op accept <card>` path.
 
 ## The watch loop
 
-Run the watcher as a background command and act on what wakes it:
+Run the decision watcher as a background command and act on what wakes it:
 
 ```sh
-studio-op watch --session "<your session name>" --json
+studio-op watch --decisions --session "<your session name>" --json
 ```
 
 It blocks until the first actionable decision event, prints it and exits with
-its class code. The cursor is saved, so the next `watch` resumes after it.
+its class code. The cursor is saved, so the next run resumes after it.
+`--decisions` matters: a plain `studio-op watch` is the continuous board watch,
+which prints lane changes until Ctrl-C or `--timeout` and never exits on an
+event. All exit codes are in
+[studio-op setup](../../../docs/operations/setup/studio-op.md#exit-codes).
 
 | Exit | Class | First step |
 |---:|---|---|
@@ -166,19 +202,27 @@ its class code. The cursor is saved, so the next `watch` resumes after it.
 | 21 | `human-review.ready` | `studio-op accept <card>`; on exit 7 log the reasons and leave the card. |
 | 22 | `decision-card.opened` | Owner decision. Log it as `observed`; do not act. |
 | 23 | `backend.stalled`, `progress.idle-with-ready`, `gate-host.unreachable` | `studio-op capacity`, then `studio-op triage`. For idle slots with Ready work, runbook "Stalled Ready queue". For an unreachable gate host the Owner brings it back or points `RemoteGate:SshHost` elsewhere; the gate resumes on its own. |
-| 24 | `batch.red`, `batch.isolating`, `batch.record-unreadable` | Runbook "Stuck batch flight", "Base-verdict quarantine" or "Unreadable batch record". |
+| 24 | `batch.red`, `batch.isolating`, `batch.running-without-gate`, `batch.record-unreadable` | Runbook "Stuck batch flight", "Base-verdict quarantine" or "Unreadable batch record"; for `batch.running-without-gate` (a Running batch has had no live gate flight past its timeout), read `studio-op triage` and tell the Owner; the gate retries on its own tick. |
 | 25 | `push.pending-overdue`, `push.blocked` | Runbook "Lost pending push"; for `push.blocked`, use the card's Retry integration. |
 | 26 | `quota.exhausted`, `quota.fallback-active` | `studio-op capacity`; wait for the reset or change a step model (below). |
 | 27 | `stream.gap` | Events were lost: `studio-op triage` and `studio-op capacity` before the next watch. |
-| 28 | watcher lease lost | Someone took over. Stop the loop and tell the Owner. |
+| 29 | an event type this release does not know | Read the event, `studio-op triage` and `studio-op capacity`; tell the Owner which type it was. |
+| 28 | watcher lease lost | Someone took over, the session ended (401) or Studio refused (403), or heartbeats kept failing: the `reason` names it. Stop the loop and tell the Owner. |
 | 9 | watcher active | Another watcher runs. Do not start a loop. |
+| 15 | session ended | The session ended or the token was revoked. Stop and ask the Owner for a new `studio-op login`. |
+| 10 | Studio unreachable | Wait a minute, then run the same watch command again; tell the Owner if it stays unreachable. |
 
-Then start `studio-op watch` again.
+Then run the same `studio-op watch --decisions --session "<your session name>" --json`
+command again. Stop the loop on 9, 15 and 28.
 
 ## Runbooks
 
 Each runbook starts with a read, acts with the smallest operation, and ends
-with a log entry. Use `--json` when you parse the output.
+with a log entry. Use `--json` when you parse the output: stdout is then
+exactly one JSON document, on success and on failure, and notes go to stderr.
+Send a large `put` or `post` body with `--body-file FILE` or `-` (stdin), not
+as an argument. In Git Bash, write API paths without the leading slash
+(`studio-op get api/clients`).
 
 ### 1. Server-first deploy
 
@@ -186,8 +230,9 @@ Deploy a gate-verified release to the installation. The networked deploy
 script runs this order itself; the steps below are the same order by hand
 ([deploy drain procedure](../../../docs/operations/deploy-drain-procedure.md)).
 
-0. `studio-op host drain <client-id>` for every runner identity on the hosts
-   you will update. Repeat `studio-op host status <client-id>` until no review
+0. `studio-op host drain <runner>` (name or id, see `studio-op hosts`) for every
+   runner identity on the hosts you will update. Repeat
+   `studio-op host status <runner>` until no review
    is running, and read `studio-op triage` until no batch is forming,
    green or publishing.
 1. `studio-op preflight deploy`. On exit 8 stop: each blocker
@@ -199,7 +244,7 @@ script runs this order itself; the steps below are the same order by hand
 3. Execute the steps in that order inside the window, through the typed host
    operations the Owner granted. Hosts follow the server in the same window; a
    host refuses a protocol newer than its server, so never update a host first.
-4. After each host is updated and verified, `studio-op host resume <client-id>`
+4. After each host is updated and verified, `studio-op host resume <runner>`
    for its runner identities.
 5. When the window expired before the last step, the plan is void: run
    preflight and make a new plan.
@@ -318,7 +363,8 @@ two reads below; do not read the API log or SSH to a host.
    code, repeat count and first time, and fleet `starvation` summaries.
    `--card <key>` narrows to one card.
 3. Act on the head card's reason with the smallest operation:
-   - `dependency` or `parked`: read the predecessor with `studio-op card`.
+   - `dependency` or `parked`: read the predecessor with `studio-op card`; an
+     operator park names who parked it and why (`studio-op unpark` releases it).
    - `pending-completion`: the card's earlier attempt still owns its completion;
      the claim skips it and offers the cards behind it. If it lasts, report the
      card and attempt to the Owner.
@@ -338,8 +384,30 @@ two reads below; do not read the API log or SSH to a host.
   Modes: `--mode continue|steer|extend`.
 - Lane moves: `studio-op move <card> <lane>`; requeue lanes refuse members
   under isolation.
+- Hold a card out of dispatch: `studio-op park <card> --reason "<why>"`, then
+  `studio-op unpark <card>`. Do not move a card to Backlog to hold it: the
+  park keeps its lane and Ready position and never touches a live attempt. A
+  card with a live run is refused with `run-live`; add `--stop` only when the
+  run must end.
+- One card's run and review attempts, lease expiry, pending completion and
+  result branch: `studio-op attempts <card>`, instead of the API log.
+- Brief: `studio-op brief <card>` prints it; `studio-op brief <card> --file
+  <file>` replaces it and prints a short diff (refused while a run is live).
+- Summary: `studio-op summary <card> "<text>"`, or `--summary` on `create` and
+  a `summary` field in bulk `create` files. Do not write it into the brief.
+- Unstarted duplicate: `studio-op delete <card> --yes --reason "<why>"`. It
+  waits for the Owner's confirmation (`data.delete`); started work goes to
+  `studio-op archive`.
 - Title repair: `studio-op title <card> "<new title>"`.
 - Capacity: `studio-op capacity` (quota per CLI, fallbacks, waits, pins).
+- Runner hosts: `studio-op hosts` (every runner identity with kind, mode,
+  heartbeat, slots, load gate with threshold and source, model acceptance per
+  CLI with probe age). Read it instead of SSH or the API log. A model that a
+  runner no longer accepts: `studio-op host reprobe <runner> --cli <name>`,
+  then read `hosts` again after a minute. The claim load threshold is central
+  (`studio-op host set <runner> --load-threshold <x>`) with the authority of
+  the slots; an operator-agent session gets exit 4, so propose the value to
+  the Owner with the `hosts` gate line as evidence.
 - Backups: `studio-op backups` (last good backup, age, restore verification,
   off-host copy, warnings). A `backup-stale`, `backup-failed`,
   `verification-failed` or `offhost-failed` warning goes to the Owner with the
@@ -364,3 +432,5 @@ two reads below; do not read the API log or SSH to a host.
 - Putting a token, a password or a recovery code into any text.
 - Using SSH, `sudo`, or a root shell to repair Git state in project data.
 - Retrying a 409 or 412 without re-reading the card.
+- Moving a card to Backlog, or out of Ready and back, to hold it; use
+  `studio-op park`.

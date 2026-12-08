@@ -53,6 +53,8 @@ public static class RuntimeAssetContracts
 {
     public const string ReviewPath = ".agent-studio/review-base.json";
     public const string QualityPath = ".quality/agent-studio.json";
+    public const string PromptRuleFolder = ".agent-studio/prompt-rules";
+    public const string PlatformPromptRulePattern = "backend/Policies/prompt-rules/*.md";
     public const string PersonaPattern = "backend/Policies/personas/*.persona.json";
 
     public static readonly RuntimeAssetContract Project = new(ProjectPreparationPaths.Definition, [1, 2],
@@ -83,5 +85,11 @@ public static class RuntimeAssetContracts
         [new("Deploy host runbook executor", RuntimeAssetSource.HostCopy,
             "Private snapshot matching the approved script digests", "Claimed runbook")]);
 
-    public static IReadOnlyList<RuntimeAssetContract> All { get; } = [Project, Quality, Review, Persona, RunbookSource, Runbook];
+    public static readonly RuntimeAssetContract ProjectPromptRule = new(PromptRuleFolder + "/*.md", [1], [],
+        [new("Prompt enrichment", RuntimeAssetSource.Checkout, "Planner's configured project repository", "Skip the unreadable rule and record a warning")]);
+
+    public static readonly RuntimeAssetContract PlatformPromptRule = new(PlatformPromptRulePattern, [1], [],
+        [new("Prompt enrichment", RuntimeAssetSource.EmbeddedResource, "Installed Studio assembly", "Reject host startup")]);
+
+    public static IReadOnlyList<RuntimeAssetContract> All { get; } = [Project, Quality, Review, Persona, RunbookSource, Runbook, ProjectPromptRule, PlatformPromptRule];
 }

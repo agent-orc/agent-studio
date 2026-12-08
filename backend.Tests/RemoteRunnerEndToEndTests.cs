@@ -580,6 +580,108 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Null(RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, outsideKey)));
     }
 
+    [Fact]
+    public async Task Claim_offers_the_card_behind_two_conflict_held_head_cards_in_the_first_scan()
+    {
+        // AGT-4815 replay of 8 December: AGT-4797 (conflict owned by its repair)
+        // and AGT-4791 (own conflict waiting for its fenced resolution) headed
+        // Ready, and AGT-4813 behind them was never offered with 16 free slots.
+        const string ownedByRepairKey = "AGT-HELD-BY-REPAIR";
+        const string waitingResolutionKey = "AGT-HELD-OWN-RESOLUTION";
+        const string claimableKey = "AGT-CLAIMABLE-BEHIND";
+        SeedTask(TaskStates.Ready, ownedByRepairKey, "Conflict owned by repair", "Prompt.", order: 10);
+        SeedTask(TaskStates.Ready, waitingResolutionKey, "Own conflict waits", "Prompt.", order: 20);
+        SeedTask(TaskStates.Ready, claimableKey, "New repair card", "Prompt.", order: 620);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://example.invalid/agent-studio.git");
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        var leases = factory.Services.GetRequiredService<RunLeaseService>();
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var branch = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+            .Get(ProjectName).IntegrationBranch;
+        var ownedByRepair = scanner.FindJob(ownedByRepairKey, _watchPath)!;
+        var waitingResolution = scanner.FindJob(waitingResolutionKey, _watchPath)!;
+        var claimable = ClaimKey(scanner.FindJob(claimableKey, _watchPath)!);
+
+        var repair = LinkIntegrationConflict(ownedByRepair, branch);
+        Assert.True(leases.GuardClaim(repair, branch, () => leases.TryAcquire(new RunLeaseAcquireRequest(
+            repair.TaskKey, "repair-runner", "repair runner", "other-host", 7, "remote-runner"))).Granted);
+        LinkIntegrationConflict(waitingResolution, branch);
+        var waitingKey = ClaimKey(waitingResolution);
+        var earlier = leases.GuardClaim(waitingResolution, branch, () => leases.TryAcquire(new RunLeaseAcquireRequest(
+            waitingKey, "earlier-runner", "earlier runner", "other-host", 42, "remote-runner"))).Lease!;
+        leases.Release(new RunLeaseReleaseRequest(earlier.TaskKey, earlier.LeaseId, earlier.FencingToken,
+            earlier.RunnerId, earlier.AttemptId, earlier.AuthorityEpoch, "earlier-release"));
+        IntegrationConflictOwnershipTests.RecordPublicationCandidate(waitingResolution);
+
+        var request = new RClaim(RunnerId, ProjectName, "coding-host", 4242, "codex", IdempotencyKey: "first-scan");
+        var claimed = await ClaimWithSuccessfulPreflightAsync(client, request);
+
+        Assert.Equal(RClaimStatus.Claimed, claimed.Status);
+        Assert.Equal(claimable, claimed.TaskKey);
+        var byRepair = RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, ownedByRepairKey));
+        Assert.Equal("linked-integration-conflict", byRepair?.Code);
+        Assert.Contains($"owned by card {repair.Id}", byRepair!.Reason);
+        var ownResolution = RemoteDispatchRejectionStore.Read(
+            Path.Combine(_watchPath, TaskStates.Ready, waitingResolutionKey));
+        Assert.Equal("linked-integration-conflict", ownResolution?.Code);
+        Assert.Equal(IntegrationConflictOwnership.FencedResolutionHold, ownResolution!.Reason);
+        // No lease was taken and released for the waiting card: its attempt is the earlier one.
+        Assert.Equal(earlier.AttemptId, authority.GetTaskProjection(waitingKey).CurrentRunAttempt?.AttemptId);
+
+        // The next poll leaves both held cards where they are and spends no attempt on them.
+        var next = await client.ClaimAsync(request with { IdempotencyKey = "second-scan" }, CancellationToken.None);
+        Assert.Equal(RClaimStatus.Empty, next.Status);
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, ownedByRepairKey)));
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, waitingResolutionKey)));
+        Assert.Equal(earlier.AttemptId, authority.GetTaskProjection(waitingKey).CurrentRunAttempt?.AttemptId);
+        using var decisions = JsonDocument.Parse(await http.GetStringAsync(
+            $"/api/operator/claim-decisions?runner={RunnerId}&sinceSeconds=900"));
+        var entries = decisions.RootElement.GetProperty("decisions").EnumerateArray()
+            .Select(entry => (Kind: entry.GetProperty("kind").GetString(), Task: entry.GetProperty("taskKey").GetString(),
+                Code: entry.GetProperty("code").GetString())).ToArray();
+        Assert.Contains(("rejected", (string?)ClaimKey(ownedByRepair), (string?)"linked-integration-conflict"), entries);
+        Assert.Contains(("rejected", (string?)waitingKey, (string?)"linked-integration-conflict"), entries);
+        Assert.DoesNotContain(entries, entry => entry.Code == "lease-acquire-refused");
+        Assert.Contains(("claimed", (string?)claimable, (string?)null), entries);
+    }
+
+    /// <summary>
+    /// A linked integration conflict on a Ready card and its repair card, whose
+    /// folder sits outside the lanes so the claim scan never sees it.
+    /// </summary>
+    private TaskInfo LinkIntegrationConflict(TaskInfo original, string branch)
+    {
+        var source = IntegrationConflictOwnership.SourceFor(original, branch);
+        var repairId = $"repair-integration-delivery-for-{original.Id.ToLowerInvariant()}";
+        var folder = Path.Combine(_workspace, "repair-cards", repairId);
+        Directory.CreateDirectory(folder);
+        var repair = new TaskInfo
+        {
+            Id = repairId, Key = repairId, TaskKey = repairId, FolderPath = folder, WatchPath = _watchPath,
+            ProjectName = ProjectName, State = TaskStates.Progress, CreationSource = source,
+        };
+        IntegrationConflictOwnership.LinkRepair(repair, original);
+        var delivery = new ReviewSubjectRecord
+        {
+            TaskKey = original.TaskKey, RunAttemptId = $"reviewed-{original.Id}", AttemptChainId = "reviewed-chain",
+            ResultSha = new string('a', 40), ImmutableResultRef = $"refs/heads/results/{original.Id}",
+        };
+        IntegrationConflictOwnership.WriteQuarantine(original, new QuarantinedIntegrationDelivery(
+            1, "repair-recorded", delivery, MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Conflict)
+                with { PreviousIntegrationSha = new string('b', 40) }, branch, ["shared.txt"], repair.Id,
+            source, null));
+        foreach (var card in new[] { original, repair })
+            Assert.True(AgentStudio.Runner.ContinuationBaseStore.Save(card.FolderPath,
+                new AgentStudio.Runner.ContinuationBaseRecord(delivery.ImmutableResultRef!, delivery.ResultSha,
+                    "continue-round-result", delivery.RunAttemptId, DateTime.UnixEpoch, RetainUntilIntegrated: true)));
+        return repair;
+    }
+
     private static string ClaimKey(TaskInfo task) => task.Key ?? task.TaskKey ?? task.Id;
 
     /// <summary>A settled attempt whose completion the server has not acknowledged.</summary>
@@ -3732,7 +3834,9 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Equal("claude", claim.RunSpec!.CliType);
         Assert.Equal("claude-opus-4-8", claim.RunSpec.Model);
         Assert.Equal("max", claim.RunSpec.ThinkingLevel);
-        Assert.DoesNotContain("## Prompt enrichment", claim.RunSpec.ModeFraming);
+        Assert.Contains("### Waiting for builds and tests", claim.RunSpec.ModeFraming);
+        Assert.Contains("### Check your own diff before you deliver", claim.RunSpec.ModeFraming);
+        Assert.DoesNotContain("### Waiting inside the tool script", claim.RunSpec.ModeFraming);
         Assert.DoesNotContain("repo-instructions-source", claim.RunSpec.ModeFraming);
         // Both modes resolve from live project settings, so they are always
         // stated; the runner transports them but does not yet build flags.
@@ -3766,17 +3870,18 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Equal("AGT-SPEC-CODEX", codexClaim.JobId);
         Assert.Equal("codex", codexClaim.RunSpec!.CliType);
         Assert.Equal("gpt-5.6-codex", codexClaim.RunSpec.Model);
-        Assert.DoesNotContain("## Prompt enrichment", codexClaim.RunSpec.ModeFraming);
-        // Codex has no "max" rung; the server resolves the card's request against
-        // the model's ladder rather than shipping an invalid selector.
-        Assert.Equal("medium", codexClaim.RunSpec.ThinkingLevel);
+        Assert.Contains("### Waiting for builds and tests", codexClaim.RunSpec.ModeFraming);
+        Assert.Contains("### Check your own diff before you deliver", codexClaim.RunSpec.ModeFraming);
+        Assert.Contains("### Waiting inside the tool script", codexClaim.RunSpec.ModeFraming);
+        // This model's ladder tops out at xhigh, so the max pin resolves down.
+        Assert.Equal("xhigh", codexClaim.RunSpec.ThinkingLevel);
 
         // The card routes to the other provider-specific binary. CAR owns argv.
         var codexInvocation = Runner::AgentRunner.CliSelection.Resolve(
             RunnerOptions("claude"), codexClaim.RunSpec);
         Assert.Equal("codex", codexInvocation.FileName);
         Assert.Equal("gpt-5.6-codex", codexInvocation.Model);
-        Assert.Equal("medium", codexInvocation.ThinkingLevel);
+        Assert.Equal("xhigh", codexInvocation.ThinkingLevel);
     }
 
     [Fact]
@@ -7938,8 +8043,8 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Equal(AttemptLifecycleState.Pending, successor.State);
         Assert.Contains(successor.Subject.Plan!.Commands, command =>
             command.StepId == "aspect-code-quality" && command.Model == "review-model-updated");
-        // The fresh plan names the failed ReviewInfra attempt, so the executor
-        // may carry over the verify results that passed there.
+        // The fresh plan still names the failed ReviewInfra attempt for wire
+        // compatibility; candidate results are reused only from receipts (AGT-4753).
         Assert.Equal([failedAttemptId], successor.Subject.Plan.VerifyReuseFromAttemptIds);
 
         Assert.Empty(factory.Services.GetRequiredService<CauseBreakerService>().List(openOnly: true));

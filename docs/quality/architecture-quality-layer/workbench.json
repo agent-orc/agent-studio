@@ -61,5 +61,11 @@
       "reviewedBy": "AGT-2895",
       "note": "This is an illustrative contract sample, not live product evidence; AGT-2126's durable architecture contract is preserved in docs/concepts/architecture-quality-layer.md, so the Dossier remains historical and is archived."
     }
-  ]
+  ],
+  "tags": [
+    "gates-and-review",
+    "quality",
+    "architecture"
+  ],
+  "taggingStatus": "tagged"
 }

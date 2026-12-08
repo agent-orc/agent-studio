@@ -171,6 +171,7 @@ public sealed class TaskArtifactsSourceIntegrationTests : IDisposable
                     ["WatchPaths:0:Path"] = watchPath,
                     ["WatchPaths:0:RootPath"] = watchPath,
                     ["TaskIndexCache:SafetyTtlSeconds"] = "3600",
+                    ["TaskIndexCache:RefreshCoalesceMilliseconds"] = "0",
                     ["GitStateIndex:SweepIntervalSeconds"] = "3600",
                     ["GitStateIndex:MaxRetries"] = "0",
                     [BoardSourceSetting.SectionKey] = boardSource,
@@ -179,10 +180,13 @@ public sealed class TaskArtifactsSourceIntegrationTests : IDisposable
                     ["Board:Shadow:SyncIntervalSeconds"] = "3600",
                     ["TaskArtifacts:Mirror:IntervalSeconds"] = "3600",
                 }));
-            builder.ConfigureTestServices(services => services
-                .AddHttpClient(TaskServerBoardClient.ClientName)
-                .ConfigureHttpClient(client => client.Timeout = TimeSpan.FromMinutes(2))
-                .ConfigurePrimaryHttpMessageHandler(() => taskServer.Server.CreateHandler()));
+            builder.ConfigureTestServices(services =>
+            {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.AddHttpClient(TaskServerBoardClient.ClientName)
+                    .ConfigureHttpClient(client => client.Timeout = TimeSpan.FromMinutes(2))
+                    .ConfigurePrimaryHttpMessageHandler(() => taskServer.Server.CreateHandler());
+            });
         });
 
     private sealed class TaskServerFactory(string dataDirectory) : WebApplicationFactory<TaskServerProgram>

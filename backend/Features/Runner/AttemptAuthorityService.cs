@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.Shared;
 using System.Text.Json.Serialization;
 using System.Text.Json.Nodes;
 using AgentStudio.OrchestrationDecisions;
@@ -162,8 +163,6 @@ public sealed partial class AttemptAuthorityService
     private readonly Dictionary<string, JsonObject> _recordSnapshots = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dirtyRecordIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _terminalTaskKeys = new(StringComparer.OrdinalIgnoreCase);
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> _subjectBytes =
-        new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _metadataHashes = new(StringComparer.Ordinal);
     private long _journalSequence;
     private int _journalEntries;
@@ -188,10 +187,6 @@ public sealed partial class AttemptAuthorityService
     private long _archiveIndexNextRetryTicks = long.MaxValue;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ArchiveIndexEntry> _archiveWrites =
         new(StringComparer.OrdinalIgnoreCase);
-    private const int CachedArchiveShardLimit = 4;
-    private readonly object _archiveCacheGate = new();
-    private readonly Dictionary<string, AuthorityArchive> _archiveCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly LinkedList<string> _archiveCacheOrder = new();
 
     /// <summary>
     /// Latest UTC time of a ReviewAttempt claim that can no longer be deferred:
@@ -288,6 +283,16 @@ public sealed partial class AttemptAuthorityService
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _writer = (writer ?? new AtomicJsonFileWriter()).WithLastGoodBackup();
         _readArchiveText = readArchiveText;
+        _archiveCardCache = new ByteBudgetLruCache<ArchivedTaskHistory>(
+            ArchiveCacheBudget(configuration, ArchiveCardCacheBytesKey, DefaultArchiveCardCacheBytes),
+            StringComparer.OrdinalIgnoreCase);
+        _archiveShardCache = new ByteBudgetLruCache<CachedArchiveShard>(
+            ArchiveCacheBudget(configuration, ArchiveShardCacheBytesKey, DefaultArchiveShardCacheBytes),
+            StringComparer.OrdinalIgnoreCase,
+            () => _utcNow().Ticks);
+        _subjectCache = new ByteBudgetLruCache<ReviewSubjectPayload>(
+            ArchiveCacheBudget(configuration, SubjectCacheBytesKey, DefaultSubjectCacheBytes),
+            StringComparer.OrdinalIgnoreCase);
         _useJournal = _writer is AtomicJsonFileWriter;
         var root = configuration["TaskRepository"];
         _path = string.IsNullOrWhiteSpace(root) ? null : Path.Combine(root, RelativePath);
@@ -818,6 +823,13 @@ public sealed partial class AttemptAuthorityService
                             : IsCurrentRun(existing) ? AttemptWriteStatus.Duplicate : AttemptWriteStatus.Superseded;
                 return new AttemptWriteResult(duplicateStatus, existing.AttemptId, RunAttempt: ToDto(existing));
             }
+            // AGT-4790: before AGT-4774 a trim could drop the settle key of a
+            // completion the server never acknowledged, and every replay became
+            // a write-authority refusal. A replay that matches the recorded
+            // settlement is that same delivery, so it is answered as a duplicate.
+            if (existing is not null && IsRecordedSettlementReplay(existing, request))
+                return new AttemptWriteResult(AttemptWriteStatus.Duplicate, existing.AttemptId,
+                    SettleReplayRecovered, RunAttempt: ToDto(existing));
 
             var validation = ValidateRunWriteLocked(
                 request.Write,
@@ -912,32 +924,163 @@ public sealed partial class AttemptAuthorityService
         run.CompletionPendingSince = now;
     }
 
+    /// <summary>
+    /// Message of the duplicate answer to a completion replay whose settle key
+    /// is gone but whose facts match the recorded settlement (AGT-4790).
+    /// </summary>
+    internal const string SettleReplayRecovered =
+        "The completion replay matches the recorded settlement; its settle key was trimmed before AGT-4774.";
+
+    /// <summary>
+    /// True when a completion replay is the settlement the attempt already
+    /// recorded: the same current attempt, fence, epoch, lease, executor and
+    /// task, the same outcome and result SHA, and the same result envelope. The
+    /// completion must still wait for its receipt, or hold one the replay gets
+    /// back; any difference keeps the write-authority refusal.
+    /// </summary>
+    private bool IsRecordedSettlementReplay(RunAttemptRecord run, SettleRunAttemptRequest request)
+    {
+        if (!request.RequiresCompletionReceipt || !(run.CompletionPending || run.CompletionReceipt is not null)
+            || !IsCurrentRun(run)
+            || run.State is not (AttemptLifecycleState.Completed or AttemptLifecycleState.Failed
+                or AttemptLifecycleState.Cancelled)
+            || run.Lease is null || Blank(request.ExecutorId) || Blank(request.LeaseId)
+            || !Same(run.Lease.ExecutorId, request.ExecutorId) || !Same(run.Lease.LeaseId, request.LeaseId)
+            || !MatchesAttemptEpoch(request.Write.AuthorityEpoch, run.AuthorityEpoch)
+            || request.Write.Fence != run.LastFence
+            || (request.ExpectedTaskKey is not null && !Same(run.TaskKey, request.ExpectedTaskKey))
+            || !string.Equals(Normalize(request.Outcome).ToLowerInvariant(), run.TerminalOutcome, StringComparison.Ordinal)
+            || !string.Equals(NormalizeNull(request.ResultSha)?.ToLowerInvariant(), run.ResultSha, StringComparison.Ordinal))
+            return false;
+        if (request.ResultEnvelope is null) return run.ResultEnvelope is null;
+        try
+        {
+            return run.ResultEnvelopeDigest is not null && Same(
+                AgentStudio.TaskServer.Contracts.ResultEnvelopeDigest.Compute(request.ResultEnvelope),
+                run.ResultEnvelopeDigest);
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException)
+        {
+            return false;
+        }
+    }
+
     internal void RecordRemoteCompletionReceipt(string attemptId, RemoteRunCompletionResponse response)
     {
         lock (_gate)
         {
             var run = FindRun(attemptId)!;
-            var previousReceipt = run.CompletionReceipt;
-            var wasPending = run.CompletionPending;
-            var pendingSince = run.CompletionPendingSince;
-            run.CompletionReceipt = response;
-            run.CompletionPending = false;
-            run.CompletionPendingSince = null;
-            try
+            RecordCompletionReceiptLocked(run, response);
+        }
+    }
+
+    private void RecordCompletionReceiptLocked(RunAttemptRecord run, RemoteRunCompletionResponse response)
+    {
+        var attemptId = run.AttemptId;
+        var previousReceipt = run.CompletionReceipt;
+        var wasPending = run.CompletionPending;
+        var pendingSince = run.CompletionPendingSince;
+        run.CompletionReceipt = response;
+        run.CompletionPending = false;
+        run.CompletionPendingSince = null;
+        try
+        {
+            PersistLocked(flushJournalDirectory: true);
+        }
+        catch
+        {
+            // A failed write can leave the new receipt readable during
+            // reload, even though the write never confirmed durability.
+            var restored = FindRun(attemptId) ?? run;
+            restored.CompletionReceipt = previousReceipt;
+            restored.CompletionPending = wasPending;
+            restored.CompletionPendingSince = pendingSince;
+            _recordHashes.Remove("r:" + restored.AttemptId);
+            _recordSnapshots.Remove("r:" + restored.AttemptId);
+            throw;
+        }
+    }
+
+    /// <summary>Current run attempts whose completion the server has not acknowledged (AGT-4790).</summary>
+    internal IReadOnlyList<RunAttemptDto> PendingCompletions()
+    {
+        lock (_gate)
+            return _state.RunAttempts
+                .Where(run => run.CompletionPending && IsCurrentRun(run))
+                .Select(ToDto)
+                .ToList();
+    }
+
+    /// <summary>
+    /// AGT-4790: settles a pending completion from the evidence the authority
+    /// holds, decided by <see cref="PendingCompletionRecoveryPolicy"/> under the
+    /// authority lock. A terminal attempt keeps its outcome, result and
+    /// envelope and only gains the receipt <paramref name="receipt"/> builds.
+    /// A leased attempt whose lease expired is closed without a result, and the
+    /// fence advances so a late write of its holder is stale.
+    /// </summary>
+    internal PendingCompletionRecoveryResult RecoverPendingCompletion(
+        string attemptId,
+        TimeSpan minimumPendingAge,
+        ResultRefObservation remote,
+        Func<RunAttemptDto, RemoteRunCompletionResponse> receipt,
+        string abandonedOutcome,
+        string reason)
+    {
+        lock (_gate)
+        {
+            var run = FindRun(attemptId);
+            if (run is null)
+                return new PendingCompletionRecoveryResult(PendingCompletionRecoveryAction.Refuse,
+                    PendingCompletionRecoveryCodes.NotFound, $"Run {attemptId} was not found.");
+            var now = _utcNow();
+            var decision = PendingCompletionRecoveryPolicy.Decide(
+                ToDto(run), IsCurrentRun(run), now, minimumPendingAge, remote);
+            switch (decision.Action)
             {
-                PersistLocked(flushJournalDirectory: true);
-            }
-            catch
-            {
-                // A failed write can leave the new receipt readable during
-                // reload, even though the write never confirmed durability.
-                var restored = FindRun(attemptId) ?? run;
-                restored.CompletionReceipt = previousReceipt;
-                restored.CompletionPending = wasPending;
-                restored.CompletionPendingSince = pendingSince;
-                _recordHashes.Remove("r:" + restored.AttemptId);
-                _recordSnapshots.Remove("r:" + restored.AttemptId);
-                throw;
+                case PendingCompletionRecoveryAction.Settle:
+                {
+                    var response = receipt(ToDto(run));
+                    RecordCompletionReceiptLocked(run, response);
+                    return new PendingCompletionRecoveryResult(decision.Action, decision.Code, decision.Message,
+                        ToDto(run), response);
+                }
+                case PendingCompletionRecoveryAction.Abandon:
+                {
+                    var before = (run.State, run.TerminalAt, run.TerminalOutcome, run.TerminalReason,
+                        run.CompletionPending, run.CompletionPendingSince);
+                    var key = Normalize(run.TaskKey);
+                    var hadFence = _state.LastFenceByTask.TryGetValue(key, out var fence);
+                    run.State = AttemptLifecycleState.Superseded;
+                    run.TerminalAt = now;
+                    run.TerminalOutcome = abandonedOutcome;
+                    run.TerminalReason = reason;
+                    run.CompletionPending = false;
+                    run.CompletionPendingSince = null;
+                    NextFenceLocked(run.TaskKey);
+                    try
+                    {
+                        PersistLocked(flushJournalDirectory: true);
+                    }
+                    catch
+                    {
+                        // As for a receipt: the reload after a failed write may
+                        // read the unconfirmed change, so restore the prior facts.
+                        var restored = FindRun(attemptId) ?? run;
+                        (restored.State, restored.TerminalAt, restored.TerminalOutcome, restored.TerminalReason,
+                            restored.CompletionPending, restored.CompletionPendingSince) = before;
+                        if (hadFence) _state.LastFenceByTask[key] = fence;
+                        else _state.LastFenceByTask.Remove(key);
+                        _recordHashes.Remove("r:" + restored.AttemptId);
+                        _recordSnapshots.Remove("r:" + restored.AttemptId);
+                        throw;
+                    }
+                    return new PendingCompletionRecoveryResult(decision.Action, decision.Code, decision.Message,
+                        ToDto(run));
+                }
+                default:
+                    return new PendingCompletionRecoveryResult(decision.Action, decision.Code, decision.Message,
+                        ToDto(run));
             }
         }
     }
@@ -1166,7 +1309,7 @@ public sealed partial class AttemptAuthorityService
         return archived is null
             ? new AttemptWriteResult(AttemptWriteStatus.NotFound, Normalize(attemptId))
             : new AttemptWriteResult(AttemptWriteStatus.Superseded, archived.AttemptId,
-                ReviewAttempt: ToDto(archived));
+                ReviewAttempt: archived);
     }
 
     private AttemptWriteResult ClaimReviewLocked(
@@ -2430,7 +2573,7 @@ public sealed partial class AttemptAuthorityService
                 else if (Same(reported.Kind, AgentStudio.TaskServer.Contracts.RunnerAttemptKinds.Review))
                 {
                     result = ReAdoptReviewLocked(
-                        reported, runnerId, hostId, expiresAt, now, out var adopted);
+                        reported, runnerId, hostId, instanceId, expiresAt, now, out var adopted);
                     changed |= adopted;
                 }
                 else
@@ -2834,7 +2977,7 @@ public sealed partial class AttemptAuthorityService
     {
         lock (_gate)
             if (FindRun(attemptId) is { } run) return ToDto(run);
-        return FindArchivedRun(attemptId) is { } archived ? ToDto(archived) : null;
+        return FindArchivedRun(attemptId);
     }
 
     private AgentStudio.TaskServer.Contracts.RunnerAttemptAdoption ReAdoptRunLocked(
@@ -2873,6 +3016,7 @@ public sealed partial class AttemptAuthorityService
         AgentStudio.TaskServer.Contracts.RunnerActiveAttempt reported,
         string runnerId,
         string hostId,
+        string instanceId,
         DateTime expiresAt,
         DateTime now,
         out bool adopted)
@@ -2900,9 +3044,29 @@ public sealed partial class AttemptAuthorityService
             : expiresAt;
         review.Lease.ExpiresAt = adoptedExpiresAt;
         review.Lease.LastHeartbeat = now;
+        // AGT-4805: the lease keeps the handing-off instance as its authority
+        // identity, so it also names who drives the worker now and which
+        // release that worker runs. The runtime compatibility cohort resolves
+        // the worker through these facts instead of an unknown reader. A
+        // reporter without the worker release clears an older record rather
+        // than leaving a release it cannot vouch for.
+        review.Lease.AdoptedByInstanceId = Same(review.Lease.ClientId, instanceId) ? null : instanceId;
+        review.Lease.WorkerRelease = ValidWorkerRelease(reported.WorkerRelease);
         adopted = true;
         return Adoption(reported, "adopted", adoptedExpiresAt);
     }
+
+    private static AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? ValidWorkerRelease(
+        AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? release)
+        => release is null || !AgentStudio.TaskServer.Contracts.ReviewWorkerProvenancePolicy.IsKnown(release.ReleaseId)
+            ? null
+            : release with
+            {
+                ReleaseId = release.ReleaseId.Trim(),
+                Version = string.IsNullOrWhiteSpace(release.Version) ? "unknown" : release.Version.Trim(),
+                Commit = NormalizeNull(release.Commit),
+                ImageRef = NormalizeNull(release.ImageRef),
+            };
 
     private static AgentStudio.TaskServer.Contracts.RunnerAttemptAdoption Adoption(
         AgentStudio.TaskServer.Contracts.RunnerActiveAttempt reported,
@@ -2946,7 +3110,7 @@ public sealed partial class AttemptAuthorityService
     {
         lock (_gate)
             if (FindReview(attemptId) is { } review) return ToDto(review);
-        return FindArchivedReview(attemptId) is { } archived ? ToDto(archived) : null;
+        return FindArchivedReview(attemptId);
     }
 
     // Display-only committed state. A log receipt can persist a large authority
@@ -3069,31 +3233,17 @@ public sealed partial class AttemptAuthorityService
         // disappearing between an earlier archive read and the live snapshot.
         if (includeArchived || archivedCurrentRunId is not null || archivedCurrentReviewId is not null)
         {
-            var archives = LoadArchivesForHistory(key);
-            var archivedRuns = archives
-                .SelectMany(archive => archive.RunAttempts)
-                .Where(x => Same(x.TaskKey, key))
-                .Select(ToDto).ToList();
-            var archivedReviews = archives
-                .SelectMany(archive => archive.ReviewAttempts)
-                .Where(x => Same(x.TaskKey, key))
-                .Select(ToDto).ToList();
-            currentRun ??= archivedRuns.FirstOrDefault(run => Same(run.AttemptId, archivedCurrentRunId));
-            currentReview ??= archivedReviews.FirstOrDefault(review => Same(review.AttemptId, archivedCurrentReviewId));
+            var history = ArchivedHistory(key, ArchiveIndex());
+            currentRun ??= history.Runs.FirstOrDefault(run => Same(run.AttemptId, archivedCurrentRunId));
+            currentReview ??= history.Reviews.FirstOrDefault(review => Same(review.AttemptId, archivedCurrentReviewId));
             if (includeArchived)
             {
                 runs = runs
-                .Concat(archives
-                    .SelectMany(archive => archive.RunAttempts)
-                    .Where(x => Same(x.TaskKey, key))
-                    .Select(ToDto))
+                .Concat(history.Runs)
                 .DistinctBy(x => x.AttemptId, StringComparer.OrdinalIgnoreCase)
                 .ToList();
                 reviews = reviews
-                .Concat(archives
-                    .SelectMany(archive => archive.ReviewAttempts)
-                    .Where(x => Same(x.TaskKey, key))
-                    .Select(ToDto))
+                .Concat(history.Reviews)
                 .DistinctBy(x => x.AttemptId, StringComparer.OrdinalIgnoreCase)
                 .ToList();
             }
@@ -3742,17 +3892,19 @@ public sealed partial class AttemptAuthorityService
         if (subject.Digest is null || subject.SubjectId.Length != 0) return subject;
         if (!ValidContentDigest(subject.Digest))
             throw new InvalidDataException("Attempt authority subject digest is invalid.");
-        var bytes = _subjectBytes.GetOrAdd(subject.Digest, digest =>
+        // AGT-4799: the cache keeps the parsed payload, so a hit costs one
+        // record copy instead of a JSON parse; a miss reads the subject file.
+        if (!_subjectCache.TryGet(subject.Digest, static _ => true, out var payload))
         {
-            var path = SubjectPath(digest);
+            var path = SubjectPath(subject.Digest);
             var content = File.ReadAllBytes(path);
-            if (!string.Equals(Convert.ToHexString(SHA256.HashData(content)), digest,
+            if (!string.Equals(Convert.ToHexString(SHA256.HashData(content)), subject.Digest,
                     StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Attempt authority subject digest mismatch: {path}");
-            return content;
-        });
-        var payload = JsonSerializer.Deserialize<ReviewSubjectPayload>(bytes, JsonOptions)
-            ?? throw new InvalidDataException($"Attempt authority subject is null: {subject.Digest}");
+            payload = JsonSerializer.Deserialize<ReviewSubjectPayload>(content, JsonOptions)
+                ?? throw new InvalidDataException($"Attempt authority subject is null: {subject.Digest}");
+            _subjectCache.Set(subject.Digest, payload, SubjectCacheBytes(content.Length));
+        }
         return payload.ToRecord(subject.Digest);
     }
 
@@ -3803,7 +3955,10 @@ public sealed partial class AttemptAuthorityService
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             _writer.Write(path, Encoding.UTF8.GetString(bytes));
         }
-        _subjectBytes.TryAdd(digest, bytes);
+        _subjectCache.Set(digest, new ReviewSubjectPayload(subject)
+        {
+            EvidenceDigestInputs = [.. subject.EvidenceDigestInputs ?? []],
+        }, SubjectCacheBytes(bytes.Length));
         subject.Digest = digest;
     }
 
@@ -4354,8 +4509,10 @@ public sealed partial class AttemptAuthorityService
             foreach (var review in archive.ReviewAttempts)
                 ExternalizeReviewPayloads(review);
             _writer.Write(archivePath, JsonSerializer.Serialize(archive, JsonOptions));
-            _archiveWrites[archivePath] = IndexArchive(archive);
-            EvictArchive(archivePath);
+            var written = IndexArchive(archive);
+            _archiveWrites[archivePath] = written;
+            Interlocked.Increment(ref _archiveWritesVersion);
+            InvalidateArchiveShard(archivePath, written);
 
             var archivedRunIds = archivedRuns
                 .Select(run => run.AttemptId)
@@ -4429,70 +4586,6 @@ public sealed partial class AttemptAuthorityService
     }
 
     /// <summary>
-    /// Loads only the archive shards that hold records of <paramref name="taskKey"/>.
-    /// The shard count grows with history; the index keeps a task read from
-    /// deserializing every shard.
-    /// </summary>
-    private IReadOnlyList<AuthorityArchive> LoadArchivesForHistory(string taskKey)
-        => ArchiveIndex()
-            .Where(entry => entry.Value.TaskKeys.Contains(taskKey))
-            .Select(entry => entry.Key)
-            .Where(File.Exists)
-            .OrderBy(path => path, StringComparer.Ordinal)
-            .Select(LoadCachedArchive)
-            .ToList();
-
-    private RunAttemptRecord? FindArchivedRun(string attemptId)
-        => ArchiveIndex("attempt-read", waitForBuild: false)
-            .Where(entry => entry.Value.RunTaskKeys.ContainsKey(attemptId))
-            .Select(entry => entry.Key)
-            .Where(File.Exists)
-            .OrderBy(path => path, StringComparer.Ordinal)
-            .SelectMany(path => LoadCachedArchive(path).RunAttempts)
-            .FirstOrDefault(run => Same(run.AttemptId, attemptId));
-
-    private ReviewAttemptRecord? FindArchivedReview(string attemptId, bool allowBuild = true)
-        => ArchiveIndex("attempt-read", allowBuild: allowBuild, waitForBuild: false)
-            .Where(entry => entry.Value.ReviewIds.Contains(attemptId))
-            .Select(entry => entry.Key)
-            .Where(File.Exists)
-            .OrderBy(path => path, StringComparer.Ordinal)
-            .SelectMany(path => LoadCachedArchive(path).ReviewAttempts)
-            .FirstOrDefault(review => Same(review.AttemptId, attemptId));
-
-    private AuthorityArchive LoadCachedArchive(string path)
-    {
-        lock (_archiveCacheGate)
-        {
-            if (_archiveCache.TryGetValue(path, out var cached))
-            {
-                _archiveCacheOrder.Remove(path);
-                _archiveCacheOrder.AddLast(path);
-                return cached;
-            }
-            var archive = LoadArchive(path);
-            _archiveCache[path] = archive;
-            _archiveCacheOrder.AddLast(path);
-            if (_archiveCacheOrder.Count > CachedArchiveShardLimit)
-            {
-                var oldest = _archiveCacheOrder.First!.Value;
-                _archiveCacheOrder.RemoveFirst();
-                _archiveCache.Remove(oldest);
-            }
-            return archive;
-        }
-    }
-
-    private void EvictArchive(string path)
-    {
-        lock (_archiveCacheGate)
-        {
-            _archiveCache.Remove(path);
-            _archiveCacheOrder.Remove(path);
-        }
-    }
-
-    /// <summary>
     /// Builds the archive index off the request path (AGT-3109). The card detail
     /// polls history every few seconds; without a warm index the first of those
     /// reads after a restart deserializes every shard while the others wait for
@@ -4529,12 +4622,7 @@ public sealed partial class AttemptAuthorityService
                 finally { Monitor.Exit(_archiveIndexBuildGate); }
             }
         }
-        fromDisk ??= new Dictionary<string, ArchiveIndexEntry>(StringComparer.OrdinalIgnoreCase);
-        if (_archiveWrites.IsEmpty) return fromDisk;
-        var merged = new Dictionary<string, ArchiveIndexEntry>(fromDisk, StringComparer.OrdinalIgnoreCase);
-        foreach (var (path, entry) in _archiveWrites)
-            merged[path] = entry;
-        return merged;
+        return MergeArchiveWrites(fromDisk);
     }
 
     private bool EnterArchiveIndexBuildGate()
@@ -4593,22 +4681,30 @@ public sealed partial class AttemptAuthorityService
         var runTaskKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var run in archive.RunAttempts)
             runTaskKeys.TryAdd(run.AttemptId, run.TaskKey);
+        var reviewTaskKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var review in archive.ReviewAttempts)
+            reviewTaskKeys.TryAdd(review.AttemptId, review.TaskKey);
 
         return new(
             archive.RunAttempts.Select(run => run.TaskKey)
                 .Concat(archive.ReviewAttempts.Select(review => review.TaskKey))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase),
             runTaskKeys,
-            archive.ReviewAttempts.Select(review => review.AttemptId).ToHashSet(StringComparer.OrdinalIgnoreCase),
+            reviewTaskKeys,
             DeliveryRefs(archive.RunAttempts, archive.ReviewAttempts).ToList());
     }
 
-    private AuthorityArchive LoadArchive(string path)
+    private AuthorityArchive LoadArchive(string path) => LoadArchive(path, out _);
+
+    /// <param name="textLength">Characters of the shard text, the basis of its cache size estimate.</param>
+    private AuthorityArchive LoadArchive(string path, out long textLength)
     {
         try
         {
+            var text = _readArchiveText(path);
+            textLength = text.Length;
             var archive = JsonSerializer.Deserialize<AuthorityArchive>(
-                _readArchiveText(path),
+                text,
                 JsonOptions) ?? new AuthorityArchive();
             if (archive.SchemaVersion < 0 || archive.SchemaVersion > ArchiveSchemaVersion)
                 throw new UnsupportedAuthoritySchemaException(archive.SchemaVersion);
@@ -4767,7 +4863,9 @@ public sealed partial class AttemptAuthorityService
         BackendName: lease.BackendName,
         ProcessId: lease.ProcessId,
         ClientId: lease.ClientId,
-        LeaseInstanceId: lease.LeaseInstanceId);
+        LeaseInstanceId: lease.LeaseInstanceId,
+        AdoptedByInstanceId: lease.AdoptedByInstanceId,
+        WorkerRelease: lease.WorkerRelease);
     private static ReviewSubjectDto ToDto(ReviewSubjectRecord subject) => new(
         SubjectId: subject.SubjectId,
         RepositoryId: subject.RepositoryId,
@@ -4968,7 +5066,7 @@ public sealed partial class AttemptAuthorityService
     private sealed record ArchiveIndexEntry(
         IReadOnlySet<string> TaskKeys,
         IReadOnlyDictionary<string, string> RunTaskKeys,
-        IReadOnlySet<string> ReviewIds,
+        IReadOnlyDictionary<string, string> ReviewTaskKeys,
         IReadOnlyList<AttemptIndexedDeliveryRef> DeliveryRefs);
 
     private sealed record TerminalAttemptReference(
@@ -4993,6 +5091,15 @@ public sealed partial class AttemptAuthorityService
         public int ProcessId { get; set; }
         public string? ClientId { get; set; }
         public string? LeaseInstanceId { get; set; }
+
+        /// <summary>
+        /// AGT-4805: the daemon instance that adopted this lease at registration
+        /// after the instance named by <see cref="ClientId"/> handed it off.
+        /// </summary>
+        public string? AdoptedByInstanceId { get; set; }
+
+        /// <summary>AGT-4805: release of the adopted worker process, as the adopter reported it.</summary>
+        public AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? WorkerRelease { get; set; }
     }
 
     private sealed class RunAttemptRecord
@@ -5171,7 +5278,8 @@ public sealed partial class AttemptAuthorityService
             SourceRunAttemptId = SourceRunAttemptId,
             TaskRequirementsHash = TaskRequirementsHash,
             ReviewPolicyHash = ReviewPolicyHash,
-            EvidenceDigestInputs = EvidenceDigestInputs,
+            // A cached payload is shared; each record gets its own list.
+            EvidenceDigestInputs = [.. EvidenceDigestInputs ?? []],
             RepositoryUrl = RepositoryUrl,
             ResultRef = ResultRef,
             CodingHostId = CodingHostId,
