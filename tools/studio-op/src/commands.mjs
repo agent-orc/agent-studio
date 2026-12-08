@@ -151,7 +151,8 @@ export const COMMANDS = {
     summary: 'Run the memory-only session signer under this OS user (login starts it automatically).',
     anonymous: true,
     spec: {},
-    run: async ctx => {
+    run: async (ctx, positionals) => {
+      if (positionals.length) throw usage('unexpected-argument', 'agent takes no arguments.');
       const agent = await serveAgent(ctx.configDir);
       return { data: { endpoint: agent.endpoint, keyThumbprint: agent.thumbprint }, text: `Signer listening at ${agent.endpoint}. Login starts its own session signer.` };
     },

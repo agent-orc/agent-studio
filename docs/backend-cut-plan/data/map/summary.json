@@ -1,0 +1,41 @@
+{
+  "consumers": {
+    "backend.Tests": {
+      "sourceFiles": 1523,
+      "backendReferenceReplaced": true,
+      "compilerErrors": 0,
+      "namesVisited": 970513,
+      "namesUnbound": 308,
+      "referencesIntoBackend": 196890
+    },
+    "runner.Tests": {
+      "sourceFiles": 219,
+      "backendReferenceReplaced": true,
+      "compilerErrors": 0,
+      "namesVisited": 132117,
+      "namesUnbound": 2,
+      "referencesIntoBackend": 131
+    }
+  },
+  "assembly": "OrchestratorApi",
+  "languageVersion": "14.0",
+  "sourceFiles": 2024,
+  "generatedFiles": 4,
+  "generatorsRun": true,
+  "metadataReferences": 346,
+  "compilerErrors": 0,
+  "namesVisited": 884178,
+  "namesBoundToSymbol": 884063,
+  "namesBoundToCandidate": 10,
+  "namesUnbound": 105,
+  "referencesToSourceSymbols": 291207,
+  "crossAreaReferences": 87947,
+  "timingsSeconds": {
+    "parse": 1.3525553,
+    "compilation": 25.6201186,
+    "diagnostics": 41.9417229,
+    "walk": 49.1342578,
+    "write": 49.5105114,
+    "consumers": 69.2363039
+  }
+}

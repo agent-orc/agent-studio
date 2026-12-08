@@ -262,25 +262,33 @@ public static class RemoteReviewContinuationProjection
         var repair = scanner.FindJob(id, source.WatchPath);
         if (repair is null)
         {
-            var created = mutations.CreateJob(new AgentStudio.Shared.CreateTaskRequest
+            var repairSource = source.Key ?? source.Id;
+            var brief = new AgentStudio.Tasks.CardBrief(
+                Summary: $"Review {entry.AttemptId} of {repairSource} spent the shared automatic allowance for review plan changes "
+                    + $"({reservation.Budget.Used} of {reservation.Budget.Allowed}). "
+                    + "This card repairs the verification configuration or preparation inputs so the review plan is stable again. "
+                    + $"The delivery of {repairSource} is preserved and is not accepted without verification.",
+                Goal: $"Restore a stable, runnable review plan for {repairSource}.",
+                Why: $"Source: {repairSource}.\n"
+                    + $"Review: {entry.AttemptId}. Plan commit: {reservation.PlanCommitSha ?? "unavailable"}.\n"
+                    + $"Immutable delivery: `{entry.Continuation?.Base?.Ref}` at `{reservation.DeliverySha}`.\n\n"
+                    + $"The shared automatic allowance is spent ({reservation.Budget.Used} of {reservation.Budget.Allowed}).\n\n"
+                    + entry.Report.Summary,
+                Do: "Diagnose target plan churn and repair the verification configuration or preparation inputs. "
+                    + "Use the platform-assigned base. Git and workspace mutations remain platform-owned. "
+                    + "Preserve the source delivery and its attempt fences.",
+                NotInThisCard: "Accepting the source without verification, or opening another merge round.",
+                Acceptance: "- The review plan of the source is stable and runnable.\n- The source delivery and its attempt fences are unchanged.");
+            var created = mutations.CreateJob(brief.Apply(new AgentStudio.Shared.CreateTaskRequest
             {
                 Id = id,
-                Title = $"Repair review plan configuration for {source.Key ?? source.Id}",
+                Title = $"Repair review plan configuration for {repairSource}",
                 WatchPath = source.WatchPath,
                 TargetState = TaskStates.Ready,
                 Agent = source.Agent, CliType = source.CliType, Model = source.Model,
                 ThinkingLevel = source.ThinkingLevel, OwnerClientId = source.OwnerClientId,
                 TaskType = TaskTypes.Bug, CreationSource = "review-plan-skew-repair", CreatedBy = "pipeline",
-                PromptMarkdown = $"# Repair review plan configuration\n\nSource: {source.Key ?? source.Id}.\n"
-                    + $"Review: {entry.AttemptId}. Plan commit: {reservation.PlanCommitSha ?? "unavailable"}.\n"
-                    + $"Immutable delivery: `{entry.Continuation?.Base?.Ref}` at `{reservation.DeliverySha}`.\n\n"
-                    + $"The shared automatic allowance is spent ({reservation.Budget.Used} of {reservation.Budget.Allowed}). "
-                    + "Diagnose target plan churn and repair the verification configuration or preparation inputs. "
-                    + "Use the platform-assigned base. Git and workspace mutations remain platform-owned. "
-                    + "Preserve the source delivery and its attempt fences. Restore a stable, runnable review plan; "
-                    + "do not accept the source without verification or open another merge round.\n\n"
-                    + entry.Report.Summary,
-            });
+            }));
             repair = scanner.FindJob(created ?? id, source.WatchPath);
         }
         if (repair is null) return null;

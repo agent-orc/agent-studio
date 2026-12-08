@@ -41,15 +41,16 @@ public sealed class GateHostMemoryTests : IDisposable
     }
 
     [Fact]
-    public async Task Undeclared_Studio_command_lists_match_pre_migration_admission()
+    public async Task Declared_Studio_stages_match_pre_migration_admission()
     {
         if (!OperatingSystem.IsLinux()) return;
         const long gib = GateHostMemory.GiB;
         var repository = RepositoryRoot.Find();
         var plan = VerifyCommandPlanner.Plan(repository, profile: null);
-        Assert.False(plan.HasStageDeclarations);
+        Assert.True(plan.HasStageDeclarations);
+        Assert.All(plan.Commands, command => Assert.NotNull(command.Stage?.Resources));
 
-        // Baseline from the AGT-4698 admission rules at the merge base.
+        // Baseline from the AGT-4698 central admission rules at the AGT-4720 merge base.
         // Entries follow commands.prepare, build, test and lint in project.yml.
         // Every backend test project (one, or one per area after the split of
         // AGT-4750) is admitted like the former backend test command.
@@ -63,54 +64,86 @@ public sealed class GateHostMemoryTests : IDisposable
             (16 * gib, null, 1), (16 * gib, null, 1), (16 * gib, null, 1), (gib, null, 30),
             (gib, null, 30),
         ];
-        var commands = new[] { (Command: plan.Prepare!, Stage: (ProjectExecutionStage?)null) }
-            .Concat(plan.Commands.Select(command => (command.Command, command.Stage))).ToArray();
+        var commands = new[] { (Command: plan.Prepare!, Verification: (VerifyCommand?)null) }
+            .Concat(plan.Commands.Select(command => (command.Command, (VerifyCommand?)command))).ToArray();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var memory = Memory();
         var after = new List<(long, string?, int)>();
-        foreach (var (command, stage) in commands)
+        foreach (var (command, verification) in commands)
         {
-            var admission = GateHostMemory.Request.Resolve(stage, command, null, allowExclusive: plan.HasStageDeclarations);
-            var environment = new Dictionary<string, string?>();
-            admission.ApplyEnvironment(environment, stage);
-            Assert.True(admission.CentralFallback);
+            var admission = GateHostMemory.Request.Resolve(plan, verification, command, stageMeasurement: false);
+            Assert.Equal(verification is null ? "central-fallback" : "declared", admission.Source);
             Assert.Null(admission.Resources?.MaxPerHost);
-            using var lease = await memory.AcquireAsync("studio", "legacy", null, admission.Resources, deadline.Token,
-                trackStage: false, centralFallback: admission.CentralFallback, legacyMeasuredCommand: admission.LegacyMeasuredCommand);
+            var environment = ProjectExecutionStagePolicy.MergeEnvironment(plan.Environment, admission.Stage);
+            using var lease = await Acquire(memory, plan, admission, deadline.Token);
             after.Add((lease.ReservedBytes, environment.GetValueOrDefault("GOMEMLIMIT"),
                 (int)(memory.CapacityBytes / lease.ReservedBytes)));
         }
         Assert.Equal(before, after);
 
+        // A shard shares the suite peak: 16 GiB cold, the 4 GiB floor, then peak plus 25 %.
         var backend = plan.Commands.First(command => command.Command.Contains("dotnet test backend.Tests/", StringComparison.Ordinal));
-        var backendFallback = GateHostMemory.Request.Resolve(null, backend.Command, null, allowExclusive: false);
-        using (var cold = await memory.AcquireAsync("studio", "legacy", null, backendFallback.Resources, deadline.Token,
-            trackStage: false, centralFallback: true, legacyMeasuredCommand: backendFallback.LegacyMeasuredCommand))
+        var shard = GateHostMemory.Request.Resolve(plan, backend, backend.Command + " --filter-shard 1", stageMeasurement: true);
+        using (var cold = await Acquire(memory, plan, shard, deadline.Token))
+        {
+            Assert.Equal(16 * gib, cold.ReservedBytes);
             await cold.RecordPeakAsync(gib, deadline.Token);
-        using (var floor = await memory.AcquireAsync("studio", "legacy", null, backendFallback.Resources, deadline.Token,
-            trackStage: false, centralFallback: true, legacyMeasuredCommand: backendFallback.LegacyMeasuredCommand))
+        }
+        using (var floor = await Acquire(memory, plan, shard, deadline.Token))
         {
             Assert.Equal(4 * gib, floor.ReservedBytes);
             await floor.RecordPeakAsync(8 * gib, deadline.Token);
         }
-        using var warm = await memory.AcquireAsync("studio", "legacy", null, backendFallback.Resources, deadline.Token,
-            trackStage: false, centralFallback: true, legacyMeasuredCommand: backendFallback.LegacyMeasuredCommand);
-        Assert.Equal(10 * gib, warm.ReservedBytes);
+        using (var warm = await Acquire(memory, plan, GateHostMemory.Request.Resolve(plan, backend, backend.Command, false), deadline.Token))
+            Assert.Equal(10 * gib, warm.ReservedBytes);
+
+        // Before, a narrowed .NET run kept a sample under its own command text.
+        var guard = GateHostMemory.Request.Resolve(plan, IntegrationBackendGuardCheck.Bound(plan),
+            IntegrationBackendGuardCheck.Command.Command, stageMeasurement: false);
+        Assert.Equal(backend.Stage, guard.Stage);
+        using (var coldGuard = await Acquire(memory, plan, guard, deadline.Token))
+        {
+            Assert.Equal(16 * gib, coldGuard.ReservedBytes);
+            await coldGuard.RecordPeakAsync(gib, deadline.Token);
+        }
+        using (var warmGuard = await Acquire(memory, plan, guard, deadline.Token))
+            Assert.Equal(4 * gib, warmGuard.ReservedBytes);
+
+        // A test project outside the command lists inherits the first declared .NET test stage.
+        var other = DeterministicTestScope.DotNetProjectCommand(plan, "other.Tests/Other.Tests.csproj", ["Other.Tests.SampleTests"])!;
+        var otherAdmission = GateHostMemory.Request.Resolve(plan, other, other.Command, stageMeasurement: false);
+        Assert.Equal(16 * gib, otherAdmission.Resources?.MemoryBytes);
+        Assert.Equal(other.Command, otherAdmission.Invocation);
+
+        // A command the platform adds without a declared source keeps the shared default.
+        var compose = new VerifyCommand(VerifyEcosystem.Custom, VerifyCommandKind.Test, "", "bash scripts/compose-render.sh");
+        Assert.Equal("central-fallback", GateHostMemory.Request.Resolve(plan, compose, compose.Command, false).Source);
     }
 
-    [Theory]
-    [InlineData("npm run build")]
-    [InlineData("dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build")]
-    public async Task Central_reservations_still_clamp_on_a_smaller_host(string command)
-    {
-        var memory = new GateHostMemory(Path.Combine(_root, "small"), 10 * GateHostMemory.GiB, [], _ => []);
-        var fallback = GateHostMemory.Request.Resolve(null, command, null, allowExclusive: true);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        using var lease = await memory.AcquireAsync("project", "legacy", null, fallback.Resources, deadline.Token,
-            trackStage: false, centralFallback: fallback.CentralFallback, legacyMeasuredCommand: fallback.LegacyMeasuredCommand);
+    private static Task<GateHostMemory.Lease> Acquire(GateHostMemory memory, VerifyPlan plan,
+        GateHostMemory.Request admission, CancellationToken ct)
+        => memory.AcquireAsync("studio", admission.Stage?.Id ?? "legacy",
+            admission.Stage is null ? null : plan.MeasurementRevision(admission.Stage), admission.Resources, ct,
+            trackStage: false, sharedDefault: admission.SharedDefault, invocation: admission.Invocation);
 
-        Assert.Equal(16 * GateHostMemory.GiB, lease.RequestedBytes);
-        Assert.Equal(memory.CapacityBytes, lease.ReservedBytes);
+    [Fact]
+    public async Task Undeclared_projects_take_the_shared_default_without_platform_classification()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var plan = new VerifyPlan(
+            [new(VerifyEcosystem.Node, VerifyCommandKind.Build, "", "npm run build"),
+             new(VerifyEcosystem.DotNet, VerifyCommandKind.Test, "", "dotnet test")],
+            VerifyPlan.SourceAutoDiscovery);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var memory = Memory();
+        foreach (var command in plan.Commands)
+        {
+            var admission = GateHostMemory.Request.Resolve(plan, command, command.Command, stageMeasurement: false);
+            Assert.Equal("central-fallback", admission.Source);
+            using var lease = await Acquire(memory, plan, admission, deadline.Token);
+            Assert.Equal(GateHostMemory.GiB, lease.ReservedBytes);
+            Assert.Empty(ProjectExecutionStagePolicy.MergeEnvironment(plan.Environment, admission.Stage));
+        }
     }
 
     [Fact]

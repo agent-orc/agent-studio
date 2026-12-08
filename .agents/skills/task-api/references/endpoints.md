@@ -118,6 +118,11 @@ Create a job. Body:
 }
 ```
 
+Write `summary` and `promptMarkdown` by the project's card-writing guide:
+`GET /api/projects/{projectName}/card-writing-guide` returns its effective
+`markdown`, `version` and `hash` (see the
+[card-writing guide contract](../../../../docs/system/contracts/card-writing-guide.md)).
+
 `agent` and `cliType` must be supported CLI values (`claude`, `codex`,
 `copilot`, or `gemini`) and should match. Do not use `agent: "human"` as a
 parking mechanism; choose a non-running lane instead.

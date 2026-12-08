@@ -61,6 +61,22 @@ public sealed partial class PostMergeIncidentService
     {
         var state = _store.Read(project.Id);
         var quarantine = _quarantines.Read(project.Id);
+        if (run.HasMissingEnvelopeEvidence())
+        {
+            var test = run.TestVerdicts?.FirstOrDefault()?.Test ?? TestEnvelope.CanaryName;
+            var facts = new RedTestTriageFacts(test, "receipt", RedTestCategory.Base)
+            { EnvelopeCanary = RedTestResult.Fail, IncidentFingerprint = run.Id };
+            var decision = MonolithTransitionAdapter.RedTestTriage(facts);
+            var envelopeReason = decision.Decisions.Single().Reason;
+            _guardian.Evaluate(project.Id, run, facts, decision, _clock.GetUtcNow(), run.Id + ":envelope");
+            if (laterRuns is null)
+                _store.SetDevelopDisposition(project.Id, state.LineStop is null ? "inconclusive" : "red", state.LineStop, run.Id);
+            _quarantines.Log(project.Id, new(run.Id + ":applied", nameof(RedTestTriagePolicy), "receipt.v1",
+                Digest(JsonSerializer.Serialize(run)), decision.Classification.ToString(), null,
+                [nameof(RedTestAction.MarkInconclusive)], [], LiftCondition, envelopeReason,
+                run.Id, run.TipSha, test, run.Id, SystemPrincipal, _clock.GetUtcNow()));
+            return;
+        }
         if (run.TestVerdicts is not null || run.Status == "green"
             && ((state.Incidents ?? []).Any(item => item.TestId is not null
                     && (item.ResolvedAtUtc is null || ResolvedOnReceipt(item, quarantine, run)))
@@ -85,6 +101,47 @@ public sealed partial class PostMergeIncidentService
             run.Failure?.Fingerprint ?? FallbackFingerprint(run), SystemPrincipal, _clock.GetUtcNow()));
     }
 
+    // Called with the per-project claim lock held, just like terminal receipt application.
+    internal void ReconcileEnvelopeLineStop(ProjectRecord project)
+    {
+        lock (_gate)
+        {
+            var state = _store.ReadReceiptEvidence(project.Id);
+            if (state.LineStop is null || state.ActiveRun is not null) return;
+            var latestMissingEnvelope = state.Runs.LastOrDefault(run => run.Status == "red"
+                && run.HasMissingEnvelopeEvidence());
+            if (latestMissingEnvelope is null) return;
+
+            var open = (state.Incidents ?? []).Where(incident => incident.ResolvedAtUtc is null).ToArray();
+            var stops = open.Where(incident => incident.TestId is null || incident.LineStopReason is not null).ToArray();
+            if (stops.Length == 0) return;
+            var journal = _quarantines.Read(project.Id).IncidentLog;
+            bool HasOnlyMissingEnvelopeEvidence(PostMergeIncident incident)
+            {
+                var evidence = state.Runs.Where(run => run.Status == "red"
+                    && run.FinishedAtUtc >= incident.FirstRedAtUtc
+                    && (run.Id == incident.LatestEvidenceRunId
+                        || journal.Any(log => log.RunId == run.Id && log.IncidentFingerprint == incident.Fingerprint
+                            && (incident.TestId is null || log.Test == incident.TestId))
+                        || incident.TestId is null && (run.Failure?.Fingerprint ?? FallbackFingerprint(run)) == incident.Fingerprint
+                        || incident.TestId is not null && run.TestVerdicts?.Any(test => test.Test == incident.TestId
+                            && test.Attempts.Any(attempt => attempt.Result == PostMergeTestResults.Fail)) == true)).ToArray();
+                return evidence.Any(run => run.FinishedAtUtc == incident.FirstRedAtUtc)
+                    && (incident.LatestEvidenceRunId is null || evidence.Any(run => run.Id == incident.LatestEvidenceRunId))
+                    && evidence.All(run => run.HasMissingEnvelopeEvidence());
+            }
+
+            var unsupported = open.Where(HasOnlyMissingEnvelopeEvidence).ToHashSet();
+            if (!stops.All(unsupported.Contains)) return;
+            var latest = state.Runs.Last(IsTriageReceipt);
+            var inconclusiveRunId = latest.Status == "green" && !latest.HasMissingEnvelopeEvidence()
+                ? null : latestMissingEnvelope.Id;
+            _store.WithdrawEnvelopeLineStop(project.Id, state, latestMissingEnvelope, inconclusiveRunId, unsupported, _clock.GetUtcNow());
+            foreach (var incident in unsupported)
+                GuardianClosed(project, GuardianIncidentKey(incident.TestId ?? "legacy", incident.Fingerprint, incident.FirstRedAtUtc));
+        }
+    }
+
     private static bool IsTriageReceipt(PostMergeRunRecord run) => run.Status is "red" or "green" or "inconclusive";
 
     private static bool IsReceiptDecision(string runId, PostMergeIncidentLogEntry log)
@@ -92,13 +149,14 @@ public sealed partial class PostMergeIncidentService
 
     private PostMergeRunRecord? ClockEvidence(ProjectRecord project, PostMergeProjectState state, PostMergeIncident incident)
     {
-        if (incident.LatestEvidenceRunId is { } runId) return state.Runs.LastOrDefault(run => run.Id == runId);
+        if (incident.LatestEvidenceRunId is { } runId)
+            return state.Runs.LastOrDefault(run => run.Id == runId && !run.HasMissingEnvelopeEvidence());
 
         // Early typed incidents have no evidence pointer. Use their applied test journal.
         var observed = _quarantines.Read(project.Id).IncidentLog.Where(log => log.Test == incident.TestId
             && log.IncidentFingerprint == incident.Fingerprint && IsReceiptDecision(log.RunId, log))
             .Select(log => log.RunId).ToHashSet(StringComparer.Ordinal);
-        return state.Runs.LastOrDefault(run => run.FinishedAtUtc >= incident.FirstRedAtUtc && observed.Contains(run.Id)
+        return state.Runs.LastOrDefault(run => run.FinishedAtUtc >= incident.FirstRedAtUtc && observed.Contains(run.Id) && !run.HasMissingEnvelopeEvidence()
             && run.TestVerdicts?.Any(test => test.Test == incident.TestId && test.Attempts.Count > 0) == true);
     }
 
@@ -511,7 +569,16 @@ public sealed partial class PostMergeIncidentService
             var principal = AgentStudio.Personas.LineGuardianStore.Principal(project.Id);
             var repair = current.Repair ?? _scanner.FindJob(draftId, project.StorageLocation)?.Id
                 ?? CreateTestRepair(project, draftId, current.Test, principal, MonolithTransitionAdapter.RedRepairDraftLane,
-                    $"Reproduce and repair {current.Test} using the recorded command and baseline. Keep changes scoped to the named failure.\n\n{evidence}");
+                    new CardBrief(
+                        Summary: $"The line guardian found test {current.Test} red on develop at {current.Run.TipSha} and drafted this repair. "
+                            + "Reproduce the failure with the recorded command and baseline, then repair it. "
+                            + "Changes stay scoped to the named failure.",
+                        Goal: $"Bring test {current.Test} back to green on develop.",
+                        Why: evidence,
+                        Do: $"Reproduce and repair {current.Test} using the recorded command and baseline. Keep changes scoped to the named failure.",
+                        NotInThisCard: "Other failing tests; each keeps its own repair card.",
+                        Acceptance: $"- Test {current.Test} passes on develop with the recorded command.\n"
+                            + "- The change is delivered through the normal review and integration pipeline."));
             return _guardian.RecordRecovery(project.Id, new(key, repair, current.Run.Id, dependency,
                 "linked", _clock.GetUtcNow(), Draft: repair == draftId));
         }
@@ -587,25 +654,23 @@ public sealed partial class PostMergeIncidentService
             return prior.Id;
         }
         var cardId = CreateTestRepair(project, repairId, test.Test, principal, MonolithTransitionAdapter.RedRepairCreationLane,
-            Prompt(project, run, _store.Read(project.Id).LastGreenSha, run.Failure,
-                proposeRevert ? RedDevelopRepairAction.Revert : RedDevelopRepairAction.FixForward, fingerprint)
-            + $"\nTest: {test.Test}\nInitial reasoning: medium\n");
+            Brief(project, run, _store.Read(project.Id).LastGreenSha, run.Failure,
+                proposeRevert ? RedDevelopRepairAction.Revert : RedDevelopRepairAction.FixForward, fingerprint, test.Test));
         _states.SetOrderInLane(cardId, project.StorageLocation, 0);
         return cardId;
     }
 
     private string CreateTestRepair(ProjectRecord project, string id, string test, string principal,
-        string lane, string prompt)
+        string lane, CardBrief brief)
     {
         var route = RepairRoute(project, RedTestModelRung.Medium);
-        return _mutations.CreatePostMergeTestRepair(project.Id, new AgentStudio.Shared.CreateTaskRequest
+        return _mutations.CreatePostMergeTestRepair(project.Id, brief.Apply(new AgentStudio.Shared.CreateTaskRequest
         {
             Id = id, Title = "Repair red test: " + test, TargetState = lane, TaskType = TaskTypes.Bug,
             Order = 0, CreatedBy = principal,
             CliType = route.Cli, Agent = route.Cli, Model = route.Model, ThinkingLevel = route.Thinking,
             ModelExplicit = true, ThinkingLevelExplicit = true,
-            PromptMarkdown = prompt,
-        }) ?? throw new InvalidOperationException("The red-test repair card could not be created.");
+        })) ?? throw new InvalidOperationException("The red-test repair card could not be created.");
     }
 
     private ModelRoutingTier RepairTier(RedTestModelRung rung)
@@ -672,7 +737,7 @@ public sealed partial class PostMergeIncidentService
             var outcome = test is not null ? Result(test.Attempts.LastOrDefault(attempt => attempt.Sha == run.TipSha
                     && attempt.Phase is PostMergeRunPhases.Initial or PostMergeRunPhases.Repeat)?.Result)
                 : suiteVerdicts.All(verdict => verdict.ExitCode == 0) ? RedTestResult.Pass : RedTestResult.Unknown;
-            result.Add((run.Id, new(outcome, run.EnvelopeCanaryPassed != false && EnvelopeMatches(run,
+            result.Add((run.Id, new(outcome, !run.HasMissingEnvelopeEvidence() && EnvelopeMatches(run,
                 observations.FirstOrDefault(previous => previous.Id == entry.EvidenceRunIds.FirstOrDefault())),
                 ContainsRepair(project, entry.Card, run.TipSha))));
             if (result.Count == 2) break;

@@ -1,0 +1,83 @@
+<svg viewBox="0 0 960 720" role="img" aria-labelledby="graph-after-title graph-after-desc" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<title id="graph-after-title">Target backend projects</title>
+<desc id="graph-after-desc">Target projects from top to bottom: the Host as composition root; the Apps project and seven consumer projects; AgentStudio.Features with Runner, Operator, Tokens, Docs, Management, Deploy and Magazine; AgentStudio.Pipeline; AgentStudio.Tasks; the Git, Security and Cli libraries; AgentStudio.Platform; AgentStudio.Shared. Every project references only projects below it.</desc>
+<g><title>OrchestratorApi (Host): 3,987 lines</title><rect x="24.0" y="16" width="912.0" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="480.0" y="40" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">OrchestratorApi (Host)</text>
+<text x="480.0" y="58" text-anchor="middle" font-size="12" fill="var(--article-muted)">4.0k lines</text>
+</g>
+<path d="M480 85 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 97 h10 l-5 6 z" fill="var(--article-link)"/>
+<g><title>AgentStudio.Apps: 16,654 lines: Admin, Companion, Connector, Conversation, DemoReplay, Design, GitHubApp, HostSetup, ProjectChat, ProjectGraph, Projection, Proposals, Publishing, Readiness, Search, Tags</title><rect x="24.0" y="104" width="152.0" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="100.0" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Apps</text>
+<text x="100.0" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">16.7k lines</text>
+</g>
+<g><title>AgentStudio.Drift: 7,129 lines</title><rect x="184.0" y="104" width="96.7" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="232.3" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Drift</text>
+<text x="232.3" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">7.1k lines</text>
+</g>
+<g><title>AgentStudio.Supervisor: 3,909 lines</title><rect x="288.6" y="104" width="95.7" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="336.5" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Supervisor</text>
+<text x="336.5" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">3.9k lines</text>
+</g>
+<g><title>AgentStudio.Watcher: 5,527 lines</title><rect x="392.3" y="104" width="95.7" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="440.2" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Watcher</text>
+<text x="440.2" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">5.5k lines</text>
+</g>
+<g><title>AgentStudio.Analysis: 3,663 lines</title><rect x="496.0" y="104" width="95.7" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="543.9" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Analysis</text>
+<text x="543.9" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">3.7k lines</text>
+</g>
+<g><title>AgentStudio.Dispatch: 3,279 lines</title><rect x="599.7" y="104" width="95.7" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="647.6" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Dispatch</text>
+<text x="647.6" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">3.3k lines</text>
+</g>
+<g><title>AgentStudio.Orchestrator: 3,100 lines</title><rect x="703.4" y="104" width="95.7" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="751.3" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Orchestrator</text>
+<text x="751.3" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">3.1k lines</text>
+</g>
+<g><title>AgentStudio.Personas: 10,814 lines</title><rect x="807.1" y="104" width="120.9" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="867.6" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Personas</text>
+<text x="867.6" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">10.8k lines</text>
+</g>
+<path d="M480 173 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 185 h10 l-5 6 z" fill="var(--article-link)"/>
+<g><title>AgentStudio.Features: 169,606 lines: Deploy, Docs, Magazine, Management, Operator, Runner, Tokens</title><rect x="24.0" y="192" width="912.0" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="480.0" y="216" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Features</text>
+<text x="480.0" y="234" text-anchor="middle" font-size="12" fill="var(--article-muted)">169.6k lines</text>
+<text x="480.0" y="250" text-anchor="middle" font-size="10.5" fill="var(--article-faint)">Runner, Docs, Management, Operator, Deploy, Tokens, Magazine</text>
+</g>
+<path d="M480 261 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 273 h10 l-5 6 z" fill="var(--article-link)"/>
+<g><title>AgentStudio.Pipeline: 86,025 lines: Pipeline, Review</title><rect x="24.0" y="280" width="912.0" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="480.0" y="304" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Pipeline</text>
+<text x="480.0" y="322" text-anchor="middle" font-size="12" fill="var(--article-muted)">86.0k lines</text>
+<text x="480.0" y="338" text-anchor="middle" font-size="10.5" fill="var(--article-faint)">Pipeline, Review</text>
+</g>
+<path d="M480 349 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 361 h10 l-5 6 z" fill="var(--article-link)"/>
+<g><title>AgentStudio.Tasks: 84,818 lines: Projects, Registry, Tasks</title><rect x="24.0" y="368" width="912.0" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="480.0" y="392" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Tasks</text>
+<text x="480.0" y="410" text-anchor="middle" font-size="12" fill="var(--article-muted)">84.8k lines</text>
+<text x="480.0" y="426" text-anchor="middle" font-size="10.5" fill="var(--article-faint)">Tasks, Projects, Registry</text>
+</g>
+<path d="M480 437 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 449 h10 l-5 6 z" fill="var(--article-link)"/>
+<g><title>AgentStudio.Git: 30,080 lines</title><rect x="24.0" y="456" width="336.9" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="192.5" y="480" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Git</text>
+<text x="192.5" y="498" text-anchor="middle" font-size="12" fill="var(--article-muted)">30.1k lines</text>
+</g>
+<g><title>AgentStudio.Security: 21,143 lines</title><rect x="368.9" y="456" width="281.2" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="509.5" y="480" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Security</text>
+<text x="509.5" y="498" text-anchor="middle" font-size="12" fill="var(--article-muted)">21.1k lines</text>
+</g>
+<g><title>AgentStudio.Cli: 19,534 lines</title><rect x="658.1" y="456" width="269.9" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="793.0" y="480" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Cli</text>
+<text x="793.0" y="498" text-anchor="middle" font-size="12" fill="var(--article-muted)">19.5k lines</text>
+</g>
+<path d="M480 525 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 537 h10 l-5 6 z" fill="var(--article-link)"/>
+<g><title>AgentStudio.Platform: 27,141 lines: AdHoc, Areas, Bus, Clients, Configuration, Diagnostics, ExecutionPreparation, GeneratedFiles, Persistence, Prompts, QualityStudio, Quota, RegressionRadar, Runtime, Secrets, State, TaskAccess, Telemetry, TestRuns</title><rect x="24.0" y="544" width="912.0" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="480.0" y="568" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Platform</text>
+<text x="480.0" y="586" text-anchor="middle" font-size="12" fill="var(--article-muted)">27.1k lines</text>
+<text x="480.0" y="602" text-anchor="middle" font-size="10.5" fill="var(--article-faint)">Diagnostics, Telemetry, Secrets, Prompts, Bus, Clients, TestRuns, Runtime, TaskAccess, Quota, Configuration, ...</text>
+</g>
+<path d="M480 613 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 625 h10 l-5 6 z" fill="var(--article-link)"/>
+<g><title>AgentStudio.Shared: 19,214 lines</title><rect x="24.0" y="632" width="912.0" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="480.0" y="656" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Shared</text>
+<text x="480.0" y="674" text-anchor="middle" font-size="12" fill="var(--article-muted)">19.2k lines</text>
+</g>
+</svg>

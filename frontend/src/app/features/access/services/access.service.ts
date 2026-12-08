@@ -19,6 +19,7 @@ import type {
   ServiceAccount,
 } from '../models/access.model';
 import { RUN_HOST_SCOPE, withRepositoryAccess } from '../models/access.model';
+import type { ApiTokenRole, CreatedApiToken } from '../models/api-token.model';
 
 const IAM = '/api/auth/iam';
 
@@ -108,6 +109,11 @@ export class AccessService {
   createToken(accountId: string, name: string, expiresAt: string | null): Promise<OneTimeServiceAccountToken | null> {
     return this.mutate(this.http.post<OneTimeServiceAccountToken>(
       `${IAM}/service-accounts/${encodeURIComponent(accountId)}/tokens`, { name, expiresAt }));
+  }
+
+  /** An API token for a tool (AGT-4748): the secret comes back once; the overview reloads with its service account. */
+  createApiToken(name: string, role: ApiTokenRole, projects: readonly string[], expiresAt: string): Promise<CreatedApiToken | null> {
+    return this.mutate(this.http.post<CreatedApiToken>('/api/auth/api-tokens', { name, role, projects, expiresAt }));
   }
 
   revokeToken(accountId: string, tokenId: string): Promise<unknown> {

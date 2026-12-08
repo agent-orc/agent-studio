@@ -46,6 +46,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Equal(CliTypes.Codex, created.CliType);
         Assert.Equal(ModelIds.Gpt62Sol, created.Model);
         Assert.Equal("medium", created.ThinkingLevel);
+        CardBriefAssert.HasSummaryAndSections(created);
         Assert.Null(opened.RedMinutes);
         if (noRelevantMerges)
         {
@@ -298,6 +299,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Null(store.Read(project.Id).LineStop);
         var repair = scanner.FindJob(entry.Card, project.StorageLocation)!;
         Assert.Equal("Repair red test: Demo.Tests.Fails", repair.Title);
+        CardBriefAssert.HasSummaryAndSections(repair);
         Assert.Equal(CliTypes.Codex, repair.CliType);
         Assert.Equal(ModelIds.Gpt62Sol, repair.Model);
         Assert.Equal("medium", repair.ThinkingLevel);
@@ -539,6 +541,35 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.NotNull(store.Read(project.Id).LineStop);
         Assert.Empty(store.Read(project.Id).Incidents!.SelectMany(item => item.OwnerQuestions));
         Assert.Contains(Quarantines(store).Read(project.Id).IncidentLog, log => log.Actions.Contains("LineStop"));
+    }
+
+    [Theory]
+    [InlineData("command")]
+    [InlineData("per-test")]
+    [InlineData("failure-list")]
+    [InlineData("host-report")]
+    public void Missing_reference_envelope_disqualifies_the_whole_receipt(string source)
+    {
+        const string canary = "OrchestratorApi.Tests.TestEnvelopeCanaryTests.Test_process_has_the_declared_envelope";
+        var (project, _, _, _, _, store, service) = Setup();
+        var red = TypedRed(category: "base");
+        red = source switch
+        {
+            "command" => red with { Verdicts = [new("dotnet test", 1, false, FailedTests: [canary])] },
+            "per-test" => red with { TestVerdicts = [.. red.TestVerdicts!, TypedRed("base", canary).TestVerdicts![0]] },
+            "failure-list" => red with { Failure = red.Failure! with { FailingTests = [canary] }, TestVerdicts = null },
+            _ => red with { EnvelopeCanaryPassed = false },
+        };
+        Record(store, service, project, red);
+        var state = store.Read(project.Id);
+        Assert.Equal("inconclusive", state.DevelopState);
+        Assert.Equal("Run had no reference envelope.", state.InconclusiveReason);
+        Assert.Null(state.LineStop);
+        Assert.Null(state.LastWindowTipSha);
+        Assert.Empty(state.Incidents!);
+        Assert.Empty(service.ActiveQuarantines(project));
+        Assert.False(new AgentStudio.OrchestrationDecisions.PostMergeVerification(Tip, "window").IsMeasuredBy(red));
+        Assert.Null(PostMergeCoveragePolicy.LastMeasurement(state));
     }
 
     [Fact]
