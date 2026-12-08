@@ -125,10 +125,10 @@ public static class CodingCapacityProjection
                     + (holds.Length == 0 ? "; awaiting pickup progress." : $": {string.Join("; ", holds)}.")
             : heads.Any(head => head.State != "waiting")
                 ? string.Join("; ", heads.Where(head => head.State != "waiting").Select(head => $"{head.CardKey} is {head.State} and holds {head.CardsBehind} cards")) + "; resolve these chain heads."
-            : claimable == 0 && cards.SelectMany(card => card.Blocks).FirstOrDefault(block => block.Class != "dependency") is { } block
-                ? $"No claimable card: {block.Class} ({block.Reason}); inspect the blocked cards."
-            : claimable == 0 && cards.SelectMany(card => card.Blocks).FirstOrDefault() is { } dependency
-                ? $"No claimable card: dependency ({dependency.Reason}); resolve the dependency or plan independent cards."
+            : claimable == 0 && cards.SelectMany(card => card.Blocks).OrderBy(CauseRank).FirstOrDefault() is { } block
+                ? block.Class == "dependency"
+                    ? $"No claimable card: dependency ({block.Reason}); resolve the dependency or plan independent cards."
+                    : $"No claimable card: {block.Class} ({block.Reason}); inspect the blocked cards."
             : width < ready.Length
                 ? $"{width} chains: at most {width} cards can run; plan independent cards."
                 : $"{claimable} claimable cards for {free} free slots; plan more cards.";
@@ -248,6 +248,13 @@ public static class CodingCapacityProjection
                 return new CapacitySubscription(snapshot.CliType, snapshot.SubscriptionKey, window.Label,
                     window.UsedPct, elapsed, left, window.ResetAt, status);
             })).ToArray();
+
+    /// <summary>
+    /// Cause order of a stalled pool (AGT-4734): another block first, then a dependency wait, and a
+    /// stale preflight proof last, because the proof goes stale whenever nothing is claimable.
+    /// </summary>
+    private static int CauseRank(CapacityBlock block)
+        => block.Class == "dependency" ? 1 : CapacityClaimability.IsStalePreflight(block) ? 2 : 0;
 
     public static string Key(TaskInfo task) => task.Key ?? (task.TaskKey.Length > 0 ? task.TaskKey : task.Id);
 }

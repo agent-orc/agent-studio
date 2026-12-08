@@ -26,5 +26,9 @@
       "note": "The Dossier host and decision flow represented by this July prototype landed in product code, while its project-state specimen is preserved as design history in the original mockup."
     }
   ],
-  "key": "AGT-W62"
+  "key": "AGT-W62",
+  "tags": [
+    "dossiers-and-documentation"
+  ],
+  "taggingStatus": "tagged"
 }

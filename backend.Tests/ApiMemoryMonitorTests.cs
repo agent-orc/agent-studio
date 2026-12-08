@@ -201,6 +201,40 @@ public sealed class ApiMemoryMonitorTests : IDisposable
         Assert.Null(AgentStudio.Pipeline.GateHostMemory.ReadProcessLimit(_ => []));
     }
 
+    /// <summary>AGT-4799: the reading lists every bounded cache with its entries, bytes and limit.</summary>
+    [Fact]
+    public async Task Snapshot_lists_the_bounded_caches_with_their_size_and_limit()
+    {
+        var caches = new List<BoundedCacheReading>
+        {
+            new("AttemptAuthorityService", "review-subjects", 120, 3L * 1024 * 1024, 64L * 1024 * 1024, null,
+                "attempt-authority.subjects/<digest>.json"),
+            new("AgentMessageBusStore", "window:agent-taskboard", 4_000, 9L * 1024 * 1024, null, 50_000,
+                "older day files under logs/bus/<project>/"),
+        };
+        var monitor = new ApiMemoryMonitor(new CapturingLogger(), new FakeTimeProvider(T0), Thresholds,
+            () => Sample(8 * GiB), Consumers, (_, _) => Task.FromResult(true), () => caches);
+        await monitor.ObserveAsync(CancellationToken.None);
+
+        var snapshot = monitor.Snapshot();
+
+        Assert.Equal(caches, snapshot.BoundedCaches);
+        var json = System.Text.Json.JsonSerializer.Serialize(snapshot,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        Assert.Contains("\"boundedCaches\":[{\"owner\":\"AttemptAuthorityService\",\"cache\":\"review-subjects\",\"entries\":120", json);
+        Assert.Empty(NewMonitor(new CapturingLogger(), new FakeTimeProvider(T0), () => GiB, []).Snapshot().BoundedCaches);
+    }
+
+    [Fact]
+    public void Snapshot_survives_a_failing_cache_reading()
+    {
+        var logger = new CapturingLogger();
+        var monitor = new ApiMemoryMonitor(logger, new FakeTimeProvider(T0), Thresholds, () => Sample(GiB), Consumers,
+            (_, _) => Task.FromResult(true), () => throw new InvalidOperationException("census"));
+
+        Assert.Empty(monitor.Snapshot().BoundedCaches);
+    }
+
     private static ApiMemoryMonitor NewMonitor(CapturingLogger logger, FakeTimeProvider time, Func<long> used,
         List<ApiMemoryCrossing> sent)
         => new(logger, time, Thresholds, () => Sample(used()), Consumers, (crossing, _) =>

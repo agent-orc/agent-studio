@@ -309,5 +309,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Archived on 6 December 2026 (AGT-4757). AGT-W3470 is the umbrella for rule and skill delivery and reconciles the AGT-3465 criteria (SL-D2). The measurements of this Dossier stay as evidence."
     }
-  ]
+  ],
+  "tags": [
+    "gates-and-review",
+    "quality"
+  ],
+  "taggingStatus": "tagged"
 }

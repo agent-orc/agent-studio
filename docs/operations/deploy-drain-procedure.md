@@ -79,13 +79,13 @@ role already has a registered client identity use the normal guided flow.
 ## Order
 
 1. **Drain every work host.** For each runner identity a coding or review host
-   runs (`drainClients` in the manifest), `studio-op host drain <client-id>`
-   sets the server-side drain. A drained runner identity gets no new coding
+   runs (`drainClients` in the manifest), `studio-op host drain <runner>`
+   (the runner name or its id, see `studio-op hosts`) sets the server-side drain. A drained runner identity gets no new coding
    lease (`runner is draining`) and no new review (`executor-draining`).
    Running work continues and keeps renewing its lease.
 2. **Wait for a quiet point**, polling every `quietPoint.pollSeconds` until
    `quietPoint.deadlineSeconds` (default 45 minutes). The point is quiet when:
-   - no drained host still runs a review (`studio-op host status <client-id>`
+   - no drained host still runs a review (`studio-op host status <runner>`
      lists its leased attempts; coding runs may continue, the replacement
      daemon adopts them);
    - no batch is in its first `batchFirstMinutes` (formed, assembling,
@@ -102,7 +102,7 @@ role already has a registered client identity use the normal guided flow.
    switch.
 4. **Switch the server**, then the engine.
 5. **Update the hosts one at a time.** Each coding host is installed, checked
-   and model-probed, then resumed (`studio-op host resume <client-id>`). Each
+   and model-probed, then resumed (`studio-op host resume <runner>`). Each
    review host is rebuilt, checked idle, recreated and verified, then resumed.
    A host never claims on the old release after the server switched, and never
    claims before its own update is verified.
@@ -153,7 +153,7 @@ studio-op host status kori-review-2     # repeat until "drained" for every revie
 studio-op preflight deploy              # repeat until clear
 studio-op triage                        # no batch formed, assembling, green or publishing
 # deploy the server, then each host; after each host is verified:
-studio-op host resume <client-id>
+studio-op host resume <runner>
 ```
 
 The identities above are examples; use the runner ids your installation shows

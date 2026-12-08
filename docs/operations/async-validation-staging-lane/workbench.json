@@ -52,5 +52,11 @@
       "reviewedBy": "AGT-4757",
       "note": "Archived on 2026-12-06. Content lives on in the Gates Dossier AGT-W59. Built: gate verdict cache (GateResultCache, IntegrationGateReceipts) and affected verify plan (ProjectAffectedVerifyPlanner). The staging lane was never built; testing strategy \"fast\" (20./22.11., AGT-3965) covers it with post-merge checks."
     }
-  ]
+  ],
+  "tags": [
+    "gates-and-review",
+    "testing",
+    "performance"
+  ],
+  "taggingStatus": "tagged"
 }

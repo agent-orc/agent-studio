@@ -6,8 +6,8 @@ import { usage } from './args.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { certifySession } from './device-key.mjs';
 import { renderQr } from './qr.mjs';
-import { AGENT_FILE, activeAgent, agentCall, startAgent, digest } from './agent.mjs';
-import { ORIGIN_SUFFIX, writeWindowsPrivateFile } from './credential.mjs';
+import { AGENT_FILE, activeAgent, agentCall, signFromAgent, startAgent, digest } from './agent.mjs';
+import { ORIGIN_SUFFIX, credentialFile, writeWindowsPrivateFile } from './credential.mjs';
 import { OperationError, failure } from './studio.mjs';
 
 export { keyThumbprint } from './agent.mjs';
@@ -26,6 +26,9 @@ const MAX_LABEL_LENGTH = 64;
 /** Printed before the code when login runs without --agent: the Owner cannot confirm a sign-in while no operator agent exists. */
 export const NO_AGENT_HINT = 'No --agent given. Confirming needs an operator agent; if none exists yet, create one in Settings > Access > Operator agents, then run studio-op login --agent "<name>".';
 const UNREACHABLE_RETRIES = 5;
+/** Printed by login and auth status when Studio refuses an operator session's reads with 403 (AGT-4734). */
+export const ROLE_BINDING_HINT = 'Studio refused the read with 403: the operator agent has no role binding that grants it. '
+  + 'The Owner adds one in Settings > Access > Role bindings: role Operator agent, workspace scope.';
 
 /** Creates a private file and replaces the destination atomically. */
 export function writePrivateFile(file, text) {
@@ -51,11 +54,32 @@ export function defaultDeviceLabel() {
   return `${user}@${os.hostname() || 'machine'}`.slice(0, MAX_LABEL_LENGTH);
 }
 
-/** Points studio-op.json at the session file, keeping the other keys. */
-function selectSessionCredential(configDir, config) {
-  if (config.credential === SESSION_FILE) return false;
-  writePrivateFile(path.join(configDir, 'studio-op.json'), `${JSON.stringify({ ...config, credential: SESSION_FILE }, null, 2)}\n`);
-  return true;
+/**
+ * Makes the session the active credential of the config file in use, the
+ * default studio-op.json or the one --config or STUDIO_OP_CONFIG names: sets
+ * "credential" and removes "tokenFile", which outranks "credential"
+ * (AGT-4734). The other keys stay as written; a relative path stays relative.
+ */
+function selectSessionCredential(configFile) {
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(configFile, 'utf8')); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const { tokenFile, ...kept } = saved;
+  if (saved.credential === SESSION_FILE && tokenFile === undefined) return { updated: false, removedTokenFile: null, config: saved };
+  const config = { ...kept, credential: SESSION_FILE };
+  writePrivateFile(configFile, `${JSON.stringify(config, null, 2)}\n`);
+  return { updated: true, removedTokenFile: tokenFile ?? null, config };
+}
+
+/** Reads with the new session once; a 403 means the operator agent has no role binding. Advisory only. */
+async function probeRoleBinding(ctx, token) {
+  try {
+    const target = ctx.client.url('/api/operator/decisions', { limit: 1 });
+    const proof = await signFromAgent(ctx.configDir, token, 'GET', target);
+    const answer = await ctx.client.send('GET', '/api/operator/decisions', { query: { limit: 1 },
+      headers: { Authorization: `Bearer ${token}`, ...(proof ? { DPoP: proof } : {}) } });
+    return answer.status === 403 ? 'missing' : answer.status >= 200 && answer.status < 300 ? 'present' : 'unknown';
+  } catch { return 'unknown'; }
 }
 
 const sleep = (ms, signal) => new Promise(resolve => {
@@ -74,6 +98,11 @@ export async function login(ctx, options, { wait = sleep, now = () => Date.now()
     throw usage('invalid-option', `--label must be 1 to ${MAX_LABEL_LENGTH} printable characters.`);
   const lifetimeHours = options.lifetime === undefined ? null : ({ '8h': 8, '24h': 24, '7d': 168, '30d': 720 })[options.lifetime];
   if (lifetimeHours === undefined) throw usage('invalid-option', '--lifetime must be 8h, 24h, 7d or 30d.');
+  // A token from the environment or --token-file outranks every config credential: the new
+  // session would be written but never used. Refuse before the Owner confirms anything.
+  if (ctx.tokenOverride)
+    throw usage('login-credential-outranked', `${ctx.tokenOverride} outranks the operator session that login would write, so studio-op would keep using that token. `
+      + `Run studio-op login without ${ctx.tokenOverride.startsWith('--') ? 'that option' : 'that variable set'}.`);
   const key = await agentFactory(ctx.configDir);
   let attached = false;
   try {
@@ -179,17 +208,30 @@ export async function login(ctx, options, { wait = sleep, now = () => Date.now()
           writePrivateFile(`${file}${ORIGIN_SUFFIX}`, `${ctx.client.base.origin}\n`);
           attached = true;
           if (previous) await agentCall(previous.endpoint, { operation: 'stop' }).catch(() => {});
-          const configUpdated = selectSessionCredential(ctx.configDir, ctx.config);
+          const configFile = ctx.configFile ?? path.join(ctx.configDir, 'studio-op.json');
+          const selection = selectSessionCredential(configFile);
+          // Read the selection back the way every later command does; never report a switch that did not happen.
+          const active = credentialFile(ctx.home, selection.config, ctx.configDir);
+          if (path.resolve(active.file) !== path.resolve(file))
+            throw new OperationError('login-credential-not-active',
+              `The session is in ${file}, but ${configFile} still selects ${active.file}. Set "credential": "operator-session" there and remove "tokenFile".`,
+              { exitCode: EXIT.FAILURE });
+          const roleBinding = await probeRoleBinding(ctx, body.token);
+          if (roleBinding === 'missing') ctx.output.note(ROLE_BINDING_HINT);
           const mode = process.platform === 'win32' ? null : '600';
           const data = {
             operatorAgentId: body.operatorAgentId, sessionId: body.sessionId, actor: body.actor, delegatedBy: body.delegatedBy,
             expiresAt: body.expiresAt, chosenEnd: body.chosenEnd, idleEnd: body.idleEnd, classes: body.classes ?? [], keyThumbprint: body.keyThumbprint ?? key.thumbprint,
-            bindingKind: body.bindingKind ?? 'memory', deviceLabel: label, file, origin: ctx.client.base.origin, mode, configUpdated,
+            bindingKind: body.bindingKind ?? 'memory', deviceLabel: label, file, origin: ctx.client.base.origin, mode,
+            configUpdated: selection.updated, configFile, removedTokenFile: selection.removedTokenFile,
+            activeCredential: { name: active.name, file: active.file }, roleBinding,
           };
           return { data, text: [
             `Signed in as ${body.actor}, delegated by ${body.delegatedBy}, ${body.chosenEnd === null ? 'until revoked' : `until ${body.chosenEnd ?? body.expiresAt}`}.`,
             `Session written to ${file} (${mode ? `mode ${mode}` : 'owner-only ACL'}), bound to ${ctx.client.base.origin}.`,
-            configUpdated ? 'studio-op.json now selects the operator-session file.' : null,
+            `Active credential: operator-session (${active.file}), selected in ${configFile}.`,
+            selection.removedTokenFile ? `Removed "tokenFile": "${selection.removedTokenFile}" from ${configFile}; it outranked the session. Put it back to use that token again.` : null,
+            roleBinding === 'missing' ? ROLE_BINDING_HINT : null,
             (body.classes ?? []).length ? `Action classes recorded: ${body.classes.join(', ')}.` : null,
             'Check it with: studio-op auth status',
           ].filter(Boolean).join('\n') };

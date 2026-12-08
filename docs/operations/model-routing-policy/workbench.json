@@ -36,5 +36,9 @@
       "reviewedBy": "AGT-4757",
       "note": "Archived on 6 December 2026 (AGT-4757). The band table and the Opus 5 and Sonnet 5 ladders describe the state of August 2026. Current routing is the model selection service (AGT-W3457), the planned economy dial (AGT-W3462) and the Codex-only requirement (AGT-4729)."
     }
-  ]
+  ],
+  "tags": [
+    "token-economy"
+  ],
+  "taggingStatus": "tagged"
 }

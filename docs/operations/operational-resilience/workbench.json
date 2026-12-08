@@ -67,5 +67,11 @@
       "note": "Operator review: AGT-W42 is consolidated into AGT-W57 Delivery chain Dossier; section 7 maps its durable knowledge. No archive artefact is needed."
     }
   ],
-  "statusReason": "Synthesis of eleven failure classes from August and September 2026, consolidated into AGT-W57 section 7 by operator review of 2026-09-25 (2026-12-06, AGT-4757)"
+  "statusReason": "Synthesis of eleven failure classes from August and September 2026, consolidated into AGT-W57 section 7 by operator review of 2026-09-25 (2026-12-06, AGT-4757)",
+  "tags": [
+    "execution-and-runner",
+    "reliability",
+    "incident"
+  ],
+  "taggingStatus": "tagged"
 }

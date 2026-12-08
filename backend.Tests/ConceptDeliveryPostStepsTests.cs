@@ -1,6 +1,10 @@
 using System.Diagnostics;
 using System.Text.Json;
+using AgentStudio.Clients;
+using AgentStudio.Docs;
+using AgentStudio.Git;
 using AgentStudio.Pipeline;
+using AgentStudio.Registry;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -29,6 +33,7 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
     private readonly GitService _git;
     private readonly PipelineExecutionLog _pipeline;
     private readonly ConceptDeliveryPostSteps _steps;
+    private readonly ConceptDeliveryPostSteps _stepsWithPromotion;
 
     public ConceptDeliveryPostStepsTests()
     {
@@ -39,6 +44,7 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
             Directory.CreateDirectory(Path.Combine(_taskStore, state));
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
+            ["TaskRepository"] = _root,
             ["WatchPaths:0:Name"] = "Project",
             ["WatchPaths:0:Path"] = _taskStore,
             ["WatchPaths:0:RootPath"] = _repository,
@@ -56,6 +62,23 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
             _pipeline,
             new TimelineLog(NullLogger<TimelineLog>.Instance),
             NullLogger<ConceptDeliveryPostSteps>.Instance);
+        var clients = new ClientIdentityStore(config, NullLogger<ClientIdentityStore>.Instance);
+        clients.EnsureLoaded();
+        var mutations = new TaskMutationService(_scanner, clients,
+            new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance),
+            new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance), NullLogger<TaskMutationService>.Instance);
+        var promotion = new ConceptPromotionService(_scanner, mutations,
+            new ManagedRepositoryMutationService(_git),
+            new WorkbenchChangeNotifier(NullLogger<WorkbenchChangeNotifier>.Instance),
+            NullLogger<ConceptPromotionService>.Instance,
+            _pipeline);
+        _stepsWithPromotion = new ConceptDeliveryPostSteps(
+            _git,
+            _scanner,
+            _pipeline,
+            new TimelineLog(NullLogger<TimelineLog>.Instance),
+            NullLogger<ConceptDeliveryPostSteps>.Instance,
+            promotion: promotion);
     }
 
     public void Dispose()
@@ -235,6 +258,110 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
         Assert.Null(_scanner.BuildPromoteConceptPlan(CardId, _taskStore));
     }
 
+    /// <summary>
+    /// Owner decision E7: a single UI wish with at most five cards and no open
+    /// decision is a card with an attached page, not a Dossier.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Small_story_attaches_its_page_creates_child_cards_and_no_dossier()
+    {
+        var resultSha = SeedSmallStoryDelivery();
+        var card = SeedCard(writeReferences: false);
+        WriteSmallStory(card.FolderPath, cards: 2);
+        var merges = 0;
+        Task<MergeIntoIntegrationResult> Merge()
+        {
+            merges++;
+            return Task.FromResult(MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.AlreadyMerged)
+                with { ContainmentSha = resultSha });
+        }
+
+        var result = await _stepsWithPromotion.IntegrateAsync(card, Request(resultSha), Merge);
+
+        Assert.True(result.PostStepParkReason is null, result.PostStepParkReason);
+        Assert.Equal(1, merges);
+        Assert.False(Directory.Exists(Path.Combine(_repository, "docs")));
+        Assert.Null(ConceptWorkbenchStore.Read(card.FolderPath));
+        var summary = TaskEndpointHelpers.BuildConceptDossierSummary(card)!;
+        Assert.True(summary.NoDossierNeeded);
+        Assert.Null(summary.RepoRelativePath);
+        Assert.Equal(ConceptSmallStoryContract.Reason, summary.NoDossierReason);
+        Assert.Equal("results/small-story.html", summary.AttachedPage);
+
+        var children = SpawnedTaskLedger.Read(card.FolderPath);
+        Assert.Equal(2, children.Count);
+        var first = _scanner.FindJob(children[0].TargetJobId!, _taskStore)!;
+        var second = _scanner.FindJob(children[1].TargetJobId!, _taskStore)!;
+        Assert.Equal("Story card 1", first.Title);
+        Assert.Equal(TaskModes.Coding, first.Mode);
+        Assert.Equal(TaskStates.Preparation, first.State);
+        Assert.Null(first.Dossier);
+        Assert.Contains(CardKey, first.References.RelatedTo);
+        Assert.Contains("results/small-story.html", File.ReadAllText(Path.Combine(first.FolderPath, "prompt.md")));
+        Assert.Contains(second.References.DependsOn, edge => edge.Key == first.Key);
+        Assert.True(ConceptPromotionService.HasPromotedSlices(card.FolderPath));
+
+        var steps = _pipeline.Read(card.FolderPath)!.Steps.ToDictionary(step => step.StepId);
+        Assert.Equal("small-story-attached", steps[PipelineCatalogue.ConceptWorkbenchPlacementStepId].Verdict);
+        Assert.Equal(PipelineStepStatus.Passed, steps[PipelineCatalogue.ConceptWorkbenchPlacementStepId].Status);
+        Assert.Equal(PipelineStepStatus.Passed, steps[PipelineCatalogue.ConceptReviewStepId].Status);
+        Assert.Equal(PipelineStepStatus.Passed, steps[PipelineCatalogue.ConceptPromotionStepId].Status);
+        Assert.Equal(PipelineStepStatus.Running, steps[PipelineCatalogue.ConceptSightReviewGateStepId].Status);
+        var marker = SteerPendingMarker.TryRead(card.FolderPath);
+        Assert.Equal(SteerPendingKinds.ConceptSightReview, marker?.Kind);
+        Assert.Equal(ConceptSightReviewHandoff.SmallStorySightReviewQuestion, marker?.Question);
+
+        // Retry integration replays the same delivery without a second set of cards.
+        var replay = await _stepsWithPromotion.IntegrateAsync(card, Request(resultSha), Merge);
+        Assert.True(replay.PostStepParkReason is null, replay.PostStepParkReason);
+        Assert.Equal(2, SpawnedTaskLedger.Read(card.FolderPath).Count);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Small_story_with_more_than_five_cards_is_refused_before_the_merge()
+    {
+        var resultSha = SeedSmallStoryDelivery();
+        var card = SeedCard(writeReferences: false);
+        WriteSmallStory(card.FolderPath, cards: ConceptSmallStoryContract.MaxCards + 1);
+
+        var result = await _stepsWithPromotion.IntegrateAsync(card, Request(resultSha),
+            () => throw new InvalidOperationException("A refused delivery must not merge."));
+
+        Assert.Equal(AcceptedIntegrationFailureCodes.ConceptDossierRejected, result.FailureCode);
+        Assert.Contains("at most 5 cards", RemoteDeliveryParkReason.For(result));
+        Assert.Empty(SpawnedTaskLedger.Read(card.FolderPath));
+        Assert.False(AgentStudio.Tasks.ConceptDossierContract.Read(card.FolderPath).NoDossierNeeded);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Empty_concept_delivery_without_a_small_story_is_still_refused()
+    {
+        var resultSha = SeedSmallStoryDelivery();
+        var card = SeedCard(writeReferences: false);
+
+        var result = await _stepsWithPromotion.IntegrateAsync(card, Request(resultSha),
+            () => throw new InvalidOperationException("A refused delivery must not merge."));
+
+        Assert.Contains("The concept run produced no Dossier files.", RemoteDeliveryParkReason.For(result));
+    }
+
+    [Fact]
+    public void Concept_fit_material_of_a_small_story_carries_its_declaration_and_page()
+    {
+        var card = SeedCard(writeReferences: false);
+        WriteSmallStory(card.FolderPath, cards: 1);
+
+        var material = AgentStudio.Runner.ConceptDossierReviewMaterial.Render(card.FolderPath, changedDirectory: null);
+
+        Assert.Contains("This delivery is a small story", material);
+        Assert.Contains("\"title\":\"Deck icon\"", material);
+        Assert.Contains("<h1>Deck icon</h1>", material);
+        Assert.DoesNotContain("Contract findings", material);
+    }
+
     [Fact]
     public void Concept_card_selection_ignores_coding_cards()
     {
@@ -328,6 +455,42 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
         var sha = Git("rev-parse", "HEAD");
         Git("checkout", "main");
         return sha;
+    }
+
+    /// <summary>A concept round that commits nothing to the repository.</summary>
+    private string SeedSmallStoryDelivery()
+    {
+        Git("init", "--initial-branch=main");
+        Git("config", "user.name", "Concept Test");
+        Git("config", "user.email", "concept@example.invalid");
+        File.WriteAllText(Path.Combine(_repository, "README.md"), "seed\n");
+        Git("add", "--all");
+        Git("commit", "-m", "seed");
+        Git("branch", "develop");
+        return Git("rev-parse", "develop");
+    }
+
+    private static void WriteSmallStory(string folder, int cards)
+    {
+        var results = Path.Combine(folder, "results");
+        Directory.CreateDirectory(results);
+        File.WriteAllText(Path.Combine(results, "small-story.html"),
+            "<!DOCTYPE html><html><body><h1>Deck icon</h1><p>Mockup and options.</p></body></html>");
+        var story = new ConceptSmallStory
+        {
+            Title = "Deck icon",
+            Summary = "Give the deck its own icon.",
+            Page = "results/small-story.html",
+            Cards = Enumerable.Range(1, cards).Select(index => new ConceptImplementationTask
+            {
+                Id = $"card-{index}",
+                Title = $"Story card {index}",
+                PromptMarkdown = $"Change the deck icon, part {index}.",
+                DependsOn = index == 1 ? [] : ["card-1"],
+            }).ToList(),
+        };
+        File.WriteAllText(Path.Combine(results, "small-story.json"),
+            JsonSerializer.Serialize(story, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
 
     /// <summary>A merge commit on develop that leaves the main checkout untouched.</summary>

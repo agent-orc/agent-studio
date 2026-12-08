@@ -65,5 +65,9 @@
       "reviewedBy": "AGT-2896",
       "note": "AGT-W58 now owns the Watcher decisions; AGT-2721 delivered the observe-and-propose slices, while safe rescue, fence salvage, and proposal auto-approval remain open there."
     }
-  ]
+  ],
+  "tags": [
+    "observation"
+  ],
+  "taggingStatus": "tagged"
 }

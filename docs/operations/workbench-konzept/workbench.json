@@ -48,5 +48,10 @@
       "note": "August 2026 meta-concept for the Dossier app layer. All decisions were taken on 9 August 2026 and the slices AGT-2533 to AGT-2539 are delivered; the Dossier system now carries tags (AGT-W55) and decision cards (AGT-W54). Kept as the origin record."
     }
   ],
-  "statusReason": "The Dossier concept is built: name Dossier, keys AGT-W<n>, central page, project lists, live header, lifecycle and refresh (AGT-2533 to AGT-2539); naming is recorded in AGT-W33 (2026-12-06, AGT-4757)"
+  "statusReason": "The Dossier concept is built: name Dossier, keys AGT-W<n>, central page, project lists, live header, lifecycle and refresh (AGT-2533 to AGT-2539); naming is recorded in AGT-W33 (2026-12-06, AGT-4757)",
+  "tags": [
+    "dossiers-and-documentation",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -42,5 +42,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Archived on 6 December 2026 (AGT-4757). The field inventory describes Task Server data of August 2026; the model call ledger now records and prices each model call with its card, step and host."
     }
-  ]
+  ],
+  "tags": [
+    "token-economy",
+    "evidence"
+  ],
+  "taggingStatus": "tagged"
 }

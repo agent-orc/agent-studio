@@ -494,6 +494,9 @@ receipt only after the move succeeded; a failed move withdraws it. Each
 comparison counts an occurrence once; a receipt replay and the recovery service
 compare every shadow occurrence that holds both receipts, so a comparison lost
 between saving a receipt and comparing it still resets the matching streak.
+A recovery or switch pass applies its comparisons with one read and at most
+one atomic write of the journal, and reads nothing when every comparison is
+already recorded in the unchanged journal file (AGT-4794).
 The recovery service also resolves a shadow occurrence without a monolith
 receipt from the card's current lane: a card in its source lane is still
 deciding, a saved intent whose target lane the card reached is compared, and

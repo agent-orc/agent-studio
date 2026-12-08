@@ -39,12 +39,15 @@ export function card(key, overrides = {}) {
  * Starts the fake. `cards` maps a card key to { card, projection }. Returns
  * helpers to push decision events to open streams and to inspect requests.
  */
-export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null } = {}) {
+export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null, hosts = null } = {}) {
   const requests = [];
   const streams = new Set();
   const events = [];
   let lease = null;
   let leaseCounter = 0;
+  // Scripted heartbeat answers (status codes), used in order before the normal answer.
+  const heartbeats = [];
+  let created = 0;
   let revision = 1;
   const log = [];
   // Approval id -> state the requesting principal reads; an unknown id reads as approved.
@@ -80,6 +83,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     const cardMatch = path.match(/^\/api\/tasks\/([^/]+)(\/.*)?$/);
     if (method === 'GET' && path === '/api/watch-paths')
       return send(200, [{ name: 'Demo App', path: '/demo/app' }]);
+    if (path === '/api/test/unauthenticated') return send(401, { error: 'session-ended', message: 'The session ended. Run studio-op login.' });
     if (method === 'GET' && path === '/api/operator/decisions')
       return send(200, { events: [], cursor: '0', headCursor: String(events.length) });
     if (method === 'GET' && path === '/api/operator/decisions/stream') {
@@ -100,8 +104,11 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
       return send(200, { outcome: 'granted', lease });
     }
     const heartbeat = path.match(/^\/api\/operator\/watcher\/lease\/([^/]+)\/heartbeat$/);
-    if (heartbeat && method === 'POST')
+    if (heartbeat && method === 'POST') {
+      const scripted = heartbeats.shift();
+      if (scripted) return send(scripted, { error: scripted === 401 ? 'session-ended' : scripted === 403 ? 'permission-denied' : 'unavailable' });
       return lease?.leaseId === heartbeat[1] ? send(200, { lease }) : send(409, { error: 'watcher-lease-lost' });
+    }
     const release = path.match(/^\/api\/operator\/watcher\/lease\/([^/]+)$/);
     if (release && method === 'DELETE') {
       if (lease?.leaseId === release[1]) lease = null;
@@ -119,6 +126,27 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         lastRestore: { backupId: 'studio-backup-20261104T000000Z-def456', archiveCreatedAt: '2026-11-04T00:00:00+00:00',
           restoredAt: '2026-11-04T09:00:00+00:00', restoredBy: 'owner@host-b' },
         warnings: [{ code: 'backup-stale', severity: 'danger', message: 'The newest good backup is 13 hours old.' }] });
+    // AGT-4781: runner identities, the hosts read, the central load threshold and re-probes.
+    if (hosts && method === 'GET' && path === '/api/clients') return send(200, hosts.clients);
+    if (hosts && method === 'GET' && path === '/api/operator/coding-capacity') return send(200, hosts.capacity);
+    if (hosts && method === 'GET' && path === '/api/operator/hosts')
+      return hosts.registry ? send(200, hosts.registry) : send(404, { error: 'not-found' });
+    const runnerCapacity = path.match(/^\/api\/clients\/([^/]+)\/runner-capacity$/);
+    if (hosts && runnerCapacity && method === 'PUT') {
+      if (hosts.forbidCapacity) return send(403, { error: 'permission-denied', message: 'workspace.settings.write is required.' });
+      const identity = hosts.clients.find(item => item.id === decodeURIComponent(runnerCapacity[1]));
+      if (!identity) return send(404, { error: 'client-not-found-or-retired' });
+      identity.runnerClaimMaxLoadPerCore = body?.clearClaimMaxLoadPerCore ? null : body?.claimMaxLoadPerCore;
+      return send(200, identity);
+    }
+    const reprobe = path.match(/^\/api\/clients\/([^/]+)\/capabilities\/reprobe$/);
+    if (hosts && reprobe && method === 'POST') {
+      const role = hosts.registry?.runners.find(item => item.runnerId === decodeURIComponent(reprobe[1]));
+      if (!role) return send(404, { error: 'runner-not-registered' });
+      return (role.registered ?? []).includes(body?.capability)
+        ? send(202, { runnerId: role.runnerId, capability: body.capability, requested: true })
+        : send(400, { error: 'unknown-capability' });
+    }
     if (method === 'POST' && /^\/api\/clients\/[^/]+\/(drain|resume)$/.test(path))
       return send(200, { id: decodeURIComponent(path.split('/')[3]) });
     if (method === 'GET' && /^\/api\/clients\/[^/]+\/drain-status$/.test(path))
@@ -215,8 +243,16 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     if (article) return magazine(req, method, decodeURIComponent(article[1]), decodeURIComponent(article[2]), body, send);
     if (method === 'POST' && /^\/api\/projects\/[^/]+\/batch-gate\/members\/[^/]+\/eject$/.test(path))
       return send(202, { accepted: true });
-    if (method === 'POST' && (path === '/api/tasks' || path === '/api/tasks/'))
-      return send(200, { id: 'demo-created', taskKey: 'DEMO-90', title: body?.title });
+    // The live create route answers { id, routing } and no key (TaskCrudEndpoints.CreateTask, AGT-4734);
+    // the card detail of that id carries the key.
+    if (method === 'POST' && (path === '/api/tasks' || path === '/api/tasks/')) {
+      const id = `demo-created-${++created}`;
+      const entry = { card: card(`DEMO-${89 + created}`, { id, title: body?.title, state: body?.targetState,
+        creationSource: body?.creationSource, createdAt: new Date().toISOString() }) };
+      cards[id] = entry;
+      cards[entry.card.key] = entry;
+      return send(200, { id, routing: null });
+    }
     if (cardMatch) {
       const entry = cards[decodeURIComponent(cardMatch[1])];
       const rest = cardMatch[2] ?? '';
@@ -282,6 +318,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     articles,
     articleRaces,
     get lease() { return lease; },
+    heartbeats,
     publish(type, overrides = {}) {
       const event = { id: `evt-${events.length + 1}`, cursor: String(events.length + 1), type,
         project: 'Demo App', cardKey: 'DEMO-1', reason: `Reason for ${type}`, suggestedOperations: [],

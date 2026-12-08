@@ -952,9 +952,15 @@ remain with the Owner.
 ## Key Code
 
 The coding runner samples load per core before each claim. Once load stays above
-`RUNNER_CLAIM_MAX_LOAD_PER_CORE` for the configured sustained interval, it stops
-new claims while active slots continue. The capability telemetry snapshot carries
-the gate state, measured load, threshold, duration, close time, and active slots.
+the claim load threshold for the configured sustained interval, it stops
+new claims while active slots continue. The threshold is a field of the runner
+record (AGT-4781): every legacy claim poll answer and capability advertisement
+answer carries `claimLoadThreshold`, and the daemon applies a change before its
+next admission decision without a restart. `RUNNER_CLAIM_MAX_LOAD_PER_CORE` is
+the bootstrap value for a record without a central value. The capability
+telemetry snapshot carries the gate state, measured load, threshold and its
+source (`central` or `bootstrap`), duration, close time, and active slots. The
+review role reports its immediate admission decision in the same shape.
 Task Server retains that snapshot and records one stream event on each close and
 open transition, including the elapsed closed interval on recovery. A transition
 forces the runner's next capability advertisement rather than waiting for its
@@ -1261,13 +1267,32 @@ delivery with `POST /api/v1/integrations/claims` under the project's
 publication lease: one holder per project and integration ref, with a fence
 that rises on every grant. `IntegrationPublisher` fetches the integration ref
 and the fenced result ref into a disposable repository below
-`RUNNER_STATE_DIR`. It fast-forwards or merges, pushes without force, and
-reports `integrated`, `already-integrated`, `conflict`, `stale-base`, or
-`failed` with `POST /api/v1/integrations/{id}/report`. The Task Server applies
-the lane through `IntegrationResultPolicy`. The command always names the
-registered project repository: a passed delivery without a fenced result ref
-and SHA (source bundle only), or recorded against another remote, escalates at
-settlement instead of being queued. While it publishes, the daemon renews the
+`RUNNER_STATE_DIR`. It fast-forwards or merges, checks compatibility before the
+push, and pushes without force. It reports the outcome to
+`POST /api/v1/integrations/{id}/report` with the current `runnerId`,
+`instanceId`, `leaseId`, `fence`, and an `idempotencyKey`. This route requires
+`tasks:read` and `runs:write`. Existing outcomes
+include `integrated`, `already-integrated`, `conflict`, `stale-base`,
+`blocked-failing-area`, `runtime-compatibility-held`, and `failed`.
+
+When a deployed reader refuses the candidate definition as incompatible, the
+executor reports `outcome: "project-definition-incompatible"` with the reader
+identity and finding in `detail` and omits `integratedSha`. The integration ref
+stays at its current tip. The Task Server applies `IntegrationResultPolicy` to
+release the publication lease, set `command.status` to `escalated`, and record
+`command.lastOutcome` as `project-definition-incompatible`. It moves a card
+still in Auto Review to `5e-escalated` and returns that lane as `taskState`.
+If the card has already left Auto Review, `taskState` is null. The response
+`reason` includes the finding and instructs the operator to integrate and deploy
+platform support first, then deliver the definition. Repeating the report with
+the same idempotency key returns the stored response. Deploy the Task Server
+before the integration executor so the report endpoint accepts the new outcome.
+Existing executors can keep sending their current outcomes, including
+`runtime-compatibility-held` for unavailable compatibility evidence.
+
+The command always names the registered project repository. A passed delivery
+escalates at settlement if it lacks a fenced result ref or SHA or was recorded
+against another remote. While it publishes, the daemon renews the
 lease at a third of its lifetime with
 `POST /api/v1/integrations/{id}/lease/renew`. A refused fence, or a lease that
 runs out without a renewal, stops the publication without a report. An
@@ -2282,7 +2307,8 @@ unreported claim expires with its lease and is queued again.
   Auto Review lifecycle.
 - Review slot admission is host-load aware and immediate. Before each claim the
   Review Executor captures a fresh one-minute load sample and admits at most one
-  new slot per poll only when `Load1 < CpuCores * ClaimMaxLoadPerCore`. Missing
+  new slot per poll only when `Load1 < CpuCores * ClaimMaxLoadPerCore`, the
+  runner record's central threshold or the bootstrap environment value. Missing
   load or core evidence closes admission. The configured slot ceiling remains a
   hard upper bound, and an admission decision never cancels an active review.
   Immutable ReviewPlans normalize every direct or shell-wrapped `dotnet build`

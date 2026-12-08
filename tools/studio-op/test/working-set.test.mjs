@@ -27,7 +27,8 @@ async function fixture(t) {
   let routePreview;
   const revisions = new Map();
   const leases = new Set();
-  const state = { cards, requests, ignoreReorder: false, refuse: null, stale: false, blocked: true, boardReads: 0, mutateAfterBaseline: false, red: false, watcher: false, heartbeatSeconds: 30, loseWatcher: false };
+  const state = { cards, requests, ignoreReorder: false, refuse: null, stale: false, blocked: true, boardReads: 0, mutateAfterBaseline: false, red: false, watcher: false, heartbeatSeconds: 30, loseWatcher: false,
+    loseCreateAnswers: 0, failCreates: 0, heartbeats: [], boardFailures: [] };
   const refusal = 'Completion refused: ' + 'The delivery has not reached the integration branch. '.repeat(20) + 'Final refusal detail.';
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -55,6 +56,10 @@ async function fixture(t) {
     if (route === '/api/watch-paths') return send(200, [{ name: 'Demo', path: '/resolved/demo', rootPath: '/wrong/repository' }]);
     if (route === '/api/tasks/archive') return send(200, { total: 12, items: [] });
     if (route === '/api/tasks/grouped') {
+      // Scripted failed board reads: a status code, 202 meaning the index still warms.
+      const failed = state.boardFailures.shift();
+      if (failed === 202) return send(202, { state: 'warming', reason: 'task-index-warming' });
+      if (failed) return send(failed, { error: 'unavailable' });
       state.boardReads++;
       if (state.mutateAfterBaseline && state.boardReads === 2) {
         cards.get('DEMO-1').state = '5e-escalated';
@@ -102,6 +107,8 @@ async function fixture(t) {
     if (route === '/api/operator/coding-capacity') return send(200, {
       fleet: {}, projects: [{ project: 'Demo', totalSlots: 1, usedSlots: state.blocked ? 1 : 0, freeSlots: state.blocked ? 0 : 1,
         cards: [{ cardKey: 'DEMO-1', blocks: state.blocked ? [
+          // Studio before AGT-4734 published a stale preflight proof first and with this label.
+          ...(state.stalePreflight ? [{ class: 'admission', reason: 'ready-runner: Project repository preflight is missing or stale; awaiting delivery proof' }] : []),
           { class: 'dependency', reason: 'waits for DEMO-2', dependency: 'DEMO-2' },
           { class: 'dispatch-rule', reason: 'Last observed claim refusal: route denied' },
           { class: 'quota', reason: 'Wait until reset' }] : [] }] }],
@@ -111,8 +118,11 @@ async function fixture(t) {
       state.watcher = true;
       return send(200, { lease: { leaseId: 'watch-1', heartbeatSeconds: state.heartbeatSeconds } });
     }
-    if (route === '/api/operator/watcher/lease/watch-1/heartbeat') return state.loseWatcher
-      ? send(409, { error: 'watcher-lease-lost', holder: 'owner' }) : send(200, {});
+    if (route === '/api/operator/watcher/lease/watch-1/heartbeat') {
+      const scripted = state.heartbeats.shift();
+      if (scripted) return send(scripted, { error: scripted === 401 ? 'session-ended' : 'unavailable' });
+      return state.loseWatcher ? send(409, { error: 'watcher-lease-lost', holder: 'owner' }) : send(200, {});
+    }
     if (route === '/api/operator/watcher/lease/watch-1' && req.method === 'DELETE') { state.watcher = false; return send(200, {}); }
     if (route === '/api/operator/log') return send(200, {});
     if (route === '/api/auth/operator-session/batches' && req.method === 'POST')
@@ -120,15 +130,22 @@ async function fixture(t) {
         ({ request: item, state: 'executed', resultReason: 'Owner confirmed' })) });
     if (route === '/api/echo') return send(200, { method: req.method, body, echoed: token });
     if ((route === '/api/tasks' || route === '/api/tasks/') && req.method === 'POST') {
+      // A 5xx before Studio stored anything.
+      if (state.failCreates > 0) { state.failCreates--; return send(503, { error: 'unavailable' }); }
       const key = `DEMO-${cards.size + 1}`;
       const card = { key, id: `created-${cards.size}`, projectName: 'Demo', state: body.targetState,
-        title: body.title, mode: body.mode, cliType: body.cliType, model: body.model, thinkingLevel: body.thinkingLevel, references: {} };
+        title: body.title, mode: body.mode, cliType: body.cliType, model: body.model, thinkingLevel: body.thinkingLevel, references: {},
+        creationSource: body.creationSource, createdAt: new Date().toISOString() };
       cards.set(key, card);
-      return send(200, { id: card.id, taskKey: key });
+      // A timed-out POST: Studio created the card, but its answer never arrives.
+      if (state.loseCreateAnswers > 0) { state.loseCreateAnswers--; return req.socket.destroy(); }
+      // The live create route answers { id, routing } without the key (AGT-4734).
+      return send(200, { id: card.id, routing: null });
     }
     const match = route.match(/^\/api\/tasks\/([^/]+)(\/.*)?$/);
     if (match) {
-      const key = decodeURIComponent(match[1]);
+      // Like the server, a card is found by its key or by its storage id.
+      const key = [...cards.keys()].find(name => name === decodeURIComponent(match[1]) || cards.get(name).id === decodeURIComponent(match[1]));
       const card = cards.get(key);
       const suffix = match[2] ?? '';
       if (!card) return send(404, { error: 'not-found' });
@@ -279,30 +296,31 @@ test('why names the review host placement of a card in Auto Review', async t => 
   assert.ok(text.stdout.includes('DEMO-6 review-host: review-host-other-hosts-loaded: Every other review host'));
 });
 
-test('server refusal preserves the full text on stderr and exit 4, including JSON mode', async t => {
+test('server refusal preserves the full text on stderr and exits with the conflict code, including JSON mode', async t => {
   const f = await fixture(t);
   f.state.refuse = 'DEMO-3';
   for (const json of [true, false]) {
     const output = await f.run(['accept', 'DEMO-3'], { json });
-    assert.equal(output.code, 4);
+    assert.equal(output.code, 6);
     assert.ok(output.stderr.includes(f.refusal));
     assert.equal(f.cards.get('DEMO-3').state, '5-human-review');
   }
   f.state.refuse = 'DEMO-4';
-  assert.equal((await f.run(['accept-with-reason', 'DEMO-4', 'An explicit owner reason for completion.'])).code, 4);
+  assert.equal((await f.run(['accept-with-reason', 'DEMO-4', 'An explicit owner reason for completion.'])).code, 6);
 });
 
-test('not found is 3; attention-held and stale revisions are 4 and never blindly retry', async t => {
+// AGT-4734: the board commands use the one exit code table; a 404 no longer exits 3 like a credential refusal.
+test('not found is 5; attention-held and stale revisions are 6 and never blindly retry', async t => {
   const f = await fixture(t);
-  assert.equal((await f.run(['card', 'MISSING'])).code, 3);
-  assert.equal((await f.run(['move', 'ready', 'MISSING'])).code, 3);
+  assert.equal((await f.run(['card', 'MISSING'])).code, 5);
+  assert.equal((await f.run(['move', 'ready', 'MISSING'])).code, 5);
   f.state.refuse = 'attention';
   const held = await f.run(['put', '/api/tasks/DEMO-1/cli-type', '{"cliType":"codex"}']);
-  assert.equal(held.code, 4); assert.match(held.stderr, /attention-held/);
+  assert.equal(held.code, 6); assert.match(held.stderr, /attention-held/);
   assert.ok(!f.requests.some(req => req.route.endsWith('/cli-type')));
   f.state.refuse = null; f.state.stale = true;
   const stale = await f.run(['put', '/api/tasks/DEMO-1/model', '{"model":"new"}']);
-  assert.equal(stale.code, 4); assert.match(stale.stderr, /stale-card-revision/);
+  assert.equal(stale.code, 6); assert.match(stale.stderr, /stale-card-revision/);
   assert.equal(f.requests.filter(req => req.route.endsWith('/model')).length, 1);
 });
 
@@ -352,7 +370,7 @@ test('top preserves requested order; bulk acceptance and moves report completed 
   await f.run(['top', 'DEMO-2', 'DEMO-1', 'DEMO-5']);
   assert.deepEqual(readyKeys(f), ['DEMO-2', 'DEMO-1', 'DEMO-5']);
   const moved = await f.run(['move', 'humanReview', 'DEMO-2', 'MISSING', 'DEMO-1']);
-  assert.equal(moved.code, 3); assert.equal(moved.data.answer.completed[0].key, 'DEMO-2');
+  assert.equal(moved.code, 5); assert.equal(moved.data.answer.completed[0].key, 'DEMO-2');
   f.cards.get('DEMO-2').reviewProjection = reviewProjection();
   const accepted = await f.run(['accept', 'DEMO-2', 'DEMO-3']);
   assert.equal(accepted.code, 0); assert.equal(accepted.data.items.length, 2);
@@ -394,7 +412,7 @@ test('bulk create validates local references and cycles before any writes and re
   fs.writeFileSync(file, JSON.stringify([{ id: 'a', title: 'A', project: 'Demo' }]));
   f.state.refuse = 'attention';
   const partial = await f.run(['create', file]);
-  assert.equal(partial.code, 4); assert.equal(partial.data.answer.created[0].key, 'DEMO-6');
+  assert.equal(partial.code, 6); assert.equal(partial.data.answer.created[0].key, 'DEMO-6');
   assert.equal(f.cards.get('DEMO-6').state, '0-backlog');
 });
 
@@ -450,18 +468,136 @@ test('deps resolves archived predecessors through card detail, outside the board
 });
 
 
-test('continuous watch heartbeats and releases its lease on server refusal', async t => {
+test('continuous watch stops with the lease code when the lease is taken over, and leaves the new holder\'s lease alone', async t => {
   const f = await fixture(t);
   f.state.heartbeatSeconds = 2;
   f.state.loseWatcher = true;
   f.state.mutateAfterBaseline = true;
   const value = await f.run(['watch', '--interval', '1', '--timeout', '5']);
-  assert.equal(value.code, 4);
+  assert.equal(value.code, 28);
   assert.match(value.stderr, /watcher-lease-lost/);
   const lines = value.stdout.trim().split('\n').map(line => JSON.parse(line));
   assert.equal(lines[0].type, 'lane.changed');
   assert.equal(lines.at(-1).error, 'watcher-lease-lost');
-  assert.equal(f.state.watcher, false);
+  assert.ok(!f.requests.some(req => req.method === 'DELETE'), 'a lease taken over belongs to its new holder');
   assert.equal(f.requests.filter(req => req.route.endsWith('/heartbeat')).length, 1);
   assert.ok(!fs.existsSync(path.join(f.home, '.config', 'agent-studio', 'studio-op-watch.lock')));
+});
+
+// AGT-4734 item 17: a stale preflight proof follows a stall; the dependency explains it.
+test('why ranks dependency waits before a stale preflight proof and says the proof refreshes on the next claim', async t => {
+  const f = await fixture(t);
+  f.state.stalePreflight = true;
+  const value = await f.run(['why', 'DEMO-1']);
+  assert.deepEqual(value.data.reasons.map(reason => reason.class), ['dependency', 'dispatch-rule', 'quota', 'admission', 'slot']);
+  assert.equal(value.data.reasons[3].reason, 'ready-runner: Project repository preflight is missing or stale; refreshes on the next claim');
+});
+
+// AGT-4734 items 6 and 13: the create answer is { id, routing }; a lost answer or a rerun must not duplicate a card.
+test('bulk create resolves keys from the create answer id and never creates a card twice', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'pair.json');
+  fs.writeFileSync(file, JSON.stringify([{ id: 'a', title: 'Parser', project: 'Demo' }, { id: 'b', title: 'Consumer', project: 'Demo', dependsOn: ['a'] }]));
+  f.state.loseCreateAnswers = 1;
+  const first = await f.run(['create', file]);
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  assert.deepEqual(first.data.cards.map(card => [card.localId, card.key, card.recovered ?? false]), [['a', 'DEMO-6', true], ['b', 'DEMO-7', false]]);
+  assert.match(first.stderr, /Studio has it as DEMO-6/);
+  const posts = () => f.requests.filter(req => req.route === '/api/tasks/' && req.method === 'POST').length;
+  assert.equal(posts(), 2, 'the lost answer is looked up, not sent again');
+  assert.deepEqual(f.cards.get('DEMO-7').references.dependsOn, ['DEMO-6']);
+  // A rerun of the same file reuses the cards of the earlier run.
+  const again = await f.run(['create', file]);
+  assert.equal(again.code, 0, again.stdout + again.stderr);
+  assert.deepEqual(again.data.cards.map(card => [card.key, card.reused]), [['DEMO-6', true], ['DEMO-7', true]]);
+  assert.equal(posts(), 2);
+  assert.equal(f.cards.size, 7);
+});
+
+test('a create that failed before Studio stored the card is sent again once', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'one.json');
+  fs.writeFileSync(file, JSON.stringify([{ title: 'Lonely', project: 'Demo' }]));
+  f.state.failCreates = 1;
+  const value = await f.run(['create', file]);
+  assert.equal(value.code, 0, value.stdout + value.stderr);
+  assert.match(value.stderr, /Studio has no such card; sending it again/);
+  assert.equal(f.requests.filter(req => req.route === '/api/tasks/' && req.method === 'POST').length, 2);
+  assert.equal([...f.cards.values()].filter(card => card.title === 'Lonely').length, 1);
+});
+
+// AGT-4734 items 11 and 14: existing keys in dependsOn, relatedTo in the file, route fields on a single create.
+test('bulk create links existing cards by key and sets relatedTo; an unknown key stops it before any write', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'linked.json');
+  fs.writeFileSync(file, JSON.stringify([{ id: 'x', title: 'Follow-up', project: 'Demo', dependsOn: ['DEMO-2'], relatedTo: ['DEMO-3'] },
+    { id: 'y', title: 'Second follow-up', project: 'Demo', dependsOn: ['x', 'DEMO-5'], relatedTo: ['x'] }]));
+  const value = await f.run(['create', file]);
+  assert.equal(value.code, 0, value.stdout + value.stderr);
+  assert.deepEqual(f.cards.get('DEMO-6').references.dependsOn, ['DEMO-2']);
+  assert.deepEqual(f.cards.get('DEMO-6').references.relatedTo, ['DEMO-3']);
+  assert.deepEqual(f.cards.get('DEMO-7').references.dependsOn, ['DEMO-6', 'DEMO-5']);
+  assert.deepEqual(f.cards.get('DEMO-7').references.relatedTo, ['DEMO-6']);
+  fs.writeFileSync(file, JSON.stringify([{ title: 'Orphan', project: 'Demo', dependsOn: ['DEMO-99'] }]));
+  const writes = f.requests.filter(req => req.method !== 'GET').length;
+  const missing = await f.run(['create', file]);
+  assert.equal(missing.code, 5);
+  assert.equal(missing.data.error, 'unknown-card');
+  assert.equal(f.requests.filter(req => req.method !== 'GET').length, writes);
+  fs.writeFileSync(file, JSON.stringify([{ title: 'Typo', project: 'Demo', dependsOn: ['not a key'] }]));
+  assert.equal((await f.run(['create', file])).code, 2);
+});
+
+test('single create takes mode, model, thinking and depends-on, and reaches Ready only after its edges', async t => {
+  const f = await fixture(t);
+  const value = await f.run(['create', '--project', 'Demo', '--title', 'Wire the parser', '--ready', '--mode', 'coding',
+    '--model', 'demo-model', '--thinking', 'high', '--cli', 'codex', '--depends-on', 'DEMO-2', '--depends-on', 'DEMO-3']);
+  assert.equal(value.code, 0, value.stdout + value.stderr);
+  assert.equal(value.data.key, 'DEMO-6');
+  assert.deepEqual(value.data.dependsOn, ['DEMO-2', 'DEMO-3']);
+  const post = f.requests.find(req => req.route === '/api/tasks/' && req.method === 'POST');
+  assert.deepEqual([post.body.targetState, post.body.mode, post.body.model, post.body.thinkingLevel, post.body.cliType],
+    ['0-backlog', 'coding', 'demo-model', 'high', 'codex']);
+  const references = f.requests.findIndex(req => req.route === '/api/tasks/DEMO-6/references');
+  const promotion = f.requests.findIndex(req => req.route === '/api/tasks/DEMO-6/move');
+  assert.ok(references >= 0 && references < promotion, 'the edges exist before the card reaches Ready');
+  assert.equal(f.cards.get('DEMO-6').state, '2-ready');
+  const plain = await f.run(['create', '--project', 'Demo', '--title', 'Plain'], { json: false });
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.match(plain.stdout, /^Created DEMO-7 in 0-backlog of Demo\.$/m);
+});
+
+// AGT-4734 item 5: the board watch reconnects instead of ending on an unreachable or warming Studio.
+test('continuous watch reads again with backoff after a 5xx or a warming index and still reports changes', { timeout: 30_000 }, async t => {
+  const f = await fixture(t);
+  f.state.mutateAfterBaseline = true;
+  // The first two reads fail; the watch reads again with backoff, takes its baseline and reports the change after it.
+  f.state.boardFailures.push(503, 202);
+  const watched = await f.run(['watch', '--interval', '1', '--timeout', '9']);
+  assert.equal(watched.code, 0, watched.stderr);
+  assert.match(watched.stderr, /Board read failed \(unavailable\)/);
+  assert.match(watched.stderr, /Board read failed \(task-index-warming\)/);
+  const events = watched.stdout.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(events.map(event => event.type).slice(0, 2), ['lane.changed', 'escalation.opened']);
+  assert.ok(f.requests.filter(req => req.route === '/api/tasks/grouped').length >= 4);
+});
+
+test('continuous watch gives the lease up with exit 28 when a heartbeat answers 401', { timeout: 30_000 }, async t => {
+  const f = await fixture(t);
+  f.state.heartbeatSeconds = 1;
+  f.state.heartbeats.push(401);
+  const value = await f.run(['watch', '--interval', '1', '--timeout', '10']);
+  assert.equal(value.code, 28, value.stderr);
+  assert.equal(JSON.parse(value.stdout.trim().split('\n').at(-1)).error, 'session-ended');
+  assert.ok(f.requests.some(req => req.method === 'DELETE'), 'a lease studio-op may still hold is released');
+});
+
+// AGT-4734 item 16: Git Bash turns /api/... into C:/Program Files/Git/api/... before Node sees it.
+test('a path converted by Git Bash names the cause and MSYS_NO_PATHCONV', async t => {
+  const f = await fixture(t);
+  const value = await f.run(['get', 'C:/Program Files/Git/api/operator/coding-capacity']);
+  assert.equal(value.code, 2);
+  assert.match(value.data.message, /Git Bash \(MSYS\)/);
+  assert.match(value.data.message, /MSYS_NO_PATHCONV=1/);
+  assert.equal(f.requests.length, 0);
 });

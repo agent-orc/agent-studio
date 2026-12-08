@@ -24,16 +24,7 @@
     "AGT-3715"
   ],
   "tags": [
-    "personas",
-    "orchestrator",
-    "operations",
-    "backups",
-    "security",
-    "magazine",
-    "importance",
-    "budgets",
-    "capabilities",
-    "grants"
+    "observation"
   ],
   "openDecisions": [
     {
@@ -596,5 +587,6 @@
       "reviewedBy": "AGT-4757",
       "note": "PT-1 to PT-12 are on develop (AGT-3594 to AGT-3605). PT-D13 and PT-D14 are answered by the global personas concept (AGT-W3473). PT-D15 to PT-D20 (capability catalogue, grants, bypass grants, triggers, persona log, enforcement) stay open and should be framed on the API token role and rights model of AGT-4747 and AGT-4748; step-up in PT-D1 is now an Owner-set level per operation."
     }
-  ]
+  ],
+  "taggingStatus": "tagged"
 }

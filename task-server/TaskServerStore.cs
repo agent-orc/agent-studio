@@ -2113,6 +2113,15 @@ public sealed partial class TaskServerStore
             var lease = await ReadLeaseAsync(connection, transaction, runId, ct)
                 ?? throw new KeyNotFoundException("Run lease was not found.");
             ValidateLeaseReference(lease, request.RunnerId, request.InstanceId, request.LeaseId, request.Fence);
+            var definitionRefusal = ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(request.Outcome);
+            if (definitionRefusal && lease.Status == "released"
+                && string.Equals((string?)await ScalarAsync(connection,
+                    "SELECT status FROM runs WHERE id = $run;", ct, transaction, ("$run", runId)),
+                    ProjectDefinitionIssueText.Incompatibility, StringComparison.Ordinal))
+            {
+                released = lease;
+                return;
+            }
             if (string.Equals(lease.Status, "completed", StringComparison.Ordinal))
             {
                 released = lease;
@@ -2133,6 +2142,7 @@ public sealed partial class TaskServerStore
             var infrastructureFailure = typedInfrastructureFailure && taskInProgress;
             var continuationBaseUnavailable = taskInProgress
                 && ContinuationBaseReasons.IsUnavailable(request.Outcome);
+            var incompatibleDefinition = taskInProgress && definitionRefusal;
             var diagnostic = (request.Detail ?? request.Outcome).Replace('\r', ' ').Replace('\n', ' ').Trim();
             if (diagnostic.Length > 1000) diagnostic = diagnostic[..1000];
             var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
@@ -2166,7 +2176,7 @@ public sealed partial class TaskServerStore
                 await ExecuteAsync(connection,
                     "DELETE FROM runner_infrastructure_failures WHERE task_id = $task;",
                     ct, transaction, ("$task", lease.TaskId));
-            var targetState = continuationBaseUnavailable || (infrastructureFailure
+            var targetState = incompatibleDefinition || continuationBaseUnavailable || (infrastructureFailure
                 && attempts >= Math.Clamp(_options.RunnerInfrastructureFailureBudget, 1, 20))
                 ? "5e-escalated" : "2-ready";
             await ExecuteAsync(connection, """
@@ -2214,7 +2224,20 @@ public sealed partial class TaskServerStore
                         recoveryHint = "Repair the runner environment or results ownership, then move the card to Ready.",
                     } : null,
                 }), ct);
-            if (continuationBaseUnavailable)
+            if (incompatibleDefinition)
+            {
+                var evidence = new
+                {
+                    reasonCode = ProjectDefinitionIssueText.Incompatibility,
+                    detail = diagnostic,
+                    recoveryHint = ProjectDefinitionIssueText.CompatibilityRecovery,
+                };
+                await AuditAsync(connection, transaction, actorId, request.Outcome, "task", lease.TaskId,
+                    JsonSerializer.Serialize(evidence), ct);
+                await AppendLifecycleEventAsync(connection, transaction, runId, lease.TaskId,
+                    request.Fence, "runner.project-definition.incompatible", evidence, ct);
+            }
+            else if (continuationBaseUnavailable)
             {
                 var evidence = new
                 {

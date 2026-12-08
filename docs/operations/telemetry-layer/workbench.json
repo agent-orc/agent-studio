@@ -52,5 +52,10 @@
       "reviewedBy": "AGT-2896",
       "note": "AGT-W58 owns this proposal; develop still has no OrgTelemetryEvent contract or cross-app collector, and the absorbing Dossier now preserves transport, truth, authority, pilot, privacy, hub, and rollout choices."
     }
-  ]
+  ],
+  "tags": [
+    "observation",
+    "observability"
+  ],
+  "taggingStatus": "tagged"
 }

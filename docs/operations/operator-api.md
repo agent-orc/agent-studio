@@ -28,9 +28,10 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 | Continue round from the card's result ref | `studio-op continue <card> --prompt-file <file>` |
 | Lane moves and acceptance | `studio-op move <card> <lane>`, `studio-op accept <card>` (green evidence and no open decision, OA-D5) |
 | Create cards in Ready, repair titles | `studio-op create --ready`, `studio-op title` |
-| Review step models of all projects | `studio-op routing set-step ... --all` |
+| Preview a review step model change for Owner confirmation | `studio-op routing set-step --step <id> --cli <cli> --host <runner> --project <project>`, once per project |
 | Quota and fallback | `studio-op capacity`, `studio-op routing` |
 | Why Ready cards are not claimed, recent claim decisions | `studio-op queue`, `studio-op claims --runner <name> --since 15m` |
+| Runner slots, load gate, threshold and model acceptance | `studio-op hosts`, `studio-op host set <runner> --load-threshold <x>`, `studio-op host reprobe <runner> --cli <name>` |
 | Check before restart or deploy, server-first plan | `studio-op preflight restart\|deploy`, `studio-op deploy plan` |
 | Write down why | `studio-op log append`, `studio-op log` |
 | Know what it may do and what waits for the Owner | `studio-op auth status` |
@@ -42,8 +43,8 @@ Card writes take the attention lease and send `If-Match` as described below.
 `studio-op move` refuses the accepted lanes. `studio-op accept <card>` reads the
 card and its fresh review projection at `GET /api/tasks/{id}/review-projection`
 before requesting completion. Red, missing or disputed evidence, decision
-cards and open decisions return `accept-refused` with exit 4. A missing card
-returns exit 3. Studio enforces its completion checks on the move. See the
+cards and open decisions return `accept-refused` with exit 7. A missing card
+returns exit 5. Studio enforces its completion checks on the move. See the
 [CLI exit codes](setup/studio-op.md#exit-codes) for other outcomes.
 
 ## Access and confirmation levels
@@ -262,6 +263,65 @@ newest items and sets `truncated`. The response also carries `observedAtUtc`,
 
 The record is in memory and bounded: per runner at most 500 distinct items and
 nothing older than 60 minutes, at most 64 runners. A restart starts it empty.
+
+## Runner hosts
+
+`GET /api/operator/hosts` (AGT-4781) lists every runner role the Studio
+registry knows, with the facts `/api/clients` and the coding capacity read do
+not carry. It needs `workspace.operate`, declared in `RoutePermissionCatalog`
+like the rest of the installation-wide runner facts. The answer is
+`{ observedAtUtc, runners[] }`; each runner has:
+
+- `runnerId`, `name`, `hostId`, `kind` (`coding`, `review`, `gate`,
+  `integration`, `post` or `runner`, from its advertised capabilities),
+  `instanceId`, `runnerVersion`, `registeredAt` and `lastSeenAt` of the
+  current instance;
+- `activeSlots` from the last heartbeat and `roleMaxParallelism`, the role
+  ceiling the runner adopted;
+- `centralClaimMaxLoadPerCore`, the runner record's threshold, or null;
+- `loadGate`: `state` (`open`, `closed`, or null when the runner reports no
+  gate), `loadPerCore`, `threshold`, `thresholdSource` (`central` or
+  `bootstrap`), `since`, `sustainedSeconds` and `observedAt` of the heartbeat;
+- `acceptance[]`: `cli`, `model`, `status` (`ready`, `unavailable` or
+  `unknown`), `detail`, `probedAt` (when the runner's probe ran), `advertisedAt`
+  and `fresh`. A stale advertisement reads `unknown`; a provider refusal or
+  health drain Studio holds reads `unavailable`.
+
+The read is in memory: a restart lists runners again from their next
+registration and advertisement.
+
+### Central claim load threshold
+
+The claim load threshold is a field of the runner record beside the capacity
+targets. `PUT /api/clients/{id}/runner-capacity` takes
+`claimMaxLoadPerCore` (0.1 to 100) or `clearClaimMaxLoadPerCore: true`, alone
+or with the capacity fields, and answers the client summary with
+`runnerClaimMaxLoadPerCore` and `runnerClaimMaxLoadPerCoreUpdatedAt`.
+`GET /api/clients/{id}/runner-capacity` and `GET /api/clients` return the same
+fields. A threshold-only write leaves the capacity revision unchanged. The
+route keeps the permission of the slots, `workspace.settings.write`; it is not
+an operator-session operation.
+
+Every legacy claim poll answer (`POST /api/runner/claim`) and every capability
+advertisement answer (`PUT /api/v1/runners/{id}/capabilities`) carries
+`claimLoadThreshold: { maxLoadPerCore }`. A null value means the record has no
+central value and the runner uses its bootstrap
+`RUNNER_CLAIM_MAX_LOAD_PER_CORE`. An answer without the object, from an older
+server or the standalone Task Server, leaves the runner's current value. The
+runner reports the threshold it applies, with `thresholdSource`, in its
+heartbeat's `claimLoadGate`.
+
+### Re-probe one capability
+
+`POST /api/clients/{id}/capabilities/reprobe` with `{ "capability": "<key>" }`
+queues a re-probe of one capability of a runner identity, the request the
+Execution Hosts page sends through `/api/v1/management/remote-hosts/{id}/capabilities/reprobe`.
+Bearer credentials do not reach the `/api/v1/` plane, so `studio-op host
+reprobe` uses this route. It is the `host.inspect` operation (T0) of an operator
+session. The key must be one the runner registered or one that claims withhold
+from it; the runner refreshes it on its next claim answer. Answers: 202,
+400 `invalid-capability` or `unknown-capability`, 404 `runner-not-registered`,
+429 `reprobe-queue-full`.
 
 ## Ready queue order
 
