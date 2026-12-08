@@ -87,6 +87,15 @@ public sealed partial class TaskServerStore
                 created_at TEXT NOT NULL,
                 UNIQUE(subject_id, attempt_number)
             );
+            CREATE TABLE IF NOT EXISTS review_diagnosis_grades(
+                attempt_id TEXT PRIMARY KEY REFERENCES review_attempts(id),
+                task_id TEXT NOT NULL REFERENCES tasks(id),
+                result_sha TEXT NOT NULL,
+                grade_json TEXT NOT NULL,
+                terminal_state TEXT
+            );
+            CREATE INDEX IF NOT EXISTS ix_review_diagnosis_grades_result
+                ON review_diagnosis_grades(task_id, result_sha);
             CREATE TABLE IF NOT EXISTS model_call_review_claims(
                 lease_id TEXT PRIMARY KEY,
                 attempt_id TEXT NOT NULL REFERENCES review_attempts(id) ON DELETE CASCADE,
@@ -1200,8 +1209,13 @@ public sealed partial class TaskServerStore
                 await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct), classified.Outcome);
             if (_reviewPricing is not null)
                 settledReport = AgentStudio.Tokens.ReviewSettlementPricing.WithMeasuredCost(settledReport, _reviewPricing);
-            var storedJson = JsonSerializer.Serialize(settledReport, ReviewJson);
             var received = UtcNow;
+            var repeatedDiagnosis = classified is ("ReviewInfra", ReviewDiagnosisRepeatPolicy.Classification)
+                ? await RecordReviewDiagnosisGradeAsync(connection, transaction, subject, attemptId, settledReport, ct)
+                : null;
+            if (repeatedDiagnosis is not null)
+                settledReport = settledReport with { Summary = repeatedDiagnosis.Summary };
+            var storedJson = JsonSerializer.Serialize(settledReport, ReviewJson);
             await CompleteModelRouteAssignmentsAsync(connection, transaction, attemptId, (assignment, aspect) =>
             {
                 var evidence = request.Commands.FirstOrDefault(command => command.StepId == assignment.StepId
@@ -1214,8 +1228,13 @@ public sealed partial class TaskServerStore
                 connection, transaction, request, attemptId, subject.TaskId, received, ct);
             var reportId = $"rrpt_{Guid.NewGuid():N}";
             var checkoutRetryExhausted = TaskServerTransitionAdapter.ReviewCheckoutRetryExhausted(classified.Classification, attempt.AttemptNumber);
-            var retry = string.Equals(classified.Outcome, "ReviewInfra", StringComparison.Ordinal) && !checkoutRetryExhausted;
-            var taskState = checkoutRetryExhausted ? TaskStates.Escalated : TaskStates.AutoReview;
+            var retry = string.Equals(classified.Outcome, "ReviewInfra", StringComparison.Ordinal)
+                && !checkoutRetryExhausted && repeatedDiagnosis is null;
+            var taskState = repeatedDiagnosis?.TaskState
+                ?? (checkoutRetryExhausted ? TaskStates.Escalated : TaskStates.AutoReview);
+            if (repeatedDiagnosis is { TaskState: TaskStates.Ready })
+                await QueueReviewDiagnosisFixAsync(connection, transaction, subject, attemptId,
+                    repeatedDiagnosis.Summary, actorId, received, ct);
             await ExecuteAsync(connection, """
                 UPDATE review_attempts
                    SET status = 'reported', report_id = $report, report_json = $json,
@@ -1259,6 +1278,7 @@ public sealed partial class TaskServerStore
                     reportId,
                     payloadHash,
                     retry,
+                    repeatedDiagnosis,
                 }), ct);
             result = new ReviewReportDto(
                 reportId, attemptId, attempt.SubjectId, classified.Outcome,
@@ -1267,6 +1287,60 @@ public sealed partial class TaskServerStore
         }, ct);
         await PublishPendingModelRouteExecutionsAsync(attemptId, CancellationToken.None);
         return result!;
+    }
+
+    private static async Task<ReviewDiagnosisRepeatDecision?> RecordReviewDiagnosisGradeAsync(
+        SqliteConnection connection, SqliteTransaction transaction, ReviewSubjectDto subject,
+        string attemptId, ReviewReportRequest report, CancellationToken ct)
+    {
+        var grade = ReviewDiagnosisRepeatPolicy.Capture(attemptId, report, subject.Plan);
+        var sha = subject.ExpectedResultSha.ToLowerInvariant();
+        var previous = new List<ReviewDiagnosisGrade>();
+        await using (var command = Command(connection, """
+            SELECT grade_json FROM review_diagnosis_grades
+             WHERE task_id = $task AND result_sha = $sha
+             ORDER BY rowid DESC;
+            """, transaction, ("$task", subject.TaskId), ("$sha", sha)))
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+            while (await reader.ReadAsync(ct))
+                previous.Add(JsonSerializer.Deserialize<ReviewDiagnosisGrade>(reader.GetString(0), ReviewJson)!);
+
+        var decision = ReviewDiagnosisRepeatPolicy.Decide(grade, previous);
+        await ExecuteAsync(connection, """
+            INSERT INTO review_diagnosis_grades(attempt_id, task_id, result_sha, grade_json, terminal_state)
+            VALUES ($attempt, $task, $sha, $grade, $state);
+            """, ct, transaction, ("$attempt", attemptId), ("$task", subject.TaskId), ("$sha", sha),
+            ("$grade", JsonSerializer.Serialize(grade, ReviewJson)), ("$state", decision?.TaskState));
+        return decision;
+    }
+
+    private async Task QueueReviewDiagnosisFixAsync(SqliteConnection connection, SqliteTransaction transaction,
+        ReviewSubjectDto subject, string attemptId, string summary, string actorId, DateTime now, CancellationToken ct)
+    {
+        string projectId;
+        long taskVersion;
+        await using (var command = Command(connection, "SELECT project_id, version FROM tasks WHERE id = $task;",
+            transaction, ("$task", subject.TaskId)))
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+        {
+            if (!await reader.ReadAsync(ct)) throw new KeyNotFoundException("Review task was not found.");
+            projectId = reader.GetString(0);
+            taskVersion = reader.GetInt64(1);
+        }
+
+        if (!string.IsNullOrWhiteSpace(subject.ResultRef))
+            await SaveReviewFixBaseAsync(connection, transaction, subject.TaskId, subject.SourceRunId,
+                subject.ResultRef, subject.ExpectedResultSha, ct);
+        var commandId = $"review-diagnosis:{attemptId}";
+        var prompt = new ContinuationIntentRequest(1, commandId, taskVersion, summary, null, null, null,
+            "continue", FixRoundContinuationReason);
+        var trigger = new ModelCallTrigger(ModelCallCause.BlockingFinding, commandId, attemptId, subject.SubjectId,
+            DeliverySha: subject.ExpectedResultSha);
+        var round = await QueueReviewContinuationAsync(connection, transaction, projectId, subject.TaskId,
+            prompt, trigger, actorId, now, ct);
+        if (round is not null)
+            await AuditAsync(connection, transaction, actorId, "continuation.accepted", "task", subject.TaskId,
+                JsonSerializer.Serialize(new { CommandId = commandId, round, prompt.Reason, attemptId }), ct);
     }
 
     /// <summary>The runner and the claiming principal of a delivery's coding attempt.</summary>
@@ -1300,6 +1374,7 @@ public sealed partial class TaskServerStore
                 result = new ReviewCleanupResponse(
                     "duplicate", attemptId, attempt.CleanedAt ?? UtcNow,
                     string.Equals(attempt.Outcome, "ReviewInfra", StringComparison.Ordinal)
+                    && attempt.DiagnosisTerminalState is null
                     && !TaskServerTransitionAdapter.ReviewCheckoutRetryExhausted(attempt.FailureClassification, attempt.AttemptNumber));
                 return;
             }
@@ -1311,8 +1386,10 @@ public sealed partial class TaskServerStore
             {
                 var failedAt = UtcNow;
                 var classification = request.FailureClassification ?? "WorkspaceCleanupFailed";
-                var preserveReadFailure = attempt.FailureClassification == ReviewCheckoutReadPolicy.FailureClassification;
-                var checkoutExhausted = TaskServerTransitionAdapter.ReviewCheckoutRetryExhausted(attempt.FailureClassification, attempt.AttemptNumber);
+                var preserveGrade = attempt.FailureClassification == ReviewCheckoutReadPolicy.FailureClassification
+                    || attempt.DiagnosisTerminalState is not null;
+                var retryCleanup = attempt.DiagnosisTerminalState is null
+                    && !TaskServerTransitionAdapter.ReviewCheckoutRetryExhausted(attempt.FailureClassification, attempt.AttemptNumber);
                 await ExecuteAsync(connection, """
                     UPDATE review_attempts
                        SET status = 'cleanup-failed', outcome = 'ReviewInfra',
@@ -1321,17 +1398,17 @@ public sealed partial class TaskServerStore
                      WHERE id = $attempt;
                     UPDATE tasks
                        SET state = '4-auto-review', version = version + 1, updated_at = $now
-                     WHERE id = $task AND $preserveReadFailure = 0;
+                     WHERE id = $task AND $preserveGrade = 0;
                     """, ct, transaction,
-                    ("$classification", preserveReadFailure ? attempt.FailureClassification : classification),
-                    ("$preserveReadFailure", preserveReadFailure ? 1 : 0), ("$key", request.IdempotencyKey),
+                    ("$classification", preserveGrade ? attempt.FailureClassification : classification),
+                    ("$preserveGrade", preserveGrade ? 1 : 0), ("$key", request.IdempotencyKey),
                     ("$now", Iso(failedAt)), ("$attempt", attemptId), ("$task", attempt.TaskId));
-                if (!checkoutExhausted)
+                if (retryCleanup)
                     await InsertReviewRetryAsync(connection, transaction, attempt, failedAt, ct);
                 await RecordDeliveryAsync(connection, transaction, attemptId, "cleanup", request.IdempotencyKey, payloadHash, ct);
                 await AuditAsync(connection, transaction, actorId, "review.cleanup-failed", "review-attempt", attemptId,
                     JsonSerializer.Serialize(new { classification, request.WorkspaceRemoved }), ct);
-                result = new ReviewCleanupResponse("cleanup-failed", attemptId, failedAt, !checkoutExhausted);
+                result = new ReviewCleanupResponse("cleanup-failed", attemptId, failedAt, retryCleanup);
                 return;
             }
 
@@ -1706,7 +1783,7 @@ public sealed partial class TaskServerStore
                      && !ReviewReportDiagnosisPolicy.HasNewTestFailures(failed, subject.Plan))
                     || clean.ExitCode == 0
                     || failed.Diagnosis.Confidence <= 0))
-                return ("ReviewInfra", "DiagnosisEvidenceInvalid");
+                return ("ReviewInfra", ReviewDiagnosisRepeatPolicy.Classification);
         }
         // AGT-2819: a failing verification command is attributed before it is
         // graded. Only a failure the merge base did not already have charges the
@@ -2199,7 +2276,8 @@ public sealed partial class TaskServerStore
                    instance_id, host_id, lease_id, fence, acquired_at, expires_at,
                    report_id, report_sha256, report_idempotency_key, outcome,
                    failure_classification, summary, reported_at, cleaned_at, port_base,
-                   resource_namespace, created_at, reservation_half_cores, reservation_version
+                   resource_namespace, created_at, reservation_half_cores, reservation_version,
+                   (SELECT terminal_state FROM review_diagnosis_grades WHERE attempt_id = $attempt)
               FROM review_attempts WHERE id = $attempt;
             """, transaction, ("$attempt", attemptId));
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -2225,7 +2303,8 @@ public sealed partial class TaskServerStore
                 ? ResourceNamespace(reader.GetString(0), reader.GetInt64(9))
                 : reader.GetString(21),
             Parse(reader.GetString(22)), reader.IsDBNull(23) ? null : reader.GetInt32(23),
-            reader.IsDBNull(24) ? null : reader.GetInt64(24));
+            reader.IsDBNull(24) ? null : reader.GetInt64(24),
+            reader.IsDBNull(25) ? null : reader.GetString(25));
     }
 
     private static void ValidateReviewAuthority(
@@ -2277,8 +2356,9 @@ public sealed partial class TaskServerStore
         return new(
             row.ReportId!, row.AttemptId, row.SubjectId, row.Outcome!,
             row.FailureClassification, row.Summary, row.ReportSha256!, row.ReportedAt!.Value,
-            string.Equals(row.Outcome, "ReviewInfra", StringComparison.Ordinal) && !checkoutExhausted,
-            checkoutExhausted ? TaskStates.Escalated : TaskStates.AutoReview);
+            string.Equals(row.Outcome, "ReviewInfra", StringComparison.Ordinal)
+                && !checkoutExhausted && row.DiagnosisTerminalState is null,
+            row.DiagnosisTerminalState ?? (checkoutExhausted ? TaskStates.Escalated : TaskStates.AutoReview));
     }
 
     private async Task QueueReviewOrchestrationAsync(
@@ -2606,5 +2686,6 @@ public sealed partial class TaskServerStore
         string ResourceNamespace,
         DateTime CreatedAt,
         int? ReservationHalfCores,
-        long? ReservationVersion);
+        long? ReservationVersion,
+        string? DiagnosisTerminalState);
 }

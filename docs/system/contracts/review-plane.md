@@ -417,6 +417,37 @@ file journal, `RemoteDeliverySettlementStore`, evidence worker, or integration
 and Human Review lane continuation. This monolith repair does not establish
 those projections for standalone deployments.
 
+### Repeated invalid diagnosis for the same result (AGT-4825)
+
+When the Review Plane grades a report as `ReviewInfra / DiagnosisEvidenceInvalid`,
+it records the candidate-only failing test names that reproduced within the
+review, the commands, and the grade reason for the card and immutable result
+SHA. This includes failures reproduced on the delivery merged with a repaired
+target. The first grade and later grades with a new set of names are eligible
+for another review. On the file-backed Review Plane, those retries use the
+ordinary infrastructure budget of two linked retries and its backoff. The
+monolith also applies its ordinary cause breaker when configured. If no set
+matches by budget exhaustion, the file-backed plane follows the ordinary
+infrastructure escalation path. A match with a previous grade for that card
+and SHA takes precedence over the retry decision. Name order and repeated
+occurrences of a name have no effect.
+
+On a named match, the card moves to Ready with a coding continuation. When the
+review recorded a result ref, the continuation starts on the reviewed delivery.
+The prompt names the tests, verification commands, and both review attempt IDs. Two grades without named candidate-only failures move the
+card to Escalated with both grade reasons. The settled outcome and failure
+classification remain `ReviewInfra / DiagnosisEvidenceInvalid`. In either
+terminal case, the report response sets `RetryScheduled` to false. Standalone
+Task Server includes the new lane in `TaskState` and commits the grade, lane
+and any coding prompt together. The escalation reason is visible in the
+standalone steering feedback receipt, subject to its existing length limit.
+The file-backed path keeps the diagnosis in
+the accepted report journal. With engine ownership, the report acknowledges
+the current lane and the Review Decision applies the recorded disposition.
+Report and cleanup replays cannot admit a successor or duplicate the coding
+continuation. Earlier grades keep their existing settlements. The exact-test assertion proof and integration
+branch attribution rules continue to govern individual grades.
+
 The D10 steering feedback read uses a settled ReviewAttempt and its accepted
 report key as authority. On the file-backed path it reads the matching journal
 and delivery stage for `requested`, `consumed`, `recovered`, or `unresolved`
