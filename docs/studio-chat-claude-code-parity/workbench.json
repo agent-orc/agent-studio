@@ -319,5 +319,11 @@
       "promptMarkdown": "# Image and text-file attachments in the chat\n\nRead AGENTS.md, docs/studio-chat-claude-code-parity/index.html and docs/concepts/orchestrator-chat.md first. Apply the Dossier recommendation of each decision named below unless a recorded Owner decision selects another option, and record in results/status.md which option you implemented.\n\n## Build\nSet \u0060[allowAttachments]\u0060 from a capability flag instead of \u0060false\u0060 (\u0060orchestrator-side-sheet.component.html:210\u0060), pass \u0060maxAttachmentBytes\u0060, wire the library attachment outputs to the existing upload route and the \u0060attachments\u0060 array of the send body, and add text files as explicit context attachments in the context envelope. Images are stored under \u0060.orchestrator/chat-attachments/\u0060 as today.\n\n## Acceptance\n- The composer accepts pasted or picked images (png, jpeg, webp, up to 5 MB) through the existing \u0060/orchestrator-chat/attachments\u0060 route; they reach Codex via \u0060--image\u0060 and appear in the transcript after reload.\n- Text files up to 200 KB attach as explicit context sources with their token estimate in the chip.\n- Rejected types and sizes show a clear message; unit and Playwright tests cover image and text attachments in light and dark.\n"
     }
   ],
-  "key": "AGT-W3486"
+  "key": "AGT-W3486",
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux",
+    "architecture"
+  ],
+  "taggingStatus": "tagged"
 }

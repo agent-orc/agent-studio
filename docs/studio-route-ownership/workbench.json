@@ -122,5 +122,11 @@
       "reviewedBy": "AGT-4757",
       "note": "B1 and the P0 to P3 route bundles are delivered. Of D1 to D8, D2, D3 and D4 are answered as recommended by the Owner line that the Studio observes; D6 is superseded by the k3s platform (AGT-W3479); D7 and D8 assumed one Docker runner host and need a cluster-based attach path; D1 and D5 continue in Git facts AGT-W78. Still open: D7 intervention workspace and D8 attach path."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "architecture",
+    "migration"
+  ],
+  "taggingStatus": "tagged"
 }

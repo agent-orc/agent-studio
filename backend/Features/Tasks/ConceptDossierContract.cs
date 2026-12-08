@@ -33,6 +33,7 @@ public static partial class ConceptDossierContract
             NoDossierNeeded = closure?.NoDossierNeeded ?? false,
             NoDossierReason = closure?.Reason,
             DeclaredAt = closure?.DeclaredAt,
+            AttachedPage = closure?.NoDossierNeeded == true ? closure.AttachedPage : null,
         };
     }
 

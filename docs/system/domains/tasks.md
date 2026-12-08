@@ -392,7 +392,10 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   `TaskInfo.ConceptDossier` projects that same primary `task.json.dossier` path
   for the detail notice. The result-document path is a backfill input for older
   cards, not a separate visible link. The correction action writes the primary
-  association; a no-dossier decision clears it. A concept in `5-human-review` or
+  association; a no-dossier decision clears it. A small-story concept records
+  the no-dossier reason `small story` itself and projects its attached
+  `results/...html` page as `attachedPage`, which the notice renders on the
+  card detail. A concept in `5-human-review` or
   `6-completed` with neither a link nor a deliberate no-dossier explanation
   gets one compact `No dossier linked` notice with the two correction actions.
   The catalogue projects `linkedTaskKeys` from those primary associations for
@@ -2431,6 +2434,81 @@ scheduling (PT-3) read these records.
   admitted as indirect effects and listed on the card timeline. The
   acceptance rail holds every Steering card for a person, and the existing
   isolated worktrees and mandatory verifications apply unchanged.
+- **Steering outcome window and revert (AGT-4717, GP-D9 B).** The same
+  `SteeringCaseSubscriber` pass measures integrated Steering cards before it
+  maps new cases. It reads gate-stage receipts only while the Steering read
+  grant admits them. A revoked, paused or lapsed grant stops measurement and
+  every revert effect until the Owner restores it. Standing grants last seven
+  days, so a trial window that outlives the grant needs the Owner's renewal
+  (`POST .../personas/renew-grants`).
+  - **Experiment receipt.** When a Steering card completes with an
+    `integrated-delivery` completion claim, the case record gets an
+    `experiment` that pins the trial revision (the claim's commit), the
+    revert target (the newest green verification receipt whose tree is an
+    ancestor of the trial revision, otherwise the card's recorded revert
+    target), the stage cohort (the condition's stage), the tested paths (the
+    allowed paths the integration commit changed), the rule revision
+    `gp-d9-b.1`, the metric denominators and the stop rules.
+  - **Window.** The window opens on the first gate-stage receipt of a cohort
+    stage whose plan source is `project.yml` and whose revision contains the
+    trial revision. That receipt pins the deployment evidence, the host
+    cohort (hosts of the baseline arm) and the adjacent seven-day baseline
+    and trial windows. Eligible attempts are cohort-stage receipts on cohort
+    hosts without cancelled stages. A baseline attempt's revision lacks the
+    trial revision; a trial attempt's revision contains it. An unknown
+    revision relation counts against coverage, and a host outside the cohort
+    is excluded and counted.
+  - **Rule.** `SteeringOutcomePolicy` decides through
+    `MonolithTransitionAdapter`. Each arm records attempts, failures,
+    timeouts, admission refusals, OOM kills, hangs, stage reds, red
+    verifications, passed attempts per day, and p95 peak RSS, duration and
+    admission wait. It also records coverage and the gate run IDs it counted,
+    plus an evidence digest. A trial OOM kill or execution timeout of a kind the baseline
+    never had, a stage red the baseline never had, or more failures than the
+    baseline rate plus five points allows over 30 attempts stops the trial at
+    once (`stop`). After the window, receipts must reach its end within 24
+    hours (`evidence-pending`, then `evidence-stale`). Fewer than 30
+    eligible attempts per arm, coverage or RSS coverage below 90 percent, or
+    more than 10 percent of trial attempts on excluded hosts is
+    `inconclusive`. Otherwise a rise above five points in the failure,
+    timeout or red-verification rate, above 20 percent plus five seconds in
+    p95 duration or admission wait, above 10 percent plus 64 MiB in p95 peak
+    RSS, or a throughput drop above 25 percent is `revert`. Anything else is
+    `retain` (`improved` or `within-tolerance`). No deployment receipt
+    within seven days of integration is `inconclusive`
+    (`deployment-unproven`).
+  - **Revert.** A stop or regression sets the experiment to `reverting`.
+    `SteeringRevertPolicy` requests one revert card per experiment through
+    the same scoped card path. The record key is `revert-<conditionKey>` and
+    its allowed paths are the tested paths. It is admitted as
+    `steering.card.create`, bounded by one request per experiment instead of
+    the weekly draft allowance. The authorized-diff check, review, gates
+    and acceptance rail apply unchanged. The brief names the outcome, both
+    arms' attempts, the trial revision, the deployment receipt and the
+    revert target. A red integration tip holds the request as
+    `red-tip-recovery-owns` and names the open post-merge repair card. A
+    commit other than the tested change that edited a tested path since the
+    revert target holds it as `intervening-edit`. The experiment closes as
+    `reverted` only when the revert card's integrated commit declares the
+    tested paths as the revert target does and a green verification receipt
+    covers that commit or a later tree with the same tested paths. A
+    restoration that someone else integrated and verified closes it as
+    `restored-elsewhere`.
+  - **Owner reconciliation.** The Owner-only
+    `POST /api/workspaces/{id}/personas/steering/experiments/{experimentId}/reconcile`
+    takes `{ "resolution": "revert" | "keep", "head": "<current integration sha>" }`
+    for a revert held by `intervening-edit`. `keep` closes the experiment as
+    `superseded` with the human revision in place. `revert` lets the next
+    pass request the revert at that head, and the brief lists the reconciled
+    commits. A head that is no longer current returns
+    `409 steering-head-moved`, and an experiment without such a hold returns
+    `409 steering-no-intervening-edit`. An invalid resolution returns
+    `400 steering-resolution-invalid` and an unknown experiment returns
+    `404 steering-experiment-not-found`. A repeat of an applied resolution
+    returns the experiment unchanged. Each call appends
+    `persona.steering.reconcile` to the IAM audit.
+    `GET .../personas/steering/cases` returns each `experiment` with its
+    outcome and revert.
 - **One-off research cards.** In Team’s Persona catalogue, select **Run as
   research card** for an inactive built-in persona. The project picker
   (`GET .../personas/research-card-projects`) lists writable projects in the

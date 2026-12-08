@@ -145,5 +145,10 @@
       "reviewedBy": "AGT-4757",
       "note": "The k3s decision (AGT-W3479, Owner 2026-12-06) moves admission and enforcement to Kubernetes requests, limits, quotas and RuntimeClass. D1, D3 and D7 (own half-core allocator, AIMD, systemd runtime quotas) are superseded; D4 and D5 were delivered by AGT-3068; D2 and D6 are not pursued further here. Capacity reclaim on shared nodes continues in the execution-platform colocation decision."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "performance"
+  ],
+  "taggingStatus": "tagged"
 }

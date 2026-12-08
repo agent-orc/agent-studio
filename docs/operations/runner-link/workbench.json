@@ -55,5 +55,11 @@
       "reviewedBy": "AGT-4757",
       "note": "Historical record of the Windows reverse SSH link. AGT-2763 delivered the LinkSupervisor; AGT-2764 (migration and tunnel retirement) was not found on develop. Phase B (task-server-01, WireGuard) and the SSH emergency path are replaced by the any-host decision of 28.11.2026 (host identity plus GitHub App, no access by hand per host) and the k3s decision of 06.12.2026 (AGT-W3479, AGT-4731)."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "reliability",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

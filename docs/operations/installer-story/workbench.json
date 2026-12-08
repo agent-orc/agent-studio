@@ -71,5 +71,9 @@
       "note": "The recommendation (prove all-Docker Compose runs on Linux and Windows, then build a Compose installer) is replaced by the k3s execution platform decision of 06.12.2026 (AGT-4731); installation profiles are recut by the AGT-W3479 profiles slice and must meet the Codex-only rule (AGT-4729)."
     }
   ],
-  "statusReason": "August all-Docker installer concept, already absorbed as history in the North star (AGT-W14); installation now follows the k3s platform (AGT-W3479) and Codex-only on every host (AGT-W3477) (2026-12-06, AGT-4757)"
+  "statusReason": "August all-Docker installer concept, already absorbed as history in the North star (AGT-W14); installation now follows the k3s platform (AGT-W3479) and Codex-only on every host (AGT-W3477) (2026-12-06, AGT-4757)",
+  "tags": [
+    "execution-and-runner"
+  ],
+  "taggingStatus": "tagged"
 }

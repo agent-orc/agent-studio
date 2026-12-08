@@ -49,5 +49,10 @@
       "reviewedBy": "AGT-2897",
       "note": "AGT-W60 absorbed this Dossier, and develop now implements the recommended measured overflow menu in PaneTabsComponent."
     }
-  ]
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux"
+  ],
+  "taggingStatus": "tagged"
 }

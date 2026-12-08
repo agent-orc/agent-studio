@@ -51,5 +51,11 @@
       "reviewedBy": "AGT-2896",
       "note": "AGT-W60 owns these decided UI rules; AGT-2526's tool and edit rows are present, but coding-agent-chat 0.4.1 still emits one row per supervisor.wait, leaving CAC-21 grouping open."
     }
-  ]
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

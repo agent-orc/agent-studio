@@ -17,6 +17,12 @@ public sealed record SteeringStageReceipt(string Project, string StageId, string
     /// <summary>Cards and batch of the gate run; used only to join cases and reports.</summary>
     internal IReadOnlyList<string> Cards { get; init; } = [];
     internal string? BatchId { get; init; }
+
+    /// <summary>The verdict of the whole gate run (GP-D9 B red verifications).</summary>
+    internal string? RunOutcome { get; init; }
+
+    /// <summary>The plan source that supplied the stage declaration, or null for an undeclared legacy stage.</summary>
+    internal string? DeclarationSource { get; init; }
 }
 
 /// <summary>A Fleet operator case or Reliability engineer report, cited by its stable ID and revision.</summary>
@@ -203,7 +209,8 @@ public sealed class SteeringEvidence(IConfiguration config, GateRunLedger gateRu
             P95(rows.Select(row => row.AdmissionMs).ToArray()));
     }
 
-    private IReadOnlyList<SteeringStageReceipt>? Stages(ProjectRecord project, DateTimeOffset from, DateTimeOffset to)
+    /// <summary>Revision-tagged stage receipts finished in <c>[from, to]</c>, or null when the gate ledger is unreadable.</summary>
+    internal IReadOnlyList<SteeringStageReceipt>? Stages(ProjectRecord project, DateTimeOffset from, DateTimeOffset to)
     {
         try
         {
@@ -213,7 +220,11 @@ public sealed class SteeringEvidence(IConfiguration config, GateRunLedger gateRu
                 .SelectMany(run => run.Spans.Where(span => span.Stage is { } stage && SameProject(project, stage.Project))
                     .Select(span => new SteeringStageReceipt(project.Id, span.Stage!.StageId, run.RunId, span.Stage.Revision,
                         span.Stage.Host, span.Stage.Outcome, span.Stage.PeakRssBytes, span.Stage.DurationMs,
-                        span.Stage.AdmissionMs, span.FinishedAtUtc ?? run.FinishedAtUtc) { Cards = run.Cards, BatchId = run.BatchId }))
+                        span.Stage.AdmissionMs, span.FinishedAtUtc ?? run.FinishedAtUtc)
+                    {
+                        Cards = run.Cards, BatchId = run.BatchId, RunOutcome = run.Outcome,
+                        DeclarationSource = span.Stage.DeclarationSource,
+                    }))
                 .Where(row => row.AtUtc >= from && row.AtUtc <= to)
                 .DistinctBy(row => (row.Attempt, row.StageId))
                 .ToArray();
@@ -299,7 +310,7 @@ public sealed class SteeringEvidence(IConfiguration config, GateRunLedger gateRu
         => facts.ValueKind == JsonValueKind.Object && facts.TryGetProperty(property, out var value)
            && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    private static long? P95(IReadOnlyList<long> values)
+    internal static long? P95(IReadOnlyList<long> values)
     {
         if (values.Count == 0) return null;
         var sorted = values.Order().ToArray();

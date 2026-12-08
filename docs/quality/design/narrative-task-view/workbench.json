@@ -49,5 +49,10 @@
       "reviewedBy": "AGT-2897",
       "note": "AGT-W60 now owns the still-open narrative-view choice; develop has no narrative task-detail mode or PRE/POST generation path."
     }
-  ]
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux"
+  ],
+  "taggingStatus": "tagged"
 }

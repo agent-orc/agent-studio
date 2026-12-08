@@ -213,5 +213,11 @@
       "reviewedBy": "AGT-4757",
       "note": "Confirmed by the Owner decision that testing strategy \"fast\" is the default (20./22.11., AGT-3965, AGT-3966). The pre-delivery full suite is now named Release check and the post-merge checks Integration check (AGT-W3478, AGT-4728). Evidence on develop: ProjectAffectedVerifyPlanner, post-merge windows and nightly obligations (AGT-4212), BoardReadModelProjection, HostSourceObjectCache, WorkspaceExportService, lane-presentation Accepted."
     }
-  ]
+  ],
+  "tags": [
+    "delivery-chain",
+    "testing",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -7,6 +7,7 @@ export const EXIT = Object.freeze({
   OK: 0,
   FAILURE: 1,
   USAGE: 2,
+  // A local credential setup refusal before any request (token file, origin, environment).
   CREDENTIAL: 3,
   FORBIDDEN: 4,
   NOT_FOUND: 5,
@@ -20,6 +21,9 @@ export const EXIT = Object.freeze({
   // studio-op login: the Owner denied the sign-in, or its code expired.
   SIGN_IN_DENIED: 13,
   SIGN_IN_EXPIRED: 14,
+  // Studio answered 401: the session ended or the token was revoked or expired (AGT-4734).
+  // Before AGT-4734 a 401 exited 3, beside the local credential refusals.
+  UNAUTHENTICATED: 15,
   // studio-op watch: one code per class of the first actionable event.
   EVENT_ESCALATION: 20,
   EVENT_HUMAN_REVIEW: 21,
@@ -29,6 +33,7 @@ export const EXIT = Object.freeze({
   EVENT_PUSH: 25,
   EVENT_QUOTA: 26,
   EVENT_STREAM_GAP: 27,
+  // The watcher lease is lost: taken over, refused (401, 403) or not renewable (AGT-4734).
   WATCHER_LEASE_LOST: 28,
   EVENT_OTHER: 29,
   // SIGINT or SIGTERM ended a watch; the lease and lock are released.
@@ -70,7 +75,7 @@ export function eventExitCode(type) {
 
 /** Maps a Studio answer to an exit code; `error` is the answer's error code. */
 export function httpExitCode(status, error) {
-  if (status === 401) return EXIT.CREDENTIAL;
+  if (status === 401) return EXIT.UNAUTHENTICATED;
   if (status === 403)
     return error === 'approval-required' || error === 'override-requires-t2-request'
       ? EXIT.APPROVAL_REQUIRED : EXIT.FORBIDDEN;

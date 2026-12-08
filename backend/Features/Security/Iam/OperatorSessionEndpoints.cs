@@ -19,8 +19,7 @@ public static class OperatorSessionEndpoints
             var bearer = Bearer(context);
             var principal = store.AuthenticateOperatorSession(bearer, recordUse: false)
                 ?? throw new SecurityOperationException(401, "session-ended", "The session ended. Run studio-op login.");
-            if (principal.BoundKeyThumbprint is { } thumb
-                && context.Items["OperatorSession.ProofThumbprint"] as string != thumb && store.ValidateOperatorProof(context.Request, bearer!, thumb) is { } refusal)
+            if (store.BoundOperatorProofRefusal(context, bearer!, principal) is { } refusal)
                 throw new SecurityOperationException(401, refusal, "A session proof is required. Run studio-op login.");
             var agent = store.ListOperatorAgents().First(account => account.Id == principal.AccountId);
             return Results.Ok(store.ToOperatorSessionResponse(agent.Id, agent.Sessions!.First(session => session.Id == principal.TokenId)));

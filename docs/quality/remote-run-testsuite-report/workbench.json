@@ -36,5 +36,11 @@
       "reviewedBy": "AGT-2801",
       "note": "Historical under AGT-W55 D2: the 2026-07-29 remote-run acceptance report is a fixed dated report and needs no artefact; confirmed 2026-09-14 while consolidating AGT-W59 Gates."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "testing",
+    "evidence"
+  ],
+  "taggingStatus": "tagged"
 }
