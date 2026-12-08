@@ -159,6 +159,8 @@ if (!string.IsNullOrWhiteSpace(configuredUrl)
     && string.IsNullOrWhiteSpace(builder.WebHost.GetSetting(WebHostDefaults.ServerUrlsKey)))
     builder.WebHost.UseUrls(configuredUrl);
 
+builder.Services.AddSingleton<ICodingRoleHandoff, SshCodingRoleHandoff>();
+
 await using var app = builder.Build();
 if (command.Kind == TaskServerCommandKind.Serve && modelRouteAdmissionEnabled)
     app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ValidateModelRouteAdmission();
