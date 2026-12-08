@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace AgentStudio.Tags;
 
@@ -77,12 +78,45 @@ public sealed record TagMaintenanceState
 }
 
 /// <summary>Pure proposal validation and the exact writes shown to the operator.</summary>
-public static class TagMaintenancePolicy
+public static partial class TagMaintenancePolicy
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public static string Encode<T>(T value) => JsonSerializer.Serialize(value, Json);
     public static string Fingerprint(string value) => Convert.ToHexString(
         SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+
+    /// <summary>
+    /// Classification text of a Dossier: the recorded decision, the descriptor summary, and the page's
+    /// readable text. Dossier pages open with a long inline stylesheet, so the raw HTML would fill the
+    /// classifier's bounded excerpt with CSS and leave only the title as evidence (AGT-4763).
+    /// </summary>
+    public static string DossierText(string? summary, object? decision, string html)
+    {
+        var parts = new List<string>();
+        if (decision != null) parts.Add(Encode(decision));
+        if (!string.IsNullOrWhiteSpace(summary)) parts.Add(summary.Trim());
+        parts.Add(ReadableHtml(html));
+        return string.Join("\n", parts);
+    }
+
+    /// <summary>Visible text of an HTML page: head, styles, scripts, inline SVG, templates, and comments removed.</summary>
+    public static string ReadableHtml(string html)
+    {
+        var body = InvisibleHtml().Replace(html, " ");
+        body = System.Net.WebUtility.HtmlDecode(HtmlTag().Replace(body, " "));
+        return Whitespace().Replace(body, " ").Trim();
+    }
+
+    [GeneratedRegex(@"<!--.*?-->|<(head|style|script|svg|template|noscript)\b[^>]*>.*?</\1\s*>",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex InvisibleHtml();
+
+    [GeneratedRegex(@"<[^>]*>", RegexOptions.CultureInvariant)]
+    private static partial Regex HtmlTag();
+
+    [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
+    private static partial Regex Whitespace();
+
     public static bool Due(TagMaintenanceState state, DateTimeOffset now, TimeSpan interval,
         TimeSpan retryDelay)
     {

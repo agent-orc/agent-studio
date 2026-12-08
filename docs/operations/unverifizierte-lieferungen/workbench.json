@@ -62,5 +62,10 @@
       "note": "Operator review: AGT-W23 is consolidated into AGT-W57 Delivery chain Dossier; section 7 maps its durable knowledge. No archive artefact is needed."
     }
   ],
-  "statusReason": "Postmortem of 9 August 2026; consolidated into the Delivery chain Dossier AGT-W57 by the Operator on 2026-09-25, so it is a dated record (2026-12-06, AGT-4757)."
+  "statusReason": "Postmortem of 9 August 2026; consolidated into the Delivery chain Dossier AGT-W57 by the Operator on 2026-09-25, so it is a dated record (2026-12-06, AGT-4757).",
+  "tags": [
+    "delivery-chain",
+    "incident"
+  ],
+  "taggingStatus": "tagged"
 }

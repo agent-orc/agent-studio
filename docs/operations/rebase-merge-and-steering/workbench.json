@@ -56,5 +56,10 @@
       "note": "Operator review: AGT-W37 is consolidated into AGT-W57 Delivery chain Dossier; section 7 maps its durable knowledge. No archive artefact is needed."
     }
   ],
-  "statusReason": "Consolidated into the Delivery chain Dossier AGT-W57 by the Operator on 2026-09-25; the invariants live in docs/concepts/platform-architecture, and merge conflicts are now orchestration errors (2026-12-06, AGT-4757)."
+  "statusReason": "Consolidated into the Delivery chain Dossier AGT-W57 by the Operator on 2026-09-25; the invariants live in docs/concepts/platform-architecture, and merge conflicts are now orchestration errors (2026-12-06, AGT-4757).",
+  "tags": [
+    "delivery-chain",
+    "evidence"
+  ],
+  "taggingStatus": "tagged"
 }

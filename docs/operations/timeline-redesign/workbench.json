@@ -59,5 +59,10 @@
       "reviewedBy": "AGT-2897",
       "note": "AGT-W60 owns the open Timeline contract; develop still renders an oldest-first ledger with a persistent verdict banner rather than the proposed design."
     }
-  ]
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux"
+  ],
+  "taggingStatus": "tagged"
 }

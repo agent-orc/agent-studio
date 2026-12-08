@@ -158,5 +158,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Decided 13 September 2026 (D1 to D6). Delivered: North star rewrite, Delivery chain, Observation, Gates and Task and board UI Dossiers (merges of 15 September 2026), areas registry and glossaries, auto-tagging, tag UI and tag maintenance (AGT-2797 integration check). The only follow-up was the operator approval of the AGT-2804 golden set. The catalogue consolidation itself is continued by the December cleanup AGT-4757."
     }
-  ]
+  ],
+  "tags": [
+    "dossiers-and-documentation",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

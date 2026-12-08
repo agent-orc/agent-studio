@@ -58,5 +58,9 @@
       "reviewedBy": "AGT-4757",
       "note": "Absorbed into the North star history (AGT-2798). On 6 December 2026 the container default with docker-compose images is replaced by k3s with gVisor and Kata (AGT-W3479, AGT-4731), agent self-push with Git and CLI tokens by platform-owned Git (ADR-0052) and host identity plus GitHub App (28.11.2026), and the SSH tunnel question by API access."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner"
+  ],
+  "taggingStatus": "tagged"
 }
