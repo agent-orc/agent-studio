@@ -52,6 +52,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Topic | Start here |
 |---|---|
 | Studio release history, ancestry mapping, pending deliveries and card live state | [studio-releases.md](../system/contracts/studio-releases.md) |
+| Card-writing guide: card format, platform default and project addition, delivery to authoring runs, system card builder and read endpoint (AGT-4726) | [system/contracts/card-writing-guide.md](../system/contracts/card-writing-guide.md) |
 | Manual Windows TPM and macOS Secure Enclave probe | [operator-elevated-session/hardware-probe.md](../operator-elevated-session/hardware-probe.md) |
 | Library release commands and branches | [operations/setup/library-releases.md](../operations/setup/library-releases.md) |
 | Product installer for Windows and Linux (for published releases; none exists yet) | [operations/setup/install.md](../operations/setup/install.md) |
@@ -65,6 +66,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Develop stop from an environment fault: recognise a red post-merge run without the reference test envelope, the Owner's "Lift develop stop: environment fault", `studio-op post-merge lift-stop` and `run-again` (AGT-4760) | [operations/develop-stop-environment-fault.md](../operations/develop-stop-environment-fault.md) |
 | Deploy without lost work: host drain, quiet point, server then hosts one by one, resume; review relaunch and gate refund across restarts (AGT-3647) | [operations/deploy-drain-procedure.md](../operations/deploy-drain-procedure.md) |
 | Deployment attempt history, chain reports and historical import | [operations/deploy-records.md](../operations/deploy-records.md) |
+| Route usage counter: per-route call counts by caller class, audit-log seed, retention and the Owner report to read before a route removal card (AGT-4739) | [operations/route-usage.md](../operations/route-usage.md) |
 | Report Studio deploys to the Studio: deploy reporter token, `curl` recipe for start, steps and end, live release and "integrated, not live yet" in Bereitstellung (AGT-3879) | [operations/instance-deploy-records.md](../operations/instance-deploy-records.md) |
 | Studio website scheduled encrypted backups, off-host copy (SFTP, S3, mounted directory), Operations page state, backup and secret store key escrow, restore onto a new host (AGT-3574), and the host-level timer (AGT-3365) | [operations/setup/studio-backup-restore.md](../operations/setup/studio-backup-restore.md) |
 | Contribution and style conventions for all agents | [contribution-and-style-guide.html](contribution-and-style-guide.html) |

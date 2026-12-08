@@ -112,10 +112,11 @@ public sealed class PersonaProposalLifecycle
             Title = (item.DraftTitle ?? item.Title).Trim(),
             Section = item.DossierSection,
             Summary = item.Summary,
+            // Provenance leads, so the drafted brief keeps its sections in guide order.
             PromptMarkdown = $"""
-                {(item.DraftPrompt ?? item.Body).Trim()}
-
                 Provenance: persona `{item.PersonaId}` (role `{item.RoleId}`), item `{item.Id}`, occurrence `{origin}`, Dossier `{item.DossierKey}` {item.DossierSection}.
+
+                {(item.DraftPrompt ?? item.Body).Trim()}
                 """,
         }, "persona-proposal:" + item.Id);
         return created.TaskKey ?? created.JobId;

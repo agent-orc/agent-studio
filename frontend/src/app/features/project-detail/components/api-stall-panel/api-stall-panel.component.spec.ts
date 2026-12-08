@@ -106,6 +106,35 @@ describe('ApiStallPanelComponent', () => {
     expect(host.querySelector('[data-testid="api-memory-crossing"]')).toBeNull();
   });
 
+  it('shows the directories the file watchers cover', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory({
+      fileWatches: {
+        watchers: 3,
+        watchedDirectories: 412,
+        excludedSubtrees: 2100,
+        owners: [
+          { owner: 'task-folders', watchers: 1, watchedDirectories: 380, excludedSubtrees: 2100 },
+          { owner: 'git-state', watchers: 2, watchedDirectories: 32, excludedSubtrees: 0 },
+        ],
+      },
+    }));
+    fixture.detectChanges();
+    const line = host.querySelector('[data-testid="api-file-watches"]')?.textContent?.replace(/\s+/g, ' ') ?? '';
+    expect(line).toContain('File watchers cover 412 directories.');
+    expect(line).toContain('task-folders 380, git-state 32.');
+    expect(line).toContain('Left out: 2100 folders such as archived cards');
+  });
+
+  it('shows no file watch line for an API without the count', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory());
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-file-watches"]')).toBeNull();
+  });
+
   it('names the warning crossing and the largest owners', async () => {
     const { fixture, request, memoryRequest, host } = await mount();
     request.flush(snapshot());

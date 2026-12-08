@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CLI_TYPES, cardWrite, checkedText, previewRoute, readCard, readText, watchPathFor } from './commands.mjs';
 import { usage, positiveInteger, required } from './args.mjs';
-import { OperationError, failure } from './studio.mjs';
+import { OperationError, apiPath, failure, restoredPathNote } from './studio.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { acquireLocalLock, keepLease } from './watch.mjs';
 import { isTokenShaped } from './credential.mjs';
@@ -379,15 +379,47 @@ async function whyReview(ctx, key, card) {
     reasons.map(reason => `${key} ${reason.class}: ${reason.code ? `${reason.code}: ` : ''}${reason.reason}`).join('\n'));
 }
 
-async function raw(ctx, method, args) {
-  const [route, json] = args;
-  if (!route || (method !== 'GET' && json === undefined) || args.length > (method === 'GET' ? 1 : 2))
-    throw usage('missing-argument', `${method.toLowerCase()} PATH${method === 'GET' ? '' : ' JSON'}`);
-  let body;
-  if (json !== undefined) {
-    if (isTokenShaped(json)) throw usage('token-in-content', 'The JSON contains a token-shaped value.');
-    try { body = JSON.parse(json); } catch { throw usage('invalid-json', 'The request body must be valid JSON.'); }
+/** Request bodies of put and post: inline, --body-file FILE, or stdin with - (AGT-4783). */
+const RAW_BODY_MAX_BYTES = 4 * 1024 * 1024;
+
+async function readStdin(stdin) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of stdin) {
+    const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    size += bytes.length;
+    if (size > RAW_BODY_MAX_BYTES) throw usage('body-too-large', `The request body is larger than ${RAW_BODY_MAX_BYTES / 1024 / 1024} MB.`);
+    chunks.push(bytes);
   }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function rawBody(ctx, method, json, bodyFile) {
+  if (method === 'GET') return { text: undefined, source: null };
+  if (json !== undefined && bodyFile !== undefined)
+    throw usage('body-ambiguous', 'Give the body once: inline JSON, - for stdin, or --body-file FILE.');
+  if (bodyFile === '-' || (bodyFile === undefined && json === '-')) return { text: await readStdin(ctx.stdin), source: 'stdin' };
+  if (bodyFile !== undefined) return { text: readText(bodyFile, 'body-file', RAW_BODY_MAX_BYTES), source: '--body-file' };
+  return { text: json, source: 'argument' };
+}
+
+async function raw(ctx, method, args, options = {}) {
+  const verb = method.toLowerCase();
+  const shape = `${verb} PATH${method === 'GET' ? '' : ' (JSON | - | --body-file FILE)'}`;
+  const [argument, json] = args;
+  if (!argument || args.length > (method === 'GET' ? 1 : 2))
+    throw usage('missing-argument', shape);
+  const { text, source } = await rawBody(ctx, method, json, options.bodyFile);
+  if (method !== 'GET' && text === undefined) throw usage('missing-argument', shape);
+  let body;
+  if (text !== undefined) {
+    if (isTokenShaped(text)) throw usage('token-in-content', 'The JSON contains a token-shaped value.');
+    try { body = JSON.parse(text); }
+    catch { throw usage('invalid-json', `The request body (${source}) must be valid JSON; nothing was sent.`); }
+  }
+  const normalized = apiPath(argument);
+  if (normalized.restoredFrom) ctx.output.note(restoredPathNote(normalized));
+  const route = normalized.path;
   // Validate the origin before acquiring attention. Preserve the original query on both calls.
   const target = ctx.client.url(route);
   const match = target.pathname.match(/\/api\/tasks\/([^/]+)(\/.*)?$/);
@@ -634,7 +666,9 @@ export function workingSetCommands(existing) {
           return existing.watch.run(ctx, args, options);
         return watchBoard(ctx, options);
       } },
-    ...Object.fromEntries(['get', 'post', 'put'].map(verb => [verb,
-      command(`${verb} PATH${verb === 'get' ? '' : ' JSON'}: call the API, fencing card writes.`, (ctx, args) => raw(ctx, verb.toUpperCase(), args))])),
+    get: command('get PATH: call the API; PATH may also be written without its leading slash (api/...).', (ctx, args, options) => raw(ctx, 'GET', args, options)),
+    ...Object.fromEntries(['post', 'put'].map(verb => [verb,
+      command(`${verb} PATH (JSON | - | --body-file FILE): call the API with a JSON body from the argument, stdin or a file, fencing card writes.`,
+        (ctx, args, options) => raw(ctx, verb.toUpperCase(), args, options), { bodyFile: 'string' })])),
   };
 }
