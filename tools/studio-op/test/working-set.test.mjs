@@ -1,201 +1,11 @@
-// Real HTTP fake, isolated per test. It rejects writes without both lease and current revision.
+// The board Studio rejects writes without both lease and current revision (board-studio.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { main } from '../src/cli.mjs';
-import { writePrivateFile } from '../src/login.mjs';
-import { fakeToken, reviewProjection } from './fake-studio.mjs';
-
-async function fixture(t) {
-  const token = fakeToken();
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-working-set-'));
-  const tokenFile = path.join(home, 'credential');
-  writePrivateFile(tokenFile, token);
-  const prompt = path.join(home, 'prompt.md');
-  fs.writeFileSync(prompt, 'Fix the parser.\n');
-  const cards = new Map([
-    ['DEMO-1', { key: 'DEMO-1', id: 'one', projectName: 'Demo', state: '2-ready', order: 2, cliType: 'codex', model: 'test-model', thinkingLevel: 'high', references: { dependsOn: ['DEMO-2'], relatedTo: ['DEMO-3'] } }],
-    ['DEMO-2', { key: 'DEMO-2', id: 'two', projectName: 'Demo', state: '3-progress', cliType: 'claude', references: { dependsOn: [] } }],
-    ['DEMO-3', { key: 'DEMO-3', id: 'three', projectName: 'Demo', state: '5-human-review', orchestratorVerdict: 'accept', reviewProjection: reviewProjection(), references: { dependsOn: [] }, integration: { status: 'integrated' } }],
-    ['DEMO-4', { key: 'DEMO-4', id: 'four', projectName: 'Demo', state: '5e-escalated', parkedBlocker: { parkedAt: '2026-11-25T10:00:00Z', reason: 'Need clarification.\nSecond line.' }, references: { dependsOn: [] } }],
-    ['DEMO-5', { key: 'DEMO-5', id: 'five', projectName: 'Demo', state: '2-ready', order: 1, model: 'other-model', thinkingLevel: 'low', references: { dependsOn: ['DEMO-3'] } }],
-  ]);
-  const requests = [];
-  let routePreview;
-  const revisions = new Map();
-  const leases = new Set();
-  const state = { cards, requests, ignoreReorder: false, refuse: null, stale: false, blocked: true, boardReads: 0, mutateAfterBaseline: false, red: false, watcher: false, heartbeatSeconds: 30, loseWatcher: false,
-    loseCreateAnswers: 0, failCreates: 0, heartbeats: [], boardFailures: [] };
-  const refusal = 'Completion refused: ' + 'The delivery has not reached the integration branch. '.repeat(20) + 'Final refusal detail.';
-  const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
-    const route = url.pathname;
-    let text = '';
-    for await (const chunk of req) text += chunk;
-    const body = text ? JSON.parse(text) : undefined;
-    requests.push({ method: req.method, route, query: url.search, body, ifMatch: req.headers['if-match'], auth: req.headers.authorization, approval: req.headers['x-operator-approval'] });
-    const send = (status, answer) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
-    if (req.headers.authorization !== `Bearer ${token}`) return send(401, { error: 'unauthenticated' });
-    const routeRequests = '/api/projects/Demo/operator-admission/route-change/requests';
-    if (route === routeRequests && req.method === 'POST') {
-      routePreview = {
-        request: { id: 'preview-1', target: body.target, expiresAt: '2026-11-28T00:00:00Z',
-          route: { cli: body.cli, model: body.model, thinking: body.thinking, pin: body.pin },
-          host: { name: body.host } },
-        applyDigest: 'frozen-request-digest',
-      };
-      return send(200, routePreview);
-    }
-    if (route === `${routeRequests}/preview-1` && req.method === 'GET') return send(200, routePreview);
-    if (route === `${routeRequests}/preview-1/apply` && req.method === 'POST')
-      return req.headers['x-operator-approval'] === 'approval-1'
-        ? send(200, { status: 'applied' }) : send(403, { code: 'approval-required', approvalId: 'approval-1' });
-    if (route === '/api/watch-paths') return send(200, [{ name: 'Demo', path: '/resolved/demo', rootPath: '/wrong/repository' }]);
-    if (route === '/api/tasks/archive') return send(200, { total: 12, items: [] });
-    if (route === '/api/tasks/grouped') {
-      // Scripted failed board reads: a status code, 202 meaning the index still warms.
-      const failed = state.boardFailures.shift();
-      if (failed === 202) return send(202, { state: 'warming', reason: 'task-index-warming' });
-      if (failed) return send(failed, { error: 'unavailable' });
-      state.boardReads++;
-      if (state.mutateAfterBaseline && state.boardReads === 2) {
-        cards.get('DEMO-1').state = '5e-escalated';
-        cards.get('DEMO-1').parkedBlocker = { reason: 'Escalated now', parkedAt: '2026-11-27T10:00:00Z' };
-        state.red = true;
-      }
-      const values = [...cards.values()].filter(card => card.state !== '7-archive');
-      const laneNames = { '2-ready': 'ready', '3-progress': 'progress', '5-human-review': 'humanReview', '5e-escalated': 'escalated' };
-      const grouped = Object.groupBy(values.sort((a, b) => (a.order ?? 999) - (b.order ?? 999)), card => laneNames[card.state] ?? card.state);
-      grouped.review = values.filter(card => card.state === '4-auto-review');
-      return send(200, grouped);
-    }
-    // The server's claim order within one project: by order, unplaced cards last.
-    const readyOf = project => [...cards.values()].filter(card => card.state === '2-ready' && (!project || card.projectName === project))
-      .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
-    if (route === '/api/tasks/ready-queue' && req.method === 'GET') {
-      const project = url.searchParams.get('project');
-      return send(200, { cards: readyOf(project).map((card, index) => ({ position: index + 1, projectPosition: index + 1,
-        key: card.key, id: card.id, project: card.projectName, watchPath: '/resolved/demo', order: card.order ?? 999,
-        cliType: card.cliType, model: card.model, thinkingLevel: card.thinkingLevel })) });
-    }
-    if (route === '/api/tasks/reorder' && req.method === 'POST') {
-      if (!state.ignoreReorder) body.jobs.forEach((job, index) => {
-        const card = [...cards.values()].find(item => item.id === job.jobId && job.watchPath === '/resolved/demo');
-        if (card) card.order = index + 1;
-      });
-      return send(200, {});
-    }
-    if (route === '/api/operator/batch-triage') return send(200, { projects: [{ project: 'Demo',
-      flights: [{ batchId: 'batch-1', phase: state.red ? 'red' : 'running', phaseReason: state.red ? 'Tests failed' : null }],
-      members: state.red ? [{ taskKey: 'DEMO-5', red: true, status: 'red' }] : [] }] });
-    if (route === '/api/projects/Demo/batch-gate/state') return send(200, { gateSlots: { busy: 1, total: 2 }, pending: [{ taskKey: 'DEMO-3' }] });
-    if (route === '/api/operator/capacity') return send(200, { quota: [{ cliType: 'codex', fresh: true,
-      snapshot: { subscriptionKey: 'subscription-1', windows: [{ label: 'weekly', usedPct: 64, resetAt: '2026-11-28T00:00:00Z' }] } }] });
-    if (route === '/api/runner/auto-review-queue') return send(200, {
-      pendingReviewAttempts: 1, oldestPendingTaskKey: 'DEMO-6', oldestPendingAttemptId: 'review-6',
-      reviewPlacements: state.reviewPlacement ? [
-        { attemptId: 'review-6', taskKey: 'DEMO-6', executorId: 'kori-review', observedAt: '2026-12-07T09:52:00Z',
-          placement: { decision: 'admit', reason: 'review-host-other-hosts-loaded', codingHostId: 'kori', yieldingSince: null,
-            detail: "Every other review host with a free slot is above its load target; coding host 'kori' reviews it. runner-01: load gate closed at 3.4 per core (threshold 1.5), load 40.8 on 12 cores." } },
-        { attemptId: 'review-9', taskKey: 'DEMO-9', executorId: 'kori-review', observedAt: '2026-12-07T09:52:00Z',
-          placement: { decision: 'admit', reason: 'review-host-no-other-host', codingHostId: 'kori', detail: 'Other card.' } },
-      ] : [],
-    });
-    if (route === '/api/operator/coding-capacity') return send(200, {
-      fleet: {}, projects: [{ project: 'Demo', totalSlots: 1, usedSlots: state.blocked ? 1 : 0, freeSlots: state.blocked ? 0 : 1,
-        cards: [{ cardKey: 'DEMO-1', blocks: state.blocked ? [
-          // Studio before AGT-4734 published a stale preflight proof first and with this label.
-          ...(state.stalePreflight ? [{ class: 'admission', reason: 'ready-runner: Project repository preflight is missing or stale; awaiting delivery proof' }] : []),
-          { class: 'dependency', reason: 'waits for DEMO-2', dependency: 'DEMO-2' },
-          { class: 'dispatch-rule', reason: 'Last observed claim refusal: route denied' },
-          { class: 'quota', reason: 'Wait until reset' }] : [] }] }],
-      subscriptions: [{ cliType: 'codex', subscriptionKey: 'subscription-1', window: 'weekly', usedPercent: 64, resetAt: '2026-11-28T00:00:00Z', status: 'fresh' }],
-    });
-    if (route === '/api/operator/watcher/lease' && req.method === 'POST') {
-      state.watcher = true;
-      return send(200, { lease: { leaseId: 'watch-1', heartbeatSeconds: state.heartbeatSeconds } });
-    }
-    if (route === '/api/operator/watcher/lease/watch-1/heartbeat') {
-      const scripted = state.heartbeats.shift();
-      if (scripted) return send(scripted, { error: scripted === 401 ? 'session-ended' : 'unavailable' });
-      return state.loseWatcher ? send(409, { error: 'watcher-lease-lost', holder: 'owner' }) : send(200, {});
-    }
-    if (route === '/api/operator/watcher/lease/watch-1' && req.method === 'DELETE') { state.watcher = false; return send(200, {}); }
-    if (route === '/api/operator/log') return send(200, {});
-    if (route === '/api/auth/operator-session/batches' && req.method === 'POST')
-      return send(200, { id: 'opb_1', state: 'executed', items: body.items.map(item =>
-        ({ request: item, state: 'executed', resultReason: 'Owner confirmed' })) });
-    if (route === '/api/echo') return send(200, { method: req.method, body, echoed: token });
-    if ((route === '/api/tasks' || route === '/api/tasks/') && req.method === 'POST') {
-      // A 5xx before Studio stored anything.
-      if (state.failCreates > 0) { state.failCreates--; return send(503, { error: 'unavailable' }); }
-      const key = `DEMO-${cards.size + 1}`;
-      const card = { key, id: `created-${cards.size}`, projectName: 'Demo', state: body.targetState,
-        title: body.title, mode: body.mode, cliType: body.cliType, model: body.model, thinkingLevel: body.thinkingLevel, references: {},
-        creationSource: body.creationSource, createdAt: new Date().toISOString() };
-      cards.set(key, card);
-      // A timed-out POST: Studio created the card, but its answer never arrives.
-      if (state.loseCreateAnswers > 0) { state.loseCreateAnswers--; return req.socket.destroy(); }
-      // The live create route answers { id, routing } without the key (AGT-4734).
-      return send(200, { id: card.id, routing: null });
-    }
-    const match = route.match(/^\/api\/tasks\/([^/]+)(\/.*)?$/);
-    if (match) {
-      // Like the server, a card is found by its key or by its storage id.
-      const key = [...cards.keys()].find(name => name === decodeURIComponent(match[1]) || cards.get(name).id === decodeURIComponent(match[1]));
-      const card = cards.get(key);
-      const suffix = match[2] ?? '';
-      if (!card) return send(404, { error: 'not-found' });
-      if (req.method === 'GET' && !suffix) return send(200, { info: card });
-      if (req.method === 'GET' && suffix === '/review-projection') return send(200, reviewProjection());
-      const revision = revisions.get(key) ?? 1;
-      if (suffix === '/attention') {
-        if (state.refuse === 'attention') return send(409, { error: 'attention-held', holder: 'owner' });
-        leases.add(key);
-        return send(200, { lease: { holder: 'fake-operator' }, revision: `"${revision}"` });
-      }
-      if (!leases.has(key)) return send(409, { error: 'attention-lease-required' });
-      if (!req.headers['if-match']) return send(428, { error: 'card-revision-required' });
-      if (state.stale || req.headers['if-match'] !== `"${revision}"`) return send(412, { error: 'stale-card-revision' });
-      if (state.refuse === key && suffix === '/move') return send(409, { error: refusal, context: 'integration' });
-      revisions.set(key, revision + 1);
-      leases.delete(key);
-      if (suffix === '/move') {
-        // Like the server, the slot applies only to a lane change.
-        if (body.targetState === '2-ready' && body.targetIndex === 0 && card.state !== '2-ready') {
-          for (const other of cards.values()) if (other.state === '2-ready') other.order = (other.order ?? 0) + 1;
-          card.order = 0;
-        }
-        card.state = body.targetState;
-      }
-      if (suffix === '/continue') { card.state = '2-ready'; return send(202, { status: 'queued' }); }
-      if (suffix === '/references') card.references = body;
-      if (suffix === '/model') card.model = body.model;
-      if (suffix === '/cli-type') card.cliType = body.cliType;
-      if (suffix === '/thinking-level') card.thinkingLevel = body.thinkingLevel;
-      return send(200, { updated: true, echoed: token });
-    }
-    return send(404, { error: 'not-found' });
-  });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const url = `http://127.0.0.1:${server.address().port}`;
-  // The config url is the origin every credential belongs to; STUDIO_OP_URL below only repeats it.
-  fs.mkdirSync(path.join(home, '.config', 'agent-studio'), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(home, '.config', 'agent-studio', 'studio-op.json'), JSON.stringify({ url }));
-  t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); fs.rmSync(home, { recursive: true, force: true }); });
-  async function run(args, { json = true, env = {}, config = false } = {}) {
-    let stdout = '', stderr = '';
-    const code = await main([...args, ...(json ? ['--json'] : []), ...(config ? [] : ['--token-file', tokenFile])], {
-      home, env: { STUDIO_OP_URL: url, ...env }, stdout: { write: value => { stdout += value; } }, stderr: { write: value => { stderr += value; } },
-    });
-    assert.ok(!stdout.includes(token) && !stderr.includes(token), 'no output exposes the loaded token');
-    return { code, stdout, stderr, data: json && stdout && args[0] !== 'watch' ? JSON.parse(stdout) : null };
-  }
-  return { ...state, state, run, home, token, tokenFile, prompt, url, refusal };
-}
+import { Readable } from 'node:stream';
+import { boardStudio as fixture } from './board-studio.mjs';
+import { reviewProjection } from './fake-studio.mjs';
 
 for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON' : 'compact text'} output and enforce each card fence`, async t => {
   const f = await fixture(t);
@@ -592,12 +402,89 @@ test('continuous watch gives the lease up with exit 28 when a heartbeat answers 
   assert.ok(f.requests.some(req => req.method === 'DELETE'), 'a lease studio-op may still hold is released');
 });
 
-// AGT-4734 item 16: Git Bash turns /api/... into C:/Program Files/Git/api/... before Node sees it.
-test('a path converted by Git Bash names the cause and MSYS_NO_PATHCONV', async t => {
+// AGT-4734 item 16, AGT-4783: Git Bash turns /api/... into C:/Program Files/Git/api/... before Node sees it.
+test('a path converted by Git Bash is restored from its api segment and named on stderr', async t => {
   const f = await fixture(t);
-  const value = await f.run(['get', 'C:/Program Files/Git/api/operator/coding-capacity']);
+  for (const converted of ['C:/Program Files/Git/api/tasks/DEMO-1', 'D:/tools/PortableGit/api/tasks/DEMO-1', 'C:\\Program Files\\Git\\api\\tasks\\DEMO-1']) {
+    const value = await f.run(['get', converted]);
+    assert.equal(value.code, 0, value.stdout);
+    assert.equal(value.data.answer.info.key, 'DEMO-1');
+    assert.match(value.stderr, /Git Bash \(MSYS\) converted/);
+    assert.match(value.stderr, /MSYS_NO_PATHCONV=1/);
+  }
+  assert.deepEqual(f.requests.map(req => req.route), Array(3).fill('/api/tasks/DEMO-1'));
+  // The query survives; a card write through a restored path still takes the attention lease.
+  const written = await f.run(['put', 'C:/Program Files/Git/api/tasks/DEMO-1/model?project=Demo', '{"model":"restored"}']);
+  assert.equal(written.code, 0, written.stdout);
+  assert.deepEqual(f.requests.slice(-2).map(req => [req.method, req.route, req.query]),
+    [['POST', '/api/tasks/DEMO-1/attention', '?project=Demo'], ['PUT', '/api/tasks/DEMO-1/model', '?project=Demo']]);
+  assert.equal(f.cards.get('DEMO-1').model, 'restored');
+});
+
+test('a converted path without an api segment fails with the named cause before any request', async t => {
+  const f = await fixture(t);
+  const value = await f.run(['get', 'C:/Program Files/Git/healthz']);
   assert.equal(value.code, 2);
+  assert.equal(value.data.error, 'invalid-path');
   assert.match(value.data.message, /Git Bash \(MSYS\)/);
   assert.match(value.data.message, /MSYS_NO_PATHCONV=1/);
+  assert.equal(f.requests.length, 0);
+});
+
+test('an API path without its leading slash is sent as the absolute path', async t => {
+  const f = await fixture(t);
+  const read = await f.run(['get', 'api/tasks/DEMO-1']);
+  assert.equal(read.code, 0, read.stdout);
+  assert.equal(read.data.answer.info.key, 'DEMO-1');
+  const written = await f.run(['post', 'api/echo?probe=1', '{"value":1}']);
+  assert.equal(written.code, 0, written.stdout);
+  assert.deepEqual(f.requests.map(req => [req.route, req.query]), [['/api/tasks/DEMO-1', ''], ['/api/echo', '?probe=1']]);
+  // A URL of another origin stays refused.
+  const foreign = await f.run(['get', 'https://elsewhere.invalid/api/echo']);
+  assert.equal(foreign.code, 2);
+  assert.equal(foreign.data.error, 'invalid-path');
+  assert.equal(f.requests.length, 2);
+});
+
+// AGT-4783: an 8 KB brief went through argv; on Windows the whole command line holds 32,767 characters.
+test('put and post read the body from --body-file and from stdin', async t => {
+  const f = await fixture(t);
+  const brief = { model: 'from-file', brief: 'Fix the parser. '.repeat(4096) };
+  const file = path.join(f.home, 'brief.json');
+  fs.writeFileSync(file, JSON.stringify(brief));
+  assert.ok(fs.statSync(file).size > 40 * 1024);
+  const filed = await f.run(['put', '/api/tasks/DEMO-1/model', '--body-file', file]);
+  assert.equal(filed.code, 0, filed.stdout);
+  assert.deepEqual(f.requests.at(-1).body, brief);
+  assert.equal(f.requests.at(-1).ifMatch, '"1"', 'the card write is fenced like an inline body');
+  assert.equal(f.cards.get('DEMO-1').model, 'from-file');
+
+  const piped = await f.run(['post', 'api/echo', '-'], { stdin: Readable.from([Buffer.from('{"brief":'), Buffer.from('"from stdin"}')]) });
+  assert.equal(piped.code, 0, piped.stdout);
+  assert.deepEqual(piped.data.answer.body, { brief: 'from stdin' });
+  const option = await f.run(['post', '/api/echo', '--body-file', '-'], { stdin: Readable.from(['[1,2]']) });
+  assert.equal(option.code, 0, option.stdout);
+  assert.deepEqual(option.data.answer.body, [1, 2]);
+  assert.equal(f.requests.filter(req => req.route === '/api/echo').length, 2);
+});
+
+test('a body that is not JSON, missing, given twice or unreadable is refused before any request', async t => {
+  const f = await fixture(t);
+  const broken = path.join(f.home, 'broken.json');
+  fs.writeFileSync(broken, '{"model":');
+  const cases = [
+    [['put', '/api/tasks/DEMO-1/model', '--body-file', broken], {}, 'invalid-json'],
+    [['post', '/api/echo', '-'], { stdin: Readable.from(['not json']) }, 'invalid-json'],
+    [['post', '/api/echo', '-'], { stdin: Readable.from([]) }, 'invalid-json'],
+    [['post', '/api/echo', '{}', '--body-file', broken], {}, 'body-ambiguous'],
+    [['post', '/api/echo'], {}, 'missing-argument'],
+    [['post', '/api/echo', '--body-file', path.join(f.home, 'absent.json')], {}, 'text-file-unreadable'],
+    [['get', '/api/echo', '--body-file', broken], {}, 'unknown-option'],
+  ];
+  for (const [args, options, error] of cases) {
+    const value = await f.run(args, options);
+    assert.equal(value.code, 2, `${args.join(' ')}: ${value.stdout}`);
+    assert.equal(value.data.error, error, args.join(' '));
+  }
   assert.equal(f.requests.length, 0);
 });

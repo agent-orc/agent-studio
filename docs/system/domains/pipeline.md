@@ -471,6 +471,12 @@ When placement sends a due window back to coding capacity, an active local
 nightly yields its slot. The next poll handles windows before recovering the
 nightly from its journal. Placement on a connected gate lets the nightly
 continue.
+A failed envelope canary or a host report of an unavailable worker envelope
+makes the entire receipt inconclusive. Triage records the reason without
+starting a repair or stopping integration. Planning rechecks historical
+line stops against their retained receipt evidence and withdraws stops based
+only on runs without the reference envelope.
+
 See the [after-merge API contract](../contracts/post-merge-api.md).
 The window still closes on its merge-count
 or age threshold. The fallback runs sequentially inside the existing worker
@@ -3232,7 +3238,12 @@ comparison before Quality Studio's verdict contract can decide a review.
   pinned commit. Command lists retain command order and verification coverage.
   [Stage fields and precedence](../../operations/setup/onboard-a-project.md#declare-gate-stage-resources)
   and [host admission and receipts](../../operations/remote-hosts.md#gate-stage-memory-agt-4698)
-  describe the contract and the central fallback retained during rollout.
+  describe the contract.
+- AGT-4721: the Studio declares its gate stage resources in
+  `.agent-studio/project.yml`. `GateHostMemory` and `BuildTestGateRunner` no
+  longer classify frontend builds or .NET tests and no longer inject
+  `GOMEMLIMIT`; narrowed invocations inherit the stage of the command they
+  narrow, and undeclared commands take the 1 GiB shared default.
 - AGT-2827: a project's build profile or a review pipeline-step edit only
   reaches a ReviewAttempt that is still queued (`Pending`, unclaimed) for that
   project - `AttemptAuthorityService.ReplanPendingReview`, driven by
@@ -3356,6 +3367,8 @@ comparison before Quality Studio's verdict contract can decide a review.
   website-hardwired): target project, relevance question, and spawn lane come from
   `ProjectSettings.TaskSpawner`. Driven from `ReviewDecisionOrchestrator`
   (`RunTaskSpawnerPostStepAsync`); template `prompts/runtime/task-spawner-relevance.md`.
+  The prompt ends with the target project's [card-writing guide](../contracts/card-writing-guide.md),
+  and an optional `### SPAWN_SUMMARY` reply section becomes the card summary.
 - `backend/Features/Pipeline/AgentsWikiSyncPostStepRunner.cs`: the opt-in
   `post-agents-wiki-sync` step (AGT-1782). Deterministic (no LLM): it keeps the
   AGENTS.md -> wiki pointers for a set of designated topics consistent (no dead /
@@ -5863,7 +5876,16 @@ to `1`. Then write the instruction body in Markdown. The `id` must match the
 filename without `.md` and use lowercase letters, digits and hyphens. Use a
 `MAJOR.MINOR.PATCH` version. The `appliesTo.cli` and `appliesTo.mode` arrays
 both have to match. Use `["*"]` for all values, or list the lowercase CLI or
-mode ids. The file limit is 16,384 UTF-8 bytes.
+mode ids. An optional `appliesTo.role` array (value `card-author`) selects the
+rule for prompts outside a task launch, such as persona runs and the task
+spawner; task launches ignore it. The file limit is 16,384 UTF-8 bytes.
+
+A platform rule with `"projectAddition": true` accepts a project file with
+its own id as an addition instead of rejecting it as `duplicate-id`. The
+addition carries only `schemaVersion`, `id` and `version`; its body follows
+the default body, and its receipt has source `project` and reason
+`project-addition`. The [card-writing guide](../contracts/card-writing-guide.md)
+is the only such rule today.
 
 For example, `.agent-studio/prompt-rules/check-fixtures.md` could contain:
 

@@ -4043,6 +4043,13 @@
           <td>The coordinator closed all configured identities before its quiet point. The engine claim loop used the process stop token for stage execution.</td>
           <td>With an approved compatible release pair, each candidate first acknowledges standby. Its previous slot finishes admitted claims and stops after the last role acknowledgement. Capacity exhaustion leaves the previous slot admitting. A failed canary terminates with the previous slot serving.</td>
         </tr>
+        <tr id="case-agt-4738-post-merge-missing-reference-envelope">
+          <td>2026-12-06</td>
+          <td><code>AGT-4738</code><br><span class="small">post-merge-missing-reference-envelope</span></td>
+          <td>A KORI coding run reached red develop after its envelope canary failed. Integration stopped.</td>
+          <td>The daemon had no delegated worker envelope. Triage accepted the other failures as reference-envelope evidence.</td>
+          <td>The patched triage reaches an inconclusive disposition. The next planning tick withdraws stops based only on that evidence.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>

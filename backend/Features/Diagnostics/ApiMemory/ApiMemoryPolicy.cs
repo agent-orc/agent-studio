@@ -31,7 +31,8 @@ public sealed record ApiMemoryCrossing(
 /// <summary>
 /// Wire shape of <c>GET /api/diagnostics/api-memory</c>. <see cref="Caches"/>
 /// lists the byte-budgeted caches (AGT-4798); <see cref="BoundedCaches"/>
-/// lists the bounded caches of the singletons created so far (AGT-4799).
+/// lists the bounded caches of the singletons created so far (AGT-4799);
+/// <see cref="FileWatches"/> the directories the file watchers cover (AGT-4800).
 /// </summary>
 public sealed record ApiMemorySnapshot(
     string Status,
@@ -53,7 +54,23 @@ public sealed record ApiMemorySnapshot(
     int StartupWindowMinutes,
     ApiMemoryCrossing? LastCrossing,
     ApiMemoryCaches Caches,
-    IReadOnlyList<BoundedCacheReading> BoundedCaches);
+    IReadOnlyList<BoundedCacheReading> BoundedCaches,
+    ApiFileWatchSummary FileWatches);
+
+/// <summary>
+/// Directories the API's file watchers cover (AGT-4800). On Linux each one is
+/// a kernel inotify watch and a source of events the API has to process.
+/// </summary>
+public sealed record ApiFileWatchSummary(
+    int Watchers,
+    int WatchedDirectories,
+    int ExcludedSubtrees,
+    IReadOnlyList<FileWatchOwnerCount> Owners)
+{
+    public static ApiFileWatchSummary From(IReadOnlyList<FileWatchOwnerCount> owners)
+        => new(owners.Sum(owner => owner.Watchers), owners.Sum(owner => owner.WatchedDirectories),
+            owners.Sum(owner => owner.ExcludedSubtrees), owners);
+}
 
 /// <summary>
 /// The byte-budgeted caches (AGT-4798): each cache's entries, estimated bytes,

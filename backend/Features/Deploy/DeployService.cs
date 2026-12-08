@@ -1979,18 +1979,17 @@ public sealed class DeployService
             var card = ProductionFailureCard.Build(project, run, runs, releases, excerpt);
             try
             {
-                var cardId = _mutations.CreateJob(new AgentStudio.Shared.CreateTaskRequest
+                var cardId = _mutations.CreateJob(card.Brief.Apply(new AgentStudio.Shared.CreateTaskRequest
                 {
                     Id = FailureCardId(run.Id),
                     Title = card.Title,
-                    PromptMarkdown = card.Prompt,
                     WatchPath = watchPath,
                     TargetState = TaskStates.Backlog,
                     TaskType = TaskTypes.Bug,
                     Tags = ["production-deployment"],
                     CreationSource = "deployment",
                     CreatedBy = "system",
-                });
+                }));
                 if (cardId is null)
                     _logger.LogWarning("Could not create Production failure card for deployment {DeploymentId}", run.Id);
             }

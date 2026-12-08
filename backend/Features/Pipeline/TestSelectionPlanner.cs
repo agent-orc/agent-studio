@@ -516,7 +516,11 @@ public static class TestSelectionPlanner
                 VerifyEcosystem.DotNet,
                 VerifyCommandKind.Test,
                 "",
-                $"dotnet test \"{relative}\"{DotNetFilterSuffix(verifyPlan, slice?.Classes)}"),
+                $"dotnet test \"{relative}\"{DotNetFilterSuffix(verifyPlan, slice?.Classes)}")
+                {
+                    // The invocation narrows a declared test command and keeps its resources.
+                    Stage = DeterministicTestScope.DotNetProjectCommand(verifyPlan, relative, null)?.Stage,
+                },
                 impacted,
                 slice));
         }

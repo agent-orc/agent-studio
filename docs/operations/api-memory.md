@@ -137,13 +137,16 @@ is raised once per crossing: the warning again only after usage fell below
 | `boundedCaches` | Every bounded cache of a service created so far: `owner`, `cache`, `entries`, `estimatedBytes`, `limitBytes` and `limitEntries` (null when that axis is not bounded), `onMiss` (where an evicted entry is read again). See [bounded caches](#bounded-caches-agt-4799). |
 | `warningPercent`, `criticalPercent`, `intervalSeconds`, `startedAtUtc`, `checkedAtUtc` | Thresholds and timing. |
 | `caches` | AGT-4798: the byte-budgeted caches. `estimatedBytes` and `budgetBytes` are the sums; `items` holds one entry per cache with `name`, `owner`, `entries`, `estimatedBytes`, `budgetBytes` and `estimateMethod`. Read when the snapshot is served, not every 15 seconds. A host before AGT-4798 omits the field. |
+| `fileWatches` | Directories the file watchers cover: `watchers`, `watchedDirectories`, `excludedSubtrees` and `owners` (`owner`, `watchers`, `watchedDirectories`, `excludedSubtrees`), largest first. See [File watchers](#file-watchers-agt-4800). |
 
 Operations shows the reading in the **Studio API responsiveness** panel:
 **Memory normal**, **Memory high** from 70 %, **Memory critical** from 85 %,
-and, after a crossing, when it happened and the largest owners. Below the
-reading a table lists each budgeted cache with its entries, estimated MiB and
-budget MiB; hovering a cache name shows its estimate method. A second table
-lists the eight largest bounded caches with entries, size and limit.
+the directories the file watchers cover per owner, and, after a crossing, when
+it happened and the largest owners. The `api-memory-pressure` line carries
+`watchedDirectories` as well. Below the reading a table lists each budgeted
+cache with its entries, estimated MiB and budget MiB; hovering a cache name
+shows its estimate method. A second table lists the eight largest bounded
+caches with entries, size and limit.
 
 ## Cache byte budgets (AGT-4798)
 
@@ -207,6 +210,55 @@ retained objects (UTF-16 text plus a fixed overhead per object), not exact
 heap sizes. The census reads only services that already exist, so a cache
 appears after its owner was first used.
 
+## File watchers (AGT-4800)
+
+The API watches files so it notices changes without polling. On Linux every
+watched directory is one kernel inotify watch, and every change below it is an
+event the API reads and then usually discards. On 7 December 2026 production
+watched 27,681 directories: every card folder including archived ones, whole
+Git directories (`objects/`, `logs/`, all refs) and whole repository
+checkouts including dependency folders.
+
+All recursive watchers now go through `SelectiveDirectoryWatcher`
+(`backend/Shared/FileWatching/`). On Linux x64 and arm64 it uses one inotify
+instance per root and adds a watch only for directories its owner's rule
+keeps; an excluded directory is still reported by its parent when it is
+created, deleted or renamed. Elsewhere it uses a recursive
+`FileSystemWatcher` and drops events below an excluded directory.
+
+| Owner | Root | Not watched |
+|---|---|---|
+| `task-folders` | Each project's task folder | Archived cards: every card folder under the legacy `7-archive` lane, and flat card folders whose `task.json` state is `7-archive`. A card archived in place raises its last event and is then dropped; a restored card is watched again when the API announces the move out of the archive, and every 60 s (`TaskWatcher:ArchiveReconcileSeconds`) for archived cards whose `task.json` stamp changed. |
+| `wiki-docs` | Each project's `docs/` | Nothing. |
+| `git-state` | Each repository's Git directory and common Git directory | Everything except the top-level files and `refs/` and `reftable/`; below `refs/remotes/` every remote except `origin`, and below `origin` the per-attempt namespaces `task`, `runner`, `delivery`, `agent-studio/results`, `agent-studio/salvage`, `agent-studio/quarantine`. No index input (`GitRefSignature`, `ReadOnlyGitRefFingerprint`) reads them; the 45 s sweep stays the safety net. |
+| `publish-inputs` | Repository checkouts whose publish targets were read | `.git`, `node_modules`, `bin`, `obj`, `dist`, `build`, `out`, `coverage`, `.orchestrator`, `test-results`, `playwright-report`, and nested checkouts (a directory with its own `.git`, such as agent worktrees under `.claude/worktrees`). |
+
+Each watcher logs its count once at start (`watch-path-activated ...
+directories=`, `file-watch-started owner=task-folders ...`,
+`file-watch-started owner=git-state ...`). `fileWatches` on
+`GET /api/diagnostics/api-memory` serves the live totals.
+
+Measured on the AGT-4800 task host against the production workspace copy on
+runner-01 (`/srv/agent-studio-website/workspace`, 14 project folders, 2,263
+archived cards) and the 11 project repositories of the runner checkouts. The
+kernel watch counts are read from `/proc/self/fdinfo`; "before" is the
+recursive `FileSystemWatcher` of `a01bcc72c1` on the same roots.
+
+| Owner | Watchers | Watched directories before | After | Subtrees left out |
+|---|---:|---:|---:|---:|
+| `task-folders` | 14 | 11,093 | 1,464 | 2,263 archived cards |
+| `wiki-docs` | 1 | 319 | 319 | 0 |
+| `git-state` | 11 | 55,776 | 177 | 105 |
+| `publish-inputs` | 11 | 69,860 | 2,660 | 55 |
+| **Total** | 37 | **136,548** | **4,620** | |
+
+The "before" total is larger than production's 27,681 because it watches every
+local repository checkout, including `.claude/worktrees` agent checkouts
+(11,005 directories in one repository); production's publish tracker only
+watches repositories whose publish targets were read. Starting the task
+watchers over the 14 project folders, including the `task.json` state read of
+every card, took 1.1 s.
+
 ## Heap dump of the production API
 
 The API container mounts `${STUDIO_DATA_DIR}/api-tmp` as `/tmp`, and .NET
@@ -247,3 +299,5 @@ out="/var/tmp/api-$(date -u +%Y%m%dT%H%M%SZ).gcdump"
   roots above; then decide whether further owners need a bound.
 - Record the production startup peak and 24-hour steady state from the memory
   monitor after the deploy.
+- Read `fileWatches` on production after the AGT-4800 deploy and record the
+  per-owner counts next to the 27,681 directories of 7 December.

@@ -238,7 +238,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     : RunnerCapabilityProbe.ReviewRegistrationCapabilities(options)]
                 : [
                     Contract.ReviewCapabilities.CodingExecutor,
-                    .. (options.PostMergeEnabled ? new[] { Contract.CapabilityProtocol.CodingPostMerge } : []),
+                    .. (options.PostMergeEnabled && PostMergeEnvelopeRefusal is null ? new[] { Contract.CapabilityProtocol.CodingPostMerge } : []),
                     "claim",
                     "events",
                     "artifacts",
@@ -438,6 +438,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     public bool UsesHostOrchestrator => _useV1 && _supportsHostOrchestrator;
     internal bool HasAcceptedHostWork(string taskKey)
         => _hostAcceptedWork.ContainsKey(taskKey);
+    internal string? PostMergeEnvelopeRefusal { get; set; }
+    internal string? PostMergeAdmissionRefusal { get; set; }
+
     internal string RunnerInstanceId => _runnerInstanceIdOverride
                                         ?? $"{_options?.Hostname ?? Environment.MachineName}:{Environment.ProcessId}";
     internal int HostMaxParallelism => Math.Clamp(

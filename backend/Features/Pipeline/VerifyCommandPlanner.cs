@@ -98,6 +98,12 @@ public sealed record VerifyPlan(IReadOnlyList<VerifyCommand> Commands, string So
     internal ProjectExecutionDefinition? Definition { get; init; }
     internal bool HasStageDeclarations => Commands.Any(command => command.Stage is not null);
 
+    /// <summary>The plan command with the same kind, directory and text, which carries its stage binding.</summary>
+    internal VerifyCommand? Listed(VerifyCommand command)
+        => Commands.FirstOrDefault(candidate => candidate.Kind == command.Kind
+            && string.Equals(candidate.WorkingSubdir, command.WorkingSubdir, StringComparison.Ordinal)
+            && string.Equals(candidate.Command.Trim(), command.Command.Trim(), StringComparison.Ordinal));
+
     internal string? MeasurementRevision(ProjectExecutionStage stage)
     {
         if (stage.Resources?.MeasuredFloorBytes is null) return null;

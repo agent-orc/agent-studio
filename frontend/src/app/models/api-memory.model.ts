@@ -34,6 +34,22 @@ export interface ApiMemoryCaches {
   items: ApiCacheReading[];
 }
 
+/** Directories one file watcher owner covers (AGT-4800). */
+export interface ApiFileWatchOwner {
+  owner: string;
+  watchers: number;
+  watchedDirectories: number;
+  excludedSubtrees: number;
+}
+
+/** Directories the API's file watchers cover; each is a kernel watch on Linux. */
+export interface ApiFileWatchSummary {
+  watchers: number;
+  watchedDirectories: number;
+  excludedSubtrees: number;
+  owners: ApiFileWatchOwner[];
+}
+
 /**
  * One bounded in-memory cache with its size and limit (AGT-4799). A null
  * limit means the cache is not bounded on that axis; `onMiss` names where an
@@ -73,4 +89,6 @@ export interface ApiMemorySnapshot {
   caches?: ApiMemoryCaches;
   /** Absent on hosts older than AGT-4799. */
   boundedCaches?: ApiMemoryBoundedCache[];
+  /** Absent on an API older than AGT-4800. */
+  fileWatches?: ApiFileWatchSummary;
 }

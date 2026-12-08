@@ -25,6 +25,8 @@
 /api/auth/audit/backups	free	-	-	-
 /api/auth/audit/factors	free	-	-	-
 /api/auth/audit/operator-activity	free	-	-	-
+/api/auth/audit/route-usage	free	-	-	-
+/api/auth/audit/route-usage.csv	free	-	-	-
 /api/auth/directory	free	-	-	-
 /api/auth/invite/preview	free	-	-	-
 /api/auth/iam/	free	-	-	-
@@ -230,6 +232,7 @@
 /api/projects/{projectName}/batch-gate/run-log	free	-	-	-
 /api/projects/{projectName}/batch-gate/state	free	-	-	-
 /api/projects/{projectName}/build-profile	reachable	gap	Pipeline	Pipeline reads from the Git fact store
+/api/projects/{projectName}/card-writing-guide	free	-	-	-
 /api/projects/{projectName}/chat-metadata	free	-	-	-
 /api/projects/{projectName}/checkout/status	reachable	gap	Registry and diagnostics	Repository facts from the Git fact store
 /api/projects/{projectName}/cli-context-modes	free	-	-	-
