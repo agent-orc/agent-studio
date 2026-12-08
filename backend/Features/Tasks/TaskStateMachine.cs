@@ -50,7 +50,7 @@ public class TaskStateMachine
     private readonly bool _guardedDelivery;
     private readonly CliRouter? _cliRouter;
     private readonly AgentStudio.Pipeline.BatchGateStore? _batchStore;
-    // AGT-4727: records the brief check on every entry into Ready, under the lane lock.
+    // Checks Ready entry eligibility under the lane lock.
     private readonly BriefCheckEntry? _briefCheck;
 
     public TaskStateMachine(
@@ -346,7 +346,7 @@ public class TaskStateMachine
                         TaskJsonFile.RemoveField(recheck.FolderPath, "completionClaim", _logger);
                     ClearIncompatiblePhase(recheck.FolderPath, targetState, recheck.State);
                     if (targetState == TaskStates.Ready)
-                        _briefCheck?.OnReadyEntry(recheck.FolderPath, recheck.ProjectName);
+                        _briefCheck?.OnReadyEntry(recheck.FolderPath, recheck, cause, transitionCause);
                     RecordLaneChange(recheck.FolderPath, recheck.State, targetState, cause, authorityWrite, reason,
                         transitionCause, transitionDetail, operationId);
                     RecordParkedBlocker(recheck.FolderPath, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
@@ -435,7 +435,7 @@ public class TaskStateMachine
                 TaskJsonFile.RemoveField(targetDir, "completionClaim", _logger);
             ClearIncompatiblePhase(targetDir, targetState, recheck.State);
             if (targetState == TaskStates.Ready)
-                _briefCheck?.OnReadyEntry(targetDir, recheck.ProjectName);
+                _briefCheck?.OnReadyEntry(targetDir, recheck, cause, transitionCause);
             // T2b: write the lane-change ledger row to the *new* folder (the
             // source folder is gone after the move above).
             RecordLaneChange(targetDir, recheck.State, targetState, cause, authorityWrite, reason,
@@ -785,7 +785,8 @@ public class TaskStateMachine
 
         var outcome = MoveFolderToState(
             info.FolderPath, restoredSlug, resolvedTargetState,
-            transitionCause: LaneChangeCauses.OperatorMove, transitionDetail: "restore-from-failed-pickup");
+            transitionCause: LaneChangeCauses.OperatorMove, transitionDetail: "restore-from-failed-pickup",
+            restoredCard: info);
         return outcome.Status switch
         {
             MoveJobStatus.Success => new RestoreFromFailedPickupOutcome(
@@ -818,7 +819,8 @@ public class TaskStateMachine
         string targetState,
         bool writePlaceholderJobJson = false,
         string? transitionCause = null,
-        string? transitionDetail = null)
+        string? transitionDetail = null,
+        TaskInfo? restoredCard = null)
     {
         if (string.IsNullOrWhiteSpace(newSlug))
             return new MoveJobOutcome(MoveJobStatus.Failure, "Slug must not be empty");
@@ -870,9 +872,8 @@ public class TaskStateMachine
                 // lane changes, so re-stamp the entry time like a normal move.
                 TaskJsonFile.UpdateField(targetDir, "enteredLaneAt", enteredLaneAt, _logger);
                 ClearIncompatiblePhase(targetDir, targetState, Path.GetFileName(stateDir));
-                if (targetState == TaskStates.Ready && _briefCheck is not null
-                    && _scanner.GetWatchPaths().FirstOrDefault(entry => WatchPathComparison.PathsEqual(entry.Path, watchPath)) is { } project)
-                    _briefCheck.OnReadyEntry(targetDir, project.Name);
+                if (targetState == TaskStates.Ready && restoredCard is not null)
+                    _briefCheck?.OnReadyEntry(targetDir, restoredCard, actor: null, transitionCause: transitionCause);
                 // T2b: archive / dead-letter / restore are real lane crossings;
                 // record them in the ledger like a normal move. From-lane is the
                 // source folder's parent directory name.
