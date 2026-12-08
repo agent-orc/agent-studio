@@ -7,8 +7,9 @@ namespace AgentStudio.Diagnostics;
 /// <summary>
 /// Routes the report marks as used even without counts (AGT-4739).
 /// <see cref="StudioOpRoutes"/> are the routes <c>tools/studio-op</c> calls by
-/// name, as its command tables in <c>docs/operations/setup/studio-op.md</c>
-/// list them; operators call some of them only rarely.
+/// name, as <c>docs/operations/route-usage.md</c> (Routes named by studio-op)
+/// lists them, a superset of the routes its command tables in
+/// <c>docs/operations/setup/studio-op.md</c> name; operators call some of them only rarely.
 /// <see cref="V1AliasShapes"/> are one versioned request per shape
 /// <see cref="StudioV1LegacyRouteAlias"/> rewrites; the report resolves each
 /// through the alias itself, so the marked legacy templates follow the alias.

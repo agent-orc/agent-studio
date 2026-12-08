@@ -169,26 +169,47 @@ public sealed class RouteUsageHostTests : IDisposable
     }
 
     [Fact]
-    public void The_studio_op_marks_match_the_routes_its_command_tables_name()
+    public void The_studio_op_marks_match_the_documented_list_and_cover_its_command_tables()
     {
         using var factory = BuildFactory();
         var resolver = factory.Services.GetRequiredService<RouteTemplateResolver>();
-        var doc = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), "docs", "operations", "setup", "studio-op.md"));
-        var named = new HashSet<(string, string)>();
-        foreach (Match match in Regex.Matches(doc, @"\b((?:GET|POST|PUT|DELETE)(?:/(?:GET|POST|PUT|DELETE))*) (/api/[^\s`,|?]+)"))
-            foreach (var method in match.Groups[1].Value.Split('/'))
-            {
-                // Placeholders such as {p} or {id} stand for an id; a GUID satisfies every route constraint they meet.
-                var template = resolver.Resolve(method, Regex.Replace(match.Groups[2].Value, @"\{[^}]+\}", "00000000-0000-0000-0000-000000000001"));
-                Assert.True(template is not null, $"studio-op.md names {method} {match.Groups[2].Value}, which has no route.");
-                named.Add((method, template));
-            }
+        var docs = Path.Combine(RepositoryRoot.Find(), "docs", "operations");
         var marked = RouteUsageMarks.StudioOpRoutes
             .Select(route => (route.Method, resolver.Resolve(route.Method, route.Path)!))
             .ToHashSet();
 
-        Assert.Empty(named.Except(marked));
-        Assert.Empty(marked.Except(named));
+        // The documented list in route-usage.md and the marks are the same set.
+        var usage = File.ReadAllText(Path.Combine(docs, "route-usage.md"));
+        var section = Regex.Match(usage, @"(?ms)^## Routes named by studio-op\n(.*?)^## ");
+        Assert.True(section.Success, "route-usage.md has no 'Routes named by studio-op' section.");
+        var listed = new HashSet<(string, string)>();
+        foreach (var (method, path) in NamedRoutes(section.Groups[1].Value))
+        {
+            var template = resolver.Resolve(method, path);
+            Assert.True(template is not null, $"route-usage.md names {method} {path}, which has no route.");
+            listed.Add((method, template));
+        }
+        Assert.Empty(listed.Except(marked));
+        Assert.Empty(marked.Except(listed));
+
+        // Every route a studio-op command table row names in full is marked. Rows that
+        // abbreviate a route (a collection path for an id route) do not resolve and are skipped.
+        var tableRows = File.ReadLines(Path.Combine(docs, "setup", "studio-op.md")).Where(line => line.StartsWith('|'));
+        var fromTables = NamedRoutes(string.Join('\n', tableRows))
+            .Select(route => (route.Method, Template: resolver.Resolve(route.Method, route.Path)))
+            .Where(route => route.Template is not null)
+            .Select(route => (route.Method, route.Template!))
+            .ToHashSet();
+        Assert.NotEmpty(fromTables);
+        Assert.Empty(fromTables.Except(marked));
+    }
+
+    private static IEnumerable<(string Method, string Path)> NamedRoutes(string text)
+    {
+        foreach (Match match in Regex.Matches(text, @"\b((?:GET|POST|PUT|DELETE)(?:/(?:GET|POST|PUT|DELETE))*) (/api/[^\s`,|?]+)"))
+            foreach (var method in match.Groups[1].Value.Split('/'))
+                // Placeholders such as {p} or {id} stand for an id; a GUID satisfies every route constraint they meet.
+                yield return (method, Regex.Replace(match.Groups[2].Value, @"\{[^}]+\}", "00000000-0000-0000-0000-000000000001"));
     }
 
     private static JsonElement Row(List<JsonElement> rows, string method, string template)
