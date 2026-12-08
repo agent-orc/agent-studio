@@ -132,6 +132,7 @@
                    data-testid="project-wiki-filter">
           </label>
         }
+        <app-wiki-stewardship-filters [roots]="roots()" [states]="pageStates.states()" [(filter)]="stewardshipFilter" />
 
         <button class="pwiki__overview-node"
                 type="button"
@@ -218,7 +219,7 @@
                     <app-studio-icon [name]="pageIcon(row.node)" [size]="13"></app-studio-icon>
                   </span>
                   <span class="pwiki__label-copy">
-                    <span class="pwiki__label-text">{{ row.node.title }}</span><app-tag-chips [ids]="row.node.tags ?? []" [projectName]="projectName()" /><app-tag-proposals [projectName]="projectName()" subjectKind="wiki" [subjectId]="row.node.relPath ?? ''" [taggingStatus]="row.node.taggingStatus ?? null" />
+                    <span class="pwiki__label-text">{{ row.node.title }}</span><app-wiki-page-stewardship [stewardship]="row.node.stewardship" [productState]="pageStates.stateOf(row.node.relPath)" [compact]="true" [testId]="'project-wiki-stewardship-' + row.node.relPath" /><app-tag-chips [ids]="row.node.tags ?? []" [projectName]="projectName()" /><app-tag-proposals [projectName]="projectName()" subjectKind="wiki" [subjectId]="row.node.relPath ?? ''" [taggingStatus]="row.node.taggingStatus ?? null" />
                     <span class="pwiki__metric-strip"
                           [attr.data-testid]="'project-wiki-ratings-' + row.node.relPath">
                       @for (chip of documentMetricChips(row.node); track chip.key) {
@@ -258,11 +259,10 @@
                   </span>
                 </div>
               }
-
             </div>
           }
           @if (rows().length === 0) {
-            <p class="studio-empty" data-testid="project-wiki-no-match">No pages match "{{ filter() }}".</p>
+            <p class="studio-empty" data-testid="project-wiki-no-match">{{ filter().trim() ? 'No pages match "' + filter() + '".' : 'No pages match the selected filters.' }}</p>
           }
         </div>
       </nav>
@@ -370,6 +370,7 @@
                   <span class="pwiki__doc-kind">{{ openedKindLabel() }}</span>
                   <h2 class="pwiki__doc-title">{{ openedTitle() }}</h2>
                 </div>
+                <app-wiki-page-stewardship [stewardship]="openedNode()?.stewardship" [productState]="pageStates.stateOf(rel)" testId="project-wiki-page-stewardship" />
                 <code class="pwiki__path" data-testid="project-wiki-viewer-path">{{ rel }}</code>
                 <app-wiki-page-actions
                   [projectName]="projectName()"
@@ -696,7 +697,7 @@
           <app-wiki-folder-view
               [projectName]="projectName()"
               [relPath]="folderRel"
-              [reloadNonce]="folderReloadNonce()" [orderedFileNames]="selectedFolderDocumentOrder()" [writable]="wikiWritable()"
+              [reloadNonce]="folderReloadNonce()" [orderedFileNames]="selectedFolderDocumentOrder()" [writable]="wikiWritable()" [pageStates]="pageStates.states()"
               (fileOrderChange)="runFileOrderMutation(folderRel, $event)" (openFolder)="openFolderOverview($event)"
               (openPage)="openFile($event.relPath, $event.type)"
               (copyLink)="copyFolderLink($event)"

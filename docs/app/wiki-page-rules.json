@@ -1,0 +1,32 @@
+{
+  "$schema": "./schemas/wiki-page-rules.schema.json",
+  "schemaVersion": 1,
+  "description": "Owner and kind of Wiki pages by folder (Owner decision E16, AGT-4786). Paths are relative to docs/; '*' stands for one folder. The rule with the most segments wins. A page's .meta.json sidecar overrides both, and a Dossier entry page reads its workbench.json first. Pages no kind rule matches stay unset; pages no owner rule matches take defaultOwner. Owners are persona ids of backend/Policies/personas.",
+  "defaultOwner": "documentation-editor",
+  "owners": [
+    { "path": "operations", "owner": "operations-warden" },
+    { "path": "operations/security", "owner": "security-officer" },
+    { "path": "operations/org-security-audit-2026-08", "owner": "security-officer" },
+    { "path": "operations/security-audit-2026-08-recheck", "owner": "security-officer" },
+    { "path": "security-model", "owner": "security-officer" },
+    { "path": "quality", "owner": "quality-lead" },
+    { "path": "quality/design", "owner": "design-lead" },
+    { "path": "concepts", "owner": "product-manager" },
+    { "path": "system/architecture", "owner": "chief-of-staff" },
+    { "path": "system/cli", "owner": "reliability-engineer" },
+    { "path": "system/common-problems", "owner": "reliability-engineer" }
+  ],
+  "kinds": [
+    { "path": "*/common-problems", "kind": "guide" },
+    { "path": "operations/setup", "kind": "guide" },
+    { "path": "operations/learnings", "kind": "guide" },
+    { "path": "concepts/designated-topics", "kind": "guide" },
+    { "path": "areas", "kind": "guide" },
+    { "path": "concepts/proposals", "kind": "plan" },
+    { "path": "system/architecture/decisions", "kind": "decision" },
+    { "path": "operations/decisions", "kind": "decision" },
+    { "path": "quality/remote-run-testsuite-report", "kind": "research" },
+    { "path": "quality/frontend/audits", "kind": "research" },
+    { "path": "system/reports", "kind": "research" }
+  ]
+}
