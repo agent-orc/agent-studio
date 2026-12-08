@@ -266,6 +266,13 @@ public static class TimelineEventKinds
     /// </summary>
     public const string TaskReleased = "task_released";
 
+    /// <summary>
+    /// AGT-4782: an operator parked the card out of dispatch in its lane, or
+    /// unparked it. <see cref="TimelineEvent.Details"/> carries <c>parked</c>,
+    /// the lane and the reason.
+    /// </summary>
+    public const string OperatorParked = "operator_parked";
+
     /// <summary>A repository package release containing this card was pushed.</summary>
     public const string PackageReleased = "package_released";
     /// <summary>The task's lane changed (any move).</summary>

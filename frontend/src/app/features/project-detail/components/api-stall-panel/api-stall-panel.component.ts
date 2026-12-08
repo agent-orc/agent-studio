@@ -9,6 +9,12 @@ const SHOWN_STALLS = 5;
 const SHOWN_CACHES = 8;
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
+const CACHE_LABELS: Record<string, string> = {
+  'git-sha-range': 'Git SHA-range answers',
+  'git-head-keyed': 'Git answers by HEAD',
+  'board-bodies': 'Board bodies',
+  'search-task-text': 'Search card text',
+};
 
 /**
  * Operations: responsiveness of the Studio API itself (AGT-3369). The API's
@@ -19,6 +25,8 @@ const MIB = 1024 ** 2;
  * API passed its warning share, when that was and the largest owners.
  * AGT-4797: and the allocation churn (allocation rate, gen2 collections per
  * minute, GC pause share) with its own warning.
+ * AGT-4798: it lists the byte-budgeted caches with their entries, estimated
+ * size and budget.
  */
 @Component({
   selector: 'app-api-stall-panel',
@@ -45,9 +53,13 @@ export class ApiStallPanelComponent {
     return typeof rate === 'number' ? rate : null;
   });
   readonly churnLabel = computed(() => this.memory()?.churnStatus === 'warning' ? 'Churn high' : 'Churn normal');
+  readonly caches = computed(() => {
+    const caches = this.memory()?.caches;
+    return caches && Array.isArray(caches.items) && caches.items.length > 0 ? caches : null;
+  });
   readonly shown = computed(() => this.snapshot()?.recent.slice(0, SHOWN_STALLS) ?? []);
   /** AGT-4799: the largest bounded caches by estimated bytes. */
-  readonly caches = computed(() => [...(this.memory()?.boundedCaches ?? [])]
+  readonly boundedCaches = computed(() => [...(this.memory()?.boundedCaches ?? [])]
     .sort((a, b) => b.estimatedBytes - a.estimatedBytes)
     .slice(0, SHOWN_CACHES));
   readonly statusLabel = computed(() => {
@@ -86,6 +98,15 @@ export class ApiStallPanelComponent {
 
   minutes(seconds: number): string {
     return (seconds / 60).toFixed(1);
+  }
+
+  /** One decimal, so a small cache does not read as empty. */
+  mibExact(bytes: number): string {
+    return (bytes / MIB).toFixed(1);
+  }
+
+  cacheLabel(name: string): string {
+    return CACHE_LABELS[name] ?? name;
   }
 
   size(bytes: number): string {

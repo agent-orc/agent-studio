@@ -363,7 +363,8 @@ two reads below; do not read the API log or SSH to a host.
    code, repeat count and first time, and fleet `starvation` summaries.
    `--card <key>` narrows to one card.
 3. Act on the head card's reason with the smallest operation:
-   - `dependency` or `parked`: read the predecessor with `studio-op card`.
+   - `dependency` or `parked`: read the predecessor with `studio-op card`; an
+     operator park names who parked it and why (`studio-op unpark` releases it).
    - `pending-completion`: the card's earlier attempt still owns its completion;
      the claim skips it and offers the cards behind it. If it lasts, report the
      card and attempt to the Owner.
@@ -383,6 +384,20 @@ two reads below; do not read the API log or SSH to a host.
   Modes: `--mode continue|steer|extend`.
 - Lane moves: `studio-op move <card> <lane>`; requeue lanes refuse members
   under isolation.
+- Hold a card out of dispatch: `studio-op park <card> --reason "<why>"`, then
+  `studio-op unpark <card>`. Do not move a card to Backlog to hold it: the
+  park keeps its lane and Ready position and never touches a live attempt. A
+  card with a live run is refused with `run-live`; add `--stop` only when the
+  run must end.
+- One card's run and review attempts, lease expiry, pending completion and
+  result branch: `studio-op attempts <card>`, instead of the API log.
+- Brief: `studio-op brief <card>` prints it; `studio-op brief <card> --file
+  <file>` replaces it and prints a short diff (refused while a run is live).
+- Summary: `studio-op summary <card> "<text>"`, or `--summary` on `create` and
+  a `summary` field in bulk `create` files. Do not write it into the brief.
+- Unstarted duplicate: `studio-op delete <card> --yes --reason "<why>"`. It
+  waits for the Owner's confirmation (`data.delete`); started work goes to
+  `studio-op archive`.
 - Title repair: `studio-op title <card> "<new title>"`.
 - Capacity: `studio-op capacity` (quota per CLI, fallbacks, waits, pins).
 - Runner hosts: `studio-op hosts` (every runner identity with kind, mode,
@@ -417,3 +432,5 @@ two reads below; do not read the API log or SSH to a host.
 - Putting a token, a password or a recovery code into any text.
 - Using SSH, `sudo`, or a root shell to repair Git state in project data.
 - Retrying a 409 or 412 without re-reading the card.
+- Moving a card to Backlog, or out of Ready and back, to hold it; use
+  `studio-op park`.
