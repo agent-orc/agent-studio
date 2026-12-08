@@ -302,6 +302,8 @@ public static class RoutePermissionCatalog
         Environment("PUT", IamPermissions.EnvironmentProductionDeployApprove, "/api/tasks/{}/release",
             IamEnvironments.Production);
         Add("R", IamPermissions.WorkspaceRead, "/api/deploy/matrix", "/api/deploy/cards");
+        // AGT-4785: the product-state read names its project in the query and checks access to it.
+        AddProjectChecked("R", IamPermissions.ProjectRead, "/api/product-state");
         const string records = AgentStudio.Deploy.DeployRecordEndpoints.Path;
         Add("GET", IamPermissions.WorkspaceOperate, records);
         foreach (var path in new[] { records, records + "/import" })
