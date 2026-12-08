@@ -18,5 +18,9 @@ internal static class BackendTestModule
         TempRootBootstrap.RedirectTempRoot();
         DiskProbeBootstrap.PinDiskProbe();
         GitReadGuardBootstrap.StrictReadGuard();
+        // AGT-4727: test hosts run without the brief check, so a card moved to
+        // Ready stays claimable and no test starts a model call. Brief check
+        // tests enable it on the services they build.
+        AgentStudio.Tasks.BriefCheckEntry.EnabledByDefault = false;
     }
 }

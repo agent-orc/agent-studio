@@ -44,6 +44,7 @@ public static class EndpointMapping
         tasks.MapTaskAttentionEndpoints();
         tasks.MapTaskCoreEndpoint();
         tasks.MapTaskDetailResources();
+        tasks.MapBriefCheckTaskEndpoints();
         tasks.MapBatchMoveEndpoints();
         tasks.MapAcceptanceReadinessEndpoints();
         tasks.MapTaskFilesEndpoints();
@@ -139,6 +140,7 @@ public static class EndpointMapping
         app.MapCrashRecoveryEndpoints();
         app.MapProjectRegressionRadarEndpoints();
         app.MapProjectDocsEndpoints();
+        app.MapBriefCheckProjectEndpoints();
         app.MapProjectProposalEndpoints();
         app.MapWikiGradingEndpoints();
         app.MapWikiPublicationEndpoints();

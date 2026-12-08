@@ -39,6 +39,7 @@ export function holdHeadline(mechanism: string, reason = ''): string {
     case 'dispatch-rejection': return 'Queued, but the runner refused it';
     case 'quota-wait': return quotaWaitHeadline(reason);
     case 'crash-backoff': return 'Crash cooldown before the next attempt';
+    case 'brief-check': return 'Brief check before the run';
     default: return 'Queued, but not pickable';
   }
 }

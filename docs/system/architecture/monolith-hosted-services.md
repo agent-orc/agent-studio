@@ -51,8 +51,8 @@ a baseline exception list.
   stall subject (`host:<name>`, `gate:<project>:<plan>`), not a card. Its
   effect implements `IAiOperatorProposalEffect`, so an engine Propose receipt
   also writes the A2 proposal receipt.
-- The residual deciders `delivery-chain`, `cause-breaker`, `intake-routing` and
-  `acceptance-rail` key their occurrences on a hash of the facts
+- The residual deciders `delivery-chain`, `cause-breaker`, `intake-routing`,
+  `acceptance-rail` and `brief-check-routing` key their occurrences on a hash of the facts
   (`AiOperatorDecisionGateway.FactsSubjectKey`): unchanged facts map to one
   occurrence, so an engine Hold is not asked again until a fact changes.
 - With `OperatorDecision` on `Engine` and the engine stopped, these deciders
@@ -157,6 +157,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | ReviewPackageFormationHostedService | loop | report | AGT-3400 S4. Forms shadow review packages for projects with `review.package: shadow` through `ReviewPackageFormationPolicy` (via `MonolithTransitionAdapter`) and logs each formation decision. No lane move, verdict or settlement; the per-card review is unchanged. |
 | BatchGatePilotHostedService | loop | decide, switched | `GateResult` profile for every batch gate outcome, releases and red per-task gates (`HoldForEngineBatchDecision`, AGT-3234). A per-task gate whose budget ran out in the machine gate queue is requeued through `GateQueueStallPolicy` (AGT-3219). Batch forming, closing and the advisor move with AGT-3055. |
 | IntakeHostedService | !PD, per project | decide, operator | AI Operator decider `intake-routing` (`IntakeRoutingPolicy`): an already-done card goes to a person in Human Review. Effect: `IntakeRoutingEffect`. |
+| BriefCheckService | !PD, `BriefCheck:Enabled` | decide, operator | AI Operator decider `brief-check-routing` (`BriefCheckRoutingPolicy`, AGT-4727): a brief check with findings returns its card from Ready to Preparation; a pass or a failed check leaves it claimable. Runs one model call per pending check. Effect: `BriefCheckRoutingEffect`. |
 | GitInventoryRefreshHostedService | !PD | infra | Authority host |
 | ProjectRepositoryVisibilitySync | always | infra | Authority host. Copies project visibility settings to registered Task Server repositories. |
 | ServerReadinessMonitor | always | report | Authority host. Computes the server readiness report (AGT-3412) after start, every five minutes and on recheck; no lane move. |

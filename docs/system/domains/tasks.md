@@ -205,6 +205,14 @@ The runner prepends `## Summary` and the summary to the launch prompt. If the
 authored brief already opens with that heading, its section is reused. The
 stored brief stays in `prompt.md`.
 
+### Brief check
+
+A card that enters `2-ready` waits for its brief check before pickup (AGT-4727).
+Board cards carry `briefCheck.status` and `briefCheck.findingCount`; the full
+record with its findings is on `GET /api/tasks/{id}/details/overview`. A Ready
+card held by the check names the pickup-hold mechanism `brief-check`. See the
+[brief check contract](../contracts/brief-check.md).
+
 ### Moving a batch member out of Auto Review
 
 The board move (`POST /api/tasks/{id}/move`) and state update

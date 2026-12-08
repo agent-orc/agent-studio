@@ -590,6 +590,8 @@ public static class OrchestratorLogTopics
 {
     public const string DecisionCard = "decision-card";
     public const string PipelineHealth = "pipeline-health";
+    /// <summary>AGT-4727: a brief check failed or timed out; the card runs anyway.</summary>
+    public const string BriefCheckUnavailable = "brief-check-unavailable";
     public const string FailureIntervention = "failure-intervention";
     public const string TaskQueued = "task-queued";
     public const string Watchdog = "watchdog";

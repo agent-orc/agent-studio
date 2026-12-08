@@ -17,6 +17,8 @@ internal static class IsolatedTestBootstrap
     {
         TestTempRoot.Redirect();
         HostFilesystemProbes.Default = FixedHostFilesystemProbe.Healthy;
+        // AGT-4727: as in backend.Tests, hosts under test run without the brief check.
+        AgentStudio.Tasks.BriefCheckEntry.EnabledByDefault = false;
         foreach (var name in Environment.GetEnvironmentVariables().Keys.OfType<string>()
                      .Where(HostListenerEnvironment.Carries).ToArray())
         {

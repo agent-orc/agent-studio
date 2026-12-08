@@ -254,6 +254,8 @@ public record TaskInfo
     public PendingIntent? PendingIntent { get; init; }
     /// <summary>A remote result held for a decision because the card brief changed after claim.</summary>
     public AgentStudio.Tasks.OlderBriefDeliveryOffer? OlderBriefDelivery { get; init; }
+    /// <summary>AGT-4727: brief check state from <c>task.json</c>; null when the card was never checked.</summary>
+    public AgentStudio.Tasks.BriefCheckRecord? BriefCheck { get; init; }
     /// <summary>
     /// AGT-3076: set on the detail read when a Human Review card's RunAttempt
     /// is missing from the current authority epoch, so acceptance needs an

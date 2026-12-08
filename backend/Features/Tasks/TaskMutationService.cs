@@ -35,6 +35,7 @@ public partial class TaskMutationService
     // tests that construct TaskMutationService directly may pass null and
     // simply skip the timeline event.
     private readonly TimelineLog? _timeline;
+    private readonly BriefCheckEntry? _briefCheck;
     private readonly OrchestratorLog? _activityFeed;
     private readonly GitService? _git;
     // Lane mutex: serialise the slug-uniqueness check + folder create in
@@ -55,8 +56,9 @@ public partial class TaskMutationService
     private readonly bool _guardedDelivery;
     private readonly AgentStudio.Projects.ProjectSettingsService? _dispatchSettings;
 
-    public TaskMutationService(TaskScannerService scanner, ClientIdentityStore clients, ProjectRegistry projectRegistry, TaskChangeNotifier notifier, ILogger<TaskMutationService> logger, TimelineLog? timeline = null, LaneMutexRegistry? laneMutex = null, GitService? git = null, IAtomicJsonFileWriter? fileWriter = null, OrchestratorLog? activityFeed = null, IConfiguration? configuration = null, AgentStudio.Projects.ProjectSettingsService? dispatchSettings = null, AttemptAuthorityService? routingAuthority = null, PickupLockFile? pickupLocks = null)
+    public TaskMutationService(TaskScannerService scanner, ClientIdentityStore clients, ProjectRegistry projectRegistry, TaskChangeNotifier notifier, ILogger<TaskMutationService> logger, TimelineLog? timeline = null, LaneMutexRegistry? laneMutex = null, GitService? git = null, IAtomicJsonFileWriter? fileWriter = null, OrchestratorLog? activityFeed = null, IConfiguration? configuration = null, AgentStudio.Projects.ProjectSettingsService? dispatchSettings = null, AttemptAuthorityService? routingAuthority = null, PickupLockFile? pickupLocks = null, BriefCheckEntry? briefCheck = null)
     {
+        _briefCheck = briefCheck;
         _dispatchSettings = dispatchSettings;
         _routingAuthority = routingAuthority;
         _pickupLocks = pickupLocks;
@@ -2885,6 +2887,12 @@ public partial class TaskMutationService
         }
 
         jobJson["key"] = storageId;
+        // AGT-4727: a card created directly in Ready starts with its brief check
+        // pending, in the same write that makes it visible to claimers.
+        if (targetState == TaskStates.Ready && _briefCheck?.ForCreate(entry.Name, req.CreationSource, req.Summary,
+                declaration is null ? req.PromptMarkdown
+                    : MagazineDeliverableContract.Instructions(req.PromptMarkdown, declaration)) is { } briefCheck)
+            jobJson[BriefCheckGate.Field] = briefCheck;
         if (declaration is not null)
             jobJson[ResearchMagazineDeliverable.Field] = JsonSerializer.SerializeToElement(declaration, MagazineJson);
 

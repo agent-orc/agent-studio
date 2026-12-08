@@ -88,6 +88,7 @@ public static class RemoteQueueStarvationPolicy
                        && !TaskSlugs.IsHumanDecisionNeeded(task.Id)
                        && (!settings.IntakeEnabled.GetValueOrDefault()
                            || task.Phase == LifecyclePhases.IntakePassed)
+                       && !BriefCheckGate.Holds(task)
                        && !references.EvaluateWaitsOn(task, integration, settings.IntegrationBranch).Blocked;
             })
             .ToList();

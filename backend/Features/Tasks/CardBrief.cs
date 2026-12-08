@@ -25,6 +25,18 @@ public sealed record CardBrief(
     public static readonly IReadOnlyList<string> SectionHeadings =
         ["Goal", "Why", "Do", "Not in this card", "Acceptance"];
 
+    /// <summary>
+    /// The fixed creation sources of the system creators that build their card
+    /// through this type (docs/system/contracts/card-writing-guide.md, "System
+    /// card builder"). Their cards skip the brief check (AGT-4727).
+    /// </summary>
+    public static readonly IReadOnlySet<string> SystemCreationSources = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "environment-health", "deployment", "tag-maintenance", "break-glass", "managed-database",
+        "decision-desk-gap", "post-merge-attribution", "review-plan-skew-repair",
+        "review-concern-follow-up", "review-budget-follow-up",
+    };
+
     private const string Ellipsis = "…";
 
     /// <summary>The body of a section whose data-driven text is blank, so card creation never fails on it.</summary>
