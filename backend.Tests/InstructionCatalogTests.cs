@@ -171,6 +171,91 @@ public sealed class InstructionCatalogTests
     }
 
     [Fact]
+    public void Product_states_come_from_one_batched_read_live_on_prod_or_changed_on_develop_after_it()
+    {
+        using var home = new InstructionTestHome();
+        const string changed = "code-review-step.md";
+        home.WriteDefault(changed, "Review the diff.", owner: "quality-lead");
+        home.WriteRepoFile(".agents/skills/demo/SKILL.md", "# Demo\n");
+        home.CreateAdmin().SaveOverride(changed, "Local override");
+
+        // The real AGT-4785 projection: c1 added both files and runs on Production
+        // in release r1; c2 changed the prompt on develop after that release.
+        var at = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+        var c1 = new Git.PathChangeCommit(new string('1', 40), at.AddHours(1),
+            [".agents/skills/demo/SKILL.md", "prompts/runtime/" + changed]);
+        var c2 = new Git.PathChangeCommit(new string('2', 40), at.AddHours(2), ["prompts/runtime/" + changed]);
+        var r1 = new Deploy.ProductRelease("r1", "2026.12.01.1", c1.Sha, at.AddHours(3), "0.9.5", "v0.9.5", 0);
+        var paths = new Deploy.PathHistoryBuilder();
+        paths.Reset(c2.Sha, [c2, c1]);
+        paths.AddReachable(c1.Sha, [c1.Sha]);
+        var facts = new Deploy.ProductStateFacts("studio", at.AddDays(1), "develop", c2.Sha,
+            [new Deploy.ProductEnvironment("production", "PROD", "production", 0, r1, at.AddHours(4))],
+            [new Deploy.ProductReleaseFact(r1, [])], new Dictionary<string, Deploy.CardDeploymentView>(),
+            new Dictionary<string, Deploy.StudioCardLiveState>(), null, paths.Snapshot());
+        var requests = new List<IReadOnlyList<string>>();
+        var states = new InstructionProductStates(() => "studio", (project, requested) =>
+        {
+            requests.Add(requested);
+            return new Deploy.ProductStateResponse(project, Deploy.ProductStateAvailability.Complete, null, at, "develop",
+                c2.Sha, facts.Environments, [], [], [],
+                requested.Select(path => Deploy.ProductStateProjection.File(facts, path)).ToArray());
+        });
+
+        var catalog = home.CreateCatalog(productStates: states).GetCatalog();
+        var byId = catalog.Items.ToDictionary(item => item.Id);
+
+        var request = Assert.Single(requests);
+        Assert.Equal(catalog.Items.Count(item => !item.IsOverride && item.Path is not null), request.Count);
+        Assert.Equal(new InstructionProductStateStatus("studio", Deploy.ProductStateAvailability.Complete, null),
+            catalog.ProductStates);
+
+        var live = byId["skill:.agents/skills/demo/SKILL.md"].ProductState!;
+        Assert.Equal((Deploy.ProductStates.Live, false, "r1"), (live.State, live.ChangedAfterRelease, live.Release?.Id));
+        var production = Assert.Single(live.Environments);
+        Assert.Equal((Deploy.ProductEnvironmentStates.Live, at.AddHours(4)), (production.State, production.SinceUtc));
+
+        var onDevelop = byId["prompt:" + changed].ProductState!;
+        Assert.Equal((Deploy.ProductStates.OnDevelop, true, "r1"),
+            (onDevelop.State, onDevelop.ChangedAfterRelease, onDevelop.Release?.Id));
+        Assert.Equal(Deploy.ProductEnvironmentStates.Older, Assert.Single(onDevelop.Environments).State);
+        Assert.Equal(new Deploy.ProductChange(c2.Sha, c2.AtUtc), onDevelop.LastChange);
+
+        // An override lives outside the repository and has no product state.
+        Assert.Null(byId[InstructionIds.GlobalOverride(changed)].ProductState);
+
+        // Detail and persona answers carry the same entries, again one read each.
+        var detail = home.CreateCatalog(productStates: states).GetDetail("prompt:" + changed)!;
+        Assert.True(detail.Item.ProductState!.ChangedAfterRelease);
+        Assert.Equal(["prompts/runtime/" + changed], requests[^1]);
+        var persona = home.CreateCatalog(productStates: states).GetPersonaInstructions("quality-lead")!;
+        Assert.True(persona.Owned.Single(item => item.Id == "prompt:" + changed).ProductState!.ChangedAfterRelease);
+        Assert.Equal(3, requests.Count);
+    }
+
+    [Fact]
+    public void Without_a_source_project_or_with_a_failing_read_the_catalogue_carries_no_product_state()
+    {
+        using var home = new InstructionTestHome();
+        home.WriteDefault("code-review-step.md", "Review.", owner: "quality-lead");
+        var states = new InstructionProductStates(() => null,
+            (_, _) => throw new InvalidOperationException("No source project, no read."));
+
+        var catalog = home.CreateCatalog(productStates: states).GetCatalog();
+
+        Assert.Null(catalog.ProductStates);
+        Assert.All(catalog.Items, item => Assert.Null(item.ProductState));
+
+        // A failing read leaves the catalogue readable and says why the states are missing.
+        var failing = new InstructionProductStates(() => "studio",
+            (_, _) => throw new IOException("facts unreadable"));
+        var degraded = home.CreateCatalog(productStates: failing).GetCatalog();
+        Assert.Equal(Deploy.ProductStateAvailability.Unavailable, degraded.ProductStates?.Availability);
+        Assert.Contains("facts unreadable", degraded.ProductStates?.Detail);
+        Assert.All(degraded.Items, item => Assert.Null(item.ProductState));
+    }
+
+    [Fact]
     [Trait("Category", "MachineBound")]
     public void History_names_the_first_release_that_contains_each_change()
     {
@@ -420,7 +505,8 @@ public sealed class InstructionCatalogTests
                 NullLogger<PromptAdminService>.Instance);
         }
 
-        public InstructionCatalogService CreateCatalog(ProjectSettingsService? settings = null)
+        public InstructionCatalogService CreateCatalog(ProjectSettingsService? settings = null,
+            InstructionProductStates? productStates = null)
         {
             var prompts = Prompts();
             var reviews = Reviews(prompts, settings ?? CreateProjectSettings());
@@ -428,7 +514,7 @@ public sealed class InstructionCatalogTests
                 new PromptAdminService(prompts, reviews, NullLogger<PromptAdminService>.Instance),
                 new PersonaCatalogue(), new InstructionOwnerMap(OwnerMapJson),
                 new InstructionHistoryService(RepoRoot, NullLogger<InstructionHistoryService>.Instance, new FakeTimeProvider()),
-                Configuration());
+                Configuration(), productStates);
         }
 
         public WebApplicationFactory<Program> CreateFactory()

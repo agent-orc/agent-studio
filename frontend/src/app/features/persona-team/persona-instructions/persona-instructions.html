@@ -17,8 +17,9 @@
               {{ change.committedAt | date:'dd.MM.yyyy' }} · {{ change.release ? 'in ' + change.release : 'not in a release yet' }}
             }
           </small>
-          <!-- Product state slot (AGT-4785): renders nothing while null. -->
-          @if (item.productState; as state) { <small>{{ state.label }}</small> }
+          @if (item.productState; as state) {
+            <sui-product-state-badge [value]="state" [compact]="true" testId="persona-instruction-product-state" />
+          }
         </li>
       } @empty {
         <li class="persona-instructions__note">Owns no instruction.</li>
@@ -34,7 +35,9 @@
             <span>{{ read.reason }}</span>
           </span>
           <small>Owner: {{ read.item.ownerTitle ?? read.item.owner ?? 'Unowned' }}</small>
-          @if (read.item.productState; as state) { <small>{{ state.label }}</small> }
+          @if (read.item.productState; as state) {
+            <sui-product-state-badge [value]="state" [compact]="true" testId="persona-instruction-product-state" />
+          }
         </li>
       }
     </ul>
