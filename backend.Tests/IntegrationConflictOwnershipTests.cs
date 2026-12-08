@@ -306,12 +306,13 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
     }
 
     [Theory, Trait("Category", "MachineBound")]
-    [InlineData(true, TaskStates.Ready)]
-    [InlineData(true, TaskStates.Backlog)]
-    [InlineData(true, TaskStates.Escalated)]
-    [InlineData(false, TaskStates.Ready)]
+    [InlineData(true, TaskStates.Ready, false)]
+    [InlineData(true, TaskStates.Backlog, false)]
+    [InlineData(true, TaskStates.Escalated, false)]
+    [InlineData(false, TaskStates.Ready, false)]
+    [InlineData(true, TaskStates.Ready, true)]
     public async Task Published_repair_settles_original_only_when_result_contains_recorded_resolution(
-        bool containsResolution, string originalLane)
+        bool containsResolution, string originalLane, bool netChange)
     {
         var (delivery, target) = CreateConflict();
         Link(delivery, target);
@@ -356,6 +357,13 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         File.WriteAllText(repairTaskPath, repairTask.ToJsonString());
         Git(_root, $"push origin HEAD:{resultRef}");
         Git(_root, $"reset --hard {target}");
+        if (netChange)
+        {
+            File.WriteAllText(Path.Combine(_root, "develop-only.txt"), "Develop moved on.");
+            Git(_root, "add develop-only.txt");
+            Git(_root, "commit -m advance-develop");
+            Git(_root, "push origin develop");
+        }
 
         var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, _configuration);
         settings.SetBuildProfile("Fixture", new BuildProfile { BuildCmds = ["cd ."] });
@@ -384,6 +392,13 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
 
         Assert.True(integration.Outcome.IsSuccessfulIntegration(), integration.Error);
         Assert.Equal(integration.MergedSha, Git(_root, "rev-parse origin/develop"));
+        if (netChange)
+        {
+            Assert.Equal(resultSha, git.GetNetChangeSource(_root, integration.MergedSha!));
+            Assert.Equal(false, git.TryIsAncestor(_root, resolution.CommitSha, integration.MergedSha!));
+            Assert.Equal(false, git.TryIsAncestor(_root, delivery.ResultSha, integration.MergedSha!));
+            Assert.Equal("target\ndelivery", Git(_root, "show origin/develop:shared.txt"));
+        }
         var original = _scanner.FindJob(_original.Id, _root)!;
         var publication = ownership.ReadPublication(original, "develop");
         Assert.Equal(originalLane == TaskStates.Ready ? null : delivery, ReviewSubjectStore.Read(original.FolderPath));

@@ -516,7 +516,7 @@ public sealed partial class MergeIntoDevelopRunner
             var repairConflict = FindRepairConflict(developerRoot);
             var repairReceipt = repairConflict?.Publication ?? repairConflict?.Candidate;
             var replayConflict = sharedConflict ?? (repairReceipt is not null
-                && _git.TryIsAncestor(developerRoot, delivery.ExpectedResultSha!, repairReceipt.Sha) == true
+                && PublicationContainsRepairResult(developerRoot, delivery.ExpectedResultSha!, repairReceipt.Sha)
                     ? repairConflict : null);
             if (resumed is null && replayConflict?.Owner is not null
                 && ReconcileConflictPublication(conflictOwnership!, conflictCard!, replayConflict,
@@ -970,7 +970,7 @@ public sealed partial class MergeIntoDevelopRunner
                     if (sharedConflict is not null && !conflictOwnership!.IsResolution(conflictCard!, sharedConflict))
                         return false;
                     if (sharedConflict is null && (!ReviewSubjectStore.IsValidResultSha(publicationSha)
-                        || _git.TryIsAncestor(repoRoot, conflict.Resolution!.CommitSha, publicationSha!) != true))
+                        || !PublicationContainsRepairResult(repoRoot, delivery.ExpectedResultSha!, publicationSha!)))
                         return true;
                     var gate = IsReleaseBranch(publicationBranch) ? preMainResult : preDevelopResult;
                     if (!ReviewSubjectStore.IsValidResultSha(publicationSha)
@@ -1173,7 +1173,9 @@ public sealed partial class MergeIntoDevelopRunner
                 && containedConflict is { Resolution: { } resolution, Publication: null } && conflictCard is not null
                 && (sharedConflict is null || conflictOwnership!.IsResolution(conflictCard, containedConflict))
                 && result.ContainmentSha is { } contained && !result.VerificationPending
-                && _git.TryIsAncestor(repoRoot, resolution.CommitSha, contained) == true
+                && (sharedConflict is null
+                    ? PublicationContainsRepairResult(repoRoot, delivery.ExpectedResultSha!, contained)
+                    : PublicationContainsRepairResult(repoRoot, resolution.CommitSha, contained))
                 && ConflictGateApproval(jobFolderPath, repoRoot, branch, contained,
                     verification?.Gate, containedConflict) is { } containedApproval)
             {

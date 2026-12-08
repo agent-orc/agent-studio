@@ -3409,14 +3409,17 @@ cards pick up this behavior when the next round is sent. An explicit
 resolution keep their existing behavior. The timeline and the continue
 response identify the replacement base as `conflict-resolution` (AGT-4819).
 
-When the integration lane publishes a repair card's gated delivery and both
-the delivery and the published merge contain the recorded resolution by Git
-ancestry, it records the merge SHA and gate ID on the linked conflict. The
-recorded resolution remains the base for that conflict's history. If the
-published branch also contains the original quarantined delivery and that
-delivery is still current, Studio moves the original card from Ready, Backlog
-or Escalated to Human Review and drops its pending recovery round. The lane
-change records the repair card, published merge SHA and original delivery SHA.
+When the integration lane publishes a repair card's gated delivery that
+descends from the recorded resolution, it records the publication SHA and
+gate ID on the linked conflict. A merge carries the repair result by Git
+ancestry. A net-change commit identifies the exact repair result with its
+`Agent-Studio-Net-Change-Of` trailer. The recorded resolution remains the
+base for that conflict's history. If the published branch contains the
+original quarantined delivery, either by ancestry or through the source
+result of that net-change commit, and the delivery is still current, Studio
+moves the original card from Ready, Backlog or Escalated to Human Review and
+drops its pending recovery round. The lane change records the repair card,
+publication SHA and original delivery SHA.
 The original review verdict and the existing acceptance rules still apply. If
 the original card is still queued after publication, `linked-integration-conflict`
 names the publication and directs the operator to Human Review. Earlier

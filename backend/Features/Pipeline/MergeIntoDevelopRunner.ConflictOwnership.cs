@@ -6,6 +6,10 @@ public partial class MergeIntoDevelopRunner
         => MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.AlreadyMerged, publication.Sha)
             with { ContainmentSha = publication.Sha };
 
+    private bool PublicationContainsRepairResult(string repo, string resultSha, string publicationSha)
+        => _git.TryIsAncestor(repo, resultSha, publicationSha) == true
+            || string.Equals(_git.GetNetChangeSource(repo, publicationSha), resultSha, StringComparison.OrdinalIgnoreCase);
+
     private MergeIntoIntegrationResult? ReconcileConflictPublication(
         IntegrationConflictOwnership ownership, TaskInfo card, LinkedIntegrationConflict conflict,
         string repo, Func<Action, bool>? publicationFence, CancellationToken ct, bool isRepairResult)
@@ -68,7 +72,7 @@ public partial class MergeIntoDevelopRunner
             || conflict.Owner?.CardId != repairId
             || _taskScanner!.FindJob(conflict.OriginalCardId, card.WatchPath) is not { } original
             || !AgentStudio.Runner.MonolithTransitionAdapter.MaySettlePublishedRepair(original.State,
-                _git.TryIsAncestor(repo, conflict.Delivery.ResultSha, publishedSha) == true))
+                PublicationContainsOriginalDelivery(repo, conflict, receipt.Sha, publishedSha)))
             return true;
 
         var repairKey = _taskScanner.FindJob(repairId, card.WatchPath)?.Key ?? repairId;
@@ -88,6 +92,15 @@ public partial class MergeIntoDevelopRunner
                 original.Id, moved.Message);
         return true;
     }
+
+    private bool PublicationContainsOriginalDelivery(string repo, LinkedIntegrationConflict conflict,
+        string publicationSha, string publishedTip)
+        => _git.TryIsAncestor(repo, conflict.Delivery.ResultSha, publishedTip) == true
+            // Read the approved commit's trailer even if the push published a later tip.
+            || (conflict.Resolution is { } resolution
+                && _git.GetNetChangeSource(repo, publicationSha) is { } source
+                && _git.TryIsAncestor(repo, resolution.CommitSha, source) == true
+                && _git.TryIsAncestor(repo, conflict.Delivery.ResultSha, source) == true);
 
     internal ConflictPublication? ConflictGateApproval(string folder, string repo, string branch,
         string sha, BuildTestGateResult? gate, LinkedIntegrationConflict conflict)
