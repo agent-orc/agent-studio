@@ -276,9 +276,9 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
   {
     key: 'prompts',
     group: 'context',
-    label: 'Prompts',
-    panelTitle: 'Prompts',
-    description: 'Prompt registry for this project: inventory, source / override matrix, and coverage.',
+    label: 'Instructions',
+    panelTitle: 'Instructions',
+    description: 'Everything agents read: prompts and overrides, skills, agent docs and persona charters, with owner and release history.',
     empty: 'Prompts shell — navigation only. Step 2 (T5b) moves the prompt-admin surface here unchanged: registry inventory, source/override matrix, and coverage.',
     icon: '✎',
     railIcon: 'file',

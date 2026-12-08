@@ -436,6 +436,10 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.WorkspaceAdminister, "/api/projects/path-import");
         Add("POST", IamPermissions.WorkspaceSettingsWrite, "/api/projects");
         Add("R", IamPermissions.WorkspaceSettingsWrite, "/api/model-selection/policy/pace");
+        // AGT-4746: preferring one provider for new and waiting cards is fleet operation, not an
+        // installation setting; the operator sets and ends it, running cards are never re-routed.
+        Add("R", IamPermissions.WorkspaceRead, "/api/model-selection/policy/provider-preference");
+        Add("W", IamPermissions.WorkspaceOperate, "/api/model-selection/policy/provider-preference");
         Add("R", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
         Add("POST", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
         Add("W", IamPermissions.WorkspaceSettingsWrite,
@@ -472,7 +476,7 @@ public static class RoutePermissionCatalog
         // These collections expose installation-wide prompts, runner identity,
         // recovery and operational records without per-project filtering.
         Add("R", IamPermissions.WorkspaceOperate,
-            "/api/admin/prompts/**", "/api/admin/config/**", "/api/admin/git-telemetry/**", "/api/clients/**",
+            "/api/admin/prompts/**", "/api/admin/instructions/**", "/api/admin/config/**", "/api/admin/git-telemetry/**", "/api/clients/**",
             "/api/host/filesystems",
             "/api/watcher/**", "/api/crash-recovery/**", "/api/cause-breakers/**",
             "/api/workspace/summary", "/api/workspaces/{}/quota/**",
@@ -517,7 +521,7 @@ public static class RoutePermissionCatalog
         Add("DELETE", IamPermissions.ProjectCardsWrite, "/api/tasks/{}");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/tasks/{}",
             "title", "summary", "tags", "references", "waits-on", "files/{}", "state", "dossier", "task-type", "model",
-            "cli-type", "thinking-level", "requires-integration", "move", "move-to-top", "attachments",
+            "cli-type", "thinking-level", "route", "prompt/append", "requires-integration", "move", "move-to-top", "attachments",
             "preview-comments", "change-project", "intake", "review-priority", "decision", "decision/migrate",
             "decision/reopen", "promote-concept", "concept-dossier", "planning-closure",
             "magazine-deliverable", "magazine-deliverable/preview",
@@ -568,6 +572,8 @@ public static class RoutePermissionCatalog
         // One step override at a time; the operator agent changes review step
         // models here without the rest of the project settings (OP-1).
         Add("PUT", IamPermissions.ProjectPipelineWrite, "/api/projects/{}/pipeline-step");
+        // AGT-4746: the operator sets and undoes the model of several review steps at once.
+        Add("POST", IamPermissions.ProjectPipelineWrite, "/api/projects/{}/step-routes", "/api/projects/{}/step-routes/{}/undo");
         // Only project settings writers may enable shadow package review.
         Add("PUT", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/testing");
         Add("PUT", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/review-package");

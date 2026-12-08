@@ -580,6 +580,108 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Null(RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, outsideKey)));
     }
 
+    [Fact]
+    public async Task Claim_offers_the_card_behind_two_conflict_held_head_cards_in_the_first_scan()
+    {
+        // AGT-4815 replay of 8 December: AGT-4797 (conflict owned by its repair)
+        // and AGT-4791 (own conflict waiting for its fenced resolution) headed
+        // Ready, and AGT-4813 behind them was never offered with 16 free slots.
+        const string ownedByRepairKey = "AGT-HELD-BY-REPAIR";
+        const string waitingResolutionKey = "AGT-HELD-OWN-RESOLUTION";
+        const string claimableKey = "AGT-CLAIMABLE-BEHIND";
+        SeedTask(TaskStates.Ready, ownedByRepairKey, "Conflict owned by repair", "Prompt.", order: 10);
+        SeedTask(TaskStates.Ready, waitingResolutionKey, "Own conflict waits", "Prompt.", order: 20);
+        SeedTask(TaskStates.Ready, claimableKey, "New repair card", "Prompt.", order: 620);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://example.invalid/agent-studio.git");
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        var leases = factory.Services.GetRequiredService<RunLeaseService>();
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var branch = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+            .Get(ProjectName).IntegrationBranch;
+        var ownedByRepair = scanner.FindJob(ownedByRepairKey, _watchPath)!;
+        var waitingResolution = scanner.FindJob(waitingResolutionKey, _watchPath)!;
+        var claimable = ClaimKey(scanner.FindJob(claimableKey, _watchPath)!);
+
+        var repair = LinkIntegrationConflict(ownedByRepair, branch);
+        Assert.True(leases.GuardClaim(repair, branch, () => leases.TryAcquire(new RunLeaseAcquireRequest(
+            repair.TaskKey, "repair-runner", "repair runner", "other-host", 7, "remote-runner"))).Granted);
+        LinkIntegrationConflict(waitingResolution, branch);
+        var waitingKey = ClaimKey(waitingResolution);
+        var earlier = leases.GuardClaim(waitingResolution, branch, () => leases.TryAcquire(new RunLeaseAcquireRequest(
+            waitingKey, "earlier-runner", "earlier runner", "other-host", 42, "remote-runner"))).Lease!;
+        leases.Release(new RunLeaseReleaseRequest(earlier.TaskKey, earlier.LeaseId, earlier.FencingToken,
+            earlier.RunnerId, earlier.AttemptId, earlier.AuthorityEpoch, "earlier-release"));
+        IntegrationConflictOwnershipTests.RecordPublicationCandidate(waitingResolution);
+
+        var request = new RClaim(RunnerId, ProjectName, "coding-host", 4242, "codex", IdempotencyKey: "first-scan");
+        var claimed = await ClaimWithSuccessfulPreflightAsync(client, request);
+
+        Assert.Equal(RClaimStatus.Claimed, claimed.Status);
+        Assert.Equal(claimable, claimed.TaskKey);
+        var byRepair = RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, ownedByRepairKey));
+        Assert.Equal("linked-integration-conflict", byRepair?.Code);
+        Assert.Contains($"owned by card {repair.Id}", byRepair!.Reason);
+        var ownResolution = RemoteDispatchRejectionStore.Read(
+            Path.Combine(_watchPath, TaskStates.Ready, waitingResolutionKey));
+        Assert.Equal("linked-integration-conflict", ownResolution?.Code);
+        Assert.Equal(IntegrationConflictOwnership.FencedResolutionHold, ownResolution!.Reason);
+        // No lease was taken and released for the waiting card: its attempt is the earlier one.
+        Assert.Equal(earlier.AttemptId, authority.GetTaskProjection(waitingKey).CurrentRunAttempt?.AttemptId);
+
+        // The next poll leaves both held cards where they are and spends no attempt on them.
+        var next = await client.ClaimAsync(request with { IdempotencyKey = "second-scan" }, CancellationToken.None);
+        Assert.Equal(RClaimStatus.Empty, next.Status);
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, ownedByRepairKey)));
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, waitingResolutionKey)));
+        Assert.Equal(earlier.AttemptId, authority.GetTaskProjection(waitingKey).CurrentRunAttempt?.AttemptId);
+        using var decisions = JsonDocument.Parse(await http.GetStringAsync(
+            $"/api/operator/claim-decisions?runner={RunnerId}&sinceSeconds=900"));
+        var entries = decisions.RootElement.GetProperty("decisions").EnumerateArray()
+            .Select(entry => (Kind: entry.GetProperty("kind").GetString(), Task: entry.GetProperty("taskKey").GetString(),
+                Code: entry.GetProperty("code").GetString())).ToArray();
+        Assert.Contains(("rejected", (string?)ClaimKey(ownedByRepair), (string?)"linked-integration-conflict"), entries);
+        Assert.Contains(("rejected", (string?)waitingKey, (string?)"linked-integration-conflict"), entries);
+        Assert.DoesNotContain(entries, entry => entry.Code == "lease-acquire-refused");
+        Assert.Contains(("claimed", (string?)claimable, (string?)null), entries);
+    }
+
+    /// <summary>
+    /// A linked integration conflict on a Ready card and its repair card, whose
+    /// folder sits outside the lanes so the claim scan never sees it.
+    /// </summary>
+    private TaskInfo LinkIntegrationConflict(TaskInfo original, string branch)
+    {
+        var source = IntegrationConflictOwnership.SourceFor(original, branch);
+        var repairId = $"repair-integration-delivery-for-{original.Id.ToLowerInvariant()}";
+        var folder = Path.Combine(_workspace, "repair-cards", repairId);
+        Directory.CreateDirectory(folder);
+        var repair = new TaskInfo
+        {
+            Id = repairId, Key = repairId, TaskKey = repairId, FolderPath = folder, WatchPath = _watchPath,
+            ProjectName = ProjectName, State = TaskStates.Progress, CreationSource = source,
+        };
+        IntegrationConflictOwnership.LinkRepair(repair, original);
+        var delivery = new ReviewSubjectRecord
+        {
+            TaskKey = original.TaskKey, RunAttemptId = $"reviewed-{original.Id}", AttemptChainId = "reviewed-chain",
+            ResultSha = new string('a', 40), ImmutableResultRef = $"refs/heads/results/{original.Id}",
+        };
+        IntegrationConflictOwnership.WriteQuarantine(original, new QuarantinedIntegrationDelivery(
+            1, "repair-recorded", delivery, MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Conflict)
+                with { PreviousIntegrationSha = new string('b', 40) }, branch, ["shared.txt"], repair.Id,
+            source, null));
+        foreach (var card in new[] { original, repair })
+            Assert.True(AgentStudio.Runner.ContinuationBaseStore.Save(card.FolderPath,
+                new AgentStudio.Runner.ContinuationBaseRecord(delivery.ImmutableResultRef!, delivery.ResultSha,
+                    "continue-round-result", delivery.RunAttemptId, DateTime.UnixEpoch, RetainUntilIntegrated: true)));
+        return repair;
+    }
+
     private static string ClaimKey(TaskInfo task) => task.Key ?? task.TaskKey ?? task.Id;
 
     /// <summary>A settled attempt whose completion the server has not acknowledged.</summary>
@@ -2279,6 +2381,49 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         var next = await client.ClaimAsync(new RClaim(
             RunnerId, ProjectName, "host", 1, "remote-runner", ActiveTaskKeys: []), CancellationToken.None);
         Assert.Equal(RClaimStatus.Empty, next.Status);
+    }
+
+    /// <summary>
+    /// AGT-4822: an invalid definition on the card's own branch is a delivery
+    /// defect of the card. The first release parks it with its own cause and a
+    /// continue-round recovery, and the host's environment budget stays empty.
+    /// </summary>
+    [Fact]
+    public async Task Card_definition_invalid_release_escalates_once_as_a_card_fault_not_a_runner_environment()
+    {
+        SeedTask(TaskStates.Ready, TaskKey, "Invalid definition", "Prompt.");
+        using var factory = BuildFactory(remoteRequeueGraceSeconds: 900);
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://github.com/agent-orc/agent-studio.git");
+
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, new RClaim(
+            RunnerId, ProjectName, "host", 1, "remote-runner", ActiveTaskKeys: []));
+        Assert.Equal(RClaimStatus.Claimed, claim.Status);
+        const string detail = "Card branch at 495a07522f: Repository execution definition is invalid "
+            + "(.agent-studio/project.yml): stages[4] (line 254) [stage-invalid] Each stage must bind a distinct command "
+            + "from its declared command list. The integration target refs/heads/develop at abc123 is invalid too.";
+        await client.ReleaseLeaseAsync(new RRelease(
+            claim.TaskKey!, claim.Lease!.LeaseId, claim.Lease.FencingToken, RunnerId,
+            claim.Lease.AttemptId, claim.Lease.AuthorityEpoch,
+            "release:card-definition-invalid:1",
+            Outcome: Contract.ProjectDefinitionIssueText.CardDefinitionInvalid,
+            Detail: detail), CancellationToken.None);
+
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Escalated, TaskKey)));
+        var status = File.ReadAllText(Path.Combine(_watchPath, TaskStates.Escalated, TaskKey, "status.md"));
+        Assert.Contains("card-definition-invalid", status);
+        Assert.Contains("[stage-invalid]", status);
+        Assert.Contains("send a continue round", status);
+        Assert.DoesNotContain("runner-environment-broken", status);
+        Assert.DoesNotContain("repair the runner environment", status);
+        using var management = factory.CreateClient();
+        management.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var visible = await management.GetFromJsonAsync<Contract.RunnerInfrastructureFailureDto[]>(
+            "/api/v1/management/runner-infrastructure-failures", ApiJson);
+        Assert.Empty(visible!);
     }
 
     /// <summary>

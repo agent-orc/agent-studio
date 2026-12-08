@@ -131,13 +131,16 @@ public sealed class AutoReviewRestartDrillTests : IDisposable
     }
 
     [Fact]
-    public async Task Archived_settlement_switch_between_checks_is_not_cached_as_settled()
+    public async Task Settlement_reconciler_applies_a_rollout_switch_on_the_next_pass()
     {
         var stack = Build();
         var card = SeedPassedDelivery(stack, "settlement-owner-race", lane: TaskStates.Archive);
         RemoteReviewSettlementJournal.Write(card.FolderPath,
             JournalEntry(card, stack) with { Delivery = Settlement(card, shouldIntegrate: true) });
-        var reconciler = Reconciler(stack);
+        var queue = new RemoteReviewEvidenceProjectionQueue();
+        var reconciler = new RemoteReviewSettlementReconciler(stack.Scanner, stack.Authority,
+            queue, stack.Resume, NullLogger<RemoteReviewSettlementReconciler>.Instance,
+            stack.Mutations, stack.Transitions, stack.Timeline, stack.Configuration);
         var checks = 0;
         reconciler.BeforeReconcile = () =>
         {
@@ -146,11 +149,16 @@ public sealed class AutoReviewRestartDrillTests : IDisposable
         };
 
         await reconciler.RunOnceAsync();
+        await reconciler.ResumePass;
         Assert.Equal(1, checks);
+        Assert.True(queue.Reader.TryRead(out var request));
+        Assert.Equal(card.ReviewAttemptId, request.AttemptId);
+        var grade = Path.Combine(card.FolderPath, RemoteReviewReportEvidence.EvidenceFileName(card.ReviewAttemptId));
+        Assert.False(File.Exists(grade));
 
-        stack.Configuration["Orchestration:Transitions:ReviewReport"] = "Monolith";
         await reconciler.RunOnceAsync();
-        Assert.Equal(2, checks);
+        Assert.Equal(1, checks);
+        Assert.True(File.Exists(grade));
     }
 
     [Theory]

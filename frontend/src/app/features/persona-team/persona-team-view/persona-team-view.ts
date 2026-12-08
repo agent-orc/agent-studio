@@ -20,6 +20,7 @@ import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
 import { PersonaReportCardComponent } from '../persona-report-card/persona-report-card';
 import { SteeringActivationPreviewComponent } from '../steering-activation-preview/steering-activation-preview';
 import { WeeklyIssueViewComponent } from '../weekly-issue-view/weekly-issue-view';
+import { PersonaInstructionsComponent } from '../persona-instructions/persona-instructions';
 
 interface PersonaStatsContext {
   $implicit: PersonaStatsWindow;
@@ -35,7 +36,7 @@ export class PersonaStatsTemplateDirective {
 }
 
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, SteeringActivationPreviewComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, SteeringActivationPreviewComponent, PersonaInstructionsComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
   readonly dispatchRoute = dispatchRoute;
