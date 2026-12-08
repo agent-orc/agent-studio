@@ -249,7 +249,7 @@ export class WorkbenchOverviewComponent {
           if (generation !== this.requestGeneration) return;
           this.productStatesByItem.update(current => {
             const next = new Map(current);
-            for (const entry of response.documents) {
+            for (const entry of response.documents ?? []) {
               if (entry.state !== 'unknown') next.set(`${project}:${entry.subject}`, entry);
             }
             return next;
