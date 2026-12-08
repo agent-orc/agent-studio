@@ -1016,6 +1016,8 @@ builder.Services.AddSingleton<PromptAdminService>();
 // Instructions family (AGT-4787): one catalogue of prompts, skills, agent docs and charters.
 builder.Services.AddSingleton(_ => new AgentStudio.Instructions.InstructionOwnerMap());
 builder.Services.AddSingleton<AgentStudio.Instructions.InstructionHistoryService>();
+// AGT-4817: the catalogue reads the product state of its files from the AGT-4785 service in one batch.
+builder.Services.AddSingleton<AgentStudio.Instructions.InstructionProductStates>();
 builder.Services.AddSingleton<AgentStudio.Instructions.InstructionCatalogService>();
 builder.Services.AddSingleton<TitleGenerationService>();
 builder.Services.AddSingleton<PromptEnhancementService>();

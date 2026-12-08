@@ -111,5 +111,10 @@ documents with mixed cards add "n of m live". The tooltip lists every
 environment with its release and product version, planned environments that
 do not run the object yet, card counts, the last change on develop and the
 document's own files. The document page header and the document board card
-use it; Wiki, Instructions and Releases cards reuse the same badge and
-`ProductStateService.read` with one request per list.
+use it; Wiki cards reuse the same badge and `ProductStateService.read` with
+one request per list. The release page (AGT-4817) badges every changed
+document, guide and instruction that still exists with one batched client
+read per page (a long list splits into a few requests). The Instructions view
+gets the entries inside its own responses: the backend asks
+`ProductStateService.Read` once per response for all instruction paths of the
+Studio's source project ([instructions](instructions.md)).

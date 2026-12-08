@@ -1,11 +1,13 @@
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReleasePagesComponent } from './release-pages.component';
 import { ReleasePagesService } from './services/release-pages.service';
 import { changedPathHref, planHref, readReleaseRoute, releasePagesHref } from './release-page-links';
 import { parseProjectHubRoute } from '../project-detail/state/project-hub-route';
-import type { ReleasePageView, ReleaseProductState } from './release-pages.model';
+import { ProductStateService } from '../../services/product-state.service';
+import type { ProductStateEntry, ProductStateQuery, ProductStateResponse } from '../../models/product-state.model';
+import type { ReleasePageView } from './release-pages.model';
 
 const page = (state: ReleasePageView['changes']['state'] = 'ready'): ReleasePageView => ({
   release: { releaseId: 'r2', version: '2026.12.08.1', commitSha: 'b'.repeat(40), channel: 'default', createdAtUtc: '2026-12-08T09:00:00Z' },
@@ -65,14 +67,22 @@ describe('release page links', () => {
 describe('ReleasePagesComponent', () => {
   afterEach(() => window.history.replaceState(null, '', window.location.pathname));
 
+  /** The AGT-4785 answer for the paths asked, in request order. */
+  function stateResponse(paths: readonly string[], entry: (path: string) => ProductStateEntry): ProductStateResponse {
+    return { project: 'Agent Studio', availability: 'complete', detail: null, computedAtUtc: '2026-12-08T12:00:00Z',
+      branch: 'develop', tip: 'c'.repeat(40), environments: [], releases: [], cards: [], documents: [], paths: paths.map(entry) };
+  }
+
   function render(hash: string, service: Partial<Record<keyof ReleasePagesService, unknown>>,
-    productStates: ReadonlyMap<string, ReleaseProductState> | null = null) {
+    readStates: (project: string, query: ProductStateQuery) => unknown = () => of(stateResponse([], () => { throw new Error(); }))) {
     window.history.replaceState(null, '', window.location.pathname + hash);
-    TestBed.configureTestingModule({ imports: [ReleasePagesComponent], providers: [{ provide: ReleasePagesService, useValue: service }] });
+    TestBed.configureTestingModule({ imports: [ReleasePagesComponent], providers: [
+      { provide: ReleasePagesService, useValue: service },
+      { provide: ProductStateService, useValue: { read: readStates } },
+    ] });
     const fixture = TestBed.createComponent(ReleasePagesComponent);
     fixture.componentRef.setInput('projectName', 'Agent Studio');
     fixture.componentRef.setInput('projectId', 'PROJ-002');
-    fixture.componentRef.setInput('productStates', productStates);
     fixture.detectChanges();
     return { fixture, host: fixture.nativeElement as HTMLElement };
   }
@@ -100,13 +110,51 @@ describe('ReleasePagesComponent', () => {
     expect(host.querySelector('[data-testid="release-changed-path-product-state"]')).toBeNull();
   });
 
-  it('renders the AGT-4785 product state slot only when a state is supplied', async () => {
-    const states = new Map<string, ReleaseProductState>([['docs/operations/setup/start.md', { label: 'Released', tone: 'success' }]]);
-    const { fixture, host } = render('#/projects/PROJ-002/releases?version=2026.12.08.1', { page: () => of(page()) }, states);
+  it('badges every changed document, guide and instruction from one batched product state read', async () => {
+    const production = { environmentId: 'production', name: 'Production', kind: 'production', planned: false };
+    const release = { id: 'r2', version: '2026.12.08.1', commitSha: 'b'.repeat(40), createdAtUtc: '2026-12-08T09:00:00Z',
+      productVersion: '0.9.6', productTag: 'v0.9.5', commitsAfterTag: 12 };
+    const entries: Record<string, ProductStateEntry> = {
+      'docs/operations/setup/start.md': { subject: 'docs/operations/setup/start.md', kind: 'file', state: 'live', release,
+        changedAfterRelease: false, plannedNotDeployed: [],
+        environments: [{ ...production, state: 'live', release, sinceUtc: '2026-12-08T11:00:00Z' }] },
+      'docs/concepts/designated-topics/deploy.md': { subject: 'docs/concepts/designated-topics/deploy.md', kind: 'file',
+        state: 'on-develop', release, changedAfterRelease: true, plannedNotDeployed: [],
+        environments: [{ ...production, state: 'older', release, sinceUtc: '2026-12-08T11:00:00Z' }],
+        lastChange: { sha: 'd'.repeat(40), atUtc: '2026-12-08T15:00:00Z' } },
+      '.agents/skills/release/SKILL.md': { subject: '.agents/skills/release/SKILL.md', kind: 'file', state: 'released',
+        release, changedAfterRelease: false, plannedNotDeployed: [], environments: [{ ...production, state: 'not-deployed' }] },
+    };
+    const readStates = vi.fn((_project: string, query: ProductStateQuery) =>
+      of(stateResponse(query.paths ?? [], path => entries[path])));
+    const { fixture, host } = render('#/projects/PROJ-002/releases?version=2026.12.08.1', { page: () => of(page()) }, readStates);
     await vi.waitFor(() => {
       fixture.detectChanges();
-      expect(host.querySelectorAll('[data-testid="release-changed-path-product-state"]').length).toBe(1);
+      expect(host.querySelectorAll('[data-testid="release-changed-path-product-state"]').length).toBe(3);
     });
+
+    expect(readStates).toHaveBeenCalledTimes(1);
+    expect(readStates).toHaveBeenCalledWith('Agent Studio', { paths: [
+      'docs/operations/setup/start.md', 'docs/concepts/designated-topics/deploy.md', '.agents/skills/release/SKILL.md'] });
+    const badge = (path: string) => [...host.querySelectorAll('[data-testid="release-changed-path"]')]
+      .find(row => row.textContent?.includes(path))?.querySelector('[data-product-state]');
+    expect(badge('docs/operations/setup/start.md')?.textContent).toContain('Live on Production · 0.9.6');
+    expect(badge('docs/concepts/designated-topics/deploy.md')?.getAttribute('data-changed-after-release')).toBe('true');
+    expect(badge('docs/concepts/designated-topics/deploy.md')?.textContent).toContain('Changed on develop, not released');
+    expect(badge('.agents/skills/release/SKILL.md')?.textContent).toContain('Released · 0.9.6');
+  });
+
+  it('asks no product state for removed paths and keeps rows without a badge when the read fails', async () => {
+    const removed = page();
+    removed.changes.documents = removed.changes.documents.map(change => ({ ...change, status: 'removed' as const }));
+    const readStates = vi.fn((_project: string, _query: ProductStateQuery) => throwError(() => new Error('offline')));
+    const { fixture, host } = render('#/projects/PROJ-002/releases?version=2026.12.08.1', { page: () => of(removed) }, readStates);
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(host.querySelectorAll('[data-testid="release-changed-path"]').length).toBe(3);
+    });
+    expect(readStates).toHaveBeenCalledWith('Agent Studio', { paths: ['.agents/skills/release/SKILL.md'] });
+    expect(host.querySelector('[data-testid="release-changed-path-product-state"]')).toBeNull();
   });
 
   it('says the comparison is running and reads the page again until it is ready', async () => {

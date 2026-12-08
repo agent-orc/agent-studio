@@ -14,6 +14,7 @@ import {
   SegmentedControlComponent,
   type SegmentedOption,
 } from '@studio/ui/components/segmented-control/segmented-control.component';
+import { ProductStateBadgeComponent } from '@studio/ui';
 import {
   INSTRUCTION_TYPE_LABELS,
   InstructionCatalogResponse,
@@ -21,6 +22,11 @@ import {
   InstructionItem,
   InstructionType,
 } from '../../../../services/instruction-catalog.service';
+import {
+  INSTRUCTION_STATE_FILTERS,
+  instructionStateFilter,
+  type InstructionStateFilter,
+} from './instruction-product-state';
 
 type TypeFilter = 'all' | InstructionType;
 
@@ -34,12 +40,13 @@ const PENDING_RETRIES = 5;
 /**
  * The Instructions catalogue (AGT-4787): every prompt, override, skill, agent
  * doc and persona charter with its owner persona, last change and release.
- * Filters by type, owner and (once AGT-4785 supplies it) product state.
+ * Filters by type, owner and product state; the product state of each
+ * repository file is the AGT-4785 badge (AGT-4817).
  */
 @Component({
   selector: 'app-instruction-catalogue',
   standalone: true,
-  imports: [DatePipe, SegmentedControlComponent],
+  imports: [DatePipe, ProductStateBadgeComponent, SegmentedControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './instruction-catalogue.component.html',
   styleUrl: './instruction-catalogue.component.scss',
@@ -56,8 +63,7 @@ export class InstructionCatalogueComponent implements OnInit {
   readonly error = signal<string | null>(null);
   readonly typeFilter = signal<TypeFilter>('all');
   readonly ownerFilter = signal<string>('all');
-  /** Product state filter slot; only offered once an item carries a product state. */
-  readonly productStateFilter = signal<string>('all');
+  readonly productStateFilter = signal<'all' | InstructionStateFilter>('all');
 
   readonly typeLabels = INSTRUCTION_TYPE_LABELS;
   readonly unowned = UNOWNED;
@@ -85,9 +91,19 @@ export class InstructionCatalogueComponent implements OnInit {
 
   readonly owners = computed(() => this.catalog()?.owners ?? []);
 
-  readonly productStates = computed(() => [...new Set(this.scopedItems()
-    .map(item => item.productState?.label)
-    .filter((label): label is string => !!label))].sort());
+  /** Product states are shown when the installation has a Studio source project to read them from. */
+  readonly showsProductState = computed(() => !!this.catalog()?.productStates);
+
+  /** The states present in scope, in delivery order, with their counts. */
+  readonly productStateOptions = computed(() => {
+    const counts = new Map<InstructionStateFilter, number>();
+    for (const item of this.scopedItems()) {
+      const key = instructionStateFilter(item.productState);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return INSTRUCTION_STATE_FILTERS.filter(option => counts.has(option.value))
+      .map(option => ({ ...option, count: counts.get(option.value) ?? 0 }));
+  });
 
   readonly visibleItems = computed(() => {
     const type = this.typeFilter();
@@ -96,10 +112,20 @@ export class InstructionCatalogueComponent implements OnInit {
     return this.scopedItems().filter(item =>
       (type === 'all' || item.type === type)
       && (owner === 'all' || (owner === UNOWNED ? item.owner == null : item.owner === owner))
-      && (state === 'all' || item.productState?.label === state));
+      && (state === 'all' || instructionStateFilter(item.productState) === state));
   });
 
   readonly unownedCount = computed(() => this.scopedItems().filter(item => item.owner == null).length);
+
+  readonly productStateNote = computed(() => {
+    const status = this.catalog()?.productStates;
+    switch (status?.availability) {
+      case 'warming': return 'Reading the product states of the instructions…';
+      case 'unavailable': return `No product state: ${status.detail ?? 'unavailable'}`;
+      case 'partial': return status.detail;
+      default: return null;
+    }
+  });
 
   readonly historyNote = computed(() => {
     const history = this.catalog()?.history;
@@ -133,7 +159,7 @@ export class InstructionCatalogueComponent implements OnInit {
     this.ownerFilter.set(value);
   }
 
-  setProductState(value: string): void {
+  setProductState(value: 'all' | InstructionStateFilter): void {
     this.productStateFilter.set(value);
   }
 
@@ -142,9 +168,11 @@ export class InstructionCatalogueComponent implements OnInit {
       const catalog = await this.api.catalog();
       this.catalog.set(catalog);
       this.error.set(null);
-      // The first catalogue read starts the history producer; read once more
-      // when it has had time to publish, a bounded number of times.
-      if (catalog.history.state === 'pending' && retries > 0) {
+      // The first catalogue read starts the history producer and the product
+      // state refresh; read once more when they have had time to publish, a
+      // bounded number of times.
+      const pending = catalog.history.state === 'pending' || catalog.productStates?.availability === 'warming';
+      if (pending && retries > 0) {
         const timer = setTimeout(() => void this.load(retries - 1), PENDING_RETRY_MS);
         this.destroyRef.onDestroy(() => clearTimeout(timer));
       }

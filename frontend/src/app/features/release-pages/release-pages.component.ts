@@ -3,8 +3,10 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal } from '@angular/core';
 import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 import { EMPTY, Observable, Subscription, catchError, expand, map, of, switchMap, timer } from 'rxjs';
+import type { ProductStateValue } from '@studio/ui';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/loading-surface/loading-surface.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { ProductStateService } from '../../services/product-state.service';
 import { studioProjectSlug } from '../../services/studio-project-slug.util';
 import { ReleaseChangedPathComponent, releaseChangeKindLabel } from './components/release-changed-path/release-changed-path.component';
 import {
@@ -23,7 +25,6 @@ import type {
   ReleasePageListItem,
   ReleasePagePlan,
   ReleasePageView,
-  ReleaseProductState,
 } from './release-pages.model';
 import { ReleasePagesService } from './services/release-pages.service';
 
@@ -57,15 +58,11 @@ const PENDING_RETRIES = 20;
 })
 export class ReleasePagesComponent {
   private readonly releases = inject(ReleasePagesService);
+  private readonly productStateReads = inject(ProductStateService);
 
   readonly projectName = input.required<string>();
   /** Immutable registry id for shareable links; the display-name slug when absent. */
   readonly projectId = input<string | null>(null);
-  /**
-   * AGT-4785 slot: the product state of a changed path, by repository path.
-   * Null until the product state service exists; rows then show no badge.
-   */
-  readonly productStates = input<ReadonlyMap<string, ReleaseProductState> | null>(null);
 
   readonly route = signal<ReleaseRouteTarget>(readReleaseRoute(currentHash()));
   readonly projectRef = computed(() => this.projectId() ?? studioProjectSlug(this.projectName()));
@@ -97,6 +94,15 @@ export class ReleasePagesComponent {
     .map(plan => ({ ...plan, cards: plan.cards.filter(card => !card.maintenance) }))
     .filter(plan => plan.cards.length > 0));
   readonly maintenanceNotes = computed(() => (this.view()?.plans ?? []).flatMap(plan => plan.cards.filter(card => card.maintenance)));
+  /** Changed documents and instructions that still exist, newline-joined so an unchanged list reads once. */
+  private readonly statePaths = computed(() => {
+    const changes = this.view()?.changes;
+    if (changes?.state !== 'ready') return '';
+    return [...new Set([...changes.documents, ...changes.instructions]
+      .filter(change => change.status !== 'removed').map(change => change.path))].join('\n');
+  });
+  /** AGT-4785 product state of each changed document and instruction, by path (AGT-4817). */
+  readonly productStates = signal<ReadonlyMap<string, ProductStateValue>>(new Map());
 
   constructor() {
     const listener = () => this.route.set(readReleaseRoute(currentHash()));
@@ -132,6 +138,22 @@ export class ReleasePagesComponent {
       }
       onCleanup(() => subscriptions.forEach(subscription => subscription.unsubscribe()));
     });
+
+    // One batched product state read per page; a failed read leaves the rows without a badge.
+    effect(onCleanup => {
+      const project = this.projectName();
+      const paths = this.statePaths() ? this.statePaths().split('\n') : [];
+      this.productStates.set(new Map());
+      if (paths.length === 0) return;
+      const subscription = this.productStateReads.read(project, { paths }).pipe(
+        catchError(() => of(null)),
+      ).subscribe(response => {
+        // Entries answer in request order, one per path.
+        if (response) this.productStates.set(new Map(paths.flatMap((path, index) =>
+          response.paths[index] ? [[path, response.paths[index]] as const] : [])));
+      });
+      onCleanup(() => subscription.unsubscribe());
+    });
   }
 
   releaseHref(version: string, view: 'release' | 'notes' = 'release'): string {
@@ -143,8 +165,8 @@ export class ReleasePagesComponent {
   planHref(plan: ReleasePagePlan): string | null { return planHref(this.projectRef(), plan); }
   planDocumentHref(plan: ReleasePagePlan): string | null { return planDocumentHref(this.projectRef(), plan); }
 
-  productState(path: string): ReleaseProductState | null {
-    return this.productStates()?.get(path) ?? null;
+  productState(path: string): ProductStateValue | null {
+    return this.productStates().get(path) ?? null;
   }
 
   shortSha(sha: string): string { return sha.slice(0, 9); }
