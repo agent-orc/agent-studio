@@ -227,6 +227,57 @@ public sealed class DeployStore
         }
     }
 
+    /// <summary>
+    /// The documents, instructions and personas that differ between two release
+    /// commits (AGT-4788). Commits are immutable, so a stored set is final.
+    /// </summary>
+    public ReleaseChangeSet? ReadReleaseChanges(string project, string fromCommit, string toCommit)
+    {
+        var path = ReleaseChangesPath(project, fromCommit, toCommit);
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<ReleaseChangeSet>(File.ReadAllText(path), _json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Written once like a release: a flushed temporary file moved into place without overwrite.</summary>
+    public void SaveReleaseChanges(string project, ReleaseChangeSet changes)
+    {
+        var path = ReleaseChangesPath(project, changes.FromCommit, changes.ToCommit);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        if (File.Exists(path)) return;
+        var temporary = WriteFlushed(path, changes);
+        try
+        {
+            File.Move(temporary, path, overwrite: false);
+        }
+        catch (IOException exception) when (File.Exists(path))
+        {
+            AgentStudio.Diagnostics.SilentCatch.Note(exception, "A concurrent writer stored the same immutable release changes first");
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
+    }
+
+    private string ReleaseChangesPath(string project, string fromCommit, string toCommit)
+    {
+        if (!IsCommit(fromCommit) || !IsCommit(toCommit))
+            throw new ArgumentException("Invalid release commit.");
+        return Path.Combine(ProjectRoot(project), "release-changes",
+            fromCommit.ToLowerInvariant() + "-" + toCommit.ToLowerInvariant() + ".json");
+    }
+
+    /// <summary>A full or abbreviated commit id, the only names a release change set is stored under.</summary>
+    public static bool IsCommit(string value)
+        => value.Length is >= 7 and <= 64 && value.All(char.IsAsciiHexDigit);
+
     private ReleaseRecord ReadRelease(string path)
         => JsonSerializer.Deserialize<ReleaseRecord>(File.ReadAllText(path), _json) is { Release: not null } record
             ? record with { Environments = record.Environments ?? [] }

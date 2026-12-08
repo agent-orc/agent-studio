@@ -4439,6 +4439,19 @@
           <td>Strict preparation read the card checkout's own definition and refused it. The remote claim path counted every prelaunch preparation failure against the runner-environment budget, so a card-content defect looked like a broken host. No agent round could repair the file.</td>
           <td>A coding claim now prepares with the integration target's definition when it is valid at its own commit. The round prompt opens with the repair and names the issue text, and the run log names both SHAs. If the target is invalid too, the runner releases <code>card-definition-invalid</code>. Both planes park the card on the first release with a continue-round recovery and spend no environment budget. Gates keep refusing. Terminal: Escalated; the operator moves AGT-4809 to Ready after deployment.</td>
         </tr>
+        <tr id="case-agt-4825-repeated-invalid-review-diagnosis">
+          <td>2026-12-08</td>
+          <td><code>AGT-4216</code>, <code>AGT-4691</code><br><span class="small">repeated-invalid-review-diagnosis (fix <code>AGT-4825</code>)</span></td>
+          <td>No CLI crashed. AGT-4216 reached <code>ReviewInfra / DiagnosisEvidenceInvalid</code> nine times for the same test and remained in review until the operator passed the cause to the agent. AGT-4691 reached the same grade four times before a review passed.</td>
+          <td>The report grade blocked product attribution and the Task Server admitted another review of the unchanged result each time.</td>
+          <td>A repeat of the same named candidate-only tests now returns the card to Ready with the test names, commands and attempt IDs. Two grades without names reach Escalated with both grade reasons. On the file-backed Review Plane, unmatched grades spend the ordinary infrastructure retry budget and reach the ordinary infrastructure escalation when it runs out.</td>
+        </tr>
+        <tr id="case-agt-4826-review-report-oversize">
+          <td>2026-12-08</td>
+          <td><code>AGT-4785</code><br><span class="small">review-report-oversize (fix <code>AGT-4826</code>)</span></td>
+          <td>No CLI crashed. Review <code>review_46077220</code> finished at 12:28 UTC on kori-review-2 with ProductFailure for three frontend specs. The server refused the report 274 times in 2.5 hours. The attempt had no authority outcome, the card stayed in Auto Review, and the occupied host slot delayed the Deploy 76 host update.</td>
+          <td>The report exceeded the 512 KiB settlement journal limit after stream truncation because the command arguments, diagnosis evidence and blocking verdict summary remained large.</td>
+          <td>The journal now shortens those fields and failure messages while preserving the failure identities and outcome. When the evidence still exceeds the limit, the attempt settles as <code>ReviewInfra / ReviewReportOversize</code> and the host can clean up its slot.</td>
         <tr id="case-agt-4829-container-heartbeat-hang">
           <td>2026-12-08</td>
           <td><code>AGT-4745</code><br><span class="small">runner.Tests host hang (fix <code>AGT-4829</code>)</span></td>

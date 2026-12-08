@@ -472,7 +472,11 @@ internal static class RunnerCapabilityProbe
                 Placement: sample.Placement,
                 NetworkReceiveBytesPerSecond: sample.NetworkReceiveBytesPerSecond,
                 NetworkTransmitBytesPerSecond: sample.NetworkTransmitBytesPerSecond,
-                SwapUsedBytes: sample.SwapUsedBytes, SwapTotalBytes: sample.SwapTotalBytes);
+                SwapUsedBytes: sample.SwapUsedBytes, SwapTotalBytes: sample.SwapTotalBytes,
+                MemoryAvailableBytes: sample.MemoryAvailableBytes,
+                CpuPressureAvg10: sample.CpuPressureAvg10,
+                MemoryPressureAvg10: sample.MemoryPressureAvg10,
+                IoPressureAvg10: sample.IoPressureAvg10);
 
     /// <summary>A missing Docker daemon leaves the optional inventory absent for older hosts.</summary>
     public static async Task<IReadOnlyList<HostContainerSummaryDto>?> ContainersAsync(CancellationToken ct)

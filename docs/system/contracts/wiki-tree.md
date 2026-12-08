@@ -277,6 +277,51 @@ That contract also owns the full-bleed screenshot evidence figure, per-image
 capture dating, provenance, sparse annotation, theme coverage, and the
 `docs/operations/<slug>/assets/` publication convention.
 
+## Kind, owner and product state
+
+The Wiki is the reading view over everything in `docs/` (Owner decision E16 of
+7 December 2026, AGT-4786). Each page carries a `stewardship` object on its tree
+node and folder row:
+
+| Field | Meaning |
+|---|---|
+| `kind` | `plan`, `decision`, `research`, `guide` or `story` (the document board's kinds); `null` when unset. A Guide is a page with kind `guide` and an owner. |
+| `owner` | Owner persona id; `ownerTitle` is its persona title when the Studio knows the persona. |
+| `contributors` | Further persona ids. |
+| `kindSource`, `ownerSource` | `dossier`, `sidecar`, `folder-rule` or `default` (owner only). |
+
+Resolution order, first value wins:
+
+1. For a Dossier entry page, its `workbench.json` (`kind`, `owner`,
+   `contributors`), so the Wiki and the document board agree.
+2. The page's `.meta.json` sidecar: the top-level `kind`, `owner` and
+   `contributors` fields of
+   [wiki-document-companion.schema.json](../../app/schemas/wiki-document-companion.schema.json).
+   `classification.owner` is the older docs-area label and is not the owner.
+3. The folder rules of the project's `docs/app/wiki-page-rules.json`
+   ([schema](../../app/schemas/wiki-page-rules.schema.json)). A rule names a
+   path relative to `docs/` (`*` stands for one folder) and applies at and
+   below it; the rule with the most segments wins. Pages no owner rule matches
+   take `defaultOwner`; pages no kind rule matches stay unset. A missing or
+   invalid file means no rules.
+
+There is no second store: kinds and owners live in the sidecar, the Dossier
+descriptor or the rules file. Every sidecar writer (Wiki editor page creation
+and status change, grading, task cross-references, and the
+`post-wiki-maintenance`, `post-wiki-learnings` and `post-agents-wiki-sync`
+post-steps) merges into the existing JSON and keeps these fields. A page
+created through `POST /wiki/pages` or a producer post-step gets the `kind` of
+its folder rule in its new sidecar; its owner is not stamped and keeps
+following the rules.
+
+The product state of a page is not part of the tree: the frontend reads it with
+`GET /api/product-state?paths=docs/<page>,...` for all pages of the tree
+([product state](product-state.md)) and shows the shared badge on tree rows,
+folder rows and the page header. A page whose text is ahead of its latest
+release reads "Changed on develop, not released". The tree offers filters by
+kind (including Unset), owner (including No owner) and product state
+(including "Changed on develop, not released").
+
 ## API endpoints
 
 All paths are rooted at `/api/projects/{projectName}/wiki`. `{projectName}` is a
@@ -291,7 +336,8 @@ an `ETag` with `Cache-Control: no-cache`. A matching `If-None-Match` returns
 
 Returns the recursive physical docs tree. A page's compact `metadata` includes
 `agentReads` when runtime state or a tolerated legacy companion contains
-observed read evidence.
+observed read evidence. Every page node carries `stewardship` (see
+[Kind, owner and product state](#kind-owner-and-product-state)).
 
 ```jsonc
 {
@@ -318,7 +364,15 @@ observed read evidence.
           "title": "Architecture Model",
           "relPath": "architecture/model.md",
           "type": "md",
-          "children": []
+          "children": [],
+          "stewardship": {
+            "kind": "decision",
+            "kindSource": "folder-rule",
+            "owner": "chief-of-staff",
+            "ownerTitle": "Chief of staff",
+            "ownerSource": "folder-rule",
+            "contributors": []
+          }
         }
       ]
     }
@@ -351,8 +405,8 @@ descendant pages. The backend obtains all per-file dates through one
 `git log --name-only` walk over `docs/` and caches that index by repository
 HEAD, so rendering a folder never runs Git once per row.
 
-Page rows include the same optional `agentReads` projection as the tree.
-Folder rows never carry agent-read evidence.
+Page rows include the same optional `agentReads` projection and the same
+`stewardship` object as the tree. Folder rows carry neither.
 
 `updatedAtSource` is `git` for committed history. A new local page with no Git
 history falls back to its filesystem mtime and returns

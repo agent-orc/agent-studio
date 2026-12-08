@@ -179,6 +179,12 @@ public sealed class WikiCompanionStore
             if (!string.IsNullOrWhiteSpace(defaultType) && classification["type"] is null)
                 classification["type"] = defaultType;
 
+            // AGT-4786: a new page is born with the kind its folder rule gives.
+            // The owner is not stamped; the page inherits it from the rules
+            // until someone records one in the sidecar.
+            if (root["kind"] is null && WikiPageRules.Load(wikiDir).KindFor(docsRelPath) is { } kind)
+                root["kind"] = kind;
+
             _agentReads.MoveLegacyFromCompanion(wikiDir, docsRelPath, root);
             return WriteRootAtomically(wikiDir, companionAbs, root);
         }

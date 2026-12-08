@@ -31,7 +31,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed class DeployServiceTests : IDisposable
+public sealed partial class DeployServiceTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "deploy-bd1-test-" + Guid.NewGuid().ToString("N"));
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 16, 12, 0, 0, TimeSpan.Zero));

@@ -67,13 +67,19 @@ public sealed class CentralClaimLoadThresholdTests(ITestOutputHelper output) : I
         gate.Observe(ReviewSlotAdmissionPolicy.Decide(Sample(1.8), 0, 2, 1.5, now: Start), 0, Start);
         // A slot or disk decision carries no load and leaves the gate as it was.
         gate.Observe(new ReviewSlotAdmissionDecision(false, "slot ceiling reached (2/2)", null), 2, Start.AddSeconds(30));
-        var closed = gate.Snapshot(1.5, ClaimLoadThresholds.Bootstrap, Start.AddSeconds(60));
-        Assert.Equal(new ClaimLoadGateDto("closed", 1.8, 1.5, 60, Start, 0, ClaimLoadThresholds.Bootstrap), closed);
+        var closed = gate.Snapshot(1.5, ClaimLoadThresholds.Bootstrap, Start.AddSeconds(60))!;
+        // AGT-4234: the gate also carries the memory facts it was decided with,
+        // and a closed gate names load as its reason.
+        Assert.Equal(new ClaimLoadGateDto("closed", 1.8, 1.5, 60, Start, 0, ClaimLoadThresholds.Bootstrap,
+            ClaimGateReasons.Load, 8_000_000_000, 2_400_000_000, null, HostMemoryAdmission.MaximumPressureSomeAvg10),
+            closed with { MemoryFactsMissing = null });
+        Assert.Equal([HostMemoryAdmission.PressureFact], closed.MemoryFactsMissing);
 
         // The central threshold reopens it from the next decision.
         gate.Observe(ReviewSlotAdmissionPolicy.Decide(Sample(1.8), 0, 2, 2.0, now: Start), 0, Start.AddSeconds(90));
-        Assert.Equal(new ClaimLoadGateDto("open", 1.8, 2.0, 0, Start.AddSeconds(90), 0, ClaimLoadThresholds.Central),
-            gate.Snapshot(2.0, ClaimLoadThresholds.Central, Start.AddSeconds(100)));
+        Assert.Equal(new ClaimLoadGateDto("open", 1.8, 2.0, 0, Start.AddSeconds(90), 0, ClaimLoadThresholds.Central,
+            null, 8_000_000_000, 2_400_000_000, null, HostMemoryAdmission.MaximumPressureSomeAvg10),
+            gate.Snapshot(2.0, ClaimLoadThresholds.Central, Start.AddSeconds(100))! with { MemoryFactsMissing = null });
     }
 
     [Fact]

@@ -1923,8 +1923,7 @@ public sealed partial class AttemptAuthorityService
         {
             var review = FindReview(attemptId);
             return review is not null && review.LeaseExpiryRecovery is not { Held: true }
-                && (string.Equals(review.FailureClassification, "DiskFull", StringComparison.OrdinalIgnoreCase)
-                || ReviewInfrastructureRetryCountLocked(review) < ReviewInfrastructureRetryBudget);
+                && NextReviewInfrastructureRetryNumberLocked(review) is not null;
         }
     }
 
@@ -2072,6 +2071,16 @@ public sealed partial class AttemptAuthorityService
     private static bool ChargesReviewInfrastructureRetry(ReviewAttemptRecord failed)
         => !Same(failed.FailureClassification, "DiskFull");
 
+    private int? NextReviewInfrastructureRetryNumberLocked(ReviewAttemptRecord review)
+    {
+        // A terminal diagnosis vetoes a retry. An unmatched grade follows the
+        // ordinary budget, including when a stored grade explicitly allowed retry.
+        if (review.DiagnosisRetryAllowed == false) return null;
+        if (!ChargesReviewInfrastructureRetry(review)) return 1;
+        var retryCount = ReviewInfrastructureRetryCountLocked(review);
+        return retryCount < ReviewInfrastructureRetryBudget ? retryCount + 1 : null;
+    }
+
     /// <summary>
     /// Schedules the next linked infrastructure retry for the terminal,
     /// current, InfrastructureFailure <paramref name="attemptId"/> after its
@@ -2096,14 +2105,11 @@ public sealed partial class AttemptAuthorityService
                 return new ReviewInfrastructureRetryScheduleResult(
                     AttemptWriteStatus.InvalidState, attemptId, ReviewAttempt: ToDto(review));
 
-            var retryCount = string.Equals(review.FailureClassification, "DiskFull", StringComparison.OrdinalIgnoreCase)
-                ? 0 : ReviewInfrastructureRetryCountLocked(review);
-            if (retryCount >= ReviewInfrastructureRetryBudget)
+            if (NextReviewInfrastructureRetryNumberLocked(review) is not { } retryNumber)
                 return new ReviewInfrastructureRetryScheduleResult(
                     AttemptWriteStatus.InvalidState, attemptId,
                     "Review infrastructure retry budget is exhausted.", ToDto(review));
 
-            var retryNumber = retryCount + 1;
             var backoff = ReviewInfrastructureRetryBackoff[
                 Math.Min(retryNumber, ReviewInfrastructureRetryBackoff.Count) - 1];
             var now = _utcNow();
@@ -2481,6 +2487,7 @@ public sealed partial class AttemptAuthorityService
             review.Outcome = request.Outcome;
             review.FailureClassification = NormalizeNull(request.FailureClassification);
             review.TerminalReason = NormalizeNull(request.Reason);
+            review.DiagnosisRetryAllowed = request.DiagnosisRetryAllowed;
             review.State = request.Outcome switch
             {
                 ReviewTerminalOutcome.Pass => AttemptLifecycleState.Completed,
@@ -5173,6 +5180,8 @@ public sealed partial class AttemptAuthorityService
         public DateTime? TerminalAt { get; set; }
         public ReviewTerminalOutcome? Outcome { get; set; }
         public string? FailureClassification { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? DiagnosisRetryAllowed { get; set; }
         public string? TestedResultSha { get; set; }
         public string? TerminalReason { get; set; }
         public DateTime? ClaimDeferredUntil { get; set; }

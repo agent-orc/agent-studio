@@ -6729,6 +6729,81 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Monolith")]
+    [InlineData("Engine")]
+    public async Task Oversize_review_report_settles_as_infrastructure_and_accepts_cleanup(string mode)
+    {
+        const string reviewer = "oversize-reviewer";
+        const string instance = "oversize-reviewer:4243";
+        SeedTask(TaskStates.AutoReview, TaskKey, "Oversize remote review", "Build and verify.");
+        var clock = new FakeTimeProvider();
+        using var baselineFactory = BuildFactory(clock: clock, authorityNow: () => clock.GetUtcNow().UtcDateTime);
+        using var factory = baselineFactory.WithWebHostBuilder(builder =>
+            builder.UseSetting("Orchestration:Transitions:ReviewReport", mode));
+        using var http = factory.CreateClient();
+        var services = factory.Services;
+        SeedReviewAttempt(services, includeResultEnvelope: true);
+        await RegisterReviewExecutorAsync(http, reviewer, instance);
+        using var client = new RClient(http, reviewer, usesDurableTaskServer: true);
+        var claim = await client.ClaimReviewAsync(
+            new Contract.ReviewClaimRequest(reviewer, instance, 120), CancellationToken.None);
+        Assert.Equal("claimed", claim.Status);
+        var attemptId = claim.Attempt!.AttemptId;
+        var passing = PassingV1ReviewReport(claim, "oversize-report");
+        var request = passing with
+        {
+            Environment = passing.Environment with
+            {
+                Toolchain = new Dictionary<string, string>
+                {
+                    ["inventory"] = new string('x', RemoteReviewSettlementJournal.MaximumFileBytes),
+                },
+            },
+        };
+
+        var response = await client.ReportReviewAsync(attemptId, request, CancellationToken.None);
+
+        Assert.Equal("ReviewInfra", response.Outcome);
+        Assert.Equal("ReviewReportOversize", response.FailureClassification);
+        Assert.Equal(mode == "Monolith", response.RetryScheduled);
+        if (mode == "Engine")
+        {
+            var store = services.GetRequiredService<MonolithOrchestrationStore>();
+            var run = store.GetByIdempotencyKey($"review-report:{attemptId}:{request.IdempotencyKey}")!;
+            Assert.True(store.GetOccurrence(run.RunId)!.Claimable);
+            Assert.Contains("ReviewReportOversize", run.PayloadJson, StringComparison.Ordinal);
+        }
+        var attempt = services.GetRequiredService<AttemptAuthorityService>().GetReview(attemptId)!;
+        Assert.Equal(ReviewTerminalOutcome.InfrastructureFailure, attempt.Outcome);
+        Assert.Equal(response.FailureClassification, attempt.FailureClassification);
+        var task = services.GetRequiredService<TaskScannerService>().FindJob(TaskKey, _watchPath)!;
+        var read = RemoteReviewSettlementJournal.Read(task.FolderPath, attemptId);
+        Assert.Equal(RemoteReviewSettlementReadStatus.Ready, read.Status);
+        Assert.Equal(response.Outcome, read.Entry!.Report.Outcome);
+        Assert.Equal(response.FailureClassification, read.Entry.Report.FailureClassification);
+        Assert.Null(read.Entry.Delivery);
+        Assert.Null(read.Entry.Continuation);
+        Assert.Empty(read.Entry.Report.Verdicts);
+        Assert.InRange(new FileInfo(RemoteReviewSettlementJournal.PathFor(task.FolderPath, attemptId)).Length,
+            1, RemoteReviewSettlementJournal.MaximumFileBytes);
+
+        var replay = await client.ReportReviewAsync(attemptId, request, CancellationToken.None);
+        Assert.Equal(response.ReportId, replay.ReportId);
+        Assert.Equal(response.ReportSha256, replay.ReportSha256);
+        Assert.Equal(response.Outcome, replay.Outcome);
+        var changed = request with { Environment = passing.Environment };
+        var conflict = await Assert.ThrowsAsync<Runner::AgentRunner.TaskServerException>(() =>
+            client.ReportReviewAsync(attemptId, changed, CancellationToken.None));
+        Assert.Equal(409, conflict.StatusCode);
+        Assert.Equal("idempotency-conflict", conflict.ErrorCode);
+        var lease = claim.Lease!;
+        var cleanup = await client.CleanupReviewAsync(attemptId,
+            new Contract.ReviewCleanupRequest(reviewer, instance, lease.LeaseId, lease.Fence,
+                "oversize-cleanup", true, AuthorityEpoch: lease.AuthorityEpoch), CancellationToken.None);
+        Assert.Equal("cleaned", cleanup.Status);
+    }
+
+    [Theory]
     [InlineData("RemoteAspectVerdict", "Infra crash recovery loses pending state", false)]
     [InlineData("RemoteAspectVerdict", "The product returns no parseable verdict when input is valid", false)]
     [InlineData("review:unparseable", "Reviewer unavailable.", true)]

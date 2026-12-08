@@ -65,7 +65,8 @@ Overrides live outside Git and have no release history.
 All routes are reads with the `workspace.operate` permission of
 `/api/admin/**` collections.
 
-- `GET /api/admin/instructions` returns `{ items, owners, history }`. Each item
+- `GET /api/admin/instructions` returns `{ items, owners, history,
+  productStates }`. Each item
   carries `id`, `type`, `name`, `title`, `description`, `group`, `path`,
   `owner`, `ownerTitle`, `ownerSource`, `revision` (charter descriptor
   revision), `lastChange` (`sha`, `committedAt`, `subject`, `release`),
@@ -81,21 +82,36 @@ All routes are reads with the `workspace.operate` permission of
   persona research card (runner fresh start, read-only and research mode
   framing, summary protocol), each with a reason.
 
-`productState` is the slot for the product state service (AGT-4785): always
-`null` until that service is wired in. The UI renders nothing for `null` and
-offers the product state column and filter only once an item carries a state.
+`productState` is the [product state](product-state.md) entry of the item's
+repository file (AGT-4817): `state`, `release`, `changedAfterRelease`,
+`environments` (each with `state` and `sinceUtc`), `lastChange`. Each response
+fills it with one batched `ProductStateService.Read` of the Studio's source
+project for all its repository paths; like the history, the read starts no
+Git. It is `null` for overrides, which live outside the repository, and for
+every item when the installation has no Studio source project.
+`productStates` on the catalogue says where the states come from: `{ project,
+availability, detail }` with the availability of the product state read
+(`warming` until its first background refresh; the view then reads the
+catalogue again, a bounded number of times; `unavailable` with a `detail`
+when the read failed, the catalogue itself still answers), or `null` without
+a Studio source project.
 
 ## Studio
 
 - Workspace settings and the project rail call the view **Instructions**. Its
   landing shows the catalogue with filters by type, owner (including unowned)
-  and, once present, product state.
+  and product state (live, released, changed on develop and not released, on
+  develop, unknown, none), and the product state badge on every row.
+- The detail of a repository instruction shows its badge and when its
+  revision reached an environment: "Revision live on PROD since …", or for a
+  changed one "Previous revision live on PROD since …; Changed on develop
+  since …, not released".
 - A prompt row opens the prompt detail, which shows owner and release history
   above the existing editor. Other rows open a read-only detail with owner,
   release history and content.
 - The persona page lists the instructions a persona owns and the ones its runs
-  read in its Charter tab, until the AGT-4778 persona panel takes the section
-  over.
+  read in its Charter tab, each with its product state badge, until the
+  AGT-4778 persona panel takes the section over.
 
 ## Ownership and verification
 

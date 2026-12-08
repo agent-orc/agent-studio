@@ -1,0 +1,207 @@
+<section class="releases" aria-label="Release pages" data-testid="release-pages">
+  @switch (route().view) {
+    @case ('list') {
+      <header class="head">
+        <div class="title-row"><h1>Releases</h1><span class="muted">What shipped in each release of {{ projectName() }}</span></div>
+        <nav class="views" aria-label="Release views">
+          <a [href]="listHref()" aria-current="page">Releases</a>
+          <a [href]="changelogHref()" data-testid="release-pages-changelog-link">Changelog</a>
+        </nav>
+      </header>
+      @switch (list().status) {
+        @case ('loading') { <app-loading-surface kind="list" label="Loading releases…" /> }
+        @case ('error') { <p role="status" data-testid="release-pages-error">{{ messageOf(list()) }}</p> }
+        @default {
+          <div class="table" role="table" aria-label="Releases" data-testid="release-pages-list">
+            <div class="row row--head" role="row">
+              <span role="columnheader">Version</span><span role="columnheader">Created</span>
+              <span role="columnheader">Commit</span><span role="columnheader">Channel</span>
+              <span role="columnheader" class="num">Cards</span><span role="columnheader">Current in</span>
+            </div>
+            @for (item of listItems(); track item.release.releaseId) {
+              <div class="row" role="row" data-testid="release-pages-row">
+                <span role="cell"><a [href]="releaseHref(item.release.version)">{{ item.release.version }}</a></span>
+                <time role="cell" [attr.datetime]="item.release.createdAtUtc">{{ item.release.createdAtUtc | date:'medium' }}</time>
+                <code role="cell">{{ shortSha(item.release.commitSha) }}</code>
+                <span role="cell">{{ item.release.channel }}</span>
+                <span role="cell" class="num">{{ item.cardCount }}</span>
+                <span role="cell" class="muted">{{ liveLabel(item) }}</span>
+              </div>
+            } @empty {
+              <p class="muted">No releases recorded yet. A release appears here once the release gate creates it.</p>
+            }
+          </div>
+        }
+      }
+    }
+
+    @case ('changelog') {
+      <header class="head">
+        <div class="title-row"><h1>Changelog</h1><span class="muted">CHANGELOG.md of the project repository</span></div>
+        <nav class="views" aria-label="Release views">
+          <a [href]="listHref()">Releases</a>
+          <a [href]="changelogHref()" aria-current="page">Changelog</a>
+        </nav>
+      </header>
+      <p class="muted">Sections up to 0.9.5 are written by hand and kept as history. From the next release on, a release's section is generated from its release record.</p>
+      @switch (changelog().status) {
+        @case ('loading') { <app-loading-surface kind="list" label="Loading CHANGELOG.md…" /> }
+        @case ('error') { <p role="status" data-testid="release-pages-error">{{ messageOf(changelog()) }}</p> }
+        @default {
+          <article class="document" data-testid="release-pages-changelog">
+            <cac-markdown [source]="changelogContent()" testId="release-pages-changelog-markdown" />
+          </article>
+        }
+      }
+    }
+
+    @default {
+      @let version = route().version ?? '';
+      <header class="head">
+        <nav class="crumbs" aria-label="Breadcrumb"><a [href]="listHref()">Releases</a><span aria-hidden="true">/</span><span>{{ version }}</span></nav>
+        <div class="title-row">
+          <h1>{{ route().view === 'notes' ? 'Release notes' : 'Release' }} <span class="version">{{ version }}</span></h1>
+          @if (view(); as data) {
+            <app-status-indicator [tone]="data.preview ? 'info' : 'success'" [label]="data.preview ? 'Not yet released to Production' : 'Released to Production'"
+              [compact]="true" testId="release-page-preview" />
+          }
+        </div>
+        <nav class="views" aria-label="Release views">
+          <a [href]="releaseHref(version)" [attr.aria-current]="route().view === 'release' ? 'page' : null" data-testid="release-page-view-release">What shipped</a>
+          <a [href]="releaseHref(version, 'notes')" [attr.aria-current]="route().view === 'notes' ? 'page' : null" data-testid="release-page-view-notes">Release notes</a>
+          <a [href]="changelogHref()">Changelog</a>
+        </nav>
+      </header>
+
+      @switch (page().status) {
+        @case ('loading') { <app-loading-surface kind="list" [label]="'Loading release ' + version + '…'" /> }
+        @case ('error') { <p role="status" data-testid="release-pages-error">{{ messageOf(page()) }}</p> }
+        @default {
+          @let data = view()!;
+          <dl class="facts" data-testid="release-page-facts">
+            <div><dt>Commit</dt><dd><code [title]="data.release.commitSha">{{ shortSha(data.release.commitSha) }}</code></dd></div>
+            <div><dt>Channel</dt><dd>{{ data.release.channel }}</dd></div>
+            <div><dt>Created</dt><dd><time [attr.datetime]="data.release.createdAtUtc">{{ data.release.createdAtUtc | date:'medium' }}</time></dd></div>
+            <div><dt>Compared with</dt><dd>
+              @if (data.previous; as previous) {
+                <a [href]="releaseHref(previous.version)">{{ previous.version }}</a><code class="sha" [title]="previous.commitSha">{{ shortSha(previous.commitSha) }}</code>
+              } @else { <span class="muted">No earlier release</span> }
+            </dd></div>
+            <div class="facts__wide"><dt>Current in</dt><dd data-testid="release-page-live">
+              @for (environment of data.liveIn; track environment.environmentId) {
+                <span class="live" data-testid="release-page-live-environment">{{ environment.name }}
+                  @if (environment.sinceUtc) { <span class="muted">since <time [attr.datetime]="environment.sinceUtc">{{ environment.sinceUtc | date:'medium' }}</time></span> }
+                </span>
+              } @empty { <span class="muted">Not current in any environment</span> }
+            </dd></div>
+          </dl>
+
+          @if (route().view === 'notes') {
+            <section aria-labelledby="release-notes-title" data-testid="release-page-notes">
+              <h2 id="release-notes-title">Release notes</h2>
+              @for (plan of productNotes(); track plan.dossierPath ?? plan.title) {
+                <h3>{{ plan.title }}</h3>
+                <ul class="notes">
+                  @for (card of plan.cards; track card.key) { <li>{{ card.note }} <a [href]="cardHref(card.key)">{{ card.key }}</a></li> }
+                </ul>
+              } @empty { <p class="muted">No product notes in this release.</p> }
+              @if (maintenanceNotes().length) {
+                <h3>Maintenance</h3>
+                <ul class="notes notes--quiet">
+                  @for (card of maintenanceNotes(); track card.key) { <li>{{ card.note }} <a [href]="cardHref(card.key)">{{ card.key }}</a></li> }
+                </ul>
+              }
+            </section>
+            <section aria-labelledby="release-section-title" data-testid="release-page-changelog-section">
+              <div class="section-head">
+                <h2 id="release-section-title">CHANGELOG.md section</h2>
+                @if (sectionMarkdown(); as markdown) {
+                  <button type="button" class="btn" data-testid="release-page-copy-section" (click)="copySection(markdown)">{{ copied() ? 'Copied' : 'Copy Markdown' }}</button>
+                }
+              </div>
+              <p class="muted">Generated from this release record. <code data-testid="release-page-section-command">{{ sectionCommand() }}</code> writes it into the file.</p>
+              @switch (section().status) {
+                @case ('loading') { <app-loading-surface kind="list" label="Generating the section…" /> }
+                @case ('error') { <p role="status">{{ messageOf(section()) }}</p> }
+                @default {
+                  @if (sectionPreview(); as markdown) {
+                    <article class="document"><cac-markdown [source]="markdown" testId="release-page-section-markdown" /></article>
+                  } @else { <p role="status">Comparing the two release commits. The section follows when they are compared.</p> }
+                }
+              }
+            </section>
+          } @else {
+            <ul class="figures" aria-label="Release figures" data-testid="release-page-figures">
+              <li><span class="figures__value">{{ cardCount() }}</span><span class="figures__label">Cards</span></li>
+              <li><span class="figures__value">{{ data.plans.length }}</span><span class="figures__label">Plan groups</span></li>
+              <li><span class="figures__value">{{ data.changes.state === 'ready' ? data.changes.documents.length : '–' }}</span><span class="figures__label">Documents</span></li>
+              <li><span class="figures__value">{{ data.changes.state === 'ready' ? data.changes.instructions.length : '–' }}</span><span class="figures__label">Instructions</span></li>
+              <li><span class="figures__value">{{ data.changes.state === 'ready' ? data.changes.personas.length : '–' }}</span><span class="figures__label">Personas</span></li>
+            </ul>
+
+            <section aria-labelledby="release-cards-title" data-testid="release-page-plans">
+              <h2 id="release-cards-title">Cards by plan</h2>
+              @for (plan of data.plans; track plan.dossierPath ?? plan.title) {
+                <article class="plan" data-testid="release-page-plan" [attr.data-plan]="plan.dossierId ?? plan.title">
+                  <h3>
+                    @if (planHref(plan); as href) { <a [href]="href">{{ plan.title }}</a> } @else { {{ plan.title }} }
+                    <span class="count">{{ plan.cards.length }}</span>
+                    @if (planDocumentHref(plan); as document) { <a class="plan__doc" [href]="document">Plan document</a> }
+                  </h3>
+                  @for (card of plan.cards; track card.key) {
+                    <div class="card" data-testid="release-page-card">
+                      <a [href]="cardHref(card.key)">{{ card.key }}</a>
+                      <span class="card__note">{{ card.note }}
+                        @if (card.edited && card.title !== card.note) { <span class="muted">Card: {{ card.title }}</span> }
+                      </span>
+                      <span class="muted">{{ card.maintenance ? 'Maintenance' : '' }}</span>
+                    </div>
+                  }
+                </article>
+              } @empty { <p class="muted">No cards are attributed to this release.</p> }
+            </section>
+
+            @switch (data.changes.state) {
+              @case ('pending') {
+                <p role="status" data-testid="release-page-changes-pending">Comparing {{ data.previous?.version }} with {{ data.release.version }}. Documents, instructions and personas follow in a few seconds.</p>
+              }
+              @case ('ready') {
+                <section aria-labelledby="release-documents-title" data-testid="release-page-documents">
+                  <h2 id="release-documents-title">Documents and guides <span class="count">{{ data.changes.documents.length }}</span></h2>
+                  @for (group of documentGroups(); track group.kind) {
+                    <h3>{{ group.label }} <span class="count">{{ group.items.length }}</span></h3>
+                    @for (change of group.items; track change.path) {
+                      <app-release-changed-path [change]="change" [projectRef]="projectRef()" [showKind]="false" [productState]="productState(change.path)" />
+                    }
+                  } @empty { <p class="muted">No document, guide or current state changed.</p> }
+                </section>
+                <section aria-labelledby="release-instructions-title" data-testid="release-page-instructions">
+                  <h2 id="release-instructions-title">Instructions <span class="count">{{ data.changes.instructions.length }}</span></h2>
+                  @for (group of instructionGroups(); track group.kind) {
+                    <h3>{{ group.label }} <span class="count">{{ group.items.length }}</span></h3>
+                    @for (change of group.items; track change.path) {
+                      <app-release-changed-path [change]="change" [projectRef]="projectRef()" [showKind]="false" [productState]="productState(change.path)" />
+                    }
+                  } @empty { <p class="muted">No prompt, skill, agent doc, rule or charter changed.</p> }
+                </section>
+                <section aria-labelledby="release-personas-title" data-testid="release-page-personas">
+                  <h2 id="release-personas-title">Persona revisions <span class="count">{{ data.changes.personas.length }}</span></h2>
+                  @for (persona of data.changes.personas; track persona.id) {
+                    <div class="persona" data-testid="release-page-persona">
+                      <a [href]="personaHref(persona.id)">{{ persona.title ?? persona.id }}</a>
+                      <code>{{ persona.id }}</code>
+                      <span class="revision">{{ persona.fromRevision ?? 'new' }} to {{ persona.toRevision ?? 'removed' }}</span>
+                    </div>
+                  } @empty { <p class="muted">No persona changed.</p> }
+                </section>
+              }
+              @default {
+                <p role="status" data-testid="release-page-changes-missing">{{ data.changes.reason ?? 'Documents, instructions and personas are not compared for this release.' }}</p>
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+</section>

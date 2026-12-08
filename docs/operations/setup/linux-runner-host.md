@@ -1557,6 +1557,22 @@ the `claimLoadGate` of its heartbeat; `studio-op hosts` shows it per runner.
 The review role reports its immediate admission as the gate: closed while
 load per core is at or above the threshold.
 
+**Memory next to load (AGT-4234).** Both roles also close claims on memory,
+immediately and without a sustained interval: while `MemAvailable` is below
+15 % of the host's memory (`memory-available`), or while
+`/proc/pressure/memory` `some avg10` is at or above 10 % (`memory-pressure`).
+The gate in the heartbeat is then `closed` with `reason` set to that typed
+value and carries `memoryAvailableBytes`, `minimumMemoryAvailableBytes`,
+`memoryPressureAvg10` and `maximumMemoryPressureAvg10`; a load closure carries
+`reason=load`. The card's waiting line and the Operations capacity view name
+memory instead of load. A memory fact the host cannot read (no `MemAvailable`,
+a kernel without PSI) never closes claims; it is listed in `memoryFactsMissing`
+and in the admission line of the journal:
+
+```text
+coding slot admission closed, memory-available: 7.5GiB available is below 9.3GiB (15% of the host's memory), sample age 0.012s, envelope 1.00 cores/slot, occupiedSlots=10
+```
+
 ### Review parallelism and build-server isolation
 
 Review slots used to be limited by a resource the workspace fence did not cover.
@@ -1840,6 +1856,9 @@ of replacing it.
 | `cpu.max` | cores per slot x `RUNNER_WORKER_CPU_BURST`, at least 1 core, never more than the host | `600000 100000` (600%) |
 | `cpu.weight` | 100 for every worker; the `daemon/` leaf gets 1000 | 100 |
 | `pids.max` | cores per slot x 512, clamped to 1024..4096 (counts threads; a fork bomb fuse, not a throttle) | 1536 |
+| `memory.max` | (`MemTotal` minus a reserve of 10 %, at least 4 GiB) / all declared slots, at least 8 GiB, never more than the host minus its reserve | 14.0 GiB on 62 GiB |
+| `memory.high` | 90 % of `memory.max`: the kernel reclaims and throttles the worker before it kills | 12.6 GiB |
+| `memory.swap.max` | `0`: a worker that outgrows its memory is stopped inside its envelope instead of swapping the host | 0 |
 
 The role aggregate and worker envelope solve different problems. On the
 12-core reference host with 2 coding and 2 review slots, onboarding derives the
@@ -1913,17 +1932,41 @@ a leftover would have to get past them:
    there is no name matching, so an operator shell or an unrelated build on the
    host is never a target.
 
+**Memory (AGT-4234).** On 27.11.2026 two test hosts on a 12-core, 62 GB host
+grew to 15 and 18 GB beside ten coding cards; the host swapped at a load of 311
+and only an operator could stop it. Every worker now also carries the three
+memory rows of the table above. When a process inside the worker exceeds
+`memory.max`, the kernel kills that process, usually the largest test host,
+inside the worker only; the agent keeps running. The worker watches its own
+`memory.events` and writes one line into the run log:
+
+```text
+[runner] worker-memory-limit oomKills=1 memoryMax=8589934592 pid=41233 The worker memory limit of 8.0GiB stopped 'dotnet exec ... testhost.dll ...': the kernel killed it inside this worker. Run a narrower test selection, for example one test class with a filter, instead of the whole suite.
+```
+
+If the kernel killed the agent CLI itself, the run ends with the typed outcome
+`OutOfMemory` and this sentence as its reason, and a lost worker hands the same
+sentence to the next round, instead of an unexplained CLI crash. The memory
+controller needs `Delegate=cpu pids memory` on the unit, which the shipped
+units carry. Without it the daemon logs at start
+`worker memory limit not enforced: ... has no cgroup v2 memory controller`, the
+worker keeps its CPU and task ceiling, and the `worker-envelope` line says
+`memoryLimit=not-enforced`.
+
 **Reading the report.** Every finished run logs one line, in the journal and in
 the run summary shipped with the delivery:
 
 ```
-[runner] worker-envelope attempt=<id> applied=yes cores=12 slots=4 coresPerSlot=3.00 \
-  cpuQuota=600% cpuWeight=100 tasksMax=1536 cpuSeconds=2000.5 peakTasks=271 \
-  killedLeftovers=0
+[runner] worker-envelope attempt=<id> applied=yes memoryLimit=enforced attachment=verified \
+  accounting=measured cpuSeconds=2000.5 peakTasks=271 memoryMax=14.0GiB memoryPeak=6.2GiB \
+  oomKills=0 cores=12 slots=4 coresPerSlot=3.00 cpuQuota=600% cpuWeight=100 tasksMax=1536 \
+  memoryMax=14.0GiB memoryHigh=12.6GiB memorySwapMax=0 killedLeftovers=0
 ```
 
 `applied=no` means the host could not carry an envelope; the line then names
-what is missing and the run continues uncapped. `cpuSeconds` is what the card
+what is missing and the run continues uncapped. `memoryLimit` states memory
+enforcement the same way, and `memoryPeak` and `oomKills` are what the worker
+reached and how often the kernel killed inside it. `cpuSeconds` is what the card
 actually cost, so a run that needed 2,000 CPU seconds of real work is
 distinguishable from one that spun. `killedLeftovers` above zero means the run
 left processes behind in its own cgroup; they are gone, but a fixture that keeps
@@ -1934,6 +1977,8 @@ appearing there is a test defect worth a card.
 systemctl show agent-runner.service -p Delegate -p DelegateSubgroup
 cat /sys/fs/cgroup/system.slice/agent-runner.service/worker-*/cpu.max
 cat /sys/fs/cgroup/system.slice/agent-runner.service/worker-*/pids.max
+cat /sys/fs/cgroup/system.slice/agent-runner.service/worker-*/memory.max
+grep oom_kill /sys/fs/cgroup/system.slice/agent-runner.service/worker-*/memory.events
 
 # Processes no worker owns any more. Empty on a healthy host; the daemon parks
 # whatever it finds in the unit cgroup here at start.
@@ -1941,7 +1986,7 @@ cat /sys/fs/cgroup/system.slice/agent-runner.service/cgroup.procs
 cat /sys/fs/cgroup/system.slice/agent-runner.service/strays/cgroup.procs
 
 # What the envelope refused, and what the startup sweep found.
-journalctl -u agent-runner -g 'worker-envelope|worker cgroup attach failed'
+journalctl -u agent-runner -g 'worker-envelope|worker cgroup attach failed|worker memory limit'
 journalctl -u agent-runner -g 'unit cgroup stray|unit cgroup sweep'
 ```
 
@@ -4471,6 +4516,11 @@ count for the selected time window instead of appearing as individual badges.
 - **Memory pressure**: combined swap-in and swap-out traffic stays above 64 KiB/s. A single historical swap allocation without traffic does not trigger this finding.
 
 Short spikes remain visible in the quiet history chart but do not create a badge. Check I/O wait alongside CPU when load is high: high load with low CPU and elevated I/O wait usually points to storage contention rather than missing cores.
+
+Host telemetry also carries `memoryAvailableBytes`, `swapUsedBytes` and the
+three pressure values `cpuPressureAvg10`, `memoryPressureAvg10` and
+`ioPressureAvg10` (the `some avg10` percentages of `/proc/pressure`), so an
+overload is visible before it tips (AGT-4234).
 
 Coding claim admission uses the same one-minute load sample. New Coding claims
 stop after load divided by logical CPU cores remains above
