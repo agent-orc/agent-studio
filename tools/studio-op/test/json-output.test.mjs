@@ -199,6 +199,12 @@ function cases({ prompt, file, article: articleFile }) {
     get: { studio: 'board', success: ['api/echo'], failure: ['/api/tasks/DEMO-404'] },
     post: { studio: 'board', success: ['/api/echo', '{"value":1}'], failure: ['/api/echo', '{"value":'] },
     put: { studio: 'board', success: ['/api/tasks/DEMO-1/model', '{"model":"one"}'], failure: ['/api/tasks/DEMO-404/model', '{"model":"one"}'] },
+    attempts: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-404'] },
+    brief: { studio: 'fake', success: ['DEMO-4', '--file', prompt], failure: ['DEMO-404'] },
+    summary: { studio: 'fake', success: ['DEMO-4', 'Holds the review finding.'], failure: ['DEMO-4'] },
+    park: { studio: 'fake', success: ['DEMO-4', '--reason', 'Wait for the release window.'], failure: ['DEMO-4'] },
+    unpark: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-404'] },
+    delete: { studio: 'fake', success: ['DEMO-12', '--yes'], failure: ['DEMO-12'] },
   };
 }
 
@@ -210,6 +216,7 @@ test('every command prints exactly one JSON document on its success and failure 
       'DEMO-4': { card: card('DEMO-4', { state: '2-ready' }) },
       'DEMO-7': { card: card('DEMO-7', { state: '0-backlog' }) },
       'DEMO-10': { card: card('DEMO-10', { state: '0-backlog' }) },
+      'DEMO-12': { card: card('DEMO-12', { state: '0-backlog' }) },
     },
     hosts: hostsScenario(),
     dispatch: { now: '2026-12-07T00:00:00Z', ready: [], capacity: hostsScenario().capacity, decisions: [] },
