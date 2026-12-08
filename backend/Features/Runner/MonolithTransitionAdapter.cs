@@ -13,6 +13,9 @@ public static class MonolithTransitionAdapter
     internal static bool ParksIncompatibleProjectDefinition(string? outcome)
         => ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(outcome);
 
+    internal static bool ParksInvalidCardDefinition(string? outcome)
+        => ProjectDefinitionCompatibilityPolicy.ParksCardDefinitionRelease(outcome);
+
     internal static bool ParksProjectDefinitionReview(IReadOnlyList<ProjectDefinitionIssue> issues,
         int priorReissues, int maxReissues)
         => ProjectDefinitionCompatibilityPolicy.ParksReviewRefusal(issues, priorReissues, maxReissues);
