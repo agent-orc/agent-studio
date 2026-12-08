@@ -9,6 +9,7 @@ import { agentCall, serveAgent, digest, keyThumbprint } from '../src/agent.mjs';
 import { checkSocketPath, createSocketPath } from '../src/agent-socket.mjs';
 
 const decode = part => JSON.parse(Buffer.from(part, 'base64url'));
+const proofKey = proof => keyThumbprint(decode(proof.split('.')[0]).jwk);
 const verify = (jwk, data, signature) => crypto.verify('sha256', Buffer.from(data),
   { key: crypto.createPublicKey({ key: jwk, format: 'jwk' }), dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url'));
 
@@ -20,15 +21,19 @@ for (const refused of [false, true]) test(`resident rotates with the retained de
   let renewal;
   let settle;
   const observed = new Promise(resolve => { settle = resolve; });
+  // Like Studio, the status route accepts only a proof from the session's current key.
+  let serverKey = null;
   const resident = await serveAgent(root, () => {}, { now: () => time, monitorIntervalMs: 20,
     fetchImpl: async (url, options) => {
+      serverKey ??= resident.thumbprint;
       if (String(url).endsWith('/renew')) {
         renewal = { body: JSON.parse(options.body), proof: options.headers.DPoP };
         settle();
+        if (!refused) serverKey = keyThumbprint(renewal.body.newPublicKey);
         return Response.json(refused ? { error: 'renewal-device-key-missing' }
           : { keyExpiresAt: new Date(time + 3600_000).toISOString() }, { status: refused ? 401 : 200 });
       }
-      return Response.json({ state: 'active' });
+      return proofKey(options.headers.DPoP) === serverKey ? Response.json({ state: 'active' }) : Response.json({ error: 'dpop-key-mismatch' }, { status: 401 });
     } });
   try {
     await agentCall(resident.endpoint, { operation: 'attach', token, sessionId: 'session', baseUrl: 'https://studio.test/',
@@ -51,6 +56,58 @@ for (const refused of [false, true]) test(`resident rotates with the retained de
       assert.deepEqual(decode(proof.split('.')[0]).jwk, renewal.body.newPublicKey);
     }
   } finally { resident.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// AGT-4734: Studio rotates the key, but its answer is lost. The resident retries with the same next key:
+// within the grace period Studio still accepts the previous key and answers the same renewal again;
+// after it, the resident finds that Studio holds the next key already. Either way the session goes on.
+for (const graceOver of [false, true]) test(`resident keeps the session when a renewal answer is lost (grace ${graceOver ? 'over' : 'running'})`, async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-op-renewal-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const token = ['oas', crypto.randomUUID(), crypto.randomBytes(32).toString('base64url')].join('.');
+  fs.writeFileSync(path.join(root, 'operator-session'), token);
+  let time = Date.now();
+  let serverKey = null;
+  let previousKey = null;
+  const renewals = [];
+  const keyExpiresAt = () => new Date(time + 3600_000).toISOString();
+  const resident = await serveAgent(root, () => {}, { now: () => time, monitorIntervalMs: 20,
+    fetchImpl: async (url, options) => {
+      serverKey ??= resident.thumbprint;
+      const proven = proofKey(options.headers.DPoP);
+      const accepted = proven === serverKey || (!graceOver && proven === previousKey);
+      if (String(url).endsWith('/renew')) {
+        const body = JSON.parse(options.body);
+        const next = keyThumbprint(body.newPublicKey);
+        renewals.push({ next, proven });
+        if (proven === serverKey && next !== serverKey) {
+          previousKey = serverKey; serverKey = next;
+          // The first renewal reaches Studio, but its answer never arrives.
+          if (renewals.length === 1) throw new TypeError('fetch failed');
+          return Response.json({ keyExpiresAt: keyExpiresAt() });
+        }
+        return accepted && next === serverKey ? Response.json({ keyExpiresAt: keyExpiresAt() })
+          : Response.json({ error: 'dpop-key-mismatch' }, { status: 401 });
+      }
+      return accepted ? Response.json({ state: 'active', keyExpiresAt: keyExpiresAt() })
+        : Response.json({ error: 'dpop-key-mismatch' }, { status: 401 });
+    } });
+  t.after(resident.close);
+  await agentCall(resident.endpoint, { operation: 'attach', token, sessionId: 'session', baseUrl: 'https://studio.test/',
+    expiresAt: new Date(time + 24 * 3600_000).toISOString(), keyExpiresAt: new Date(time + 3600_000).toISOString() });
+  time += 50 * 60_000;
+  const sign = async () => decode((await agentCall(resident.endpoint, { operation: 'sign', tokenHash: digest(token), method: 'GET',
+    url: 'https://studio.test/api/tasks' })).proof.split('.')[0]).jwk;
+  const deadline = Date.now() + 3000;
+  while (renewals.length < 2 || keyThumbprint(await sign()) !== serverKey) {
+    assert.ok(Date.now() < deadline, `the resident adopts the key Studio holds (${renewals.length} renewals)`);
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal(renewals[1].next, renewals[0].next, 'the retry sends the same next key');
+  assert.equal(renewals[1].proven, resident.thumbprint, 'the retry is proven by the previous key');
+  assert.equal(fs.existsSync(path.join(root, 'operator-session-ended')), false);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(renewals.length, 2, 'once adopted, the key is not renewed again before it nears its end');
 });
 
 test('resident renews with the memory key when Studio confirms memory binding after hardware fallback', async t => {

@@ -213,12 +213,13 @@ test('studio-op runs the operator working set against the prebuilt stack', async
   });
 
   await test.step('accept refuses red and missing evidence and accepts the green card', async () => {
+    // AGT-4734: accept-refused exits 7, the code of the one exit code table.
     const refusedRed = await studioOp(home, 'accept', red.key);
-    expect(refusedRed.code, refusedRed.stdout).toBe(4);
+    expect(refusedRed.code, refusedRed.stdout).toBe(7);
     // Studio may also park a red card for an operator decision; the evidence reason must be named either way.
     expect(refusedRed.json.reasons.map((reason: any) => reason.code), refusedRed.stdout).toContain('evidence-red');
     const refusedMissing = await studioOp(home, 'accept', missing.key);
-    expect(refusedMissing.code, refusedMissing.stdout).toBe(4);
+    expect(refusedMissing.code, refusedMissing.stdout).toBe(7);
     expect(refusedMissing.json.reasons.map((reason: any) => reason.code), refusedMissing.stdout).toContain('evidence-missing');
     expect((await ownerRead(red)).state).toBe('5-human-review');
     expect((await ownerRead(missing)).state).toBe('5-human-review');
@@ -277,17 +278,12 @@ test('studio-op runs the operator working set against the prebuilt stack', async
     expect(routing.json.centralPolicyStatus).toBe(200);
   });
 
-  await test.step('routing set-step changes the review step model of every project and keeps its other settings', async () => {
+  await test.step('routing set-step has no all-projects form: a step change is an Owner-confirmed preview per project', async () => {
+    // AGT-4734: the direct all-projects write (--all) is gone; tools/studio-op/test covers the preview request.
     const step = 'aspect-code-quality';
-    const prepared = await owner.put(`/api/projects/${encodeURIComponent(project)}/pipeline-step`,
-      { data: { pipelineType: 'task', stepId: step, mode: 'warn' } });
-    expect(prepared.ok(), await prepared.text()).toBeTruthy();
-    const changed = await studioOp(home, 'routing', 'set-step', '--step', step, '--cli', 'codex', '--model', 'gpt-5.5', '--all');
-    expect(changed.code, changed.stdout + changed.stderr).toBe(0);
-    expect(changed.json.results).toEqual([expect.objectContaining({ project, ok: true })]);
-    const settings = await (await owner.get('/api/projects/settings')).json();
-    const setting = settings[project].pipelineStepsByType.task[step];
-    expect(setting).toMatchObject({ cliType: 'codex', model: 'gpt-5.5', mode: 'warn' });
+    const refused = await studioOp(home, 'routing', 'set-step', '--step', step, '--cli', 'codex', '--model', 'gpt-5.5', '--all');
+    expect(refused.code, refused.stdout + refused.stderr).toBe(2);
+    expect(refused.json.error).toBe('unknown-option');
   });
 
   await test.step('preflight and the server-first deploy plan', async () => {

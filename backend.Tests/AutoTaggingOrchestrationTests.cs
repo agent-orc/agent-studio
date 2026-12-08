@@ -994,6 +994,65 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
         Assert.Null(recovered.BlockingItem);
     }
 
+    [Theory, Trait("Category", "MachineBound")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NewDossierIsTaggedFromItsPageTextAfterTheBaseline(bool freeWordTags)
+    {
+        var tags = new TagRegistryService(NullLogger<TagRegistryService>.Instance, _config);
+        var areas = new AreaRegistryService(tags, _settings);
+        var git = new GitService(NullLogger<GitService>.Instance, _scanner, _config);
+        var repositoryMutations = new ManagedRepositoryMutationService(git, _settings, _pushQueue);
+        var catalogue = new WorkbenchCatalogueService(_scanner, _registry, git, configuration: _config);
+        var workspace = new TagMaintenanceWorkspace(_scanner, _mutations, tags, areas,
+            new AreaGlossaryService(areas, _scanner, _registry, repositoryMutations,
+                NullLogger<AreaGlossaryService>.Instance),
+            catalogue, new WorkbenchTagService(catalogue, areas, git), _docs, _registry, repositoryMutations);
+        var service = new AutoTaggingService(workspace, _classifier, _settings, _scanner, areas,
+            new TimelineLog(NullLogger<TimelineLog>.Instance),
+            new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, _config), _config, _clock);
+        var worker = new AutoTagCreationWorker(service, _scanner, NullLogger<AutoTagCreationWorker>.Instance);
+        // A model is only sure when its bounded excerpt reaches the page body. Every Dossier page
+        // opens with a stylesheet longer than that excerpt.
+        _classifier.ConfidenceFor = item => item.Text[..Math.Min(item.Text.Length, 4000)]
+            .Contains("Runner leases expire after ten minutes", StringComparison.Ordinal) ? 0.95 : 0.4;
+        _classifier.Tags = ["execution-and-runner", "reliability"];
+        WriteDossier("baseline", ["execution-and-runner"]);
+        await worker.ScanOnceAsync(CancellationToken.None);
+
+        var descriptor = WriteDossier("runner-leases", freeWordTags ? ["runner", "leases"] : []);
+        await worker.ScanOnceAsync(CancellationToken.None);
+
+        Assert.Equal(("runner-leases", "low"), Assert.Single(_classifier.Calls));
+        var written = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(descriptor))!.AsObject();
+        Assert.Equal(["execution-and-runner", "reliability"],
+            written["tags"]!.AsArray().Select(tag => tag!.GetValue<string>()).ToArray());
+        Assert.Equal("tagged", written["taggingStatus"]!.GetValue<string>());
+        Assert.Equal("chore(workbench): set tags for runner-leases", Git("log", "-1", "--format=%s"));
+        Assert.Equal("tagged", catalogue.List(Project, includeHistory: true)!.Items
+            .Single(item => item.Id == "runner-leases").TaggingStatus);
+    }
+
+    private string WriteDossier(string id, string[] tags)
+    {
+        var dir = Path.Combine(Watch(), "docs", id);
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "index.html"),
+            "<!doctype html><html><head><title>Runner leases</title><style>"
+            + string.Concat(Enumerable.Range(0, 300).Select(i => $".rule-{i} {{ color: #151515; }}\n"))
+            + "</style></head><body><h1>Runner leases</h1><p>Runner leases expire after ten minutes.</p></body></html>");
+        var descriptor = Path.Combine(dir, "workbench.json");
+        File.WriteAllText(descriptor, TagMaintenancePolicy.Encode(new
+        {
+            schemaVersion = 1, id, title = "Runner leases", summary = "How runners hold their cards",
+            entrypoint = "index.html", status = "active", phase = "testing", updatedAt = "2026-09-13T10:00:00Z",
+            tags,
+        }));
+        Git("add", "docs/" + id);
+        Git("commit", "-q", "-m", "test: add dossier " + id);
+        return descriptor;
+    }
+
     private AutoTaggingService NewService() => new(_workspace, _classifier,
         _settings, _scanner,
         new AreaRegistryService(new TagRegistryService(NullLogger<TagRegistryService>.Instance, _config), _settings),
@@ -1111,6 +1170,8 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
     {
         public bool Fail { get; set; }
         public Dictionary<string, double> Confidence { get; } = new(StringComparer.Ordinal);
+        public Func<TagMaintenanceItem, double>? ConfidenceFor { get; set; }
+        public string[] Tags { get; set; } = ["execution-and-runner"];
         public List<(string Id, string Thinking)> Calls { get; } = [];
         public AutoTagOutcome? Failure { get; set; }
         public AutoTagRoute Route { get; set; } = new("claude", "haiku");
@@ -1140,8 +1201,8 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
                         Usage: new() { OutputTokens = 512, ReasoningTokens = 400 });
                 return AutoTagValidation.Accepted(new()
                 {
-                    Kind = item.Kind, Id = item.Id, Tags = ["execution-and-runner"],
-                    Confidence = Confidence.GetValueOrDefault(item.Id, 0.95),
+                    Kind = item.Kind, Id = item.Id, Tags = Tags,
+                    Confidence = ConfidenceFor?.Invoke(item) ?? Confidence.GetValueOrDefault(item.Id, 0.95),
                 });
             });
         }

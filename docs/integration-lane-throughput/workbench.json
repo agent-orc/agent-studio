@@ -89,8 +89,11 @@
     }
   ],
   "key": "AGT-W70",
-  "tags": [],
-  "taggingStatus": "tags-proposed",
+  "tags": [
+    "delivery-chain",
+    "performance"
+  ],
+  "taggingStatus": "tagged",
   "statusReason": "Built in its core: lane metrics (AGT-3070), lane throughput (AGT-4173) and a stacked merge queue of up to four parallel gates merged in order (AGT-4689); conflict ejection and Studio placement are superseded (2026-12-06, AGT-4757)",
   "review": {
     "verdict": "historical",

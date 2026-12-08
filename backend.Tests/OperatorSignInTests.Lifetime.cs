@@ -102,6 +102,49 @@ public sealed partial class OperatorSignInTests
             _store.ListOperatorAgents().Single().Sessions!.Single()).IdleEnd);
     }
 
+    private static HttpRequest ProofRequest(ECDsa key, string token, DateTimeOffset now)
+    {
+        var request = new DefaultHttpContext().Request;
+        request.Scheme = "https"; request.Host = new HostString("studio.test"); request.Method = "GET";
+        request.Path = "/api/tasks";
+        request.Headers["DPoP"] = OperatorDpopTests.Proof(key, token, "GET", "https://studio.test/api/tasks", now);
+        return request;
+    }
+
+    // AGT-4734: Studio rotated the key, but the answer was lost. The resident retries with the same
+    // next key, proven by the key it still holds; Studio answers the same renewal again, and the
+    // replaced key proves requests only for the grace period.
+    [Fact]
+    public void A_renewal_whose_answer_was_lost_is_answered_again_and_the_replaced_key_works_only_during_the_grace()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var next = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var (_, issued) = BoundSession(key);
+        _clock.Advance(TimeSpan.FromMinutes(50));
+        var first = Rotate(issued, key, key, next);
+
+        var again = Rotate(issued, key, key, next);
+
+        Assert.Equal(first.KeyExpiresAt, again.KeyExpiresAt);
+        Assert.Single(_store.ControlPlaneAudit.Read(0, 1000), entry => entry.Operation == "operator-session.renew");
+        var principal = _store.AuthenticateOperatorSession(issued.Token, false)!;
+        Assert.Equal((Jwk(next).Thumbprint(), Jwk(key).Thumbprint()), (principal.BoundKeyThumbprint, principal.GraceKeyThumbprint));
+        Assert.Null(_store.ValidateBoundOperatorProof(ProofRequest(key, issued.Token!, _clock.GetUtcNow()), issued.Token!, principal, out var proven));
+        Assert.Equal(Jwk(key).Thumbprint(), proven);
+        Assert.Null(_store.ValidateBoundOperatorProof(ProofRequest(next, issued.Token!, _clock.GetUtcNow()), issued.Token!, principal, out proven));
+        Assert.Equal(Jwk(next).Thumbprint(), proven);
+        // The replaced key may repeat the renewal it lost, never rotate to another key.
+        Assert.Equal("renewal-device-key-missing", Assert.Throws<SecurityOperationException>(() => Rotate(issued, key, key, other)).Code);
+
+        _clock.Advance(AccessSecurityStore.OperatorRenewalGrace + TimeSpan.FromSeconds(1));
+        principal = _store.AuthenticateOperatorSession(issued.Token, false)!;
+        Assert.Null(principal.GraceKeyThumbprint);
+        Assert.Equal("dpop-key-mismatch", _store.ValidateBoundOperatorProof(ProofRequest(key, issued.Token!, _clock.GetUtcNow()),
+            issued.Token!, principal, out _));
+        Assert.Equal("dpop-key-mismatch", Assert.Throws<SecurityOperationException>(() => Rotate(issued, key, key, next)).Code);
+    }
+
     [Theory]
     [InlineData("copy", "renewal-device-key-missing")]
     [InlineData("forgotten", "session-ended")]

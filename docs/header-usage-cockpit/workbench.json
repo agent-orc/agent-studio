@@ -134,5 +134,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Archived on 2026-12-06 (AGT-4757). Slices HUC-S1 to HUC-S5 are on develop; the usage display now lives in the Studio footer (Owner, 2026-11-01), so the header row decision HUC-04 is historical. The feature README is the current reference."
     }
-  ]
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux"
+  ],
+  "taggingStatus": "tagged"
 }

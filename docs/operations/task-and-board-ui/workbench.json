@@ -42,5 +42,11 @@
       "reviewedBy": "AGT-4757",
       "note": "Reviewed 2026-12-06 (AGT-4757): D1 narrative reading view is superseded by the Owner decision that every card has a short human summary as its main view (AGT-4724 to AGT-4727; AGT-4724 integrated). D4 and the AGT-W48 usage block are built. D2, D3 and D5 stay open."
     }
-  ]
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

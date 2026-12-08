@@ -197,5 +197,10 @@
       "reviewedBy": "AGT-4757",
       "note": "D5 (Codex sol-xhigh falls back to Claude opus-5 xhigh) assumes a second provider. Since the Codex-only decision of 6 December 2026 (AGT-4729) every consumer must also resolve and fall back inside Codex alone; a cross-provider fallback applies only where another provider is signed in."
     }
-  ]
+  ],
+  "tags": [
+    "token-economy",
+    "reliability"
+  ],
+  "taggingStatus": "tagged"
 }

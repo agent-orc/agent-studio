@@ -62,5 +62,10 @@
       "note": "The earlier review note (D1 open, AGT-2795 parked) is outdated: the operator decided D1 A and D2 to D5 on 25 September 2026, and the decision kind, decide and reopen API, blocked-by, inbox, apply step and docs page are on develop (TaskKinds.Decision, docs/operations/decision-cards.md)."
     }
   ],
-  "statusReason": "Decided D1 to D5 on 2026-09-25 and built: backend AGT-2927, frontend AGT-2928, apply step AGT-2929, migration and docs AGT-2930; reference page docs/operations/decision-cards.md (2026-12-06, AGT-4757)"
+  "statusReason": "Decided D1 to D5 on 2026-09-25 and built: backend AGT-2927, frontend AGT-2928, apply step AGT-2929, migration and docs AGT-2930; reference page docs/operations/decision-cards.md (2026-12-06, AGT-4757)",
+  "tags": [
+    "task-and-board-ui",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

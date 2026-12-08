@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Xunit;
@@ -64,5 +65,55 @@ public sealed class PipelineExecutionLogReadCacheTests : IDisposable
     public void Read_MissingFile_ReturnsNull()
     {
         Assert.Null(_log.Read(_jobFolder));
+    }
+
+    /// <summary>
+    /// AGT-4799: the cache held one record per job folder ever read. It now
+    /// keeps the least recently used records within a byte budget; an evicted
+    /// record is read from its file again with the same content.
+    /// </summary>
+    [Fact]
+    public void Read_ManyJobFolders_StaysWithinTheByteBudget_AndRereadsAnEvictedRecord()
+    {
+        var folders = Enumerable.Range(0, 20)
+            .Select(index => Path.Combine(_jobFolder, $"job-{index:D2}"))
+            .ToList();
+        var writer = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
+        foreach (var folder in folders)
+            writer.Begin(folder, PipelineCatalogue.Standard, project: "demo", jobId: Path.GetFileName(folder));
+        var oneRecord = 2 * new FileInfo(Path.Combine(folders[0], PipelineExecutionLog.FileName)).Length + 512;
+        var budget = 4 * oneRecord;
+        var log = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance,
+            readCacheBytes: budget);
+
+        foreach (var folder in folders) Assert.NotNull(log.Read(folder));
+
+        var cache = log.ReadCacheStatistics();
+        Assert.True(cache.UsedBytes <= budget, $"{cache.UsedBytes} bytes cached over a {budget} byte budget.");
+        Assert.InRange(cache.Entries, 1, 4);
+        Assert.Equal(folders.Count - cache.Entries, cache.Evictions);
+        Assert.DoesNotContain(folders[0], cache.KeysOldestFirst, StringComparer.OrdinalIgnoreCase);
+
+        var reread = log.Read(folders[0]);
+        var fresh = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance)
+            .Read(folders[0]);
+        Assert.Equal(JsonSerializer.Serialize(fresh), JsonSerializer.Serialize(reread));
+        Assert.Equal("job-00", reread!.JobId);
+        Assert.Equal(cache.Misses + 1, log.ReadCacheStatistics().Misses);
+        Assert.Same(reread, log.Read(folders[0]));
+        Assert.True(log.ReadCacheStatistics().UsedBytes <= budget);
+    }
+
+    [Fact]
+    public void BoundedCaches_ReportsTheReadCacheForTheMemoryMonitor()
+    {
+        _log.Begin(_jobFolder, PipelineCatalogue.Standard, project: "demo", jobId: "job-1");
+        Assert.NotNull(_log.Read(_jobFolder));
+
+        var reading = Assert.Single(_log.BoundedCaches());
+        Assert.Equal(nameof(PipelineExecutionLog), reading.Owner);
+        Assert.Equal(1, reading.Entries);
+        Assert.True(reading.EstimatedBytes > 0);
+        Assert.Equal(PipelineExecutionLog.DefaultReadCacheBytes, reading.LimitBytes);
     }
 }

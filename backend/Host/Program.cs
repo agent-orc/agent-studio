@@ -200,6 +200,7 @@ builder.Services.AddSingleton<AgentStudio.Personas.SteeringScopeResolver>();
 builder.Services.AddSingleton<AgentStudio.Personas.SteeringEvidence>();
 builder.Services.AddSingleton<AgentStudio.Personas.SteeringCaseLedger>();
 builder.Services.AddSingleton<AgentStudio.Personas.ISteeringProjectRevision, AgentStudio.Personas.GitSteeringProjectRevision>();
+builder.Services.AddSingleton<AgentStudio.Personas.ISteeringRevisionHistory, AgentStudio.Personas.GitSteeringRevisionHistory>();
 builder.Services.AddSingleton<AgentStudio.Personas.SteeringCaseCards>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.ISteeringDeliveryDiff, AgentStudio.Pipeline.GitSteeringDeliveryDiff>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.SteeringDeliveryScope>();
@@ -729,6 +730,8 @@ builder.Services.AddSingleton<AgentStudio.Tasks.CompletedLaneAuditService>();
 builder.Services.AddSingleton<AgentStudio.Tasks.DeliveryClaimSweep>();
 builder.Services.AddSingleton<FixtureMigrationService>();
 builder.Services.AddSingleton<TaskSessionLog>();
+// AGT-4796: one byte budget for the parsed timeline and orchestrator journal tails.
+builder.Services.AddSingleton<AgentStudio.Shared.AppendOnlyLogCache>();
 builder.Services.AddSingleton<TimelineLog>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.OperatorCandidateAuditRepair>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Pipeline.OperatorCandidateAuditRepair>());

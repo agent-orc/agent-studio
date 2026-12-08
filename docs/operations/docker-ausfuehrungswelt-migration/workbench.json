@@ -178,5 +178,11 @@
       "note": "Recorded D1 (Docker mandatory on Windows), D2 (Linux runner first, workstation last), the per-host executor profiles and the own host manager (MK10, MK12, MK13) are replaced by the k3s decision of 06.12.2026 (AGT-4731) and the any-host decision of 28.11. The preparation contract in the repository (D5, AGT-2787) stays in force."
     }
   ],
-  "statusReason": "September migration plan for isolated execution; M1 shipped (AGT-2787) and the execution world is replaced by the k3s platform with gVisor and Kata (AGT-W3479) and the any-host decision of 28.11. (2026-12-06, AGT-4757)"
+  "statusReason": "September migration plan for isolated execution; M1 shipped (AGT-2787) and the execution world is replaced by the k3s platform with gVisor and Kata (AGT-W3479) and the any-host decision of 28.11. (2026-12-06, AGT-4757)",
+  "tags": [
+    "execution-and-runner",
+    "migration",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

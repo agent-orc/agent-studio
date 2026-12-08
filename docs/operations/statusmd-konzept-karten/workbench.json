@@ -48,5 +48,10 @@
       "note": "Consolidated into AGT-W60 Task and board UI decisions (AGT-2802, AGT-W55 D1). The decision for option A and the AGT-2585 delivery are kept as decided history here and restated in AGT-W60."
     }
   ],
-  "statusReason": "Superseded by AGT-W60 (restated there as decided history); slices 1, 2 and 4 delivered by AGT-2585, slice 3 (MKT-21 terminal-evidence parsing) not found on develop and has no card (2026-12-06, AGT-4757)"
+  "statusReason": "Superseded by AGT-W60 (restated there as decided history); slices 1, 2 and 4 delivered by AGT-2585, slice 3 (MKT-21 terminal-evidence parsing) not found on develop and has no card (2026-12-06, AGT-4757)",
+  "tags": [
+    "dossiers-and-documentation",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

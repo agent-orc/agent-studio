@@ -92,5 +92,11 @@
       "note": "Consolidated into AGT-W60 Task and board UI decisions (AGT-2802, AGT-W55 D1). The decision for alternative A of 2026-09-11 and its card AGT-2769 are kept as decided history here and restated in AGT-W60."
     }
   ],
-  "statusReason": "Finished: alternative A delivered (run share bar on the pipeline grid in pipeline-token-usage) and the decision is restated in AGT-W60 (2026-12-06, AGT-4757)"
+  "statusReason": "Finished: alternative A delivered (run share bar on the pipeline grid in pipeline-token-usage) and the decision is restated in AGT-W60 (2026-12-06, AGT-4757)",
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

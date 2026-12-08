@@ -138,16 +138,16 @@ public sealed class AccessSecurityMiddleware
         // Binding applies before route-specific exemptions, cookies and authorization.
         // A copied terminal session is never admitted through an anonymous route.
         var operatorBearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
-        if (_store.AuthenticateOperatorSession(operatorBearer, recordUse: false) is { BoundKeyThumbprint: { } thumbprint } bound)
+        if (_store.AuthenticateOperatorSession(operatorBearer, recordUse: false) is { BoundKeyThumbprint: not null } bound)
         {
-            var refusal = _store.ValidateOperatorProof(context.Request, operatorBearer!, thumbprint);
+            var refusal = _store.ValidateBoundOperatorProof(context.Request, operatorBearer!, bound, out var thumbprint);
             if (refusal is not null)
             {
                 await Reject(context, 401, refusal, "A fresh proof from the session key is required.");
                 _store.AppendServiceAccountAudit(bound, context.Request.Method, path, 401, path, null, reason: refusal);
                 return;
             }
-            context.Items["OperatorSession.ProofThumbprint"] = thumbprint;
+            context.Items[AccessSecurityStore.ProofThumbprintItem] = thumbprint;
         }
         if (IsHealth(path)) { await _next(context); return; }
         if (!context.Request.IsHttps)

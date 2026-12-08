@@ -162,5 +162,11 @@
     }
   },
   "editedBy": "Operator",
-  "statusReason": "The Operations Server foundation is built and documented (AGT-2907, AGT-3377, ADR-0076, docs/system/contracts/operations-backchannel.md); the separate-service programme and the one-box Docker standard (D2) are replaced by the one-application decision and the k3s platform AGT-W3479 (2026-12-06, AGT-4757)"
+  "statusReason": "The Operations Server foundation is built and documented (AGT-2907, AGT-3377, ADR-0076, docs/system/contracts/operations-backchannel.md); the separate-service programme and the one-box Docker standard (D2) are replaced by the one-application decision and the k3s platform AGT-W3479 (2026-12-06, AGT-4757)",
+  "tags": [
+    "execution-and-runner",
+    "architecture",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

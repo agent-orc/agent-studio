@@ -134,5 +134,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Accepted on 27 November 2026; no slice ED-1 to ED-11 found on develop. Since the Codex-only decision of 6 December 2026 (AGT-4729) every rung and floor must resolve on Codex alone: D6 same-rung fallback to the other provider, D11 Claude weight measurement and the Claude rungs of the D15 creative ladder apply only where Claude is signed in."
     }
-  ]
+  ],
+  "tags": [
+    "token-economy",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -59,5 +59,11 @@
       "reviewedBy": "AGT-2894",
       "note": "Its topology is obsolete; durable authority contracts are documented and remaining delivery, observation, gate, topology and isolation work has current homes in AGT-W57, W58, W59, W49 and W51."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "reliability",
+    "architecture"
+  ],
+  "taggingStatus": "tagged"
 }

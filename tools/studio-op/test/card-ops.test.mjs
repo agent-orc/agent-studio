@@ -218,7 +218,7 @@ test('delete needs --yes, refuses a started card, and prints what Studio deleted
   assert.deepEqual(request.query, { project: 'Demo App', reason: 'Duplicate of AGT-4745' });
   assert.match(request.ifMatch, /^"r\d+"$/);
   assert.equal(cards['AGT-4755'], undefined);
-  assert.equal((await run(['card', 'AGT-4755'])).code, 3);
+  assert.equal((await run(['card', 'AGT-4755'])).code, 5);
 });
 
 test('summary sets the short summary; create --summary sends it; long or empty summaries are refused', async t => {

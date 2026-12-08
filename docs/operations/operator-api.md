@@ -29,7 +29,7 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 | Lane moves and acceptance | `studio-op move <card> <lane>`, `studio-op accept <card>` (green evidence and no open decision, OA-D5) |
 | Create cards in Ready, repair titles | `studio-op create --ready`, `studio-op title` |
 | One card's run and review attempts, park, brief, delete a draft, summary | `studio-op attempts`, `studio-op park --reason`, `studio-op unpark`, `studio-op brief [--file]`, `studio-op delete --yes`, `studio-op summary` ([single-card operations](setup/studio-op.md#single-card-operations)) |
-| Review step models of all projects | `studio-op routing set-step ... --all` |
+| Preview a review step model change for Owner confirmation | `studio-op routing set-step --step <id> --cli <cli> --host <runner> --project <project>`, once per project |
 | Quota and fallback | `studio-op capacity`, `studio-op routing` |
 | Why Ready cards are not claimed, recent claim decisions | `studio-op queue`, `studio-op claims --runner <name> --since 15m` |
 | Runner slots, load gate, threshold and model acceptance | `studio-op hosts`, `studio-op host set <runner> --load-threshold <x>`, `studio-op host reprobe <runner> --cli <name>` |
@@ -44,8 +44,8 @@ Card writes take the attention lease and send `If-Match` as described below.
 `studio-op move` refuses the accepted lanes. `studio-op accept <card>` reads the
 card and its fresh review projection at `GET /api/tasks/{id}/review-projection`
 before requesting completion. Red, missing or disputed evidence, decision
-cards and open decisions return `accept-refused` with exit 4. A missing card
-returns exit 3. Studio enforces its completion checks on the move. See the
+cards and open decisions return `accept-refused` with exit 7. A missing card
+returns exit 5. Studio enforces its completion checks on the move. See the
 [CLI exit codes](setup/studio-op.md#exit-codes) for other outcomes.
 
 ## Access and confirmation levels

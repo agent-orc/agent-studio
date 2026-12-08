@@ -32,6 +32,7 @@ public class OrchestratorLog
     private readonly ILogger<OrchestratorLog> _logger;
     private readonly long _maximumFileBytes;
     private readonly string? _workspaceRoot;
+    private readonly AppendOnlyLogCache _logCache;
 
     private static readonly JsonSerializerOptions WriteOpts = new()
     {
@@ -45,11 +46,13 @@ public class OrchestratorLog
         PropertyNameCaseInsensitive = true
     };
 
-    public OrchestratorLog(ILogger<OrchestratorLog> logger, IConfiguration? configuration = null)
+    public OrchestratorLog(ILogger<OrchestratorLog> logger, IConfiguration? configuration = null,
+        AppendOnlyLogCache? logCache = null)
     {
         _logger = logger;
         _maximumFileBytes = MaximumArtifactFileBytes(configuration);
         _workspaceRoot = configuration?["TaskRepository"];
+        _logCache = logCache ?? new AppendOnlyLogCache(configuration);
     }
 
     internal static long MaximumArtifactFileBytes(IConfiguration? configuration) => Math.Clamp(
@@ -77,7 +80,7 @@ public class OrchestratorLog
                 var durable = matchesReceipt != null;
                 // Replays still seal a torn tail and retry any failed durability flush.
                 var alreadyPublished = matchesReceipt != null
-                    && ReadEntries(directory, legacy, last, requireComplete: true).Any(matchesReceipt.Invoke);
+                    && ReadEntries(watchPath, directory, legacy, last, requireComplete: true).Any(matchesReceipt.Invoke);
                 byte[] line = alreadyPublished ? [] : Encoding.UTF8.GetBytes(JsonSerializer.Serialize(entry, WriteOpts) + "\n");
                 if (last == 0 && !IsWorkspaceProject(watchPath)
                     && TryAppendWithinLimit(legacy, line, _maximumFileBytes, FileMode.OpenOrCreate, durable))
@@ -107,7 +110,13 @@ public class OrchestratorLog
         }
     }
 
-    /// <summary>Read all published entries, oldest first, skipping malformed lines.</summary>
+    /// <summary>
+    /// Read all published entries, oldest first, skipping malformed lines.
+    /// The parsed entries and the read position are kept in the shared
+    /// <see cref="AppendOnlyLogCache"/>, so a repeated read of an unchanged
+    /// journal reads no segment bytes and one after an append reads only the
+    /// new bytes (AGT-4796).
+    /// </summary>
     public List<OrchestratorLogEntry> Read(string watchPath)
     {
         if (string.IsNullOrWhiteSpace(watchPath)) return [];
@@ -118,39 +127,45 @@ public class OrchestratorLog
             var hasSource = File.Exists(legacy);
             try
             {
-                return ReadEntries(directory, legacy, ReadIndex(directory).Last, requireComplete: hasSource).ToList();
+                return ReadEntries(watchPath, directory, legacy, ReadIndex(directory).Last, requireComplete: hasSource);
             }
             catch (Exception ex) when (hasSource && ex is FileNotFoundException or InvalidDataException)
             {
-                return ReadEntries(directory, legacy, 0, requireComplete: true).ToList();
+                return ReadEntries(watchPath, directory, legacy, 0, requireComplete: true);
             }
         }
     }
 
-    private static IEnumerable<OrchestratorLogEntry> ReadEntries(string directory, string legacy, int last, bool requireComplete)
+    /// <summary>
+    /// Reads the legacy file, or segments 1 through <paramref name="last"/> as
+    /// one byte stream. Without <paramref name="requireComplete"/>, a missing
+    /// segment of an artifact checkout breaks any record spanning the gap.
+    /// </summary>
+    private List<OrchestratorLogEntry> ReadEntries(string watchPath, string directory, string legacy, int last, bool requireComplete)
     {
-        Stream history;
+        var key = "orchestrator:" + Path.TrimEndingDirectorySeparator(Path.GetFullPath(watchPath));
         if (last == 0)
         {
-            try { history = File.OpenRead(legacy); }
-            catch (FileNotFoundException) { yield break; }
-            catch (DirectoryNotFoundException) { yield break; }
-        }
-        else
-            history = new SegmentStream(directory, last, requireComplete);
-
-        using var reader = new StreamReader(history);
-        while (reader.ReadLine() is { } line)
-        {
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            OrchestratorLogEntry? entry;
-            try { entry = JsonSerializer.Deserialize<OrchestratorLogEntry>(line, ReadOpts); }
-            catch (JsonException ex)
+            try { return _logCache.Read(key, [new LogPart(legacy)], long.MaxValue, ParseEntry).Rows; }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
-                SilentCatch.Note(ex, "OrchestratorLog: skip torn or malformed lines.");
-                continue;
+                _logCache.Forget(key);
+                return [];
             }
-            if (entry != null) yield return entry;
+        }
+        var parts = new LogPart[last];
+        for (var number = 1; number <= last; number++)
+            parts[number - 1] = new LogPart(SegmentPath(directory, number), Optional: !requireComplete);
+        return _logCache.Read(key, parts, long.MaxValue, ParseEntry).Rows;
+    }
+
+    private static OrchestratorLogEntry? ParseEntry(string line)
+    {
+        try { return JsonSerializer.Deserialize<OrchestratorLogEntry>(line, ReadOpts); }
+        catch (JsonException ex)
+        {
+            SilentCatch.Note(ex, "OrchestratorLog: skip torn or malformed lines.");
+            return null;
         }
     }
 
@@ -190,7 +205,7 @@ public class OrchestratorLog
         // A complete set of names alone does not prove that the legacy bytes
         // survived. Later appends may extend the final migrated segment.
         using (var source = File.OpenRead(legacy))
-        using (var segments = new SegmentStream(directory, last, requireComplete: true))
+        using (var segments = new SegmentStream(directory, last))
         {
             var original = new byte[64 * 1024];
             var replacement = new byte[original.Length];
@@ -299,7 +314,7 @@ public class OrchestratorLog
     {
         var path = Path.Combine(directory, IndexName);
         if (!File.Exists(path)) return default;
-        var value = File.ReadAllText(path);
+        var value = ReadIndexText(path);
         if (value is "a" or "b")
         {
             var index = new JournalIndex(0, value);
@@ -323,6 +338,25 @@ public class OrchestratorLog
         else if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var last) && last > 0)
             return new JournalIndex(last);
         throw new InvalidDataException($"Invalid orchestrator journal index at {path}");
+    }
+
+    /// <summary>
+    /// The index holds a decimal segment number or a one-letter bank name, so
+    /// it is read into a small stack buffer instead of a whole-file reader.
+    /// A longer file is not a valid index.
+    /// </summary>
+    private static string ReadIndexText(string path)
+    {
+        const int MaximumIndexBytes = 32;
+        using var handle = File.OpenHandle(path);
+        Span<byte> bytes = stackalloc byte[MaximumIndexBytes + 1];
+        var count = 0;
+        int read;
+        while (count < bytes.Length && (read = RandomAccess.Read(handle, bytes[count..], count)) > 0) count += read;
+        if (count > MaximumIndexBytes) throw new InvalidDataException($"Invalid orchestrator journal index at {path}");
+        var text = bytes[..count];
+        if (text.StartsWith("\uFEFF"u8)) text = text[3..];
+        return Encoding.UTF8.GetString(text);
     }
 
     internal static string SegmentName(int number) =>
@@ -401,7 +435,7 @@ public class OrchestratorLog
         }
     }
 
-    private sealed class SegmentStream(string directory, int last, bool requireComplete) : Stream
+    private sealed class SegmentStream(string directory, int last) : Stream
     {
         private long _next = 1;
         private Stream? _segment;
@@ -413,10 +447,7 @@ public class OrchestratorLog
                 if (_segment is null)
                 {
                     if (_next > last) break;
-                    var path = SegmentPath(directory, (int)_next++);
-                    // An artifact checkout may be missing refused segments.
-                    // Break any record spanning the gap before resuming.
-                    _segment = requireComplete || File.Exists(path) ? File.OpenRead(path) : new MemoryStream("\0\n"u8.ToArray());
+                    _segment = File.OpenRead(SegmentPath(directory, (int)_next++));
                 }
                 var read = _segment.Read(buffer, offset, count);
                 if (read != 0) return read;
