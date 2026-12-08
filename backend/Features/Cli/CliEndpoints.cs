@@ -18,8 +18,24 @@ internal sealed class ModelSelectionServiceEndpoint
 /// </summary>
 public sealed record ReserveSetting(int Points);
 
+/// <summary>Body for <c>PUT /api/model-selection/policy/provider-preference</c> (AGT-4746).</summary>
+public sealed record ProviderPreferenceRequest(string? Provider, DateTimeOffset? Until = null, int? UntilUsedPercent = null,
+    IReadOnlyList<string>? Keep = null);
+
 public static class CliEndpoints
 {
+    public const string ProviderPreferencePath = "/api/model-selection/policy/provider-preference";
+
+    /// <summary>The provider preference with whether it applies now and why it ended.</summary>
+    private static object ProviderPreferenceState(ModelSelectionPolicy policy, QuotaService quota, TimeProvider clock)
+    {
+        var preference = policy.ProviderPreference;
+        if (preference is null) return new { preference = (ProviderPreference?)null, active = false, endReason = (string?)null, usedPercent = (double?)null };
+        var reading = quota.GetRoutingEvidence(preference.Provider).Snapshot;
+        var endReason = ProviderPreferencePolicy.EndReason(preference, clock.GetUtcNow(), reading);
+        return new { preference, active = endReason is null, endReason, usedPercent = ProviderPreferencePolicy.MostUsedPercent(reading) };
+    }
+
     public static void MapCliEndpoints(this WebApplication app)
     {
         var pricing = app.Services.GetRequiredService<ITokenPricing>();
@@ -73,6 +89,24 @@ public static class CliEndpoints
                 DecisionKey: request.AttemptId, RecordEveryCall: true)).Result);
         }).WithMetadata(ModelSelectionServiceEndpoint.Instance);
         app.MapGet("/api/model-selection/policy", (ModelSelectionPolicyStore policy) => Results.Ok(policy.Get()));
+        // AGT-4746: prefer one provider for new and waiting coding cards until a time or a quota level.
+        app.MapGet(ProviderPreferencePath, (ModelSelectionPolicyStore policy, QuotaService quota, TimeProvider clock)
+            => Results.Ok(ProviderPreferenceState(policy.Get(), quota, clock)));
+        app.MapPut(ProviderPreferencePath, (ProviderPreferenceRequest request, HttpContext context,
+            ModelSelectionPolicyStore policy, QuotaService quota, TimeProvider clock) =>
+        {
+            var (preference, error) = ProviderPreferencePolicy.Validate(request?.Provider, request?.Until,
+                request?.UntilUsedPercent, request?.Keep, clock.GetUtcNow(), AgentStudio.Tasks.TaskCrudEndpoints.OperatorActor(context));
+            if (error is not null) return Results.BadRequest(new { error = "invalid-provider-preference", message = error });
+            var previous = policy.Get().ProviderPreference;
+            return Results.Ok(new { previous, state = ProviderPreferenceState(policy.SetProviderPreference(preference), quota, clock) });
+        });
+        app.MapDelete(ProviderPreferencePath, (ModelSelectionPolicyStore policy, QuotaService quota, TimeProvider clock) =>
+        {
+            var previous = policy.Get().ProviderPreference;
+            var current = previous is null ? policy.Get() : policy.SetProviderPreference(null);
+            return Results.Ok(new { ended = previous is not null, previous, state = ProviderPreferenceState(current, quota, clock) });
+        });
         app.MapPut("/api/model-selection/policy/consumers/{consumer}",
             (string consumer, ConsumerModelPolicy setting, ModelSelectionPolicyStore policy) =>
         {

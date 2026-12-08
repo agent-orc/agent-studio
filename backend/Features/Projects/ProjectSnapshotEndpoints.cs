@@ -84,8 +84,7 @@ public static class ProjectSnapshotEndpoints
 
             // 3) Orchestrator log tail (last 5 entries, newest first - matches
             //    project-detail.refreshAll's existing slice).
-            var allLog = log.Read(entry.Path);
-            var logTail = allLog.Skip(Math.Max(0, allLog.Count - 5)).Reverse().ToList();
+            var logTail = log.ReadLatest(entry.Path, 5).AsEnumerable().Reverse().ToList();
 
             // 4) Orchestrator session.
             var session = sessionStore.Read(entry.Path);

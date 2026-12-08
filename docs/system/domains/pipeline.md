@@ -5079,7 +5079,18 @@ Rules an agent must follow when it writes the file:
   verify command and records `NotApplicable` (`No build/test defined`).
 
 An invalid definition is a code failure of the delivery that carries it, in
-every gate path:
+every gate path. A coding run on a card checkout is the one exception that may
+proceed (AGT-4822): `ProjectPreparationExecutor.RunAsync` accepts an optional
+`ProjectDefinitionTarget`, the definition at the tip of the card's integration
+branch. When the checkout's own definition is invalid without a compatibility
+issue and the target's definition is valid at its own commit, the run is
+prepared with the target's definition. `ProjectPreparationResult.DefinitionFallback`
+names both SHAs and the card's issues, and the round prompt opens with the
+repair. An invalid or unreadable target keeps the `definition:invalid` refusal.
+The runner then releases the claim as `card-definition-invalid`, a card delivery
+defect, never `runner-environment-broken`. See
+[the release contract](../../operations/remote-hosts.md). Gates never pass a
+target and keep refusing:
 
 - `ProjectPreparationExecutor.RunAsync` returns a reason that lists each issue
   as `path (line N) [code] message`, bounded by

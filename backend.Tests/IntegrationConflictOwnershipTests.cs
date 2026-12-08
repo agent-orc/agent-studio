@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentStudio.Persistence;
 using AgentStudio.Shared;
+using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -110,6 +111,77 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         var claim = Claim(leases, _original);
         Assert.True(claim.Granted);
         Assert.Null(ownership.Owned(_original, claim.Lease!.AttemptId!, claim.Lease.FencingToken, "develop"));
+    }
+
+    [Fact]
+    public void Claim_hold_names_the_fenced_resolution_wait_before_any_lease_is_taken()
+    {
+        // AGT-4815 replay of 8 December: AGT-4791 owned its own conflict, which
+        // waited for its fenced resolution. Only the guarded acquire saw that,
+        // after it had taken a lease, so every claim spent its key and ended empty.
+        Link(_delivery, Sha('b'));
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority, utcNow: null, ownership);
+        var earlier = Claim(leases, _original).Lease!;
+        leases.Release(new RunLeaseReleaseRequest(earlier.TaskKey, earlier.LeaseId, earlier.FencingToken,
+            earlier.RunnerId, earlier.AttemptId, earlier.AuthorityEpoch, "earlier-release"));
+        Assert.Equal("Free", leases.Peek(_original.TaskKey).Outcome);
+        // The retired owner's own card may claim again.
+        Assert.Null(leases.ConflictHold(_original, "develop"));
+
+        RecordPublicationCandidate(_original);
+
+        Assert.Equal(IntegrationConflictOwnership.FencedResolutionHold, leases.ConflictHold(_original, "develop"));
+        Assert.Equal(earlier.AttemptId, authority.GetTaskProjection(_original.TaskKey).CurrentRunAttempt?.AttemptId);
+        // The guarded acquire keeps the same answer.
+        var guarded = Claim(leases, _original);
+        Assert.False(guarded.Granted);
+        Assert.Equal(IntegrationConflictOwnership.FencedResolutionHold, guarded.Message);
+    }
+
+    /// <summary>An approved, not yet published candidate on the card's conflict record.</summary>
+    internal static void RecordPublicationCandidate(TaskInfo original)
+    {
+        var path = Assert.Single(Directory.GetFiles(original.FolderPath, "integration-conflict-ownership-*.json")
+            .Where(file => file.EndsWith(".json", StringComparison.Ordinal)));
+        var record = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        record["candidate"] = new JsonObject
+        {
+            ["sha"] = new string('c', 40), ["gateId"] = "gate-approved", ["reason"] = "Exact tree passed.",
+        };
+        File.WriteAllText(path, record.ToJsonString());
+    }
+
+    [Fact]
+    public void Claim_hold_names_the_saved_sha_and_the_recorded_resolution_sha_and_ref()
+    {
+        Link(_delivery, Sha('b'));
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority,
+            utcNow: null, new IntegrationConflictOwnership(_scanner));
+        var earlier = Claim(leases, _repair).Lease!;
+        leases.Release(new RunLeaseReleaseRequest(earlier.TaskKey, earlier.LeaseId, earlier.FencingToken,
+            earlier.RunnerId, earlier.AttemptId, earlier.AuthorityEpoch, "earlier-release"));
+        var resolution = SeedRecordedResolution(_original, earlier);
+
+        Assert.Equal("The linked integration conflict is waiting for its fenced resolution: "
+            + $"the saved base aaaaaaaaa does not match the recorded resolution ccccccccc ({resolution.Ref}).",
+            leases.ConflictHold(_repair, "develop"));
+        Assert.Equal(earlier.AttemptId, authority.GetTaskProjection(_repair.TaskKey).CurrentRunAttempt?.AttemptId);
+    }
+
+    internal static ContinuationBaseRecord SeedRecordedResolution(TaskInfo original, RunLeaseInfoDto lease)
+    {
+        var sha = Sha('c');
+        var resolution = new ContinuationBaseRecord(
+            FencedGitRefs.ImmutableResult(lease.AttemptId!, lease.FencingToken, sha), sha,
+            ContinueRoundBasePolicy.Reason, lease.AttemptId!, FixedTime, RetainUntilIntegrated: true);
+        var path = Assert.Single(Directory.GetFiles(original.FolderPath, "integration-conflict-ownership-*.json"));
+        var record = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        record["resolution"] = JsonSerializer.SerializeToNode(resolution, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        File.WriteAllText(path, record.ToJsonString());
+        return resolution;
     }
 
     [Fact, Trait("Category", "MachineBound")]
@@ -231,6 +303,148 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         Assert.False(queue.Reader.TryRead(out _));
         Assert.Equal(target, Git(_root, "rev-parse origin/develop"));
         Assert.Null(ownership.ForDelivery(_repair, "develop")!.Candidate);
+    }
+
+    [Theory, Trait("Category", "MachineBound")]
+    [InlineData(true, TaskStates.Ready, false)]
+    [InlineData(true, TaskStates.Backlog, false)]
+    [InlineData(true, TaskStates.Escalated, false)]
+    [InlineData(false, TaskStates.Ready, false)]
+    [InlineData(true, TaskStates.Ready, true)]
+    public async Task Published_repair_settles_original_only_when_result_contains_recorded_resolution(
+        bool containsResolution, string originalLane, bool netChange)
+    {
+        var (delivery, target) = CreateConflict();
+        Link(delivery, target);
+        // Moving a recovery round to Ready invalidates its active review subject.
+        if (originalLane != TaskStates.Ready)
+            ReviewSubjectStore.Write(_original.FolderPath, delivery);
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance,
+            new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance), utcNow: null, ownership);
+        var lease = Claim(leases, _repair).Lease!;
+        var resolution = ResolveConflict(lease);
+        var git = new GitService(NullLogger<GitService>.Instance, _scanner, _configuration);
+        Assert.True(ownership.RecordVerifiedResolution(_repair, lease.FencingToken, "develop", resolution, git, _root));
+        leases.Release(new RunLeaseReleaseRequest(lease.TaskKey, lease.LeaseId, lease.FencingToken,
+            lease.RunnerId, lease.AttemptId, lease.AuthorityEpoch, "resolution-release"));
+        Assert.True(ContinuationBaseStore.Save(_repair.FolderPath, resolution));
+        var redeliveryLease = Claim(leases, _repair).Lease!;
+        Assert.NotEqual(lease.AttemptId, redeliveryLease.AttemptId);
+        Git(_root, $"reset --hard {(containsResolution ? resolution.CommitSha : target)}");
+        File.WriteAllText(Path.Combine(_root, "follow-up.txt"), "Follow-up delivery.");
+        Git(_root, "add follow-up.txt");
+        Git(_root, "commit -m follow-up");
+        var resultSha = Git(_root, "rev-parse HEAD");
+        const string resultRef = "refs/heads/results/redelivery";
+        var redelivery = new ContinuationBaseRecord(resultRef, resultSha, "continue-round-result",
+            redeliveryLease.AttemptId!, FixedTime, RetainUntilIntegrated: true);
+        Assert.True(ownership.RecordVerifiedResolution(_repair, redeliveryLease.FencingToken,
+            "develop", redelivery, git, _root));
+        Assert.Equal(resolution, ownership.Owned(_repair, redeliveryLease.AttemptId!,
+            redeliveryLease.FencingToken, "develop")?.Conflict.Resolution);
+        ReviewSubjectStore.Write(_repair.FolderPath, delivery with
+        {
+            TaskKey = _repair.TaskKey, RunAttemptId = redeliveryLease.AttemptId!, FencingToken = redeliveryLease.FencingToken,
+            ImmutableResultRef = resultRef, ResultSha = resultSha,
+        });
+        var repairTaskPath = Path.Combine(_repair.FolderPath, "task.json");
+        var repairTask = JsonNode.Parse(File.ReadAllText(repairTaskPath))!.AsObject();
+        repairTask["commits"] = JsonSerializer.SerializeToNode(new[]
+        {
+            new TaskCommitInfo { Sha = resultSha, RunAttemptId = redeliveryLease.AttemptId, ResultSha = resultSha, Branch = resultRef },
+        }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        File.WriteAllText(repairTaskPath, repairTask.ToJsonString());
+        Git(_root, $"push origin HEAD:{resultRef}");
+        Git(_root, $"reset --hard {target}");
+        if (netChange)
+        {
+            File.WriteAllText(Path.Combine(_root, "develop-only.txt"), "Develop moved on.");
+            Git(_root, "add develop-only.txt");
+            Git(_root, "commit -m advance-develop");
+            Git(_root, "push origin develop");
+        }
+
+        var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, _configuration);
+        settings.SetBuildProfile("Fixture", new BuildProfile { BuildCmds = ["cd ."] });
+        var log = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
+        var status = new TaskIntegrationStatusService(git, settings, log,
+            NullLogger<TaskIntegrationStatusService>.Instance, conflicts: ownership);
+        var mutations = new TaskMutationService(_scanner,
+            new ClientIdentityStore(_configuration, NullLogger<ClientIdentityStore>.Instance),
+            new ProjectRegistry(_configuration, NullLogger<ProjectRegistry>.Instance),
+            new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance), NullLogger<TaskMutationService>.Instance);
+        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var states = new TaskStateMachine(_scanner, NullLogger<TaskStateMachine>.Instance,
+            timeline: timeline, integrationStatus: status);
+        Assert.Equal(MoveJobStatus.Success, states.MoveJob(_original.Id, originalLane, _root).Status);
+        Assert.NotNull(mutations.SavePendingIntent(_original.Id, ContinueModes.Continue,
+            "Recover the integration.", "integration-conflict", null, _root));
+        Assert.Contains("owned by card", leases.ConflictHold(_original, "develop"));
+        var runner = new MergeIntoDevelopRunner(git, log, NullLogger<MergeIntoDevelopRunner>.Instance,
+            pushQueue: new IntegrationPushQueue(), projectSettings: settings,
+            preDevelopBuildGate: new PreDevelopBuildGate(new RepairGate()),
+            taskMutations: mutations, taskScanner: _scanner, taskStates: states,
+            refMutationLeases: new RefMutationLeaseService(), batchReservations: new BatchIntegrationReservationService());
+
+        var integration = await runner.RunAsync("Fixture", _repair.Id, _repair.FolderPath, _root, "develop",
+            CancellationToken.None, publicationFence: publish => { publish(); return true; }, reviewedResultSha: resultSha);
+
+        Assert.True(integration.Outcome.IsSuccessfulIntegration(), integration.Error);
+        Assert.Equal(integration.MergedSha, Git(_root, "rev-parse origin/develop"));
+        if (netChange)
+        {
+            Assert.Equal(resultSha, git.GetNetChangeSource(_root, integration.MergedSha!));
+            Assert.Equal(false, git.TryIsAncestor(_root, resolution.CommitSha, integration.MergedSha!));
+            Assert.Equal(false, git.TryIsAncestor(_root, delivery.ResultSha, integration.MergedSha!));
+            Assert.Equal("target\ndelivery", Git(_root, "show origin/develop:shared.txt"));
+        }
+        var original = _scanner.FindJob(_original.Id, _root)!;
+        var publication = ownership.ReadPublication(original, "develop");
+        Assert.Equal(originalLane == TaskStates.Ready ? null : delivery, ReviewSubjectStore.Read(original.FolderPath));
+        if (!containsResolution)
+        {
+            Assert.Null(publication);
+            Assert.Null(ownership.Owned(_repair, redeliveryLease.AttemptId!,
+                redeliveryLease.FencingToken, "develop")?.Conflict.Candidate);
+            Assert.Equal(originalLane, original.State);
+            Assert.NotNull(original.PendingIntent);
+            return;
+        }
+
+        Assert.NotNull(publication);
+        Assert.Equal(integration.MergedSha, publication.Sha);
+        Assert.Equal("repair-gate", publication.GateId);
+        Assert.Equal(TaskStates.HumanReview, original.State);
+        Assert.Null(original.PendingIntent);
+        Assert.Null(original.CompletionClaim);
+        Assert.DoesNotContain(_scanner.ScanAutomationJobsWithArchive(_root),
+            card => card.Id == original.Id && card.State == TaskStates.Ready);
+        var hold = leases.ConflictHold(original, "develop");
+        Assert.Contains(publication.Sha, hold);
+        Assert.Contains("Human Review", hold);
+        var moved = Assert.Single(timeline.ReadAll(original.FolderPath), entry =>
+            entry.Kind == TimelineEventKinds.LaneChanged && entry.Details?["to"] == TaskStates.HumanReview);
+        Assert.Contains(_repair.Key, moved.Details!["reason"]);
+        Assert.Contains(publication.Sha, moved.Details["reason"]);
+        Assert.Contains(delivery.ResultSha, moved.Details["reason"]);
+
+        var replay = await runner.RunAsync("Fixture", _repair.Id, _repair.FolderPath, _root, "develop",
+            CancellationToken.None, publicationFence: publish => { publish(); return true; }, reviewedResultSha: resultSha);
+        Assert.Equal(MergeIntoIntegrationOutcome.AlreadyMerged, replay.Outcome);
+        Assert.Equal(publication.Sha, replay.ContainmentSha);
+        Assert.Single(timeline.ReadAll(original.FolderPath), entry =>
+            entry.Kind == TimelineEventKinds.LaneChanged && entry.Details?["to"] == TaskStates.HumanReview);
+    }
+
+    private sealed class RepairGate : IBuildTestGateRunner
+    {
+        public Task<BuildTestGateResult> RunAsync(BuildTestGateRequest request, IReadOnlyList<string>? changedFiles,
+            BuildProfile? profile, PostStepMode mode, TimeSpan timeout, CancellationToken ct)
+            => Task.FromResult(new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 10, "", "Repair gate passed.", true, false)
+            {
+                GateId = "repair-gate", ExpectedSha = request.ExpectedSha, TestedSha = request.ExpectedSha,
+            });
     }
 
     [Theory, Trait("Category", "MachineBound")]

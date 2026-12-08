@@ -889,6 +889,26 @@ public sealed class AgentMessageBusBridge
             tags: ["api-memory", "installation", "level:" + crossing.Level]), ct);
     }
 
+    /// <summary>
+    /// AGT-4797: the Studio API allocated faster, or ran gen2 collections more
+    /// often, than its churn limits over the whole churn window. The event
+    /// belongs to the installation; the monitor raises one event per sustained
+    /// episode and sends it again while the append fails.
+    /// </summary>
+    public Task<bool> EmitApiMemoryChurnAsync(AgentStudio.Diagnostics.ApiMemoryChurnCrossing crossing, CancellationToken ct = default)
+    {
+        var summary = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"Studio API memory churn over {crossing.WindowSeconds / 60:0} minutes: "
+            + $"{crossing.AllocationBytesPerSecond / 1048576:0} MiB allocated per second, "
+            + $"{crossing.Gen2PerMinute:0.#} gen2 collections per minute, "
+            + $"{crossing.GcPausePercent:0.#} % of the time in GC pauses.");
+        return TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system",
+            kind: "observation", severity: "Warn",
+            project: null, jobId: null, topic: "api_memory_churn",
+            summary: TruncateSummary(summary), payload: crossing,
+            tags: ["api-memory", "installation", .. crossing.Reasons.Select(reason => "churn:" + reason)]), ct);
+    }
+
     public Task<bool> EmitCredentialLifecycleWarningAsync(CredentialLifecycleWarningDto warning, CancellationToken ct = default)
         => TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system", kind: "observation",
             severity: "High", project: null, jobId: null, topic: "credential_lifecycle_warning",

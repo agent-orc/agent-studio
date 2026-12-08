@@ -277,11 +277,11 @@ describe('ProjectShellComponent rail IA', () => {
     expect(leaf.textContent).not.toContain('Context');
   });
 
-  it('lists Prompts inside Context without a Runtime Prompts placeholder', () => {
+  it('lists Instructions inside Context without a Runtime Prompts placeholder', () => {
     const fixture = mount();
     const host = fixture.nativeElement as HTMLElement;
     const prompts = railEl(host, 'prompts')!;
-    expect(prompts.textContent).toContain('Prompts');
+    expect(prompts.textContent).toContain('Instructions');
     expect(railEl(host, 'runtime-prompts')).toBeNull();
     expect(host.querySelector('[data-testid="project-shell-twisty-prompts"]')).toBeNull();
 

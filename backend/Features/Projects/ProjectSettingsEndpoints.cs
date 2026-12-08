@@ -2110,7 +2110,7 @@ public static class ProjectSettingsEndpoints
         };
     }
 
-    private static void ReplanQueuedReviewAttempts(
+    internal static void ReplanQueuedReviewAttempts(
         string projectName,
         ProjectSettingsService settings,
         ProjectRegistry projects,
@@ -2205,7 +2205,7 @@ public static class ProjectSettingsEndpoints
             .Any(step => string.Equals(step.Id, stepId, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static string? ResolveKnownPipelineStepId(string stepId, string pipelineType)
+    internal static string? ResolveKnownPipelineStepId(string stepId, string pipelineType)
     {
         var known = KnownPipelineSteps(pipelineType).ToArray();
         var full = known.FirstOrDefault(step =>

@@ -1,4 +1,5 @@
 using AgentStudio.Diagnostics;
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -12,6 +13,10 @@ namespace AgentStudio.Tests;
 /// before anything said its memory was high. The monitor warns once at 70 %
 /// of the limit (and once more at 85 %), names the largest owners, and posts
 /// one installation-wide operator-feed event per crossing.
+/// AGT-4797: on 7 December 2026 the API held 11.3 GiB with 2.24 GB of live
+/// objects because it allocated 1.1 to 1.75 GiB/s and ran a gen2 collection
+/// about every 5 s. The monitor also reports allocation rate, gen2 frequency
+/// and GC pause share over five minutes and warns once when they stay high.
 /// </summary>
 public sealed class ApiMemoryMonitorTests : IDisposable
 {
@@ -19,6 +24,7 @@ public sealed class ApiMemoryMonitorTests : IDisposable
     private static readonly DateTimeOffset T0 = new(2026, 12, 6, 21, 57, 25, TimeSpan.Zero);
     private const long GiB = 1024L * 1024 * 1024;
     private const long Limit = 20 * GiB;
+    private const long MiB = 1024L * 1024;
     private static readonly ApiMemoryThresholds Thresholds = ApiMemoryThresholds.Default;
 
     private readonly string _workspace = Path.Combine(Path.GetTempPath(), "api-memory-" + Guid.NewGuid().ToString("N"));
@@ -262,6 +268,272 @@ public sealed class ApiMemoryMonitorTests : IDisposable
             (_, _) => Task.FromResult(true), boundedCaches: () => throw new InvalidOperationException("census"));
 
         Assert.Empty(monitor.Snapshot().BoundedCaches);
+    }
+
+    // ---- Churn (AGT-4797) -----------------------------------------------------
+
+    [Fact]
+    public void Churn_is_the_difference_of_the_running_totals_over_the_time_between_readings()
+    {
+        var earlier = Sample(8 * GiB) with { TotalAllocatedBytes = 10 * GiB, Gen2Collections = 40, GcPauseTotal = TimeSpan.FromSeconds(20) };
+        var later = earlier with { TotalAllocatedBytes = 10 * GiB + 300 * 1200 * MiB, Gen2Collections = 100, GcPauseTotal = TimeSpan.FromSeconds(50) };
+
+        var churn = ApiMemoryPolicy.Churn(T0, earlier, T0.AddMinutes(5), later);
+
+        Assert.Equal(1200 * MiB, churn!.AllocationBytesPerSecond);
+        Assert.Equal(12.0, churn.Gen2PerMinute);
+        Assert.Equal(10.0, churn.GcPausePercent);
+        Assert.Equal(300.0, churn.WindowSeconds);
+        Assert.Null(ApiMemoryPolicy.Churn(T0, earlier, T0, later));
+    }
+
+    [Theory]
+    [InlineData(300, 1200, 12.0, "allocation,gen2")] // the 7 December incident
+    [InlineData(300, 501, 0.0, "allocation")]
+    [InlineData(300, 500, 2.0, "")] // at a limit is not above it
+    [InlineData(300, 100, 2.5, "gen2")]
+    [InlineData(285, 1200, 12.0, "")] // the readings do not cover five minutes yet
+    public void Churn_reasons_need_a_full_window_above_a_limit(
+        double windowSeconds, int allocMiBPerSecond, double gen2PerMinute, string expected)
+    {
+        var churn = new ApiMemoryChurn(allocMiBPerSecond * MiB, gen2PerMinute, 0, windowSeconds);
+        Assert.Equal(expected, string.Join(',', ApiMemoryPolicy.ChurnReasons(churn, Thresholds)));
+    }
+
+    [Fact]
+    public void A_churn_limit_of_zero_turns_that_warning_off()
+    {
+        var thresholds = Thresholds with { AllocationWarningBytesPerSecond = 0, Gen2WarningInterval = TimeSpan.Zero };
+        Assert.Empty(ApiMemoryPolicy.ChurnReasons(new ApiMemoryChurn(5000 * MiB, 30, 50, 300), thresholds));
+        Assert.False(ApiMemoryPolicy.ChurnStillRaised(new ApiMemoryChurn(5000 * MiB, 30, 50, 300), thresholds));
+    }
+
+    [Theory]
+    [InlineData(400, 0.0, true)] // 80 % of 500 MiB/s
+    [InlineData(399, 1.6, true)] // 80 % of two per minute
+    [InlineData(399, 1.5, false)]
+    public void A_raised_churn_warning_stays_until_both_averages_fell_below_eighty_percent(
+        int allocMiBPerSecond, double gen2PerMinute, bool raised)
+        => Assert.Equal(raised, ApiMemoryPolicy.ChurnStillRaised(
+            new ApiMemoryChurn(allocMiBPerSecond * MiB, gen2PerMinute, 0, 300), Thresholds));
+
+    [Fact]
+    public async Task Sustained_churn_warns_once_after_five_minutes_with_one_feed_event_and_rearms_after_it_fell()
+    {
+        var clock = new FakeTimeProvider(T0);
+        var churn = new ChurnFeed(clock);
+        var logger = new CapturingLogger();
+        var sent = new List<ApiMemoryChurnCrossing>();
+        var monitor = new ApiMemoryMonitor(logger, clock, Thresholds, churn.Next, Consumers,
+            (_, _) => Task.FromResult(true), (crossing, _) =>
+            {
+                sent.Add(crossing);
+                return Task.FromResult(true);
+            });
+
+        // 7 December: 1.2 GiB/s and a gen2 collection every 5 s, read every 15 s.
+        churn.AllocPerSecond = 1229 * MiB;
+        churn.Gen2EveryReading = 3;
+        churn.PausePerReading = TimeSpan.FromSeconds(1.5);
+        for (var reading = 0; reading < 20; reading++) await Step(monitor, clock);
+        Assert.Empty(sent);
+        Assert.Equal(ApiMemoryPolicy.Ok, monitor.Snapshot().ChurnStatus);
+
+        await Step(monitor, clock); // the readings now cover five minutes
+        var crossing = Assert.Single(sent);
+        Assert.Equal(["allocation", "gen2"], crossing.Reasons);
+        Assert.Equal(1229 * MiB, crossing.AllocationBytesPerSecond);
+        Assert.Equal(12.0, crossing.Gen2PerMinute);
+        Assert.Equal(10.0, crossing.GcPausePercent);
+        var warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.StartsWith("api-memory-churn level=warning reasons=allocation,gen2 allocMiBPerSecond=1229 gen2PerMinute=12", warning.Message);
+
+        var snapshot = monitor.Snapshot();
+        Assert.Equal(ApiMemoryPolicy.Warning, snapshot.ChurnStatus);
+        Assert.Equal(ApiMemoryPolicy.Ok, snapshot.Status);
+        Assert.Equal(1229 * MiB, snapshot.AllocationBytesPerSecond);
+        Assert.Equal(12.0, snapshot.Gen2PerMinute);
+        Assert.Equal(300.0, snapshot.ChurnWindowSeconds);
+        Assert.Same(crossing, snapshot.LastChurnCrossing);
+
+        // Still high: the same episode.
+        for (var reading = 0; reading < 10; reading++) await Step(monitor, clock);
+        Assert.Single(sent);
+
+        // The fixes land: 200 MiB/s and a gen2 collection a minute. The five-minute
+        // average falls below 80 % of both limits within the window, then re-arms.
+        churn.AllocPerSecond = 200 * MiB;
+        churn.Gen2EveryReading = 0;
+        churn.PausePerReading = TimeSpan.Zero;
+        for (var reading = 0; reading < 21; reading++) await Step(monitor, clock);
+        Assert.Contains(logger.Entries, entry => entry.Message.StartsWith("api-memory-churn-recovered", StringComparison.Ordinal));
+        Assert.Equal(ApiMemoryPolicy.Ok, monitor.Snapshot().ChurnStatus);
+        Assert.Same(crossing, monitor.Snapshot().LastChurnCrossing);
+
+        churn.AllocPerSecond = 1229 * MiB;
+        for (var reading = 0; reading < 21; reading++) await Step(monitor, clock);
+        Assert.Equal(2, sent.Count);
+        Assert.Equal(["allocation"], sent[1].Reasons);
+    }
+
+    [Fact]
+    public async Task A_one_minute_burst_does_not_warn_because_the_average_spans_five_minutes()
+    {
+        var clock = new FakeTimeProvider(T0);
+        var churn = new ChurnFeed(clock) { AllocPerSecond = 100 * MiB };
+        var sent = new List<ApiMemoryChurnCrossing>();
+        var monitor = new ApiMemoryMonitor(new CapturingLogger(), clock, Thresholds, churn.Next, Consumers,
+            (_, _) => Task.FromResult(true), (crossing, _) =>
+            {
+                sent.Add(crossing);
+                return Task.FromResult(true);
+            });
+
+        for (var reading = 0; reading < 30; reading++)
+        {
+            // One minute at 1.5 GiB/s with a gen2 collection per reading (a board rebuild, a gcdump).
+            var burst = reading is >= 21 and < 25;
+            churn.AllocPerSecond = burst ? 1536 * MiB : 100 * MiB;
+            churn.Gen2EveryReading = burst ? 1 : 0;
+            await Step(monitor, clock);
+        }
+
+        Assert.Empty(sent);
+        Assert.Null(monitor.Snapshot().LastChurnCrossing);
+        Assert.InRange(monitor.Snapshot().AllocationBytesPerSecond!.Value, 300 * MiB, 500 * MiB);
+    }
+
+    [Fact]
+    public async Task A_churn_feed_event_that_could_not_be_appended_is_sent_on_the_next_reading()
+    {
+        var clock = new FakeTimeProvider(T0);
+        var churn = new ChurnFeed(clock) { AllocPerSecond = 1024 * MiB };
+        var attempts = 0;
+        var monitor = new ApiMemoryMonitor(new CapturingLogger(), clock, Thresholds, churn.Next, Consumers,
+            (_, _) => Task.FromResult(true), (_, _) => Task.FromResult(++attempts > 1));
+
+        for (var reading = 0; reading < 21; reading++) await Step(monitor, clock);
+        Assert.Equal(1, attempts);
+        await Step(monitor, clock);
+        Assert.Equal(2, attempts);
+        await Step(monitor, clock);
+        Assert.Equal(2, attempts);
+    }
+
+    [Fact]
+    public async Task The_endpoint_shape_carries_the_churn_fields_and_their_limits()
+    {
+        var clock = new FakeTimeProvider(T0);
+        var churn = new ChurnFeed(clock) { AllocPerSecond = 64 * MiB };
+        var monitor = new ApiMemoryMonitor(new CapturingLogger(), clock, Thresholds, churn.Next, Consumers,
+            (_, _) => Task.FromResult(true));
+
+        var unread = JsonSerializer.SerializeToElement(monitor.Snapshot(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal(JsonValueKind.Null, unread.GetProperty("allocationBytesPerSecond").ValueKind);
+
+        await Step(monitor, clock);
+        await Step(monitor, clock);
+        var json = JsonSerializer.SerializeToElement(monitor.Snapshot(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        Assert.Equal("ok", json.GetProperty("churnStatus").GetString());
+        Assert.Equal(64 * MiB, json.GetProperty("allocationBytesPerSecond").GetDouble());
+        Assert.Equal(0, json.GetProperty("gen2PerMinute").GetDouble());
+        Assert.Equal(0, json.GetProperty("gcPausePercent").GetDouble());
+        Assert.Equal(15, json.GetProperty("churnWindowSeconds").GetDouble());
+        Assert.Equal(5, json.GetProperty("churnWindowMinutes").GetInt32());
+        Assert.Equal(500 * MiB, json.GetProperty("allocationWarningBytesPerSecond").GetInt64());
+        Assert.Equal(30, json.GetProperty("gen2WarningIntervalSeconds").GetInt32());
+        Assert.Equal(JsonValueKind.Null, json.GetProperty("lastChurnCrossing").ValueKind);
+    }
+
+    [Fact]
+    public void Churn_limits_come_from_configuration_and_a_misread_limit_stops_the_start()
+    {
+        Assert.Equal(Thresholds, ApiMemoryThresholds.FromConfiguration(Config(new())));
+
+        var configured = ApiMemoryThresholds.FromConfiguration(Config(new()
+        {
+            [ApiMemoryThresholds.AllocationWarningKey] = "800",
+            [ApiMemoryThresholds.Gen2WarningIntervalKey] = "0",
+            [ApiMemoryThresholds.ChurnWindowKey] = "10",
+        }));
+        Assert.Equal(800 * MiB, configured.AllocationWarningBytesPerSecond);
+        Assert.Equal(0, configured.Gen2WarningPerMinute);
+        Assert.Equal(TimeSpan.FromMinutes(10), configured.ChurnWindow);
+        Assert.Equal(Thresholds.WarningPercent, configured.WarningPercent);
+
+        Assert.Throws<InvalidDataException>(() => ApiMemoryThresholds.FromConfiguration(
+            Config(new() { [ApiMemoryThresholds.AllocationWarningKey] = "0.5" })));
+        Assert.Throws<InvalidDataException>(() => ApiMemoryThresholds.FromConfiguration(
+            Config(new() { [ApiMemoryThresholds.ChurnWindowKey] = "0" })));
+    }
+
+    [Fact]
+    public async Task The_churn_feed_event_belongs_to_the_installation_and_names_the_rates()
+    {
+        Directory.CreateDirectory(_workspace);
+        var store = new AgentMessageBusStore();
+        var bridge = new AgentMessageBusBridge(store, Config(new() { ["TaskRepository"] = _workspace }),
+            NullLogger<AgentMessageBusBridge>.Instance, new FakeTimeProvider(T0));
+
+        Assert.True(await bridge.EmitApiMemoryChurnAsync(new ApiMemoryChurnCrossing(
+            T0, 1229 * MiB, 12, 10.2, 300, ["allocation", "gen2"], 4 * GiB, 10 * GiB)));
+
+        var message = Assert.Single(store.Recent(_workspace, null, 20), m => m.Topic == "api_memory_churn");
+        Assert.Null(message.Project);
+        Assert.Equal("Warn", message.Severity);
+        Assert.Equal("Studio API memory churn over 5 minutes: 1229 MiB allocated per second, 12 gen2 collections per minute, 10.2 % of the time in GC pauses.",
+            message.Summary);
+        Assert.Contains("installation", message.Tags!);
+        Assert.Contains("churn:gen2", message.Tags!);
+    }
+
+    [Fact]
+    public void A_process_reading_carries_the_running_gc_totals()
+    {
+        var before = ApiMemoryMonitor.ReadSample();
+        GC.KeepAlive(new byte[1024 * 1024]);
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+        var after = ApiMemoryMonitor.ReadSample();
+
+        Assert.True(after.TotalAllocatedBytes >= before.TotalAllocatedBytes + 1024 * 1024);
+        Assert.True(after.Gen2Collections > before.Gen2Collections);
+        Assert.True(after.GcPauseTotal >= before.GcPauseTotal);
+    }
+
+    private static async Task Step(ApiMemoryMonitor monitor, FakeTimeProvider clock)
+    {
+        clock.Advance(Thresholds.Interval);
+        await monitor.ObserveAsync(CancellationToken.None);
+    }
+
+    private static IConfiguration Config(Dictionary<string, string?> values)
+        => new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+
+    /// <summary>Running GC totals that grow by the set rates between readings of the fake clock.</summary>
+    private sealed class ChurnFeed(FakeTimeProvider clock)
+    {
+        private DateTimeOffset? _lastAt;
+        private long _allocated;
+        private int _gen2;
+        private TimeSpan _pause;
+
+        public long AllocPerSecond { get; set; }
+        public int Gen2EveryReading { get; set; }
+        public TimeSpan PausePerReading { get; set; }
+
+        public ApiMemorySample Next()
+        {
+            var now = clock.GetUtcNow();
+            if (_lastAt is { } last)
+            {
+                _allocated += (long)(AllocPerSecond * (now - last).TotalSeconds);
+                _gen2 += Gen2EveryReading;
+                _pause += PausePerReading;
+            }
+            _lastAt = now;
+            return Sample(4 * GiB) with { TotalAllocatedBytes = _allocated, Gen2Collections = _gen2, GcPauseTotal = _pause };
+        }
     }
 
     private static ApiMemoryMonitor NewMonitor(CapturingLogger logger, FakeTimeProvider time, Func<long> used,
