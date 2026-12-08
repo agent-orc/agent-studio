@@ -37,8 +37,10 @@ public sealed class RunnerLoadGate
 
     public RunnerLoadGateDecision Observe(HostTelemetrySample? sample, DateTime now)
     {
-        if (sample?.Load1 is not { } load || !double.IsFinite(load) || load < 0
-            || sample.CpuCores <= 0 || !HostAdmissionPolicy.IsFresh(now - sample.Timestamp))
+        // Freshness belongs to the immediate claim and start admission
+        // (HostAdmissionPolicy.DecideResources); this gate tracks sustained
+        // load over minutes and keeps the last sample's evidence.
+        if (sample?.Load1 is not { } load || !double.IsFinite(load) || load < 0 || sample.CpuCores <= 0)
         {
             return Decide(now);
         }

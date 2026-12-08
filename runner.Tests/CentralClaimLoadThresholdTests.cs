@@ -37,20 +37,19 @@ public sealed class CentralClaimLoadThresholdTests(ITestOutputHelper output) : I
     {
         var gate = new RunnerLoadGate(9.0, TimeSpan.FromSeconds(120));
         var start = Start;
-        // The daemon takes a fresh sample before each observation; the gate ignores stale ones.
-        RunnerLoadGateDecision ObserveBusy(DateTime at) => gate.Observe(Sample(4.51) with { Timestamp = at }, at);
+        var busy = Sample(4.51);
 
-        Assert.False(ObserveBusy(start).Throttle);
+        Assert.False(gate.Observe(busy, start).Throttle);
 
         Assert.True(gate.SetThreshold(2.0));
         Assert.Equal(2.0, gate.Threshold);
-        Assert.False(ObserveBusy(start.AddSeconds(10)).Throttle);
-        var closed = ObserveBusy(start.AddSeconds(131));
+        Assert.False(gate.Observe(busy, start.AddSeconds(10)).Throttle);
+        var closed = gate.Observe(busy, start.AddSeconds(131));
         Assert.True(closed.Throttle);
         Assert.True(closed.EmitEvent);
 
         Assert.True(gate.SetThreshold(9.0));
-        var reopened = ObserveBusy(start.AddSeconds(140));
+        var reopened = gate.Observe(busy, start.AddSeconds(140));
         Assert.False(reopened.Throttle);
         Assert.True(reopened.EmitOpenEvent);
 
