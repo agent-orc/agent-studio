@@ -76,7 +76,7 @@ test('default rail shows four collapsible segments with Agent Docs + Prompts in 
   await expect(rail(page, 'architecture')).toBeVisible();
   await expect(rail(page, 'wiki')).toBeVisible();
   await expect(rail(page, 'steering')).toContainText('Agent Docs');
-  await expect(rail(page, 'prompts')).toContainText('Prompts');
+  await expect(rail(page, 'prompts')).toContainText('Instructions');
   await expect(rail(page, 'runtime-prompts')).toHaveCount(0);
 
   // Settings is a navigable parent with a twisty + two sub-pages.

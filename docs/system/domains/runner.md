@@ -3179,6 +3179,17 @@ The watchdog emits the rate-limited `remote-ready-starvation` warning event and
 clears the acute signal when claim progress, the queue, or capacity recovers.
 A recorded `completion-pending` refusal is a block cause like host disk
 pressure: the card's `causes=` entry reads `completion-pending: <reason>`.
+A claim refusal that holds on the next poll (`linked-integration-conflict`,
+`host-capability-missing`, or `lease-acquire-refused` with `Held:`, see
+`RemoteClaimDurableRefusal`) marks a passed-over queue as soon as a live Runner
+has free slots and an unrefused routed Ready card has waited at least
+`RemoteQueueStarvationPolicy.ClaimableGrace` (2 minutes), without waiting for
+the age threshold (AGT-4815). Each refused card then carries `claimSkipped:
+true` and its `causes=` entry reads `skipped by the claim, <code>: <reason>`.
+The waiting card is returned with `waitsBehind` (the skipped card keys of its
+project), and its entry reads `claimable, not offered while the claim skips
+<keys>`. The snapshot lists the skipped keys in `claimSkippedTaskKeys`, and the
+warning line names them in `skippedTasks=`.
 
 `RemoteClaimDecisionLog` (AGT-4780) keeps the claim's decisions in memory for
 the operator: every refusal the claim records (also an unchanged one the
@@ -3364,6 +3375,21 @@ coding-capacity blocks behind `studio-op why`, and the starvation watchdog's
 `causes=` name the pending completion. An operator move of such a card to
 Ready is allowed. It appends a `ready_with_pending_completion` timeline event
 that names the attempt.
+
+A card whose linked integration conflict holds the claim (AGT-4815) is skipped
+before any lease is taken. The scan asks the same conflict claim decision the
+guarded acquire applies after its lease: a conflict owned by another card, a
+published conflict, and a conflict the card itself owns but that still waits
+for its fenced resolution (live earlier owner attempt, an approved publication
+candidate, or a recorded resolution the card's pin does not match) all record
+`linked-integration-conflict` with the hold reason and the scan continues with
+the next card. Before AGT-4815 the last case took a lease, released it at once,
+and recorded `lease-acquire-refused` (`Held: The linked integration conflict is
+waiting for its fenced resolution.`). That spent the claim's idempotency key, so
+every poll answered `Empty` and the cards behind it were never offered.
+`host-capability-missing` and an acquire the attempt authority holds also skip
+the card in the same scan. The refusal stays in the card's dispatch rejection
+and in `GET /api/operator/claim-decisions`; the Ready order is unchanged.
 
 A pending completion is settled again in three ways (AGT-4790):
 

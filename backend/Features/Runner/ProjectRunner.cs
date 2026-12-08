@@ -9257,6 +9257,8 @@ public class ProjectRunner
            // its exponential cooldown elapses (RapidCrashBreaker).
            && !IsInRapidCrashBackoff(job.Id)
            && IsPickupAllowed(job, intakeEnabled)
+           // AGT-4727: the brief check of the card is still open.
+           && !BriefCheckGate.Holds(job)
            // AGT-2029: don't pull a card whose waits-on (dependsOn) targets are
            // not yet fulfilled, or that sits on a dependency cycle. The card
            // falls out of the candidate list and stays visibly "waiting" on the
@@ -10981,6 +10983,7 @@ public class ProjectRunner
            && !RetiredContainerTask.IsRetired(job)
            && !TaskSlugs.IsHumanDecisionNeeded(job.Id)
            && IsPickupAllowed(job, intakeEnabled)
+           && !BriefCheckGate.Holds(job)
            && !HoldsOnWaitsOn(job, waitsOnIndex, integration, targetBranch);
 
     private static bool HoldsOnWaitsOn(TaskInfo job, TaskReferenceIndex waitsOnIndex,

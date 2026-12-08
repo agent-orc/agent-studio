@@ -78,7 +78,14 @@ async function routeCards(ctx, args, options) {
     // The scoped route request: a preview for one card on one runner that routing apply redeems.
     if (!options.dryRun || keys.length !== 1 || !options.project)
       throw usage('invalid-option', '--host previews one scoped route request: route CLI MODEL LEVEL KEY --dry-run --host HOST --project PROJECT.');
-    return previewRoute(ctx, options.project, { kind: 'card', target: keys[0], cli, model, thinking, pin, host: options.host });
+    try {
+      return await previewRoute(ctx, options.project, { kind: 'card', target: keys[0], cli, model, thinking, pin, host: options.host });
+    } catch (error) {
+      // The preview needs a host that reports this CLI and model as ready; it is not the plain route edit.
+      if (error instanceof OperationError && error.code === 'host-route-unsupported')
+        error.message += `. route --host previews an Owner-confirmed route on host ${options.host}, which must report ${cli}/${model} as ready for coding in ${options.project}. To change the route of a card that is not running, run studio-op route ${cli} ${model} ${thinking} ${keys[0]} --project "${options.project}" or studio-op reroute ${cli} ${model} ${thinking} ${keys[0]} --project "${options.project}".`;
+      throw error;
+    }
   }
   const to = { cliType: cli, model, thinkingLevel: thinking, pinMode: pin };
   const results = [];

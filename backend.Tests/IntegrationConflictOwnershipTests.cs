@@ -112,6 +112,46 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         Assert.Null(ownership.Owned(_original, claim.Lease!.AttemptId!, claim.Lease.FencingToken, "develop"));
     }
 
+    [Fact]
+    public void Claim_hold_names_the_fenced_resolution_wait_before_any_lease_is_taken()
+    {
+        // AGT-4815 replay of 8 December: AGT-4791 owned its own conflict, which
+        // waited for its fenced resolution. Only the guarded acquire saw that,
+        // after it had taken a lease, so every claim spent its key and ended empty.
+        Link(_delivery, Sha('b'));
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority, utcNow: null, ownership);
+        var earlier = Claim(leases, _original).Lease!;
+        leases.Release(new RunLeaseReleaseRequest(earlier.TaskKey, earlier.LeaseId, earlier.FencingToken,
+            earlier.RunnerId, earlier.AttemptId, earlier.AuthorityEpoch, "earlier-release"));
+        Assert.Equal("Free", leases.Peek(_original.TaskKey).Outcome);
+        // The retired owner's own card may claim again.
+        Assert.Null(leases.ConflictHold(_original, "develop"));
+
+        RecordPublicationCandidate(_original);
+
+        Assert.Equal(IntegrationConflictOwnership.FencedResolutionHold, leases.ConflictHold(_original, "develop"));
+        Assert.Equal(earlier.AttemptId, authority.GetTaskProjection(_original.TaskKey).CurrentRunAttempt?.AttemptId);
+        // The guarded acquire keeps the same answer.
+        var guarded = Claim(leases, _original);
+        Assert.False(guarded.Granted);
+        Assert.Equal(IntegrationConflictOwnership.FencedResolutionHold, guarded.Message);
+    }
+
+    /// <summary>An approved, not yet published candidate on the card's conflict record.</summary>
+    internal static void RecordPublicationCandidate(TaskInfo original)
+    {
+        var path = Assert.Single(Directory.GetFiles(original.FolderPath, "integration-conflict-ownership-*.json")
+            .Where(file => file.EndsWith(".json", StringComparison.Ordinal)));
+        var record = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        record["candidate"] = new JsonObject
+        {
+            ["sha"] = new string('c', 40), ["gateId"] = "gate-approved", ["reason"] = "Exact tree passed.",
+        };
+        File.WriteAllText(path, record.ToJsonString());
+    }
+
     [Fact, Trait("Category", "MachineBound")]
     public void Supersession_during_claim_releases_the_lease_for_the_stale_record()
     {

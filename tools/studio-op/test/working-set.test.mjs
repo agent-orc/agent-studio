@@ -234,6 +234,62 @@ test('bulk create validates local references and cycles before any writes and re
   assert.equal(f.cards.get('DEMO-6').state, '0-backlog');
 });
 
+for (const createAnswer of ['id-only', 'keyed']) test(`bulk create with a ${createAnswer} create answer ends with keyed cards, edges and file order in Ready`, async t => {
+  const f = await fixture(t);
+  f.state.createAnswer = createAnswer;
+  f.state.warming = createAnswer === 'id-only' ? 1 : 0;
+  const file = path.join(f.home, 'pair.json');
+  fs.writeFileSync(file, JSON.stringify([
+    { id: 'parser', title: 'Parser', project: 'Demo', type: 'feature', level: 'high', cli: 'claude', model: 'demo-model' },
+    { id: 'consumer', title: 'Consumer', project: 'Demo', dependsOn: ['parser'] },
+  ]));
+  const output = await f.run(['create', file]);
+  assert.equal(output.code, 0, output.stdout + output.stderr);
+  assert.deepEqual(output.data.cards.map(card => [card.localId, card.key]), [['parser', 'DEMO-6'], ['consumer', 'DEMO-7']]);
+  assert.deepEqual(f.cards.get('DEMO-7').references.dependsOn, ['DEMO-6']);
+  const ready = [...f.cards.values()].filter(card => card.state === '2-ready').sort((a, b) => a.order - b.order).map(card => card.key);
+  assert.deepEqual(ready.slice(0, 2), ['DEMO-6', 'DEMO-7']);
+  const parser = f.cards.get('DEMO-6');
+  assert.deepEqual([parser.cliType, parser.model, parser.thinkingLevel], ['claude', 'demo-model', 'high']);
+  const created = f.requests.find(req => req.route === '/api/tasks/' && req.method === 'POST');
+  assert.equal(created.body.taskType, 'feature');
+  const writes = f.requests.filter(req => req.method !== 'GET' && /^\/api\/tasks\/[^/]+\//.test(req.route));
+  assert.ok(writes.every(req => /\/api\/tasks\/DEMO-[67]\//.test(req.route)), 'every follow-up write addresses the stable key');
+  assert.equal(f.requests.some(req => req.method === 'GET' && req.route === '/api/tasks/created-5'), createAnswer === 'id-only');
+  const single = await f.run(['create', '--project', 'Demo', '--title', 'Single'], { json: false });
+  assert.equal(single.code, 0, single.stderr);
+  assert.match(single.stdout, /^Created DEMO-8 in 0-backlog of Demo\./);
+});
+
+test('bulk create refuses an unknown type or CLI before any write', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'invalid.json');
+  for (const card of [{ type: 'story' }, { cli: 'gpt' }]) {
+    fs.writeFileSync(file, JSON.stringify([{ title: 'A', project: 'Demo', ...card }]));
+    const output = await f.run(['create', file]);
+    assert.equal(output.code, 2); assert.equal(output.data.error, 'invalid-card');
+  }
+  assert.equal(f.requests.length, 0);
+});
+
+test('reroute changes CLI, model and level of a Ready card; a refused route preview names reroute', async t => {
+  const f = await fixture(t);
+  const output = await f.run(['reroute', 'claude', 'claude-opus-5-5', 'high', 'DEMO-5', '--project', 'Demo']);
+  assert.equal(output.code, 0, output.stdout + output.stderr);
+  const card = f.cards.get('DEMO-5');
+  assert.deepEqual([card.cliType, card.model, card.thinkingLevel], ['claude', 'claude-opus-5-5', 'high']);
+  const writes = f.requests.filter(req => req.method === 'PUT').map(req => [req.route, req.query, req.body]);
+  assert.deepEqual(writes, [['/api/tasks/DEMO-5/cli-type', '?project=Demo', { cliType: 'claude' }],
+    ['/api/tasks/DEMO-5/model', '?project=Demo', { model: 'claude-opus-5-5', thinkingLevel: 'high' }]]);
+  assert.equal((await f.run(['reroute', 'gpt', 'm', 'high', 'DEMO-5'])).code, 2);
+
+  f.state.refuseRoute = true;
+  const refused = await f.run(['route', 'claude', 'claude-opus-5-5', 'high', 'DEMO-5', '--dry-run', '--project', 'Demo', '--host', 'runner-01'], { json: false });
+  assert.equal(refused.code, 6, 'a 409 refusal exits with the conflict code');
+  assert.match(refused.stderr, /host-route-unsupported/);
+  assert.match(refused.stderr, /studio-op reroute claude claude-opus-5-5 high DEMO-5 --project "Demo"/);
+});
+
 test('origin and token configuration support env, explicit file, and config-relative file without writing tokens', async t => {
   const f = await fixture(t);
   const config = path.join(f.home, 'connection.json');

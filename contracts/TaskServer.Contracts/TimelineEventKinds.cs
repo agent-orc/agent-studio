@@ -216,6 +216,19 @@ public static class TimelineEventKinds
     public const string RouteChanged = "route_changed";
     /// <summary>An owner requested a content-only review of the current brief.</summary>
     public const string ContentReviewRequested = "content_review_requested";
+    /// <summary>AGT-4727: the brief check found no problem; the card stays in Ready.</summary>
+    public const string BriefCheckPassed = "brief_check_passed";
+    /// <summary>AGT-4727: the brief check recorded findings; details carry the checklist items.</summary>
+    public const string BriefCheckFindings = "brief_check_findings";
+    /// <summary>
+    /// AGT-4727: the brief check failed or timed out and the card runs anyway.
+    /// The feed records the same failure with the topic <c>brief-check-unavailable</c>.
+    /// </summary>
+    public const string BriefCheckUnavailable = "brief_check_unavailable";
+    /// <summary>AGT-4727: an owner or operator chose "run anyway" despite findings.</summary>
+    public const string BriefCheckReleased = "brief_check_released";
+    /// <summary>AGT-4727: an owner or operator exempted the card from the brief check.</summary>
+    public const string BriefCheckSkipped = "brief_check_skipped";
     /// <summary>
     /// AGT-3467: the settlement journal of the card's current review reads as
     /// repair, so completion has no content verdict. Written once per review

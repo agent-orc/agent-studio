@@ -117,6 +117,20 @@ public class ProjectSteeringDocsService
         "test-results",
     };
 
+    /// <summary>
+    /// Repository-relative paths (forward slashes) of the agent docs below
+    /// <paramref name="baseDir"/>, by the same inventory rule as the Agent Docs
+    /// rail. The Instructions catalogue (AGT-4787) lists the same set.
+    /// </summary>
+    internal static IReadOnlyList<string> AgentDocRelPaths(string baseDir)
+    {
+        var root = Path.GetFullPath(baseDir);
+        return EnumerateAgentDocFiles(baseDir)
+            .Select(path => NormalizeRel(Path.GetRelativePath(root, path)))
+            .OrderBy(rel => rel, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     private static IEnumerable<string> EnumerateAgentDocFiles(string baseDir)
     {
         var root = Path.GetFullPath(baseDir);
@@ -252,7 +266,7 @@ public class ProjectSteeringDocsService
         return SteeringDocsSourceKind.AgentInstructions;
     }
 
-    private static string WhyFor(string rel)
+    internal static string WhyFor(string rel)
     {
         var normalized = NormalizeRel(rel);
         var name = Path.GetFileName(normalized);

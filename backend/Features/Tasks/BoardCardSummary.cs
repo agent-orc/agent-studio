@@ -334,6 +334,13 @@ internal static class BoardCardSummary
             };
         if (job.OlderBriefDelivery is { } olderBrief)
             fields["olderBriefDelivery"] = new { olderBrief.Status };
+        // AGT-4727: the board chip reads the status; the findings stay on /details/overview.
+        if (job.BriefCheck is { } briefCheck)
+            fields["briefCheck"] = new
+            {
+                briefCheck.Status,
+                findingCount = briefCheck.Findings.Count == 0 ? (int?)null : briefCheck.Findings.Count,
+            };
         // Small status projections used directly by board badges and filters.
         Add(fields, "execution", job.Execution);
         Add(fields, "quotaFallback", job.QuotaFallback);

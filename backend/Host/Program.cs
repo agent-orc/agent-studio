@@ -971,6 +971,10 @@ builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensusServi
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.MemoryFootprintCensusService>());
 // AGT-4744: warns at 70 % of the API's memory limit, before an OutOfMemoryException.
 builder.Services.AddSingleton<AgentStudio.Diagnostics.ApiMemoryMonitor>();
+// AGT-4798: the byte-budgeted caches the memory monitor reports (ApiMemory:CacheBudgets).
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<GitService>());
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<BoardReadConcurrencyGate>());
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<AgentStudio.Search.GlobalSearchIndexes>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.ApiMemoryMonitor>());
 // Board card enrichment shared by the board routes and the persisted board
 // (Git facts S5): the persister writes the slim cards of each published
@@ -1081,6 +1085,10 @@ builder.Services.AddSingleton<VisualQaService>();
 builder.Services.AddSingleton<IVisualQaService>(provider => provider.GetRequiredService<VisualQaService>());
 builder.Services.AddSingleton<PromptReviewService>();
 builder.Services.AddSingleton<PromptAdminService>();
+// Instructions family (AGT-4787): one catalogue of prompts, skills, agent docs and charters.
+builder.Services.AddSingleton(_ => new AgentStudio.Instructions.InstructionOwnerMap());
+builder.Services.AddSingleton<AgentStudio.Instructions.InstructionHistoryService>();
+builder.Services.AddSingleton<AgentStudio.Instructions.InstructionCatalogService>();
 builder.Services.AddSingleton<TitleGenerationService>();
 builder.Services.AddSingleton<PromptEnhancementService>();
 builder.Services.AddSingleton<AgentStudio.AdHoc.AdHocUsageRecorder>();
@@ -1550,6 +1558,15 @@ builder.Services.AddSingleton<IntakeRunner>();
 builder.Services.AddSingleton<IAiOperatorEffect, IntakeRoutingEffect>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<IntakeHostedService>();
+// AGT-4727: the brief check on every entry into Ready. The entry hook writes a
+// pending record only while the worker runs; BriefCheck:Enabled=false turns
+// the check off on this host.
+builder.Services.AddSingleton<BriefCheckEntry>();
+builder.Services.AddSingleton<BriefCheckRunner>();
+builder.Services.AddSingleton<BriefCheckService>();
+builder.Services.AddSingleton<IAiOperatorEffect, BriefCheckRoutingEffect>();
+if (!publicDemoExecutionProfile)
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<BriefCheckService>());
 builder.Services.AddSingleton<AgentStudio.Pipeline.StudioRuntimeReaders>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<AgentStudio.Pipeline.RuntimeCompatibilityStartupCheck>();

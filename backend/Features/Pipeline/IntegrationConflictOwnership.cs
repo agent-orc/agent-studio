@@ -80,6 +80,22 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
             && link.RepairSource == RepairSource(original, link.IntegrationBranch));
     }
 
+    /// <summary>
+    /// AGT-4812: the card an integration repair card repairs, or null for
+    /// any other card. An unreadable link answers null, so attribution keeps
+    /// requiring the repair's own key.
+    /// </summary>
+    internal TaskInfo? RepairedSource(TaskInfo card)
+    {
+        if (!IsRepair(card)) return null;
+        try { return Original(card) is { } original && original.Id != card.Id ? original : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Integration repair source read");
+            return null;
+        }
+    }
+
     internal static void LinkRepair(TaskInfo repair, TaskInfo original)
         => Write(Path.Combine(repair.FolderPath, OwnershipPrefix + ".original.json"), original.Id);
 
@@ -260,9 +276,19 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
                 ? $"The linked integration conflict is owned by card {owner.CardId}."
                 : null;
 
-    internal string? ClaimHold(TaskInfo card, string branch)
+    internal string? ClaimHold(TaskInfo card, string branch, Func<ConflictOwner, bool>? previousRetired = null)
     {
-        try { return ForClaim(card, branch) is { } entry ? HoldReason(entry.Conflict, card) : null; }
+        try
+        {
+            if (ForClaim(card, branch) is not { } entry) return null;
+            if (HoldReason(entry.Conflict, card) is { } hold) return hold;
+            // AGT-4815: ask the same claim decision Acquire applies after its
+            // lease, before any lease is taken. A Wait here would otherwise
+            // spend the claim's delivery key on an attempt that is released at
+            // once, and the claim would end empty instead of offering the next card.
+            return previousRetired is not null && WaitsForResolution(card, entry.Conflict, previousRetired)
+                ? FencedResolutionHold : null;
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             AgentStudio.Diagnostics.SilentCatch.Note(ex, "Linked integration conflict admission read");
@@ -326,7 +352,27 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
             return Refused("The linked integration conflict ownership could not be persisted. Retry the claim.");
         }
         release(lease);
-        return Refused("The linked integration conflict is waiting for its fenced resolution.");
+        return Refused(FencedResolutionHold);
+    }
+
+    internal const string FencedResolutionHold = "The linked integration conflict is waiting for its fenced resolution.";
+
+    /// <summary>
+    /// The decision <see cref="Acquire"/> takes for a new attempt of this card,
+    /// read from the stored record. A new attempt never equals the recorded
+    /// owner, so only <c>Acquire</c> admits it.
+    /// </summary>
+    private static bool WaitsForResolution(TaskInfo card, LinkedIntegrationConflict conflict,
+        Func<ConflictOwner, bool> previousRetired)
+    {
+        if (conflict.Owner is not { } owner) return false;
+        var pin = ContinuationBaseStore.Read(card.FolderPath);
+        var action = MonolithTransitionAdapter.ClaimIntegrationConflict(owner,
+            new ConflictOwner(card.Id, AttemptId: "", Fence: 0, AuthorityEpoch: 0),
+            previousAttemptRetired: previousRetired(owner),
+            hasPublication: conflict.Publication is not null || conflict.Candidate is not null,
+            usesRecordedResolution: conflict.Resolution is null || MatchesResolution(pin, conflict.Resolution));
+        return action != ConflictClaimAction.Acquire;
     }
 
     private static RunLeaseResponse Refused(string reason) => new("Held", false, null, reason);

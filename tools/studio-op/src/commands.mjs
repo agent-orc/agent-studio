@@ -124,6 +124,19 @@ export async function readCard(ctx, card, project) {
   }
 }
 
+/**
+ * The stable key of a card the create route just made. Studio answers
+ * `taskKey` beside the folder id; an older Studio answers `{id, routing}`
+ * only, so the key is read from the card detail by that id.
+ */
+export async function createdKey(ctx, answer, project) {
+  const key = answer?.taskKey ?? answer?.key;
+  if (key) return key;
+  if (!answer?.id) return null;
+  const card = await readCard(ctx, answer.id, project);
+  return card?.key ?? card?.taskKey ?? null;
+}
+
 export async function watchPathFor(ctx, project) {
   const paths = await ctx.client.request('GET', '/api/watch-paths');
   const match = (Array.isArray(paths) ? paths : []).find(entry =>

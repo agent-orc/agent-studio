@@ -1055,6 +1055,7 @@ public class TaskScannerService : ITaskScanner
                 PendingIntent = ReadPendingIntent(jobDir),
                 WaitingForEngineDecision = IsWaitingForEngine(jobDir, entry.Name, resolvedId, resolvedState),
                 OlderBriefDelivery = OlderBriefDeliveryStore.Read(jobDir),
+                BriefCheck = BriefCheckGate.Read(raw),
                 OutcomeIssue = isArchive ? null : ResolveOutcomeIssue(jobDir, resolvedState),
                 Fixture = raw.TryGetProperty("fixture", out var fix)
                     && fix.ValueKind is JsonValueKind.True,

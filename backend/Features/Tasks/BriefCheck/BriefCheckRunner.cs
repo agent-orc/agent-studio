@@ -1,0 +1,249 @@
+using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
+
+namespace AgentStudio.Tasks;
+
+/// <summary>What one brief check reads: the card text and the context its agent would get.</summary>
+/// <param name="CardKey">The card key for the call ledger; null for an evaluation without a card.</param>
+/// <param name="CliType">The card's CLI, which selects the rule blocks of its launch.</param>
+/// <param name="Mode">The card's mode, which selects the rule blocks of its launch.</param>
+/// <param name="JobFolderPath">The card folder; the prompt is recorded there when set.</param>
+public sealed record BriefCheckInput(
+    string Project,
+    string? Summary,
+    string Brief,
+    string? CardKey = null,
+    string? CliType = null,
+    string? Mode = null,
+    string? JobFolderPath = null,
+    string? WatchPath = null);
+
+/// <summary>The result of one brief check call. <see cref="Status"/> is pass, findings or unavailable.</summary>
+public sealed record BriefCheckOutcome(
+    string Status,
+    IReadOnlyList<BriefCheckFinding> Findings,
+    string? Reason,
+    string? Detail,
+    string CliType,
+    string Model,
+    string ThinkingLevel,
+    string GuideVersion,
+    long InputTokens,
+    long OutputTokens,
+    decimal? CostUsd,
+    long DurationMs,
+    string Hash);
+
+/// <summary>
+/// One brief check (AGT-4727): one model call that reads the card summary and
+/// brief and answers <c>pass</c> or <c>findings</c> by the checklist of the
+/// project's effective card-writing guide. The call has no repository checkout.
+/// It is recorded in the call ledgers with step and source <c>brief-check</c>
+/// and the card key. Every failure is an <c>unavailable</c> outcome, never an
+/// exception, so the caller can let the card run.
+/// </summary>
+public sealed class BriefCheckRunner(
+    CliOneShotRegistry oneShots,
+    RuntimePromptService prompts,
+    ProjectSettingsService settings,
+    ILogger<BriefCheckRunner> logger,
+    ProjectStyleGuideService? repositories = null,
+    ITokenPricing? pricing = null)
+{
+    public const string StepId = AdHocUsageSources.BriefCheck;
+    public const string TemplateName = "brief-check.md";
+    private const int MaxFindings = 20;
+    private const int MaxText = 2000;
+
+    /// <summary>Wall-clock cap of one call; tests shorten it.</summary>
+    internal TimeSpan Timeout { get; init; } = BriefCheckGate.CallTimeout;
+
+    public async Task<BriefCheckOutcome> CheckAsync(BriefCheckInput input, CancellationToken ct)
+    {
+        var setting = settings.Get(input.Project).BriefCheck ?? new BriefCheckSetting();
+        var (cli, model, thinking) = (setting.EffectiveCliType, setting.EffectiveModel, setting.EffectiveThinkingLevel);
+        var hash = BriefCheckGate.Hash(input.Summary, input.Brief);
+        var repositoryRoot = repositories?.GetRepositoryRoot(input.Project);
+        var guide = CardWritingGuide.Read(AgentStudio.Runner.PromptRuleCatalogue.Default, repositoryRoot);
+        var started = DateTime.UtcNow;
+
+        BriefCheckOutcome Outcome(string status, IReadOnlyList<BriefCheckFinding> findings, string? reason, string? detail,
+            CliOneShotResult? result = null) =>
+            new(status, findings, reason, detail, result?.EffectiveCliType ?? cli, result?.EffectiveModel ?? model,
+                result?.EffectiveThinkingLevel ?? thinking, guide.Version, result?.Usage?.InputTokens ?? 0,
+                result?.Usage?.OutputTokens ?? 0, Cost(result), (long)(DateTime.UtcNow - started).TotalMilliseconds, hash);
+
+        var oneShot = oneShots.Get(cli);
+        if (oneShot is null)
+            return Outcome(BriefCheckStatuses.Unavailable, [], BriefCheckUnavailableReasons.ModelError,
+                $"No one-shot runner is registered for CLI '{cli}'.");
+
+        var prompt = prompts.Render(TemplateName, new Dictionary<string, string?>
+        {
+            ["checklist"] = guide.ChecklistMarkdown,
+            ["guide"] = guide.Markdown,
+            ["rule_blocks"] = RuleBlocks(input, repositoryRoot),
+            ["card"] = JsonSerializer.Serialize(new { summary = input.Summary ?? "", brief = input.Brief },
+                new JsonSerializerOptions { WriteIndented = true }),
+        }, new PromptCallContext(input.Project, StepId, model));
+
+        // No repository checkout: the call runs in an empty directory.
+        var workingDirectory = Directory.CreateTempSubdirectory("brief-check-").FullName;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(Timeout);
+        CliOneShotResult? result = null;
+        try
+        {
+            result = await oneShot.RunAsync(new CliOneShotRequest(cli, model, prompt)
+            {
+                IsExplicitPin = true,
+                ThinkingLevel = thinking,
+                Timeout = Timeout,
+                Source = StepId,
+                StepId = StepId,
+                TemplateRef = TemplateName,
+                Project = input.Project,
+                JobId = input.CardKey,
+                JobFolderPath = input.JobFolderPath,
+                WatchPath = input.WatchPath,
+                CardMode = input.Mode,
+                WorkingDirectory = workingDirectory,
+                ExtraArgs = cli switch
+                {
+                    CliTypes.Codex => ["--skip-git-repo-check"],
+                    CliTypes.Claude => ["--tools", ""],
+                    _ => null,
+                },
+            }, deadline.Token).WaitAsync(Timeout, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is TimeoutException
+            || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            return Outcome(BriefCheckStatuses.Unavailable, [], BriefCheckUnavailableReasons.Timeout,
+                $"The check took longer than {Timeout.TotalMinutes:0.#} minutes.");
+        }
+        finally
+        {
+            try { Directory.Delete(workingDirectory, recursive: true); }
+            catch (IOException ex) { logger.LogDebug(ex, "brief-check working directory cleanup failed"); }
+        }
+
+        if (!result.Ok)
+        {
+            var timedOut = deadline.IsCancellationRequested && !ct.IsCancellationRequested
+                || result.Error?.StartsWith("timeout", StringComparison.OrdinalIgnoreCase) == true;
+            return Outcome(BriefCheckStatuses.Unavailable, [],
+                timedOut ? BriefCheckUnavailableReasons.Timeout : BriefCheckUnavailableReasons.ModelError,
+                Short(result.Error ?? $"The CLI exited with code {result.ExitCode}.", 500), result);
+        }
+
+        if (!TryParse(result.ParsedText, out var verdict, out var findings, out var error))
+        {
+            logger.LogWarning("brief-check verdict unparseable for {Card} in {Project}: {Error}",
+                input.CardKey, input.Project, error);
+            return Outcome(BriefCheckStatuses.Unavailable, [], BriefCheckUnavailableReasons.UnparseableVerdict,
+                error, result);
+        }
+        return Outcome(verdict, findings, null, null, result);
+    }
+
+    /// <summary>
+    /// Strict verdict reader. Accepts one JSON object, optionally inside a
+    /// Markdown fence; <c>pass</c> must have no findings, <c>findings</c> at
+    /// least one, and each finding needs an item, a quote and a proposal.
+    /// </summary>
+    internal static bool TryParse(string? text, out string verdict, out IReadOnlyList<BriefCheckFinding> findings,
+        out string? error)
+    {
+        verdict = "";
+        findings = [];
+        error = null;
+        var start = text?.IndexOf('{') ?? -1;
+        var end = text?.LastIndexOf('}') ?? -1;
+        if (start < 0 || end <= start)
+        {
+            error = "The reply contains no JSON object.";
+            return false;
+        }
+        try
+        {
+            using var document = JsonDocument.Parse(text![start..(end + 1)]);
+            var root = document.RootElement;
+            if (!root.TryGetProperty("verdict", out var verdictElement) || verdictElement.ValueKind != JsonValueKind.String
+                || verdictElement.GetString() is not (BriefCheckStatuses.Pass or BriefCheckStatuses.Findings))
+            {
+                error = "The verdict must be \"pass\" or \"findings\".";
+                return false;
+            }
+            var list = new List<BriefCheckFinding>();
+            if (root.TryGetProperty("findings", out var items) && items.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in items.EnumerateArray().Take(MaxFindings))
+                {
+                    var checklistItem = Text(item, "item");
+                    var proposal = Text(item, "proposal");
+                    if (item.ValueKind != JsonValueKind.Object || checklistItem.Length == 0 || proposal.Length == 0
+                        || !item.TryGetProperty("quote", out _))
+                    {
+                        error = "Each finding needs an item, a quote and a proposal.";
+                        return false;
+                    }
+                    list.Add(new(Short(checklistItem, 200), Short(Text(item, "quote"), MaxText), Short(proposal, MaxText)));
+                }
+            }
+            else if (root.TryGetProperty("findings", out var other) && other.ValueKind is not JsonValueKind.Null)
+            {
+                error = "The findings must be a list.";
+                return false;
+            }
+            var answer = verdictElement.GetString()!;
+            if ((answer == BriefCheckStatuses.Pass) != (list.Count == 0))
+            {
+                error = answer == BriefCheckStatuses.Pass
+                    ? "A pass verdict must not list findings."
+                    : "A findings verdict must list at least one finding.";
+                return false;
+            }
+            verdict = answer;
+            findings = list;
+            return true;
+        }
+        catch (JsonException ex)
+        {
+            error = "The reply is not valid JSON: " + Short(ex.Message, 200);
+            return false;
+        }
+    }
+
+    /// <summary>The ids of the rule blocks the card's launch would add, which the agent therefore receives.</summary>
+    private static string RuleBlocks(BriefCheckInput input, string? repositoryRoot)
+    {
+        var selection = AgentStudio.Runner.PromptRuleCatalogue.Default.Select(
+            string.IsNullOrWhiteSpace(input.CliType) ? CliTypes.Codex : input.CliType,
+            TaskModes.Normalize(input.Mode), input.Brief, repositoryRoot ?? "");
+        var lines = selection.Constraints.Select(rule => $"- `{rule.Id}` ({rule.Title}, version {rule.Revision})").ToList();
+        return lines.Count == 0 ? "None." : string.Join("\n", lines);
+    }
+
+    private decimal? Cost(CliOneShotResult? result)
+    {
+        if (pricing is null || result?.Usage is not { } usage) return null;
+        var input = usage.InputIncludesCached == true
+            ? Math.Max(0, usage.InputTokens - usage.CacheReadTokens) : usage.InputTokens;
+        var estimate = pricing.Estimate(result.EffectiveModel ?? usage.Model, input, usage.OutputTokens,
+            usage.CacheReadTokens, usage.CacheCreationTokens, DateTime.UtcNow);
+        return estimate.ModelKnown ? estimate.Total : null;
+    }
+
+    private static string Text(JsonElement item, string name) =>
+        item.ValueKind == JsonValueKind.Object && item.TryGetProperty(name, out var value)
+            ? value.ValueKind switch
+            {
+                JsonValueKind.String => value.GetString()!.Trim(),
+                JsonValueKind.Number => value.GetRawText(),
+                _ => "",
+            }
+            : "";
+
+    private static string Short(string text, int limit) => text.Length <= limit ? text : text[..limit];
+}

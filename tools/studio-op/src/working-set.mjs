@@ -1,7 +1,7 @@
 // The board-oriented operator commands share the existing client and write fence.
 import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CLI_TYPES, cardWrite, checkedText, readCard, readText, watchPathFor } from './commands.mjs';
+import { CLI_TYPES, cardWrite, checkedText, createdKey, readCard, readText, watchPathFor } from './commands.mjs';
 import { usage, positiveInteger, required } from './args.mjs';
 import { OperationError, apiPath, failure, restoredPathNote } from './studio.mjs';
 import { EXIT } from './exit-codes.mjs';
@@ -183,6 +183,11 @@ function validateCards(input) {
       throw usage('invalid-card', `Card ${index + 1} needs a title and project.`);
     card.localId = card.id ?? String(index + 1);
     if (typeof card.localId !== 'string' || byId.has(card.localId)) throw usage('invalid-local-id', 'Card local ids must be unique strings.');
+    // The server stores an unknown type as chore; refuse it before any card exists.
+    if (card.type !== undefined && !['bug', 'feature', 'chore'].includes(card.type))
+      throw usage('invalid-card', `${card.localId}: type must be bug, feature or chore.`);
+    if (card.cli !== undefined && !CLI_TYPES.includes(card.cli))
+      throw usage('invalid-card', `${card.localId}: cli must be ${CLI_TYPES.join(', ')}.`);
     for (const relation of RELATIONS)
       if (card[relation] !== undefined && (!Array.isArray(card[relation]) || card[relation].some(key => typeof key !== 'string')))
         throw usage('invalid-dependencies', `${card.localId}: ${relation} must be an array of local ids or card keys.`);
@@ -242,8 +247,9 @@ function utcTime(value) {
 }
 
 /**
- * Creates one card and returns its stable key. The create route answers
- * `{ id, routing }` without the key, so the key is read from the card detail.
+ * Creates one card and returns its stable key. Studio answers `taskKey`
+ * beside the folder id; an older Studio answers `{ id, routing }` only, so
+ * the key is then read from the card detail (AGT-4742).
  * When the answer is lost (timeout, unreachable, 5xx), the card may exist
  * already: studio-op looks for it before it sends the create again.
  */
@@ -263,8 +269,15 @@ async function postCard(ctx, body, project, taken) {
       ctx.output.note(`Create of "${body.title}" failed (${error.code}) and Studio has no such card; sending it again.`);
     }
   }
-  const key = answer?.key ?? (answer?.id ? keyOf(await readCard(ctx, answer.id, project)) : null);
-  if (!key) throw new OperationError('created-key-missing', 'Studio created the card but its stable key could not be read.', { body: { answer } });
+  // The card exists from here on: a failed key read names its id, so nobody sends the create again blindly.
+  let key;
+  try { key = await createdKey(ctx, answer, project); }
+  catch (error) {
+    if (error instanceof OperationError) error.body = { ...(error.body ?? {}), createdId: answer?.id ?? null };
+    throw error;
+  }
+  if (!key) throw new OperationError('created-key-missing', `Studio created card ${answer?.id ?? body.title}, but its stable key could not be read from the create answer or the card detail.`,
+    { body: { answer, createdId: answer?.id ?? null } });
   return { key, id: answer.id, answer };
 }
 
@@ -605,6 +618,18 @@ export function workingSetCommands(existing) {
         return batch(keys, key => existing.move.run(ctx, [key, lane], options).then(answer => answer.data));
       } },
     top: command('top KEY...: put cards first in their project\'s Ready queue in the given order and read it back.', (ctx, keys, options) => top(ctx, keys, options.project), { project: 'string' }),
+    reroute: command('reroute CLI MODEL LEVEL KEY...: change the CLI, model and level of unclaimed cards.', async (ctx, args, options) => {
+      const [cli, model, thinking, ...keys] = args;
+      if (args.length < 4) throw usage('missing-argument', 'reroute CLI MODEL LEVEL KEY...');
+      if (!CLI_TYPES.includes(cli)) throw usage('invalid-option', `CLI must be ${CLI_TYPES.join(', ')}.`);
+      // The CLI write first, so the model write is normalized against the new CLI. Both writes are idempotent.
+      const answer = await batch(keys, async key => ({
+        cli: await cardWrite(ctx, key, options.project, 'PUT', '/cli-type', { cliType: cli }),
+        model: await cardWrite(ctx, key, options.project, 'PUT', '/model', { model, thinkingLevel: thinking }),
+      }));
+      answer.text = keys.map(key => `${key} ${cli}/${model}/${thinking}`).join('\n');
+      return answer;
+    }, { project: 'string' }),
     depends: command('depends KEY DEP...: replace dependencies and preserve other relations.', async (ctx, [key, ...deps], options) => {
       needKeys([key]);
       const answer = await dependencies(ctx, key, deps, options.project);
