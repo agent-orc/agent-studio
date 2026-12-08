@@ -308,7 +308,11 @@ public static class V1ReviewPlaneEndpoints
                             hostTelemetry.CpuStealPercent, hostTelemetry.IoWaitPercent,
                             hostTelemetry.CpuCores, hostTelemetry.ActiveSlots,
                             Filesystems: hostTelemetry.Filesystems,
-                            SwapUsedBytes: hostTelemetry.SwapUsedBytes, SwapTotalBytes: hostTelemetry.SwapTotalBytes));
+                            SwapUsedBytes: hostTelemetry.SwapUsedBytes, SwapTotalBytes: hostTelemetry.SwapTotalBytes,
+                            MemoryAvailableBytes: hostTelemetry.MemoryAvailableBytes,
+                            CpuPressureAvg10: hostTelemetry.CpuPressureAvg10,
+                            MemoryPressureAvg10: hostTelemetry.MemoryPressureAvg10,
+                            IoPressureAvg10: hostTelemetry.IoPressureAvg10));
                     }
                     catch (IOException error) when (AgentStudio.Tasks.HostDiskWriteFailure.IsDiskFull(error))
                     {
@@ -1502,13 +1506,17 @@ public static class V1ReviewPlaneEndpoints
                 if (!acceptedReplay)
                     request = RecordFindingRound(request, reviewTask, currentReview, authority, engineOutcome)
                         .WithMeasuredCost(context.RequestServices.GetRequiredService<ITokenPricing>());
+                var engineDiagnosis = acceptedReplay ? null
+                    : RepeatedReviewDiagnosis(authority, reviewTask, currentReview, request);
+                if (engineDiagnosis is not null) request = request with { Summary = engineDiagnosis.Summary };
                 var engineReportHash = acceptedReplay && priorReport is { Version: >= RemoteReviewSettlementJournal.CurrentVersion }
                     ? RemoteReviewSettlementJournal.ReportHash(priorReport)
                     : RemoteReviewSettlementJournal.Hash(request);
                 var engineSettleRequest = new SettleReviewAttemptRequest(
                     new AttemptWriteReference(attemptId, request.Fence, request.AuthorityEpoch,
                         request.IdempotencyKey), request.Workspace.ActualHead, engineOutcome,
-                    request.FailureClassification, request.Summary);
+                    request.FailureClassification, request.Summary,
+                    DiagnosisRetryAllowed: DiagnosisRetryAllowed(request, engineDiagnosis));
                 var rounds = projections.Read(reviewTask).Attempts.Where(round => round.AttemptId != attemptId).ToArray();
                 var engineCardBudget = CardRoundBudget.Evaluate(
                     ReviewDecisionLog.ReadAll(configuration["TaskRepository"]!, reviewTask.ProjectName),
@@ -1529,7 +1537,9 @@ public static class V1ReviewPlaneEndpoints
                     MaximumCardRounds: engineCardBudget.Allowed,
                     ConcernRoundsUsed: ReviewConcernRoundStore.Read(reviewTask.FolderPath)?.Used ?? 0,
                     MaximumConcernRounds: settings.Get(reviewTask.ProjectName).MaxReviewConcernRounds,
-                    InfrastructureRetryAvailable: authority.HasReviewInfrastructureRetryBudget(attemptId),
+                    InfrastructureRetryAvailable: engineDiagnosis is null
+                        && authority.HasReviewInfrastructureRetryBudget(attemptId),
+                    DiagnosisRepeat: engineDiagnosis,
                     MaximumReissues: settings.Get(reviewTask.ProjectName).MaxAutoReissueAttempts
                         ?? configuration.GetValue("ReviewDecisionOrchestrator:MaxAutoReissueAttempts", 2),
                     ReissuesUsed: CountPriorAutomaticReissues(configuration["TaskRepository"],
@@ -1769,9 +1779,21 @@ public static class V1ReviewPlaneEndpoints
                     BlockingFindingKeys: MonolithTransitionAdapter.BlockingReviewFindingKeys(originalVerdicts))
                 : null;
             RemoteReviewContinuation? continuation = null;
+            var repeatedDiagnosis = acceptedReplay ? null
+                : RepeatedReviewDiagnosis(authority, preparedTask, currentReview, request);
             if (!acceptedReplay && string.Equals(preparedTask.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase))
             {
-                if (outcome == ReviewTerminalOutcome.DeliveryPredatesReviewPlan)
+                if (repeatedDiagnosis is not null)
+                {
+                    request = request with { Summary = repeatedDiagnosis.Summary };
+                    var fix = repeatedDiagnosis.TaskState == TaskStates.Ready;
+                    continuation = new RemoteReviewContinuation(
+                        fix ? RemoteReviewContinuationKind.DiagnosisFixRound : RemoteReviewContinuationKind.DiagnosisEscalation,
+                        repeatedDiagnosis.Summary, [], 0, cardBudget,
+                        Base: fix ? ReviewFixRoundBase.ForReview(
+                            currentReview, ReviewSubjectStore.Read(preparedTask.FolderPath), DateTime.UtcNow) : null);
+                }
+                else if (outcome == ReviewTerminalOutcome.DeliveryPredatesReviewPlan)
                 {
                     var mergeBase = ReviewFixRoundBase.ForReview(
                         currentReview, ReviewSubjectStore.Read(preparedTask.FolderPath), DateTime.UtcNow);
@@ -1886,7 +1908,7 @@ public static class V1ReviewPlaneEndpoints
                 request.Workspace.ActualHead,
                 outcome,
                 request.FailureClassification,
-                request.Summary);
+                request.Summary, DiagnosisRetryAllowed(request, repeatedDiagnosis));
             AttemptWriteResult settled;
             try
             {
@@ -1976,6 +1998,7 @@ public static class V1ReviewPlaneEndpoints
                     ConcernRoundsUsed: ReviewConcernRoundStore.Read(preparedTask.FolderPath)?.Used ?? 0,
                     MaximumConcernRounds: settings.Get(preparedTask.ProjectName).MaxReviewConcernRounds,
                     InfrastructureRetryAvailable: authority.HasReviewInfrastructureRetryBudget(attemptId),
+                    DiagnosisRepeat: repeatedDiagnosis,
                     MaximumReissues: settings.Get(preparedTask.ProjectName).MaxAutoReissueAttempts
                         ?? configuration.GetValue("ReviewDecisionOrchestrator:MaxAutoReissueAttempts", 2),
                     ReissuesUsed: CountPriorAutomaticReissues(configuration["TaskRepository"],
@@ -2272,6 +2295,7 @@ public static class V1ReviewPlaneEndpoints
             if (infrastructureFailure
                 && !string.Equals(request.FailureClassification, "DiskFull", StringComparison.OrdinalIgnoreCase)
                 && !aspectRetryExhausted
+                && repeatedDiagnosis is null
                 && !diagnosisContractUnsupported
                 && (breakerEnabled
                     || PipelineStepConfigResolver.IsEnabled(settings.Get(task.ProjectName), interventionStep)))
@@ -2330,7 +2354,7 @@ public static class V1ReviewPlaneEndpoints
                     intervention = await failureInterventions.RaiseAsync(task, failureEvidence, ct);
                 }
             }
-            if (breakerEnabled && request.FailureClassification != "DiskFull"
+            if (repeatedDiagnosis is null && breakerEnabled && request.FailureClassification != "DiskFull"
                 && settled.ReviewAttempt.Outcome != ReviewTerminalOutcome.Pass)
                 probeFailed = causeBreakers.ObserveProbeFailure(task,
                     settled.ReviewAttempt.TaskKey, settled.ReviewAttempt.AttemptId, request.Outcome);
@@ -3896,6 +3920,33 @@ public static class V1ReviewPlaneEndpoints
                 ["integrationRef"] = baseline.IntegrationRef,
                 ["source"] = baseline.Source.ToString(),
             });
+    }
+
+    private static bool IsInvalidDiagnosis(Contract.ReviewReportRequest report)
+        => report is { Outcome: Contract.ReviewOutcomeKinds.ReviewInfra,
+            FailureClassification: ReviewDiagnosisRepeatPolicy.Classification };
+
+    private static bool? DiagnosisRetryAllowed(Contract.ReviewReportRequest report,
+        ReviewDiagnosisRepeatDecision? decision)
+        => IsInvalidDiagnosis(report) ? decision is null : null;
+
+    private static ReviewDiagnosisRepeatDecision? RepeatedReviewDiagnosis(
+        AttemptAuthorityService authority, TaskInfo task, ReviewAttemptDto review, Contract.ReviewReportRequest report)
+    {
+        if (!IsInvalidDiagnosis(report)) return null;
+        var current = MonolithTransitionAdapter.CaptureInvalidReviewDiagnosis(review.AttemptId, report, review.Subject.Plan);
+        var previous = authority.GetTaskProjection(review.TaskKey, includeArchived: true).ReviewAttempts
+            .Where(prior => prior.AttemptId != review.AttemptId
+                && prior.FailureClassification == ReviewDiagnosisRepeatPolicy.Classification
+                && string.Equals(prior.Subject.ExpectedResultSha, review.Subject.ExpectedResultSha,
+                    StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(prior => prior.TerminalAt)
+            .Select(prior => (Attempt: prior, Journal: RemoteReviewSettlementJournal.Read(task.FolderPath, prior.AttemptId).Entry))
+            .Where(item => item.Journal is { } entry && RemoteReviewSettlementPolicy.MatchesAcceptedReview(entry, item.Attempt)
+                && IsInvalidDiagnosis(entry.Report))
+            .Select(item => MonolithTransitionAdapter.CaptureInvalidReviewDiagnosis(
+                item.Attempt.AttemptId, item.Journal!.Report, item.Attempt.Subject.Plan));
+        return MonolithTransitionAdapter.RepeatedReviewDiagnosis(current, previous);
     }
 
     /// <summary>

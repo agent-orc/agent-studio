@@ -4,7 +4,8 @@ public sealed record ReviewSlotAdmissionDecision(
     bool Admitted,
     string Reason,
     double? LoadPerCore,
-    bool ActiveSlotsContinue = true);
+    bool ActiveSlotsContinue = true,
+    HostMemoryAdmissionDecision? Memory = null);
 
 /// <summary>
 /// Immediate load-aware admission for new Review Executor slots. This policy
@@ -26,7 +27,7 @@ public static class ReviewSlotAdmissionPolicy
     {
         var decision = HostAdmissionPolicy.DecideResources(sample, activeSlots, slotCeiling, maxLoadPerCore,
             envelope, roleQuotaCores, diskPressure, isReview: true, now ?? DateTime.UtcNow);
-        return new(decision.Admitted, decision.Reason, decision.LoadPerCore);
+        return new(decision.Admitted, decision.Reason, decision.LoadPerCore, Memory: decision.Memory);
     }
 }
 

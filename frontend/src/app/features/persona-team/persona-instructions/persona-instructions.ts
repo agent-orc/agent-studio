@@ -1,6 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, effect, inject, input, signal } from '@angular/core';
+import { ProductStateBadgeComponent } from '@studio/ui';
 import {
   INSTRUCTION_TYPE_LABELS,
   InstructionCatalogService,
@@ -15,7 +16,7 @@ import {
 @Component({
   selector: 'app-persona-instructions',
   standalone: true,
-  imports: [DatePipe],
+  imports: [DatePipe, ProductStateBadgeComponent],
   templateUrl: './persona-instructions.html',
   styleUrl: './persona-instructions.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

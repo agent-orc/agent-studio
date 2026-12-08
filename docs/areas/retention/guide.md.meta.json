@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-taskboard.local/schemas/wiki-document-companion.schema.json",
+  "schemaVersion": "wiki-document-companion/v1",
+  "title": "Retention guide",
+  "kind": "guide",
+  "owner": "operations-warden",
+  "contributors": [
+    "reliability-engineer"
+  ],
+  "source": {
+    "path": "docs/areas/retention/guide.md",
+    "type": "markdown",
+    "fingerprint": {
+      "algorithm": "sha256",
+      "hash": "0d6c4b441fa3f0526bab096f02d7b0ae947cb8a841990693f3dca7903cf99e2f",
+      "sizeBytes": 11258,
+      "lineCount": 141,
+      "capturedAt": "2026-12-08T18:05:54.0000000Z"
+    }
+  }
+}

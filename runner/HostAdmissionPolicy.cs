@@ -4,7 +4,12 @@ namespace AgentRunner;
 
 public sealed record HostAdmissionDecision(bool Admitted, string Reason);
 
-internal sealed record HostResourceAdmissionDecision(int AvailableSlots, string Reason, double? LoadPerCore)
+/// <param name="Memory">
+/// AGT-4234: the memory half of the decision, null when the decision ended
+/// before memory was read (stale telemetry, disk, slots or envelope).
+/// </param>
+internal sealed record HostResourceAdmissionDecision(int AvailableSlots, string Reason, double? LoadPerCore,
+    HostMemoryAdmissionDecision? Memory = null)
 {
     internal bool Admitted => AvailableSlots > 0;
 }
@@ -99,12 +104,17 @@ public static class HostAdmissionPolicy
 
         // Load1 measures the whole host. The role quota limits slot supply.
         var normalized = load / sample.CpuCores;
+        // AGT-4234: memory next to load. Missing memory facts never close
+        // claims; they are named in the reason instead.
+        var memory = HostMemoryAdmission.Decide(sample);
+        if (memory.Closed)
+            return Denied(memory.Detail, normalized) with { Memory = memory };
         if (normalized >= maxLoadPerCore)
             return Denied($"load/core {normalized:0.00} is at or above {maxLoadPerCore:0.00}, " +
-                $"cpu={Percent(sample.CpuPercent)} steal={Percent(sample.CpuStealPercent)}", normalized);
+                $"cpu={Percent(sample.CpuPercent)} steal={Percent(sample.CpuStealPercent)}", normalized) with { Memory = memory };
 
         return new(effectiveCeiling - occupiedSlots,
-            $"load/core {normalized:0.00} is below {maxLoadPerCore:0.00}, {evidence}", normalized);
+            $"load/core {normalized:0.00} is below {maxLoadPerCore:0.00}, {memory.Detail}, {evidence}", normalized, memory);
     }
 
     private static string Percent(double? value) => value is null ? "unknown" : $"{value:0.0}%";

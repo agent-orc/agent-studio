@@ -98,14 +98,5 @@ export interface ProjectChangelogFile {
   content: string;
 }
 
-/**
- * The product state of a changed document or instruction (AGT-4785). The
- * release page leaves one slot per row for it; AGT-4788 does not compute it.
- */
-export interface ReleaseProductState {
-  label: string;
-  tone: 'success' | 'warning' | 'danger' | 'info' | 'neutral' | 'running';
-}
-
 /** Views of the release route: the list, one release, its generated notes, and the project changelog. */
 export type ReleasePagesView = 'list' | 'release' | 'notes' | 'changelog';

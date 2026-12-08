@@ -167,6 +167,28 @@ export interface WikiTreeNode {
   classification?: WikiClassification | null;
   tags?: string[] | null;
   taggingStatus?: 'tagged' | 'tags-proposed' | null;
+  /** Kind, owner and contributors (pages only, AGT-4786). */
+  stewardship?: WikiPageStewardship | null;
+}
+
+/** The five document kinds the document board and the Wiki share (Owner decision E16). */
+export type WikiDocumentKind = 'plan' | 'decision' | 'research' | 'guide' | 'story';
+
+/** Where a page's kind or owner comes from. */
+export type WikiStewardshipSource = 'sidecar' | 'dossier' | 'folder-rule' | 'default';
+
+/**
+ * Kind, owner and contributors of one Wiki page (AGT-4786): the Dossier
+ * descriptor first for an entry page, then the `.meta.json` sidecar, then the
+ * folder rules of `docs/app/wiki-page-rules.json`.
+ */
+export interface WikiPageStewardship {
+  kind: WikiDocumentKind | null;
+  kindSource: WikiStewardshipSource | null;
+  owner: string | null;
+  ownerTitle?: string | null;
+  ownerSource: WikiStewardshipSource | null;
+  contributors: string[];
 }
 
 /** The physical docs/ folder tree backing the wiki navigation. */
@@ -843,6 +865,8 @@ export interface WikiFolderChild {
   classification?: WikiClassification | null;
   /** Observed agent reads (pages only). */
   agentReads?: WikiAgentReads | null;
+  /** Kind, owner and contributors (pages only, AGT-4786). */
+  stewardship?: WikiPageStewardship | null;
 }
 
 /** Overview of one wiki folder: its path, display name, and direct children. */

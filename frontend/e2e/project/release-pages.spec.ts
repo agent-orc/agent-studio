@@ -5,6 +5,8 @@ import { setTheme } from '../helpers/theme';
 
 // AGT-4788: release pages render the real release views of this repository
 // (e2e/fixtures/release-pages/README.md) and its real CHANGELOG.md.
+// AGT-4817: every changed document, guide and instruction carries the AGT-4785
+// product state badge from batched GET /api/product-state reads (mocked below).
 const PROJECT = 'Agent Studio';
 const WATCH = '/fixtures/agent-studio';
 const FIXTURES = resolve(__dirname, '..', 'fixtures', 'release-pages');
@@ -17,6 +19,24 @@ const changelog = readFileSync(resolve(__dirname, '..', '..', '..', 'CHANGELOG.m
 
 const reply = (body: unknown, status = 200) => ({ status, contentType: 'application/json',
   body: typeof body === 'string' ? body : JSON.stringify(body) });
+
+/** Product state per path: two files changed on develop after the live release, one released only, the rest live. */
+const CHANGED_ON_DEVELOP = new Set(['frontend/AGENTS.md', 'docs/start/README.md']);
+const RELEASED_ONLY = new Set(['docs/system/domains/tasks.md']);
+const productRelease = { id: 'rel-a3b98b11bd4e', version: '20261101-171556Z', commitSha: 'a3b98b11bd4ef2ad685324260da812760dd81fea',
+  createdAtUtc: '2026-11-01T17:13:56Z', productVersion: '0.9.5', productTag: 'v0.9.5', commitsAfterTag: 0 };
+function productStateEntry(path: string) {
+  const production = { environmentId: 'production', name: 'Production', kind: 'production', planned: false,
+    release: productRelease, sinceUtc: '2026-11-02T08:00:00Z' };
+  if (CHANGED_ON_DEVELOP.has(path)) return { subject: path, kind: 'file', state: 'on-develop', release: productRelease,
+    changedAfterRelease: true, plannedNotDeployed: [], environments: [{ ...production, state: 'older' }],
+    lastChange: { sha: '900dcff2ab3a4b6668406661cc346f71c8d39877', atUtc: '2026-12-07T23:45:07Z' } };
+  if (RELEASED_ONLY.has(path)) return { subject: path, kind: 'file', state: 'released', release: productRelease,
+    changedAfterRelease: false, plannedNotDeployed: [],
+    environments: [{ ...production, state: 'not-deployed', release: null, sinceUtc: null }] };
+  return { subject: path, kind: 'file', state: 'live', release: productRelease, changedAfterRelease: false,
+    plannedNotDeployed: [], environments: [{ ...production, state: 'live' }] };
+}
 
 async function mockStudio(page: Page) {
   // Playwright matches the newest route first: the catch-all goes first.
@@ -54,6 +74,13 @@ async function mockStudio(page: Page) {
   await page.route('**/api/workspaces/*/quota/admission', route => route.fulfill(reply({ error: 'unavailable' }, 503)));
   await page.route('**/api/v1/workspaces**', route => route.fulfill(reply([{ id: 'ws', displayName: 'Workspace', projects: [project] }])));
   await page.route('**/api/v1/projects', route => route.fulfill(reply([project])));
+  await page.route(url => url.pathname === '/api/product-state', route => {
+    const query = new URL(route.request().url()).searchParams;
+    const paths = (query.get('paths') ?? '').split(',').filter(Boolean);
+    return route.fulfill(reply({ project: query.get('project'), availability: 'complete', detail: null,
+      computedAtUtc: '2026-12-08T10:00:00Z', branch: 'develop', tip: '900dcff2ab3a4b6668406661cc346f71c8d39877',
+      environments: [], releases: [], cards: [], documents: [], paths: paths.map(productStateEntry) }));
+  });
   await page.route(/\/api\/projects\/[^/]+\/deploy\/(release-pages|changelog)/, route => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname);
     if (path.endsWith('/deploy/release-pages')) return route.fulfill(reply(fixture('list.json')));
@@ -115,7 +142,12 @@ test('Release pages show what shipped, the generated notes and the changelog wit
   const instructions = releases.getByTestId('release-page-instructions');
   await expect(instructions.getByRole('link', { name: 'frontend/AGENTS.md' })).toHaveAttribute('href', '#/projects/PROJ-002/steering');
   await expect(instructions).toContainText('No Studio page');
-  await expect(releases.getByTestId('release-changed-path-product-state')).toHaveCount(0);
+  const badges = releases.getByTestId('release-changed-path-product-state');
+  await expect(badges).toHaveCount(12);
+  const row = (path: string) => releases.getByTestId('release-changed-path').filter({ hasText: path });
+  await expect(row('docs/operations/setup/github-app.md')).toContainText('Live on Production · 0.9.5');
+  await expect(row('frontend/AGENTS.md')).toContainText('Changed on develop, not released');
+  await expect(row('docs/system/domains/tasks.md')).toContainText('Released · 0.9.5');
   await capture(page, 'latest-promotion-release');
 
   await releases.getByTestId('release-page-view-notes').click();
@@ -131,6 +163,8 @@ test('Release pages show what shipped, the generated notes and the changelog wit
   await releases.getByRole('link', { name: 'develop 2026-12-07' }).click();
   await expect(releases.getByTestId('release-page-card')).toHaveCount(25);
   await expect(releases.getByTestId('release-page-figures')).toContainText('25');
+  // 143 changed paths: the client splits them into a few batched reads, one badge per row.
+  await expect(releases.getByTestId('release-changed-path-product-state')).toHaveCount(143);
   await capture(page, 'develop-2026-12-07-release');
 
   await releases.getByRole('link', { name: 'Changelog', exact: true }).click();

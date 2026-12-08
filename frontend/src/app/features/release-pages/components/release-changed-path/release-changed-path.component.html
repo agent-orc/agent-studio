@@ -10,6 +10,6 @@
 </span>
 @if (showKind()) { <span class="kind">{{ kindLabel() }}</span> }
 @if (productState(); as state) {
-  <app-status-indicator class="state" [tone]="state.tone" [label]="state.label" [compact]="true"
+  <sui-product-state-badge class="state" [value]="state" [compact]="true"
     testId="release-changed-path-product-state" />
 }

@@ -19,6 +19,7 @@ public sealed class InstructionCatalogService
     private readonly PersonaCatalogue _personas;
     private readonly InstructionOwnerMap _owners;
     private readonly InstructionHistoryService _history;
+    private readonly InstructionProductStates? _productStates;
     private readonly string _repositoryRoot;
 
     public InstructionCatalogService(
@@ -28,7 +29,8 @@ public sealed class InstructionCatalogService
         PersonaCatalogue personas,
         InstructionOwnerMap owners,
         InstructionHistoryService history,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        InstructionProductStates? productStates = null)
     {
         _prompts = prompts;
         _reviews = reviews;
@@ -36,6 +38,7 @@ public sealed class InstructionCatalogService
         _personas = personas;
         _owners = owners;
         _history = history;
+        _productStates = productStates;
         _repositoryRoot = InstructionRepository.Root(configuration);
     }
 
@@ -43,6 +46,7 @@ public sealed class InstructionCatalogService
     {
         var read = _history.Read();
         var items = BuildItems(read.Snapshot).Select(entry => entry.Item).ToList();
+        var productStates = _productStates?.Apply(items);
         return new InstructionCatalogResponse
         {
             Items = items,
@@ -50,6 +54,7 @@ public sealed class InstructionCatalogService
                 .Select(entry => new InstructionOwnerOption(entry.Descriptor.Id, entry.Descriptor.Title))
                 .ToList(),
             History = HistoryStatus(read),
+            ProductStates = productStates,
         };
     }
 
@@ -60,6 +65,7 @@ public sealed class InstructionCatalogService
         var entry = BuildItems(read.Snapshot)
             .FirstOrDefault(candidate => string.Equals(candidate.Item.Id, id, StringComparison.Ordinal));
         if (entry is null) return null;
+        _productStates?.Apply([entry.Item]);
         var content = entry.Content();
         return new InstructionDetail
         {
@@ -88,11 +94,13 @@ public sealed class InstructionCatalogService
         {
             if (byId.TryGetValue(id, out var item)) reads.Add(new PersonaInstructionRead(item, reason));
         }
+        var owned = items.Where(item => string.Equals(item.Owner, persona.Descriptor.Id, StringComparison.Ordinal)).ToList();
+        _productStates?.Apply([.. owned, .. reads.Select(entry => entry.Item)]);
         return new PersonaInstructionsResponse
         {
             PersonaId = persona.Descriptor.Id,
             Title = persona.Descriptor.Title,
-            Owned = items.Where(item => string.Equals(item.Owner, persona.Descriptor.Id, StringComparison.Ordinal)).ToList(),
+            Owned = owned,
             Reads = reads,
             History = HistoryStatus(read),
         };
@@ -411,11 +419,12 @@ public sealed class InstructionItem
     public string? OverrideOf { get; init; }
     public DateTimeOffset? OverrideUpdatedAt { get; init; }
     /// <summary>
-    /// Product state slot (badge, filter, "changed on develop, not released").
-    /// Always null until the AGT-4785 product state service is wired here; the
-    /// UI renders nothing for null.
+    /// Product state of the repository file (AGT-4785 entry, filled by
+    /// <see cref="InstructionProductStates"/>): live, released, on develop or
+    /// changed on develop after its live release. Null for overrides and when
+    /// the installation has no Studio source project.
     /// </summary>
-    public object? ProductState { get; init; }
+    public AgentStudio.Deploy.ProductStateEntry? ProductState { get; set; }
 }
 
 public sealed record InstructionOwnerOption(string Id, string Title);
@@ -435,6 +444,8 @@ public sealed class InstructionCatalogResponse
     public List<InstructionItem> Items { get; init; } = [];
     public List<InstructionOwnerOption> Owners { get; init; } = [];
     public InstructionHistoryStatus History { get; init; } = new();
+    /// <summary>Where the product states come from and whether they are warm; null without a Studio source project.</summary>
+    public InstructionProductStateStatus? ProductStates { get; init; }
 }
 
 public sealed class InstructionDetail
