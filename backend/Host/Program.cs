@@ -2741,6 +2741,13 @@ watcher.OnJobChanged += _ => jobStatsMetadataCache.Invalidate();
 // the board response also projects generated sidecars, so the validator folds
 // in a counter over the raw path stream.
 app.Services.GetRequiredService<TaskSidecarGeneration>().Attach(watcher);
+// AGT-4800: archived card folders are not watched. A card the API restores
+// from the archive is watched again at once instead of at the next timed pass.
+app.Services.GetRequiredService<TaskChangeNotifier>().TaskMoved += move =>
+{
+    if (string.Equals(move.FromState, TaskStates.Archive, StringComparison.Ordinal))
+        _ = Task.Run(watcher.ReconcileArchivedCards);
+};
 
 // Central wiki read model: bind the process-wide cache and rebuild it eagerly
 // on debounced docs/ watcher events. All wiki endpoints then read an

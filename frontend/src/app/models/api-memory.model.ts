@@ -17,6 +17,22 @@ export interface ApiMemoryCrossing {
   topConsumers: ApiMemoryConsumer[];
 }
 
+/** Directories one file watcher owner covers (AGT-4800). */
+export interface ApiFileWatchOwner {
+  owner: string;
+  watchers: number;
+  watchedDirectories: number;
+  excludedSubtrees: number;
+}
+
+/** Directories the API's file watchers cover; each is a kernel watch on Linux. */
+export interface ApiFileWatchSummary {
+  watchers: number;
+  watchedDirectories: number;
+  excludedSubtrees: number;
+  owners: ApiFileWatchOwner[];
+}
+
 /** `GET /api/diagnostics/api-memory`. */
 export interface ApiMemorySnapshot {
   status: 'ok' | 'warning' | 'critical';
@@ -37,4 +53,6 @@ export interface ApiMemorySnapshot {
   startupPeakBytes: number;
   startupWindowMinutes: number;
   lastCrossing: ApiMemoryCrossing | null;
+  /** Absent on an API older than AGT-4800. */
+  fileWatches?: ApiFileWatchSummary;
 }

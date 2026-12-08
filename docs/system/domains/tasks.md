@@ -2756,10 +2756,15 @@ code, and `warming`, `ready`, `stale`, or `unavailable` state. An incompatible
 task generation has no Git facts. Acceptance and integration mutations keep
 their authoritative checks; display state never grants permission to mutate.
 
-- **Change-driven, not request-driven.** Each repository is watched with a
-  `FileSystemWatcher` on `.git/HEAD`, `refs/`, `packed-refs`, config, worktree
-  Git files and the common Git directory, plus task metadata and review-subject
-  events. The sweep also compares the task input signature, including the
+- **Change-driven, not request-driven.** Each repository's Git directory and
+  common Git directory are watched for their own files (`HEAD`, `packed-refs`,
+  `index`, `FETCH_HEAD`, config, worktree Git files) and their `refs/` and
+  `reftable/` trees, plus task metadata and review-subject events. Since
+  AGT-4800 `objects/`, `logs/`, `hooks/`, other worktrees' Git directories and
+  the per-attempt remote-tracking namespaces (`refs/remotes/*/task`, `runner`,
+  `delivery`, `agent-studio/results`, `salvage`, `quarantine`) are not watched:
+  no index input reads them. See
+  [api-memory.md](../../operations/api-memory.md#file-watchers-agt-4800). The sweep also compares the task input signature, including the
   review-subject content hash, so a missed event or a same-size rewrite with a
   preserved timestamp converges, while a same-content touch does not reindex. A
   debounce (default 400 ms) coalesces a burst of events into one run per
@@ -3128,6 +3133,14 @@ every byte of it is a byte the client already holds.
   stored fact, so a 15 s tick is folded in while any card sits in the Progress
   lane - the only lane those branches apply to. An idle board has no Progress
   card and does not pay that tick at all.
+- **Archived card folders are not watched (AGT-4800).** The task watcher
+  covers each project folder except card folders under the legacy `7-archive`
+  lane and flat card folders whose `task.json` state is `7-archive`; archived
+  cards are read on demand. A card archived in place raises its last event and
+  then loses its watches. A restored card is watched again when the API
+  announces the move out of the archive, and a pass every 60 s
+  (`TaskWatcher:ArchiveReconcileSeconds`) re-reads only archived cards whose
+  `task.json` stamp changed.
 - **Folder-index publication follows task changes.** The first publication
   scans every configured watch path. Later watcher events name one card folder,
   including for `jobs/<bucket>/<key>/task.json` changes;

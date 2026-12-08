@@ -12,7 +12,8 @@ namespace AgentStudio.Diagnostics;
 /// <c>api-memory-pressure</c> warning with the largest long-lived owners from
 /// <see cref="MemoryFootprintCensus"/> and posts one installation-wide event
 /// to the operator feed. <c>GET /api/diagnostics/api-memory</c> serves the
-/// current reading, the peaks and the last crossing to Operations.
+/// current reading, the peaks, the last crossing and the directories the file
+/// watchers cover (AGT-4800) to Operations.
 /// </summary>
 public sealed class ApiMemoryMonitor : BackgroundService
 {
@@ -24,6 +25,7 @@ public sealed class ApiMemoryMonitor : BackgroundService
     private readonly Func<ApiMemorySample> _sample;
     private readonly Func<IReadOnlyList<ApiMemoryConsumer>> _consumers;
     private readonly Func<ApiMemoryCrossing, CancellationToken, Task<bool>> _notify;
+    private readonly Func<IReadOnlyList<FileWatchOwnerCount>> _fileWatches;
     private readonly DateTimeOffset _startedAt;
     private readonly Lock _gate = new();
     private ApiMemorySample? _latest;
@@ -54,9 +56,11 @@ public sealed class ApiMemoryMonitor : BackgroundService
         ApiMemoryThresholds? thresholds,
         Func<ApiMemorySample> sample,
         Func<IReadOnlyList<ApiMemoryConsumer>> consumers,
-        Func<ApiMemoryCrossing, CancellationToken, Task<bool>> notify)
+        Func<ApiMemoryCrossing, CancellationToken, Task<bool>> notify,
+        Func<IReadOnlyList<FileWatchOwnerCount>>? fileWatches = null)
     {
         _logger = logger;
+        _fileWatches = fileWatches ?? FileWatchCensus.Snapshot;
         _time = time ?? TimeProvider.System;
         _thresholds = thresholds ?? ApiMemoryThresholds.Default;
         _sample = sample;
@@ -142,10 +146,12 @@ public sealed class ApiMemoryMonitor : BackgroundService
                 sample.LimitBytes, percent, sample.GcHeapBytes, top);
             _logger.LogWarning(
                 "api-memory-pressure level={Level} percent={Percent} usedMiB={UsedMiB} limitMiB={LimitMiB} limitSource={LimitSource} "
-                    + "gcHeapMiB={GcHeapMiB} gcCommittedMiB={GcCommittedMiB} containerMiB={ContainerMiB} top={Top}",
+                    + "gcHeapMiB={GcHeapMiB} gcCommittedMiB={GcCommittedMiB} containerMiB={ContainerMiB} "
+                    + "watchedDirectories={WatchedDirectories} top={Top}",
                 crossing.Level, percent, sample.UsedBytes / 1048576, sample.LimitBytes / 1048576, sample.LimitSource,
                 sample.GcHeapBytes / 1048576, sample.GcCommittedBytes / 1048576,
                 sample.ContainerUsedBytes is { } container ? (container / 1048576).ToString(CultureInfo.InvariantCulture) : "n/a",
+                ReadFileWatches().WatchedDirectories,
                 string.Join("; ", top.Select(entry => string.Create(CultureInfo.InvariantCulture,
                     $"{entry.Owner}.{entry.Field} items={entry.Items} est={entry.EstimatedBytes / 1048576.0:F1}MiB"))));
             lock (_gate)
@@ -169,6 +175,7 @@ public sealed class ApiMemoryMonitor : BackgroundService
 
     public ApiMemorySnapshot Snapshot()
     {
+        var fileWatches = ReadFileWatches();
         lock (_gate)
         {
             var sample = _latest ?? new ApiMemorySample(0, 0, "unread", 0, 0, null);
@@ -191,7 +198,18 @@ public sealed class ApiMemoryMonitor : BackgroundService
                 _peakAt,
                 _startupPeakBytes,
                 (int)_thresholds.StartupWindow.TotalMinutes,
-                _lastCrossing);
+                _lastCrossing,
+                fileWatches);
+        }
+    }
+
+    private ApiFileWatchSummary ReadFileWatches()
+    {
+        try { return ApiFileWatchSummary.From(_fileWatches()); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "api-memory file watch census failed");
+            return ApiFileWatchSummary.From([]);
         }
     }
 

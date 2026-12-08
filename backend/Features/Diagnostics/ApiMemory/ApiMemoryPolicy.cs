@@ -47,7 +47,23 @@ public sealed record ApiMemorySnapshot(
     DateTimeOffset? PeakAtUtc,
     long StartupPeakBytes,
     int StartupWindowMinutes,
-    ApiMemoryCrossing? LastCrossing);
+    ApiMemoryCrossing? LastCrossing,
+    ApiFileWatchSummary FileWatches);
+
+/// <summary>
+/// Directories the API's file watchers cover (AGT-4800). On Linux each one is
+/// a kernel inotify watch and a source of events the API has to process.
+/// </summary>
+public sealed record ApiFileWatchSummary(
+    int Watchers,
+    int WatchedDirectories,
+    int ExcludedSubtrees,
+    IReadOnlyList<FileWatchOwnerCount> Owners)
+{
+    public static ApiFileWatchSummary From(IReadOnlyList<FileWatchOwnerCount> owners)
+        => new(owners.Sum(owner => owner.Watchers), owners.Sum(owner => owner.WatchedDirectories),
+            owners.Sum(owner => owner.ExcludedSubtrees), owners);
+}
 
 public enum ApiMemoryLevel
 {
