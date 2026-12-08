@@ -157,6 +157,9 @@ public sealed partial class PersonaEndpointsTests : IDisposable
             Assert.Equal(wait.Key, lease.Key);
             source = $"quota:workspace:{quota.Snapshot(workspaceId).WeekStartUtc:yyyyMMdd}";
             Assert.Contains(source, lease.Prompt);
+            // Card authors receive the card-writing guide once, ahead of the grounds JSON (AGT-4726).
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(lease.Prompt, "### Writing a card"));
+            Assert.Contains("\"summary\":null", lease.Prompt);
             var draft = new PersonaItemDraftV1(PersonaItemKinds.Finding, title, finding, projectName,
                 [new PersonaEvidenceV1(source, true)], 5, 5, .7, "workspace-quota-recovered");
             completion = new PersonaLeaseCompletion(runner.Runner.Id, workspaceId, lease.Key, lease.ClaimToken,

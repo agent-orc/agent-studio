@@ -46,6 +46,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Equal(CliTypes.Codex, created.CliType);
         Assert.Equal(ModelIds.Gpt62Sol, created.Model);
         Assert.Equal("medium", created.ThinkingLevel);
+        CardBriefAssert.HasSummaryAndSections(created);
         Assert.Null(opened.RedMinutes);
         if (noRelevantMerges)
         {
@@ -298,6 +299,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Null(store.Read(project.Id).LineStop);
         var repair = scanner.FindJob(entry.Card, project.StorageLocation)!;
         Assert.Equal("Repair red test: Demo.Tests.Fails", repair.Title);
+        CardBriefAssert.HasSummaryAndSections(repair);
         Assert.Equal(CliTypes.Codex, repair.CliType);
         Assert.Equal(ModelIds.Gpt62Sol, repair.Model);
         Assert.Equal("medium", repair.ThinkingLevel);

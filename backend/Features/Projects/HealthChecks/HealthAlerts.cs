@@ -47,11 +47,10 @@ public sealed class HealthAlerts(TaskScannerService scanner, TaskMutationService
                             project, incident.Id);
                     }
                 }
-                cardId = mutations.CreateJob(new CreateTaskRequest
+                cardId = mutations.CreateJob(IncidentBrief(project, environment, incident, failing, snapshot).Apply(new CreateTaskRequest
                 {
                     Id = slug,
                     Title = $"Health incident: {environment.Name} · {Stamp(incident.StartedAt)}",
-                    PromptMarkdown = IncidentPrompt(project, environment, incident, failing, snapshot),
                     WatchPath = watchPath,
                     TargetState = TaskStates.Backlog,
                     TaskType = TaskTypes.Bug,
@@ -59,7 +58,7 @@ public sealed class HealthAlerts(TaskScannerService scanner, TaskMutationService
                     RequiresIntegration = false,
                     CreationSource = "environment-health",
                     CreatedBy = TimelineActors.System,
-                });
+                }));
                 if (cardId is null)
                     logger.LogWarning("environment-health card creation failed project={Project} incident={Incident}",
                         project, incident.Id);
@@ -181,19 +180,25 @@ public sealed class HealthAlerts(TaskScannerService scanner, TaskMutationService
         else
         {
             var slug = $"certificate-{environment.Id}-{check.Id}-{notAfter:yyyyMMdd}";
-            state.CertificateCardId = scanner.FindJob(slug, watchPath)?.Id ?? mutations.CreateJob(new CreateTaskRequest
+            var brief = new CardBrief(
+                Summary: $"{text}. Renew the certificate before it expires. This card covers check `{check.Id}` only.",
+                Goal: $"Renew the TLS certificate of {target} in environment `{environment.Id}` before {Stamp(notAfter)}.",
+                Why: $"{text}.\n\n- Project: `{project}`\n- Environment: `{environment.Id}`\n"
+                    + $"- Check: `{check.Id}` ({target})\n- Not after: {Stamp(notAfter)}\n- Warning threshold: {thresholdDays} days",
+                Do: $"1. Renew or replace the certificate served by {target}.\n2. Confirm that check `{check.Id}` reports the new expiry date.",
+                NotInThisCard: "Other checks and other environments. A certificate that later reaches its threshold receives its own card.",
+                Acceptance: $"- Check `{check.Id}` reports a certificate that expires after {Stamp(notAfter)}.");
+            state.CertificateCardId = scanner.FindJob(slug, watchPath)?.Id ?? mutations.CreateJob(brief.Apply(new CreateTaskRequest
             {
                 Id = slug,
                 Title = $"Renew TLS certificate: {environment.Name} {target}",
-                PromptMarkdown = $"# Renew TLS certificate\n\n{text}.\n\n- Project: `{project}`\n- Environment: `{environment.Id}`\n"
-                    + $"- Check: `{check.Id}` ({target})\n- Not after: {Stamp(notAfter)}\n- Warning threshold: {thresholdDays} days\n",
                 WatchPath = watchPath,
                 TargetState = TaskStates.Backlog,
                 TaskType = TaskTypes.Chore,
                 Tags = [Tag],
                 CreationSource = "environment-health",
                 CreatedBy = TimelineActors.System,
-            });
+            }));
         }
         return activity.Append(watchPath, new OrchestratorLogEntry
         {
@@ -246,49 +251,56 @@ public sealed class HealthAlerts(TaskScannerService scanner, TaskMutationService
             : $"Check {check.CheckId} recovered {Stamp(check.EndedAt ?? check.StartedAt)} after {check.FailedProbes} "
                 + (check.CheckId.StartsWith("telemetry-", StringComparison.Ordinal) ? "firing evaluations." : "failed probes.");
 
-    private static string IncidentPrompt(string project, EnvironmentDeclaration environment, EnvironmentIncident incident,
+    private static CardBrief IncidentBrief(string project, EnvironmentDeclaration environment, EnvironmentIncident incident,
         IReadOnlyList<FailingCheck> failing, HealthIncidentContext? context)
     {
-        var text = new StringBuilder();
-        text.Append($"# Health incident: {environment.Name}\n\n");
-        text.Append($"Health checks or telemetry rules of environment `{environment.Id}` in project `{project}` are failing.\n\n");
-        text.Append($"- Incident: `{incident.Id}`\n- Started: {Stamp(incident.StartedAt)}\n");
-        text.Append($"- Environment address: {HealthTargets.Display(environment.Address)} on host `{environment.TargetHostId}`\n");
-        text.Append($"- Running release: {context?.ReleaseVersion ?? "Unknown (no deployed release recorded)"}\n");
-        text.Append($"- Deployed: {(context?.DeployedAtUtc is { } deployed ? Stamp(new DateTimeOffset(deployed, TimeSpan.Zero)) : "Unknown")}\n");
-        text.Append($"- Release cards: {(context?.ReleaseCards.Count > 0 ? string.Join(", ", context.ReleaseCards) : "None recorded")}\n");
-        text.Append($"- Restart count: {(context?.Restarts?.ToString(CultureInfo.InvariantCulture) ?? "Telemetry unavailable")}\n");
+        var why = new StringBuilder();
+        why.Append($"Health checks or telemetry rules of environment `{environment.Id}` in project `{project}` are failing.\n\n");
+        why.Append($"- Incident: `{incident.Id}`\n- Started: {Stamp(incident.StartedAt)}\n");
+        why.Append($"- Environment address: {HealthTargets.Display(environment.Address)} on host `{environment.TargetHostId}`\n");
+        why.Append($"- Running release: {context?.ReleaseVersion ?? "Unknown (no deployed release recorded)"}\n");
+        why.Append($"- Deployed: {(context?.DeployedAtUtc is { } deployed ? Stamp(new DateTimeOffset(deployed, TimeSpan.Zero)) : "Unknown")}\n");
+        why.Append($"- Release cards: {(context?.ReleaseCards.Count > 0 ? string.Join(", ", context.ReleaseCards) : "None recorded")}\n");
+        why.Append($"- Restart count: {(context?.Restarts?.ToString(CultureInfo.InvariantCulture) ?? "Telemetry unavailable")}\n");
+        why.Append("\n### Last crash or error log lines\n\n");
+        if (context?.ErrorLines.Count > 0)
+            foreach (var line in context.ErrorLines)
+                why.Append($"- {Stamp(line.At)} {line.Level}: {LogRedactor.Scrub(line.Message).Replace('\n', ' ').Replace('\r', ' ')}\n");
+        else why.Append("No crash or error lines available from telemetry for this incident window.\n");
+        foreach (var (check, checkIncident, evidence) in failing)
+        {
+            why.Append($"\n### Check `{check.Id}`\n\n");
+            if (check.Kind == "telemetry")
+                why.Append($"Rule fired since {Stamp(checkIncident.StartedAt)}: {checkIncident.FirstError}.\n\n");
+            else
+                why.Append($"Failed {checkIncident.FailedProbes} times in a row (threshold {check.FailureThreshold}) since {Stamp(checkIncident.StartedAt)}.\n\n");
+            why.Append($"- Check: {check.Kind} `{HealthTargets.Display(check.Target)}`");
+            if (check.Kind == "http") why.Append($", expects status {check.ExpectedStatus}");
+            if (check.BodyContains is not null) why.Append(" and a body marker");
+            if (check.Kind == "telemetry") why.Append(", evaluated from environment telemetry\n\n");
+            else why.Append($", timeout {check.TimeoutSeconds} s, interval {check.IntervalSeconds} s\n\n");
+            why.Append("| Time (UTC) | Result | Status | Latency | Error |\n|---|---|---|---|---|\n");
+            foreach (var sample in evidence.TakeLast(10))
+                why.Append($"| {Stamp(sample.At)} | {(sample.Ok ? "ok" : "failed")} | {sample.Status?.ToString(CultureInfo.InvariantCulture) ?? "-"} | "
+                    + $"{(sample.LatencyMs is { } ms ? ms.ToString(CultureInfo.InvariantCulture) + " ms" : "-")} | {sample.Error ?? "-"} |\n");
+        }
+
         var projectId = Uri.EscapeDataString(context?.ProjectId ?? project);
         var environmentId = Uri.EscapeDataString(environment.Id);
         var window = $"environmentId={environmentId}&since={Uri.EscapeDataString(incident.StartedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture))}";
-        text.Append($"- [Open Operations](#/projects/{projectId}/deploy?view=operations&{window})\n");
-        text.Append($"- [Roll back](#/projects/{projectId}/deploy?view=tools&environmentId={environmentId})\n");
-        text.Append($"- [Run runbook](#/projects/{projectId}/deploy?view=runbooks&environmentId={environmentId})\n");
-        text.Append("\n## Last crash or error log lines\n\n");
-        if (context?.ErrorLines.Count > 0)
-            foreach (var line in context.ErrorLines)
-                text.Append($"- {Stamp(line.At)} {line.Level}: {LogRedactor.Scrub(line.Message).Replace('\n', ' ').Replace('\r', ' ')}\n");
-        else text.Append("No crash or error lines available from telemetry for this incident window.\n");
-        foreach (var (check, checkIncident, evidence) in failing)
-        {
-            text.Append($"\n## Check `{check.Id}`\n\n");
-            if (check.Kind == "telemetry")
-                text.Append($"Rule fired since {Stamp(checkIncident.StartedAt)}: {checkIncident.FirstError}.\n\n");
-            else
-                text.Append($"Failed {checkIncident.FailedProbes} times in a row (threshold {check.FailureThreshold}) since {Stamp(checkIncident.StartedAt)}.\n\n");
-            text.Append($"- Check: {check.Kind} `{HealthTargets.Display(check.Target)}`");
-            if (check.Kind == "http") text.Append($", expects status {check.ExpectedStatus}");
-            if (check.BodyContains is not null) text.Append(" and a body marker");
-            if (check.Kind == "telemetry") text.Append(", evaluated from environment telemetry\n\n");
-            else text.Append($", timeout {check.TimeoutSeconds} s, interval {check.IntervalSeconds} s\n\n");
-            text.Append("| Time (UTC) | Result | Status | Latency | Error |\n|---|---|---|---|---|\n");
-            foreach (var sample in evidence.TakeLast(10))
-                text.Append($"| {Stamp(sample.At)} | {(sample.Ok ? "ok" : "failed")} | {sample.Status?.ToString(CultureInfo.InvariantCulture) ?? "-"} | "
-                    + $"{(sample.LatencyMs is { } ms ? ms.ToString(CultureInfo.InvariantCulture) + " ms" : "-")} | {sample.Error ?? "-"} |\n");
-        }
-        text.Append("\nOther checks that fail during this incident and their recoveries appear in this card's timeline. ");
-        text.Append("A later incident receives its own card.\n");
-        return text.ToString();
+        return new CardBrief(
+            Summary: $"Health incident `{incident.Id}` in environment {environment.Name} of project {project} started {Stamp(incident.StartedAt)}: "
+                + $"{Describe(failing)}. Find the cause and restore the failing checks. "
+                + "Other checks that fail during this incident appear in this card's timeline; a later incident receives its own card.",
+            Goal: $"Find the cause of health incident `{incident.Id}` in environment `{environment.Id}` and restore the failing checks.",
+            Why: why.ToString(),
+            Do: $"1. Read the log lines and the check samples under Why.\n"
+                + $"2. [Open Operations](#/projects/{projectId}/deploy?view=operations&{window}) for the incident window.\n"
+                + $"3. When the running release caused the failure, [roll back](#/projects/{projectId}/deploy?view=tools&environmentId={environmentId}); "
+                + $"when a runbook covers it, [run the runbook](#/projects/{projectId}/deploy?view=runbooks&environmentId={environmentId}).",
+            NotInThisCard: "Other checks that fail during this incident and their recoveries appear in this card's timeline. "
+                + "A later incident receives its own card.",
+            Acceptance: "- Every check listed under Why passes again and the incident closes.\n- The cause is recorded on this card.");
     }
 
     private static string Stamp(DateTimeOffset value)

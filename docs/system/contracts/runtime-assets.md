@@ -159,3 +159,6 @@ loads platform defaults from the installed backend assembly and project blocks
 from the configured project repository. The backend validates every required
 default before accepting work. A project rule read or validation failure is
 scoped to that file and appears as a typed warning in the enrichment report.
+The project file `card-writing-guide.md` is an addition to the platform
+default of the same id; `GET /api/projects/{projectName}/card-writing-guide`
+returns the effective text ([card-writing guide](card-writing-guide.md)).

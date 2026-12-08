@@ -97,6 +97,7 @@ public sealed partial class PostMergeIncidentService
             var action = decision.Repair;
             var title = $"Repair red develop: {fingerprint}";
             var prompt = Prompt(project, run, state.LastGreenSha, failure, action, fingerprint);
+            var brief = Brief(project, run, state.LastGreenSha, failure, action, fingerprint);
             var priorCards = _scanner.ScanAllJobsWithArchive().Where(card => card.ProjectName == project.DisplayName
                 && card.Title == title && card.CreationSource is TimelineActors.Orchestrator
                     or HumanReviewEscalationCategories.PostMergeRepairCreationSource).ToArray();
@@ -107,11 +108,10 @@ public sealed partial class PostMergeIncidentService
             if (priorCard is null || recurring == RecurringRepairCardAction.CreateNew)
             {
                 var route = RepairRoute(project, RedTestModelRung.Medium);
-                cardId = _mutations.CreateJob(new AgentStudio.Shared.CreateTaskRequest
+                cardId = _mutations.CreateJob(brief.Apply(new AgentStudio.Shared.CreateTaskRequest
                 {
                     Project = project.Id,
                     Title = title,
-                    PromptMarkdown = prompt,
                     TargetState = MonolithTransitionAdapter.RedRepairCreationLane,
                     CliType = route.Cli, Agent = route.Cli, Model = route.Model, ThinkingLevel = route.Thinking,
                     ModelExplicit = true, ThinkingLevelExplicit = true,
@@ -119,7 +119,7 @@ public sealed partial class PostMergeIncidentService
                     Order = 0,
                     CreationSource = HumanReviewEscalationCategories.PostMergeRepairCreationSource,
                     CreatedBy = "Orchestrator",
-                }) ?? throw new InvalidOperationException("The red-develop repair card could not be created.");
+                })) ?? throw new InvalidOperationException("The red-develop repair card could not be created.");
             }
             else
             {
@@ -343,13 +343,13 @@ public sealed partial class PostMergeIncidentService
         }));
     }
 
-    private static string Prompt(ProjectRecord project, PostMergeRunRecord run, string? lastGreen,
-        PostMergeFailureEvidence? failure, RedDevelopRepairAction action, string fingerprint)
-    {
-        var instruction = action == RedDevelopRepairAction.Revert
-            ? "Create a revert commit for the attributed merge. Deliver it through the normal review and integration pipeline; its publication lease protects develop."
-            : "Fix the failing tests in a coding attempt and deliver through the normal review and integration pipeline.";
-        return $"# Repair red develop\n\nProject: {project.DisplayName}\nFingerprint: {fingerprint}\n"
+    private static string Instruction(RedDevelopRepairAction action) => action == RedDevelopRepairAction.Revert
+        ? "Create a revert commit for the attributed merge. Deliver it through the normal review and integration pipeline; its publication lease protects develop."
+        : "Fix the failing tests in a coding attempt and deliver through the normal review and integration pipeline.";
+
+    private static string Facts(ProjectRecord project, PostMergeRunRecord run, string? lastGreen,
+        PostMergeFailureEvidence? failure, string fingerprint) =>
+        $"Project: {project.DisplayName}\nFingerprint: {fingerprint}\n"
             + $"Red tip: {run.TipSha}\nLast green: {lastGreen ?? "unknown"}\n"
             + $"Attributed merge: {failure?.AttributedMerge ?? "unresolved"}\n"
             + $"Original card: {failure?.AttributedTaskId ?? "unresolved"}\n"
@@ -360,10 +360,42 @@ public sealed partial class PostMergeIncidentService
             + $"load per core {run.StartLoadPerCore?.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}\n"
             + $"Suspects: {string.Join(", ", failure?.SuspectMerges ?? [])}\n"
             + $"Failing tests:\n{FailureDetails(run, failure)}\n"
-            + $"Failing paths: {string.Join(", ", failure?.FailingPaths ?? [])}\n\n"
-            + instruction + "\n\n## Log excerpt\n```text\n"
-            + (failure?.LogExcerpt ?? string.Join("\n", run.Verdicts.Where(item => item.ExitCode != 0)
-                .Select(item => item.OutputTail))) + "\n```\n";
+            + $"Failing paths: {string.Join(", ", failure?.FailingPaths ?? [])}\n";
+
+    private static string LogExcerpt(PostMergeRunRecord run, PostMergeFailureEvidence? failure) =>
+        "```text\n" + (failure?.LogExcerpt ?? string.Join("\n", run.Verdicts.Where(item => item.ExitCode != 0)
+            .Select(item => item.OutputTail))) + "\n```\n";
+
+    /// <summary>New evidence appended to an open repair card as a continuation note.</summary>
+    private static string Prompt(ProjectRecord project, PostMergeRunRecord run, string? lastGreen,
+        PostMergeFailureEvidence? failure, RedDevelopRepairAction action, string fingerprint) =>
+        "# Repair red develop\n\n" + Facts(project, run, lastGreen, failure, fingerprint) + "\n"
+            + Instruction(action) + "\n\n## Log excerpt\n" + LogExcerpt(run, failure);
+
+    /// <summary>A new repair card in the shared <see cref="CardBrief"/> form.</summary>
+    private static CardBrief Brief(ProjectRecord project, PostMergeRunRecord run, string? lastGreen,
+        PostMergeFailureEvidence? failure, RedDevelopRepairAction action, string fingerprint, string? test = null)
+    {
+        var revert = action == RedDevelopRepairAction.Revert;
+        var subject = test is null ? "develop" : $"test {test} on develop";
+        var why = Facts(project, run, lastGreen, failure, fingerprint)
+            + (test is null ? "" : $"Test: {test}\nInitial reasoning: medium\n")
+            + "\n### Log excerpt\n\n" + LogExcerpt(run, failure);
+        return new CardBrief(
+            Summary: $"The post-merge run of project {project.DisplayName} found {subject} red at {run.TipSha} (fingerprint {fingerprint}). "
+                + (failure?.AttributedMerge is { } merge ? $"The failure is attributed to merge {merge}. " : "No merge is attributed yet. ")
+                + (revert ? "This card reverts the attributed merge" : "This card fixes the failing tests")
+                + " and delivers through the normal review and integration pipeline. "
+                + "New evidence for the same failure is appended to this card.",
+            Goal: revert
+                ? $"Bring {subject} back to green by reverting the attributed merge."
+                : $"Bring {subject} back to green by fixing the failing tests.",
+            Why: why,
+            Do: Instruction(action),
+            NotInThisCard: "Other failures with a different fingerprint; each receives its own repair card. "
+                + "Quarantine and incident clocks are handled by the platform.",
+            Acceptance: "- The failing tests listed under Why pass on develop.\n"
+                + "- The change is delivered through the normal review and integration pipeline.");
     }
 
     private static string FallbackFingerprint(PostMergeRunRecord run)
