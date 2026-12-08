@@ -40,12 +40,13 @@ internal static class PostMergeWindowClaims
 
     /// <summary>
     /// AGT-4760: the test envelope the host's post-merge capability measured, or null for a runner
-    /// that does not report it.
+    /// that does not report it. AGT-4738: a refusal reason may follow the envelope after a separator.
     /// </summary>
     public static string? AdvertisedEnvelope(RunnerCapabilitySnapshotDto host)
         => host.Capabilities.FirstOrDefault(capability => capability.Key == CapabilityProtocol.CodingPostMerge)?.Detail
             is { } detail && detail.StartsWith(PostMergeEnvironmentFaultPolicy.CapabilityDetailPrefix, StringComparison.Ordinal)
-                ? detail[PostMergeEnvironmentFaultPolicy.CapabilityDetailPrefix.Length..] : null;
+                ? detail[PostMergeEnvironmentFaultPolicy.CapabilityDetailPrefix.Length..]
+                    .Split(PostMergeEnvironmentFaultPolicy.CapabilityDetailSeparator, 2)[0] : null;
 
     /// <summary>
     /// AGT-4760: a host that cannot build the reference envelope only observes and places windows.
@@ -54,6 +55,28 @@ internal static class PostMergeWindowClaims
     public static bool MayExecute(RunnerCapabilitySnapshotDto host, PostMergeProjectState state)
         => MonolithTransitionAdapter.PostMergeHostMayExecute(AdvertisedEnvelope(host),
             state.Runs.LastOrDefault(run => run.ExecutionHost == host.HostId && run.Envelope is not null)?.Envelope?.CgroupKind);
+
+    public static bool EnvelopeUnavailable(RunnerCapabilitySnapshotDto host)
+        => host.Capabilities.Any(capability => capability.Key == CapabilityProtocol.CodingPostMerge
+            && capability.AdvertisedStatus == "unavailable");
+
+    public static IResult Refuse(HttpContext context, string reason, int status = StatusCodes.Status409Conflict)
+    {
+        context.Response.Headers[PostMergeClaimProtocol.RefusalHeader] = reason;
+        return Results.StatusCode(status);
+    }
+
+    public static IResult RefuseClaim(HttpContext context, string reason)
+        => Refuse(context, reason, StatusCodes.Status204NoContent);
+
+    public static string GrantRefusal(HttpContext context, PostMergeWindowGrant? grant, DateTimeOffset now)
+    {
+        if (grant is null) return "No current window grant.";
+        if (grant.Lease.ExpiresAtUtc <= now) return "Window grant expired.";
+        if (grant.RunnerId != RunnerId(context) || grant.InstanceId != Instance(context))
+            return "Window grant belongs to another runner instance.";
+        return "Window grant header is missing or stale.";
+    }
 
     public static bool Allows(HttpContext context, ProjectRegistry registry, ProjectRecord project,
         RunnerCapabilitySnapshotDto? host = null)
@@ -115,14 +138,14 @@ internal static class PostMergeWindowClaims
         var grant = store.ReadGrant(project.Id);
         if (Owns(context, grant, now))
         {
-            if (requiresExecution && grant!.Lease.PlacementOnly) return Results.Conflict();
+            if (requiresExecution && grant!.Lease.PlacementOnly) return Refuse(context, "Window grant permits placement only.");
             context.Items[typeof(PostMergeWindowGrant)] = grant;
             return await next(invocation);
         }
 
         // Existing gate and trusted local manual commands have their own admission.
         // A coding daemon must use a window grant, including during a rolling upgrade.
-        if (Instance(context) is not null) return Results.Conflict();
+        if (Instance(context) is not null) return Refuse(context, GrantRefusal(context, grant, now));
         if (IsLocalManual(context) && (grant is null || grant.Lease.ExpiresAtUtc <= now))
             return await next(invocation);
         if (store.Read(project.Id).GateSubjectId is { } subject
@@ -138,15 +161,17 @@ internal static class PostMergeWindowClaims
 
     public static async Task<IResult> ClaimAsync(ProjectRecord project, PostMergeProjectTarget target,
         PostMergeClaimRequest request, RunnerCapabilitySnapshotDto host, PostMergeRunStore store, TimeProvider clock,
-        IBatchGateSubjectAuthority gates, CancellationToken ct)
+        IBatchGateSubjectAuthority gates, HttpContext context, CancellationToken ct)
     {
         var occupied = Math.Max(request.OccupiedSlots, host.Telemetry?.ActiveSlots ?? 0);
         var slots = host.EffectiveMaxParallelism ?? host.RoleMaxParallelism ?? 1;
-        if (request.OccupiedSlots < 0 || !Enabled(host) || host.HostAdmission.AdmissionState != "open"
-            || request.RepositoryUrl != target.RepositoryUrl || request.Branch != target.Branch
+        if (EnvelopeUnavailable(host)) return RefuseClaim(context, PostMergeClaimProtocol.EnvelopeUnavailable);
+        if (!Enabled(host) || host.HostAdmission.AdmissionState != "open")
+            return RefuseClaim(context, "The coding instance is not open for post-merge work.");
+        if (request.OccupiedSlots < 0 || request.RepositoryUrl != target.RepositoryUrl || request.Branch != target.Branch
             || request.ReadTip is not { Length: 40 } || !request.ReadTip.All(Uri.IsHexDigit)
             || request.LoadPerCore is { } load && (!double.IsFinite(load) || load < 0))
-            return Results.NoContent();
+            return RefuseClaim(context, "Claim does not match the discovered target or probe requirements.");
 
         var state = store.Read(project.Id);
         var codingHasCapacity = !request.PlacementOnly && host.Telemetry?.ClaimLoadGate?.State != "closed"
@@ -166,7 +191,9 @@ internal static class PostMergeWindowClaims
             active.StartedAtUtc, active.Kind, custody?.ExpiresAtUtc, now);
         if (!MonolithTransitionAdapter.PostMergeMayClaimWindow(live, sameInstance, recovering, replaceable,
             codingHasCapacity, mayObserveAndPlace))
-            return Results.NoContent();
+            return RefuseClaim(context, live && !sameInstance ? "Window grant belongs to another runner instance."
+                : !replaceable && !recovering ? "An active run still holds window custody."
+                : "No post-merge execution or placement capacity.");
 
         var lease = new PostMergeGrant(sameInstance ? previous!.Lease.Id : Guid.NewGuid().ToString("N"),
             now + PostMergeClaimProtocol.GrantDuration)
