@@ -1984,13 +1984,6 @@ builder.Services.AddSingleton<IConversationEventSource, SystemEventSource>();
 builder.Services.AddSingleton<ConversationProjector>();
 builder.Services.AddSingleton<SourceWatcher>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SourceWatcher>());
-// Companion app sync (ADR-0018). Default-off; the HostedService loop exits
-// immediately when Companion:Enabled is false. Bound from appsettings*.json.
-builder.Services.Configure<CompanionSyncOptions>(builder.Configuration.GetSection(CompanionSyncOptions.SectionName));
-builder.Services.AddSingleton<CompanionCommandDispatcher>();
-builder.Services.AddHttpClient("companion-relay");
-if (!publicDemoExecutionProfile)
-    builder.Services.AddHostedService<CompanionSyncService>();
 // Serialise enums as camelCase strings so the frontend can use string-literal
 // unions (e.g. TaskSummaryStatus = 'none' | 'generating' | 'ready' | 'failed')
 // instead of numeric values.

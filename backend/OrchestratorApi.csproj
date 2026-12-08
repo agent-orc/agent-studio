@@ -114,7 +114,6 @@
     <Using Include="AgentStudio.Bus" />
     <Using Include="AgentStudio.Cli" />
     <Using Include="AgentStudio.Clients" />
-    <Using Include="AgentStudio.Companion" />
     <Using Include="AgentStudio.Configuration" />
     <Using Include="AgentStudio.Conversation" />
     <Using Include="AgentStudio.DemoReplay" />
