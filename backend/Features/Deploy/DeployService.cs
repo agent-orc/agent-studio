@@ -352,6 +352,19 @@ public sealed class DeployService
         return releases is null ? null : WithQuality(project, releases);
     }
 
+    /// <summary>
+    /// Releases newest first as recorded, without the quality projection, so a
+    /// release page read starts no git (AGT-4788).
+    /// </summary>
+    public IReadOnlyList<Release>? ReleaseRecords(string project)
+    {
+        lock (_gate)
+        {
+            return ReadLocked(project)?.Releases.OrderByDescending(item => item.CreatedAtUtc)
+                .ThenByDescending(item => item.Id, StringComparer.Ordinal).ToArray();
+        }
+    }
+
     /// <param name="artifact">
     /// Only releases that carry this artifact's digest (registry prefix ignored),
     /// so a host artifact maps to its release without reading the whole history.

@@ -504,6 +504,25 @@ other refusals as failures. The operator release route can select only a
 previously registered digest for the exact commit, so it cannot supply missing
 build evidence. See the [registry and leased transfer contract](../concepts/deployment-first-class.md#release-artifact-registry-ip-d3-a).
 
+## Generated changelog section
+
+AGT-4788 (Owner decision E18): after a `202` from the stage queue, the train
+reads the created release's `id` from `deploy-queue-response.json`. It then
+runs `scripts/release/changelog-section.sh --project <name> --version <id>
+--out <evidence>/changelog-section.md` against `ATP_API`, with
+`AGENT_STUDIO_API_TOKEN` when set. The script waits up to 120 seconds while
+the Studio compares the release commits. A failure is logged in
+`changelog-section.log` and never fails the promotion, which is already pushed.
+To record the section, commit it to develop:
+
+```sh
+scripts/release/changelog-section.sh --section-file <evidence>/changelog-section.md --changelog CHANGELOG.md
+```
+
+The section is inserted above the newest released section; rerunning replaces
+it instead of adding a second copy. The section format is in
+[deployment-first-class.md](../concepts/deployment-first-class.md#release-pages-and-the-generated-changelog-agt-4788).
+
 ## Branch reclaim after promotion
 
 AGT-2793: `develop`/`main` promotion is the last point at which a task's
