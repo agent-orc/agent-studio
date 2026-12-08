@@ -183,7 +183,8 @@ public sealed class RemoteTaskRunner
             continuationBaseReason: continuationBaseReason,
             taskTitle: runSpec?.TaskTitle,
             requiresContinuationBase: mechanicalDelta is not null
-                || MechanicalRoundFallbackPolicy.RequiresPreparedCheckout(freshRunReason))
+                || MechanicalRoundFallbackPolicy.RequiresPreparedCheckout(freshRunReason),
+            commitCoAuthor: runSpec?.CommitCoAuthor)
         {
             PushRecovery = PushRecovery,
         };
@@ -316,6 +317,13 @@ public sealed class RemoteTaskRunner
         _log($"releasing dead persisted attempt task={slot.TaskKey} attempt={slot.AttemptId}: {reason}");
         if (slot.PhysicalGrant is not null) ReleaseWorkerCgroup(slot);
         RunnerPreparationCopies.Release(_options.WorkDir, slot, _log);
+        if (slot.ProjectDefinitionRefusal is { } refusal)
+        {
+            if (!await ReleaseWithRetryAsync(slot.Lease, ProjectDefinitionIssueText.Incompatibility, detail: refusal))
+                return false;
+            DeleteSettledSlot(slot);
+            return true;
+        }
         var authorityExhausted = string.Equals(
             slot.Phase,
             "authority-deadline-exhausted",
@@ -463,7 +471,8 @@ public sealed class RemoteTaskRunner
             restoredBaseSha: slot.BaseSha,
             sourceRunAttemptId: slot.RunId ?? slot.Lease.AttemptId ?? slot.AttemptId,
             fencingToken: slot.Lease.FencingToken,
-            taskTitle: slot.RunSpec?.TaskTitle)
+            taskTitle: slot.RunSpec?.TaskTitle,
+            commitCoAuthor: slot.RunSpec?.CommitCoAuthor)
         {
             PushRecovery = PushRecovery,
         };
@@ -1031,6 +1040,18 @@ public sealed class RemoteTaskRunner
             _log(ex.Message);
             return 1;
         }
+        catch (ProjectDefinitionIncompatibleException ex)
+        {
+            slot = _state.Save(slot with { ProjectDefinitionRefusal = ex.Message });
+            releaseOnly = true;
+            handedBack = true;
+            teardownAttempted = true;
+            infrastructureFailureCode = ProjectDefinitionIssueText.Incompatibility;
+            infrastructureFailureDetail = ex.Message;
+            shipper.Add("system", $"[runner] {ex.Message}");
+            _log(ex.Message);
+            return 1;
+        }
         catch (RemoteClaimPreparationException ex)
         {
             if (ex.InnerException is PhysicalLaunchException launchFailure)
@@ -1514,6 +1535,8 @@ public sealed class RemoteTaskRunner
         shipper.Add("system", $"[runner] working tree ready on branch '{branch}'");
         if (string.Equals(_options.WorkContainerGitReadTask, taskKey, StringComparison.OrdinalIgnoreCase))
         {
+            var definition = ProjectDefinitionReader.ReadWorkspace(workspace.RepoPath, strict: true);
+            RefuseIncompatibleProjectDefinition(definition.Issues);
             using var checkoutStop = CancellationTokenSource.CreateLinkedTokenSource(stopRun.Token, daemonShutdown);
             try
             {
@@ -1562,6 +1585,7 @@ public sealed class RemoteTaskRunner
         stopRun.Token.ThrowIfCancellationRequested();
         if (projectPreparation is { Configured: true, Succeeded: false })
         {
+            RefuseIncompatibleProjectDefinition(projectPreparation.DefinitionIssues);
             throw new RemoteClaimPreparationException(
                 $"Repository preparation failed ({projectPreparation.FailureSignature ?? "unknown"}): " +
                 (projectPreparation.FailureReason ?? "prepare command failed"),
@@ -1587,7 +1611,7 @@ public sealed class RemoteTaskRunner
                         workspace.BaseSha
                         ?? throw new InvalidOperationException(
                             "Durable coding execution has no base SHA."),
-                        slot.RunSpec?.TaskTitle),
+                        slot.RunSpec?.TaskTitle, slot.RunSpec?.CommitCoAuthor),
                     new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         }
         if (workspace.PickupReconciliation is { } recovery)
@@ -1913,7 +1937,8 @@ public sealed class RemoteTaskRunner
                 CliSelection.Resolve(_options, slot.RunSpec));
         outbox.Enqueue("run-context", JsonSerializer.Serialize(new DurableRunContextPayload(
             slot.ProjectId ?? throw new InvalidDataException("Container result has no repository identity."),
-            workspace.RepositoryUrl, slot.DefaultBranch, slot.BaseSha!, slot.RunSpec?.TaskTitle), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            workspace.RepositoryUrl, slot.DefaultBranch, slot.BaseSha!, slot.RunSpec?.TaskTitle,
+            slot.RunSpec?.CommitCoAuthor), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         outbox.Enqueue("terminal", JsonSerializer.Serialize(new DurableTerminalPayload(
             execution.Decision.Outcome.ToString(), execution.Outcome.Reason), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         shipper.Add("system", $"[runner] imported container result tree={payload.OutputTree} typedOutcome={execution.Decision.Outcome}");
@@ -3398,6 +3423,14 @@ public sealed class RemoteTaskRunner
         {
         }
     }
+
+    private static void RefuseIncompatibleProjectDefinition(IReadOnlyList<ProjectDefinitionIssue> issues)
+    {
+        if (issues.Any(ProjectDefinitionIssueText.IsCompatibilityIssue))
+            throw new ProjectDefinitionIncompatibleException(ProjectDefinitionIssueText.RefusalReason(issues));
+    }
+
+    private sealed class ProjectDefinitionIncompatibleException(string reason) : Exception(reason);
 
     internal static ExecutionOutcomeDecision WithDurableOutput(
         ExecutionOutcomeDecision decision,

@@ -12,8 +12,8 @@ namespace AgentStudio.Tests;
 public sealed class ProjectTemplateDeploymentSectionTests
 {
     private const string Marker = "# --- schema 2 deployment ---";
-    private static readonly string TemplateRoot = Path.GetFullPath(Path.Combine(
-        AppContext.BaseDirectory, "../../../../project-templates"));
+    private static readonly string TemplateRoot =
+        Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "project-templates");
 
     [Theory]
     [InlineData("static-web", "static-site")]

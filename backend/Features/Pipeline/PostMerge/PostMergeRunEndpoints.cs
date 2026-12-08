@@ -237,7 +237,7 @@ public static class PostMergeRunEndpoints
                     operation == "recover", recovery);
                 return renewedCustody is null ? PostMergeWindowClaims.Refuse(context, "Run custody is stale.") : Results.Ok(renewedCustody);
             }
-            var safe = run with
+            var redacted = run with
             {
                 ExecutionHost = grant?.HostId ?? run.ExecutionHost,
                 HostEnvelopeUnavailable = null,
@@ -248,7 +248,16 @@ public static class PostMergeRunEndpoints
                 Failure = run.Failure is null ? null : run.Failure with
                 { LogExcerpt = CredentialRedactor.Redact(run.Failure.LogExcerpt) },
             };
+            // AGT-4760: a red receipt without the reference envelope is environment evidence.
+            var safe = PostMergeEnvironmentFault.Normalize(redacted);
             var state = store.Record(record.Id, safe, owner, fence, clock.GetUtcNow(), hostEnvelopeUnavailable);
+            // A receipt stored before that rule may be delivered again after a lost acknowledgement.
+            // AGT-4738: compare the stored receipt as reported, without the read projection or the host flag.
+            if (state is null && !ReferenceEquals(safe, redacted)
+                && store.ReadReceiptEvidence(record.Id).Runs.FirstOrDefault(stored => stored.Id == run.Id) is { } prior
+                && System.Text.Json.JsonSerializer.Serialize(prior with { HostEnvelopeUnavailable = null })
+                    == System.Text.Json.JsonSerializer.Serialize(redacted))
+                return Results.Ok(store.Read(record.Id) with { Quarantines = incidents.ActiveQuarantines(record), Holds = incidents.ActiveHolds(record) });
             if (state is null && PostMergeRunStore.HasBlankCommandEvidence(safe))
                 return Results.BadRequest(new { error = "invalid post-merge run" });
             if (state is not null && owner is not null && store.ReadCustody(record.Id) is { } custody)

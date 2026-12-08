@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -27,7 +28,7 @@ public static class ConceptWorkbenchContract
     public const string DossierPrefix = "docs/";
     public const string DescriptorFileName = "workbench.json";
     public const string EntryFileName = "index.html";
-    private const string ArticleTemplateResource = "AgentStudio.Templates.ArticleDocumentV2";
+    private const string ArticleTemplateResource = "AgentStudio.Templates.ArticleDocumentV3";
 
     private static readonly string[] RequiredSections =
         ["alternatives", "recommendation", "evidence", "open-decisions"];
@@ -312,6 +313,9 @@ public static class ConceptWorkbenchContract
         var title = WebUtility.HtmlEncode(descriptor.Title);
         var summary = WebUtility.HtmlEncode(descriptor.Summary);
         var pattern = ArticlePatterns.Normalize(descriptor.Pattern);
+        var sources = descriptor.SourceTaskKeys is { Count: > 0 } keys
+            ? WebUtility.HtmlEncode(string.Join(", ", keys))
+            : "none recorded";
         using var stream = typeof(ConceptWorkbenchContract).Assembly
             .GetManifestResourceStream(ArticleTemplateResource)
             ?? throw new InvalidOperationException("The canonical article document template is unavailable.");
@@ -321,7 +325,9 @@ public static class ConceptWorkbenchContract
             .Replace("{{summary}}", summary, StringComparison.Ordinal)
             .Replace("{{pattern}}", pattern, StringComparison.Ordinal)
             .Replace("{{status}}", WebUtility.HtmlEncode(descriptor.Status), StringComparison.Ordinal)
-            .Replace("{{phase}}", WebUtility.HtmlEncode(descriptor.Phase), StringComparison.Ordinal);
+            .Replace("{{phase}}", WebUtility.HtmlEncode(descriptor.Phase), StringComparison.Ordinal)
+            .Replace("{{updatedAt}}", descriptor.UpdatedAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("{{sources}}", sources, StringComparison.Ordinal);
     }
 
     private static bool HasSection(string html, string attribute, string section) =>

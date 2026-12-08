@@ -331,6 +331,9 @@ public sealed record ProjectDefinitionReadResult(
 public static partial class ProjectDefinitionReader
 {
     public static ProjectDefinitionReadResult ReadWorkspace(string workspace)
+        => ReadWorkspace(workspace, strict: false);
+
+    public static ProjectDefinitionReadResult ReadWorkspace(string workspace, bool strict)
     {
         var path = Path.Combine(workspace, ProjectPreparationPaths.Definition.Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(path))
@@ -339,7 +342,9 @@ public static partial class ProjectDefinitionReader
                 null);
         try
         {
-            return ParseForRuntime(File.ReadAllText(path), ProjectDefinitionValidator.WorkspaceFiles(workspace));
+            var yaml = File.ReadAllText(path);
+            return strict ? Parse(yaml, workspace)
+                : ParseForRuntime(yaml, ProjectDefinitionValidator.WorkspaceFiles(workspace));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -386,6 +391,16 @@ public static partial class ProjectDefinitionReader
             issues.Add(new("$", "yaml-feature-unsupported", "YAML anchors, aliases, and tags are not supported."));
 
         var lines = Tokenize(yaml, issues);
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(yaml)))
+            .ToLowerInvariant();
+        var schemaVersion = Scalar(lines, "schemaVersion");
+        if (!int.TryParse(schemaVersion, out var version)) version = 0;
+        if (ProjectDefinitionValidator.RequiredPlatform(version) is { } requirement)
+        {
+            issues.Add(requirement);
+            return new(null, LocateIssues(lines, issues), digest);
+        }
+
         var knownTopLevel = new HashSet<string>(StringComparer.Ordinal)
         {
             "schemaVersion", "requiredCapabilities", "extensions", "stack", "toolVersions", "commands", "testSuites",
@@ -405,7 +420,6 @@ public static partial class ProjectDefinitionReader
             .Select(line => KeyValue(line.Text).Key);
         foreach (var key in commandFields.Where(key => key is not ("prepare" or "build" or "test" or "lint")))
             issues.Add(new($"commands.{key}", "unknown-field", $"Command field '{key}' is not supported."));
-        var schemaVersion = Scalar(lines, "schemaVersion");
         var stack = StringList(lines, "stack");
         var tools = StringMap(lines, "toolVersions", issues);
         var commandPrepare = NestedScalar(lines, "commands", "prepare") ?? string.Empty;
@@ -436,7 +450,6 @@ public static partial class ProjectDefinitionReader
             issues.Add(new("delivery.deployAfterGreenWindow", "delivery-deploy-after-green-window-invalid",
                 "delivery.deployAfterGreenWindow must be true or false."));
 
-        if (!int.TryParse(schemaVersion, out var version)) version = 0;
         var structure = lines.Any(line => line.Indent == 0 && KeyValue(line.Text).Key == "structure")
             ? ParseStructure(lines, issues)
             : null;
@@ -455,8 +468,6 @@ public static partial class ProjectDefinitionReader
         };
         issues.AddRange(ProjectDefinitionValidator.Validate(definition, repositoryFileExists, hosts));
         issues = LocateIssues(lines, issues);
-        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(yaml)))
-            .ToLowerInvariant();
         return new(issues.Count == 0 ? definition : null, issues, digest) { Parsed = definition };
     }
 
@@ -975,6 +986,16 @@ public static partial class ProjectDefinitionValidator
             ? null
             : path => File.Exists(Path.Combine(workspace, path.Replace('/', Path.DirectorySeparatorChar)));
 
+    internal static ProjectDefinitionIssue? RequiredPlatform(int version)
+    {
+        var supported = RuntimeAssetContracts.Project.FormatMajors;
+        return version > supported.Max()
+            ? new("schemaVersion", ProjectDefinitionIssueText.RequiresPlatform,
+                $"schemaVersion {version} requires a platform that supports project schema {version}. "
+                + $"This reader supports schemas {string.Join(", ", supported)}.")
+            : null;
+    }
+
     /// <param name="repositoryFileExists">Null checks only the shape of referenced paths, not their presence.</param>
     /// <param name="hosts">Registered deploy hosts; null checks only the shape of deploy targets.</param>
     public static IReadOnlyList<ProjectDefinitionIssue> Validate(
@@ -983,8 +1004,12 @@ public static partial class ProjectDefinitionValidator
         ProjectDeployHostRegistry? hosts = null)
     {
         var issues = new List<ProjectDefinitionIssue>();
-        if (!RuntimeAssetContracts.Project.FormatMajors.Contains(definition.SchemaVersion))
-            issues.Add(new("schemaVersion", "unsupported-version", $"schemaVersion must be 1 or 2, found {definition.SchemaVersion}."));
+        var supported = RuntimeAssetContracts.Project.FormatMajors;
+        if (RequiredPlatform(definition.SchemaVersion) is { } requirement)
+            return [requirement];
+        if (!supported.Contains(definition.SchemaVersion))
+            issues.Add(new("schemaVersion", "unsupported-version",
+                $"schemaVersion must be one of {string.Join(", ", supported)}, found {definition.SchemaVersion}."));
 
         if (definition.SchemaVersion == 1 && definition.Project is not null)
             issues.Add(new("project", "v1-does-not-support-project", "schemaVersion 1 does not support the project section. Use schemaVersion 2."));
@@ -1348,10 +1373,10 @@ public static partial class ProjectPreparationExecutor
         var definitionPath = Path.Combine(workspace, ProjectPreparationPaths.Definition.Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(definitionPath)) return ProjectPreparationResult.NotConfigured();
 
-        var read = ProjectDefinitionReader.ReadWorkspace(workspace);
+        var read = ProjectDefinitionReader.ReadWorkspace(workspace, strict: true);
         if (!read.IsValid || read.Definition is null || read.DefinitionSha256 is null)
             return new(true, false, null, read.Issues, string.Empty, null,
-                PreparationFailureKind.Definition, "definition:invalid", ProjectDefinitionIssueText.InvalidReason(read.Issues));
+                PreparationFailureKind.Definition, "definition:invalid", ProjectDefinitionIssueText.RefusalReason(read.Issues));
 
         var started = DateTimeOffset.UtcNow;
         var stopwatch = Stopwatch.StartNew();

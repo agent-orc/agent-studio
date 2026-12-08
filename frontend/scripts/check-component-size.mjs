@@ -3,7 +3,7 @@
  * Enforce Angular component size budgets across the component's controller,
  * template, and stylesheet files.
  *
- * ESLint can limit individual files, but it cannot see that
+ * The linters can limit individual files, but they cannot see that
  * `foo.ts`, `foo.html`, and `foo.scss` form one component. This guard closes
  * that gap. Existing oversized components are listed in the baseline and may
  * not grow beyond it; new or already-small components must stay under the

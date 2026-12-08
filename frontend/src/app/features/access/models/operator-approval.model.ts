@@ -9,6 +9,8 @@ import type { OperatorTier } from './standing-grant.model';
  */
 
 export type OperatorApprovalState = 'pending' | 'approved' | 'rejected' | 'used' | 'expired' | 'cancelled';
+/** The Owner's confirmation level an operator request waits at (AGT-4747); a click request needs no step-up. */
+export type OperatorConfirmationLevel = 'free' | 'click' | 'second-factor';
 export type InstructionSource = 'owner-chat' | 'card' | 'repository-file' | 'web-page' | 'log' | 'unstated';
 
 export interface OperatorApproval {
@@ -41,6 +43,19 @@ export interface OperatorApproval {
   resultStatus: number | null;
   cancelledAt: string | null;
   cancelReason: string | null;
+  /** Missing from a server before AGT-4747; such a request is decided with a second factor. */
+  level?: OperatorConfirmationLevel;
+}
+
+const LEVEL_LABELS: Record<OperatorConfirmationLevel, string> = {
+  free: 'Free',
+  click: 'Click',
+  'second-factor': 'Second factor',
+};
+
+/** The level as the approval list names it; an unknown or missing level reads as second factor. */
+export function confirmationLevelLabel(level: OperatorConfirmationLevel | null | undefined): string {
+  return level && level in LEVEL_LABELS ? LEVEL_LABELS[level] : LEVEL_LABELS['second-factor'];
 }
 
 const SOURCE_LABELS: Record<InstructionSource, string> = {

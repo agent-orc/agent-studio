@@ -101,10 +101,11 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
             ServerUrl = "http://fake/", RunnerId = "runner", RunnerName = "fixture",
             Hostname = "host", BackendName = "fixture", WorkDir = _root, BaseBranch = "main",
         };
-        var advertisement = RunnerCapabilityProbe.Advertise(options, gitPushReady: false, postMergeAdmissionRefusal: refusal);
+        var advertisement = RunnerCapabilityProbe.Advertise(options, gitPushReady: false,
+            postMergeEnvelope: () => "worker", postMergeAdmissionRefusal: refusal);
         var capability = Assert.Single(advertisement, item => item.Key == CapabilityProtocol.CodingPostMerge);
         Assert.Equal("ready", capability.Status);
-        Assert.Equal($"{target.ProjectId} {message}", capability.Detail);
+        Assert.Equal($"test-envelope=worker; {target.ProjectId} {message}", capability.Detail);
     }
 
     [Theory]

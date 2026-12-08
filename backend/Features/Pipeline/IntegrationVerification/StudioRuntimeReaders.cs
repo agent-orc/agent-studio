@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using AgentStudio.Host;
 using AgentStudio.Runner;
 using AgentStudio.Runtime;
+using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Pipeline;
@@ -35,11 +36,8 @@ public sealed class StudioRuntimeReaders(BuildIdentity build, PublishedArtifactS
                 .ToArray())));
         readers.AddRange(authority.ListActiveReviewAttempts(includeExpired: true)
             .Where(attempt => attempt.Lease is not null)
-            .Select(attempt => attempt.Lease!)
-            .Where(lease => !snapshots.Any(host => host.RunnerId == lease.ExecutorId
-                && host.InstanceId == lease.ClientId))
-            .Select(lease => new RuntimeReaderIdentity(RuntimeReaderRoles.Runner,
-                lease.ExecutorId + "/" + lease.ClientId, null, null, null, []))
+            .Select(attempt => ReviewWorkerReader(attempt.Lease!, snapshots))
+            .OfType<RuntimeReaderIdentity>()
             .DistinctBy(reader => reader.Instance));
         readers.AddRange(gates.RuntimeReaders());
         var sshHosts = configuration.GetSection("RemoteGate:ShardHosts").GetChildren()
@@ -52,6 +50,37 @@ public sealed class StudioRuntimeReaders(BuildIdentity build, PublishedArtifactS
                 installation["Revision"], installation["Integrity"], ["ssh-gate"]));
         }
         return new(readers);
+    }
+
+    /// <summary>
+    /// The reader a leased review worker adds to the cohort, or null when a live
+    /// runner reader already covers it. A lease of a live instance is that
+    /// instance's reader. AGT-4805: a lease handed off at a planned restart keeps
+    /// the old instance as its identity and records the adopting instance and
+    /// the worker release at registration. A worker that runs the adopter's
+    /// release is covered by the adopter; a worker on another release, for
+    /// example an older one left running across a promotion, is a reader of its
+    /// own release. A lease without a recorded worker release stays an unknown
+    /// reader, which refuses publication.
+    /// </summary>
+    internal static RuntimeReaderIdentity? ReviewWorkerReader(AttemptLeaseDto lease,
+        IReadOnlyList<RunnerCapabilitySnapshotDto> snapshots)
+    {
+        if (snapshots.Any(host => host.RunnerId == lease.ExecutorId && host.InstanceId == lease.ClientId))
+            return null;
+        var instance = lease.ExecutorId + "/" + lease.ClientId;
+        if (lease.WorkerRelease is not { } worker)
+            return new(RuntimeReaderRoles.Runner, instance, null, null, null, []);
+        var adopter = lease.AdoptedByInstanceId is { } adopterId
+            ? snapshots.FirstOrDefault(host => host.RunnerId == lease.ExecutorId && host.InstanceId == adopterId)
+            : null;
+        if (adopter?.Release is { } release
+            && string.Equals(release.ReleaseId, worker.ReleaseId, StringComparison.Ordinal)
+            && string.Equals(release.Commit, worker.Commit, StringComparison.OrdinalIgnoreCase)
+            && (worker.ImageRef is null || string.Equals(release.ImageRef, worker.ImageRef, StringComparison.Ordinal)))
+            return null;
+        return new(RuntimeReaderRoles.Runner, instance, worker.ReleaseId, worker.Commit, worker.ImageRef,
+            ["review-worker"]);
     }
 
     internal static RuntimeReaderIdentity FromBuild(string role, string instance, BuildIdentity identity,

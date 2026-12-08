@@ -15,6 +15,8 @@ export interface OperatorBatch {
   principalName?: string | null;
   class: string;
   instructionSource: InstructionSource;
+  /** AGT-4743: the source text the agent submitted, one line; absent on older batches. */
+  instructionSourceText?: string | null;
   expiresAt: string;
   state: string;
   items: OperatorBatchItem[];

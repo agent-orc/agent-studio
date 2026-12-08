@@ -385,12 +385,14 @@ test.describe('Execution Hosts settings section', () => {
     await panel.screenshot({ path: join(output, 'fresh-environment--390px.png') });
   });
 
-  for (const { status, label, reason } of [
-    { status: 'unavailable', label: 'Excluded', reason: 'Worker resource envelope unavailable.' },
-    { status: 'ready', label: 'Enabled', reason: 'PROJ-002 grant renewal (409): Window grant expired.' },
+  for (const { status, label, capabilityDetail, reason } of [
+    { status: 'unavailable', label: 'Excluded', capabilityDetail: 'Worker resource envelope unavailable.',
+      reason: 'Worker resource envelope unavailable.' },
+    { status: 'ready', label: 'Enabled', capabilityDetail: 'test-envelope=worker; PROJ-002 grant renewal (409): Window grant expired.',
+      reason: 'PROJ-002 grant renewal (409): Window grant expired.' },
   ]) {
     test(`shows after-merge capacity reason when coding status is ${status}`, async ({ page }) => {
-      await stubGroupedHostApis(page, false, false, { status, detail: reason });
+      await stubGroupedHostApis(page, false, false, { status, detail: capabilityDetail });
       await page.goto('/#/workspace/settings/environment');
       const panel = page.getByTestId('remote-hosts-panel');
       const coding = panel.getByRole('button', { name: /^Coding · agent-runner-01 / });
@@ -401,6 +403,7 @@ test.describe('Execution Hosts settings section', () => {
       await detail.getByTestId('remote-host-detail-toggle-capacity').click();
       const capacity = detail.getByTestId('remote-host-detail-section-capacity');
       await expect(capacity.getByTestId('remote-host-post-merge-refusal')).toContainText(reason);
+      await expect(capacity.getByTestId('remote-host-post-merge-refusal')).not.toContainText('test-envelope=');
       const output = process.env.JOB_RESULTS_DIR ?? SHOT_DIR;
       mkdirSync(output, { recursive: true });
       for (const theme of ['light', 'dark'] as const) {

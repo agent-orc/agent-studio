@@ -81,6 +81,35 @@ internal static class PostMergeEnvelopeProbe
         }
     }
 
+    private static readonly object EnvelopeGate = new();
+    private static (string Kind, DateTimeOffset At)? _envelope;
+
+    /// <summary>
+    /// AGT-4760: the cgroup kind a post-merge command of this daemon gets, measured by preparing
+    /// one real test envelope and releasing it. Cached for ten minutes, so a capability refresh
+    /// does not create a cgroup every time.
+    /// </summary>
+    internal static string TestEnvelopeKind()
+    {
+        lock (EnvelopeGate)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (_envelope is { } cached && now - cached.At < TimeSpan.FromMinutes(10)) return cached.Kind;
+            string kind;
+            try
+            {
+                using var envelope = WorkerCgroup.PrepareTestCommand(TestEnvelope.EmptyEnvironment, _ => { });
+                kind = envelope.CgroupKind;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                kind = AgentStudio.OrchestrationDecisions.PostMergeEnvironmentFaultPolicy.UnavailableEnvelope;
+            }
+            _envelope = (kind, now);
+            return kind;
+        }
+    }
+
     /// <summary><c>suite=shards</c> in run order, for example <c>backend-routine=4,runner-routine=1</c>.</summary>
     internal static string ShardPlan(IEnumerable<(string Suite, string Shards)> suites)
     {

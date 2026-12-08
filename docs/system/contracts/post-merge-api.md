@@ -47,7 +47,16 @@ Claim refusals with `204` and grant conflicts with `409` carry the
 or competing custody without exposing grant IDs. Studio also supplies the
 header on coding state and write conflicts involving window or run custody.
 The daemon logs the project, operation and reason, and publishes an outstanding
-refusal in its next capability advertisement. With an older server
+refusal in its next capability advertisement. With status `unavailable` the
+detail is the refusal itself. Otherwise the detail is the measured envelope
+(`test-envelope=<kind>`, AGT-4760) followed by `; ` and the outstanding refusal,
+for example `test-envelope=worker; PROJ-002 claim (409): Window grant expired.`
+Studio reads the envelope kind up to the separator; the host view shows only
+the refusal, or a note when the measured kind is `unavailable`.
+A daemon that found no delegated subtree at start reports `unavailable` and
+does not poll; one that starts with delegation but later measures an
+`unavailable` envelope still observes and places windows, and Studio grants it
+no execution (AGT-4760). With an older server
 that omits the header, a `409` still identifies the operation in the daemon
 log and capability detail.
 

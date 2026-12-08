@@ -30,12 +30,19 @@ public sealed class RemoteRunnerDaemon
     private readonly TaskServerClient _client;
     private readonly Action<string> _log;
     private readonly OneShotClaimRouteObservation _oneShotClaimRoute = new();
+    private readonly Func<int, TaskServerConnectivitySnapshot?, HostTelemetrySample?>? _telemetryProbe;
 
-    public RemoteRunnerDaemon(RunnerOptions options, TaskServerClient client, Action<string> log)
+    /// <param name="telemetryProbe">
+    /// Test seam: replaces the host sampler so load-gate behaviour is
+    /// deterministic. Production passes null and samples the host.
+    /// </param>
+    public RemoteRunnerDaemon(RunnerOptions options, TaskServerClient client, Action<string> log,
+        Func<int, TaskServerConnectivitySnapshot?, HostTelemetrySample?>? telemetryProbe = null)
     {
         _options = options;
         _client = client;
         _log = log;
+        _telemetryProbe = telemetryProbe;
     }
 
     /// <summary>
@@ -412,22 +419,39 @@ public sealed class RemoteRunnerDaemon
             : Task.CompletedTask;
         var preparationSweep = preparationCopies.MonitorAsync(cleanContexts, auxiliaryStop.Token);
         var salvageSweep = salvage?.RunAsync(auxiliaryStop.Token) ?? Task.CompletedTask;
-        HostTelemetrySample? latestTelemetry = telemetry.SampleIfDue(
-            active.Count,
-            connectivity.Snapshot);
+        HostTelemetrySample? latestTelemetry = _telemetryProbe is not null
+            ? _telemetryProbe(active.Count, connectivity.Snapshot)
+            : telemetry.SampleIfDue(
+                active.Count,
+                connectivity.Snapshot);
+        // AGT-4781: the gate starts on the threshold the client knows now (the
+        // bootstrap value until Studio states the runner record's value) and
+        // follows every later change before each admission decision.
         var loadGate = new RunnerLoadGate(
-            _options.ClaimMaxLoadPerCore,
+            _client.ClaimMaxLoadPerCore,
             TimeSpan.FromSeconds(_options.LoadGateSustainedSeconds));
+        var loadGateThresholdSource = _client.ClaimMaxLoadPerCoreSource;
+        _log($"claim-load-gate threshold={loadGate.Threshold:0.00} source={loadGateThresholdSource}");
+        void ApplyClaimLoadThreshold()
+        {
+            var previous = loadGate.Threshold;
+            var source = _client.ClaimMaxLoadPerCoreSource;
+            if (!loadGate.SetThreshold(_client.ClaimMaxLoadPerCore) && source == loadGateThresholdSource) return;
+            loadGateThresholdSource = source;
+            _log($"claim-load-gate threshold={loadGate.Threshold:0.00} previous={previous:0.00} " +
+                 $"source={source}; applied without a restart");
+        }
         RunnerLoadGateDecision? lastLoadDecision = loadGate.Observe(latestTelemetry, DateTime.UtcNow);
         AgentStudio.TaskServer.Contracts.ClaimLoadGateDto? ClaimLoadGateSnapshot()
             => lastLoadDecision is { } decision
                 ? new AgentStudio.TaskServer.Contracts.ClaimLoadGateDto(
                     decision.Throttle ? "closed" : "open",
                     decision.LoadPerCore,
-                    _options.ClaimMaxLoadPerCore,
+                    loadGate.Threshold,
                     decision.Throttle ? (long)decision.SustainedFor.TotalSeconds : 0,
                     decision.Since,
-                    active.Count)
+                    active.Count,
+                    loadGateThresholdSource)
                 : null;
         await CapabilityAdvertisementRecovery.ExecuteAsync(
             "capability advertisement",
@@ -498,10 +522,12 @@ public sealed class RemoteRunnerDaemon
         {
             try
             {
-                latestTelemetry = telemetry.SampleIfDue(
-                    active.Count,
-                    connectivity.Snapshot,
-                    force) ?? latestTelemetry;
+                latestTelemetry = (_telemetryProbe is not null
+                    ? _telemetryProbe(active.Count, connectivity.Snapshot)
+                    : telemetry.SampleIfDue(
+                        active.Count,
+                        connectivity.Snapshot,
+                        force)) ?? latestTelemetry;
                 return latestTelemetry;
             }
             catch (Exception ex)
@@ -716,6 +742,7 @@ public sealed class RemoteRunnerDaemon
                 SweepBuildNodesIfDue();
                 var inventorySnapshot = inventory.Snapshot();
                 var activeTaskKeys = ActiveTaskKeys(inventorySnapshot, state);
+                ApplyClaimLoadThreshold();
                 var loadDecision = loadGate.Observe(
                     TakeTelemetry(),
                     DateTime.UtcNow);
@@ -756,7 +783,7 @@ public sealed class RemoteRunnerDaemon
                         "load-invariant",
                         DateTime.UtcNow,
                         "claim-resumed",
-                        $"Claim admission resumed after {loadDecision.SustainedFor.TotalSeconds:0}s closed; load/core {loadDecision.LoadPerCore:0.00} is below {_options.ClaimMaxLoadPerCore:0.00}."));
+                        $"Claim admission resumed after {loadDecision.SustainedFor.TotalSeconds:0}s closed; load/core {loadDecision.LoadPerCore:0.00} is below {loadGate.Threshold:0.00}."));
                 }
                 AgentStudio.TaskServer.Contracts.HostReportResponse? hostReport = null;
                 if (_client.UsesHostOrchestrator)
@@ -857,7 +884,7 @@ public sealed class RemoteRunnerDaemon
                 {
                     _log(
                         $"claim-load-gate closed loadPerCore={loadDecision.LoadPerCore:0.00} " +
-                        $"threshold={_options.ClaimMaxLoadPerCore:0.00} " +
+                        $"threshold={loadGate.Threshold:0.00} source={loadGateThresholdSource} " +
                         $"sustainedSeconds={loadDecision.SustainedFor.TotalSeconds:0} activeSlots={active.Count}");
                     inventorySnapshot = inventory.Snapshot();
                     activeTaskKeys = ActiveTaskKeys(inventorySnapshot, state);
@@ -970,7 +997,8 @@ public sealed class RemoteRunnerDaemon
                                 sourceRunAttemptId: claim.RunId
                                     ?? claim.Lease.AttemptId
                                     ?? claim.Lease.LeaseId,
-                                fencingToken: claim.Lease.FencingToken);
+                                fencingToken: claim.Lease.FencingToken,
+                                commitCoAuthor: claim.RunSpec?.CommitCoAuthor);
                             var slot = state.Create(
                                 claim.TaskKey, claim.Lease, workspace.RepoPath,
                                 claim.RunId, claim.LeaseInstanceId, claim.ProjectId,

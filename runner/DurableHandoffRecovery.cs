@@ -150,7 +150,8 @@ public sealed class DurableHandoffRecovery
             restoredBaseSha: context.BaseSha,
             sourceRunAttemptId: outbox.Authority.RunId,
             fencingToken: outbox.Authority.Fence,
-            taskTitle: context.TaskTitle)
+            taskTitle: context.TaskTitle,
+            commitCoAuthor: context.CommitCoAuthor)
         {
             PushRecovery = PushRecovery,
             ResultPushRecorded = outbox.RecordResultPushAsync,

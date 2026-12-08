@@ -4,10 +4,10 @@
   "title": "Projekt-Navigation: Deploy und Operations, Dossiers statt Epics",
   "summary": "Operator-Vorgabe 16.10.2026: neue Hauptstruktur je Projekt mit Deploy und Operations; Epics vollstaendig ausbauen; Dossiers werden die Klammer ueber Karten. Inhalt: heutige Navigation (Board, Deck mit rund 25 Panels, Wiki, Dossiers, Epics, Projekt-Adressen; Deployment, Observability, Pipeline als einzelne Panels; eine Epic-Karte, drei Karten mit Epic-Bezug, 61 Frontend- und 58 Backend-Dateien mit Epic), neue Hauptpunkte Board, Dossiers, Deploy, Operations, Wiki, Deck, Dossiers als Klammer (Karte zu hoechstens einem Dossier, Dossier-Seite mit Karten, Board-Gruppierung nach Dossier), Ausbau der Epics in drei Schritten mit Schutztest, Karten NV-1 bis NV-3, Entscheidungen EP-D1, NV-D1, NV-D2.",
   "entrypoint": "index.html",
-  "status": "active",
+  "status": "archived",
   "phase": "decision-ready",
   "pattern": "architecture",
-  "updatedAt": "2026-10-16T21:15:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [],
   "relatedTaskKeys": [],
   "implementationTasks": [
@@ -27,5 +27,6 @@
       "promptMarkdown": "# Remove epics completely: data, model, API, runner, supervisor, prompts and tests, with a guard against their return\n\nSource: docs/operations/projekt-navigation/index.html with the recorded operator decisions (recommendations apply until decided). Read AGENTS.md first. Robert, 16.10.2026: \u0022In den Projekten brauchen wir eine neue Hauptordner-Struktur: Operations und Deploy. Epics hat sich nicht bewaehrt und kann vollstaendig ausgebaut werden. Die neue Klammer werden Dossiers.\u0022\n\nImplement section 5 steps 2 and 3 after NV-1 and NV-2 are on develop: assign the cards with an epic reference to a Dossier or archive them per EP-D1 (recommendation A), archive the epic card; remove the task kind epic, the epicId field, epic routes, prompt and supervisor paths and their tests from backend, task-server, runner and frontend; the API ignores an incoming epicId for one version and reports it as deprecated; add an architecture test that fails when epic concepts reappear. Tests: full backend, runner and task-server suites, frontend unit tests.\n\nRules: tests inject the clock (TestClockGuardTests), every ProcessStartInfo sets CreateNoWindow = true, no empty catch blocks, no whole-file line-ending rewrites, component-size baselines must not rise. Report the result SHA in status.md."
     }
   ],
-  "key": "AGT-W83"
+  "key": "AGT-W83",
+  "statusReason": "Finished: NV-1 Deploy and Operations as main items (2026-10-19), NV-2 board grouping by Dossier and NV-3 epic removal (2026-10-20/22) are on develop (2026-12-06, AGT-4757)"
 }

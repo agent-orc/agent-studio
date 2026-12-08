@@ -1,4 +1,6 @@
 using System.Text.Json;
+using ProjectDefinitionIssueText = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssueText;
+using ProjectPreparationPaths = AgentStudio.TaskServer.Contracts.ProjectPreparationPaths;
 
 namespace AgentStudio.Pipeline;
 
@@ -63,6 +65,8 @@ public sealed partial class MergeIntoDevelopRunner
     internal Func<string, string, string, IReadOnlyList<string>?> ReadPublicationPaths { get; set; }
     internal Action? AfterGateReceiptForTesting { get; set; }
     internal Action? AfterHandoffPushForTesting { get; set; }
+    /// <summary>AGT-4749: runs after a failed handoff publication is recorded, before rollback and release.</summary>
+    internal Action? AfterHandoffPublicationFailureForTesting { get; set; }
     internal Action? AfterGateRollbackForTesting { get; set; }
     private readonly TimeProvider _gateTime;
     private readonly TimeSpan? _preMainTimeout;
@@ -96,6 +100,7 @@ public sealed partial class MergeIntoDevelopRunner
         public RejectedPushReplayGate? Approval { get; set; }
     }
     private readonly AsyncLocal<bool> _holdsBatchReservation = new();
+    private readonly SteeringDeliveryScope? _steeringScope;
     private string? _integrationGateHolder;
 
     public MergeIntoDevelopRunner(
@@ -131,8 +136,10 @@ public sealed partial class MergeIntoDevelopRunner
         StartupRepairAdmission? startupRepairs = null,
         GateSlotUsageTracker? gateSlots = null,
         PullGateStore? pullGates = null,
-        GateCapacitySettings? gateCapacity = null)
+        GateCapacitySettings? gateCapacity = null,
+        SteeringDeliveryScope? steeringScope = null)
     {
+        _steeringScope = steeringScope;
         _startupRepairs = startupRepairs;
         _stackedGateSlots = gateSlots;
         _stackedPullGates = pullGates;
@@ -286,6 +293,11 @@ public sealed partial class MergeIntoDevelopRunner
                 ?? (string.IsNullOrWhiteSpace(watchPath) ? null : watchPath);
             await WaitForStartupAdmissionAsync(StartupAdmission.Integration, project, jobId, jobFolderPath,
                 reservationRepo, integrationBranch, ct).ConfigureAwait(false);
+            // GP-D8 B: a Steering card merges only a delivery inside its live grant.
+            if (_steeringScope is not null && !string.IsNullOrWhiteSpace(reservationRepo)
+                && _steeringScope.RefuseIntegration(jobId, jobFolderPath, watchPath, reservationRepo, integrationBranch,
+                    reviewedResultSha ?? ReviewSubjectStore.Read(jobFolderPath)?.ResultSha) is { } steeringRefusal)
+                return steeringRefusal;
             // Deliberately NOT the caller's token. Merge + gate + rollback form
             // one consistency boundary after acceptance is already durable.
             var mergeWait = System.Diagnostics.Stopwatch.StartNew();
@@ -436,6 +448,16 @@ public sealed partial class MergeIntoDevelopRunner
                     developerRoot, branch, refMutationLease, ct, handoffOwner);
             var resumed = handoffOwner is not null && IntegrationGateJournal.Read(jobFolderPath) is { } current
                 && current.Owner == handoffOwner ? current : null;
+            if (resumed is { Handoff: { } replayed, Owner: { } replayOwner })
+            {
+                // AGT-4749: count the replay before anything can end it, so recovery
+                // settles a handoff whose replays never reach a conclusion.
+                IntegrationGateJournal.RecordHandoff(jobFolderPath, replayOwner,
+                    replayed with { Replays = replayed.Replays + 1 });
+                resumed = IntegrationGateJournal.Read(jobFolderPath);
+                IntegrationHandoffDecisions.Log(_logger, resumed!, resumed!.Handoff!, "replay", "verdict-recovered",
+                    $"replay {resumed.Handoff!.Replays} of {IntegrationHandoffDecisions.MaxReplays}");
+            }
 
             if (reviewSubject is not null
                 && _attemptAuthority is not null
@@ -776,32 +798,43 @@ public sealed partial class MergeIntoDevelopRunner
             else if (candidate is null && result.Outcome.IsFreshMerge()
                 && !PublishWithinGate(project, pipelineType, repoRoot, branch))
             {
-                RecordFreshMergeVerification(
-                    jobFolderPath,
-                    repoRoot,
-                    pushBranch ?? branch,
-                    result,
-                    preMainResult ?? preDevelopResult);
+                var target = pushBranch ?? branch;
+                var candidateSha = approvedPushSha ?? result.MergedSha;
+                var before = fenceAnchors.GetValueOrDefault(target) ?? result.PreviousIntegrationSha;
+                if (candidateSha is not null && (before is null
+                    || ReadPublicationPaths(repoRoot, before, candidateSha)?.Contains(
+                        ProjectPreparationPaths.Definition, StringComparer.Ordinal) != false))
+                {
+                    if (before is not null) fenceAnchors.TryAdd(target, before);
+                    var refusal = await CheckLocalMergeDefinitionAsync(repoRoot, target, before, candidateSha)
+                        .ConfigureAwait(false);
+                    if (refusal is { } blocked)
+                    {
+                        result = RefuseCompatibilityPublication(repoRoot, fenceAnchors,
+                            blocked.Status, blocked.Detail);
+                        pushBranch = null;
+                        approvedPushSha = null;
+                    }
+                }
+                if (result.Outcome.IsFreshMerge())
+                    RecordFreshMergeVerification(jobFolderPath, repoRoot, target, result, preMainResult ?? preDevelopResult);
             }
 
             if (!mechanicalAttributionHandled
                 && result.Outcome == MergeIntoIntegrationOutcome.MergedAfterRebase
                 && result.RebasedCommits.Count > 0
                 && _taskMutations is not null
-                && !_taskMutations.RecordMechanicalRebaseOnFolder(
-                    jobFolderPath,
-                    result.RebasedCommits,
-                    seedEmptyChainFor: reviewSubject))
+                && await PersistMechanicalRebaseAttributionAsync(
+                    jobId, jobFolderPath, result.RebasedCommits, reviewSubject).ConfigureAwait(false)
+                    is { Write.Persisted: false } refused)
             {
                 var rollback = string.IsNullOrWhiteSpace(result.PreviousIntegrationSha)
                     ? null
                     : _git.ResetIntegrationBranch(repoRoot, branch, result.PreviousIntegrationSha);
-                var detail = rollback?.Success == true
-                    ? $"Mechanical rebase attribution could not be persisted; {branch} was rolled back and nothing was pushed."
-                    : $"Mechanical rebase attribution could not be persisted and rollback failed ({rollback?.Error ?? "missing rollback anchor"}); manual repair is required.";
                 result = MergeIntoIntegrationResult.Failed(
                     AcceptedIntegrationFailureCodes.RebaseAttributionFailed,
-                    detail);
+                    RebaseAttributionFailure(refused.Write, refused.Attempts,
+                        $"{branch} was rolled back and nothing was pushed", rollback));
             }
             if (pushBranch is null && result.Outcome.IsSuccessfulIntegration() && !noOpIntegration)
             {
@@ -1000,7 +1033,7 @@ public sealed partial class MergeIntoDevelopRunner
                 });
                 if (clean)
                 {
-                    SettleGateHandoff(custodyFolder, custody, refMutationLease);
+                    SettleGateHandoff(custodyFolder, custody, refMutationLease, "gate-result-superseded");
                     return MergeIntoIntegrationResult.Failed(
                         AcceptedIntegrationFailureCodes.StaleAttempt,
                         "The gate result was superseded by completion or published integration.");
@@ -1033,7 +1066,7 @@ public sealed partial class MergeIntoDevelopRunner
                 var rollback = RollBackSupersededPublication(repoRoot, fenceAnchors, out var clean,
                     preservePublishedCommits: custody?.Handoff is not null);
                 if (clean)
-                    SettleGateHandoff(custodyFolder, custody, refMutationLease);
+                    SettleGateHandoff(custodyFolder, custody, refMutationLease, "conflict-publication-refused");
                 return await ConcludeAsync(
                     project, jobId, jobFolderPath, watchPath, taskBranch, branch, strategy,
                     clean ? MergeIntoIntegrationResult.Failed(conflictApprovalError is null
@@ -1064,6 +1097,11 @@ public sealed partial class MergeIntoDevelopRunner
                     && inlinePush.Status == "candidate-base-moved")
                 {
                     return InvalidateStackedCandidate();
+                }
+                else if (inlinePush.Status == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible)
+                {
+                    result = RefuseCompatibilityPublication(repoRoot, fenceAnchors, inlinePush.Status, inlinePush.Error);
+                    approvedPushSha = null;
                 }
                 else
                 {
@@ -1105,6 +1143,9 @@ public sealed partial class MergeIntoDevelopRunner
                             ? offLane
                             : $"Publication failed ({inlinePush.Status}); {repair?.Error ?? inlinePush.Error}");
                     approvedPushSha = null;
+                    if (custody is { Handoff: not null } && refMutationLease is not null)
+                        result = SettleFailedHandoffPublication(repoRoot, branch, custodyFolder, custody,
+                            refMutationLease, inlinePush, result);
                 }
             }
             if (noOpIntegration && sharedConflict?.Resolution is not null && conflictCard is not null
@@ -1148,16 +1189,30 @@ public sealed partial class MergeIntoDevelopRunner
                     environmentalRetries: 0);
             }
 
-            if (custody?.Handoff is not null
-                && (inlinePush is { Success: true } && _pipelineLog.Read(conclusionFolderPath)?.Steps
-                    .LastOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopStepId)
-                    is { Status: PipelineStepStatus.Passed, ApprovedIntegrationSha: { } ackSha }
-                    && ackSha == custody.GatedSha
-                    || IntegrationGateJournal.Read(custodyFolder)?.Phase == IntegrationGatePhase.RollbackCompleted
-                    || !string.Equals(_git.GetBranchTip(repoRoot, _git.IntegrationBaseRef(repoRoot, branch)),
-                        custody.GatedSha, StringComparison.OrdinalIgnoreCase)))
-                SettleGateHandoff(CaptureCancellationSubject(jobId, watchPath, custodyFolder, null).Folder,
-                    custody, refMutationLease);
+            if (custody?.Handoff is { } custodyHandoff)
+            {
+                var settleReason = inlinePush is { Success: true } && _pipelineLog.Read(conclusionFolderPath)?.Steps
+                        .LastOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopStepId)
+                        is { Status: PipelineStepStatus.Passed, ApprovedIntegrationSha: { } ackSha }
+                        && ackSha == custody.GatedSha
+                    ? "publication-confirmed"
+                    : IntegrationGateJournal.Read(custodyFolder)?.Phase == IntegrationGatePhase.RollbackCompleted
+                    ? "rollback-completed"
+                    : !string.Equals(_git.GetBranchTip(repoRoot, _git.IntegrationBaseRef(repoRoot, branch)),
+                        custody.GatedSha, StringComparison.OrdinalIgnoreCase)
+                    ? "lane-moved"
+                    : null;
+                if (settleReason is not null)
+                    SettleGateHandoff(CaptureCancellationSubject(jobId, watchPath, custodyFolder, null).Folder,
+                        custody, refMutationLease, settleReason);
+                else if (refMutationLease is not null && custody.Owner is { } keptOwner
+                    && RefMutationLeaseService.OwnsHandoff(refMutationLease, keptOwner, custodyHandoff.RefFence)
+                    && IntegrationGateJournal.Read(custodyFolder)?.Handoff?.PublicationFailure is null)
+                    // AGT-4749: still owned after this run; the handoff replay in
+                    // recovery finishes it within IntegrationHandoffDecisions.MaxReplays.
+                    IntegrationHandoffDecisions.Log(_logger, custody, custodyHandoff, "keep", "publication-unsettled",
+                        result.Error ?? result.Outcome.ToString());
+            }
 
             // Legacy and unwired paths keep the deferred push. Per-task code
             // integrations with the publication lease pushed before ConcludeAsync.
@@ -1177,6 +1232,29 @@ public sealed partial class MergeIntoDevelopRunner
             }
 
             return result;
+        }
+        catch (RefMutationLeaseService.RepositoryHoldException hold) when (hold.HandoffOwner is not null)
+        {
+            // AGT-4749: another delivery's integration handoff still owns the
+            // ref. That says nothing about this delivery, so it is the same
+            // host fault as an interrupted gate: the bounded ladder replays the
+            // unchanged delivery once recovery settles the handoff.
+            _logger.LogWarning(
+                "merge-into-develop refused by integration handoff project={Project} job={JobId} branch={Branch} handoffOwner={Owner} handoffFence={Fence} evidence={Evidence}",
+                project, jobId, integrationBranch, hold.HandoffOwner, hold.HandoffFence, hold.FencePath);
+            var held = MergeIntoIntegrationResult.Failed(
+                AcceptedIntegrationFailureCodes.GateInterrupted, HandoffHoldReason(integrationBranch, hold));
+            try
+            {
+                held = await ConcludeAsync(
+                    project, jobId, jobFolderPath, watchPath, UnresolvedDelivery, integrationBranch, strategy,
+                    held, null, null, startedAt, ct, raiseIntervention: false).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                SilentCatch.Note(ex, "MergeIntoDevelopRunner: recording is best-effort");
+            }
+            return held;
         }
         catch (Exception ex)
         {
@@ -1200,6 +1278,16 @@ public sealed partial class MergeIntoDevelopRunner
 
     /// <summary>Delivery label for a log line written before the delivery ref was resolved.</summary>
     private const string UnresolvedDelivery = "unresolved";
+
+    /// <summary>Start of the plain reason for a merge refused by another delivery's integration handoff (AGT-4749).</summary>
+    internal const string HandoffHoldReasonPrefix = "Integration handoff hold:";
+
+    internal static string HandoffHoldReason(string integrationBranch, RefMutationLeaseService.RepositoryHoldException hold)
+        => $"{HandoffHoldReasonPrefix} the {integrationBranch} ref is held by the integration handoff of owner "
+           + $"{hold.HandoffOwner} (fence {hold.HandoffFence?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}, "
+           + $"evidence {hold.FencePath}). Its gate run or publication has not settled yet. Nothing was merged; "
+           + "the same reviewed delivery is integrated again once interrupted-gate recovery releases the handoff, "
+           + "or with Retry integration.";
 
     /// <summary>
     /// The one exit of a merge attempt: names the typed failure code of an
@@ -1248,7 +1336,7 @@ public sealed partial class MergeIntoDevelopRunner
         if (recordStep)
             Record(jobFolderPath, project, jobId, integrationBranch, result, preMainResult,
                 preDevelopResult, approvedPushSha, startedAt, expectedAttempt);
-        if (raiseIntervention)
+        if (raiseIntervention && failureCode != AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible)
             await MaybeRaiseInterventionAsync(project, jobId, watchPath, result,
                 preMainResult, preDevelopResult, startedAt, ct).ConfigureAwait(false);
         return result;
@@ -1344,6 +1432,8 @@ public sealed partial class MergeIntoDevelopRunner
             || result.Outcome == MergeIntoIntegrationOutcome.BlockedFailingArea
             || result.FailureCode is AcceptedIntegrationFailureCodes.GitCredentialUnavailable
                 or AcceptedIntegrationFailureCodes.GitCommandTimeout
+            || result.FailureCode == AcceptedIntegrationFailureCodes.RebaseAttributionFailed
+                && RemoteDeliveryParkReason.ReplayableRebaseAttribution(result.Error) is not null
             || _failureInterventions is null
             || _taskScanner is null
             || _projectSettings is null)
@@ -1453,21 +1543,19 @@ public sealed partial class MergeIntoDevelopRunner
             && _taskMutations is not null)
         {
             attributionHandled = true;
-            if (!_taskMutations.RecordMechanicalRebaseOnFolder(
-                    jobFolderPath,
-                    developMerge.RebasedCommits,
-                    seedEmptyChainFor: ReviewSubjectStore.Read(jobFolderPath)))
+            var (write, attempts) = await PersistMechanicalRebaseAttributionAsync(
+                jobId, jobFolderPath, developMerge.RebasedCommits,
+                ReviewSubjectStore.Read(jobFolderPath)).ConfigureAwait(false);
+            if (!write.Persisted)
             {
                 var rollback = string.IsNullOrWhiteSpace(developMerge.PreviousIntegrationSha)
                     ? null
                     : _git.ResetIntegrationBranch(repoRoot, workBranch, developMerge.PreviousIntegrationSha);
-                var detail = rollback?.Success == true
-                    ? "Mechanical rebase attribution could not be persisted; develop was rolled back and main remained unchanged."
-                    : $"Mechanical rebase attribution could not be persisted and develop rollback failed ({rollback?.Error ?? "missing rollback anchor"}); manual repair is required.";
                 return new(
                     MergeIntoIntegrationResult.Failed(
                         AcceptedIntegrationFailureCodes.RebaseAttributionFailed,
-                        detail),
+                        RebaseAttributionFailure(write, attempts,
+                            "develop was rolled back and main remained unchanged", rollback)),
                     null,
                     preDevelopGate,
                     null,
@@ -2006,6 +2094,9 @@ public sealed partial class MergeIntoDevelopRunner
         var outcome = gate.FailureKind == BuildTestGateFailureKind.Environment
             ? MergeIntoIntegrationOutcome.GateEnvironmentFailure
             : MergeIntoIntegrationOutcome.GateFailed;
+        if (gate.ProjectDefinitionIncompatible)
+            return (MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible,
+                gate.Reason + (reset.Success ? "" : $" Rolling {integrationBranch} back failed: {reset.Error}.")), gate);
         var error = reset.Success
             ? $"The build gate blocked the merge into {integrationBranch}: {gate.Reason}. " +
               (outcome == MergeIntoIntegrationOutcome.GateEnvironmentFailure
@@ -2030,14 +2121,72 @@ public sealed partial class MergeIntoDevelopRunner
             || InvalidNetChangeGate(merge, sha, gate);
 
     private void SettleGateHandoff(string folder, IntegrationGateJournalEntry? journal,
-        RefMutationLeaseService.Lease? lease)
+        RefMutationLeaseService.Lease? lease, string reason)
     {
         if (lease is null || journal is not { Handoff: { } handoff, Owner: { } owner }
             || !RefMutationLeaseService.OwnsHandoff(lease, owner, handoff.RefFence)) return;
+        IntegrationHandoffDecisions.Log(_logger, journal, handoff, "release", reason);
         IntegrationGateJournal.RecordHandoff(folder, owner, handoff with { Acknowledged = true });
         RefMutationLeaseService.ReleaseHandoff(lease, owner, handoff.RefFence);
         _interruptedGateRecovery?.ReleaseHandoffEvidence(handoff);
         IntegrationGateJournal.ClearOwned(folder, owner);
+    }
+
+    /// <summary>
+    /// AGT-4749: a publication after the gate that returned a definite failure
+    /// (runtime compatibility held, unavailable or incompatible, a rejected push,
+    /// a push error) ends the handoff. The failure is recorded first, so a process
+    /// that stops here is settled by recovery and never replayed. Then the
+    /// unpublished merge is rolled back under the rollback obligation and the
+    /// handoff is released, so develop stays open for the next delivery. A merge
+    /// origin already carries stays. A failed reset keeps the handoff with the
+    /// obligation, and recovery repeats the rollback.
+    /// </summary>
+    private MergeIntoIntegrationResult SettleFailedHandoffPublication(string repoRoot, string branch,
+        string custodyFolder, IntegrationGateJournalEntry custody, RefMutationLeaseService.Lease lease,
+        GitPushResult push, MergeIntoIntegrationResult result)
+    {
+        if (custody is not { Handoff: { } handoff, Owner: { } owner, GatedSha: { } gatedSha }
+            || !RefMutationLeaseService.OwnsHandoff(lease, owner, handoff.RefFence))
+            return result;
+        var failed = handoff with { PublicationFailure = push.Status };
+        IntegrationGateJournal.RecordHandoff(custodyFolder, owner, failed);
+        AfterHandoffPublicationFailureForTesting?.Invoke();
+        var failedCustody = custody with { Handoff = failed };
+        var reason = "publication-failed:" + push.Status;
+        var released = $"the integration handoff (owner {owner}, fence "
+            + $"{handoff.RefFence.ToString(System.Globalization.CultureInfo.InvariantCulture)}) was released.";
+        if (!string.Equals(_git.GetBranchTip(repoRoot, _git.IntegrationBaseRef(repoRoot, branch)),
+                gatedSha, StringComparison.OrdinalIgnoreCase)
+            || _git.CheckPublishedDelivery(repoRoot, branch, gatedSha, exactCommit: true)
+                == PublishedDeliveryContainment.Contained)
+        {
+            SettleGateHandoff(custodyFolder, failedCustody, lease, reason);
+            return result with { Error = $"{result.Error} The gated merge is off the lane or already on origin; {released}" };
+        }
+        IntegrationGateJournal.RequireRollbackOwned(custodyFolder, owner);
+        var reset = custody.PreMergeTip is { } anchor
+            ? _git.ResetIntegrationBranch(repoRoot, branch, anchor)
+            : null;
+        if (reset is not { Success: true })
+        {
+            IntegrationHandoffDecisions.Log(_logger, failedCustody, failed, "keep", reason + ":rollback-failed",
+                reset?.Error ?? "missing pre-merge tip");
+            return result with
+            {
+                Error = $"{result.Error} Rolling {branch} back to {Short(custody.PreMergeTip ?? "unknown")} failed "
+                    + $"({reset?.Error ?? "missing pre-merge tip"}); the integration handoff (owner {owner}, fence "
+                    + $"{handoff.RefFence.ToString(System.Globalization.CultureInfo.InvariantCulture)}) stays held "
+                    + "until interrupted-gate recovery completes the rollback.",
+            };
+        }
+        IntegrationGateJournal.CompleteRollbackOwned(custodyFolder, owner);
+        SettleGateHandoff(custodyFolder, failedCustody, lease, reason);
+        return result with
+        {
+            Error = $"{result.Error} {branch} was rolled back to {Short(custody.PreMergeTip!)}, nothing was "
+                + $"published, and {released}",
+        };
     }
 
     private static BuildTestGateResult UnresolvedPublicationPaths(string sha)
@@ -2503,7 +2652,9 @@ public sealed partial class MergeIntoDevelopRunner
     /// the transport recovery read every gate path alike instead of an Error.
     /// </summary>
     internal static MergeIntoIntegrationResult PreMainGateBlocked(BuildTestGateResult gate, string error)
-        => gate.FailureKind == BuildTestGateFailureKind.Environment
+        => gate.ProjectDefinitionIncompatible
+            ? MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible, error)
+            : gate.FailureKind == BuildTestGateFailureKind.Environment
             ? MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.GateEnvironmentFailure, error: error)
             : MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.BuildGateFailed, error);
 
@@ -2544,7 +2695,8 @@ public sealed partial class MergeIntoDevelopRunner
         string repoRoot,
         IReadOnlyDictionary<string, string> anchors,
         out bool rolledBack,
-        bool preservePublishedCommits = false)
+        bool preservePublishedCommits = false,
+        string? refusal = null)
     {
         var failures = new List<string>();
         foreach (var (anchoredBranch, anchorSha) in anchors)
@@ -2561,11 +2713,37 @@ public sealed partial class MergeIntoDevelopRunner
             if (!reset.Success) failures.Add($"{anchoredBranch}: {reset.Error ?? "reset failed"}");
         }
         rolledBack = failures.Count == 0;
+        var reason = refusal ?? $"{SupersededReviewGenerationError}: a successor review owns the task";
         return MergeIntoIntegrationResult.Of(
             MergeIntoIntegrationOutcome.Error,
             error: failures.Count == 0
-                ? $"{SupersededReviewGenerationError}: a successor review owns the task; the unpublished merge was rolled back and nothing was pushed."
-                : $"{SupersededReviewGenerationError}: a successor review owns the task and the unpublished merge rollback failed ({string.Join("; ", failures)}); manual repair is required.");
+                ? $"{reason}; the unpublished merge was rolled back and nothing was pushed."
+                : $"{reason} and the unpublished merge rollback failed ({string.Join("; ", failures)}); manual repair is required.");
+    }
+
+    private MergeIntoIntegrationResult RefuseCompatibilityPublication(string repoRoot,
+        IReadOnlyDictionary<string, string> anchors, string status, string? detail)
+        => RollBackSupersededPublication(repoRoot, anchors, out _, preservePublishedCommits: true,
+            refusal: $"Publication refused ({status}). {detail?.TrimEnd('.')}") with
+        {
+            FailureCode = status == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible
+                || status == AcceptedIntegrationFailureCodes.BuildGateFailed
+                ? status : AcceptedIntegrationFailureCodes.IntegrationPushBlocked,
+        };
+
+    private async Task<(string Status, string? Detail)?> CheckLocalMergeDefinitionAsync(string root,
+        string target, string? before, string candidate)
+    {
+        if (_git.HasOriginRemote(root))
+        {
+            var result = await _git.VerifyRuntimeAssetPublicationAsync(
+                root, target, before, candidate, CancellationToken.None).ConfigureAwait(false);
+            return result.Allowed ? null : (result.Status, result.Detail);
+        }
+        var refusal = RepositoryFileCompatibility.LocalDefinitionRefusal(_git, root, candidate);
+        if (refusal is null) return null;
+        return (ProjectDefinitionIssueText.IsCompatibilityRefusal(refusal)
+            ? ProjectDefinitionIssueText.Incompatibility : AcceptedIntegrationFailureCodes.BuildGateFailed, refusal);
     }
 
     /// <summary>
@@ -3071,6 +3249,9 @@ public sealed partial class MergeIntoDevelopRunner
         if (result.Status == "sha-not-on-branch"
             && AcceptedIntegrationFailurePolicy.DescribeApprovedMergeOffLane(result.Error) is { } offLane)
             return (PipelineStepStatus.Failed, "error", offLane, result.Error);
+
+        if (result.Status == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible)
+            return (PipelineStepStatus.Failed, result.Status, result.Error ?? ProjectDefinitionIssueText.CompatibilityRecovery, null);
 
         return (PipelineStepStatus.Failed, "error", $"Push of the integration branch to origin failed ({result.Status}).", result.Error);
     }

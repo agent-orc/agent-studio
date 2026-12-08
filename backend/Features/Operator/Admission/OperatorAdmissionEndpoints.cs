@@ -118,6 +118,12 @@ internal static class OperatorAdmissionEndpoints
                     approval = redeemed;
                     approver = by;
                 }
+                // AGT-4747: at level free the Owner's level stands in for a per-request
+                // approval; the route change names the Owner who delegated the token or session.
+                else if (owner is null && policy is { Admitted: true, ApprovalId: null, Level: OperatorConfirmationLevels.Free,
+                    Operation.Id: OperatorOperationIds.RouteRequestApply }
+                    && ctx.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is ServiceAccountPrincipal delegated)
+                    approver = delegated.Operator?.OwnerId ?? delegated.CreatedBy;
                 if (approver is null) return Task.FromResult(Results.StatusCode(403));
                 var result = service.Apply(scope, id, operation, confirmation, approver, approval, owner, ctx.RequestAborted);
                 return Task.FromResult(Results.Json(result, statusCode: result.Status == "applied" ? 200 : 409));

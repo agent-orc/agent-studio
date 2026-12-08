@@ -421,7 +421,7 @@ describe('ProjectTokenUsagePanelComponent request ownership', () => {
     const error = host.querySelector('[data-testid="drill-error"]');
     expect(error?.textContent).toContain('Could not load task token usage.');
     expect(host.textContent).not.toContain('private transport detail');
-    (error?.querySelector('button') as HTMLButtonElement).click();
+    (error!.querySelector('button') as HTMLButtonElement).click();
     fixture.detectChanges();
     request('job/b').flush({ jobId: 'b', title: 'Task B', runs: [] });
     fixture.detectChanges();
@@ -455,7 +455,7 @@ describe('ProjectTokenUsagePanelComponent request ownership', () => {
         'pipeline-cost': 'pipeline-cost-empty' };
       const emptyId = emptyIds[failed];
       expect(host.querySelector(`[data-testid="${emptyId}"]`)).toBeNull();
-      (error?.querySelector('button') as HTMLButtonElement).click();
+      (error!.querySelector('button') as HTMLButtonElement).click();
       fixture.detectChanges();
       expect(component.loading()).toBe(true);
       expect(host.querySelector(`[data-testid="${failed}-error"]`)).toBeNull();

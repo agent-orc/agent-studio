@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using AgentStudio.Shared;
 using AgentStudio.Host;
 using AgentStudio.Projects;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.Security;
@@ -36,6 +37,24 @@ internal static class PostMergeWindowClaims
         => host.Capabilities.Any(capability => capability.Key == CapabilityProtocol.CodingExecutor && capability.Identity == "coding")
            && host.Capabilities.Any(capability => capability.Key == CapabilityProtocol.CodingPostMerge
                && capability.IsFresh && capability.AdvertisedStatus == "ready");
+
+    /// <summary>
+    /// AGT-4760: the test envelope the host's post-merge capability measured, or null for a runner
+    /// that does not report it. AGT-4738: a refusal reason may follow the envelope after a separator.
+    /// </summary>
+    public static string? AdvertisedEnvelope(RunnerCapabilitySnapshotDto host)
+        => host.Capabilities.FirstOrDefault(capability => capability.Key == CapabilityProtocol.CodingPostMerge)?.Detail
+            is { } detail && detail.StartsWith(PostMergeEnvironmentFaultPolicy.CapabilityDetailPrefix, StringComparison.Ordinal)
+                ? detail[PostMergeEnvironmentFaultPolicy.CapabilityDetailPrefix.Length..]
+                    .Split(PostMergeEnvironmentFaultPolicy.CapabilityDetailSeparator, 2)[0] : null;
+
+    /// <summary>
+    /// AGT-4760: a host that cannot build the reference envelope only observes and places windows.
+    /// Without a measurement its latest receipt in this project decides.
+    /// </summary>
+    public static bool MayExecute(RunnerCapabilitySnapshotDto host, PostMergeProjectState state)
+        => MonolithTransitionAdapter.PostMergeHostMayExecute(AdvertisedEnvelope(host),
+            state.Runs.LastOrDefault(run => run.ExecutionHost == host.HostId && run.Envelope is not null)?.Envelope?.CgroupKind);
 
     public static bool EnvelopeUnavailable(RunnerCapabilitySnapshotDto host)
         => host.Capabilities.Any(capability => capability.Key == CapabilityProtocol.CodingPostMerge
@@ -154,12 +173,13 @@ internal static class PostMergeWindowClaims
             || request.LoadPerCore is { } load && (!double.IsFinite(load) || load < 0))
             return RefuseClaim(context, "Claim does not match the discovered target or probe requirements.");
 
+        var state = store.Read(project.Id);
         var codingHasCapacity = !request.PlacementOnly && host.Telemetry?.ClaimLoadGate?.State != "closed"
+            && MayExecute(host, state)
             && MonolithTransitionAdapter.PostMergeHostHasCapacity(occupied, slots, request.LoadPerCore, PostMergeClaimProtocol.MaxLoadPerCore);
         var canObserveAndPlace = !codingHasCapacity
             && (request.PlacementOnly || (await gates.PostMergeHostsAsync(ct)).Gate);
         var now = clock.GetUtcNow();
-        var state = store.Read(project.Id);
         var active = state.ActiveRun;
         var custody = active is null ? null : store.ReadCustody(project.Id);
         var previous = store.ReadGrant(project.Id);

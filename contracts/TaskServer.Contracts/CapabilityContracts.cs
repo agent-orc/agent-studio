@@ -204,14 +204,40 @@ public sealed record OneShotClaimRouteConditionDto(
     int StatusCode,
     string? Detail);
 
-/// <summary>Current coding claim admission, observed by the runner process.</summary>
+/// <summary>
+/// Current claim admission, observed by the runner process. Coding roles close
+/// it after sustained high load; review roles check it before each claim.
+/// <c>ThresholdSource</c> (AGT-4781) is <c>central</c> when the threshold is the
+/// runner record's value and <c>bootstrap</c> when it is the host's
+/// <c>RUNNER_CLAIM_MAX_LOAD_PER_CORE</c>; older runners omit it.
+/// </summary>
 public sealed record ClaimLoadGateDto(
     string State,
     double LoadPerCore,
     double Threshold,
     long SustainedSeconds,
     DateTime? Since,
-    int ActiveSlots);
+    int ActiveSlots,
+    string? ThresholdSource = null);
+
+/// <summary>
+/// AGT-4781: the central claim load threshold of one runner record, carried on
+/// every coding poll answer and capability advertisement answer. Present means
+/// the server states the policy: <c>MaxLoadPerCore</c> null means the record has
+/// no central value and the runner uses its bootstrap environment value. An
+/// absent object (older servers, the standalone Task Server) changes nothing.
+/// </summary>
+public sealed record CentralClaimLoadThresholdDto(double? MaxLoadPerCore);
+
+public static class ClaimLoadThresholds
+{
+    public const double Minimum = 0.1;
+    public const double Maximum = 100;
+    public const string Central = "central";
+    public const string Bootstrap = "bootstrap";
+
+    public static bool IsValid(double value) => double.IsFinite(value) && value is >= Minimum and <= Maximum;
+}
 
 /// <summary>
 /// One recorded claim gate transition for the Execution Hosts history.
@@ -454,7 +480,8 @@ public sealed record RunnerCapabilitySnapshotDto(
     IReadOnlyList<ReviewDaemonRestartDto>? ReviewRestarts = null,
     IReadOnlyList<HeldCapabilityDto>? HeldCapabilities = null,
     IReadOnlyList<string>? ProviderAuthorizationVetoes = null,
-    IReadOnlyList<PinnedCodingProviderReadinessDto>? PinnedCodingProviders = null);
+    IReadOnlyList<PinnedCodingProviderReadinessDto>? PinnedCodingProviders = null,
+    CentralClaimLoadThresholdDto? ClaimLoadThreshold = null);
 
 /// <summary>Admission evidence for an explicitly pinned CLI using its default model.</summary>
 public sealed record PinnedCodingProviderReadinessDto(string Provider, DateTime? ReadyUntil, string? Refusal);

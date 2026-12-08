@@ -33,6 +33,25 @@ public sealed record OperatorPolicyDecision(
     /// <summary>The Owner (user id) whose approval admitted this request (ES-2); set only on an admitted approval.</summary>
     public string? ApprovedBy { get; init; }
 
+    /// <summary>
+    /// The confirmation level that applied to an operator token or operator
+    /// session request (<see cref="OperatorConfirmationLevels"/>, AGT-4747);
+    /// <c>null</c> for a persona request, which keeps the tier path.
+    /// </summary>
+    public string? Level { get; init; }
+
+    /// <summary>A <c>free</c> operation of an operator token or session: admitted at once, audited.</summary>
+    public static OperatorPolicyDecision AdmitFree(OperatorOperation operation)
+        => new(true, null, operation, null, $"{operation.Id} admitted at confirmation level {OperatorConfirmationLevels.Free}.")
+        { Level = OperatorConfirmationLevels.Free };
+
+    /// <summary>A <c>click</c> or <c>second-factor</c> operation waits for the Owner's decision of this exact request.</summary>
+    public static OperatorPolicyDecision AwaitOwner(OperatorOperation operation, string level, string? approvalId = null)
+        => new(false, OperatorPolicyReasons.ApprovalRequired, operation, null,
+            $"{OperatorConfirmationLevels.Describe(operation.Id, level)} The Owner confirms this exact request in Studio"
+            + (level == OperatorConfirmationLevels.SecondFactor ? " with a second factor." : " with a click."))
+        { Level = level, ApprovalId = approvalId };
+
     public static OperatorPolicyDecision Admit(OperatorOperation operation, string? grantId = null)
         => new(true, null, operation, grantId, grantId is null ? $"{operation.Tier} {operation.Id} admitted."
             : $"{operation.Tier} {operation.Id} admitted under standing grant {grantId}.");

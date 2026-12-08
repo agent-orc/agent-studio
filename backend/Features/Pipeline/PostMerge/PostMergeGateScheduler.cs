@@ -111,7 +111,7 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
                         state = store.Read(project.Id);
                     }
                 }
-                if (state.PendingWindow is null && state.NightlyRequiredTipSha is null) continue;
+                if (state.PendingWindow is null && state.NightlyRequiredTipSha is null && state.FreshRun is null) continue;
                 var reason = !hosts.Gate && !hosts.Coding ? "no connected execution host"
                     : RemoteProjectRepositoryResolver.ResolveRepositoryUrl(project) is null ? "no repository configured"
                     : !TestingStrategies.ExpectsPostMergeRuns(TestingStrategies.Resolve(settings.Get(project.DisplayName)))

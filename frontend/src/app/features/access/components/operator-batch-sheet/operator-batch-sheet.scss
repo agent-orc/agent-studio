@@ -8,6 +8,8 @@
 .batch-sheet p, .batch-sheet__footer p { margin: 0; overflow-wrap: anywhere; }
 .batch-sheet__meta { display: grid; gap: var(--studio-spacing-1); }
 .batch-sheet__session { color: var(--studio-fg-muted); }
+.batch-sheet__stated span, .batch-sheet__result span { color: var(--studio-fg-muted); }
+.batch-sheet__all { padding-block: var(--studio-spacing-1); border-bottom: 1px solid var(--studio-border); }
 .batch-sheet__session summary { cursor: pointer; }
 .batch-sheet__items { list-style: none; padding: 0; margin: 0; }
 .batch-sheet__item { padding-block: var(--studio-spacing-3); border-bottom: 1px solid var(--studio-border); }

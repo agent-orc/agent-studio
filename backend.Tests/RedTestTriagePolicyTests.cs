@@ -45,6 +45,38 @@ public sealed class RedTestTriagePolicyTests
     }
 
     [Fact]
+    public void An_incident_that_holds_nothing_closes_after_two_standard_passes()
+    {
+        // AGT-4760: no quarantine and no stop, so no repair integration is required to close it.
+        var open = new RedTestTriageFacts("Test.Method", "backend-routine", RedTestCategory.Routine)
+        {
+            FirstResult = RedTestResult.Pass, IncidentOpen = true, EnvelopeCanary = RedTestResult.Pass,
+            LiftRuns = [new(RedTestResult.Fail, true, false), new(RedTestResult.Pass, true, false), new(RedTestResult.Pass, true, false)],
+        };
+        Assert.Contains(RedTestTriagePolicy.Decide(open).Decisions, d => d.Action == RedTestAction.ResolveIncident);
+        Assert.DoesNotContain(RedTestTriagePolicy.Decide(open with { LiftRuns = [new(RedTestResult.Pass, true, false),
+            new(RedTestResult.Pass, false, false)] }).Decisions, d => d.Action == RedTestAction.ResolveIncident);
+        Assert.DoesNotContain(RedTestTriagePolicy.Decide(open with { LineStopActive = true }).Decisions,
+            d => d.Action == RedTestAction.ResolveIncident);
+        Assert.DoesNotContain(RedTestTriagePolicy.Decide(open with { IncidentOpen = false }).Decisions,
+            d => d.Action == RedTestAction.ResolveIncident);
+        Assert.DoesNotContain(RedTestTriagePolicy.Decide(open with
+            { ActiveQuarantine = new(RedTestQuarantineKind.Held, TimeSpan.FromHours(1), 0) }).Decisions,
+            d => d.Action == RedTestAction.ResolveIncident);
+    }
+
+    [Fact]
+    public void A_line_stop_names_the_reference_envelope_only_when_it_was_confirmed()
+    {
+        var baseFailure = Regression with { Category = RedTestCategory.Base };
+        Assert.Contains("in the reference envelope", RedTestTriagePolicy.Decide(baseFailure).Decisions
+            .Single(d => d.Action == RedTestAction.LineStop).Reason);
+        var unmeasured = RedTestTriagePolicy.Decide(baseFailure with { BuildOrPrepareFailure = true,
+            FingerprintMatchesReference = null }).Decisions.Single(d => d.Action == RedTestAction.LineStop);
+        Assert.DoesNotContain("in the reference envelope", unmeasured.Reason);
+    }
+
+    [Fact]
     public void Failed_canary_precedes_attribution_and_never_stops_the_line()
     {
         var decision = RedTestTriagePolicy.Decide(Regression with { Category = RedTestCategory.Base,

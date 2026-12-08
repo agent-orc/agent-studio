@@ -212,7 +212,8 @@ public sealed record RunSpecDto(
     string? TaskTitle = null,
     bool AllowWebAccess = false,
     int? StatusCommandIntervalSeconds = null,
-    string? TaskSummary = null);
+    string? TaskSummary = null,
+    AgentStudio.TaskServer.Contracts.CommitCoAuthor? CommitCoAuthor = null);
 
 /// <summary>Result of one daemon pickup poll.</summary>
 public sealed record RunnerClaimResponse(
@@ -251,7 +252,10 @@ public sealed record RunnerClaimResponse(
     // AGT-3056: why the base was recorded. A runner treats a
     // "review-fix-round" base as the only correct start of the round and fails
     // the preparation instead of falling back to the integration branch.
-    string? ContinuationBaseReason = null);
+    string? ContinuationBaseReason = null,
+    // AGT-4781: the runner record's claim load threshold, echoed on every poll
+    // so the daemon adopts a change without a restart.
+    AgentStudio.TaskServer.Contracts.CentralClaimLoadThresholdDto? ClaimLoadThreshold = null);
 
 /// <summary>
 /// Fenced handoff from a standalone runner after its CLI exits. This is a

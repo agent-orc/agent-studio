@@ -4,9 +4,9 @@
   "title": "September Dossier review, round 2",
   "summary": "Reconciles six integrated cluster reviews into a complete 62-Dossier September matrix, a North star current-map proposal, metadata repairs, and an operator decision register.",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "archived",
   "phase": "decision-ready",
-  "updatedAt": "2026-10-03T14:52:52Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-2900"
   ],
@@ -26,5 +26,22 @@
   ],
   "key": "AGT-W72",
   "tags": [],
-  "taggingStatus": "tags-proposed"
+  "taggingStatus": "tags-proposed",
+  "statusReason": "Dated September 2026 Dossier review; its matrix and register no longer describe the catalogue, and the December cleanup AGT-4757 (docs/operations/dossier-cleanup-2026-12/) replaces it (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "historical",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Round 2 of the September review (AGT-2900). The North star current map it asked for exists (nordstern section 9); the other two slices (carry into AGT-W53, review metadata repair) are not found as separate cards. The December cleanup AGT-4757 re-reviews every Dossier and supersedes this matrix."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "historical",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Round 2 of the September review (AGT-2900). The North star current map it asked for exists (nordstern section 9); the other two slices (carry into AGT-W53, review metadata repair) are not found as separate cards. The December cleanup AGT-4757 re-reviews every Dossier and supersedes this matrix."
+    }
+  ]
 }

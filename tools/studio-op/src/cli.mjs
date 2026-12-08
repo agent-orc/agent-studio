@@ -15,7 +15,7 @@ export const VERSION = '1.0.0';
 export const CONFIG_FILE = 'studio-op.json';
 export const DEFAULT_URL = 'http://127.0.0.1:5031';
 const CONFIG_KEYS = new Set(['url', 'credential', 'clientId', 'hardwareDeviceKeys', 'tokenFile']);
-const GROUPS = { auth: ['status'], deploy: ['plan'], host: ['drain', 'status', 'resume'], log: ['append'], magazine: ['publish'], routing: ['drill', 'set-step'] };
+const GROUPS = { auth: ['status'], deploy: ['plan'], host: ['drain', 'status', 'resume', 'set', 'reprobe'], log: ['append'], magazine: ['publish'], 'post-merge': ['lift-stop', 'run-again'], routing: ['drill', 'set-step'] };
 
 /** Splits argv into the command name and its arguments. */
 function commandOf(argv) {
@@ -28,6 +28,11 @@ function commandOf(argv) {
     return { name: `${first} ${second ?? ''}`.trim(), rest: argv.slice(2) };
   }
   return { name: first, rest: argv.slice(1) };
+}
+
+/** The origin of a URL; an unparsable value stays as written so a comparison fails and names it. */
+function originOf(value) {
+  try { return new URL(value).origin; } catch { return value; }
 }
 
 function readConfig(directory, explicitFile) {
@@ -63,7 +68,9 @@ export function helpText() {
     'Token: STUDIO_OP_TOKEN, AGENT_STUDIO_API_TOKEN, --token-file <path>, or the default owner-only file.',
     'or operator-session when studio-op.json sets "credential": "operator-session".',
     'studio-op login writes operator-session after the Owner confirms the sign-in in Studio.',
-    'Origin: --url, STUDIO_OP_URL, or --config <path> with url and tokenFile.',
+    'Origin: "url" in studio-op.json (or --config <path>); --url and STUDIO_OP_URL may only repeat it.',
+    'Owner confirmation: a request at level click or second-factor prints its link at once and exits 12;',
+    '--wait waits for the Owner and repeats the exact request once it is approved.',
     'Exit codes and setup: docs/operations/setup/studio-op.md',
   ].join('\n');
 }
@@ -103,10 +110,16 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
       ? readCredential({ home, config })
       : envToken ? { token: envToken.trim(), kind: 'api-token', name: 'environment' } : readCredential({ home, config });
     if (credential) output.protect(credential.token);
+    // A credential is sent only to the origin it belongs to: the one login recorded beside the session, else the config
+    // url. --url and STUDIO_OP_URL may only repeat it. Login records its origin, so it signs in only to the config url.
+    const configuredOrigin = originOf(config.url ?? DEFAULT_URL);
+    if (credential) credential.origin = credential.origin ? originOf(credential.origin) : configuredOrigin;
+    const origin = credential?.origin ?? (name === 'login' ? configuredOrigin : null);
     let client = null;
     let clientError = null;
     try {
-      client = new StudioClient({ url, credential, clientId: config.clientId ?? 'local-default', anonymous: !!command.anonymous, configDir });
+      client = new StudioClient({ url, credential, clientId: config.clientId ?? 'local-default', anonymous: !!command.anonymous, configDir,
+        origin, notify: text => output.note(text), waitForApproval: !!options.wait });
     }
     catch (error) {
       // auth status reports a missing or misplaced credential instead of failing on it.
@@ -120,7 +133,8 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
     return result.exitCode ?? EXIT.OK;
   } catch (error) {
     if (error instanceof CredentialError) {
-      output.error(name, { code: error.code, message: error.message, exitCode: EXIT.CREDENTIAL });
+      output.error(name, { code: error.code, message: error.message, exitCode: EXIT.CREDENTIAL },
+        name === 'auth status' && error.credential ? { credential: error.credential } : {});
       return EXIT.CREDENTIAL;
     }
     if (error instanceof OperationError) {

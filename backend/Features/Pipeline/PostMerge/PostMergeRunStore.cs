@@ -165,6 +165,73 @@ public sealed class PostMergeRunStore
         }
     }
 
+    /// <summary>
+    /// AGT-4760: asks for one more measurement of the newest known develop tip, even when that tip
+    /// already has a receipt. A pending window keeps its observation; otherwise one is opened so
+    /// gate placement sees the request.
+    /// </summary>
+    public PostMergeProjectState RequestFreshRun(string projectId, string requestedBy, string reason,
+        DateTimeOffset now, string? liftedRunId = null)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            state = WithFreshRun(state, requestedBy, reason, now, liftedRunId);
+            WriteLocked(projectId, state);
+            return state;
+        }
+    }
+
+    /// <summary>
+    /// AGT-4760: the owner's "Lift develop stop: environment fault". In one write it records the
+    /// lift, marks the run as an environment fault, resolves the incidents that sustained the
+    /// stop, clears the stop and requests a fresh measurement. The red receipt stays unchanged.
+    /// Returns null with a refusal code when the lift does not apply to the current state.
+    /// </summary>
+    internal (PostMergeProjectState? State, string? Refusal) LiftEnvironmentStop(string projectId, string? runId,
+        string actor, string reason, string? approvedBy, string? approvalId, DateTimeOffset now,
+        Func<PostMergeProjectState, PostMergeRunRecord, PostMergeIncident, bool> sustainsStop)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            var latestRed = state.Runs.LastOrDefault(item => item.Status == "red");
+            var run = runId is null ? latestRed : state.Runs.LastOrDefault(item => item.Id == runId);
+            var refusal = MonolithTransitionAdapter.PostMergeStopLiftRefusal(
+                state.LineStop is not null || state.DevelopState == "red", run?.Status,
+                run is not null && latestRed is not null && latestRed.Id != run.Id);
+            if (refusal is not null) return (null, refusal);
+            var resolved = new List<string>();
+            var incidents = (state.Incidents ?? []).Select(item =>
+            {
+                if (item.ResolvedAtUtc is not null || !sustainsStop(state, run!, item)) return item;
+                resolved.Add(item.Fingerprint);
+                return item with { ResolvedAtUtc = now };
+            }).ToArray();
+            var lift = new PostMergeStopLift(run!.Id, run.TipSha, state.LineStop, actor, reason, now)
+                { ApprovedBy = approvedBy, ApprovalId = approvalId, ResolvedIncidents = resolved };
+            state = WithFreshRun(state with
+            {
+                DevelopState = "inconclusive", LineStop = null, InconclusiveRunId = run.Id, Incidents = incidents,
+                StopLifts = [.. state.StopLifts.TakeLast(63), lift],
+            }, actor, reason, now, run.Id);
+            WriteLocked(projectId, state);
+            return (state, null);
+        }
+    }
+
+    private static PostMergeProjectState WithFreshRun(PostMergeProjectState state, string requestedBy, string reason,
+        DateTimeOffset now, string? liftedRunId)
+    {
+        var tip = state.PendingWindow?.TipSha ?? state.LastWindowTipSha ?? state.Runs.LastOrDefault()?.TipSha
+            ?? throw new InvalidOperationException("No develop tip has been observed yet.");
+        return state with
+        {
+            FreshRun = new(tip, now, requestedBy, reason) { LiftedRunId = liftedRunId },
+            PendingWindow = state.PendingWindow ?? new(tip, now, now, state.WindowMinutes ?? 30, null),
+        };
+    }
+
     public void SetGateSubject(string projectId, string? subjectId)
     {
         lock (_gate) WriteLocked(projectId, ReadLocked(projectId) with { GateSubjectId = subjectId },
@@ -280,6 +347,9 @@ public sealed class PostMergeRunStore
                         && new PostMergeVerification(requiredTip, "nightly").IsMeasuredBy(run)
                             ? null : state.NightlyRequiredTipSha,
                     ActiveRun = null,
+                    // AGT-4760: the first measurement started after a fresh-run request answers it.
+                    FreshRun = state.FreshRun is { } fresh && run.StartedAtUtc >= fresh.RequestedAtUtc
+                        ? null : state.FreshRun,
                     FlakyHistory = [.. (state.FlakyHistory ?? [])
                         .Where(item => item.AtUtc >= run.FinishedAtUtc.Value.AddDays(-14)),
                         .. (missingEnvelope ? [] : run.FlakyTests).Select(test => new PostMergeFlakyOccurrence(test, run.Id,
