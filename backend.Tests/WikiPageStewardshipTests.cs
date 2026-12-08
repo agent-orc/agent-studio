@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+using AgentStudio.Areas;
 using AgentStudio.Personas;
 
 using Microsoft.Extensions.Configuration;
@@ -270,6 +271,39 @@ public sealed class WikiPageStewardshipTests : IDisposable
         Assert.Equal("guide", rules.KindFor("operations/setup/install.md"));
         Assert.Equal("decision", rules.KindFor("system/architecture/decisions/adr-archive.md"));
         Assert.Equal("plan", rules.KindFor("concepts/proposals/x.md"));
+    }
+
+    // Owner decision E18 (AGT-4789): one Guide per area, owned by the area's persona.
+    [Theory]
+    [InlineData("execution-and-runner", "reliability-engineer")]
+    [InlineData("delivery-chain", "fleet-operator")]
+    [InlineData("gates-and-review", "quality-lead")]
+    [InlineData("observation", "reliability-engineer")]
+    [InlineData("task-and-board-ui", "queue-keeper")]
+    [InlineData("dossiers-and-documentation", "documentation-editor")]
+    [InlineData("websites", "product-manager")]
+    [InlineData("retention", "operations-warden")]
+    [InlineData("token-economy", "cost-controller")]
+    public void Every_area_guide_is_a_guide_owned_by_the_area_persona(string areaId, string owner)
+    {
+        var root = AgentStudio.TestSupport.RepositoryRoot.Find();
+        var rules = WikiPageRules.Parse(File.ReadAllText(
+            Path.Combine(root, WikiPageRules.RepositoryPath.Replace('/', Path.DirectorySeparatorChar))));
+        var relPath = $"areas/{areaId}/guide.md";
+        var source = Path.Combine(root, "docs", "areas", areaId, "guide.md");
+        var sidecar = JsonNode.Parse(File.ReadAllText(source + ".meta.json"))!;
+
+        Assert.Contains(AreaTaxonomy.ProductDefaults, area => area.Id == areaId);
+        Assert.Equal("guide", rules.KindFor(relPath));
+        Assert.Equal((owner, WikiStewardshipSources.FolderRule), rules.OwnerFor(relPath));
+        Assert.Equal($"docs/{relPath}", sidecar["source"]!["path"]!.GetValue<string>());
+        Assert.Equal("guide", sidecar["kind"]!.GetValue<string>());
+        Assert.Equal(owner, sidecar["owner"]!.GetValue<string>());
+        var personas = new PersonaCatalogue();
+        Assert.All(sidecar["contributors"]!.AsArray(), contributor =>
+            Assert.True(personas.Find(contributor!.GetValue<string>()) != null, $"Unknown persona '{contributor}'."));
+        Assert.Equal(sidecar["source"]!["fingerprint"]!["hash"]!.GetValue<string>(),
+            WikiCompanionStore.Fingerprint(File.ReadAllText(source)).Hash);
     }
 
     [Fact]
