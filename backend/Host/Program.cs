@@ -298,7 +298,7 @@ HostStartupConfiguration.ConfigureRequestBodyLimit(builder);
 // That turned a single faulted runner tick or hosted-service iteration into
 // a silent API-down event. Switch to Ignore so the offending service stops
 // in isolation and the rest of the API keeps serving while the per-tick
-// try/catch (TaskRunnerService) and the UnhandledException recorder above
+// try/catch (TaskRunnerService) and the UnhandledException recorder
 // surface the cause.
 builder.Services.Configure<HostOptions>(o =>
     o.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.Ignore);
@@ -373,9 +373,8 @@ if (hostTimeline.IsEnabled)
 var startupPhases = new StartupPhaseLog(hostTimeline, TimeProvider.System);
 builder.Services.AddSingleton<PublicDemoViewerSessionStore>();
 
-// Rolling backend file logger + crash marker (see Services/Diagnostics).
-// Built before WebApplication so the process-wide crash handlers below
-// can capture the very first throw, even if it lands during DI build.
+// Build the rolling logger and crash recorder before DI so production crash
+// handlers can capture exceptions before the host starts.
 builder.Services.Configure<BackendFileLoggerOptions>(
     builder.Configuration.GetSection(BackendFileLoggerOptions.SectionName));
 var fileLoggerOptions = new BackendFileLoggerOptions();
@@ -401,7 +400,9 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<ApiStallDetector>(
 // backend file logger is re-added explicitly and kept alive via Serilog's
 // writeToProviders below.
 builder.Logging.ClearProviders();
-builder.Logging.AddProvider(new BackendFileLoggerProvider(fileLogSink));
+// DI disposes the test provider even if the host fails to start. Production
+// ProcessExit diagnostics still need the sink after logger teardown.
+builder.Services.AddSingleton<ILoggerProvider>(_ => new BackendFileLoggerProvider(fileLogSink, ownsSink: underTestHost));
 
 // Route Microsoft.Extensions.Logging through Serilog with a Console sink.
 // writeToProviders:true keeps every registered MEL provider (the rolling
@@ -432,91 +433,13 @@ builder.Host.UseSerilog((context, services, configuration) =>
     preserveStaticLogger: underTestHost,
     writeToProviders: true);
 
-// Last-resort safety nets: an uncaught exception in a fire-and-forget Task
-// (e.g. CLI output streaming, SignalR fan-out) used to take down the whole API
-// silently with an empty stderr. Log them and persist a crash marker so the
-// next operator (or Layer 3 review) can find the cause without re-attaching.
-// Held in named delegates (not inline lambdas) so a test host can detach them
-// on shutdown - WebApplicationFactory<Program> re-runs this entry point on
-// every boot, and re-subscribing without ever unsubscribing leaked one handler
-// per boot, each pinned to that boot's since-deleted temp log directory. Every
-// body is wrapped: UnobservedTaskException is raised on the finalizer thread,
-// where an escaping exception is fatal, and even the fallback stderr write can
-// throw once the captured pipe is closed at teardown.
-EventHandler<UnobservedTaskExceptionEventArgs> onUnobservedTaskException = (_, e) =>
-{
-    try
-    {
-        crashRecorder.Record("UnobservedTaskException", e.Exception, isTerminating: false);
-        DiagnosticsConsole.Error($"[UnobservedTaskException] {e.Exception}");
-    }
-    catch (Exception ex) { DiagnosticsConsole.Error($"[UnobservedTaskException] handler failed: {ex.Message}"); }
-    // SetObserved only flips a flag on the args and never throws; it stays in a
-    // finally so the exception is marked observed even if Record faulted above.
-    finally { e.SetObserved(); }
-};
-UnhandledExceptionEventHandler onUnhandledException = (_, e) =>
-{
-    try
-    {
-        if (e.ExceptionObject is Exception ex)
-        {
-            crashRecorder.Record("UnhandledException", ex, isTerminating: e.IsTerminating);
-        }
-        DiagnosticsConsole.Error($"[UnhandledException] terminating={e.IsTerminating} {e.ExceptionObject}");
-    }
-    catch (Exception ex) { DiagnosticsConsole.Error($"[UnhandledException] handler failed: {ex.Message}"); }
-};
-
-// ProcessExit fires for any normal CLR teardown - Ctrl+C, parent shell exit,
-// SIGTERM, OS-initiated polite shutdown. It does NOT fire for hard kills
-// (Process.Kill from outside, TerminateProcess, native crash, OOM-killer).
-// By writing a small "shutdown marker" here we close the diagnostic gap:
-//   - marker present + last-crash.json absent  -> graceful shutdown
-//   - marker absent + last-crash.json present  -> managed exception killed it
-//   - both absent                              -> native / external kill (the
-//                                                 silent-disappearance case
-//                                                 we hit three times on
-//                                                 2026-05-15; this is the
-//                                                 signal that points us at
-//                                                 OS-level or Process.Kill-
-//                                                 from-parent investigations
-//                                                 rather than wasted time
-//                                                 grepping for managed throws).
-// The marker file lives next to last-crash.json so a future operator finds
-// both in one glance. Failure to write is intentionally swallowed - we are
-// already in the host's last-gasp window.
-EventHandler onProcessExit = (_, _) =>
-{
-    try
-    {
-        var dir = Path.GetFullPath(fileLoggerOptions.LogDirectory);
-        Directory.CreateDirectory(dir);
-        var path = Path.Combine(dir, "last-shutdown.json");
-        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new
-        {
-            capturedAt = DateTime.UtcNow.ToString("O"),
-            pid = Environment.ProcessId,
-            reason = "ProcessExit",
-        }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-    }
-    // Last-gasp teardown: log via stderr rather than Serilog, whose console
-    // sink may already be flushing/disposed during ProcessExit. DiagnosticsConsole
-    // swallows a broken pipe so the exit handler can never throw.
-    catch (Exception ex) { DiagnosticsConsole.Error($"[ProcessExit] shutdown-marker write failed: {ex}"); }
-    try { fileLogSink.WriteRaw($"{DateTime.UtcNow:O} INFO  Program ProcessExit fired (pid={Environment.ProcessId})"); }
-    catch (Exception ex) { DiagnosticsConsole.Error($"[ProcessExit] shutdown-marker log failed: {ex}"); }
-};
-// Permanent, never-detached safety net: guarantees every unobserved task
-// exception is marked observed so the finalizer thread can never rethrow it
-// (fatal when DOTNET_ThrowUnobservedTaskExceptions=1, which dev/CI hosts set).
-// The per-run handler below still records the exception; it is detached when a
-// test host stops, so this closes the window where no subscriber would call
-// SetObserved and a finalizing faulted task would abort the whole run.
+// Observing task exceptions is process-wide. File diagnostics belong to
+// each backend host. A test host subscribes only after it starts successfully.
 ProcessGlobalTaskSafety.EnsureUnobservedTaskExceptionsAreObserved();
-TaskScheduler.UnobservedTaskException += onUnobservedTaskException;
-AppDomain.CurrentDomain.UnhandledException += onUnhandledException;
-AppDomain.CurrentDomain.ProcessExit += onProcessExit;
+if (underTestHost)
+    builder.Services.AddSingleton(_ => new ProcessCrashHandlers(crashRecorder, fileLogSink));
+else
+    new ProcessCrashHandlers(crashRecorder, fileLogSink).Attach(observeProcessExit: true);
 
 // Boot-time silent-death detector. The handlers above can only witness a
 // *managed* death; a StackOverflowException, an OS OOM-kill, or a native PTY
@@ -561,6 +484,11 @@ builder.Services.AddOperatorKillSwitch();
 builder.Services.AddSecurityPosture();
 builder.Services.AddBreakGlassWindows();
 builder.Services.AddHostedService<AgentStudio.Diagnostics.LastSeenPersistenceService>();
+// AGT-4739: per-route call counts by caller class, seeded once from the audit log.
+builder.Services.AddSingleton<AgentStudio.Diagnostics.RouteUsageStore>();
+builder.Services.AddSingleton<AgentStudio.Diagnostics.RouteTemplateResolver>();
+builder.Services.AddSingleton<AgentStudio.Diagnostics.RouteUsageReportBuilder>();
+builder.Services.AddHostedService<AgentStudio.Diagnostics.RouteUsageService>();
 builder.Services.AddSingleton<IKeyEncryptionKeySource, ConfiguredKeyEncryptionKeySource>();
 builder.Services.AddHttpClient("secret-external", client => client.Timeout = TimeSpan.FromSeconds(10))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
@@ -966,6 +894,10 @@ builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensusServi
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.MemoryFootprintCensusService>());
 // AGT-4744: warns at 70 % of the API's memory limit, before an OutOfMemoryException.
 builder.Services.AddSingleton<AgentStudio.Diagnostics.ApiMemoryMonitor>();
+// AGT-4798: the byte-budgeted caches the memory monitor reports (ApiMemory:CacheBudgets).
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<GitService>());
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<BoardReadConcurrencyGate>());
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<AgentStudio.Search.GlobalSearchIndexes>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.ApiMemoryMonitor>());
 // Board card enrichment shared by the board routes and the persisted board
 // (Git facts S5): the persister writes the slim cards of each published
@@ -1076,6 +1008,10 @@ builder.Services.AddSingleton<VisualQaService>();
 builder.Services.AddSingleton<IVisualQaService>(provider => provider.GetRequiredService<VisualQaService>());
 builder.Services.AddSingleton<PromptReviewService>();
 builder.Services.AddSingleton<PromptAdminService>();
+// Instructions family (AGT-4787): one catalogue of prompts, skills, agent docs and charters.
+builder.Services.AddSingleton(_ => new AgentStudio.Instructions.InstructionOwnerMap());
+builder.Services.AddSingleton<AgentStudio.Instructions.InstructionHistoryService>();
+builder.Services.AddSingleton<AgentStudio.Instructions.InstructionCatalogService>();
 builder.Services.AddSingleton<TitleGenerationService>();
 builder.Services.AddSingleton<PromptEnhancementService>();
 builder.Services.AddSingleton<AgentStudio.AdHoc.AdHocUsageRecorder>();
@@ -1545,6 +1481,15 @@ builder.Services.AddSingleton<IntakeRunner>();
 builder.Services.AddSingleton<IAiOperatorEffect, IntakeRoutingEffect>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<IntakeHostedService>();
+// AGT-4727: the brief check on every entry into Ready. The entry hook writes a
+// pending record only while the worker runs; BriefCheck:Enabled=false turns
+// the check off on this host.
+builder.Services.AddSingleton<BriefCheckEntry>();
+builder.Services.AddSingleton<BriefCheckRunner>();
+builder.Services.AddSingleton<BriefCheckService>();
+builder.Services.AddSingleton<IAiOperatorEffect, BriefCheckRoutingEffect>();
+if (!publicDemoExecutionProfile)
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<BriefCheckService>());
 builder.Services.AddSingleton<AgentStudio.Pipeline.StudioRuntimeReaders>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<AgentStudio.Pipeline.RuntimeCompatibilityStartupCheck>();
@@ -1923,6 +1868,7 @@ builder.Services.AddHostedService<WikiPublicationSyncService>();
 builder.Services.AddSingleton<WikiSearchService>();
 builder.Services.AddSingleton<ProjectStyleGuideService>();
 builder.Services.AddSingleton<PromptEnrichmentService>();
+builder.Services.AddSingleton<CardWritingGuide>();
 builder.Services.AddSingleton<ManagedRepositoryMutationService>();
 builder.Services.AddSingleton<WorkbenchCatalogueService>();
 builder.Services.AddSingleton<DossierCardsService>();
@@ -2131,29 +2077,18 @@ startupPhases.Attach(app.Services.GetRequiredService<ILoggerFactory>().CreateLog
 // environment so CLI runs, build gates and project processes never inherit it.
 app.Services.GetRequiredService<IKeyEncryptionKeySource>();
 
+if (underTestHost)
+{
+    var crashHandlers = app.Services.GetRequiredService<ProcessCrashHandlers>();
+    app.Lifetime.ApplicationStopped.Register(crashHandlers.Dispose);
+    // Test process exit belongs to the suite's temp-root cleanup.
+    app.Lifetime.ApplicationStarted.Register(() => crashHandlers.Attach(observeProcessExit: false));
+}
+
 if (connectorProfile)
 {
     await app.RunConnectorProfileAsync();
     return;
-}
-
-// Under a test host, WebApplicationFactory<Program> boots this entry point once
-// per fixture and disposes the host at the end of each. Detach the process-
-// global crash handlers on stop so reboots don't accumulate a growing chain of
-// subscribers pinned to already-deleted temp log directories - that leak is what
-// put dozens of finalizer-thread callbacks onto dead paths (the "[BackendFileLogger]
-// WriteRaw failed: ... path not found" spam) and turned the crash-surface test's
-// GC.WaitForPendingFinalizers() into a host-crash risk. Production keeps them for
-// the whole process lifetime (the host stops only at real shutdown), so the
-// ProcessExit shutdown marker still gets written there.
-if (underTestHost)
-{
-    app.Lifetime.ApplicationStopped.Register(() =>
-    {
-        TaskScheduler.UnobservedTaskException -= onUnobservedTaskException;
-        AppDomain.CurrentDomain.UnhandledException -= onUnhandledException;
-        AppDomain.CurrentDomain.ProcessExit -= onProcessExit;
-    });
 }
 
 var networkedSecurityProfile = SecurityProfiles.IsNetworked(app.Configuration);
@@ -2197,6 +2132,10 @@ if (networkedSecurityProfile) app.UseStudioResponseHeaders();
 // same legacy handlers, guards, and security checks as before (AGT-2983).
 app.UseStudioV1LegacyRouteAlias(TaskServerPlaneProxy.IsConfigured(app.Configuration));
 app.UseRouting();
+// Count each request by its route template and caller class (AGT-4739). The
+// template comes from the endpoint routing selected; the caller class is read
+// after the access middleware below has run.
+app.UseMiddleware<AgentStudio.Diagnostics.RouteUsageMiddleware>();
 // Every matched GET runs in a Git read scope keyed by its route template, so
 // a read that starts Git outside the frozen S1 exceptions is counted, warned
 // and, in strict mode, rejected (AGT-3321).
@@ -2746,6 +2685,13 @@ watcher.OnJobChanged += _ => jobStatsMetadataCache.Invalidate();
 // the board response also projects generated sidecars, so the validator folds
 // in a counter over the raw path stream.
 app.Services.GetRequiredService<TaskSidecarGeneration>().Attach(watcher);
+// AGT-4800: archived card folders are not watched. A card the API restores
+// from the archive is watched again at once instead of at the next timed pass.
+app.Services.GetRequiredService<TaskChangeNotifier>().TaskMoved += move =>
+{
+    if (string.Equals(move.FromState, TaskStates.Archive, StringComparison.Ordinal))
+        _ = Task.Run(watcher.ReconcileArchivedCards);
+};
 
 // Central wiki read model: bind the process-wide cache and rebuild it eagerly
 // on debounced docs/ watcher events. All wiki endpoints then read an

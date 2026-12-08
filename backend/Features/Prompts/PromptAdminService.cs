@@ -86,6 +86,7 @@ public sealed class PromptAdminService
                 LastChangedAt = revision?.ChangedAt,
                 LastChangedSha = revision?.CommitSha,
                 LastReviewedAt = reviewMeta?.LastReviewedAt,
+                Owner = reviewMeta?.Owner,
                 ReviewStatus = reviewMeta?.Status,
                 ReviewFindingCount = reviewMeta?.Findings.Count ?? 0,
                 ProjectOverrideCount = matchingProjectOverrides.Count,
@@ -144,6 +145,8 @@ public sealed class PromptAdminService
                 hasOverride && sidecar?.BaseDefaultSha != null && defaultSha != null
                 && !string.Equals(sidecar.BaseDefaultSha, defaultSha, StringComparison.OrdinalIgnoreCase),
             OverrideUpdatedAt = hasOverride ? sidecar?.UpdatedAt : null,
+            Owner = reviewMeta?.Owner,
+            OverrideOwner = hasOverride ? sidecar?.Owner : null,
             Slots = RuntimePromptService.ExtractSlots(effective).ToList(),
             Usages = PromptUsageCatalog.For(name).ToList(),
             LastChangedAt = revision?.ChangedAt,
@@ -258,10 +261,15 @@ public sealed class PromptAdminService
         }
     }
 
-    /// <summary>Creates / replaces the override and records the default SHA it was based on.</summary>
-    public PromptDetail? SaveOverride(string name, string content)
+    /// <summary>
+    /// Creates / replaces the override and records the default SHA it was based
+    /// on. <paramref name="owner"/> records the override's own owner persona; null
+    /// keeps the owner an earlier save recorded.
+    /// </summary>
+    public PromptDetail? SaveOverride(string name, string content, string? owner = null)
     {
         if (!IsKnown(name)) return null;
+        var keptOwner = string.IsNullOrWhiteSpace(owner) ? ReadSidecar(name)?.Owner : owner.Trim();
         _prompts.WriteOverride(name, content);
         var defaultContent = _prompts.TryReadDefault(name);
         WriteSidecar(name, new PromptOverrideSidecar
@@ -269,6 +277,7 @@ public sealed class PromptAdminService
             BaseDefaultSha = defaultContent == null ? null : Sha(defaultContent),
             BaseDefaultContent = defaultContent,
             UpdatedAt = DateTimeOffset.UtcNow,
+            Owner = keptOwner,
         });
         return GetDetail(name);
     }
@@ -297,10 +306,15 @@ public sealed class PromptAdminService
             BaseDefaultSha = defaultContent == null ? null : Sha(defaultContent),
             BaseDefaultContent = defaultContent,
             UpdatedAt = DateTimeOffset.UtcNow,
+            Owner = ReadSidecar(name)?.Owner,
         });
         _logger.LogInformation("prompt-override-rebaselined template={Template}", name);
         return GetDetail(name);
     }
+
+    /// <summary>The application-wide override's sidecar (base SHA, edit time, own owner), or null.</summary>
+    internal PromptOverrideSidecar? ReadOverrideSidecar(string name) =>
+        IsSafeName(name) && _prompts.HasOverride(name) ? ReadSidecar(name) : null;
 
     private bool IsKnown(string name) =>
         IsSafeName(name)
@@ -415,6 +429,8 @@ public sealed class PromptCatalogItem
     public DateTimeOffset? LastChangedAt { get; set; }
     public string? LastChangedSha { get; set; }
     public DateTimeOffset? LastReviewedAt { get; set; }
+    /// <summary>Owner persona id from the review companion; null when unowned.</summary>
+    public string? Owner { get; set; }
     public string? ReviewStatus { get; set; }
     public int ReviewFindingCount { get; set; }
     public int ProjectOverrideCount { get; set; }
@@ -439,6 +455,10 @@ public sealed class PromptDetail
     public string? BaseDefaultSha { get; set; }
     public bool DefaultChangedSinceOverride { get; set; }
     public DateTimeOffset? OverrideUpdatedAt { get; set; }
+    /// <summary>Owner persona id of the shipped prompt, from its review companion.</summary>
+    public string? Owner { get; set; }
+    /// <summary>Owner recorded with the application-wide override; null means it keeps <see cref="Owner"/>.</summary>
+    public string? OverrideOwner { get; set; }
     public List<string> Slots { get; set; } = new();
     public List<PromptUsageRef> Usages { get; set; } = new();
     public DateTimeOffset? LastChangedAt { get; set; }
@@ -486,6 +506,7 @@ internal sealed class PromptOverrideSidecar
     public string? BaseDefaultSha { get; set; }
     public string? BaseDefaultContent { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
+    public string? Owner { get; set; }
 }
 
 /// <summary>

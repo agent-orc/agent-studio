@@ -287,6 +287,7 @@ public sealed class ManagedDatabaseBackupTests : IDisposable
 
         var card = Assert.Single(fixture.Cards());
         Assert.Equal(("Database backup overdue: Stage database orders", TaskStates.Backlog), (card.Title, card.State));
+        CardBriefAssert.HasSummaryAndSections(card);
         Assert.Contains(HealthAlerts.Tag, card.Tags);
         var alert = Assert.Single(fixture.Activity(), item => item.Topic == OrchestratorLogTopics.EnvironmentIncidentOpened);
         Assert.Equal((OrchestratorLogKinds.Alert, card.Id), (alert.Kind, alert.JobId));

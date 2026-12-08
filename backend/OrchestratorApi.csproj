@@ -178,6 +178,8 @@
     <EmbeddedResource Include="Policies\personas\steering.*.v1.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\personas\dispatcher.*.v1.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\personas\*.persona.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
+    <!-- Instructions family (AGT-4787): owner personas of skills, agent docs and charters. -->
+    <EmbeddedResource Include="Policies\instructions\instruction-owners.v1.json" LogicalName="Policies.instructions.instruction-owners.v1.json" />
     <EmbeddedResource Include="..\docs\app\templates\article-document-v3.html"
                       Link="Templates\article-document-v3.html"
                       LogicalName="AgentStudio.Templates.ArticleDocumentV3" />

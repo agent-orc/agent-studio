@@ -233,6 +233,10 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("ProjectProposalDraftingService", "GenerateAsync", "Generates a structured project proposal draft."),
         },
+        ["brief-check.md"] = new[]
+        {
+            new PromptUsageRef("BriefCheckRunner", "CheckAsync", "Checks a card summary and brief against the card-writing guide checklist before Ready."),
+        },
         ["task-spawner-relevance.md"] = new[]
         {
             new PromptUsageRef("TaskSpawnerPostStepRunner", "BuildPrompt", "Decides whether a completed change should spawn a related task."),

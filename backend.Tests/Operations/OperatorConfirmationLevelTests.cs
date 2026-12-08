@@ -24,7 +24,7 @@ namespace AgentStudio.Tests;
 /// is itself second-factor, access administration stays with the Owner, the
 /// kill switch ends tokens and sessions, and audit and timeline name the actor.
 /// </summary>
-public sealed class OperatorConfirmationLevelTests : IDisposable
+public sealed partial class OperatorConfirmationLevelTests : IDisposable
 {
     private const string Password = "correct horse battery staple!";
     private readonly string _workspace = Path.Combine(Path.GetTempPath(), "operator-levels-" + Guid.NewGuid().ToString("N"));
@@ -36,6 +36,10 @@ public sealed class OperatorConfirmationLevelTests : IDisposable
     [InlineData(OperatorOperationIds.CardSteer, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardArchive, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardAccept, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.CardRoute, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.CardPromptAppend, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.StepRouteSet, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.ProviderPreferenceSet, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.RouteRequestApply, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.GateRerun, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.HostDrain, OperatorConfirmationLevels.Free)]

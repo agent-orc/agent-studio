@@ -11,6 +11,7 @@ export const TASK_HEADER_SLOTS = [
   'app-task-preview',
   'app-batch-detail',
   'app-older-brief-offer',
+  'app-brief-check-panel',
   'detail__review-budget',
   'app-parked-blocker',
   'app-decision-card-panel',

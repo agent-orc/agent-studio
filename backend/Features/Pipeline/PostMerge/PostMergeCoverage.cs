@@ -69,8 +69,8 @@ public static class PostMergeCoveragePolicy
     }
 
     public static PostMergeLastReport? LastMeasurement(PostMergeProjectState state)
-        => state.Runs.Where(run => run.FinishedAtUtc is not null && !run.Verdicts.Any(verdict => verdict.TimedOut)
-                && (run.Status == "green" && run.Verdicts.Count > 0 && run.Verdicts.Count >= run.Commands.Count
+        => state.Runs.Where(run => run.FinishedAtUtc is not null && !run.HasMissingEnvelopeEvidence()
+                && !run.Verdicts.Any(verdict => verdict.TimedOut) && (run.Status == "green" && run.Verdicts.Count > 0 && run.Verdicts.Count >= run.Commands.Count
                         && run.Verdicts.All(verdict => verdict.ExitCode == 0)
                     || run.Status == "red" && (run.TestVerdicts?.Any(test => test.Attempts.Any(attempt =>
                             attempt.Result is PostMergeTestResults.Pass or PostMergeTestResults.Fail)) == true

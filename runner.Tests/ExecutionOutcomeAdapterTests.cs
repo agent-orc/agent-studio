@@ -5,6 +5,25 @@ namespace AgentRunner.Tests;
 
 public sealed class ExecutionOutcomeAdapterTests
 {
+    [Theory]
+    [InlineData(true, ExecutionOutcomeKind.ProviderSignInExpired)]
+    [InlineData(false, ExecutionOutcomeKind.InvalidSession)]
+    public void Claude_expired_oauth_takes_precedence_over_invalid_session_only_before_a_turn(
+        bool beforeTurn, ExecutionOutcomeKind expected)
+    {
+        const string refusal = """{"type":"result","subtype":"error_during_execution","is_error":true,"error":"authentication_failed","result":"Failed to authenticate: OAuth session expired and could not be refreshed","num_turns":1,"duration_ms":273}""";
+        var stdout = beforeTurn ? refusal : "{\"type\":\"assistant\"}\n" + refusal;
+        var decision = ExecutionOutcomeAdapter.Classify(new ExecutionRawFacts(
+            "attempt", ExecutionAttemptKind.Coding, ExitCode: 1, StdOut: stdout,
+            ProviderTerminalEvent: refusal, SessionState: ExecutionSessionState.Invalid, EffectiveCliType: "claude"));
+        Assert.Equal(expected, decision.Outcome);
+        if (!beforeTurn) return;
+        Assert.Equal(ExecutionRecoveryAction.WaitForCapabilityRecovery, decision.RecoveryAction);
+        Assert.False(decision.ConsumesCompletionBudget);
+        Assert.False(decision.ConsumesCodingReworkBudget);
+    }
+
+
     private const string CodexUnsupportedParameter = """
         {"type":"error","message":"{ \"type\": \"error\", \"error\": { \"type\": \"invalid_request_error\", \"code\": \"unsupported_parameter\", \"message\": \"The access_programs parameter is not enabled for this organization.\", \"param\": \"access_programs.cyber\" }, \"status\": 400 }"}
         {"type":"turn.failed","error":{"type":"error","error":{"type":"invalid_request_error","code":"unsupported_parameter","message":"The access_programs parameter is not enabled for this organization.","param":"access_programs.cyber"},"status":400}}

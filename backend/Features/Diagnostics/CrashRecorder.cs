@@ -176,7 +176,7 @@ public sealed class CrashRecorder
     public CrashRecord Record(string source, Exception exception, bool isTerminating = false)
     {
         // This is the crash reporter, and it is invoked from the process-global
-        // handlers wired in Program.cs: TaskScheduler.UnobservedTaskException
+        // handlers wired by ProcessCrashHandlers: TaskScheduler.UnobservedTaskException
         // (raised on the finalizer thread) and AppDomain.UnhandledException. An
         // exception escaping here would surface on those threads, where an
         // unhandled throw is fatal - so the reporter would crash the very
@@ -194,14 +194,17 @@ public sealed class CrashRecorder
             var rootCause = ResolveRootCause(flattened);
             var record = BuildRecord(source, rootCause, flattened, exception, isTerminating);
 
-            WriteLogEntry(source, flattened, isTerminating);
-            WriteMarker(record);
+            _sink.WhileActive(() =>
+            {
+                WriteLogEntry(source, flattened, isTerminating);
+                WriteMarker(record);
+            });
 
             return record;
         }
         catch (Exception ex)
         {
-            DiagnosticsConsole.Error($"[CrashRecorder] Record failed for {source}: {ex.Message}");
+            _sink.WhileActive(() => DiagnosticsConsole.Error($"[CrashRecorder] Record failed for {source}", ex));
             return new CrashRecord
             {
                 CapturedAt = DateTime.UtcNow,
@@ -241,7 +244,7 @@ public sealed class CrashRecorder
         {
             // Logging the crash must never crash. Marker still gets a chance
             // below. Report via Console.Error, not the logging pipeline.
-            DiagnosticsConsole.Error($"[CrashRecorder] WriteLogEntry failed for {source}: {logEx.Message}");
+            DiagnosticsConsole.Error($"[CrashRecorder] WriteLogEntry failed for {source}", logEx);
         }
     }
 
@@ -260,7 +263,7 @@ public sealed class CrashRecorder
         {
             // Same reason as above: this path runs from a process-wide handler,
             // so report via Console.Error rather than the logging pipeline.
-            DiagnosticsConsole.Error($"[CrashRecorder] WriteMarker failed: {ex.Message}");
+            DiagnosticsConsole.Error("[CrashRecorder] WriteMarker failed", ex);
         }
     }
 

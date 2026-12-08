@@ -77,11 +77,14 @@ public static class AdminConfigEndpoints
             return result == null ? Results.NotFound(new { error = $"Unknown prompt '{name}'." }) : Results.Ok(result);
         });
 
-        prompts.MapPut("/{name}", (string name, SavePromptOverrideRequest req, PromptAdminService svc) =>
+        prompts.MapPut("/{name}", (string name, SavePromptOverrideRequest req, PromptAdminService svc,
+            AgentStudio.Personas.PersonaCatalogue personas) =>
         {
             if (req?.Content == null)
                 return Results.BadRequest(new { error = "content is required" });
-            var detail = svc.SaveOverride(name, req.Content);
+            if (!string.IsNullOrWhiteSpace(req.Owner) && personas.Find(req.Owner.Trim()) is null)
+                return Results.BadRequest(new { error = $"Unknown owner persona '{req.Owner}'." });
+            var detail = svc.SaveOverride(name, req.Content, req.Owner);
             return detail == null ? Results.NotFound(new { error = $"Unknown prompt '{name}'." }) : Results.Ok(detail);
         });
 
@@ -148,6 +151,9 @@ public sealed class UpdateOrchestratorConfigRequest
 public sealed class SavePromptOverrideRequest
 {
     public string? Content { get; set; }
+
+    /// <summary>Optional owner persona id of the override; omitted keeps the recorded owner.</summary>
+    public string? Owner { get; set; }
 }
 
 public sealed class PreviewPromptRequest

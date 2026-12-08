@@ -62,6 +62,7 @@ import {
   type CommitChainView,
   type CommitEmptyBadge,
   type DependencyChip,
+  buildBriefCheckBadge,
 } from './task-card-view-model';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { TaskStatusPopoverDirective } from '../../../../components/task-status-card';
@@ -273,6 +274,9 @@ export class TaskCardComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void { this.stopPolling = this.gitSummary.ensurePolling(); }
   ngOnDestroy(): void { this.stopPolling?.(); }
+
+  /** AGT-4727: "Brief check" while the check holds the card, or its open findings. */
+  readonly briefCheckBadge = computed(() => buildBriefCheckBadge(this.job()));
 
   phaseBadge() {
     if (this.job().state === TaskState.AutoReview) return null;

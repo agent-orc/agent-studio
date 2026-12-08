@@ -1179,6 +1179,19 @@ public partial class ProjectSettingsService
         _logger.LogInformation("Intake enabled set to {Enabled} for project {Project}", enabled, projectName);
     }
 
+    /// <summary>AGT-4727: stores the brief check setting; null restores the defaults.</summary>
+    public void SetBriefCheck(string projectName, BriefCheckSetting? setting)
+    {
+        EnsureLoaded();
+        lock (_lock)
+        {
+            var key = ResolveAliasLocked(projectName);
+            var current = _cache.TryGetValue(key, out var s) ? s : new ProjectSettings();
+            _cache[key] = current with { BriefCheck = setting };
+            Persist();
+        }
+    }
+
     /// <summary>Stores the project hub-file override; null restores the defaults.</summary>
     public void SetDispatchMode(string projectName, string mode)
     {

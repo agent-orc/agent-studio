@@ -31,6 +31,15 @@ public static class PickupHoldMechanisms
     /// a fixture, it is a human-decision marker, or intake has not passed it.
     /// </summary>
     public const string PickupPolicy = "pickup-policy";
+
+    /// <summary>AGT-4727: the brief check of the card has not finished.</summary>
+    public const string BriefCheck = "brief-check";
+
+    /// <summary>
+    /// AGT-4782: an operator parked the card out of dispatch in its lane; it
+    /// stays held until the operator unparks it.
+    /// </summary>
+    public const string OperatorPark = "operator-park";
 }
 
 /// <summary>
@@ -235,6 +244,13 @@ public static class PickupHoldPolicy
                 "This card is a fixture, which exists for tests and is never executed.",
                 laneEntry, facts.NowUtc, unsatisfiable: false);
 
+        // Dated from the park: the card stopped being pickable then, in its lane.
+        if (task.OperatorPark is { } park)
+            return Hold(
+                PickupHoldMechanisms.OperatorPark,
+                $"Parked by {Describe(park.ParkedBy)}: {park.Reason}. No runner takes the card until it is unparked.",
+                park.ParkedAt == default ? laneEntry : park.ParkedAt, facts.NowUtc, unsatisfiable: false);
+
         if (TaskSlugs.IsHumanDecisionNeeded(task.Id))
             return Hold(
                 PickupHoldMechanisms.PickupPolicy,
@@ -267,6 +283,14 @@ public static class PickupHoldPolicy
                     "Let intake pass the card",
                     "Run intake on the card now; if it still blocks, resolve what intake names or disable the intake gate for this project.",
                     Action: RemedyAction.Api(RemedyApiActions.RunIntake, task.ProjectName)));
+
+        if (AgentStudio.Tasks.BriefCheckGate.Holds(task, facts.NowUtc) && task.BriefCheck is { } briefCheck)
+            return Hold(
+                PickupHoldMechanisms.BriefCheck,
+                briefCheck.Status == AgentStudio.Tasks.BriefCheckStatuses.Findings
+                    ? "The brief check found problems; the card returns to Preparation."
+                    : "The brief check reads the summary and brief before the run; the card runs anyway if the check fails or takes longer than five minutes.",
+                briefCheck.UpdatedAt.ToUniversalTime(), facts.NowUtc, unsatisfiable: false);
 
         var dependency = DependencyHold(facts, laneEntry);
         if (dependency != null) return dependency;
