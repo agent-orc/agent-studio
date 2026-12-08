@@ -5,6 +5,8 @@
   "summary": "Owner direction of 23 November 2026: a failing test must be isolated and must not paralyse the whole system. In about 24 hours four repair cards (AGT-3975, AGT-3980, AGT-3981, AGT-3983) were opened and none was a regression of the blamed merge: two flaky, two environment. The single-run bisect without a control at the last green SHA explains why the newest merge was blamed. Proposal: build, prepare and a small base suite stop the line; any other test failing twice at the same SHA becomes a held quarantine (24 h, one renewal, cap 3 held and 8 total, server-side store) that keeps develop green with a count and holds only cards whose paths reach the test\u0027s covering folders (median 15 % of last week\u0027s integrations against 72 % for a test-project hold); flaky and environment failures get a 7-day report-only quarantine. The automatic project-wide pre-merge fallback after two hours is removed in favour of a per-incident ladder with owner items. A line guardian role classifies reds, chooses quarantine, revert or fix forward, puts the repair first with a model rung, and lifts on evidence, reviewed by six weighted criteria. One test envelope with a fingerprint and a canary gives review, gate and post-merge runs the same world. Thirteen decisions, nine slices.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",

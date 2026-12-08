@@ -29,6 +29,7 @@ public sealed class WorkbenchCatalogueService
     private readonly ManagedRepositoryMutationService _repositoryMutations;
     private readonly IAtomicJsonFileWriter _fileWriter;
     private readonly TaskMutationService? _taskMutations;
+    private readonly AgentStudio.Personas.PersonaCatalogue? _personas;
     private readonly ConcurrentDictionary<string, DecisionCountSnapshot> _decisionCounts =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CreatedDateSnapshot> _createdDates =
@@ -39,9 +40,9 @@ public sealed class WorkbenchCatalogueService
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
     private static readonly HashSet<string> CurrentStatuses = new(StringComparer.Ordinal)
-        { "active", "decision-pending", "decided" };
+        { "draft", "active", "decision-pending", "decided" };
     private static readonly HashSet<string> AllowedStatuses = new(StringComparer.Ordinal)
-        { "active", "decision-pending", "decided", "documented", "archived" };
+        { "draft", "active", "decision-pending", "decided", "documented", "archived" };
     private static readonly HashSet<string> AllowedPhases = new(StringComparer.Ordinal)
         { "informational", "shaping", "testing", "decision-ready" };
     private static readonly HashSet<string> AllowedReviewVerdicts = new(StringComparer.Ordinal)
@@ -74,7 +75,8 @@ public sealed class WorkbenchCatalogueService
         ManagedRepositoryMutationService? repositoryMutations = null,
         IConfiguration? configuration = null,
         WikiPublicationService? publication = null,
-        TaskMutationService? taskMutations = null)
+        TaskMutationService? taskMutations = null,
+        AgentStudio.Personas.PersonaCatalogue? personas = null)
     {
         _scanner = scanner;
         _registry = registry;
@@ -85,6 +87,7 @@ public sealed class WorkbenchCatalogueService
         _reviewDueDays = Math.Clamp(configuration?.GetValue<int?>("Workbenches:ReviewDueDays") ?? 90, 1, 3650);
         _publication = publication;
         _taskMutations = taskMutations;
+        _personas = personas;
     }
 
     public WorkbenchCatalogue? List(string projectName, bool includeHistory = false)
@@ -595,6 +598,10 @@ public sealed class WorkbenchCatalogueService
                     ? StatusFromDecision(lifecycleState!, decision)
                     : RequiredString(obj, "status");
                 var phase = OptionalString(obj, "phase");
+                var kind = OptionalString(obj, "kind");
+                if (!DocumentLifecycleMap.IsKind(kind)) kind = null;
+                var owner = OptionalString(obj, "owner");
+                var contributors = StringArray(obj, "contributors");
                 if (!SafeId(id) || id != folder) throw new InvalidDataException("id must match the containing folder.");
                 if (project != null && requireKey && string.IsNullOrWhiteSpace(key))
                     throw new InvalidDataException("key is required after project discovery.");
@@ -644,7 +651,13 @@ public sealed class WorkbenchCatalogueService
                         : [],
                     LifecycleState = lifecycleState ?? LifecycleFromStatus(status, phase),
                     EditedBy = editedBy,
-                    LifecycleHistory = lifecycleHistory,
+                    LifecycleHistory = schema >= 2 ? lifecycleHistory : StateHistory(obj),
+                    Kind = kind,
+                    State = DocumentLifecycleMap.Resolve(kind, OptionalString(obj, "state"), status)?.State,
+                    Owner = owner,
+                    OwnerTitle = owner == null ? null : PersonaTitle(owner),
+                    Contributors = contributors,
+                    ContributorTitles = contributors.Select(PersonaTitle).ToArray(),
                     Decision = decision,
                     DecisionStage = DecisionStage(decision),
                     OpenDecisionCount = OpenDecisionCount(full, status, phase,
@@ -1443,12 +1456,47 @@ public sealed class WorkbenchCatalogueService
             }
         }
 
+        var documentation = WorkbenchDocumentationPolicy.Evaluate(item.Status, references.Values);
+        var stored = item.State == null ? null : DocumentLifecycleMap.Find(item.Kind, item.State);
         return item with
         {
-            Documentation = WorkbenchDocumentationPolicy.Evaluate(item.Status, references.Values),
+            Documentation = documentation,
             ReviewDue = ReviewDue(item.Review, references, referenceIndex),
+            Derived = stored == null ? null : DocumentLifecycleMap.Derive(
+                item.Kind,
+                stored,
+                item.Status,
+                item.Review?.Verdict,
+                documentation.TotalCount - documentation.MissingCount,
+                documentation.TerminalCount),
         };
     }
+
+    /// <summary>
+    /// The state history a schema v1 descriptor carries. Entries name a state
+    /// of the kind's vocabulary or an older status; malformed entries are
+    /// skipped so a history line never invalidates the document.
+    /// </summary>
+    private static List<WikiLifecycleHistoryEntry> StateHistory(JsonElement obj)
+    {
+        if (!obj.TryGetProperty("lifecycleHistory", out var value) || value.ValueKind != JsonValueKind.Array)
+            return [];
+        return value.EnumerateArray()
+            .Where(entry => entry.ValueKind == JsonValueKind.Object)
+            .Select(entry => (
+                State: OptionalString(entry, "state"),
+                EditedBy: OptionalString(entry, "editedBy"),
+                EditedAt: OptionalString(entry, "editedAt"),
+                Note: OptionalString(entry, "note")))
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.State)
+                && !string.IsNullOrWhiteSpace(entry.EditedBy)
+                && entry.EditedAt != null && IsUtcLifecycleTimestamp(entry.EditedAt, out _))
+            .Select(entry => new WikiLifecycleHistoryEntry(entry.State!, entry.EditedBy!, entry.EditedAt!, entry.Note))
+            .ToList();
+    }
+
+    /// <summary>The persona's title; the id when the persona is not in the catalogue.</summary>
+    private string PersonaTitle(string id) => _personas?.Find(id)?.Descriptor.Title ?? id;
 
     private bool ReviewDue(
         WorkbenchReviewProjection? review,
@@ -1516,6 +1564,29 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     public WorkbenchDocumentationProjection? Documentation { get; init; }
     public WorkbenchReviewProjection? Review { get; init; }
     public bool ReviewDue { get; init; }
+    /// <summary>Document kind (plan, decision, research, guide, story); null when unset or unknown.</summary>
+    public string? Kind { get; init; }
+    public string? KindLabel => DocumentLifecycleMap.KindLabel(Kind);
+    /// <summary>The stored state in the kind's vocabulary; null for an invalid descriptor.</summary>
+    public string? State { get; init; }
+    public string? StateLabel => State == null ? null : DocumentLifecycleMap.StateLabel(Kind, State);
+    /// <summary>The board column of the stored state.</summary>
+    public string? Column => State == null ? null : DocumentLifecycleMap.Find(Kind, State)?.Column;
+    public string? ColumnLabel => Column == null ? null : DocumentLifecycleMap.ColumnLabel(Column);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DocumentStateDerivation? Derived { get; init; }
+    /// <summary>The state the cards, decisions and review suggest; a hint, never written.</summary>
+    public string? DerivedState => Derived?.State;
+    public string? DerivedStateLabel => Derived?.Label;
+    public string? DerivedColumn => Derived?.Column;
+    public string? DerivedReason => Derived?.Reason;
+    /// <summary>True when the stored and the derived state differ: the Studio shows <c>check</c>.</summary>
+    public bool StateCheck => State != null && Derived != null && Derived.State != State;
+    /// <summary>Owner persona id and the persona's title.</summary>
+    public string? Owner { get; init; }
+    public string? OwnerTitle { get; init; }
+    public string[] Contributors { get; init; } = [];
+    public string[] ContributorTitles { get; init; } = [];
 }
 public sealed record WorkbenchReviewProjection(
     string Verdict,
@@ -1545,6 +1616,8 @@ public record WorkbenchDocument(WorkbenchListItem Workbench, string Html, string
     public WorkbenchRevisionRoundResult? RevisionRound { get; init; }
     /// <summary>Whether Create implementation cards can work for this Dossier (AGT-3875).</summary>
     public WorkbenchPromotion? Promotion { get; init; }
+    /// <summary>The states the document's kind allows, for the state menu.</summary>
+    public IReadOnlyList<DocumentStateOption>? States { get; init; }
 }
 
 public sealed record WorkbenchDecisionProjection(

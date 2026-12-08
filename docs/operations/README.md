@@ -2,6 +2,105 @@
 
 Operator-facing setup, runtime, security, and git workflow docs.
 
+## Documents: kinds, states and the board columns
+
+The product calls every Dossier a **Document** and shows its kind (Owner
+decisions E1, E10 and E14 of 07.12.2026, AGT-4766). Code, routes, keys
+(`AGT-W…`) and the folder layout keep the name `workbench`. The kinds, their
+states and the five board columns live in one place,
+[`backend/Features/Docs/DocumentLifecycleMap.cs`](../../backend/Features/Docs/DocumentLifecycleMap.cs).
+The Studio and the API clients read the labels from the list and detail
+payloads; none of them keeps a copy of the map.
+
+Each kind keeps its own state names, and every state belongs to one column:
+
+| Kind (`kind`) | Draft | Proposed | In delivery | Current | Archived |
+|---|---|---|---|---|---|
+| Plan (`plan`) | `draft` | `proposed` | `in-delivery` | `current` | `archived` |
+| Story (`story`) | `draft` | `proposed` | `in-delivery` | - | `done` |
+| Decision (`decision`) | `draft` | `open` | - | `decided` | `superseded` |
+| Research (`research`) | `draft` | - | `in-progress` | `published` | `outdated` |
+| Guide (`guide`) | `draft` | - | - | `current` | `archived` |
+
+A document without a kind uses the column names as its states. The state
+label is the state name in sentence case (`in-progress` reads In progress).
+
+**Stored fields.** `workbench.json` (schema 1) carries `kind`, the state of
+record `state` in the kind's vocabulary, and the system `status` that the
+decision, documentation and archive services read. The column of a state
+decides the status it is stored with: Draft `draft`, Proposed
+`decision-pending`, In delivery `decided` (an existing `active` stays
+`active`), Current `documented`, Archived `archived`. A record without
+`state`, or whose `state` sits in another column than its `status` (an older
+writer or a decision confirm changed only `status`), reads as the state its
+kind has for the status's column. That is also the label mapping of the stored
+values: `draft` Draft, `decision-pending` Proposed, `decided` and `active` In
+delivery, `documented` Current, `archived` Archived. Where a kind lacks the
+column, the status lands in the kind's own state: a story in `documented` is
+`done`, research or a guide in `decision-pending` is `draft`, a decision
+document in `decided` or `active` is `decided`, a guide in `decided` or
+`active` is `current`. Optional `owner` (one persona id) and `contributors`
+(persona ids) name the people; the ids come from
+`backend/Policies/personas/*.persona.json`.
+
+**Derived state.** The list (`GET /api/workbenches`,
+`GET /api/projects/{project}/workbenches`) and detail
+(`GET /api/projects/{project}/workbenches/{id}`) endpoints return per document
+`kind`, `kindLabel`, `state`, `stateLabel`, `column`, `columnLabel`, and the
+hint `derivedState`, `derivedStateLabel`, `derivedColumn` and a one-line
+`derivedReason`. `stateCheck` is true where stored and derived state differ;
+the Studio then shows a small `check` badge with the reason as tooltip. The
+detail endpoint also returns `states`, the kind's states with their labels and
+columns, for the state menu. The
+rules are checked in this order, over the document's existing cards (the
+same membership as the documentation projection; missing references do not
+count):
+
+1. Archived: status `archived`, or review verdict `superseded` or `historical`.
+2. In delivery: at least one card is not terminal (`Cards: 12 of 17 done`).
+3. Proposed: status `decision-pending` and no cards.
+4. Current: every card is terminal (`Cards: 17 of 17 done`).
+5. Draft: status `draft`.
+
+When no rule applies the stored state stands. The column lands in the kind's
+state as above: a story with all cards done is `done`, research waiting on
+decisions is `draft`, research with open cards is `in-progress`, a decision
+document with open cards stays `decided`, a guide with open cards stays
+`current`. Nothing changes the stored state on its own.
+
+**Writes.** Each write takes the descriptor's gate, refuses when another
+descriptor write landed since it read the file (`stale-revision`), swaps the
+JSON atomically and commits the one path. Schema 2 descriptors are refused
+(`unsupported-schema`, 409).
+
+- `POST /api/projects/{project}/workbenches/{id}/state` with
+  `{ "state": "current", "reason": "Cards: 17 of 17 done", "actor": "Operator" }`
+  sets the state of record. `reason` is required, one line, at most 500
+  characters. It writes `state`, the column's `status`, `statusReason`,
+  `updatedAt` and `editedBy`, and appends
+  `{ state, kind, editedBy, editedAt, note }` to `lifecycleHistory`. A state
+  the kind does not have is refused with `invalid-state` (400) and names the
+  allowed states, for example "A Guide document has the states draft,
+  current, archived." Moving to the state the document already has is
+  `idempotent` and writes nothing.
+- `PUT /api/projects/{project}/workbenches/{id}/kind` with
+  `{ "kind": "plan", "reason": "…", "actor": "Operator" }` changes the kind and
+  maps the state: Research becomes a Plan in `proposed` or a Decision in
+  `open`; every other change keeps the column, or lands in the new kind's own
+  state where it lacks that column (a Plan in delivery becomes a `decided`
+  Decision). The history line records
+  who, when and why (`Kind research -> plan: …`).
+- `PUT /api/projects/{project}/workbenches/{id}/people` with
+  `{ "owner": "product-manager", "contributors": ["quality-lead"] }` replaces
+  both fields. Unknown persona ids, duplicates and an owner repeated as a
+  contributor are refused (400); a null owner or an empty list removes the
+  field.
+
+The Studio's document page has a state menu with the kind's states; choosing
+one asks for the reason and shows the last three `lifecycleHistory` entries.
+The `studio-op doc` output for these labels and `--check` is a follow-up to
+AGT-4761, which adds `studio-op doc`.
+
 ## Dossier relevance reviews
 
 Each canonical Dossier may carry an optional `review` block in its colocated

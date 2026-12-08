@@ -23,9 +23,10 @@ public static class WorkbenchOverviewPolicy
         "decision-pending" => 0,
         "active" => 1,
         "decided" => 2,
-        "invalid" => 3,
-        "archived" => 4,
-        "documented" => 5,
-        _ => 6,
+        "draft" => 3,
+        "invalid" => 4,
+        "archived" => 5,
+        "documented" => 6,
+        _ => 7,
     };
 }

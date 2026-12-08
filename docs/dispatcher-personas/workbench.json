@@ -5,6 +5,8 @@
   "summary": "A new persona role decides which Ready card starts when, what runs in parallel and what is chained, and for packaging personas how findings are cut into cards. Dispatcher personas name pure, versioned strategies evaluated in the decision library (model-free in the hot path); one is live per project, the others run in shadow on the same facts. Five starter personas: Queue keeper (today\u0027s order), Area warden (one card per forecast module), Surveyor (file overlap), Historian (learns from a new conflict ledger with partner attribution), Packer (packages and chains overlapping findings before the start). Today\u0027s local pick-gate derives a scope from prompt paths but compares only with running cards, and the remote claim that ran the 17 November wave applies no scope rule. A replay of the 57 playthrough cards of that wave, rebuilt from git, matches history (20 replayed against 21 observed cards needing a develop sync) and shows the Area warden on forecast modules cutting that to 7 with instant integration; with an integration lag a running-only check leaves 29 to 35 cards for every strategy, an in-flight check 12 to 15. The keyword areas of the prompt enrichment are too coarse (53 of 55 cards tagged frontend, pair precision 0.23). Criteria combine into one weighted value with a parallelism gate, because a plain sum ranks a nearly sequential warden first. Ten decisions with recommendations, character sheet and review page mockups, and twelve slices whose area separation is carried entirely by dependsOn edges.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",

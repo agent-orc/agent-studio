@@ -17,9 +17,22 @@
             [attr.title]="project().displayName" [attr.aria-label]="'Project ' + project().displayName">
         <i aria-hidden="true"></i>{{ project().shortCode || project().displayName }}
       </span>
+      @if (item().workbench.kindLabel; as kindLabel) {
+        <span class="workbench-overview__kind" [attr.data-kind]="item().workbench.kind"
+              [attr.data-testid]="'workbench-overview-kind-' + item().projectName + '-' + item().workbench.id">{{ kindLabel }}</span>
+      }
       <app-status-indicator class="workbench-overview__status" [attr.data-status]="item().workbench.status"
                             [tone]="statusTone()" [label]="statusLabel()" [compact]="true"
                             [testId]="'workbench-overview-status-' + item().projectName + '-' + item().workbench.id" />
+      @if (checkDetail(); as detail) {
+        <app-status-indicator class="workbench-overview__check" tone="warning" label="check" [compact]="true"
+                              [detail]="detail"
+                              [testId]="'workbench-overview-check-' + item().projectName + '-' + item().workbench.id" />
+      }
+      @if (item().workbench.ownerTitle; as owner) {
+        <span class="workbench-overview__owner"
+              [attr.data-testid]="'workbench-overview-owner-' + item().projectName + '-' + item().workbench.id">Owner: {{ owner }}</span>
+      }
       @if (item().workbench.taggingStatus === 'tagged') {
         <span class="workbench-overview__tagging" data-testid="workbench-tagging-status">
           Auto-tagged

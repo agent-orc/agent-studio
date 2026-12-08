@@ -10,7 +10,7 @@ import { StudioIconComponent, type StudioIconName } from '@studio/ui/components/
 import type { ArticlePattern, WorkbenchOverviewItem } from '../../../../models/project-docs.model';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
 import { WorkbenchReviewTagComponent } from '../workbench-review-tag/workbench-review-tag.component';
-import { dossierStatusLabel, dossierStatusTone } from '../../../../models/dossier-presentation';
+import { documentStateCheckDetail, dossierStatusLabel, dossierStatusTone } from '../../../../models/dossier-presentation';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 type OverviewCardMode = 'decision' | 'current' | 'invalid' | 'history';
@@ -62,6 +62,10 @@ export class WorkbenchOverviewCardComponent {
 
   statusTone(): StatusTone {
     return dossierStatusTone(this.item().workbench);
+  }
+
+  checkDetail(): string | null {
+    return documentStateCheckDetail(this.item().workbench);
   }
 
   updatedLabel(): string {

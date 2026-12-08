@@ -36,6 +36,8 @@ import {
   WorkbenchOverview,
   RecordWorkbenchReviewRequest,
   WorkbenchReviewResult,
+  MoveDocumentStateRequest,
+  DocumentStateResult,
 } from '../models/project-docs.model';
 
 export interface WikiConditionalResponse<T> {
@@ -222,6 +224,14 @@ export class ProjectDocsService {
     return this.http.put<WorkbenchReviewResult>(
       `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/workbenches/${encodeURIComponent(id)}/review`,
       review,
+    );
+  }
+
+  /** Sets the document's state of record with a reason; the move lands in lifecycleHistory. */
+  moveDocumentState(projectName: string, id: string, request: MoveDocumentStateRequest) {
+    return this.http.post<DocumentStateResult>(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/workbenches/${encodeURIComponent(id)}/state`,
+      request,
     );
   }
 

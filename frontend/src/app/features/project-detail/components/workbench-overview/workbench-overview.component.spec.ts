@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import type { TaskReferenceStatus } from '../../../../components/task-reference-microcard/task-reference-microcard';
+import { serverDocumentState } from '../../../../models/testing/document-lifecycle.fixtures';
 import type {
   WorkbenchOverview,
   WorkbenchOverviewItem,
@@ -33,6 +34,7 @@ function item(
       sourceTaskKeys: [],
       openDecisionCount,
       pattern,
+      ...serverDocumentState(status),
     },
   };
 }
@@ -140,7 +142,7 @@ describe('WorkbenchOverviewComponent', () => {
     ] });
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.querySelector('h1')?.textContent).toContain('Dossiers');
+    expect(fixture.nativeElement.querySelector('h1')?.textContent).toContain('Documents');
     const toolbar = fixture.nativeElement.querySelector('[data-testid="workbench-overview-controls"]') as HTMLElement;
     expect(toolbar.querySelector('[data-testid="workbench-overview-created-filter"]')).not.toBeNull();
     expect(toolbar.querySelector('[data-testid="shared-area-filter"]')).not.toBeNull();
@@ -149,9 +151,9 @@ describe('WorkbenchOverviewComponent', () => {
     expect(toolbar.querySelector('[data-testid="workbench-overview-sort-direction"]')).not.toBeNull();
     expect(toolbar.querySelectorAll('.overview-controls__segments').length).toBe(0);
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-overview-current-count"]')?.textContent)
-      .toContain('3 current');
+      .toContain('3 in work');
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-overview-history-count"]')?.textContent)
-      .toContain('2 history');
+      .toContain('2 current or archived');
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-overview-active-count"]')?.textContent)
       .toContain('2');
     expect([...fixture.nativeElement.querySelectorAll(
@@ -170,8 +172,8 @@ describe('WorkbenchOverviewComponent', () => {
       '[data-testid="workbench-overview-pattern-Demo-active"]')?.getAttribute('data-pattern'))
       .toBe('concept');
     const decidedRow = fixture.nativeElement.querySelector('[data-testid="workbench-overview-item-Demo-tracking"]');
-    expect(decidedRow?.textContent).toContain('In implementation');
-    expect(decidedRow?.textContent).not.toContain('Decision pending');
+    expect(decidedRow?.textContent).toContain('In delivery');
+    expect(decidedRow?.textContent).not.toContain('Proposed');
     expect(decidedRow?.textContent).not.toContain('Tracking');
 
     const pendingCards = fixture.nativeElement.querySelectorAll(
@@ -215,7 +217,7 @@ describe('WorkbenchOverviewComponent', () => {
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-overview-completed-list"]')?.textContent)
       .toContain('documented');
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-overview-completed-list"]')?.textContent)
-      .toContain('Documented');
+      .toContain('Current');
 
     let opened: WorkbenchOverviewItem | null = null;
     fixture.componentInstance.openWorkbench.subscribe(value => opened = value);
@@ -395,5 +397,58 @@ describe('WorkbenchOverviewComponent', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('shows the kind, the owner and check exactly where stored and derived state differ, and filters by kind', async () => {
+    await TestBed.configureTestingModule({
+      imports: [WorkbenchOverviewComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(WorkbenchOverviewComponent);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    const plan = item('plan', 'decided');
+    Object.assign(plan.workbench, {
+      kind: 'plan', kindLabel: 'Plan', derivedState: 'current', derivedStateLabel: 'Current',
+      derivedReason: 'Cards: 17 of 17 done', stateCheck: true,
+      owner: 'product-manager', ownerTitle: 'Product manager',
+    });
+    const guide = item('guide', 'documented');
+    Object.assign(guide.workbench, {
+      kind: 'guide', kindLabel: 'Guide', derivedState: 'current', derivedStateLabel: 'Current',
+      derivedReason: 'Cards: 4 of 4 done', stateCheck: false,
+    });
+    const draft = item('draft', 'draft');
+    Object.assign(draft.workbench, { kind: 'research', kindLabel: 'Research', stateCheck: false });
+    const unset = item('unset', 'active');
+    http.expectOne('/api/workbenches').flush(overview([plan, guide, draft, unset]));
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(root.querySelector('[data-testid="workbench-overview-kind-Demo-plan"]')?.textContent?.trim()).toBe('Plan');
+    expect(root.querySelector('[data-testid="workbench-overview-kind-Demo-unset"]')).toBeNull();
+    expect(root.querySelector('[data-testid="workbench-overview-owner-Demo-plan"]')?.textContent?.trim())
+      .toBe('Owner: Product manager');
+    const check = root.querySelector('[data-testid="workbench-overview-check-Demo-plan"]');
+    expect(check?.textContent).toContain('check');
+    expect(root.querySelectorAll('[data-testid^="workbench-overview-check-"]')).toHaveLength(1);
+    expect(root.querySelector('[data-testid="workbench-overview-draft-list"]')?.textContent).toContain('draft');
+    expect(root.querySelector('[data-testid="workbench-overview-status-Demo-draft"]')?.textContent).toContain('Draft');
+
+    const kindFilter = root.querySelector('[data-testid="workbench-overview-kind-filter"]') as HTMLSelectElement;
+    expect([...kindFilter.options].map(option => option.textContent?.trim()))
+      .toEqual(['Kind: all', 'Guide', 'Plan', 'Research', 'No kind']);
+    kindFilter.value = 'plan';
+    kindFilter.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="workbench-overview-item-Demo-plan"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="workbench-overview-item-Demo-unset"]')).toBeNull();
+    expect(root.querySelector('[data-testid="workbench-overview-draft"]')).toBeNull();
+    kindFilter.value = 'none';
+    kindFilter.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="workbench-overview-item-Demo-unset"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="workbench-overview-item-Demo-plan"]')).toBeNull();
+    http.verify();
   });
 });

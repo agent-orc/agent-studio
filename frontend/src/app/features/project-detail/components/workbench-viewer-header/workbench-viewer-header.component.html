@@ -14,12 +14,20 @@
     class="viewer-head__status"
     role="img"
     [attr.data-status]="document().workbench.status"
+    [attr.data-column]="column()"
     [attr.aria-label]="'Status: ' + statusLabel()"
     [appTooltip]="statusLabel()"
     data-testid="workbench-viewer-status"
   >
     <i aria-hidden="true"></i>
   </span>
+
+  <app-document-state-menu
+    [projectName]="projectName()"
+    [document]="document()"
+    [readOnly]="readOnly()"
+    (stateChanged)="stateChanged.emit()"
+  />
 
   <app-workbench-review-tag
     [review]="document().workbench.review"
@@ -29,7 +37,7 @@
 
   <div class="viewer-head__review-action">
     <button type="button" data-testid="workbench-record-review" [disabled]="readOnly()"
-            appTooltip="Record whether this Dossier is still current. Concept-fit reviews of the concept card are separate."
+            appTooltip="Record whether this document is still current. Concept-fit reviews of the concept card are separate."
             (click)="openReview()">Record relevance review</button>
     @if (reviewOpen()) {
       <form class="review-form" data-testid="workbench-review-form" (submit)="$event.preventDefault(); saveReview()">
@@ -56,15 +64,6 @@
       </form>
     }
   </div>
-
-  @if (implementationStatus(); as implementationLabel) {
-    <span
-      class="viewer-head__implementation-status"
-      role="status"
-      data-testid="workbench-viewer-implementation-status"
-    ><app-status-indicator tone="info" [label]="implementationLabel" [compact]="true"
-                           testId="workbench-viewer-implementation-state" /></span>
-  }
 
   @if (taskStatusesLoading() || taskStatuses().length > 0) {
     <span
@@ -180,9 +179,15 @@
 
       <dl class="viewer-details__meta">
         <div>
-          <dt>Status</dt>
+          <dt>State</dt>
           <dd>{{ statusLabel() }}</dd>
         </div>
+        @if ((document().workbench.contributorTitles ?? []).length > 0) {
+          <div class="viewer-details__meta-wide">
+            <dt>Contributors</dt>
+            <dd data-testid="workbench-viewer-contributors">{{ (document().workbench.contributorTitles ?? []).join(', ') }}</dd>
+          </div>
+        }
         <div>
           <dt>Project</dt>
           <dd>{{ projectName() }}</dd>

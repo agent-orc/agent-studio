@@ -158,7 +158,7 @@ public static partial class DossierItemReferenceIndexBuilder
         return slices;
     }
 
-    private static bool IsCurrent(string status) => status is "active" or "decision-pending" or "decided";
+    private static bool IsCurrent(string status) => status is "draft" or "active" or "decision-pending" or "decided";
 
     [GeneratedRegex(@"^([A-Za-z][A-Za-z0-9]{0,5})-\d+$")]
     private static partial Regex SliceIdPattern();

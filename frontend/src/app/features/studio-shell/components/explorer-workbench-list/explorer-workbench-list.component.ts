@@ -24,6 +24,7 @@ import {
   type DossierSectionId,
 } from '../../../../services/dossier-section-state.service';
 import type { ArticlePattern, WorkbenchCatalogue, WorkbenchListItem } from '../../../../models/project-docs.model';
+import { documentColumn, dossierStatusLabel } from '../../../../models/dossier-presentation';
 import {
   ExplorerWorkbenchStateService,
   type ExplorerWorkbenchGroupId,
@@ -85,15 +86,14 @@ export class ExplorerWorkbenchListComponent {
       },
       {
         id: 'in-implementation',
-        label: 'In implementation',
-        empty: 'No Dossiers in implementation',
-        items: items.filter(item => (item.status === 'active' || item.status === 'decided')
-          && this.openCount(item) === 0),
+        label: 'Draft and in delivery',
+        empty: 'No documents in delivery',
+        items: items.filter(item => isInWork(item) && this.openCount(item) === 0),
       },
     ];
   });
   readonly historyItems = computed(() =>
-    this.dossierItems().filter(item => item.status === 'documented' || item.status === 'archived'));
+    this.dossierItems().filter(item => isSettled(item)));
   readonly pendingDecisionCount = computed(() =>
     (this.catalogue()?.items ?? [])
       .reduce((count, item) => count + this.openCount(item), 0));
@@ -198,12 +198,7 @@ export class ExplorerWorkbenchListComponent {
   secondaryMeta(item: WorkbenchListItem): string {
     if (!item.valid) return item.error || 'Descriptor needs repair';
     if (item.documentation?.eligible) return 'Ready to document';
-    if (item.status === 'decision-pending') return 'Decision pending';
-    if (item.status === 'active') return item.phase ?? 'Active';
-    if (item.status === 'decided') return 'In implementation';
-    if (item.status === 'documented') return 'Documented';
-    if (item.status === 'archived') return 'Discarded';
-    return item.status;
+    return dossierStatusLabel(item);
   }
 
   openCount(item: WorkbenchListItem): number {
@@ -227,7 +222,7 @@ export class ExplorerWorkbenchListComponent {
 
   dossierAriaLabel(): string {
     const count = this.dossierCount();
-    return count > 0 ? `Dossiers, ${count} dossiers` : 'Dossiers';
+    return count > 0 ? `Documents, ${count} documents` : 'Documents';
   }
 
   private dossierItems(): WorkbenchListItem[] {
@@ -268,10 +263,10 @@ export class ExplorerWorkbenchListComponent {
     this.lastRevealedWorkbench = revealKey;
     if (item.id === this.styleGuide()?.id) return;
     this.setExpanded(true);
-    if (item.status === 'documented' || item.status === 'archived') {
+    if (isSettled(item)) {
       this.sectionState.setExpanded(this.sectionScope(), 'history', true);
     } else {
-      const group = item.status === 'decision-pending' || item.status === 'invalid'
+      const group = this.openCount(item) > 0 || !item.valid
         ? 'needs-decision'
         : 'in-implementation';
       this.sectionState.setExpanded(this.sectionScope(), sectionId(group), true);
@@ -290,6 +285,18 @@ export class ExplorerWorkbenchListComponent {
         : `studio-explorer-workbench-group-${this.projectName()}-${group}`}"]`,
     )?.focus();
   }
+}
+
+/** Draft, Proposed or In delivery: the columns of documents still in work. */
+function isInWork(item: WorkbenchListItem): boolean {
+  const column = documentColumn(item);
+  return column === 'draft' || column === 'proposed' || column === 'in-delivery';
+}
+
+/** Current or Archived: the columns the rail lists under Current and archived. */
+function isSettled(item: WorkbenchListItem): boolean {
+  const column = documentColumn(item);
+  return column === 'current' || column === 'archived';
 }
 
 function sectionId(group: ExplorerWorkbenchGroupId): DossierSectionId {

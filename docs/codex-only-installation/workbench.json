@@ -5,6 +5,8 @@
   "summary": "Inventory of model execution and host requirements, a portable Codex review boundary, capability-aware defaults and a live delivery proof for supported deployment types.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T23:22:56Z",

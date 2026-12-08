@@ -5,6 +5,8 @@
   "summary": "Clickable offline acceptance matrix, phase timelines, injected incidents, recovery outcomes, exact revisions, and raw evidence from deterministic validated run-result fixtures.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "research",
+  "state": "outdated",
   "phase": "testing",
   "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",

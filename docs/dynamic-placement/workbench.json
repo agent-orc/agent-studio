@@ -5,6 +5,8 @@
   "summary": "One host agent pulls eligible coding, review, gate and post work against a shared host budget, using fresh Linux work containers, a Windows process executor and attempt-scoped credentials.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [

@@ -1249,8 +1249,21 @@ occur. It is not a claim about tunnel transfer time.
   clipping in the viewer, lists, and Wiki surfaces. Pulse reuses the same
   catalogue as a thinking inbox. The Explorer projects that catalogue into a first-class Dossiers
   branch rather than exposing the descriptor's physical `operations/` path.
-  Current entries are grouped as `Needs a decision` and `In implementation`;
-  `Documented` and `Discarded` stay under a History branch. Every
+  Current entries are grouped as `Needs a decision` and `Draft and in delivery`;
+  documents in the Current and Archived columns stay under a `Current and
+  archived` branch. Since AGT-4766 the branch, the list page, its filters and
+  the tab are named Documents, and every label of a stored state comes from the
+  backend's document lifecycle map (`stateLabel`, `column`): the list groups
+  Proposed, In delivery, Draft and Current and archived by `column`, shows the
+  kind label, the owner and a `check` badge with `derivedReason` as tooltip
+  where `stateCheck` is set, and filters by kind. The viewer header's
+  `app-document-state-menu` shows the kind, the state button whose dialog lists
+  the kind's `states`, asks for a reason, calls
+  `POST /api/projects/{projectName}/workbenches/{id}/state` and shows the last
+  three `lifecycleHistory` entries; it replaces the client-side
+  `In implementation` chip. `documentColumn()` in `dossier-presentation.ts`
+  places a payload without `column` (an older server or a recorded fixture) by
+  its system status, the way the server reads a record without a kind. Every
   lifecycle header and leaf uses one compact 32 px tree row: its pattern icon
   aligns with every sibling at that depth, its title receives the flexible
   width, and only a quiet status dot or compact open-decision count trails it.

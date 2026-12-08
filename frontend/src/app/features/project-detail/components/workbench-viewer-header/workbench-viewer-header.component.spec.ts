@@ -3,13 +3,11 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { EMPTY, of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
-import type { TaskReferenceStatus } from '../../../../components/task-reference-microcard/task-reference-microcard';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { TaskService } from '../../../../services/task.service';
 import type { WorkbenchDocument } from '../../../../models/project-docs.model';
 import { LanePagerService } from '../../../task-detail/state/lane-pager.service';
 import { WorkbenchViewerHeaderComponent } from './workbench-viewer-header.component';
-import { conceptCardKeys, implementationStatusFor } from './workbench-viewer-header.util';
 
 const DOCUMENT: WorkbenchDocument = {
   workbench: {
@@ -25,7 +23,33 @@ const DOCUMENT: WorkbenchDocument = {
     error: null,
     sourceTaskKeys: ['AGT-10'],
     relatedTaskKeys: ['AGT-12'],
+    kind: 'plan',
+    kindLabel: 'Plan',
+    state: 'proposed',
+    stateLabel: 'Proposed',
+    column: 'proposed',
+    columnLabel: 'Proposed',
+    derivedState: 'in-delivery',
+    derivedStateLabel: 'In delivery',
+    derivedColumn: 'in-delivery',
+    derivedReason: 'Cards: 1 of 3 done',
+    stateCheck: true,
+    owner: 'product-manager',
+    ownerTitle: 'Product manager',
+    contributors: ['quality-lead'],
+    contributorTitles: ['Quality lead'],
+    lifecycleHistory: [
+      { state: 'review-requested', editedBy: 'operator', editedAtUtc: '2026-08-01T10:00:00Z', note: null },
+      { state: 'proposed', editedBy: 'Operator', editedAtUtc: '2026-08-09T10:00:00Z', note: 'Ready for the decision.' },
+    ],
   },
+  states: [
+    { state: 'draft', label: 'Draft', column: 'draft', columnLabel: 'Draft' },
+    { state: 'proposed', label: 'Proposed', column: 'proposed', columnLabel: 'Proposed' },
+    { state: 'in-delivery', label: 'In delivery', column: 'in-delivery', columnLabel: 'In delivery' },
+    { state: 'current', label: 'Current', column: 'current', columnLabel: 'Current' },
+    { state: 'archived', label: 'Archived', column: 'archived', columnLabel: 'Archived' },
+  ],
   html: '<h1>Compact viewer header</h1>',
   branch: 'develop',
   revision: '1234567890abcdef',
@@ -55,6 +79,10 @@ describe('WorkbenchViewerHeaderComponent', () => {
         relatedTaskKeys: [],
         status: 'decided',
         phase: 'shaping',
+        state: 'in-delivery',
+        stateLabel: 'In delivery',
+        column: 'in-delivery',
+        stateCheck: false,
       },
     });
     fixture.componentRef.setInput('decisionPoints', [
@@ -64,54 +92,12 @@ describe('WorkbenchViewerHeaderComponent', () => {
 
     const header = fixture.nativeElement as HTMLElement;
     expect(header.querySelector('[data-testid="workbench-viewer-status"]')?.getAttribute('aria-label'))
-      .toBe('Status: Decided');
+      .toBe('Status: In delivery');
     // AGT-3835: aria-label needs a role; the status dot is an image.
     expect(header.querySelector('[data-testid="workbench-viewer-status"]')?.getAttribute('role')).toBe('img');
     expect(header.querySelector('[data-testid="workbench-viewer-implementation-status"]')).toBeNull();
     expect(header.querySelector('[data-testid="workbench-viewer-open-decisions"]')?.textContent)
       .toContain('0 open');
-  });
-
-  it('derives implementation only between the first started card and all-terminal state', () => {
-    const status = (key: string, lane: string | null, exists = true): TaskReferenceStatus => ({
-      key,
-      exists,
-      taskKey: null,
-      title: null,
-      lane,
-      projectId: 'PROJ-2',
-      projectName: 'Agent Studio',
-      projectColor: null,
-      merge: null,
-      reviewGrade: null,
-    });
-
-    expect(implementationStatusFor('decision-pending', [status('AGT-1', '3-progress')]))
-      .toBe('In implementation');
-    expect(implementationStatusFor('decided', [
-      status('AGT-1', '6-completed'),
-      status('AGT-2', '7-archive'),
-    ])).toBeNull();
-    expect(implementationStatusFor('decided', [
-      status('AGT-1', '6-completed'),
-      status('AGT-404', null, false),
-    ])).toBe('In implementation');
-    expect(implementationStatusFor('documented', [status('AGT-1', '3-progress')]))
-      .toBeNull();
-    // The concept card in Human Review is linked but is not an implementation slice.
-    expect(implementationStatusFor('decided', [status('AGT-7', '5-human-review')], new Set(['AGT-7'])))
-      .toBeNull();
-    expect(implementationStatusFor('decided', [
-      status('agt-7', '5-human-review'),
-      status('AGT-8', '3-progress'),
-    ], new Set(['AGT-7']))).toBe('In implementation');
-  });
-
-  it('names the source and revision cards as the concept card', () => {
-    expect([...conceptCardKeys({
-      ...DOCUMENT,
-      revisionCard: { available: true, key: 'agt-20', jobId: 'j', title: null, lane: null, mode: 'concept', reason: null },
-    })]).toEqual(['AGT-10', 'AGT-20']);
   });
 
   it('keeps the head compact and shows manual refresh only while live updates are disconnected', async () => {
@@ -225,9 +211,15 @@ describe('WorkbenchViewerHeaderComponent', () => {
         .querySelector('[data-testid="workbench-viewer-tasks"]')
         .querySelectorAll('app-task-reference-microcard'),
     ).toHaveLength(3);
-    expect(
-      header.querySelector('[data-testid="workbench-viewer-implementation-status"]').textContent,
-    ).toContain('In implementation');
+    // The backend's derived state replaces the client-side implementation chip (AGT-4766).
+    expect(header.querySelector('[data-testid="workbench-viewer-implementation-status"]')).toBeNull();
+    expect(header.querySelector('[data-testid="workbench-viewer-kind"]')?.textContent?.trim()).toBe('Plan');
+    expect(header.querySelector('[data-testid="workbench-viewer-state"]')?.textContent?.trim()).toBe('Proposed');
+    expect(header.querySelector('[data-testid="workbench-viewer-status"]')?.getAttribute('data-column')).toBe('proposed');
+    const check = header.querySelector('[data-testid="workbench-viewer-check"]');
+    expect(check?.textContent).toContain('check');
+    expect(check?.getAttribute('data-tone')).toBe('warning');
+    expect(header.querySelector('[data-testid="workbench-viewer-owner"]')?.textContent?.trim()).toBe('Owner: Product manager');
     expect(header.querySelector('[data-testid="workbench-viewer-task-AGT-10"]')).toBeTruthy();
 
     const taskLink = header.querySelector(
