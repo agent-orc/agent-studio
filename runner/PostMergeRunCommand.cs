@@ -93,9 +93,15 @@ public sealed class PostMergeRunCommand
         TextWriter error, CancellationToken ct)
     {
         PostMergeRunOptions options;
-        try { options = PostMergeRunOptions.Parse(args,
-            Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
-                .ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value)); }
+        try
+        {
+            var environment = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+                .ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value);
+            options = PostMergeRunOptions.Parse(args, environment);
+            if (!options.DryRun)
+                RepositoryCredentialRouting.ConfigureScheduled(environment.GetValueOrDefault("RUNNER_STATE_DIR"),
+                    environment.GetValueOrDefault("RUNNER_ROLE"));
+        }
         catch (ArgumentException ex) { error.WriteLine(ex.Message); return 2; }
         using var http = new HttpClient { BaseAddress = new Uri(options.ServerUrl.TrimEnd('/') + "/"),
             Timeout = TimeSpan.FromMinutes(2) };
@@ -189,6 +195,7 @@ public sealed class PostMergeRunCommand
             }
             if (_options.RepositoryUrl is { } repository)
             {
+                repository = RepositoryCredentialRouting.RepositoryUrl(repository);
                 var remote = await Git(ct, "remote", "get-url", _options.Remote);
                 var configured = remote.Success
                     ? await Git(ct, "remote", "set-url", _options.Remote, repository)
@@ -215,11 +222,12 @@ public sealed class PostMergeRunCommand
         // The gate transport already authenticated and materialized the pinned commit.
         var fetch = readOnlyObservation
             ? await Git(ct, "fetch", "--quiet", "--no-write-fetch-head", "--no-tags",
-                "--no-auto-maintenance", "--no-recurse-submodules", _options.RepositoryUrl!,
+                "--no-auto-maintenance", "--no-recurse-submodules", RepositoryCredentialRouting.RepositoryUrl(_options.RepositoryUrl!),
                 $"+{_options.Branch}:{ObservationRef}")
             : _options.GateExecution && _options.PinnedTipSha is { } pinned
                 ? await Git(ct, "update-ref", "FETCH_HEAD", pinned)
-                : await Git(ct, "fetch", "--quiet", _options.Remote, _options.PinnedTipSha ?? _options.Branch);
+                : await RepositoryCredentialRouting.FetchScheduledAsync(_options.Checkout, _options.Remote,
+                    _options.PinnedTipSha ?? _options.Branch, ct);
         if (!fetch.Success) throw new IOException(fetch.StdErr);
         var resolved = await Git(ct, "rev-parse", "--verify", fetchedRef + "^{commit}");
         if (!resolved.Success) throw new IOException(resolved.StdErr);

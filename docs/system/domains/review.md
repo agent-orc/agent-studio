@@ -1591,11 +1591,10 @@ budget.
   subject re-proves that repository's read key on the next advertisement
   instead of reporting a `repository-access` failure, so a bad token pauses
   only that repository, not the executor for every project.
-- **Executor profile.** `RUNNER_REVIEW_GIT_CREDENTIALS_FILE` holds one
-  read-only, repository-scoped `https://` credential per line
-  (`runner/ReviewRepositoryCredentials.cs`). The review daemon registers and
-  advertises one read key per line and passes only the file path to the
-  detached worker.
+- **Executor profile.** The enrolled review role reads its current broker-issued
+  store beneath `RUNNER_STATE_DIR/github-app/review/`. The detached spec carries
+  the state directory and enrolled-route flag. Older detached specs default to
+  the managed store. Explicit local-profile specs can use local setup credentials.
 - **Credential boundary.** `RemoteReviewWorkspace` hands the credential only to
   the git clone and fetch child processes (`CredentialedGitArguments`,
   `CredentialedGitEnvironment`). Inherited helpers, the attempt's global
