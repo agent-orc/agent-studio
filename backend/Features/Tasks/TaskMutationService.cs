@@ -604,6 +604,56 @@ public partial class TaskMutationService
     }
 
     /// <summary>
+    /// AGT-4812: records on a repaired card the commits of its reviewed
+    /// delivery that its linked integration repair carried. The caller passes
+    /// only ancestors of <paramref name="subject"/>'s result. Commits already
+    /// on the chain are left unchanged and nothing is removed, so a replay is
+    /// a no-op. Refused when the card's review subject changed meanwhile.
+    /// </summary>
+    public bool RecordRepairedSourceCommitsOnFolder(
+        string folderPath,
+        ReviewSubjectRecord subject,
+        IReadOnlyList<TaskCommitInfo> carried)
+    {
+        var metadata = PrepareCommitMetadata(folderPath, carried);
+        lock (TaskJsonFile.SyncRoot(folderPath))
+        {
+            if (!Directory.Exists(folderPath) || ReviewSubjectStore.Read(folderPath) != subject) return false;
+            var persisted = ReadPersistedCommitChain(folderPath);
+            if (persisted is null) return false;
+            var added = carried
+                .Where(commit => !string.IsNullOrWhiteSpace(commit.Sha) && !persisted.Any(existing =>
+                    string.Equals(existing.Sha, commit.Sha, StringComparison.OrdinalIgnoreCase)))
+                .DistinctBy(commit => commit.Sha, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (added.Count == 0) return true;
+            var generation = persisted.FirstOrDefault(commit => string.Equals(
+                    commit.DeliveryAttemptId, subject.RunAttemptId, StringComparison.OrdinalIgnoreCase))?.DeliveryGeneration
+                ?? (persisted.Select(commit => commit.DeliveryGeneration ?? 0).DefaultIfEmpty().Max() + 1);
+            var deliveryRef = TaskIntegrationBranch.Name(subject.ImmutableResultRef ?? subject.ResultRef, fallback: "");
+            var chain = persisted.Concat(added.Select(commit => commit with
+            {
+                Branch = string.IsNullOrEmpty(deliveryRef) ? commit.Branch : deliveryRef,
+                RunAttemptId = subject.RunAttemptId,
+                RunnerId = subject.Executor,
+                ResultSha = subject.ResultSha,
+                DeliveryGeneration = generation,
+                DeliveryAttemptId = subject.RunAttemptId,
+                DeliveryRef = string.IsNullOrEmpty(deliveryRef) ? commit.Branch : deliveryRef,
+                RecoveredAttribution = false,
+                IntegrationRule = null,
+                SupersededBySha = null,
+                SupersededByAttempt = null,
+                PushStatus = null,
+                PushAttempts = 0,
+                PushNextRetryAtUtc = null,
+                PushError = null,
+            }).OrderBy(commit => commit.At)).ToList();
+            return WriteCommitState(folderPath, ApplyCommitMetadata(chain, metadata));
+        }
+    }
+
+    /// <summary>
     /// Replaces one remote attempt's token rows while preserving receipts from
     /// earlier attempts. The attempt-scoped participant id makes completion
     /// replay idempotent and keeps continuation costs visible.
