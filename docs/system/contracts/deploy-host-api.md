@@ -110,11 +110,16 @@ registry host while preserving the repository path and SHA-256 digest,
 including on rollback of an older GHCR release. A missing or invalid mirror
 setting fails before the target changes. For other private registries,
 publish through the internal registry and record its digest reference in the
-release. The Docker target uses its registry-specific machine TLS identity
-with an isolated Docker CLI configuration. It stages the exact image before
-replacing a service and disables pulls during activation. A failed stage
-leaves the running service in place. SSH step logs and the local container
-executor's error output name the unavailable image and the checks to make.
+release. The Docker CLI uses the local Docker Engine socket at
+`unix:///var/run/docker.sock`. The deploy service account needs access to
+`/var/run/docker.sock` on the deploy host for the built-in container template
+and local container observation. For an SSH container step, the SSH user needs
+access to `/var/run/docker.sock` on the SSH target. The Docker target uses its
+registry-specific machine TLS identity with an isolated Docker CLI
+configuration. It stages the exact image before replacing a service and
+disables pulls during activation. A failed stage leaves the running service
+in place. SSH step logs and the local container executor's error output name
+the unavailable image and the checks to make.
 
 A tenant deployment requires a `tenantTargets[tenant]` entry in the release's
 committed environment declaration. Its `destination` and `healthUrl` must be
