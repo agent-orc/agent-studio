@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4827-superseded-review-worker">
+          <td>2026-12-08</td>
+          <td><code>AGT-4827</code><br><span class="small">superseded-review-worker</span></td>
+          <td>No CLI crashed. A continue round superseded AGT-4216 at 14:33 UTC. Its detached review worker kept running tests on <code>kori-review-2</code> for 30 minutes and delayed Deploy 76. The daemon relaunched it after the operator stopped it.</td>
+          <td>Lease recovery stopped the heartbeat and left the worker and slot intact. Adoption ignored the terminal refusal and could relaunch the same slot.</td>
+          <td>The incident reached terminal cleanup after the operator moved the slot record aside and the server rejected the report with <code>LeaseExpired</code>. The host now stops the worker and follows terminal cleanup as soon as lease recovery confirms authority loss, including during adoption.</td>
+        </tr>
         <tr id="case-agt-4790-pending-completion-recovery">
           <td>2026-12-07</td>
           <td><code>AGT-4790</code><br><span class="small">pending-completion-recovery</span></td>
