@@ -169,5 +169,11 @@
       "note": "D3 placed Quality Studio in the Studio compose stack. The k3s execution platform decision (AGT-W3479, AGT-4731) moves services into the cluster, so Quality Studio becomes a cluster service; sibling hostname, sign-in hand-off and the rest stay valid."
     }
   ],
-  "key": "AGT-W3485"
+  "key": "AGT-W3485",
+  "tags": [
+    "gates-and-review",
+    "quality",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

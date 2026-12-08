@@ -21,6 +21,13 @@ Check each requirement the brief actually makes:
   slice's id, and the named slice comes earlier in `implementationTasks`. A
   dependency stated only in prose is a `concerns`: promotion cannot enforce it.
 
+A small story (the Dossier files section says so) has no Dossier and changes no
+repository file. For it, check instead that it is one UI wish with at most five
+cards and no open decision, that the attached page shows the mockup and the
+recommended option, and that each card in `results/small-story.json` is
+implementation-ready with `dependsOn` naming earlier cards. A small story that
+needs a decision or more cards is a `block`.
+
 Use `pass` only when these checks are supported by the delivered content. Use
 `concerns` for a narrow, named weakness. Use `block` when a required section,
 recommendation, or implementation card is absent, or a brief direction is

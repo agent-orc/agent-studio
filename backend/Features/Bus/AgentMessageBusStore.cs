@@ -1,6 +1,10 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.Diagnostics;
+using AgentStudio.Shared;
 
 namespace AgentStudio.Bus;
 
@@ -21,13 +25,33 @@ namespace AgentStudio.Bus;
 /// </para>
 /// <para>
 /// Thread-safety: writes are serialised per-file via a <see cref="SemaphoreSlim"/>
-/// and the projection list is replaced under a per-projection lock. Reads
-/// snapshot the underlying list reference so a reader and an appender cannot
-/// trip on each other.
+/// and the projection is updated under a per-projection lock. The window is
+/// an immutable list: an append adds one node instead of copying the list,
+/// and a reader's snapshot never changes under it.
+/// </para>
+/// <para>
+/// Memory (AGT-4799): a projection keeps only a recent window of day files in
+/// memory (<see cref="AgentMessageWindow"/>: at most
+/// <see cref="DefaultWindowDays"/> days, and whole oldest days leave once it
+/// holds more than <see cref="DefaultWindowMessages"/> messages). Older day
+/// files are read from disk when a read needs them, through a cache of parsed
+/// day files bounded by <see cref="DefaultHistoryCacheBytes"/>. Each message
+/// lives in the day file of its <c>createdAt</c> and ids sort by creation, so
+/// a read whose <c>since</c> is inside the window, or whose <c>limit</c> the
+/// window fills, never opens an older file.
 /// </para>
 /// </remarks>
-public sealed class AgentMessageBusStore
+public sealed class AgentMessageBusStore : IBoundedCacheOwner
 {
+    /// <summary>Days of messages a projection keeps in memory, counted back from its newest day.</summary>
+    public const int DefaultWindowDays = 7;
+
+    /// <summary>Messages above which a projection drops its oldest in-memory day.</summary>
+    public const int DefaultWindowMessages = 50_000;
+
+    /// <summary>Estimated-byte budget of the parsed older day files read on demand.</summary>
+    public const long DefaultHistoryCacheBytes = 32L * 1024 * 1024;
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = false,
@@ -36,8 +60,41 @@ public sealed class AgentMessageBusStore
 
     private readonly ConcurrentDictionary<ProjectionKey, Projection> _projections = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _fileLocks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly int _windowDays;
+    private readonly int _windowMessages;
+    private readonly TimeProvider _time;
+    private readonly ByteBudgetLruCache<HistoryDay> _history;
+
+    public AgentMessageBusStore()
+        : this(DefaultWindowDays, DefaultWindowMessages, DefaultHistoryCacheBytes)
+    {
+    }
+
+    internal AgentMessageBusStore(int windowDays, int windowMessages, long historyCacheBytes, TimeProvider? time = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(windowDays, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(windowMessages, 1);
+        _windowDays = windowDays;
+        _windowMessages = windowMessages;
+        _time = time ?? TimeProvider.System;
+        _history = new ByteBudgetLruCache<HistoryDay>(historyCacheBytes, StringComparer.OrdinalIgnoreCase);
+    }
 
     public static JsonSerializerOptions SerializerOptions => JsonOptions;
+
+    public IEnumerable<BoundedCacheReading> BoundedCaches()
+    {
+        foreach (var (key, projection) in _projections)
+        {
+            var (messages, bytes) = projection.Window.Usage();
+            yield return new BoundedCacheReading(nameof(AgentMessageBusStore),
+                "window:" + (key.Project ?? AgentMessageBusPaths.WorkspaceScope), messages, bytes, null,
+                _windowMessages, "older day files under logs/bus/<project>/");
+        }
+        var (days, historyBytes) = _history.Usage();
+        yield return new BoundedCacheReading(nameof(AgentMessageBusStore), "older-days", days, historyBytes,
+            _history.BudgetBytes, null, "logs/bus/<project>/<yyyy-mm-dd>.jsonl");
+    }
 
     /// <summary>
     /// Optional sink that observes every successful append. Used by the
@@ -49,6 +106,9 @@ public sealed class AgentMessageBusStore
     public void InvalidateProjection(string workspaceRoot, string? project)
     {
         _projections.TryRemove(new ProjectionKey(workspaceRoot, project), out _);
+        var dir = Path.TrimEndingDirectorySeparator(AgentMessageBusPaths.ProjectDir(workspaceRoot, project));
+        _history.RemoveWhere((path, _) =>
+            string.Equals(Path.GetDirectoryName(path), dir, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -64,7 +124,7 @@ public sealed class AgentMessageBusStore
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(project);
         var projection = GetOrLoad(workspaceRoot, project, ct);
-        return projection.Snapshot().Count;
+        return projection.Window.Snapshot().Messages.Count;
     }
 
     /// <summary>
@@ -106,7 +166,7 @@ public sealed class AgentMessageBusStore
         var key = new ProjectionKey(workspaceRoot, message.Project);
         if (_projections.TryGetValue(key, out var existing))
         {
-            existing.Append(message);
+            existing.Window.Append(message, DateOnly.FromDateTime(day), EstimatedBytes(bytes.Length), Today());
         }
 
         // Notify observers (aggregation cache, SignalR push, ...). Observer
@@ -122,15 +182,37 @@ public sealed class AgentMessageBusStore
     /// <summary>
     /// Returns messages for one project filtered by <paramref name="query"/>,
     /// sorted by id (ULID/UUID v7 lexical order = creation order). The first
-    /// call for a (workspace, project) pair loads the projection from disk;
-    /// subsequent calls hit memory only.
+    /// call for a (workspace, project) pair loads the recent window from disk;
+    /// later calls hit memory unless they need days before the window.
     /// </summary>
     public IReadOnlyList<AgentMessage> Query(string workspaceRoot, string? project, AgentMessageQuery query, CancellationToken ct = default)
     {
         var projection = GetOrLoad(workspaceRoot, project, ct);
-        var messages = projection.Snapshot();
-        IEnumerable<AgentMessage> filtered = messages;
+        var (window, cutoff) = projection.Window.Snapshot();
+        var participants = projection.Participants;
+        var recent = Filter(window, query, participants);
 
+        // Messages before the window's first day are on disk only. A since
+        // inside the window excludes all of them; a limit the window fills
+        // takes only window messages, because ids sort by creation.
+        var history = cutoff > DateOnly.MinValue
+            && !(query.Since is { } since && since >= cutoff.ToDateTime(TimeOnly.MinValue));
+        if (query.Limit is { } limit and > 0)
+        {
+            var last = recent.TakeLast(limit).ToList();
+            if (!history || last.Count >= limit) return last;
+            return Merge(Filter(History(workspaceRoot, project, projection, cutoff, ct), query, participants), last)
+                .TakeLast(limit).ToList();
+        }
+        if (!history) return recent.ToList();
+        return Merge(Filter(History(workspaceRoot, project, projection, cutoff, ct), query, participants), recent);
+    }
+
+    private static IEnumerable<AgentMessage> Filter(
+        IEnumerable<AgentMessage> messages, AgentMessageQuery query,
+        IReadOnlyDictionary<string, AgentParticipant> participants)
+    {
+        var filtered = messages;
         if (!string.IsNullOrEmpty(query.JobId)) filtered = filtered.Where(m => m.JobId == query.JobId);
         if (!string.IsNullOrEmpty(query.RunId)) filtered = filtered.Where(m => m.RunId == query.RunId);
         if (!string.IsNullOrEmpty(query.ParticipantId)) filtered = filtered.Where(m => m.ParticipantId == query.ParticipantId);
@@ -142,13 +224,11 @@ public sealed class AgentMessageBusStore
 
         if (!string.IsNullOrEmpty(query.Cli))
         {
-            var participants = projection.Participants;
             filtered = filtered.Where(m =>
                 participants.TryGetValue(m.ParticipantId, out var p) && string.Equals(p.Cli, query.Cli, StringComparison.OrdinalIgnoreCase));
         }
         if (!string.IsNullOrEmpty(query.Skill))
         {
-            var participants = projection.Participants;
             filtered = filtered.Where(m =>
                 participants.TryGetValue(m.ParticipantId, out var p) && string.Equals(p.Skill, query.Skill, StringComparison.OrdinalIgnoreCase));
         }
@@ -156,13 +236,7 @@ public sealed class AgentMessageBusStore
         {
             filtered = filtered.Where(m => m.Tags is not null && m.Tags.Contains(query.Tag));
         }
-
-        if (query.Limit is { } limit and > 0)
-        {
-            filtered = filtered.TakeLast(limit);
-        }
-
-        return filtered.ToList();
+        return filtered;
     }
 
     /// <summary>Most-recent <paramref name="limit"/> messages for the project, newest last.</summary>
@@ -170,23 +244,37 @@ public sealed class AgentMessageBusStore
     {
         if (limit <= 0) return Array.Empty<AgentMessage>();
         var projection = GetOrLoad(workspaceRoot, project, ct);
-        var messages = projection.Snapshot();
-        if (messages.Count <= limit) return messages;
-        return messages.Skip(messages.Count - limit).ToList();
+        var (messages, cutoff) = projection.Window.Snapshot();
+        if (messages.Count >= limit) return messages.Skip(messages.Count - limit).ToList();
+        if (cutoff == DateOnly.MinValue) return messages;
+        var all = Merge(History(workspaceRoot, project, projection, cutoff, ct), messages);
+        return all.Count <= limit ? all : all.Skip(all.Count - limit).ToList();
     }
 
     public AgentMessage? GetById(string workspaceRoot, string? project, string id, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(id)) return null;
         var projection = GetOrLoad(workspaceRoot, project, ct);
-        return projection.GetById(id);
+        if (projection.Window.GetById(id) is { } found) return found;
+        var cutoff = projection.Window.Snapshot().Cutoff;
+        if (cutoff == DateOnly.MinValue) return null;
+        // Newest older day first: a lookup by id usually asks for a recent message.
+        foreach (var file in HistoryFiles(workspaceRoot, project, cutoff).Reverse())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (ReadHistoryDay(file).Messages.FirstOrDefault(m => m.Id == id) is { } older) return older;
+        }
+        return null;
     }
 
     public AgentMessageSummary Summarize(string workspaceRoot, string project, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(project);
         var projection = GetOrLoad(workspaceRoot, project, ct);
-        var messages = projection.Snapshot();
+        var (window, cutoff) = projection.Window.Snapshot();
+        IReadOnlyList<AgentMessage> messages = cutoff == DateOnly.MinValue
+            ? window
+            : Merge(History(workspaceRoot, project, projection, cutoff, ct), window);
 
         var byKind = new Dictionary<string, int>(StringComparer.Ordinal);
         var byParticipant = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -269,32 +357,37 @@ public sealed class AgentMessageBusStore
 
     private Projection LoadFromDisk(ProjectionKey key, CancellationToken ct)
     {
-        var projection = new Projection();
         var dir = AgentMessageBusPaths.ProjectDir(key.WorkspaceRoot, key.Project);
-        if (Directory.Exists(dir))
+        var files = Directory.Exists(dir)
+            ? Directory.EnumerateFiles(dir, "*.jsonl").OrderBy(f => f, StringComparer.Ordinal).ToList()
+            : [];
+        // Day files before the window are not parsed; reads that need them
+        // open them on demand. A file whose name is no date always loads.
+        var days = files.Select(DayOf).Where(day => day != DateOnly.MaxValue).ToList();
+        var cutoff = days.Count == 0
+            ? DateOnly.MinValue
+            : AgentMessageWindow.Cutoff(days.Max(), Today(), _windowDays);
+        var window = new AgentMessageWindow(_windowDays, _windowMessages, cutoff);
+        foreach (var file in files)
         {
-            // Sort by file name so dates load in order. Within a file, lexical
-            // id sort restores creation order regardless of file ordering.
-            var files = Directory.EnumerateFiles(dir, "*.jsonl").OrderBy(f => f, StringComparer.Ordinal);
-            foreach (var file in files)
-            {
-                ct.ThrowIfCancellationRequested();
-                LoadFile(file, projection);
-            }
+            ct.ThrowIfCancellationRequested();
+            var day = DayOf(file);
+            if (day < cutoff) continue;
+            LoadFile(file, (message, length) => window.AppendInitial(message, day, EstimatedBytes(length)));
         }
+        window.Seal(Today());
 
         // Participants are workspace-scoped; load once per projection so
         // CLI/skill filters can resolve participantId without a second cache.
+        var projection = new Projection(window);
         foreach (var p in ListParticipants(key.WorkspaceRoot))
         {
             projection.UpsertParticipant(p);
         }
-
-        projection.SortByIdIfNeeded();
         return projection;
     }
 
-    private static void LoadFile(string path, Projection projection)
+    private static void LoadFile(string path, Action<AgentMessage, int> add)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var reader = new StreamReader(stream, Encoding.UTF8);
@@ -315,104 +408,113 @@ public sealed class AgentMessageBusStore
             }
             if (msg is null) continue;
             if (!AgentMessageValidator.TryValidate(msg, out _)) continue;
-            // Cold load: O(1) in-place add. LoadFromDisk sorts only if an
-            // out-of-order id was observed during replay. Using Append() here
-            // was O(N^2) - see AppendInitial remarks.
-            projection.AppendInitial(msg);
+            add(msg, line.Length);
         }
+    }
+
+    /// <summary>
+    /// Every message of the day files before <paramref name="cutoff"/>, in id
+    /// order, without ids the window already holds. Parsed files come from
+    /// the bounded history cache while their length and write time hold.
+    /// </summary>
+    private List<AgentMessage> History(string workspaceRoot, string? project, Projection projection,
+        DateOnly cutoff, CancellationToken ct)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var older = new List<AgentMessage>();
+        var sorted = true;
+        foreach (var file in HistoryFiles(workspaceRoot, project, cutoff))
+        {
+            ct.ThrowIfCancellationRequested();
+            foreach (var message in ReadHistoryDay(file).Messages)
+            {
+                if (!seen.Add(message.Id)) continue;
+                if (older.Count > 0 && string.CompareOrdinal(older[^1].Id, message.Id) > 0) sorted = false;
+                older.Add(message);
+            }
+        }
+        if (!sorted) older.Sort(IdComparer.Instance);
+        projection.Window.RemoveHeld(older);
+        return older;
+    }
+
+    private static IEnumerable<string> HistoryFiles(string workspaceRoot, string? project, DateOnly cutoff)
+    {
+        var dir = AgentMessageBusPaths.ProjectDir(workspaceRoot, project);
+        if (!Directory.Exists(dir)) return [];
+        return Directory.EnumerateFiles(dir, "*.jsonl")
+            .Where(file => DayOf(file) < cutoff)
+            .OrderBy(f => f, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private HistoryDay ReadHistoryDay(string path)
+    {
+        var info = new FileInfo(path);
+        if (!info.Exists) return HistoryDay.Empty;
+        var length = info.Length;
+        var ticks = info.LastWriteTimeUtc.Ticks;
+        if (_history.TryGet(path, day => day.Length == length && day.WriteTicks == ticks, out var cached))
+            return cached;
+        var messages = new List<AgentMessage>();
+        try
+        {
+            LoadFile(path, (message, _) => messages.Add(message));
+        }
+        catch (FileNotFoundException)
+        {
+            return HistoryDay.Empty;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return HistoryDay.Empty;
+        }
+        var parsed = new HistoryDay(length, ticks, messages);
+        _history.Set(path, parsed, EstimatedBytes(length) + 64L * messages.Count);
+        return parsed;
+    }
+
+    /// <summary>
+    /// Older messages followed by the window: ids sort by creation, so this is
+    /// id order unless an older file holds a later id, which sorts once.
+    /// </summary>
+    private static List<AgentMessage> Merge(IEnumerable<AgentMessage> older, IEnumerable<AgentMessage> window)
+    {
+        var all = older.ToList();
+        var boundary = all.Count;
+        all.AddRange(window);
+        if (boundary > 0 && boundary < all.Count && string.CompareOrdinal(all[boundary - 1].Id, all[boundary].Id) > 0)
+            all.Sort(IdComparer.Instance);
+        return all;
+    }
+
+    /// <summary>The UTC day of a <c>yyyy-MM-dd.jsonl</c> day file, or <see cref="DateOnly.MaxValue"/>.</summary>
+    internal static DateOnly DayOf(string path)
+        => DateOnly.TryParseExact(Path.GetFileNameWithoutExtension(path), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var day) ? day : DateOnly.MaxValue;
+
+    /// <summary>A parsed message holds its UTF-8 payload and UTF-16 strings: about three times its line.</summary>
+    private static long EstimatedBytes(long utf8Length) => 3 * utf8Length + 128;
+
+    private DateOnly Today() => DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime);
+
+    private sealed record HistoryDay(long Length, long WriteTicks, IReadOnlyList<AgentMessage> Messages)
+    {
+        public static readonly HistoryDay Empty = new(-1, 0, []);
     }
 
     private readonly record struct ProjectionKey(string WorkspaceRoot, string? Project);
 
-    private sealed class Projection
+    private sealed class Projection(AgentMessageWindow window)
     {
         private readonly object _lock = new();
-        private List<AgentMessage> _messages = new();
-        private Dictionary<string, AgentMessage> _byId = new(StringComparer.Ordinal);
         private Dictionary<string, AgentParticipant> _participants = new(StringComparer.Ordinal);
-        private bool _sortedById = true;
+
+        public AgentMessageWindow Window { get; } = window;
 
         public IReadOnlyDictionary<string, AgentParticipant> Participants
         {
             get { lock (_lock) return _participants; }
-        }
-
-        public IReadOnlyList<AgentMessage> Snapshot()
-        {
-            lock (_lock) return _messages;
-        }
-
-        public AgentMessage? GetById(string id)
-        {
-            lock (_lock) return _byId.TryGetValue(id, out var m) ? m : null;
-        }
-
-        public void Append(AgentMessage message)
-        {
-            lock (_lock)
-            {
-                if (_byId.ContainsKey(message.Id)) return;
-                var next = new List<AgentMessage>(_messages.Count + 1);
-                next.AddRange(_messages);
-                // Append-keeping-order: when this message belongs at the end (typical
-                // monotonic ULID), avoid an O(N log N) re-sort.
-                if (next.Count == 0 || string.CompareOrdinal(next[^1].Id, message.Id) <= 0)
-                {
-                    next.Add(message);
-                }
-                else
-                {
-                    var idx = next.BinarySearch(message, IdComparer.Instance);
-                    if (idx < 0) idx = ~idx;
-                    next.Insert(idx, message);
-                }
-                var byId = new Dictionary<string, AgentMessage>(_byId, StringComparer.Ordinal)
-                {
-                    [message.Id] = message,
-                };
-                _messages = next;
-                _byId = byId;
-            }
-        }
-
-        /// <summary>
-        /// Bulk cold-load append used only by <see cref="LoadFile"/> while a
-        /// projection is still thread-local and unpublished (before
-        /// <c>GetOrLoad</c> installs it). Mutates the backing list/dict in
-        /// place — NO copy-on-write — so replaying an N-line bus file is O(N)
-        /// instead of the O(N^2) that per-message <see cref="Append"/> costs
-        /// (each Append clones the whole list + dict). On a 100K-line history
-        /// that quadratic was minutes of CPU + multi-GB transient garbage and
-        /// was the root cause of the /api/tasks(/grouped) hang + 90% CPU.
-        /// Caller MUST follow the load loop with <see cref="SortByIdIfNeeded"/>
-        /// to restore id order when this detects an out-of-order append. Normal
-        /// day-file replay stays in id order already, so the final O(N log N)
-        /// sort can be skipped on the grouped-endpoint warmup path.
-        /// </summary>
-        public void AppendInitial(AgentMessage message)
-        {
-            // No lock: the projection instance is not yet visible to readers
-            // during cold load (one LoadFromDisk thread owns it). Dedup keeps
-            // parity with Append for ids that recur across daily files.
-            if (_byId.ContainsKey(message.Id)) return;
-            if (_sortedById
-                && _messages.Count > 0
-                && string.CompareOrdinal(_messages[^1].Id, message.Id) > 0)
-            {
-                _sortedById = false;
-            }
-            _messages.Add(message);
-            _byId[message.Id] = message;
-        }
-
-        public void SortByIdIfNeeded()
-        {
-            if (_sortedById) return;
-            lock (_lock)
-            {
-                _messages.Sort(IdComparer.Instance);
-                _sortedById = true;
-            }
         }
 
         public void UpsertParticipant(AgentParticipant participant)
@@ -426,12 +528,158 @@ public sealed class AgentMessageBusStore
                 _participants = next;
             }
         }
+    }
 
-        private sealed class IdComparer : IComparer<AgentMessage>
+    internal sealed class IdComparer : IComparer<AgentMessage>
+    {
+        public static readonly IdComparer Instance = new();
+        public int Compare(AgentMessage? x, AgentMessage? y) =>
+            string.CompareOrdinal(x?.Id, y?.Id);
+    }
+}
+
+/// <summary>
+/// The in-memory window of one bus projection (AGT-4799): the messages of the
+/// newest day files in id order, as an immutable list. An append adds one
+/// node (O(log n)) instead of copying the list, and a reader's snapshot never
+/// changes under it. The window keeps at most <c>windowDays</c> days counted
+/// back from its newest day (never past today), and drops whole oldest days
+/// while it holds more than <c>windowMessages</c> messages; the newest day
+/// always stays. Day files before <see cref="Snapshot"/>'s cutoff are on disk only.
+/// </summary>
+internal sealed class AgentMessageWindow
+{
+    private readonly object _lock = new();
+    private readonly int _windowDays;
+    private readonly int _windowMessages;
+    private readonly Dictionary<string, (AgentMessage Message, DateOnly Day, long Bytes)> _byId = new(StringComparer.Ordinal);
+    private readonly SortedDictionary<DateOnly, int> _dayCounts = new();
+    private ImmutableList<AgentMessage> _messages = ImmutableList<AgentMessage>.Empty;
+    private List<AgentMessage>? _loading = [];
+    private bool _loadingSorted = true;
+    private DateOnly _cutoff;
+    private long _bytes;
+
+    public AgentMessageWindow(int windowDays, int windowMessages, DateOnly cutoff)
+    {
+        _windowDays = windowDays;
+        _windowMessages = windowMessages;
+        _cutoff = cutoff;
+    }
+
+    /// <summary>The first day kept for a newest day: never later than today, so a future-dated message cannot empty the window.</summary>
+    public static DateOnly Cutoff(DateOnly newest, DateOnly today, int windowDays)
+    {
+        var anchor = newest > today ? today : newest;
+        return anchor.DayNumber - (windowDays - 1) <= DateOnly.MinValue.DayNumber
+            ? DateOnly.MinValue
+            : anchor.AddDays(-(windowDays - 1));
+    }
+
+    /// <summary>The window and the first day it holds; earlier days are on disk only.</summary>
+    public (ImmutableList<AgentMessage> Messages, DateOnly Cutoff) Snapshot()
+    {
+        lock (_lock) return (_messages, _cutoff);
+    }
+
+    public (int Messages, long EstimatedBytes) Usage()
+    {
+        lock (_lock) return (_byId.Count, _bytes);
+    }
+
+    public AgentMessage? GetById(string id)
+    {
+        lock (_lock) return _byId.TryGetValue(id, out var entry) ? entry.Message : null;
+    }
+
+    /// <summary>Removes from <paramref name="older"/> every id the window holds.</summary>
+    public void RemoveHeld(List<AgentMessage> older)
+    {
+        lock (_lock) older.RemoveAll(message => _byId.ContainsKey(message.Id));
+    }
+
+    /// <summary>
+    /// Cold-load add while the window is not yet published: no lock, no
+    /// list copy, so replaying an N-line history is O(N). <see cref="Seal"/>
+    /// must follow. Duplicate ids keep their first occurrence.
+    /// </summary>
+    public void AppendInitial(AgentMessage message, DateOnly day, long bytes)
+    {
+        var loading = _loading ?? throw new InvalidOperationException("The window is already sealed.");
+        if (!_byId.TryAdd(message.Id, (message, day, bytes))) return;
+        if (_loadingSorted && loading.Count > 0 && string.CompareOrdinal(loading[^1].Id, message.Id) > 0)
+            _loadingSorted = false;
+        loading.Add(message);
+        Count(day, 1);
+        _bytes += bytes;
+    }
+
+    /// <summary>Publishes the cold-loaded messages in id order and applies the window bounds.</summary>
+    public void Seal(DateOnly today)
+    {
+        lock (_lock)
         {
-            public static readonly IdComparer Instance = new();
-            public int Compare(AgentMessage? x, AgentMessage? y) =>
-                string.CompareOrdinal(x?.Id, y?.Id);
+            var loading = _loading ?? throw new InvalidOperationException("The window is already sealed.");
+            if (!_loadingSorted) loading.Sort(AgentMessageBusStore.IdComparer.Instance);
+            _messages = ImmutableList.CreateRange(loading);
+            _loading = null;
+            TrimLocked(today);
         }
+    }
+
+    /// <summary>
+    /// Adds one appended message. A message of a day before the window stays
+    /// on disk only; reads that need it open its day file.
+    /// </summary>
+    public void Append(AgentMessage message, DateOnly day, long bytes, DateOnly today)
+    {
+        lock (_lock)
+        {
+            if (_loading is not null) throw new InvalidOperationException("The window is not sealed yet.");
+            if (day < _cutoff || _byId.ContainsKey(message.Id)) return;
+            // Append-keeping-order: a monotonic id goes to the end without a search.
+            if (_messages.Count == 0 || string.CompareOrdinal(_messages[^1].Id, message.Id) <= 0)
+            {
+                _messages = _messages.Add(message);
+            }
+            else
+            {
+                var index = _messages.BinarySearch(message, AgentMessageBusStore.IdComparer.Instance);
+                _messages = _messages.Insert(index < 0 ? ~index : index, message);
+            }
+            _byId[message.Id] = (message, day, bytes);
+            Count(day, 1);
+            _bytes += bytes;
+            TrimLocked(today);
+        }
+    }
+
+    private void TrimLocked(DateOnly today)
+    {
+        while (_dayCounts.Count > 1)
+        {
+            var oldest = _dayCounts.Keys.First();
+            var keepFrom = Cutoff(_dayCounts.Keys.Last(), today, _windowDays);
+            if (oldest >= keepFrom && _byId.Count <= _windowMessages) return;
+            var next = oldest.AddDays(1);
+            if (next > _cutoff) _cutoff = next;
+            var leaving = _byId.Where(pair => pair.Value.Day < _cutoff).ToList();
+            foreach (var (id, entry) in leaving)
+            {
+                _byId.Remove(id);
+                Count(entry.Day, -1);
+                _bytes -= entry.Bytes;
+            }
+            _messages = _messages.RemoveAll(message => !_byId.ContainsKey(message.Id));
+        }
+    }
+
+    // Day files without a date in their name never leave the window and do not count as a day.
+    private void Count(DateOnly day, int delta)
+    {
+        if (day == DateOnly.MaxValue) return;
+        var count = _dayCounts.GetValueOrDefault(day) + delta;
+        if (count <= 0) _dayCounts.Remove(day);
+        else _dayCounts[day] = count;
     }
 }

@@ -55,5 +55,10 @@
       "note": "Watcher W1 and W2 are delivered (AGT-2721). The Watcher repair authority (D1, D2) and the inert bus (D11) are now settled by the Engine decision: the AI Operator in the Orchestrator Engine acts in A0 and A1, proposes A2, asks a person for A3, through Task Server intents (AGT-W73 O1, AGT-W65 D14); the Studio observes. D8 follows the operator log that replaces local notes (06.12.2026). No OrgTelemetryEvent contract, collector, feed curation or rollups found on develop."
     }
   ],
-  "statusReason": "Still decision-pending: D1, D2 and D11 are answered by AGT-W73 and AGT-W65 (A0 and A1 act, A2 proposes, only the Engine requests actions), D8 by the operator log; telemetry, feed and auto-approval choices stay open (2026-12-06, AGT-4757)"
+  "statusReason": "Still decision-pending: D1, D2 and D11 are answered by AGT-W73 and AGT-W65 (A0 and A1 act, A2 proposes, only the Engine requests actions), D8 by the operator log; telemetry, feed and auto-approval choices stay open (2026-12-06, AGT-4757)",
+  "tags": [
+    "observation",
+    "observability"
+  ],
+  "taggingStatus": "tagged"
 }

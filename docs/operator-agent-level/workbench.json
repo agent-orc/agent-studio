@@ -228,5 +228,9 @@
       "reviewedBy": "AGT-4757",
       "note": "Describes the built operator level: studio-op CLI, decision stream, attention lease, Task Server operator log, capacity view and preflight. Superseded in part on 6 December 2026 by the operator access decision (AGT-4747, AGT-4748): the operator agent keeps an API token with role and rights instead of moving to an SM-1 principal, and T2 step-up becomes an Owner-set level per operation (free, click, second factor)."
     }
-  ]
+  ],
+  "tags": [
+    "operations"
+  ],
+  "taggingStatus": "tagged"
 }

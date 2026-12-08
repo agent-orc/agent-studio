@@ -25,8 +25,11 @@
     }
   ],
   "key": "AGT-W72",
-  "tags": [],
-  "taggingStatus": "tags-proposed",
+  "tags": [
+    "dossiers-and-documentation",
+    "docs"
+  ],
+  "taggingStatus": "tagged",
   "statusReason": "Dated September 2026 Dossier review; its matrix and register no longer describe the catalogue, and the December cleanup AGT-4757 (docs/operations/dossier-cleanup-2026-12/) replaces it (2026-12-06, AGT-4757)",
   "review": {
     "verdict": "historical",

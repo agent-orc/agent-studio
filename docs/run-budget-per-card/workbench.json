@@ -96,8 +96,12 @@
     }
   ],
   "key": "AGT-W68",
-  "tags": [],
-  "taggingStatus": "tags-proposed",
+  "tags": [
+    "execution-and-runner",
+    "reliability",
+    "decision"
+  ],
+  "taggingStatus": "tagged",
   "statusReason": "Absorbed into AGT-W73 and built there: ledger as decision grounds (AGT-3063), checkpoint and salvage actions (AGT-3064), raise and cut answers (AGT-3067); the 24-hour emergency limit replaced per-card budgets (AGT-3066) (2026-12-06, AGT-4757)",
   "review": {
     "verdict": "superseded",

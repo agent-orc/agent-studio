@@ -7,6 +7,7 @@ using CodexRoutingPolicy = AgentStudio.TaskServer.Contracts.CodexRoutingPolicy;
 using CapabilityProtocol = AgentStudio.TaskServer.Contracts.CapabilityProtocol;
 using ClaudeCliRelease = AgentStudio.TaskServer.Contracts.ClaudeCliRelease;
 using InstalledCliVersionPolicy = AgentStudio.TaskServer.Contracts.InstalledCliVersionPolicy;
+using ProjectDefinitionIssueText = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssueText;
 
 namespace AgentStudio.Tasks;
 
@@ -393,6 +394,17 @@ public static class LeaseEndpoints
                     if (task is not null && route == RemoteLeaseReleaseRoute.LostWorker)
                         budget.Reset(task);
                     if (task is { State: TaskStates.Progress }
+                        && route == RemoteLeaseReleaseRoute.ProjectDefinitionIncompatible)
+                    {
+                        var moved = await humanReviewEscalation.EscalateAsync(
+                            task.Id, task.WatchPath, task.ProjectName, ProjectDefinitionIssueText.Incompatibility,
+                            req.Detail ?? ProjectDefinitionIssueText.CompatibilityRecovery,
+                            ct, releaseWrite, expectedSourceState: TaskStates.Progress);
+                        if (moved.Status is not (MoveJobStatus.Success or MoveJobStatus.SourceStateMismatch))
+                            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                                title: "Unable to park the incompatible project definition.", detail: moved.Message);
+                    }
+                    if (task is { State: TaskStates.Progress }
                         && route == RemoteLeaseReleaseRoute.ContinuationBaseUnavailable)
                     {
                         await humanReviewEscalation.EscalateAsync(
@@ -699,6 +711,7 @@ public static class LeaseEndpoints
                     TargetLoadPercent = capacityTargets?.TargetLoadPercent,
                     RampStrategy = capacityTargets?.RampStrategy,
                     AdmissionReason = admissionReason ?? response.AdmissionReason,
+                    ClaimLoadThreshold = client is null ? null : new(client.RunnerClaimMaxLoadPerCore),
                 };
             if (securedRunner is not null && !accessSecurity.RunnerAcceptsClaims(securedRunner.Id))
                 return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,

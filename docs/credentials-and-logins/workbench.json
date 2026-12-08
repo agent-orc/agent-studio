@@ -151,5 +151,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Per-host GitHub tokens and deploy keys (R4, R5) and hand-rotated administration SSH keys (R9) are superseded by the Owner decision of 28.11.2026 (no access by hand per host; host identity plus GitHub App, short-lived and revocable) and Workload identity AGT-W3461. Provider login custody, probes and the credential view remain current."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "operations"
+  ],
+  "taggingStatus": "tagged"
 }

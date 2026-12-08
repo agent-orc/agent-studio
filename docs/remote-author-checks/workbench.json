@@ -228,5 +228,9 @@
       "reviewedBy": "AGT-4757",
       "note": "The author-check path is built as designed (bundle transfer, post-work claim kind, advisory receipts). Its capacity rule (AC-D3: one KORI slot with priority and a reserve) is replaced by k3s scheduling with requests, limits and priority classes (AGT-W3479); the Task Server claim and evidence contracts stay."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -77,6 +77,17 @@ while the index entry, length, and write time of every shard it was built from
 are unchanged; an archive write or a quarantine of a shard drops the entries
 built from it at once. Neither cache changes the shard files.
 
+Timeline ledger (`logs/timeline.jsonl`) and orchestrator journal reads
+(AGT-4796) keep the parsed rows and the byte position read so far in one
+in-memory cache for all logs, bounded by estimated bytes
+(`AppendOnlyLogCache:BudgetBytes`, default 32 MiB, estimated as twice the
+retained text plus a per-row overhead); least recently used logs are evicted
+and `0` disables the cache. A log whose files keep their length and write time
+is not read again. A log that only grew reads the appended bytes, after the
+last 64 bytes before the old position are compared. A shrunk, replaced, or
+same-length rewritten log is read again. The `BoundedFileRead.LedgerBytes`
+window and its warning are unchanged. The cache never writes the logs.
+
 ### Integration worktree (AGT-2832)
 
 Delivery merges do not run in the registered checkout. Studio derives one

@@ -31,14 +31,8 @@
     "docs/operations/delivery-chain/"
   ],
   "tags": [
-    "post-merge",
-    "quarantine",
-    "flaky-tests",
-    "red-develop",
-    "triage",
-    "persona-team",
-    "environment-parity",
-    "attribution"
+    "gates-and-review",
+    "testing"
   ],
   "openDecisions": [
     {
@@ -486,5 +480,6 @@
   ],
   "key": "AGT-W3465",
   "editedBy": "AGT-3988",
-  "statusReason": "All nine slices RT-1 to RT-9 are on develop (AGT-4002 to AGT-4010, audit AGT-4060); the Dossier stays the reference for quarantine, holds and the line guardian (2026-12-06, AGT-4757)"
+  "statusReason": "All nine slices RT-1 to RT-9 are on develop (AGT-4002 to AGT-4010, audit AGT-4060); the Dossier stays the reference for quarantine, holds and the line guardian (2026-12-06, AGT-4757)",
+  "taggingStatus": "tagged"
 }

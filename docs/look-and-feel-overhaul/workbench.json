@@ -25,12 +25,8 @@
     "docs/quality/design/style-guide-hard-rules.md"
   ],
   "tags": [
-    "frontend",
-    "design-system",
-    "component-library",
-    "ui-standard",
-    "visual-design",
-    "rollout"
+    "task-and-board-ui",
+    "ui-ux"
   ],
   "openDecisions": [
     {
@@ -565,5 +561,6 @@
       "editedAt": "2026-12-07T12:00:00Z",
       "note": "all implementation cards terminal"
     }
-  ]
+  ],
+  "taggingStatus": "tagged"
 }

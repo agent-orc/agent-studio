@@ -2,6 +2,17 @@
 
 This is a concept task. Do not modify product source, configuration, tests, build files, or existing documents outside the concept deliverable.
 
+### Small story: a card with an attached page, not a Dossier
+
+Decide first whether the result is a small story. A small story is a single UI wish that needs at most five cards and has no open decision. Anything with an open decision, more than five cards, or several independent wishes needs the Dossier described below.
+
+For a small story, change no repository file and create no `docs/` directory. Write these two files into the task `results/` directory instead:
+
+- a self-contained English HTML page, for example `results/small-story.html`, with the mockup and the options you considered and the one you recommend. Follow the Dossier document style below, but leave out the Open decisions section;
+- `results/small-story.json` with `schemaVersion: 1`, `title`, `summary`, `page` (the page's `results/...html` path), and `cards`: one to five entries in delivery order, each with a unique short `id`, a concise `title`, implementation-ready `promptMarkdown`, and `dependsOn` naming earlier card ids where a card needs another delivered first.
+
+On delivery the application attaches the page to this card, records "small story" as the reason no Dossier is needed, and creates the cards as children of this card. Name the page and `results/small-story.json` in `results/deliverables.md`, and deliver with `[[TASK_DONE]]`. The rest of this prompt applies to Dossier deliveries.
+
 Create exactly one Dossier directory at `docs/<slug>/` in the project repository. The only repository changes allowed for this run are inside that one directory. The canonical result is the repository Dossier, not a copy under the task `results/` directory. A `results/` copy is optional. The Dossier must contain:
 
 - `workbench.json`, with `schemaVersion`, `id`, `title`, `summary`, `entrypoint: "index.html"`, `status: "decision-pending"`, `phase` (`decision-ready` when the Dossier carries open decision points, otherwise `shaping` or `testing`; status `decision-pending` alone already lets the operator decide in the Studio, so `phase` only reports progress), `updatedAt`, `sourceTaskKeys`, and an `implementationTasks` array, which may be empty. Read this task's own visible key from the task context or job metadata and make `sourceTaskKeys` contain that card;

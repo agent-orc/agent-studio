@@ -298,7 +298,7 @@ public sealed partial class BuildTestGateRunner
         var process = await RunShellAsync(
             workingDirectory, GateShardCommand.ShardInvocation(planned.Command, settings), command.Shell,
             budget, gateClock.Elapsed, shardOutput, ct, TestShardPhase, projectPreparation, watch, command,
-            shardMeasurementCommand: command.Command).ConfigureAwait(false);
+            stageMeasurement: true).ConfigureAwait(false);
         var processes = new List<BuildTestGateProcessEvidence> { process };
         var report = process.TestReport;
         var processOutput = $"{process.StandardOutput}\n{process.StandardError}";
@@ -389,8 +389,8 @@ public sealed partial class BuildTestGateRunner
 
         var rerun = await RunShellAsync(
             workingDirectory, decision.Command!, command.Shell, budget, gateClock.Elapsed, shardOutput, ct,
-            FlakyRerunPhase, projectPreparation, verification: command, useMeasurement: false,
-            shardMeasurementCommand: command.Command).ConfigureAwait(false);
+            FlakyRerunPhase, projectPreparation, verification: command,
+            stageMeasurement: true).ConfigureAwait(false);
         processes.Add(rerun);
         if (rerun.OomKilled)
             return Infrastructure(BuildTestGateFailureKind.Environment, GateEnvironmentKinds.OomKilled,

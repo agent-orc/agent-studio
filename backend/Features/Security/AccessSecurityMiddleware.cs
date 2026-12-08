@@ -138,16 +138,16 @@ public sealed class AccessSecurityMiddleware
         // Binding applies before route-specific exemptions, cookies and authorization.
         // A copied terminal session is never admitted through an anonymous route.
         var operatorBearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
-        if (_store.AuthenticateOperatorSession(operatorBearer, recordUse: false) is { BoundKeyThumbprint: { } thumbprint } bound)
+        if (_store.AuthenticateOperatorSession(operatorBearer, recordUse: false) is { BoundKeyThumbprint: not null } bound)
         {
-            var refusal = _store.ValidateOperatorProof(context.Request, operatorBearer!, thumbprint);
+            var refusal = _store.ValidateBoundOperatorProof(context.Request, operatorBearer!, bound, out var thumbprint);
             if (refusal is not null)
             {
                 await Reject(context, 401, refusal, "A fresh proof from the session key is required.");
                 _store.AppendServiceAccountAudit(bound, context.Request.Method, path, 401, path, null, reason: refusal);
                 return;
             }
-            context.Items["OperatorSession.ProofThumbprint"] = thumbprint;
+            context.Items[AccessSecurityStore.ProofThumbprintItem] = thumbprint;
         }
         if (IsHealth(path)) { await _next(context); return; }
         if (!context.Request.IsHttps)
@@ -1521,6 +1521,9 @@ public sealed class AccessSecurityMiddleware
             if (HttpMethods.IsPost(method) && path.EndsWith("/reclaim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/report", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
             if (HttpMethods.IsPost(method) && path.EndsWith("/cleanup", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
+            // AGT-4753: verification receipts; reading them claims nothing, writing them settles results.
+            if (HttpMethods.IsPost(method) && path.EndsWith("/verify-receipts/lookup", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+            if (HttpMethods.IsPost(method) && path.EndsWith("/verify-receipts", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         }
         // AGT-3400 S4: shadow review package attempts.
         if (path.StartsWith("/api/v1/review-packages/attempts/", StringComparison.OrdinalIgnoreCase))

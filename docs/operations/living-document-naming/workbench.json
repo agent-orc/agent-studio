@@ -42,5 +42,10 @@
       "note": "Closed to History by the curation of 17 August 2026; the product noun Dossier, the maintenance step and the guarded terminal transition are on develop. Archived as a finished decision record."
     }
   ],
-  "statusReason": "Naming decision (Dossier) is in force and every consequence card is terminal (AGT-2537, AGT-2539, AGT-2580, AGT-2584, AOW-13, WEB-18); nothing left to track (2026-12-06, AGT-4757)"
+  "statusReason": "Naming decision (Dossier) is in force and every consequence card is terminal (AGT-2537, AGT-2539, AGT-2580, AGT-2584, AOW-13, WEB-18); nothing left to track (2026-12-06, AGT-4757)",
+  "tags": [
+    "dossiers-and-documentation",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

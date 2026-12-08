@@ -58,8 +58,7 @@
   "tags": [
     "gates-and-review",
     "performance",
-    "testing",
-    "quality"
+    "testing"
   ],
   "taggingStatus": "tagged",
   "statusReason": "Replaced by the fast testing strategy (affected tests per card, post-merge runs, nightly full suite); metrics, project map and gate slots are built, disjoint reuse is obsolete (2026-12-06, AGT-4757)",

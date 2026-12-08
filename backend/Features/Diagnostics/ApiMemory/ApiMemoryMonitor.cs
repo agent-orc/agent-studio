@@ -33,6 +33,7 @@ public sealed class ApiMemoryMonitor : BackgroundService
     private readonly Func<IReadOnlyList<ApiMemoryConsumer>> _consumers;
     private readonly Func<ApiMemoryCrossing, CancellationToken, Task<bool>> _notify;
     private readonly Func<ApiMemoryChurnCrossing, CancellationToken, Task<bool>> _notifyChurn;
+    private readonly Func<IReadOnlyList<BoundedCacheReading>> _boundedCaches;
     private readonly DateTimeOffset _startedAt;
     private readonly Lock _gate = new();
     private ApiMemorySample? _latest;
@@ -60,7 +61,8 @@ public sealed class ApiMemoryMonitor : BackgroundService
                 .Select(entry => new ApiMemoryConsumer(entry.Owner, entry.Field, entry.Items, entry.EstimatedBytes))
                 .ToList(),
             bus.EmitApiMemoryPressureAsync,
-            bus.EmitApiMemoryChurnAsync)
+            bus.EmitApiMemoryChurnAsync,
+            census.BoundedCaches)
     {
     }
 
@@ -71,7 +73,8 @@ public sealed class ApiMemoryMonitor : BackgroundService
         Func<ApiMemorySample> sample,
         Func<IReadOnlyList<ApiMemoryConsumer>> consumers,
         Func<ApiMemoryCrossing, CancellationToken, Task<bool>> notify,
-        Func<ApiMemoryChurnCrossing, CancellationToken, Task<bool>>? notifyChurn = null)
+        Func<ApiMemoryChurnCrossing, CancellationToken, Task<bool>>? notifyChurn = null,
+        Func<IReadOnlyList<BoundedCacheReading>>? boundedCaches = null)
     {
         _logger = logger;
         _time = time ?? TimeProvider.System;
@@ -80,6 +83,7 @@ public sealed class ApiMemoryMonitor : BackgroundService
         _consumers = consumers;
         _notify = notify;
         _notifyChurn = notifyChurn ?? ((_, _) => Task.FromResult(true));
+        _boundedCaches = boundedCaches ?? (() => []);
         _startedAt = _time.GetUtcNow();
         _checkedAt = _startedAt;
     }
@@ -250,6 +254,14 @@ public sealed class ApiMemoryMonitor : BackgroundService
 
     public ApiMemorySnapshot Snapshot()
     {
+        // Read outside the gate: each cache takes its own lock.
+        IReadOnlyList<BoundedCacheReading> caches;
+        try { caches = _boundedCaches(); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "api-memory bounded cache reading failed");
+            caches = [];
+        }
         lock (_gate)
         {
             var sample = _latest ?? new ApiMemorySample(0, 0, "unread", 0, 0, null);
@@ -281,7 +293,8 @@ public sealed class ApiMemoryMonitor : BackgroundService
                 (int)_thresholds.ChurnWindow.TotalMinutes,
                 _thresholds.AllocationWarningBytesPerSecond,
                 (int)_thresholds.Gen2WarningInterval.TotalSeconds,
-                _lastChurnCrossing);
+                _lastChurnCrossing,
+                caches);
         }
     }
 

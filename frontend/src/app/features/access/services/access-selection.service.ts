@@ -3,7 +3,7 @@ import { Injectable, signal } from '@angular/core';
 /** What a row of the Access page is. API tokens are service accounts with their own section. */
 export type AccessDetailKind = 'user' | 'group' | 'service-account' | 'api-token' | 'enrollment' | 'runner';
 /** The things the Access page can create; each opens its form in the detail area. */
-export type AccessCreateKind = 'invite' | 'group' | 'service-account' | 'enrollment' | 'binding';
+export type AccessCreateKind = 'invite' | 'group' | 'service-account' | 'api-token' | 'enrollment' | 'binding';
 
 export type AccessSelection =
   | { mode: 'detail'; kind: AccessDetailKind; id: string }

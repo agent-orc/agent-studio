@@ -27,5 +27,11 @@
       "note": "AGT-W53 matrix approved by the operator on 2026-09-13; consolidation, archiving with artefacts and area tags follow AGT-W55."
     }
   ],
-  "statusReason": "Finished point-in-time review: the page action bar was delivered by AGT-2282 and lives in page-action-bar; closed to History on 2026-08-17 (2026-12-06, AGT-4757)"
+  "statusReason": "Finished point-in-time review: the page action bar was delivered by AGT-2282 and lives in page-action-bar; closed to History on 2026-08-17 (2026-12-06, AGT-4757)",
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux",
+    "guideline"
+  ],
+  "taggingStatus": "tagged"
 }

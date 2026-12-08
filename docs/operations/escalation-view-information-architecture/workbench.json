@@ -54,5 +54,10 @@
       "reviewedBy": "AGT-2897",
       "note": "AGT-W60 owns the open escalation choice; develop still shows the completion-loop strip and Result outcome badge that the proposal would remove."
     }
-  ]
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux"
+  ],
+  "taggingStatus": "tagged"
 }

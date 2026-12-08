@@ -133,5 +133,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Zones, flow, pipelines, releases, secrets, rights and operations stay the reference and are largely built. The E1 decision of 16.10.2026 (own scheduler for the work zone) and IP-D2 (own Docker plus Caddy run zone) are replaced by the Owner's k3s decision of 06.12.2026 (AGT-W3479, AGT-4731): agent work, checks and hosting run on k3s with gVisor and Kata; the any-host decision of 28.11.2026 also applies."
     }
-  ]
+  ],
+  "tags": [
+    "delivery-chain",
+    "architecture"
+  ],
+  "taggingStatus": "tagged"
 }

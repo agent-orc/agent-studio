@@ -339,6 +339,13 @@ public static class V1ReviewPlaneEndpoints
                         RoleMaxParallelism = Math.Min(recommended, bootstrap),
                     };
                 }
+                // AGT-4781: the runner record's claim load threshold rides the
+                // minutely advertisement answer of every role, so a review host
+                // and a gated coding host adopt a change without a restart.
+                snapshot = snapshot with
+                {
+                    ClaimLoadThreshold = new(clients.Find(runnerId)?.RunnerClaimMaxLoadPerCore),
+                };
                 return Results.Ok(snapshot);
             }
             catch (ArgumentException exception)
@@ -3965,7 +3972,7 @@ public static class V1ReviewPlaneEndpoints
             review.AuthorityEpoch);
     }
 
-    private static bool TryValidateLease(
+    internal static bool TryValidateLease(
         AttemptAuthorityService authority,
         string attemptId,
         string executorId,
@@ -4489,7 +4496,7 @@ public static class V1ReviewPlaneEndpoints
         return routes.Distinct().ToArray();
     }
 
-    private static bool RunnerMatches(HttpContext context, string runnerId)
+    internal static bool RunnerMatches(HttpContext context, string runnerId)
         => context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is not RunnerPrincipal principal
            || string.Equals(principal.RunnerId, runnerId, StringComparison.Ordinal);
 

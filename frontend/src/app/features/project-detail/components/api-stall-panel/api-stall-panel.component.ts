@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
-import type { ApiMemorySnapshot } from '../../../../models/api-memory.model';
+import type { ApiMemoryBoundedCache, ApiMemorySnapshot } from '../../../../models/api-memory.model';
 import type { ApiStallSnapshot } from '../../../../models/api-stall.model';
 import { ApiMemoryService } from '../../../../services/api-memory.service';
 import { ApiStallService } from '../../../../services/api-stall.service';
 
 const POLL_MS = 60_000;
 const SHOWN_STALLS = 5;
+const SHOWN_CACHES = 8;
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
 
@@ -45,6 +46,10 @@ export class ApiStallPanelComponent {
   });
   readonly churnLabel = computed(() => this.memory()?.churnStatus === 'warning' ? 'Churn high' : 'Churn normal');
   readonly shown = computed(() => this.snapshot()?.recent.slice(0, SHOWN_STALLS) ?? []);
+  /** AGT-4799: the largest bounded caches by estimated bytes. */
+  readonly caches = computed(() => [...(this.memory()?.boundedCaches ?? [])]
+    .sort((a, b) => b.estimatedBytes - a.estimatedBytes)
+    .slice(0, SHOWN_CACHES));
   readonly statusLabel = computed(() => {
     switch (this.snapshot()?.status) {
       case 'alarm': return 'Stalled';
@@ -81,6 +86,20 @@ export class ApiStallPanelComponent {
 
   minutes(seconds: number): string {
     return (seconds / 60).toFixed(1);
+  }
+
+  size(bytes: number): string {
+    return (bytes / MIB).toFixed(1);
+  }
+
+  count(value: number): string {
+    return value.toLocaleString('en-GB');
+  }
+
+  limit(cache: ApiMemoryBoundedCache): string {
+    if (cache.limitBytes !== null) return `${this.size(cache.limitBytes)} MiB`;
+    if (cache.limitEntries !== null) return `${this.count(cache.limitEntries)} entries`;
+    return 'none';
   }
 
   seconds(ms: number): string {

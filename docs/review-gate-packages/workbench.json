@@ -135,5 +135,9 @@
       "reviewedBy": "AGT-4757",
       "note": "Gate side answered: testing strategy fast is the default for all projects (Owner, 20./22.11.), so PK1, PK2 and PK8 are superseded and the two-hour pre-merge fallback is gone (RT-1, AGT-4002). Built: S2 baseline, S3 parallel review aspects (AGT-3424), S4 package review in shadow (runner/PackageReviewExecutor.cs). Still open: whether package review goes live (S5 with PK6 and PK9). Checked 2026-12-06 (AGT-4757)."
     }
-  ]
+  ],
+  "tags": [
+    "gates-and-review"
+  ],
+  "taggingStatus": "tagged"
 }

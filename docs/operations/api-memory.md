@@ -216,6 +216,7 @@ is raised once per crossing: the warning again only after usage fell below
 | `peakBytes`, `peakAtUtc` | Highest reading since start. |
 | `startupPeakBytes`, `startupWindowMinutes` | Highest reading in the first ten minutes. |
 | `lastCrossing` | The last raised level: time, level, reading and `topConsumers` (`owner`, `field`, `items`, `estimatedBytes`). |
+| `boundedCaches` | Every bounded cache of a service created so far: `owner`, `cache`, `entries`, `estimatedBytes`, `limitBytes` and `limitEntries` (null when that axis is not bounded), `onMiss` (where an evicted entry is read again). See [bounded caches](#bounded-caches-agt-4799). |
 | `warningPercent`, `criticalPercent`, `intervalSeconds`, `startedAtUtc`, `checkedAtUtc` | Thresholds and timing. |
 | `churnStatus` | `ok`, or `warning` while a churn warning is raised (below). |
 | `allocationBytesPerSecond`, `gen2PerMinute`, `gcPausePercent` | Bytes allocated per second, gen2 collections per minute and the share of wall time the GC paused the process, averaged over `churnWindowSeconds`; null before the second reading. |
@@ -225,8 +226,10 @@ is raised once per crossing: the warning again only after usage fell below
 
 Operations shows the reading in the **Studio API responsiveness** panel:
 **Memory normal**, **Memory high** from 70 %, **Memory critical** from 85 %,
-and, after a crossing, when it happened and the largest owners. Below it, the
-churn line shows the three averages with **Churn normal** or **Churn high**.
+after a crossing, when it happened and the largest owners, and a table of the
+eight largest bounded caches with entries, size and limit. Below the memory
+line, the churn line shows the three averages with **Churn normal** or
+**Churn high**.
 
 ### The churn warning (AGT-4797)
 
@@ -438,6 +441,27 @@ Revisit when one of these holds, and measure first with
 - the follow-up fixes of U3 to U7 have landed and the churn warning still
   fires.
 
+## Bounded caches (AGT-4799)
+
+On 7 December 2026 the operator measured the live API (`a01bcc72c1`) at a
+working set of 11.3 GiB with 2.24 GB of live objects after a full GC; the
+rest was garbage from an allocation rate of 1.1 to 1.75 GiB per second. Four
+caches in that build only grew until a restart. Each now has a limit and a
+read path for an entry it dropped:
+
+| Cache | Limit | Read on miss |
+|---|---|---|
+| `AttemptAuthorityService` review subjects by digest (K5) | 64 MiB estimated, least recently used first (`AttemptAuthority:SubjectCacheBytes`). It keeps parsed subjects, so a hit no longer parses JSON; that parse was 6 % of all allocated bytes. | `attempt-authority.subjects/<digest>.json`, verified against its digest. |
+| `PipelineExecutionLog` records by job folder (K6) | 64 MiB estimated, least recently used first. | `<job folder>/pipeline-execution.json`; a hit still requires the same length and write time. |
+| `AgentMessageBusStore` projection per project (K7) | The newest 7 days of day files, whole oldest days dropped above 50,000 messages; older day files parsed on demand in a 32 MiB cache. An append adds to an immutable list instead of copying it. | `logs/bus/<project>/<yyyy-mm-dd>.jsonl` ([bus query surface](../system/architecture/bus/agent-message-bus.md#9a-http-query-surface)). |
+| `GitRepositoryFactCatalog` per repository (K8) | Commits 64 MiB, ranges and open run windows 16 MiB each, diff manifests 16 MiB, in-memory diff objects 64 MiB, all least recently used first; abbreviations, store misses and missing SHAs at most 16,384 entries each. | Commits (also by abbreviation) and ranges: the Git fact store, an indexed read without Git; a store miss is remembered until the producer adds the fact. Manifests: the fact store through `GitCardFactReader.DiffObject` and the producer. Open windows, in-memory diff objects and missing SHAs: the producer's next pass, from Git. |
+
+The archive caches of attempt authority (AGT-4793) also report here
+(`archive-cards`, `archive-shards`). Byte figures are estimates of the
+retained objects (UTF-16 text plus a fixed overhead per object), not exact
+heap sizes. The census reads only services that already exist, so a cache
+appears after its owner was first used.
+
 ## Heap dump of the production API
 
 The API container mounts `${STUDIO_DATA_DIR}/api-tmp` as `/tmp`, and .NET
@@ -469,6 +493,10 @@ out="/var/tmp/api-$(date -u +%Y%m%dT%H%M%SZ).gcdump"
   name long-lived owners without a dump.
 
 ## Open points
+
+- After the AGT-4799 deploy, read `boundedCaches` once the API has run for a
+  day and check that the subject, pipeline and Git fact caches sit below their
+  limits without constant evictions; raise a limit only with that reading.
 
 - Take the two production dumps and record the dominant retained types and
   roots above; then decide whether further owners need a bound.

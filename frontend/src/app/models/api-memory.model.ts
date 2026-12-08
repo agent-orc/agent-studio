@@ -29,6 +29,21 @@ export interface ApiMemoryChurnCrossing {
   gcCommittedBytes: number;
 }
 
+/**
+ * One bounded in-memory cache with its size and limit (AGT-4799). A null
+ * limit means the cache is not bounded on that axis; `onMiss` names where an
+ * evicted entry is read again.
+ */
+export interface ApiMemoryBoundedCache {
+  owner: string;
+  cache: string;
+  entries: number;
+  estimatedBytes: number;
+  limitBytes: number | null;
+  limitEntries: number | null;
+  onMiss: string;
+}
+
 /** `GET /api/diagnostics/api-memory`. */
 export interface ApiMemorySnapshot {
   status: 'ok' | 'warning' | 'critical';
@@ -59,4 +74,6 @@ export interface ApiMemorySnapshot {
   allocationWarningBytesPerSecond?: number;
   gen2WarningIntervalSeconds?: number;
   lastChurnCrossing?: ApiMemoryChurnCrossing | null;
+  /** Absent on hosts older than AGT-4799. */
+  boundedCaches?: ApiMemoryBoundedCache[];
 }

@@ -7,6 +7,16 @@ namespace AgentStudio.Pipeline;
 /// <summary>Compares the merge candidate's Studio declarations with the integrating server's readers.</summary>
 internal static class RepositoryFileCompatibility
 {
+    internal static string? LocalDefinitionRefusal(GitService git, string repository, string candidate)
+    {
+        var read = git.ReadFilesAtRevision(repository, candidate, [ProjectPreparationPaths.Definition]);
+        if (read.Failure is { } failure) return failure;
+        if (read.Files.GetValueOrDefault(ProjectPreparationPaths.Definition) is not { } yaml) return null;
+        var issues = ProjectDefinitionReader.Parse(yaml,
+            path => git.FileExistsAtCommit(repository, candidate, path)).Issues;
+        return issues.Count == 0 ? null : ProjectDefinitionIssueText.RefusalReason(issues);
+    }
+
     internal static void InspectCandidate(GitService git, string repository, string candidate,
         IReadOnlyList<string>? changedPaths, ILogger logger)
     {
