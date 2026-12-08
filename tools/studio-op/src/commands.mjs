@@ -6,15 +6,16 @@ import { credentialStatus, describeToken, inspectCredential, isTokenShaped } fro
 import { ARTICLE_KINDS, MAX_BODY_BYTES, articlePath, parseArticle, parseSource, scopeOf, slugOf } from './magazine.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { OperationError, failure } from './studio.mjs';
-import { login } from './login.mjs';
+import { ROLE_BINDING_HINT, login } from './login.mjs';
 import { serveAgent } from './agent.mjs';
 import { watchDecisions } from './watch.mjs';
+import { hostCommands } from './hosts.mjs';
 
 const enc = encodeURIComponent;
 const MAX_TEXT_BYTES = 256 * 1024;
 const LOG_KINDS = ['observed', 'decided', 'did', 'handoff'];
 const CONTINUE_MODES = ['continue', 'steer', 'extend'];
-const CLI_TYPES = ['claude', 'codex', 'copilot', 'gemini'];
+export const CLI_TYPES = ['claude', 'codex', 'copilot', 'gemini'];
 const PREFLIGHTS = ['restart', 'deploy'];
 // Acceptance is its own operation (OA-D5), and archiving stays with the Owner.
 const ACCEPTED_LANES = ['6-completed', '5-completed', 'completed', 'done', 'accepted', 'rejected'];
@@ -58,7 +59,7 @@ function askedOperations(access) {
     operations: levels.filter(entry => entry.level === level).map(entry => entry.operation) }));
 }
 
-function readText(file, flag, maxBytes = MAX_TEXT_BYTES) {
+export function readText(file, flag, maxBytes = MAX_TEXT_BYTES) {
   let text;
   try {
     if (fs.statSync(file).size > maxBytes) throw usage('text-file-too-large', `--${flag} is larger than ${Math.round(maxBytes / 1024)} KB.`);
@@ -70,8 +71,14 @@ function readText(file, flag, maxBytes = MAX_TEXT_BYTES) {
   return checkedText(text, flag);
 }
 
+/** Parses JSON read from a file option; invalid JSON is a usage error (exit 2), not a failure. */
+function jsonText(text, flag) {
+  try { return JSON.parse(text); }
+  catch { throw usage('invalid-json', `--${flag} must hold valid JSON.`); }
+}
+
 /** Text studio-op sends is stored by Studio; a token-shaped value never leaves this machine. */
-function checkedText(text, flag) {
+export function checkedText(text, flag) {
   if (isTokenShaped(text))
     throw usage('token-in-content', `--${flag} contains a token-shaped value. Remove it; if it is a real token, ask the Owner to revoke it.`);
   return text;
@@ -182,8 +189,10 @@ export const COMMANDS = {
           try { server.projects = await readableProjects(ctx); }
           catch (error) { server.projectsError = error.code; }
         } else {
-          exitCode = probe.status === 401 ? EXIT.CREDENTIAL : probe.status === 403 ? EXIT.FORBIDDEN : EXIT.FAILURE;
+          exitCode = probe.status === 401 ? EXIT.UNAUTHENTICATED : probe.status === 403 ? EXIT.FORBIDDEN : EXIT.FAILURE;
           server.error = probe.body?.error ?? `http-${probe.status}`;
+          // An operator session without a role binding signs every request and is still refused (AGT-4734).
+          if (probe.status === 403 && credential.prefix === 'oas') server.hint = ROLE_BINDING_HINT;
         }
       }
       // AGT-4747: the role decides what is possible, the Owner's level what is asked.
@@ -216,6 +225,7 @@ export const COMMANDS = {
         credential.prefix ? `Token:       ${credential.kind}, prefix ${credential.prefix}${credential.id ? `, id ${credential.id}` : ''}, bound to ${credential.origin}` : null,
         session ? `Chosen end:  ${session.chosenEnd ?? 'until revoked'}\nIdle end:    ${session.idleEnd ?? 'none'}\nBinding:     ${bindingLabel}` : null,
         `Server:      ${server.authenticated ? 'authenticated' : `not authenticated (${server.error ?? server.status})`}`,
+        server.hint ? `Hint:        ${server.hint}` : null,
         server.projects.length ? `Projects:    ${server.projects.join(', ')}` : null,
         access ? `Actor:       ${access.actor} (${access.kind})` : null,
         access ? `Role:        ${(access.roles ?? []).map(role => `${role.role} (${role.project ?? role.scope})`).join(', ') || 'none'}` : null,
@@ -404,30 +414,6 @@ export const COMMANDS = {
     },
   },
 
-  create: {
-    summary: 'Create a card, in Ready with --ready.',
-    spec: { ready: 'boolean', project: 'string', title: 'string', promptFile: 'string', type: 'string', cli: 'string',
-      id: 'string' },
-    async run(ctx, _positionals, options) {
-      const project = required(options, 'project');
-      const title = checkedText(required(options, 'title'), 'title');
-      const prompt = options.promptFile ? readText(options.promptFile, 'prompt-file') : undefined;
-      if (options.type && !['bug', 'feature', 'chore'].includes(options.type))
-        throw usage('invalid-option', '--type must be bug, feature or chore.');
-      if (options.cli && !CLI_TYPES.includes(options.cli)) throw usage('invalid-option', `--cli must be ${CLI_TYPES.join(', ')}.`);
-      const target = await watchPathFor(ctx, project);
-      const answer = await ctx.client.request('POST', '/api/tasks/', { body: {
-        // The create route's `project` takes an id, short code or path, not a display
-        // name, so the card goes to the readable project's resolved watch path.
-        id: options.id, title, watchPath: target.path,
-        targetState: options.ready ? '2-ready' : '0-backlog', promptMarkdown: prompt, taskType: options.type ?? 'chore',
-        ...(options.cli ? { agent: options.cli, cliType: options.cli } : {}),
-        creationSource: 'operator-agent', createdBy: 'studio-op' } });
-      return { data: { project: target.name, lane: options.ready ? '2-ready' : '0-backlog', answer },
-        text: `Created ${answer?.taskKey ?? answer?.key ?? answer?.id ?? 'card'} in ${options.ready ? '2-ready' : '0-backlog'} of ${target.name}.` };
-    },
-  },
-
   title: {
     summary: "Repair a card's title.",
     spec: { project: 'string', title: 'string' },
@@ -498,7 +484,7 @@ export const COMMANDS = {
   },
 
   routing: {
-    summary: 'Show central model selection, or change a review step model for every project in scope (set-step).',
+    summary: 'Show the central model selection policy, the short-step reserve and the routing pins.',
     spec: {},
     async run(ctx) {
       const policy = await ctx.client.send('GET', '/api/model-selection/policy');
@@ -629,8 +615,7 @@ export const COMMANDS = {
     async run(ctx, _positionals, options) {
       const targetVersion = required(options, 'targetVersion', 'target-version');
       const windowMinutes = options.window ? positiveInteger(options.window, 'window', { min: 5, max: 120 }) : 30;
-      const operatorRequest = options.operatorRequest
-        ? JSON.parse(readText(options.operatorRequest, 'operator-request')) : undefined;
+      const operatorRequest = options.operatorRequest ? jsonText(readText(options.operatorRequest, 'operator-request'), 'operator-request') : undefined;
       const answer = await ctx.client.send('POST', '/api/operator/deploy/plan', {
         body: { targetVersion, windowMinutes, operatorRequest },
       });
@@ -646,42 +631,8 @@ export const COMMANDS = {
     },
   },
 
-  // AGT-3647: the deploy drain of one runner identity (host.drain / host.resume).
-  'host drain': {
-    summary: 'Stop one runner identity from claiming new runs and reviews; running work finishes.',
-    spec: {},
-    async run(ctx, positionals) {
-      const client = positionals[0];
-      if (!client) throw usage('missing-argument', 'Name the runner identity: studio-op host drain <client-id>.');
-      const answer = await ctx.client.request('POST', `/api/clients/${enc(client)}/drain`);
-      return { data: { clientId: client, draining: true, identity: answer },
-        text: `${client} drains: no new claims; running work finishes. Poll studio-op host status ${client}.` };
-    },
-  },
-
-  'host status': {
-    summary: 'Drain state of one runner identity and the leased attempts it still runs.',
-    spec: {},
-    async run(ctx, positionals) {
-      const client = positionals[0];
-      if (!client) throw usage('missing-argument', 'Name the runner identity: studio-op host status <client-id>.');
-      const status = await ctx.client.request('GET', `/api/clients/${enc(client)}/drain-status`);
-      return { data: status, text: lines(
-        `${client}: ${status.drained ? 'drained' : status.draining ? 'draining' : 'admitting'}`,
-        (status.running ?? []).map(item => `  running ${item.kind} ${item.taskKey} ${item.attemptId} since ${item.acquiredAt}`)) };
-    },
-  },
-
-  'host resume': {
-    summary: 'Lift the drain of one runner identity so it claims again.',
-    spec: {},
-    async run(ctx, positionals) {
-      const client = positionals[0];
-      if (!client) throw usage('missing-argument', 'Name the runner identity: studio-op host resume <client-id>.');
-      const answer = await ctx.client.request('POST', `/api/clients/${enc(client)}/resume`);
-      return { data: { clientId: client, admitting: true, identity: answer }, text: `${client} admits new claims again.` };
-    },
-  },
+  // AGT-3647 drain and resume; AGT-4781 hosts, host set, host reprobe and runner names.
+  ...hostCommands,
 
   log: {
     summary: 'Read the operator log of a project.',

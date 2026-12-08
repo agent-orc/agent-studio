@@ -26,14 +26,7 @@
     "docs/header-usage-cockpit/"
   ],
   "tags": [
-    "simulation",
-    "throughput",
-    "bottleneck",
-    "token-usage",
-    "quota",
-    "integration-strategy",
-    "replay",
-    "visualisation"
+    "token-economy"
   ],
   "openDecisions": [
     {
@@ -450,5 +443,6 @@
       "editedAt": "2026-12-07T12:00:00Z",
       "note": "all implementation cards terminal"
     }
-  ]
+  ],
+  "taggingStatus": "tagged"
 }

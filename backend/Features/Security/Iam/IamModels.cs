@@ -207,7 +207,8 @@ public sealed record ServiceAccountToken
 public sealed record ServiceAccountPrincipal(
     string AccountId, string AccountName, string TokenId, string? Origin = null, string? CreatedBy = null,
     AgentStudio.Shared.OperatorActor? Operator = null, string? OccurrenceId = null,
-    string? PersonaWorkspaceId = null, string? PersonaId = null, string? BoundKeyThumbprint = null)
+    string? PersonaWorkspaceId = null, string? PersonaId = null, string? BoundKeyThumbprint = null,
+    string? GraceKeyThumbprint = null)
 {
     internal bool ScopedSteering { get; init; }
 

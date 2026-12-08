@@ -48,5 +48,9 @@
       "note": "Operator review: AGT-W39 is historical; its durable knowledge is synthesised in AGT-W57 Delivery chain Dossier section 5 E5. No archive artefact is needed."
     }
   ],
-  "statusReason": "Rolling log of August and September 2026; the operator classified it historical on 2026-09-25 and its failure classes live in AGT-W57 section 5 E5 (2026-12-06, AGT-4757)"
+  "statusReason": "Rolling log of August and September 2026; the operator classified it historical on 2026-09-25 and its failure classes live in AGT-W57 section 5 E5 (2026-12-06, AGT-4757)",
+  "tags": [
+    "observation"
+  ],
+  "taggingStatus": "tagged"
 }

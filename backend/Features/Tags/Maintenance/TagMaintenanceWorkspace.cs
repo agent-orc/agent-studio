@@ -85,7 +85,7 @@ public sealed class TagMaintenanceWorkspace(TaskScannerService scanner, TaskMuta
                     continue;
                 }
                 items.Add(new(name, "dossier", dossier.Id, dossier.Title, dossier.Tags,
-                    name == project ? TagMaintenancePolicy.Encode(dossier.Decision) + "\n" + html : "",
+                    name == project ? TagMaintenancePolicy.DossierText(dossier.Summary, dossier.Decision, html) : "",
                     dossier.LifecycleState != "archived" && dossier.Status != "archived",
                     dossier.Decision?.ConfirmedAt != null));
             }

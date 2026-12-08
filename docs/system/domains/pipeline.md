@@ -4508,6 +4508,31 @@ operator changes cause the step to fail before its writer runs.
     the integrated Dossier, promotion records the accepted state on that
     placed copy; a complete checkout Dossier uses the managed repository
     mutation path (AGT-3670).
+  - Small story (Owner decision E7, 2026-12-07): a concept whose result is a
+    single UI wish with at most five cards and no open decision is a card
+    with an attached page, not a Dossier. The run changes no repository file
+    and writes `results/small-story.json` (`title`, `summary`, `page`, and
+    one to five `cards` in the `implementationTasks` item shape) plus the
+    self-contained page it names under `results/`. The rule and its
+    threshold live in one section of `prompts/runtime/mode-framing-concept.md`;
+    `ConceptSmallStoryContract.MaxCards` holds the same number. Placement
+    takes this path only when the delivery's diff against the integration
+    line is empty and the declaration exists; a delivery that changes the
+    repository is always a Dossier delivery. An invalid declaration (no
+    page, no card, more than five cards, or a decision card) is refused as
+    `concept-dossier-rejected` before the merge. After the no-op merge,
+    placement writes the no-dossier record with reason `small story` and the
+    attached page (`.metadata/concept-dossier-closure.json`), records the
+    placement row as `small-story-attached`, and creates the cards through
+    `ConceptPromotionService.PromoteSmallStory`: coding cards in Preparation,
+    related to the concept card, with `dependsOn` edges from the card ids,
+    recorded in the same promotion ledger, so Retry integration creates no
+    second set. The card then waits for sight review with the
+    `concept-sight-review` marker. `TaskInfo.ConceptDossier.attachedPage`
+    carries the page, and the card detail's concept notice shows it in a
+    sandboxed frame. The concept-fit review receives the declaration and the
+    page as its material instead of a Dossier. Existing story Dossiers stay
+    as they are.
   - A concept delivery never joins a batch, so it always takes this
     per-delivery merge.
   - A new `workbench.json` without a document key gets one in the integration
@@ -5051,10 +5076,13 @@ every gate path:
 - Review checks the file first. Right after the completion gate,
   `ProjectDefinitionGate` reads `project.yml` at the exact subject SHA through
   git and validates it, including the existence of every referenced file. An
-  invalid file reissues the card to its agent with one finding per issue,
-  within the shared reissue budget, before the build gate or any review aspect
-  runs. A delivery without the file, or a subject git cannot read, passes this
-  check; the build gate stays the backstop.
+  invalid file reissues the card within the shared budget, with one finding per
+  issue. Unsupported fields, schema versions and required reader capabilities
+  immediately park the card as `project-definition-incompatible`. The finding
+  directs the operator to integrate and deploy platform support before delivering
+  the definition. The build gate checks compatibility before planning commands
+  or reusing verdicts. Publication checks changed definitions against the
+  [deployed runner and gate readers](../contracts/runtime-assets.md#integration-publication).
 
 ## Project deployment definition (P1)
 

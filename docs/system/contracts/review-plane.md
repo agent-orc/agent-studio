@@ -32,6 +32,8 @@ and the Task Server validates and records the resulting intent and receipt.
 | `POST /api/v1/reviews/attempts/{attemptId}/lease/renew` | Extend the lease on an in-progress attempt. |
 | `POST /api/v1/reviews/attempts/{attemptId}/report` | Settle the attempt with a terminal outcome. Two-phase (below). |
 | `POST /api/v1/reviews/attempts/{attemptId}/cleanup` | Report workspace teardown after a terminal report. |
+| `POST /api/v1/reviews/attempts/{attemptId}/verify-receipts/lookup` | Read green verification receipts for the attempt's tree (AGT-4753, below). Runner scope `runner.claim`. |
+| `POST /api/v1/reviews/attempts/{attemptId}/verify-receipts` | Publish the attempt's executed verification results (AGT-4753, below). Runner scope `runner.completion`. |
 | `GET /api/v1/reviews/attempts/{attemptId}` | Read the current attempt state. |
 | `POST /api/v1/runners/{runnerId}/review-package-claims` | Claim a queued shadow review package (AGT-3400 S4). |
 | `POST /api/v1/review-packages/attempts/{attemptId}/lease/renew` | Extend a package attempt lease. |
@@ -304,6 +306,72 @@ the background worker) or `"duplicate"` (see below). A `200` response with
 `EvidenceProjection: queued` means the settlement is durable even though the
 task folder has not been written yet; the runner must not resubmit that
 report.
+
+## Verification receipts (AGT-4753)
+
+A review reuses the green result of an identical verification command on an
+identical code state instead of running it again. The Task Server keeps the
+results as receipts, so they survive host restarts and serve every review host.
+The monolith mount implements both routes (`ReviewVerifyReceiptEndpoints`,
+`ReviewVerifyReceiptStore`). The standalone reference Task Server does not map
+them yet. The executor treats the refusal like an empty lookup and runs every
+command.
+
+**Key** (`ReviewVerifyReceiptKeyDto`, computed by the executor, compared by
+digest): repository id, Git tree hash (not the commit), step id, a command
+digest and a toolchain digest, and the host class (`linux-x64`). The command
+digest covers file, arguments, working directory, baseline mode, library step
+digest, declared test environment, every preparation command, and the plan's
+`BuildProfileFingerprint`, `LibraryVersion` and `TestSelectionDigest`. The
+toolchain digest covers the runner runtime, the .NET SDK and Node versions that
+`dotnet --version` and `node --version` report in the checkout, and the content
+digest of `git`, the command executable and every preparation executable. Host
+paths and the processor count are left out on purpose. Review executors run
+natively, so the key has no container image part.
+
+**Value** (`ReviewVerifyReceiptDto`): exit code (always 0), duration, start and
+finish, stdout and stderr digests, the attempt's result SHA, attempt id,
+executor id, host id, the recorded and expiry times, and the red runs recorded
+against the receipt since (`Conflicts`, at most 10).
+
+**Trust.** Both routes require the review attempt's live lease, as the report
+route does: `ExecutorId`, `InstanceId`, `LeaseId`, `Fence` and `AuthorityEpoch`
+must match a `Leased` attempt. The executor must be registered with the
+`review-executor` capability under that instance. An authenticated runner
+principal must be that executor (`401` otherwise). The executor that coded the
+delivery is refused with `review-principal-is-coder` (SM-11). Every key must
+name the attempt's repository (`400` otherwise). A coding agent holds no review
+lease and cannot read or write receipts. The detached review worker holds no
+Task Server credential: the daemon looks receipts up and publishes them.
+
+**Store.** One JSON file per repository and tree below
+`.metadata/review-verify-receipts/` in the Task Server workspace. A green result
+creates or refreshes the receipt. A red result never deletes an earlier green
+one. It is recorded once per attempt in the receipt's `Conflicts`, and the Task
+Server logs `review-verify-receipt-conflict`. A red result without a green
+receipt is not stored. Publishing the same request again changes nothing.
+Receipts expire after `ReviewVerifyReceipts:MaximumAgeDays` (default 14).
+
+**Executor.** After it prepares the checkout, the daemon computes the keys of
+every tool step without required tests and looks them up. Before launch, it
+writes the hits to `review-verify-receipts.json` in the worker directory. The
+worker recomputes each key and reuses a receipt only on an exact match. It
+records the command as reused, without executing it, with
+`VerifyReusedFromAttemptId` and `VerifyReceipt` (source attempt, executor,
+host and original duration). The command's span has zero length. A
+`--no-build` test that runs keeps its preceding build running. Preparation is
+skipped only when every pending tool step is reused. Model aspects always run.
+Before the report, the daemon publishes every executed candidate tool result
+with an exit code below 124 and no signal. Lookup and publish failures cost
+only reuse.
+
+**Report.** `ReviewReportRequest.VerifyReuse` (stored with the settlement)
+lists each reused command with its source and original duration
+(`Reused`), the total `SavedSeconds`, and `Conflicts`: red runs in this review
+of a key whose green receipt the daemon had found. Run-time reports read
+`verifyReuse.savedSeconds` for the time a review did not spend. The grade
+front matter shows `verifyReuseSavedSeconds`, `verifyReuseSources` and
+`verifyReceiptConflicts`.
 
 ## Idempotent replay
 

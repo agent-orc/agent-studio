@@ -28,7 +28,11 @@ public sealed record ApiMemoryCrossing(
     long GcHeapBytes,
     IReadOnlyList<ApiMemoryConsumer> TopConsumers);
 
-/// <summary>Wire shape of <c>GET /api/diagnostics/api-memory</c>.</summary>
+/// <summary>
+/// Wire shape of <c>GET /api/diagnostics/api-memory</c>. <see cref="Caches"/>
+/// lists the byte-budgeted caches (AGT-4798); <see cref="BoundedCaches"/>
+/// lists the bounded caches of the singletons created so far (AGT-4799).
+/// </summary>
 public sealed record ApiMemorySnapshot(
     string Status,
     DateTimeOffset CheckedAtUtc,
@@ -48,7 +52,8 @@ public sealed record ApiMemorySnapshot(
     long StartupPeakBytes,
     int StartupWindowMinutes,
     ApiMemoryCrossing? LastCrossing,
-    ApiMemoryCaches Caches);
+    ApiMemoryCaches Caches,
+    IReadOnlyList<BoundedCacheReading> BoundedCaches);
 
 /// <summary>
 /// The byte-budgeted caches (AGT-4798): each cache's entries, estimated bytes,

@@ -13,7 +13,7 @@ namespace AgentRunner;
 /// It never consults or reuses the coding checkout. All writable paths and
 /// process namespaces are rooted under the attempt directory.
 /// </summary>
-public sealed class RemoteReviewWorkspace
+public sealed partial class RemoteReviewWorkspace
 {
     // Version 4 (AGT-3089): entries now record the baseline mode, and a
     // test-failures run that exited non-zero without a parsed failure name is
@@ -40,7 +40,6 @@ public sealed class RemoteReviewWorkspace
     private string? _reviewedIntegrationTipSha;
     private readonly HashSet<string> _measuredBaselineCachePaths = new(StringComparer.Ordinal);
     private bool _baselineCachePruned;
-    private bool _verifyCachePruned;
     private bool _dirtyBefore;
     private string _visualScreenshotEvidence = VisualReviewScreenshotBundle.NoScreenshots;
 
@@ -81,7 +80,6 @@ public sealed class RemoteReviewWorkspace
         TempPath = ReviewAttemptTemp.Candidate(TempRoot);
         HomePath = Path.Combine(AttemptRoot, "home");
         BaselineCacheRoot = Path.Combine(root, ".baseline-cache");
-        VerifyCacheRoot = Path.Combine(root, ".verify-cache");
         DependencyCacheRoot = Path.Combine(root, ".dependency-cache");
         NuGetPackagesPath = Path.Combine(DependencyCacheRoot, NuGetPackagesDirectoryName);
         NuGetScratchPath = Path.Combine(DependencyCacheRoot, NuGetScratchDirectoryName);
@@ -121,7 +119,6 @@ public sealed class RemoteReviewWorkspace
     public string TempPath { get; }
     public string HomePath { get; }
     public string BaselineCacheRoot { get; }
-    public string VerifyCacheRoot { get; }
     public string DependencyCacheRoot { get; }
 
     internal const string NuGetPackagesDirectoryName = "nuget-packages";
@@ -335,7 +332,6 @@ public sealed class RemoteReviewWorkspace
         }
         catch (TargetMergeConflictException exception)
         {
-            DiscardStoredVerifyResults();
             var conflict = exception.Conflict;
             return new(ReviewOutcomeKinds.DeliveryMergeConflict, exception.Workspace, [], [], [])
             {
@@ -347,7 +343,6 @@ public sealed class RemoteReviewWorkspace
 
     private void DiscardInfrastructureMeasurements()
     {
-        DiscardStoredVerifyResults();
         foreach (var path in _measuredBaselineCachePaths)
         {
             try { File.Delete(path); }
@@ -384,8 +379,8 @@ public sealed class RemoteReviewWorkspace
         // AGT-3971: the lead aspect's first streamed usage releases its siblings.
         var firstUsageObservers = new System.Collections.Concurrent.ConcurrentDictionary<string, Action<RemoteAgentUsage>>(
             StringComparer.Ordinal);
-        IReadOnlyDictionary<string, VerifyCacheEntry> reusableVerify =
-            new Dictionary<string, VerifyCacheEntry>(StringComparer.Ordinal);
+        IReadOnlyDictionary<string, ReviewVerifyReceiptDto> reusableVerify =
+            new Dictionary<string, ReviewVerifyReceiptDto>(StringComparer.Ordinal);
         try
         {
             // Capture the integration tip before any verification. A resumed
@@ -426,16 +421,24 @@ public sealed class RemoteReviewWorkspace
                     Summary = $"Review plan needs {skew}, which this delivery predates; merge round sent.",
                 };
 
-            candidateCache = await ExecutePreparationAsync(
-                RepositoryPath,
-                "candidate",
-                baselineSha: null,
-                CandidateProcessEnvironment(),
-                commands,
-                artifacts,
-                ct);
-
-            reusableVerify = await ReusableVerifyResultsAsync(plannedCommands, ct);
+            // AGT-4753: green results of identical commands on this tree, from
+            // verification receipts the daemon looked up before launch.
+            var pendingTools = plannedCommands
+                .Where(command => !ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                                  && !CanResumeCommand(command, commands, verdicts))
+                .ToArray();
+            reusableVerify = await ReusableVerifyReceiptsAsync(plannedCommands, ct);
+            if (ReviewVerifyReceiptReuse.MaySkipPreparation(pendingTools, reusableVerify.Keys.ToArray()))
+                _log($"review preparation skipped: every pending tool step ({pendingTools.Length}) is reused from a receipt");
+            else
+                candidateCache = await ExecutePreparationAsync(
+                    RepositoryPath,
+                    "candidate",
+                    baselineSha: null,
+                    CandidateProcessEnvironment(),
+                    commands,
+                    artifacts,
+                    ct);
 
             // AGT-3424 (AGT-3400 PK7, option X-B): tool commands run first.
             // Whatever stops the attempt here stops it before any agent aspect
@@ -704,17 +707,14 @@ public sealed class RemoteReviewWorkspace
                     "CommandSubjectMismatch",
                     $"Step '{plannedCommand.StepId}' would run at '{headBefore}', not '{_subject.ExpectedResultSha}'.");
 
-            // Only results admitted by the measurement policy may be carried.
-            // Infrastructure predecessors never populate this map (AGT-4099).
-            if (reusableVerify.TryGetValue(plannedCommand.StepId, out var reusedVerify))
+            // AGT-4753: a green receipt of this exact command on this tree
+            // stands in for running it.
+            if (reusableVerify.TryGetValue(plannedCommand.StepId, out var receipt))
             {
-                await ReuseVerifyResultAsync(plannedCommand, reusedVerify, commands, artifacts, verdicts, ct);
+                await ReuseVerifyReceiptAsync(
+                    plannedCommand, receipt, headBefore, treeBefore, commands, artifacts, verdicts, ct);
                 return;
             }
-            // The command executes: whatever pass an earlier attempt stored
-            // for it must not outlive a run that fails or never finishes.
-            if (!ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind))
-                ReviewVerifyResultCache.Delete(VerifyCacheRoot, VerifyCacheKey(plannedCommand), _log);
 
             if (!ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind))
                 await EnsureCandidateDependenciesAsync(plannedCommand, ct);
@@ -1510,12 +1510,6 @@ public sealed class RemoteReviewWorkspace
             else if (isSemantic)
                 verdict = CodeQualityReviewPolicy.Normalize(verdict, command.Prompt);
             verdicts.Add(ReviewVerdictCitationPolicy.Normalize(verdict, isSemantic));
-            if (command.RequiredTests is null && comparison is null
-                && !ReviewCommandKinds.IsAgent(command.ExecutionKind)
-                && execution.Process.Success
-                && execution.Signal is null
-                && string.Equals(verdict.Status, "pass", StringComparison.OrdinalIgnoreCase))
-                await StoreVerifyResultAsync(command, headBefore, treeBefore, execution.Process, ct);
             // Purging the attempt temp directory under running aspects would
             // delete their files; the aspect phase purges once when it ends.
             if (!ReviewCommandKinds.IsAgent(command.ExecutionKind))
@@ -1758,7 +1752,6 @@ public sealed class RemoteReviewWorkspace
         var outcome = ReviewMeasurementPolicy.Outcome(_subject.Plan with { Commands = plannedCommands }, verdicts);
         if (outcome == "Pass" && IntegrationBranchDefectSteps(commands).Count > 0)
             outcome = "IntegrationBranchDefect";
-        DiscardStoredVerifyResults();
         return new ReviewExecutionEvidence(outcome, proof, commands, artifacts, verdicts);
     }
 
@@ -2495,7 +2488,8 @@ public sealed class RemoteReviewWorkspace
         string? verifyReusedFromAttemptId = null,
         TimeSpan? verifyReusedAge = null,
         string? repeatObservation = null,
-        PostMergeEnvelopeFingerprint? envelope = null)
+        PostMergeEnvelopeFingerprint? envelope = null,
+        ReviewCommandVerifyReceiptDto? verifyReceipt = null)
     {
         var stdoutName = ArtifactName(workspaceRole, stepId, "stdout");
         var stderrName = ArtifactName(workspaceRole, stepId, "stderr");
@@ -2592,6 +2586,7 @@ public sealed class RemoteReviewWorkspace
             QuarantinedFailures = QuarantinePartition(ParsedTestFailures(process)).Ignored,
             AssertionEvidence = comparison?.AssertionEvidence ?? [],
             TestRun = process.ReviewTestRun,
+            VerifyReceipt = verifyReceipt ?? ExecutedVerifyReceipt(phase, workspaceRole, plannedCommand, process),
         };
     }
 
@@ -3834,190 +3829,6 @@ public sealed class RemoteReviewWorkspace
         {
             BaselineHostAborted = ReviewTestFailureAttribution.TestHostAborted(cached.StdOut + cached.StdErr),
         };
-    }
-
-    /// <summary>
-    /// The candidate verify results this attempt may carry over instead of
-    /// executing (AGT-2841): only for a plan that names its failed ReviewInfra
-    /// predecessors, only deterministic tool commands, and only a stored pass
-    /// whose Result-SHA, command line and toolchain match this attempt. Aspect
-    /// calls always run again.
-    /// </summary>
-    private async Task<IReadOnlyDictionary<string, VerifyCacheEntry>> ReusableVerifyResultsAsync(
-        IReadOnlyList<ReviewCommandDto> plannedCommands,
-        CancellationToken ct)
-    {
-        var reusable = new Dictionary<string, VerifyCacheEntry>(StringComparer.Ordinal);
-        var sources = _subject.Plan.VerifyReuseFromAttemptIds;
-        if (!ReviewMeasurementPolicy.MayReuseResult(sources) || sources is not { Count: > 0 }) return reusable;
-        await PruneVerifyCacheAsync(ct);
-        var now = _utcNow();
-        foreach (var command in plannedCommands.Where(item => item.RequiredTests is null
-                     && !ReviewCommandKinds.IsAgent(item.ExecutionKind)))
-        {
-            var key = VerifyCacheKey(command);
-            var entry = await ReviewVerifyResultCache.ReadAsync(
-                ReviewVerifyResultCache.EntryPath(VerifyCacheRoot, key), key, sources, now, ct);
-            if (entry is not null) reusable[command.StepId] = entry;
-        }
-        var kept = ReviewVerifyResultCache.WithoutBuildsOfExecutedTests(
-            plannedCommands, _subject.Plan, reusable.Keys.ToArray());
-        foreach (var stepId in reusable.Keys.Except(kept, StringComparer.Ordinal).ToArray())
-        {
-            reusable.Remove(stepId);
-            _log($"review verify result not reused step={stepId}: a --no-build test that executes needs its output");
-        }
-        return reusable;
-    }
-
-    /// <summary>
-    /// Re-attaches a stored passed result as this attempt's candidate evidence:
-    /// the full streams become this attempt's artefacts, the verdict is the
-    /// pass the exit code yields, and its summary cites the source attempt.
-    /// The entry is then stored again under this attempt, keeping its original
-    /// time, because a pass this attempt carried is a pass in this attempt: its
-    /// own ReviewInfra successor names only this attempt.
-    /// </summary>
-    private async Task ReuseVerifyResultAsync(
-        ReviewCommandDto command,
-        VerifyCacheEntry cached,
-        ICollection<ReviewCommandEvidenceDto> commands,
-        ICollection<ReviewArtifactEvidenceDto> artifacts,
-        ICollection<ReviewVerdictDto> verdicts,
-        CancellationToken ct)
-    {
-        var now = _utcNow();
-        var age = ReviewVerifyResultCache.Age(cached, now);
-        LastEnvelope = cached.Envelope;
-        var process = new ProcessResult(cached.ExitCode, cached.StdOut, cached.StdErr);
-        commands.Add(await AddCommandEvidenceAsync(
-            command.StepId,
-            command.Aspect,
-            command.FileName,
-            command.Arguments,
-            cached.HeadSha,
-            cached.TreeSha,
-            process,
-            now,
-            now,
-            signal: null,
-            command.TimeoutSeconds,
-            "verification",
-            "candidate",
-            baselineSha: null,
-            comparison: null,
-            retryPerformed: false,
-            dependencyCacheHit: false,
-            dependencyCache: null,
-            artifacts,
-            ct,
-            command,
-            verifyReusedFromAttemptId: cached.AttemptId,
-            verifyReusedAge: age, envelope: cached.Envelope));
-        var citation = ReviewVerifyReuse.Citation(cached.AttemptId, (long)age.TotalSeconds);
-        var verdict = ReviewCommandVerdictPolicy.FromExitCode(command.Aspect, command.StepId, cached.ExitCode);
-        verdicts.Add(ReviewVerdictCitationPolicy.Normalize(
-            verdict with { Summary = $"{verdict.Summary.TrimEnd('.')}; {citation}." },
-            semanticAspect: false));
-        _log(
-            $"review verify result reused repository={_subject.RepositoryId} sha={_subject.ExpectedResultSha} " +
-            $"step={command.StepId} reusedFromAttempt={cached.AttemptId} ageMinutes={age.TotalMinutes:F0}");
-        await WriteVerifyResultAsync(command, cached with { AttemptId = _lease.AttemptId }, ct);
-    }
-
-    /// <summary>
-    /// Stores a passed candidate verify result for a possible ReviewInfra
-    /// successor. A store failure costs only the reuse, never the review.
-    /// </summary>
-    private async Task StoreVerifyResultAsync(
-        ReviewCommandDto command,
-        string headSha,
-        string treeSha,
-        ProcessResult process,
-        CancellationToken ct)
-    {
-        var key = VerifyCacheKey(command);
-        await WriteVerifyResultAsync(
-            command,
-            new VerifyCacheEntry(
-                key.RepositoryId,
-                key.ResultSha,
-                key.CommandHash,
-                key.ToolchainFingerprint,
-                _lease.AttemptId,
-                command.StepId,
-                headSha,
-                treeSha,
-                process.ExitCode,
-                "pass",
-                process.StdOut,
-                process.StdErr,
-                _utcNow()) { Envelope = LastEnvelope },
-            ct);
-    }
-
-    /// <summary>
-    /// Writes one entry, pruning this repository's expired entries first on
-    /// the first write of the attempt. A store failure costs only the reuse.
-    /// </summary>
-    private async Task WriteVerifyResultAsync(ReviewCommandDto command, VerifyCacheEntry entry, CancellationToken ct)
-    {
-        try
-        {
-            await PruneVerifyCacheAsync(ct);
-            await ReviewVerifyResultCache.WriteAsync(
-                ReviewVerifyResultCache.EntryPath(
-                    VerifyCacheRoot,
-                    new ReviewVerifyCacheKey(
-                        entry.RepositoryId, entry.ResultSha, entry.CommandHash, entry.ToolchainFingerprint)),
-                entry,
-                ct);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            _log($"review verify cache store failed step={command.StepId}: {exception.Message}");
-        }
-    }
-
-    /// <summary>
-    /// Terminal attempts discard their candidate-result entries. Infrastructure
-    /// exits also evict measured baselines before a successor can read them.
-    /// </summary>
-    private void DiscardStoredVerifyResults()
-        => ReviewVerifyResultCache.DeleteResult(
-            VerifyCacheRoot, _subject.RepositoryId, _subject.ExpectedResultSha.ToLowerInvariant(), _log);
-
-    private async Task PruneVerifyCacheAsync(CancellationToken ct)
-    {
-        if (_verifyCachePruned) return;
-        _verifyCachePruned = true;
-        await ReviewVerifyResultCache.PruneAsync(VerifyCacheRoot, _subject.RepositoryId, _utcNow(), _log, ct);
-    }
-
-    private ReviewVerifyCacheKey VerifyCacheKey(ReviewCommandDto command)
-        => new(
-            _subject.RepositoryId,
-            _subject.ExpectedResultSha.ToLowerInvariant(),
-            VerifyCommandHash(command),
-            ToolchainFingerprint(command));
-
-    /// <summary>
-    /// The exact command line, plus what decides its result besides the
-    /// subject: the preparation commands that ran before it and the digest of
-    /// a library step it invokes.
-    /// </summary>
-    private string VerifyCommandHash(ReviewCommandDto command)
-    {
-        var text = new StringBuilder(CommandHash(command));
-        text.Append("\0library=").Append(command.LibraryStep?.Digest);
-        foreach (var preparation in _subject.Plan.Preparation ?? [])
-        {
-            text.Append("\0prepare:").Append(preparation.StepId).Append('=').Append(preparation.FileName);
-            foreach (var argument in preparation.Arguments) text.Append('\0').Append(argument);
-            text.Append('\0').Append(preparation.WorkingSubdir)
-                .Append('\0').Append(preparation.LibraryStep?.Digest);
-        }
-        return HashText(text.ToString());
     }
 
     private async Task EnsureRetryDependenciesAsync(

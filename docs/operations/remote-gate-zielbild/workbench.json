@@ -213,5 +213,11 @@
     "reviewedAt": "2026-12-06T12:00:00Z",
     "reviewedBy": "AGT-4757",
     "note": "Direction confirmed by the Owner: integration authority lives on the execution hosts and the Studio observes. The remote integration role under a Task Server lease is built (AGT-3061, AGT-W65); a measured shadow cutover and retirement of Studio-side merging were not found on develop. D2 host roles and D10 Windows gate host are replaced by the any-host decision (28.11.) and k3s (AGT-W3479). Gate names follow AGT-W3478."
-  }
+  },
+  "tags": [
+    "gates-and-review",
+    "architecture",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

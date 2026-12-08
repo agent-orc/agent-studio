@@ -10,6 +10,13 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
+    internal static bool ParksIncompatibleProjectDefinition(string? outcome)
+        => ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(outcome);
+
+    internal static bool ParksProjectDefinitionReview(IReadOnlyList<ProjectDefinitionIssue> issues,
+        int priorReissues, int maxReissues)
+        => ProjectDefinitionCompatibilityPolicy.ParksReviewRefusal(issues, priorReissues, maxReissues);
+
     internal static TimeSpan? ReviewLeaseRecoveryDelay(int retriesSpent, int retryBudget,
         bool previouslyExpired, IReadOnlyList<TimeSpan> retryBackoff)
         => ReviewLeaseExpiryPolicy.RecoveryDelay(retriesSpent, retryBudget, previouslyExpired, retryBackoff);
@@ -31,6 +38,14 @@ public static class MonolithTransitionAdapter
     internal static SteeringCardDecision SteeringCard(SteeringCardFacts facts) => SteeringCardPolicy.Decide(facts);
 
     internal static SteeringDiffVerdict SteeringDiff(SteeringDiffFacts facts) => SteeringDiffPolicy.Evaluate(facts);
+
+    internal static SteeringOutcomeDecision SteeringOutcome(SteeringOutcomeFacts facts) => SteeringOutcomePolicy.Decide(facts);
+
+    internal static IReadOnlyList<string> SteeringOutcomeDenominators(SteeringOutcomeRule rule) => SteeringOutcomePolicy.Denominators(rule);
+
+    internal static IReadOnlyList<string> SteeringOutcomeStopRules(SteeringOutcomeRule rule) => SteeringOutcomePolicy.StopRules(rule);
+
+    internal static SteeringRevertDecision SteeringRevert(SteeringRevertFacts facts) => SteeringRevertPolicy.Decide(facts);
 
     internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
         => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);

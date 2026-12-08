@@ -38,5 +38,11 @@
       "reviewedBy": "AGT-4757",
       "note": "Archived on 2026-12-06. D1 (full suite once per batch before merge) is replaced by testing strategy \"fast\" (20./22.11., AGT-3965). The lever catalogue continues under the Owner\u0027s build restructuring decision: split tests first, cache per code state, Oxlint replaces ESLint, backend split approved. No Dossier for that decision was found."
     }
-  ]
+  ],
+  "tags": [
+    "gates-and-review",
+    "testing",
+    "performance"
+  ],
+  "taggingStatus": "tagged"
 }

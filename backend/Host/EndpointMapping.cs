@@ -84,6 +84,7 @@ public static class EndpointMapping
         app.MapOperatorCapacityEndpoints();
         app.MapCodingCapacityEndpoints();
         app.MapClaimDecisionEndpoints();
+        app.MapOperatorHostsEndpoints();
         app.MapOperatorBackupEndpoints();
         app.MapOperatorLogEndpoints();
         app.MapOperatorAdmission();
@@ -99,6 +100,7 @@ public static class EndpointMapping
         if (mapsLocalV1)
         {
             app.MapV1ReviewPlaneEndpoints();
+            app.MapReviewVerifyReceiptEndpoints();
             app.MapCombinedOneShotJobEndpoints();
             app.MapReviewPackagePlaneEndpoints();
             app.MapMonolithOrchestrationEndpoints();

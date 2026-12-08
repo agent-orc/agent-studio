@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.Shared;
 
 namespace AgentStudio.Runner;
 

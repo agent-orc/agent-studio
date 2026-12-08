@@ -58,7 +58,8 @@ public sealed record PersistedRunnerSlot(
     string? ClaimSubjectId = null,
     AgentStudio.TaskServer.Contracts.PhysicalHostGrant? PhysicalGrant = null,
     RemoteRunCompletionRequest? PendingCompletion = null,
-    bool CompletionAcknowledged = false);
+    bool CompletionAcknowledged = false,
+    string? ProjectDefinitionRefusal = null);
 
 /// <summary>Atomic JSON persistence under RUNNER_STATE_DIR.</summary>
 public sealed class RunnerStateStore

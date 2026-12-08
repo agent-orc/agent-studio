@@ -583,6 +583,8 @@ export interface ConceptDossierSummary {
   noDossierNeeded: boolean;
   noDossierReason?: string | null;
   declaredAt?: string | null;
+  /** Task-relative page (`results/...html`) attached when the concept was a small story. */
+  attachedPage?: string | null;
   contractSatisfied: boolean;
 }
 

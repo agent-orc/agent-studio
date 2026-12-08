@@ -47,6 +47,23 @@
           }
         </p>
       }
+      @if (boundedCaches().length > 0) {
+        <table class="api-stalls__table" data-testid="api-memory-bounded-caches" aria-label="Largest bounded caches">
+          <thead>
+            <tr><th scope="col">Bounded cache</th><th scope="col">Entries</th><th scope="col">Size (MiB)</th><th scope="col">Limit</th></tr>
+          </thead>
+          <tbody>
+            @for (cache of boundedCaches(); track cache.owner + cache.cache) {
+              <tr [attr.title]="'Evicted entries are read again from ' + cache.onMiss">
+                <td>{{ cache.owner }} {{ cache.cache }}</td>
+                <td class="api-stalls__num">{{ count(cache.entries) }}</td>
+                <td class="api-stalls__num">{{ size(cache.estimatedBytes) }}</td>
+                <td class="api-stalls__num">{{ limit(cache) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
     }
     @if (s.recent.length === 0) {
       <p class="api-stalls__note">No stall since the API started. The API checks every {{ seconds(s.intervalMs) }} whether its own timer runs late.</p>

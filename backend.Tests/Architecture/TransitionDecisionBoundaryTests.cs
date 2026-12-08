@@ -46,6 +46,8 @@ public sealed class TransitionDecisionBoundaryTests
         "IntegrationQueuePriorityPolicy",
         // AGT-4716 (GP-D8 B): Steering case-to-card and authorized-diff rules.
         "SteeringCardPolicy", "SteeringDiffPolicy",
+        // AGT-4717 (GP-D9 B): Steering outcome window and revert rules.
+        "SteeringOutcomePolicy", "SteeringRevertPolicy",
     ];
 
     [Fact]

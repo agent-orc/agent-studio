@@ -73,5 +73,10 @@
       "reviewedBy": "AGT-4757",
       "note": "The Octopus map stays the reference for releases, lifecycles and variables. Deploy targets and workers change with the k3s decision of 06.12.2026 (AGT-4731): applications deploy to the k3s cluster with the rebuilt memucho server as prod node, so Kubernetes moves from stage P3 to the main target."
     }
-  ]
+  ],
+  "tags": [
+    "delivery-chain",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

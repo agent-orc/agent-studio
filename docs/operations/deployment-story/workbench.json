@@ -81,5 +81,10 @@
       "reviewedBy": "AGT-4757",
       "note": "D1 (deployment ladder), D2 (Compose option C boundary), D4 (WireGuard and reverse SSH links) and D6 (placement updater adapters) are replaced by the k3s decision of 06.12.2026 (AGT-4731) and the any-host and host-identity decisions of 28.11. D3, D5, D7 and D8 stay valid principles."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }
