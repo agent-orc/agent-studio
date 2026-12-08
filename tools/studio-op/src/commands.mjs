@@ -10,6 +10,7 @@ import { ROLE_BINDING_HINT, login } from './login.mjs';
 import { serveAgent } from './agent.mjs';
 import { watchDecisions } from './watch.mjs';
 import { hostCommands } from './hosts.mjs';
+import { cardCommands } from './card-ops.mjs';
 
 const enc = encodeURIComponent;
 const MAX_TEXT_BYTES = 256 * 1024;
@@ -620,6 +621,9 @@ export const COMMANDS = {
 
   // AGT-3647 drain and resume; AGT-4781 hosts, host set, host reprobe and runner names.
   ...hostCommands,
+
+  // AGT-4782: attempts, park, unpark, brief, delete and summary of one card.
+  ...cardCommands,
 
   log: {
     summary: 'Read the operator log of a project.',

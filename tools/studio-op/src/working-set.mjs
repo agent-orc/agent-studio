@@ -8,6 +8,7 @@ import { EXIT } from './exit-codes.mjs';
 import { acquireLocalLock, keepLease } from './watch.mjs';
 import { isTokenShaped } from './credential.mjs';
 import { claimsText, queueText, readClaims, readQueue } from './queue.mjs';
+import { checkedSummary } from './card-ops.mjs';
 
 const enc = encodeURIComponent;
 const lanes = {
@@ -56,7 +57,8 @@ async function board(ctx) {
 function summary(card) {
   return { key: keyOf(card), lane: card.state, cli: card.cliType ?? card.agent ?? null,
     model: card.model ?? null, level: card.thinkingLevel ?? null,
-    parkedReason: card.parkedBlocker?.reason ?? null,
+    // AGT-4782: an operator park holds a card in its lane; a lane park waits for a decision.
+    parkedReason: card.operatorPark?.reason ?? card.parkedBlocker?.reason ?? null,
     reviewVerdict: card.orchestratorVerdict ?? card.reviewProjection?.latestOutcome ?? null,
     integration: card.integration ?? null };
 }
@@ -184,6 +186,10 @@ function validateCards(input) {
     for (const relation of RELATIONS)
       if (card[relation] !== undefined && (!Array.isArray(card[relation]) || card[relation].some(key => typeof key !== 'string')))
         throw usage('invalid-dependencies', `${card.localId}: ${relation} must be an array of local ids or card keys.`);
+    if (card.summary !== undefined) {
+      if (typeof card.summary !== 'string') throw usage('invalid-summary', `${card.localId}: summary must be a string.`);
+      card.summary = checkedSummary(card.summary);
+    }
     byId.set(card.localId, card);
   }
   // A name that is not a local id of this file must be the key of an existing card.
@@ -265,7 +271,7 @@ async function postCard(ctx, body, project, taken) {
 function createBody(fields, watchPath, targetState) {
   return {
     id: fields.id, title: fields.title, watchPath, targetState, mode: fields.mode, taskType: fields.type ?? 'chore',
-    thinkingLevel: fields.level, model: fields.model, promptMarkdown: fields.prompt,
+    thinkingLevel: fields.level, model: fields.model, promptMarkdown: fields.prompt, summary: fields.summary,
     ...(fields.cli ? { agent: fields.cli, cliType: fields.cli } : {}),
     creationSource: CREATION_SOURCE, createdBy: 'studio-op',
   };
@@ -312,6 +318,8 @@ async function createOne(ctx, options) {
   const project = required(options, 'project');
   const title = checkedText(required(options, 'title'), 'title');
   const prompt = options.promptFile ? readText(options.promptFile, 'prompt-file') : undefined;
+  // AGT-4782: the card's short summary, at most 1,000 characters.
+  const shortSummary = options.summary === undefined ? undefined : checkedSummary(options.summary);
   if (options.type && !['bug', 'feature', 'chore'].includes(options.type))
     throw usage('invalid-option', '--type must be bug, feature or chore.');
   if (options.cli && !CLI_TYPES.includes(options.cli)) throw usage('invalid-option', `--cli must be ${CLI_TYPES.join(', ')}.`);
@@ -324,7 +332,7 @@ async function createOne(ctx, options) {
   // card goes to the readable project's resolved watch path. A card with dependencies reaches
   // Ready only after its edges exist.
   const made = await postCard(ctx, createBody({ id: options.id, title, type: options.type, cli: options.cli, mode: options.mode,
-    model: options.model, level: options.thinking, prompt }, target.path, dependsOn.length ? lanes.backlog : lane), target.name, new Set());
+    model: options.model, level: options.thinking, prompt, summary: shortSummary }, target.path, dependsOn.length ? lanes.backlog : lane), target.name, new Set());
   try {
     if (dependsOn.length) {
       await dependencies(ctx, made.key, dependsOn, target.name);
@@ -613,13 +621,13 @@ export function workingSetCommands(existing) {
       const answer = await cardWrite(ctx, key, options.project, 'POST', '/move', { targetState: '6-completed', operatorOverride: true, reason });
       return result({ key, answer }, `Accepted ${key}: ${reason}`);
     }, { project: 'string' }),
-    create: command('Create a card (--project, --title; in Ready with --ready), or every card of a JSON file: create FILE.',
+    create: command('Create a card (--project, --title; in Ready with --ready; --summary sets its short summary), or every card of a JSON file: create FILE.',
       (ctx, args, options) => {
         if (!args.length) return createOne(ctx, options);
         if (args.length !== 1) throw usage('unexpected-argument', 'create FILE');
         return createCards(ctx, args[0]);
       }, { ready: 'boolean', project: 'string', title: 'string', promptFile: 'string', type: 'string', cli: 'string',
-        id: 'string', mode: 'string', model: 'string', thinking: 'string', dependsOn: 'list' }),
+        id: 'string', mode: 'string', model: 'string', thinking: 'string', dependsOn: 'list', summary: 'string' }),
     quota: command('Subscription usage percent and reset times.', async ctx => {
       const { quota = [] } = await ctx.client.request('GET', '/api/operator/capacity');
       const subscriptions = quota.flatMap(item => {

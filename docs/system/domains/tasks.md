@@ -205,6 +205,31 @@ The runner prepends `## Summary` and the summary to the launch prompt. If the
 authored brief already opens with that heading, its section is reused. The
 stored brief stays in `prompt.md`.
 
+### Operator park
+
+An operator park takes a card out of dispatch without moving it (AGT-4782).
+`POST /api/tasks/{id}/park?project=<project>` accepts `{ "reason": "…" }`, one
+line of 1 to 500 characters, and stores `task.json.operatorPark` with `reason`,
+`parkedAt` and `parkedBy`. The card keeps its lane and its Ready position. The
+remote claim scan (`RemoteDispatchEligibility`, re-checked under the card's
+admission mark), the local pickup, the dispatcher plan and the starvation
+watchdog skip a parked card. `GET /api/tasks/{id}` returns `info.operatorPark`,
+the Ready card carries the `operator-park` pickup hold, and
+`/api/operator/coding-capacity` names it as a `parked` block with the reason.
+The park stays across lane moves until `POST /api/tasks/{id}/unpark`, which
+removes it and answers `wasParked`. Each change appends one `operator_parked`
+timeline row.
+
+The park answers `{ key, state, operatorPark }`. It refuses with HTTP 409:
+`run-live` while a local CLI run or an unexpired run lease (under the card's key,
+task key or id) exists, `card-terminal` in Completed or Archive, and
+`card-park-busy` while a claim, lease acquire or deletion holds the card's
+admission. A missing or multi-line reason is HTTP 400 `park-reason-required`.
+Parking never touches an attempt; stop the run first (`studio-op park --stop`).
+Both routes need `project.cards.write`; an operator session uses them as
+`card.requeue`, the authority of the Backlog move they replace. The standalone
+Task Server plane (`/api/v1`) does not read the field.
+
 ### Moving a batch member out of Auto Review
 
 The board move (`POST /api/tasks/{id}/move`) and state update
@@ -2839,10 +2864,15 @@ code, and `warming`, `ready`, `stale`, or `unavailable` state. An incompatible
 task generation has no Git facts. Acceptance and integration mutations keep
 their authoritative checks; display state never grants permission to mutate.
 
-- **Change-driven, not request-driven.** Each repository is watched with a
-  `FileSystemWatcher` on `.git/HEAD`, `refs/`, `packed-refs`, config, worktree
-  Git files and the common Git directory, plus task metadata and review-subject
-  events. The sweep also compares the task input signature, including the
+- **Change-driven, not request-driven.** Each repository's Git directory and
+  common Git directory are watched for their own files (`HEAD`, `packed-refs`,
+  `index`, `FETCH_HEAD`, config, worktree Git files) and their `refs/` and
+  `reftable/` trees, plus task metadata and review-subject events. Since
+  AGT-4800 `objects/`, `logs/`, `hooks/`, other worktrees' Git directories and
+  the per-attempt remote-tracking namespaces (`refs/remotes/*/task`, `runner`,
+  `delivery`, `agent-studio/results`, `salvage`, `quarantine`) are not watched:
+  no index input reads them. See
+  [api-memory.md](../../operations/api-memory.md#file-watchers-agt-4800). The sweep also compares the task input signature, including the
   review-subject content hash, so a missed event or a same-size rewrite with a
   preserved timestamp converges, while a same-content touch does not reindex. A
   debounce (default 400 ms) coalesces a burst of events into one run per
@@ -3211,6 +3241,14 @@ every byte of it is a byte the client already holds.
   stored fact, so a 15 s tick is folded in while any card sits in the Progress
   lane - the only lane those branches apply to. An idle board has no Progress
   card and does not pay that tick at all.
+- **Archived card folders are not watched (AGT-4800).** The task watcher
+  covers each project folder except card folders under the legacy `7-archive`
+  lane and flat card folders whose `task.json` state is `7-archive`; archived
+  cards are read on demand. A card archived in place raises its last event and
+  then loses its watches. A restored card is watched again when the API
+  announces the move out of the archive, and a pass every 60 s
+  (`TaskWatcher:ArchiveReconcileSeconds`) re-reads only archived cards whose
+  `task.json` stamp changed.
 - **Folder-index publication follows task changes.** The first publication
   scans every configured watch path. Later watcher events name one card folder,
   including for `jobs/<bucket>/<key>/task.json` changes;

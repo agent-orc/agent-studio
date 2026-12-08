@@ -273,6 +273,9 @@ public static class OperatorOperationCatalog
         new("POST", "/api/projects/{}/operator-admission/route-change/requests", OperatorOperationIds.RouteRequestPreview),
         new("POST", "/api/tasks/{}/move", OperatorOperationIds.CardRequeue, OperatorRouteRefinement.CardMove),
         new("POST", "/api/tasks/{}/restore-from-failed-pickup", OperatorOperationIds.CardRequeue),
+        // AGT-4782: parking holds a card out of dispatch in its lane, the authority of a requeue to Backlog.
+        new("POST", "/api/tasks/{}/park", OperatorOperationIds.CardRequeue),
+        new("POST", "/api/tasks/{}/unpark", OperatorOperationIds.CardRequeue),
         new("POST", "/api/tasks/{}/continue", OperatorOperationIds.CardSteer),
         new("POST", "/api/tasks/{}/attention", OperatorOperationIds.CardAttention),
         new("PUT", "/api/tasks/{}/route", OperatorOperationIds.CardRoute),
