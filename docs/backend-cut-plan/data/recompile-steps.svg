@@ -1,0 +1,69 @@
+<svg viewBox="0 0 960 380" role="img" aria-labelledby="model-title model-desc" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<title id="model-title">Mean compiled lines per backend change after each step</title>
+<desc id="model-desc">Backend projects only. Today every backend change compiles all 515,829 lines. After all 20 steps the mean is 330,243 lines. The largest drops come from the Shared cut and the Git, Security, Cli, Tasks and Pipeline extractions. The table below the figure lists every value.</desc>
+<line x1="78" y1="314.0" x2="810" y2="314.0" stroke="var(--article-line)" stroke-width="1"/>
+<text x="68" y="318.0" text-anchor="end" font-size="12" fill="var(--article-muted)">0</text>
+<line x1="78" y1="266.0" x2="810" y2="266.0" stroke="var(--article-line)" stroke-width="1"/>
+<text x="68" y="270.0" text-anchor="end" font-size="12" fill="var(--article-muted)">100K</text>
+<line x1="78" y1="218.0" x2="810" y2="218.0" stroke="var(--article-line)" stroke-width="1"/>
+<text x="68" y="222.0" text-anchor="end" font-size="12" fill="var(--article-muted)">200K</text>
+<line x1="78" y1="170.0" x2="810" y2="170.0" stroke="var(--article-line)" stroke-width="1"/>
+<text x="68" y="174.0" text-anchor="end" font-size="12" fill="var(--article-muted)">300K</text>
+<line x1="78" y1="122.0" x2="810" y2="122.0" stroke="var(--article-line)" stroke-width="1"/>
+<text x="68" y="126.0" text-anchor="end" font-size="12" fill="var(--article-muted)">400K</text>
+<line x1="78" y1="74.0" x2="810" y2="74.0" stroke="var(--article-line)" stroke-width="1"/>
+<text x="68" y="78.0" text-anchor="end" font-size="12" fill="var(--article-muted)">500K</text>
+<line x1="78" y1="26.0" x2="810" y2="26.0" stroke="var(--article-line)" stroke-width="1"/>
+<text x="68" y="30.0" text-anchor="end" font-size="12" fill="var(--article-muted)">600K</text>
+<text x="78.0" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">0</text>
+<text x="114.6" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">1</text>
+<text x="151.2" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">2</text>
+<text x="187.8" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">3</text>
+<text x="224.4" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">4</text>
+<text x="261.0" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">5</text>
+<text x="297.6" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">6</text>
+<text x="334.2" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">7</text>
+<text x="370.8" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">8</text>
+<text x="407.4" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">9</text>
+<text x="444.0" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">10</text>
+<text x="480.6" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">11</text>
+<text x="517.2" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">12</text>
+<text x="553.8" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">13</text>
+<text x="590.4" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">14</text>
+<text x="627.0" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">15</text>
+<text x="663.6" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">16</text>
+<text x="700.2" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">17</text>
+<text x="736.8" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">18</text>
+<text x="773.4" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">19</text>
+<text x="810.0" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">20</text>
+<text x="444" y="366" text-anchor="middle" font-size="12" fill="var(--article-muted)">Plan step (0 = today; numbers match the cut plan table)</text>
+<path d="M78.0 66.5 L114.6 66.5 L114.6 74.4 L151.2 74.4 L151.2 75.4 L187.8 75.4 L187.8 76.9 L224.4 76.9 L224.4 80.0 L261.0 80.0 L261.0 83.8 L297.6 83.8 L297.6 86.1 L334.2 86.1 L334.2 96.6 L370.8 96.6 L370.8 105.5 L407.4 105.5 L407.4 111.9 L444.0 111.9 L444.0 134.8 L480.6 134.8 L480.6 150.4 L517.2 150.4 L517.2 150.6 L553.8 150.6 L553.8 150.7 L590.4 150.7 L590.4 151.1 L627.0 151.1 L627.0 151.7 L663.6 151.7 L663.6 152.6 L700.2 152.6 L700.2 153.4 L736.8 153.4 L736.8 153.8 L773.4 153.8 L773.4 153.8 L810.0 153.8 L810.0 155.5" fill="none" stroke="var(--article-link)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<g><title>Step 0 baseline: 515,623 lines, about 77 s at the measured rate</title><circle cx="78.0" cy="66.5" r="11" fill="transparent"/><circle cx="78.0" cy="66.5" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<text x="84.0" y="54.5" font-size="12" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">today: 516K</text>
+<g><title>Step 1 shared: 499,197 lines, about 75 s at the measured rate</title><circle cx="114.6" cy="74.4" r="11" fill="transparent"/><circle cx="114.6" cy="74.4" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<text x="120.6" y="96.4" font-size="12" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Shared leaf: 499K</text>
+<g><title>Step 2 host: 497,002 lines, about 74 s at the measured rate</title><circle cx="151.2" cy="75.4" r="11" fill="transparent"/><circle cx="151.2" cy="75.4" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 3 platform: 493,970 lines, about 74 s at the measured rate</title><circle cx="187.8" cy="76.9" r="11" fill="transparent"/><circle cx="187.8" cy="76.9" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 4 platform-services: 487,545 lines, about 73 s at the measured rate</title><circle cx="224.4" cy="80.0" r="11" fill="transparent"/><circle cx="224.4" cy="80.0" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 5 platform-prompts-secrets: 479,569 lines, about 72 s at the measured rate</title><circle cx="261.0" cy="83.8" r="11" fill="transparent"/><circle cx="261.0" cy="83.8" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 6 platform-diagnostics: 474,864 lines, about 71 s at the measured rate</title><circle cx="297.6" cy="86.1" r="11" fill="transparent"/><circle cx="297.6" cy="86.1" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 7 core-git: 452,849 lines, about 68 s at the measured rate</title><circle cx="334.2" cy="96.6" r="11" fill="transparent"/><circle cx="334.2" cy="96.6" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<text x="340.2" y="84.6" font-size="12" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Git library: 453K</text>
+<g><title>Step 8 core-security: 434,338 lines, about 65 s at the measured rate</title><circle cx="370.8" cy="105.5" r="11" fill="transparent"/><circle cx="370.8" cy="105.5" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 9 core-cli: 421,022 lines, about 63 s at the measured rate</title><circle cx="407.4" cy="111.9" r="11" fill="transparent"/><circle cx="407.4" cy="111.9" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 10 core-tasks: 373,357 lines, about 56 s at the measured rate</title><circle cx="444.0" cy="134.8" r="11" fill="transparent"/><circle cx="444.0" cy="134.8" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<text x="450.0" y="122.8" font-size="12" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Tasks project: 373K</text>
+<g><title>Step 11 core-pipeline: 340,846 lines, about 51 s at the measured rate</title><circle cx="480.6" cy="150.4" r="11" fill="transparent"/><circle cx="480.6" cy="150.4" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<text x="486.6" y="138.4" font-size="12" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Pipeline project: 341K</text>
+<g><title>Step 12 consumer-drift: 340,396 lines, about 51 s at the measured rate</title><circle cx="517.2" cy="150.6" r="11" fill="transparent"/><circle cx="517.2" cy="150.6" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 13 consumer-supervisor: 340,150 lines, about 51 s at the measured rate</title><circle cx="553.8" cy="150.7" r="11" fill="transparent"/><circle cx="553.8" cy="150.7" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 14 consumer-watcher: 339,448 lines, about 51 s at the measured rate</title><circle cx="590.4" cy="151.1" r="11" fill="transparent"/><circle cx="590.4" cy="151.1" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 15 apps: 338,029 lines, about 50 s at the measured rate</title><circle cx="627.0" cy="151.7" r="11" fill="transparent"/><circle cx="627.0" cy="151.7" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 16 apps-rest: 336,277 lines, about 50 s at the measured rate</title><circle cx="663.6" cy="152.6" r="11" fill="transparent"/><circle cx="663.6" cy="152.6" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 17 consumer-analysis: 334,660 lines, about 50 s at the measured rate</title><circle cx="700.2" cy="153.4" r="11" fill="transparent"/><circle cx="700.2" cy="153.4" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 18 consumer-dispatch: 333,837 lines, about 50 s at the measured rate</title><circle cx="736.8" cy="153.8" r="11" fill="transparent"/><circle cx="736.8" cy="153.8" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 19 consumer-orchestrator: 333,676 lines, about 50 s at the measured rate</title><circle cx="773.4" cy="153.8" r="11" fill="transparent"/><circle cx="773.4" cy="153.8" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 20 consumer-personas: 330,243 lines, about 49 s at the measured rate</title><circle cx="810.0" cy="155.5" r="11" fill="transparent"/><circle cx="810.0" cy="155.5" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<text x="820.0" y="159.5" font-size="12.5" font-weight="650" fill="var(--article-ink)">330K lines</text>
+<text x="820.0" y="176.5" font-size="12" fill="var(--article-muted)">about 49 s of 77 s</text>
+</svg>

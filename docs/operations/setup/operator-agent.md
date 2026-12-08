@@ -246,9 +246,8 @@ The session row explicitly says **Unbound**. Treat these files as bearer secrets
 > Since 06.12.2026 (AGT-4747) an operation at level `free` needs no standing
 > grant, for a session or a token. Grants keep working until they are removed
 > and still serve persona principals; the steps below stay for them. To make a
-> routine operation wait for you, raise its confirmation level instead
-> (`PUT /api/auth/iam/operator-confirmation-levels/{operation}` with a fresh
-> step-up; the Settings page follows in its own card).
+> routine operation wait for you, raise its confirmation level instead in
+> **Settings > Access > Confirmation levels** (one second factor per save).
 
 1. Open **Settings > Access > Standing grants**. The operation catalogue at
    the top lists every operation by tier.

@@ -1495,11 +1495,20 @@ occur. It is not a claim about tunnel transfer time.
   `GET /api/auth/iam/standing-grants`, and issues, renews, and revokes through
   `POST /api/auth/iam/standing-grants`, `.../{id}/renew`, and
   `.../{id}/revoke` (security model SM-4), stepping up before an issue or
-  renewal. Its Approval requests panel reads
+  renewal. Its Confirmation levels section (AGT-4748) reads
+  `GET /api/auth/iam/operator-confirmation-levels`, keeps changed switches as
+  a draft, and saves them with one second factor through one bulk
+  `PUT /api/auth/iam/operator-confirmation-levels`; `?section=confirmation-levels`
+  opens the page there. Its Waiting requests panel reads
   `GET /api/auth/iam/operator-approvals` and decides through
-  `.../{id}/approve` and `.../{id}/reject` (security model SM-5), stepping up
-  before each decision; a `?approval=<id>` query, the target of the push link,
-  puts that request in focus. The rights model is described in
+  `.../{id}/approve` and `.../{id}/reject` (security model SM-5), or several
+  selected requests through `.../decide`; a request at `second-factor` asks
+  for the factor when the Owner confirms or denies it, and one verification
+  covers the whole selection. A `?approval=<id>` query, the target of the push
+  link, puts that request in focus. The API tokens section creates a token
+  through `POST /api/auth/api-tokens`, explains each role in one line, and
+  shows the secret once with a studio-op setup line that reads the token from
+  standard input. The rights model is described in
   [docs/operations/security/overview.md](../../operations/security/overview.md).
   Since AGT-4029 the page is the pilot of the UI standard: an outline with
   counts, one section per kind of principal (People, Groups, Service accounts,

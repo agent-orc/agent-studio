@@ -47,11 +47,24 @@ export interface OperatorApproval {
   level?: OperatorConfirmationLevel;
 }
 
+/** One request of a bulk decision (`POST /api/auth/iam/operator-approvals/decide`): decided, or refused with its reason. */
+export interface OperatorApprovalDecisionOutcome {
+  id: string;
+  approval: OperatorApproval | null;
+  error: string | null;
+  message: string | null;
+}
+
 const LEVEL_LABELS: Record<OperatorConfirmationLevel, string> = {
   free: 'Free',
   click: 'Click',
   'second-factor': 'Second factor',
 };
+
+/** True when deciding the request needs a fresh second factor; a missing or unknown level reads as second factor. */
+export function needsSecondFactor(approval: Pick<OperatorApproval, 'level'>): boolean {
+  return approval.level !== 'click' && approval.level !== 'free';
+}
 
 /** The level as the approval list names it; an unknown or missing level reads as second factor. */
 export function confirmationLevelLabel(level: OperatorConfirmationLevel | null | undefined): string {
@@ -116,10 +129,15 @@ export function approvalResult(approval: OperatorApproval): string {
   return '';
 }
 
-/** The approval a link such as `#/workspace/settings/access?approval=<id>` points at, or `null`. */
-export function approvalIdFromHash(hash: string): string | null {
+/** One query parameter of the hash route, such as `approval` in `#/workspace/settings/access?approval=<id>`, or `null`. */
+export function hashRouteParam(hash: string, name: string): string | null {
   const route = routeSegmentOf(hash);
   const queryIndex = route?.indexOf('?') ?? -1;
   if (!route || queryIndex < 0) return null;
-  return new URLSearchParams(route.slice(queryIndex + 1)).get('approval') || null;
+  return new URLSearchParams(route.slice(queryIndex + 1)).get(name) || null;
+}
+
+/** The approval a link such as `#/workspace/settings/access?approval=<id>` points at, or `null`. */
+export function approvalIdFromHash(hash: string): string | null {
+  return hashRouteParam(hash, 'approval');
 }
