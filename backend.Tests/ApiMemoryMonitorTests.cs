@@ -160,6 +160,35 @@ public sealed class ApiMemoryMonitorTests : IDisposable
     }
 
     [Fact]
+    public void Snapshot_reports_each_budgeted_cache_and_their_combined_budget()
+    {
+        // AGT-4798: the memory monitor names every byte-budgeted cache with its entries, estimate and budget.
+        var gate = new AgentStudio.Tasks.BoardReadConcurrencyGate();
+        IReadOnlyList<ApiCacheReading> readings =
+        [
+            new("git-sha-range", "GitService", 12, 3 * 1024 * 1024, 64L * 1024 * 1024, CacheEntrySize.Method),
+            .. gate.CacheReadings(),
+        ];
+        var monitor = new ApiMemoryMonitor(new CapturingLogger(), new FakeTimeProvider(T0), Thresholds,
+            () => Sample(GiB), Consumers, (_, _) => Task.FromResult(true), caches: () => readings);
+
+        var caches = monitor.Snapshot().Caches;
+
+        Assert.Equal(["git-sha-range", "board-bodies"], caches.Items.Select(item => item.Name));
+        Assert.Equal(3 * 1024 * 1024, caches.EstimatedBytes);
+        Assert.Equal(128L * 1024 * 1024, caches.BudgetBytes);
+    }
+
+    [Fact]
+    public void Snapshot_survives_a_cache_reading_that_fails()
+    {
+        var monitor = new ApiMemoryMonitor(new CapturingLogger(), new FakeTimeProvider(T0), Thresholds,
+            () => Sample(GiB), Consumers, (_, _) => Task.FromResult(true), caches: () => throw new InvalidOperationException());
+
+        Assert.Same(ApiMemoryCaches.Empty, monitor.Snapshot().Caches);
+    }
+
+    [Fact]
     public async Task The_feed_event_belongs_to_the_installation_and_names_the_largest_owner()
     {
         Directory.CreateDirectory(_workspace);
@@ -213,7 +242,7 @@ public sealed class ApiMemoryMonitorTests : IDisposable
                 "older day files under logs/bus/<project>/"),
         };
         var monitor = new ApiMemoryMonitor(new CapturingLogger(), new FakeTimeProvider(T0), Thresholds,
-            () => Sample(8 * GiB), Consumers, (_, _) => Task.FromResult(true), () => caches);
+            () => Sample(8 * GiB), Consumers, (_, _) => Task.FromResult(true), boundedCaches: () => caches);
         await monitor.ObserveAsync(CancellationToken.None);
 
         var snapshot = monitor.Snapshot();
@@ -230,7 +259,7 @@ public sealed class ApiMemoryMonitorTests : IDisposable
     {
         var logger = new CapturingLogger();
         var monitor = new ApiMemoryMonitor(logger, new FakeTimeProvider(T0), Thresholds, () => Sample(GiB), Consumers,
-            (_, _) => Task.FromResult(true), () => throw new InvalidOperationException("census"));
+            (_, _) => Task.FromResult(true), boundedCaches: () => throw new InvalidOperationException("census"));
 
         Assert.Empty(monitor.Snapshot().BoundedCaches);
     }
