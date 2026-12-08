@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -27,7 +28,12 @@ public sealed class ProjectExecutionSecurityEndpointTests : IDisposable
         {
             host.UseEnvironment("Test");
             // Only these requests own settings, identities and project state.
-            host.ConfigureTestServices(TestHostFactory.RemoveBackgroundHostedServices);
+            host.ConfigureTestServices(services =>
+            {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.RemoveAll<AccessSecurityStore>();
+                services.AddSingleton(provider => LowCostPasswordHashes.Store(provider));
+            });
             host.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {

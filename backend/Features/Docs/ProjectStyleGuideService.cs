@@ -545,7 +545,7 @@ public sealed partial class ProjectStyleGuideService
         }
     }
 
-    private static bool IsSafeDescendant(string root, string path)
+    internal static bool IsSafeDescendant(string root, string path)
     {
         if (!IsLexicalDescendant(root, path)) return false;
         try

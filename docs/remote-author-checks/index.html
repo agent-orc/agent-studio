@@ -321,6 +321,7 @@
     <p class="lede">A coding session on the crowded server can send a named build or test to KORI, wait without a model call, and receive feedback on the exact unfinished source it submitted.</p>
     <div class="meta"><span><b>Source card</b> AGT-4428</span><span><b>Evidence date</b> <time datetime="2026-11-28">28 November 2026</time></span><span><b>Phase</b> Decision ready</span></div>
   </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> documented - the pilot, the named check contract, admission hardening and opt-in routing are on develop (AGT-4457, AGT-4459, AGT-4620); the KORI slot reservation moves to k3s (AGT-4757).</p>
   <nav aria-label="Contents">
     <p><a href="#owner" lang="de">Kurzfassung</a> · <a href="#alternatives">Alternatives</a> · <a href="#recommendation">Recommendation</a> · <a href="#evidence">Evidence</a> · <a href="#open-decisions">Open decisions</a> · <a href="#implementation">Implementation</a> · <a href="#pilot-operation">Pilot operation</a> · <a href="#pilot-api">Pilot API</a></p>
   </nav>
@@ -433,38 +434,44 @@
   <section id="open-decisions" data-concept-section="open-decisions" data-document-section="open-decisions">
     <h2>Open decisions</h2>
     <p lang="de">Für jede Entscheidung steht die Empfehlung im deutschsprachigen Hinweis. Diese Optionen gelten bei der Umsetzung, solange keine abweichende Auswahl festgehalten ist. Der Pilot startet nur für den freigegebenen Versuch. Im übrigen Betrieb bleibt die Fernausführung ausgeschaltet.</p>
-    <div class="decision" data-decision-id="AC-D1" data-decision-kind="single" data-decision-status="pending">
+    <div class="decision" data-decision-id="AC-D1" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="B">
       <h3>AC-D1 · Snapshot transfer</h3>
+      <p class="superseded-note"><strong>Decided by delivery.</strong> Option B, built by AGT-4457, AGT-4459, AGT-4478, AGT-4479, AGT-4535, AGT-4620; decided by delivery, working assumption confirmed 2026-12-07.</p>
       <p>How should the unfinished source reach the execution host?</p>
       <ul><li data-option-id="A">A. Publish a fenced, expiring check ref</li><li data-option-id="B">B. Send a lease-scoped Git bundle (recommended)</li><li data-option-id="C">C. Extend the delivery hand-off</li></ul>
       <p lang="de"><b>Empfehlung.</b> B. Der Task-Server gibt genau das unveränderliche Paket für die laufende Ausführung frei. Im Pilot entsteht kein Ref beim Git-Anbieter.</p>
     </div>
-    <div class="decision" data-decision-id="AC-D2" data-decision-kind="single" data-decision-status="pending">
+    <div class="decision" data-decision-id="AC-D2" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="C">
       <h3>AC-D2 · Execution plane</h3>
+      <p class="superseded-note"><strong>Decided by delivery.</strong> Option C, built by AGT-4457, AGT-4459, AGT-4478, AGT-4479, AGT-4535, AGT-4620; decided by delivery, working assumption confirmed 2026-12-07.</p>
       <p>Which claim mechanism should carry author checks?</p>
       <ul><li data-option-id="A">A. Specialize a review attempt without aspects</li><li data-option-id="B">B. Use the claimed gate plane</li><li data-option-id="C">C. Add an author-check kind using post-work claim mechanics (recommended)</li></ul>
       <p lang="de"><b>Empfehlung.</b> C. Die Prüfart übernimmt Lease, Fence und Container-Ausführung. Ihre Ergebnisse greifen nicht in die Kartenübergänge von Post Work ein.</p>
     </div>
-    <div class="decision" data-decision-id="AC-D3" data-decision-kind="single" data-decision-status="pending">
+    <div class="decision" data-decision-id="AC-D3" data-decision-kind="single" data-decision-status="decided" data-decision-outcome="superseded">
       <h3>AC-D3 · Protected capacity</h3>
       <p>How much capacity should the pilot use?</p>
       <ul><li data-option-id="A">A. One KORI slot with review and gate priority, a reserve and hard request limits (recommended)</li><li data-option-id="B">B. A fixed independent check pool</li><li data-option-id="C">C. Equal admission priority with reviews and gates</li></ul>
       <p lang="de"><b>Empfehlung.</b> A. Ein KORI-Platz, eine offene Prüfung pro Karte, zwei neue Ausführungen pro Karte und Stunde, vier pro Pilotstunde. Reviews und Gates haben Vorrang.</p>
     </div>
-    <div class="decision" data-decision-id="AC-D4" data-decision-kind="single" data-decision-status="pending">
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): check capacity comes from Kubernetes requests, limits and priority classes instead of a reserved KORI slot.</p>
+    <div class="decision" data-decision-id="AC-D4" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="A">
       <h3>AC-D4 · Check contract</h3>
+      <p class="superseded-note"><strong>Decided by delivery.</strong> Option A, built by AGT-4457, AGT-4459, AGT-4478, AGT-4479, AGT-4535, AGT-4620; decided by delivery, working assumption confirmed 2026-12-07.</p>
       <p>Which inputs and results should the check accept?</p>
       <ul><li data-option-id="A">A. Approved named checks, one exact test class and five-minute receipt reuse (recommended)</li><li data-option-id="B">B. Free-form command and output</li><li data-option-id="C">C. Full plan only, without filters or reuse</li></ul>
       <p lang="de"><b>Empfehlung.</b> A. Freigegebene Prüfnamen und bei Bedarf eine Testklasse. Bis zu 20 Zeilen im Befehl, das vollständige Protokoll auf der Karte und fünf Minuten Wiederverwendung für denselben Stand.</p>
     </div>
-    <div class="decision" data-decision-id="AC-D5" data-decision-kind="single" data-decision-status="pending">
+    <div class="decision" data-decision-id="AC-D5" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="A">
       <h3>AC-D5 · Routing policy</h3>
+      <p class="superseded-note"><strong>Decided by delivery.</strong> Option A, built by AGT-4457, AGT-4459, AGT-4478, AGT-4479, AGT-4535, AGT-4620; decided by delivery, working assumption confirmed 2026-12-07.</p>
       <p>Who should decide where the check runs?</p>
       <ul><li data-option-id="A">A. Explicit remote selection in the pilot, measured routing after the pilot (recommended)</li><li data-option-id="B">B. Manual selection indefinitely</li><li data-option-id="C">C. Send all named checks to the least loaded eligible host</li></ul>
       <p lang="de"><b>Empfehlung.</b> A. Der Pilot verlagert nur ausdrücklich ausgewählte Prüfungen. Einzelne Projekte und Testdateien bleiben standardmäßig lokal. Danach entscheidet der gemessene Zeitvorteil bei freier Kapazität.</p>
     </div>
-    <div class="decision" data-decision-id="AC-D6" data-decision-kind="single" data-decision-status="pending">
+    <div class="decision" data-decision-id="AC-D6" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="A">
       <h3>AC-D6 · Result authority</h3>
+      <p class="superseded-note"><strong>Decided by delivery.</strong> Option A, built by AGT-4457, AGT-4459, AGT-4478, AGT-4479, AGT-4535, AGT-4620; decided by delivery, working assumption confirmed 2026-12-07.</p>
       <p>Should a check receipt count toward release verification?</p>
       <ul><li data-option-id="A">A. Author feedback with independent review and gate evidence (recommended)</li><li data-option-id="B">B. Reuse a matching pass as review verification</li></ul>
       <p lang="de"><b>Empfehlung.</b> A. Die Sitzung nutzt das Ergebnis als Hinweis. Review und Gate behalten ihre eigene Prüfung und Beweiskette.</p>

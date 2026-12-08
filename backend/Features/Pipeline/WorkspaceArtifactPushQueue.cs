@@ -55,7 +55,10 @@ public sealed class WorkspaceArtifactPushQueue
             {
                 lock (OutboxGates.GetOrAdd(_outbox, _ => new object()))
                 {
-                    WriteReceipt(ReceiptPath(request), request);
+                    // A parked conflict stays parked; a repeated hand-off must not revive it.
+                    var path = ReceiptPath(request);
+                    if (!File.Exists(Path.ChangeExtension(path, ".conflict")))
+                        WriteReceipt(path, request);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -161,6 +164,32 @@ public sealed class WorkspaceArtifactPushQueue
         {
             var path = ReceiptPath(request);
             if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    /// <summary>
+    /// Takes an obligation out of replay without discarding it (AGT-4759): the
+    /// receipt is renamed to <c>.conflict</c>, which no sweep reads, and stays
+    /// as evidence of the unpublished commit. False when the rename failed.
+    /// </summary>
+    internal bool Park(WorkspaceArtifactPushRequest request)
+    {
+        if (request.Sha == null) return false;
+        try
+        {
+            lock (OutboxGates.GetOrAdd(_outbox, _ => new object()))
+            {
+                var path = ReceiptPath(request);
+                if (!File.Exists(path)) return false;
+                File.Move(path, Path.ChangeExtension(path, ".conflict"), overwrite: true);
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger?.LogError(ex, "workspace-artifact-push outbox park failed repo={Repo} branch={Branch} sha={Sha}",
+                request.RepositoryRoot, request.TargetBranch, request.Sha);
+            return false;
         }
     }
 

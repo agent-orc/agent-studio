@@ -25,6 +25,12 @@ namespace AgentStudio.Pipeline;
 /// the developer checkout. The integrated copy is kept in the card for
 /// promotion (<see cref="ConceptWorkbenchStore.SnapshotRoot"/>).
 /// </para>
+/// <para>
+/// A small story (<see cref="ConceptSmallStoryContract"/>) changes no
+/// repository file. Its placement keeps the page attached to the card, records
+/// "small story" as the no-dossier reason, and creates the story's cards as
+/// children of the card before the sight-review marker.
+/// </para>
 /// </remarks>
 public sealed class ConceptDeliveryPostSteps
 {
@@ -34,6 +40,7 @@ public sealed class ConceptDeliveryPostSteps
     private readonly TimelineLog _timeline;
     private readonly ProjectSettingsService? _settings;
     private readonly OrchestratorChatLog? _chatLog;
+    private readonly ConceptPromotionService? _promotion;
     private readonly ILogger<ConceptDeliveryPostSteps> _logger;
 
     public ConceptDeliveryPostSteps(
@@ -43,7 +50,8 @@ public sealed class ConceptDeliveryPostSteps
         TimelineLog timeline,
         ILogger<ConceptDeliveryPostSteps> logger,
         ProjectSettingsService? settings = null,
-        OrchestratorChatLog? chatLog = null)
+        OrchestratorChatLog? chatLog = null,
+        ConceptPromotionService? promotion = null)
     {
         _git = git;
         _scanner = scanner;
@@ -52,6 +60,7 @@ public sealed class ConceptDeliveryPostSteps
         _logger = logger;
         _settings = settings;
         _chatLog = chatLog;
+        _promotion = promotion;
     }
 
     /// <summary>Park-reason prefix of a refused concept delivery.</summary>
@@ -89,6 +98,8 @@ public sealed class ConceptDeliveryPostSteps
         // request's folder is still the card's folder here.
         var current = _scanner.FindJob(card.Id, card.WatchPath) ?? card;
         var integratedSha = FirstSha(result.MergedSha, result.ContainmentSha, check.ResultSha!);
+        if (check.SmallStory is { } smallStory)
+            return CompleteSmallStory(current, request, startedAt, result, smallStory);
         var record = new ConceptWorkbenchRecord
         {
             RepoRelativeDirectory = check.Review!.RepoRelativeDirectory!,
@@ -123,7 +134,56 @@ public sealed class ConceptDeliveryPostSteps
         string? Failure,
         string? RepositoryRoot = null,
         string? ResultSha = null,
-        ConceptWorkbenchReview? Review = null);
+        ConceptWorkbenchReview? Review = null,
+        ConceptSmallStory? SmallStory = null);
+
+    /// <summary>
+    /// The small-story half of placement (Owner decision E7): the page stays
+    /// attached to the card, the card records "small story" as its no-dossier
+    /// reason, and the story's cards become children of the card. Every step
+    /// is idempotent, so Retry integration finishes a half-done placement.
+    /// </summary>
+    private MergeIntoIntegrationResult CompleteSmallStory(
+        TaskInfo card,
+        RemoteDeliveryIntegrationRequest request,
+        DateTime startedAt,
+        MergeIntoIntegrationResult result,
+        ConceptSmallStory story)
+    {
+        if (!AgentStudio.Tasks.ConceptDossierClosureStore.Write(
+                card.FolderPath, ConceptSmallStoryContract.Reason, _logger, story.Page))
+        {
+            const string unrecorded = "The small story's no-dossier decision could not be written to the task.";
+            RecordPlacement(card, startedAt, success: false, unrecorded);
+            return result with { PostStepParkReason = PlacementParkPrefix + unrecorded };
+        }
+        RecordPlacement(card, startedAt, success: true,
+            $"Small story '{story.Title}': page `{story.Page}` attached to the card; no Dossier was created and no repository file changed.",
+            verdict: "small-story-attached");
+
+        IReadOnlyList<PromotedConceptTask> created;
+        try
+        {
+            created = _promotion?.PromoteSmallStory(card, story)
+                ?? throw new InvalidOperationException("Card promotion is unavailable on this host.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException
+                                       or ArgumentException)
+        {
+            var failure = $"The small story's page is attached, but its cards could not be created: {ex.Message}";
+            _logger.LogWarning(ex, "concept_small_story_cards_failed project={Project} job={JobId}",
+                request.Project, card.Id);
+            ConceptSightReviewHandoff.RecordSmallStory(_pipelineLog, _chatLog, _logger, card, story, failure);
+            return result with { PostStepParkReason = ReviewParkPrefix + failure };
+        }
+
+        ConceptSightReviewHandoff.RecordSmallStory(_pipelineLog, _chatLog, _logger, card, story, failure: null);
+        _scanner.InvalidateCache(changedPath: SteerPendingMarker.PathFor(card.FolderPath));
+        _logger.LogInformation(
+            "concept_small_story_post_steps project={Project} job={JobId} page={Page} cards={Cards}",
+            request.Project, card.Id, story.Page, string.Join(",", created.Select(child => child.TaskKey ?? child.JobId)));
+        return result;
+    }
 
     private DeliveryCheck CheckDelivery(TaskInfo card, RemoteDeliveryIntegrationRequest request)
     {
@@ -162,6 +222,17 @@ public sealed class ConceptDeliveryPostSteps
             changed = _git.ChangedPathsAgainstMergeBase(repositoryRoot, runBase, resultSha!);
         if (changed is null)
             return new($"The changed files of {Short(resultSha!)} against {branch} could not be computed.");
+
+        // A small story attaches its page to the card and changes no
+        // repository file. A delivery that changes the repository is always a
+        // Dossier delivery, whatever its results folder also holds.
+        if (changed.Count == 0 && ConceptSmallStoryContract.IsDeclared(card.FolderPath))
+        {
+            var smallStory = ConceptSmallStoryContract.Review(card.FolderPath);
+            return smallStory.IsComplete
+                ? new(null, repositoryRoot, resultSha, SmallStory: smallStory.Story)
+                : new(smallStory.Summary);
+        }
 
         var containment = ConceptWorkbenchContract.ReviewContainment(changed);
         if (containment.RepoRelativeDirectory is not { } directory)
@@ -280,7 +351,8 @@ public sealed class ConceptDeliveryPostSteps
             with { PostStepParkReason = PlacementParkPrefix + failure };
     }
 
-    private void RecordPlacement(TaskInfo card, DateTime startedAt, bool success, string summary)
+    private void RecordPlacement(TaskInfo card, DateTime startedAt, bool success, string summary,
+        string verdict = "workbench-published")
         => _pipelineLog.RecordStep(card.FolderPath, new PipelineStepExecution
         {
             StepId = PipelineCatalogue.ConceptWorkbenchPlacementStepId,
@@ -288,7 +360,7 @@ public sealed class ConceptDeliveryPostSteps
             Status = success ? PipelineStepStatus.Passed : PipelineStepStatus.Failed,
             StartedAt = startedAt,
             CompletedAt = DateTime.UtcNow,
-            Verdict = success ? "workbench-published" : "workbench-invalid",
+            Verdict = success ? verdict : "workbench-invalid",
             VerdictSummary = summary,
             Reason = success ? null : summary,
             FailureCode = success ? null : AcceptedIntegrationFailureCodes.ConceptDossierRejected,
@@ -342,11 +414,58 @@ public static class ConceptSightReviewHandoff
         });
         if (!review.IsComplete || record is null) return;
 
+        AwaitSightReview(pipelineLog, chatLog, logger, card, now, SightReviewQuestion,
+            $"Concept delivered: `{record.RepoRelativeEntrypoint}`. Awaiting sight review; NeedsInput is expected and is not an escalation.");
+    }
+
+    /// <summary>
+    /// The concept-review row and sight-review hand-off of a small story. A
+    /// story whose cards could not be created fails the review row with
+    /// <paramref name="failure"/> and waits for no sight review.
+    /// </summary>
+    public static void RecordSmallStory(
+        PipelineExecutionLog? pipelineLog,
+        OrchestratorChatLog? chatLog,
+        ILogger? logger,
+        TaskInfo card,
+        ConceptSmallStory story,
+        string? failure)
+    {
+        var now = DateTime.UtcNow;
+        pipelineLog?.RecordStep(card.FolderPath, new PipelineStepExecution
+        {
+            StepId = PipelineCatalogue.ConceptReviewStepId,
+            Kind = StepKind.Orchestrator,
+            Status = failure is null ? PipelineStepStatus.Passed : PipelineStepStatus.Failed,
+            StartedAt = now,
+            CompletedAt = now,
+            Verdict = failure is null ? "small-story-complete" : "small-story-incomplete",
+            VerdictSummary = failure ?? $"Small story '{story.Title}' is complete; {story.Cards.Count} card(s) created as children of the card.",
+            Reason = failure,
+        });
+        if (failure is not null) return;
+
+        AwaitSightReview(pipelineLog, chatLog, logger, card, now, SmallStorySightReviewQuestion,
+            $"Small story delivered: page `{story.Page}` is attached to the card and {story.Cards.Count} card(s) were created. Awaiting sight review.");
+    }
+
+    public const string SmallStorySightReviewQuestion =
+        "Review the small story page attached to this card and its child cards, then accept the concept.";
+
+    private static void AwaitSightReview(
+        PipelineExecutionLog? pipelineLog,
+        OrchestratorChatLog? chatLog,
+        ILogger? logger,
+        TaskInfo card,
+        DateTime now,
+        string question,
+        string chatNote)
+    {
         SteerPendingMarker.Write(card.FolderPath, new SteerPendingRecord
         {
             WaitStartedAt = now,
             Kind = SteerPendingKinds.ConceptSightReview,
-            Question = SightReviewQuestion,
+            Question = question,
             CliType = card.CliType,
         }, logger);
         pipelineLog?.RecordStep(card.FolderPath, new PipelineStepExecution
@@ -358,9 +477,6 @@ public static class ConceptSightReviewHandoff
             Verdict = "awaiting-sight-review",
             VerdictSummary = "Concept delivered successfully; awaiting human sight review.",
         });
-        chatLog?.Append(
-            card,
-            OrchestratorMessageKind.Decision,
-            $"Concept delivered: `{record.RepoRelativeEntrypoint}`. Awaiting sight review; NeedsInput is expected and is not an escalation.");
+        chatLog?.Append(card, OrchestratorMessageKind.Decision, chatNote);
     }
 }

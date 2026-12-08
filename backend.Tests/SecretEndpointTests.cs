@@ -467,7 +467,7 @@ public sealed class SecretEndpointTests : IDisposable
     });
 
     private WebApplicationFactory<Program> Factory(Dictionary<string, string?> settings)
-        => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        => new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             settings["TaskRepository"] = Workspace;
@@ -476,6 +476,9 @@ public sealed class SecretEndpointTests : IDisposable
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
             builder.ConfigureTestServices(services =>
             {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.RemoveAll<AccessSecurityStore>();
+                services.AddSingleton(provider => LowCostPasswordHashes.Store(provider));
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 services.RemoveAll<ISecretWorkloadLeases>();

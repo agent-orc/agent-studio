@@ -4,9 +4,9 @@
   "title": "Decision cards",
   "summary": "Decision requests as first-class cards. At the 2026-09-13 baseline, a decision request was an ordinary task with 'decision needed' in prose (AGT-2792 and four more cards): the decider gets no signal, has nothing to click, and the dependent work idles; a card meant for a decision was claimed by a runner within seconds. Agent Studio knows decisions only above the card level (Dossier decisions with inline options, the decision briefing, proposal and review decisions). Target picture: a decision with its own lifecycle (requested, pending, decided, applied, reopen), structured options, a named decider, computed blocking of dependants, and a record in the project wiki in the format the Dossier decision already uses. Alternatives: A card kind 'decision' with structured options (recommendation), B every decision as a small Dossier, C a decision lane for ordinary cards. Operator decisions D1-D5 recorded on 2026-09-25: A, B, C, A, A (representation, decider, apply mode, migration, reminders). Four implementation cards: backend model and API, frontend badge and call to action, apply step and creation paths, migration and docs.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "archived",
   "phase": "decision-ready",
-  "updatedAt": "2026-09-25T07:52:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-2795"
   ],
@@ -40,11 +40,11 @@
   ],
   "key": "AGT-W54",
   "review": {
-    "verdict": "current",
+    "verdict": "historical",
     "supersededBy": [],
-    "reviewedAt": "2026-09-25T05:31:21Z",
-    "reviewedBy": "AGT-2897",
-    "note": "D1 representation remains open with AGT-2795 parked; AGT-2816 adds a parked-question surface but not the proposed decision-card kind or API."
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "The earlier review note (D1 open, AGT-2795 parked) is outdated: the operator decided D1 A and D2 to D5 on 25 September 2026, and the decision kind, decide and reopen API, blocked-by, inbox, apply step and docs page are on develop (TaskKinds.Decision, docs/operations/decision-cards.md)."
   },
   "reviewHistory": [
     {
@@ -53,6 +53,19 @@
       "reviewedAt": "2026-09-25T05:31:21Z",
       "reviewedBy": "AGT-2897",
       "note": "D1 representation remains open with AGT-2795 parked; AGT-2816 adds a parked-question surface but not the proposed decision-card kind or API."
+    },
+    {
+      "verdict": "historical",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "The earlier review note (D1 open, AGT-2795 parked) is outdated: the operator decided D1 A and D2 to D5 on 25 September 2026, and the decision kind, decide and reopen API, blocked-by, inbox, apply step and docs page are on develop (TaskKinds.Decision, docs/operations/decision-cards.md)."
     }
-  ]
+  ],
+  "statusReason": "Decided D1 to D5 on 2026-09-25 and built: backend AGT-2927, frontend AGT-2928, apply step AGT-2929, migration and docs AGT-2930; reference page docs/operations/decision-cards.md (2026-12-06, AGT-4757)",
+  "tags": [
+    "task-and-board-ui",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

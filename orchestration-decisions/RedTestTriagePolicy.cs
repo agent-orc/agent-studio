@@ -42,8 +42,15 @@ public static class RedTestTriagePolicy
             FingerprintMatchesReference = facts.FingerprintMatchesReference ?? true,
         });
 
+    private static RedTestTriageDecision MissingEnvelope()
+        => new(RedTestClassification.Environment, null,
+            [new(RedTestAction.MarkInconclusive, AgentStudio.TaskServer.Contracts.PostMergeRunRecord.MissingEnvelopeReason)]);
+
     public static RedTestTriageDecision Decide(RedTestTriageFacts facts)
     {
+        if (facts.EnvelopeCanary == RedTestResult.Fail)
+            return MissingEnvelope();
+
         var classification = Classify(facts);
         if (classification == RedTestClassification.Ambiguous && facts.AmbiguousClassificationAttempted
             && facts.ModelClassification is { } modelClass) classification = modelClass;
@@ -53,9 +60,18 @@ public static class RedTestTriagePolicy
         var lineStop = ConfirmedFailure(facts) && (facts.BuildOrPrepareFailure || facts.Category == RedTestCategory.Base)
             && classification is not (RedTestClassification.Environment or RedTestClassification.Inconclusive or RedTestClassification.Flaky);
         if (lineStop)
-            actions.Add(new(RedTestAction.LineStop, "Build, prepare or a base test failed twice in the reference envelope."));
+            actions.Add(new(RedTestAction.LineStop, facts.FingerprintMatchesReference == true
+                ? "Build, prepare or a base test failed twice in the reference envelope."
+                : "Build, prepare or a base test failed twice; the reference envelope was not confirmed."));
         if (facts.LineStopActive && HasCoveringPasses(facts))
             actions.Add(new(RedTestAction.ResolveLineStop, "Two covering passes contain the line-stop repair integration."));
+        // AGT-4760: an incident without a hold or a stop had no closing rule, so it stayed open
+        // after later green runs. Two standard-envelope passes close it; no repair is required
+        // because nothing was held.
+        if (facts.IncidentOpen && !facts.LineStopActive && facts.ActiveQuarantine is null
+            && !ConfirmedFailure(facts) && HasStandardPasses(facts))
+            actions.Add(new(RedTestAction.ResolveIncident,
+                "Two consecutive covering passes in the standard envelope; the incident holds nothing."));
         if (facts.T2Requested)
             actions.Add(Ask(RedTestOwnerReason.T2Request,
                 [RedTestOwnerOption.GrantWithExpiry, RedTestOwnerOption.Refuse],
@@ -135,8 +151,11 @@ public static class RedTestTriagePolicy
         => facts.ActiveQuarantine is not null && HasCoveringPasses(facts);
 
     private static bool HasCoveringPasses(RedTestTriageFacts facts)
+        => HasStandardPasses(facts) && facts.LiftRuns.TakeLast(2).All(r => r.ContainsRepairIntegration);
+
+    private static bool HasStandardPasses(RedTestTriageFacts facts)
         => facts.LiftRuns.Count >= 2 && facts.LiftRuns.TakeLast(2).All(r => r.Result == RedTestResult.Pass
-                && r.StandardEnvelope && r.ContainsRepairIntegration);
+                && r.StandardEnvelope);
 
     private static void Start(RedTestTriageFacts facts, RedTestQuarantineKind kind, List<RedTestDecision> actions)
     {

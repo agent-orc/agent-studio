@@ -4,9 +4,9 @@
   "title": "Deployment story: one box to many runner hosts",
   "summary": "Operator and administrator journeys through one-box Docker, added runner hosts and remote authority, with current-source availability, option C reconciliation, recommended decisions and promotion-ready implementation slices.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "documented",
   "phase": "decision-ready",
-  "updatedAt": "2026-09-26T01:56:44Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-2906"
   ],
@@ -60,5 +60,31 @@
       "promptMarkdown": "# Deployment story navigation and canonical placement\n\nPublish the AGT-2906 deployment Dossier after concept review. Source: docs/operations/deployment-story/index.html#map and navigation-integration.md in the same directory. This implementation item exists because the concept run may change only its own Dossier directory. No product behavior changes are needed.\n\nRead docs/operations/nordstern/index.html (AGT-W14), especially section 5 and its maintenance rule. Add the supplied link-only current-map entry immediately after AGT-W49 and before AGT-W51. Do not copy decision text or the ladder into the North star; do not put a current journey in its historical section. Add the supplied single row to docs/start/README.md. Use the catalogue-assigned Dossier key when one exists, never invent or reserve an AGT-W number. Follow the concept placement pipeline\u0027s resulting path; the requested published destination is docs/operations/deployment-story/. If moving is necessary, move the one directory and fix its relative links, descriptor entrypoint, card references and incoming links without creating a second Dossier.\n\nReconcile AGT-W49\u0027s deployment vocabulary by linking this journey and the accepted AGT-2905 bus Dossier: workstation is a one-box special case and an ordinary runner host; quality work is pipeline-library work. Keep W49\u0027s open operations-boundary decisions and their status intact. Acceptance: one catalogue identity, all links valid, section-5 entry in the prescribed location, docs index row present and AGT-2906 status.md plus results/deliverables.md both name the exact canonical path through the application API. Pure documentation validation only; no build or product test is needed. Record publication in the Dossier implementation log without claiming human review happened unless it did."
     }
   ],
-  "key": "AGT-W63"
+  "key": "AGT-W63",
+  "statusReason": "Describes the one-box Compose installation built by AGT-2942 to AGT-2951 and stays its reference until the k3s cluster (AGT-W3479) replaces it; the ladder, Compose, link and updater decisions are superseded, and open slices I04 and I08 are not continued (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "partially-superseded",
+    "supersededBy": [
+      "AGT-W3479"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "D1 (deployment ladder), D2 (Compose option C boundary), D4 (WireGuard and reverse SSH links) and D6 (placement updater adapters) are replaced by the k3s decision of 06.12.2026 (AGT-4731) and the any-host and host-identity decisions of 28.11. D3, D5, D7 and D8 stay valid principles."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "partially-superseded",
+      "supersededBy": [
+        "AGT-W3479"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "D1 (deployment ladder), D2 (Compose option C boundary), D4 (WireGuard and reverse SSH links) and D6 (placement updater adapters) are replaced by the k3s decision of 06.12.2026 (AGT-4731) and the any-host and host-identity decisions of 28.11. D3, D5, D7 and D8 stay valid principles."
+    }
+  ],
+  "tags": [
+    "execution-and-runner",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

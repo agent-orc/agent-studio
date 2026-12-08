@@ -8,6 +8,8 @@ public enum RedTestAction
 {
     LineStop, ResolveLineStop, StartHeld, StartReportOnly, CountFlaky, MarkInconclusive, Renew, Lift,
     AskOwner, ProposeRevert, FixForward, WithdrawAttribution, RequestClassification,
+    /// <summary>AGT-4760: close an incident that holds nothing once its test passes twice again.</summary>
+    ResolveIncident,
 }
 /// <summary>Abstract economy rungs; the host maps them to configured models within its economy dial.</summary>
 public enum RedTestModelRung { Medium, High, HighPlusOne }
@@ -74,6 +76,8 @@ public sealed record RedTestTriageFacts(string TestId, string SuiteId, RedTestCa
     public TimeSpan IncidentAge { get; init; }
     public TimeSpan LineStopAge { get; init; }
     public bool LineStopActive { get; init; }
+    /// <summary>The test has an open incident; only an open incident can be resolved.</summary>
+    public bool IncidentOpen { get; init; }
     public bool BuildOrPrepareFailure { get; init; }
     public int EnvironmentOccurrences { get; init; } = 1;
     public int RepairAttempt { get; init; } = 1;

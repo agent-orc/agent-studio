@@ -79,6 +79,17 @@ public static class ProjectDocsEndpoints
                 : Results.Ok(catalogue);
         });
 
+        // The effective card-writing guide (platform default plus the optional
+        // project addition) that authoring runs receive, for authors outside
+        // the platform: operator scripts and the create dialog (AGT-4726).
+        app.MapGet("/api/projects/{projectName}/card-writing-guide", (string projectName, AgentStudio.Runner.CardWritingGuide guide) =>
+        {
+            var effective = guide.Read(projectName);
+            return effective == null
+                ? Results.NotFound(new { error = $"Unknown project '{projectName}'" })
+                : Results.Ok(effective);
+        });
+
         // Repository-owned experiment Dossiers. The catalogue is discovered by
         // scanning docs/ recursively for workbench.json descriptors (post-2026-07
         // migration the workbench folders are theme-distributed, e.g. under
@@ -154,6 +165,26 @@ public static class ProjectDocsEndpoints
                 return references == null
                     ? Results.NotFound(new { error = "Document reference key not found" })
                     : Results.Ok(references);
+            });
+
+        // Dossier items named in card text (AGT-4756): the prefix map, the
+        // slices with the card created for each, and per Dossier its decisions.
+        app.MapGet("/api/projects/{projectName}/dossier-item-references",
+            (string projectName, DossierItemReferenceService references) =>
+            {
+                var index = references.Index(projectName);
+                return index == null
+                    ? Results.NotFound(new { error = $"Unknown project '{projectName}'" })
+                    : Results.Ok(index);
+            });
+
+        app.MapGet("/api/projects/{projectName}/workbenches/{id}/decision-references",
+            (string projectName, string id, DossierItemReferenceService references) =>
+            {
+                var decisions = references.Decisions(projectName, id);
+                return decisions == null
+                    ? Results.NotFound(new { error = "Dossier not found." })
+                    : Results.Ok(decisions);
             });
 
         app.MapGet("/api/projects/{projectName}/workbenches/{id}/cards",

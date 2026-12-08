@@ -4,10 +4,10 @@
   "title": "Style rules in the card",
   "summary": "Measured on 178 cards with run transcripts on agent-runner-01 (21 October to 3 November 2026): the frontend area of the prompt-enrichment selector fires on 97% of cards with 35% precision, the frontend-styling guide reached 1 of 45 frontend cards because two optional slots are filled in id order, 19 of 45 frontend cards opened none of the style sources, projects without docs/quality received no style rule, and review verdicts cannot cite rule ids. Recommended: rule packs in skill format under docs/quality/rules plus product-shipped workspace packs; deterministic selection from pins, source-card inheritance, prompt paths and word-boundary keywords inside pre-prompt-enrichment; a tiered budget with visible overflow; delivery as binding rules in the prompt, a selected-rules document in the card Docs and packs materialized into the per-card CLI skill root; a rule-fit review aspect citing rule ids plus deterministic guards; a rule ledger that proposes sharper or new rules. Pilot: the header-zone pack from AGT-3464. Nine implementation slices.",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "archived",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-03T14:00:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3465"
   ],
@@ -27,7 +27,8 @@
         "A": "Extended guide files",
         "B": "Skill-format rule packs in docs/quality/rules plus workspace packs",
         "C": "Rules as application data"
-      }
+      },
+      "superseded": "Superseded on 2026-12-06 by the portable skill library (AGT-W3470, accepted 27 November 2026, SL-D2): style rules become skills in one CLI-agnostic library delivered into the prompt per task; this decision is carried by SL-D1 to SL-D10."
     },
     {
       "id": "D2",
@@ -37,7 +38,8 @@
         "A": "Tuned needles",
         "B": "Deterministic pins, inheritance, paths, keywords, mode",
         "C": "Claude Haiku 5.5 classifier (about $0.00045 per card)"
-      }
+      },
+      "superseded": "Superseded on 2026-12-06 by the portable skill library (AGT-W3470, accepted 27 November 2026, SL-D2): style rules become skills in one CLI-agnostic library delivered into the prompt per task; this decision is carried by SL-D1 to SL-D10."
     },
     {
       "id": "D3",
@@ -47,7 +49,8 @@
         "A": "Two optional blocks",
         "B": "Tiered character budget with visible overflow",
         "C": "Full packs in the prompt"
-      }
+      },
+      "superseded": "Superseded on 2026-12-06 by the portable skill library (AGT-W3470, accepted 27 November 2026, SL-D2): style rules become skills in one CLI-agnostic library delivered into the prompt per task; this decision is carried by SL-D1 to SL-D10."
     },
     {
       "id": "D4",
@@ -57,7 +60,8 @@
         "A": "Card Docs only",
         "B": "Native skills in the worktree",
         "C": "Prompt plus card Docs plus clean-context skill root"
-      }
+      },
+      "superseded": "Superseded on 2026-12-06 by the portable skill library (AGT-W3470, accepted 27 November 2026, SL-D2): style rules become skills in one CLI-agnostic library delivered into the prompt per task; this decision is carried by SL-D1 to SL-D10."
     },
     {
       "id": "D5",
@@ -66,7 +70,8 @@
       "options": {
         "A": "Extend pre-prompt-enrichment",
         "B": "New pre-rule-selection step"
-      }
+      },
+      "superseded": "Superseded on 2026-12-06 by the portable skill library (AGT-W3470, accepted 27 November 2026, SL-D2): style rules become skills in one CLI-agnostic library delivered into the prompt per task; this decision is carried by SL-D1 to SL-D10."
     },
     {
       "id": "D6",
@@ -76,7 +81,8 @@
         "A": "Inside code-quality",
         "B": "Dedicated rule-fit aspect plus guards",
         "C": "Guards only"
-      }
+      },
+      "superseded": "Superseded on 2026-12-06 by the portable skill library (AGT-W3470, accepted 27 November 2026, SL-D2): style rules become skills in one CLI-agnostic library delivered into the prompt per task; this decision is carried by SL-D1 to SL-D10."
     },
     {
       "id": "D7",
@@ -85,7 +91,8 @@
       "options": {
         "A": "Manual",
         "B": "Rule ledger proposing cards"
-      }
+      },
+      "superseded": "Superseded on 2026-12-06 by the portable skill library (AGT-W3470, accepted 27 November 2026, SL-D2): style rules become skills in one CLI-agnostic library delivered into the prompt per task; this decision is carried by SL-D1 to SL-D10."
     },
     {
       "id": "D8",
@@ -94,7 +101,8 @@
       "options": {
         "A": "Brief metrics",
         "B": "Brief metrics plus selection quality"
-      }
+      },
+      "superseded": "Superseded on 2026-12-06 by the portable skill library (AGT-W3470, accepted 27 November 2026, SL-D2): style rules become skills in one CLI-agnostic library delivered into the prompt per task; this decision is carried by SL-D1 to SL-D10."
     },
     {
       "id": "D9",
@@ -104,7 +112,8 @@
         "A": "No rules",
         "B": "Pointer index only, binding rules for pinned packs",
         "C": "Same as coding"
-      }
+      },
+      "superseded": "Superseded on 2026-12-06 by the portable skill library (AGT-W3470, accepted 27 November 2026, SL-D2): style rules become skills in one CLI-agnostic library delivered into the prompt per task; this decision is carried by SL-D1 to SL-D10."
     },
     {
       "id": "D10",
@@ -113,7 +122,8 @@
       "options": {
         "A": "Project may disable a workspace pack",
         "B": "Project may also replace it under the same id"
-      }
+      },
+      "superseded": "Superseded on 2026-12-06 by the portable skill library (AGT-W3470, accepted 27 November 2026, SL-D2): style rules become skills in one CLI-agnostic library delivered into the prompt per task; this decision is carried by SL-D1 to SL-D10."
     }
   ],
   "implementationTasks": [
@@ -278,5 +288,31 @@
       }
     }
   ],
-  "key": "AGT-W3458"
+  "key": "AGT-W3458",
+  "statusReason": "Merged into the portable skill library (AGT-W3470, SL-D2 accepted 27 November 2026), which carries rule delivery, selection, budget and review; no slice was built from this Dossier (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "superseded",
+    "supersededBy": [
+      "AGT-W3470"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Archived on 6 December 2026 (AGT-4757). AGT-W3470 is the umbrella for rule and skill delivery and reconciles the AGT-3465 criteria (SL-D2). The measurements of this Dossier stay as evidence."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "superseded",
+      "supersededBy": [
+        "AGT-W3470"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Archived on 6 December 2026 (AGT-4757). AGT-W3470 is the umbrella for rule and skill delivery and reconciles the AGT-3465 criteria (SL-D2). The measurements of this Dossier stay as evidence."
+    }
+  ],
+  "tags": [
+    "gates-and-review",
+    "quality"
+  ],
+  "taggingStatus": "tagged"
 }

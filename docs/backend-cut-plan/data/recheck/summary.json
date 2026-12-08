@@ -1,0 +1,110 @@
+{
+ "subject": "2bc014b29da926e4125a6bbabd41f2aff954638a",
+ "at": "bd7222515bb31cd39011d3dba1d46d06735cfb67",
+ "commitsBetween": 68,
+ "firstParentCommitsBetween": 41,
+ "drift": {
+  "areaLinesAtSubject": 515623,
+  "areaLinesAtRecheck": 525962,
+  "areaLineChangePercent": 2.01,
+  "areaFilesAtSubject": 2020,
+  "areaFilesAtRecheck": 2067,
+  "core16LinesAtSubject": 424150,
+  "core16LinesAtRecheck": 432699,
+  "newAreas": [],
+  "goneAreas": [],
+  "areasOver3000LinesChangedBy5PercentOrMore": [
+   {
+    "area": "Projects",
+    "percent": 12.17
+   },
+   {
+    "area": "Personas",
+    "percent": 10.25
+   },
+   {
+    "area": "Diagnostics",
+    "percent": 9.19
+   }
+  ],
+  "testLines": {
+   "backend.Tests": {
+    "subject": 453272,
+    "recheck": 463011
+   },
+   "runner.Tests": {
+    "subject": 68283,
+    "recheck": 68960
+   }
+  }
+ },
+ "sharedToFeature": {
+  "rows": 36,
+  "states": {
+   "present": 36
+  },
+  "sharedFilesChanged": {
+   "A": 1,
+   "M": 7
+  },
+  "featureTypeNamesInAddedSharedLines": 3
+ },
+ "actions": {
+  "actions": 1139,
+  "present": 1139,
+  "fileGone": 0,
+  "typeNoLongerDeclaredInFile": 0,
+  "presentPercent": 100.0
+ },
+ "paths": {
+  "named": 28,
+  "states": {
+   "exists": 22,
+   "not in the repository (planned)": 6
+  },
+  "goneSinceSubject": [],
+  "planned": [
+   "backend.Tests/Directory.Build.props",
+   "backend/Directory.Build.props",
+   "backend/Directory.Build.targets",
+   "backend/Features/AgentStudio.Features.csproj",
+   "backend/Features/Git/AgentStudio.Git.csproj",
+   "backend/Shared/AgentStudio.Shared.csproj"
+  ]
+ },
+ "testSplit": {
+  "planBaseCommit": "2bc014b29da926e4125a6bbabd41f2aff954638a",
+  "planAt": "bd7222515bb31cd39011d3dba1d46d06735cfb67",
+  "projects": 11,
+  "filesPlaced": 1522,
+  "sharedSources": 3,
+  "linesInPlan": 453609,
+  "backendTestsFilesAtSubject": 1523,
+  "backendTestsLinesAtSubject": 453272,
+  "filesAtSubjectPlaced": 1521,
+  "filesAtSubjectShared": 2,
+  "filesPlacedNotAtSubject": [
+   "backend.Tests/Architecture/TestProjectLayoutGuardTests.cs"
+  ],
+  "sharedSourceLinesAtSubject": 11,
+  "linesAllProjectsWithSharedSources": 453382,
+  "backendCards": 634,
+  "cardsRebuildingTests": 630,
+  "cardsWithDeclarationChange": 527,
+  "cardsChangingTestsOnly": 103,
+  "testOnlyCardsRebuildingSomeProjects": 75,
+  "meanTestLinesPerCardAsToday": 518264,
+  "meanTestLinesPerCardAgt4750SharedReferences": 474210,
+  "columnDelta": -44055,
+  "baselineAsToday": 1033887,
+  "baselineAgt4750SharedReferences": 989832,
+  "finalAsToday": 848507,
+  "finalAgt4750SharedReferences": 804452,
+  "finalMirrored": 664617,
+  "savingPercent": {
+   "asToday": 17.93,
+   "agt4750SharedReferences": 22.19,
+   "mirrored": 35.72
+  }
+ }
+}

@@ -22,6 +22,7 @@ public static class OperatorSignInEndpoints
     {
         app.MapOperatorSessionEndpoints();
         app.MapOperatorBatchSessionEndpoints();
+        app.MapOperatorConfirmationLevelEndpoints();
         app.MapPost(StartPath, async (HttpContext context, AccessSecurityStore store) =>
         {
             var (request, refusal) = await ReadBoundedAsync<StartOperatorSignInRequest>(context);

@@ -51,5 +51,9 @@
       "reviewedBy": "AGT-2896",
       "note": "AGT-W58 owns the feed proposal and carries its four open choices; develop has a raw project/global orchestrator feed, but not the proposed curation, cached rollups, decision import, or sharing policy."
     }
-  ]
+  ],
+  "tags": [
+    "observation"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -182,6 +182,7 @@
 <div class="box accent">
 <h3>Recommended default</h3>
 <p>One observation stack with four layers and four separate truths: apps append redacted events to local JSONL files and a collector normalizes them (hybrid transport, option A3); the Agent Message Bus carries the derived, clustered observation; the Watcher correlates observations into durable cases and produces findings, analysis receipts and ticket proposals; the feed and Activity project the same stream for people, agents and stakeholders. Authority stays where it already is: observation never mutates. The Watcher acts only inside the narrow A1 allowlist (option B2), fence salvage stays approval-gated, and the feed is composed deterministically with model prose only in cached batch rollups (option C2).</p>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> in part by the Engine decision (AGT-W65 D14, AGT-W73 O1): repair actions are no longer the Watcher's own; the AI Operator in the Orchestrator Engine acts in A0 and A1, proposes A2 and asks a person for A3, always through Task Server intents, and the Studio observes. The layering of truths and the inert bus stay.</p>
 </div>
 
 <figure>
@@ -320,21 +321,23 @@
 <h2><span class="no">§5</span>Open decisions</h2>
 <p>Thirteen choices remain unanswered: three from the Watcher, six from the telemetry layer, and four from the feed. The round-two review restored the telemetry authority, privacy and rollout approvals that AGT-W38 requested but the first consolidation text had stated only as recommended policy.</p>
 
-<div class="decision" data-decision-id="safe-rescue" data-decision-kind="single" data-decision-label="Safe rescue authority (W3)">
+<div class="decision" data-decision-id="safe-rescue" data-decision-kind="single" data-decision-label="Safe rescue authority (W3)" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D1 · How much may the Watcher repair on its own?</h3>
   <label data-option-id="a1-allowlist" data-option-label="A · Approve the A1 allowlist with guards and kill switches (recommendation)"><input type="radio" name="safe-rescue" value="a1-allowlist"><span><b>A · Approve the A1 allowlist</b><span class="d">Re-registration of an unchanged runner identity, one precise steer append, and a requeue that existing policy already permits, each through the application API, with freshness checks on task, fence, operator epoch and Git refs, an idempotent receipt, verification, and a kill switch per recipe and project.</span></span></label>
   <label data-option-id="observe-only" data-option-label="B · Stay observe-only; every recovery is prepared for approval"><input type="radio" name="safe-rescue" value="observe-only"><span><b>B · Stay observe-only</b><span class="d">The Watcher keeps detecting, correlating and proposing, but performs no mutation at all. Safest, and it leaves the recurring infrastructure recipes as manual work.</span></span></label>
   <label data-option-id="wider" data-option-label="C · Wider allowlist including non-trivial retries"><input type="radio" name="safe-rescue" value="wider"><span><b>C · Wider allowlist</b><span class="d">Adds retries and rebase proposals that are currently class A2. No promotion evidence exists for these yet.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by AGT-W73 (decided 11 October 2026) and the Engine decision AGT-W65 D14: option A in substance, but as the AI Operator in the Orchestrator Engine acting in A0 and A1 through Task Server intents, not as a Watcher repairing on its own.</p>
 
-<div class="decision" data-decision-id="fence-policy" data-decision-kind="single" data-decision-label="Fence salvage policy">
+<div class="decision" data-decision-id="fence-policy" data-decision-kind="single" data-decision-label="Fence salvage policy" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D2 · Does fence salvage stay approval-gated?</h3>
   <label data-option-id="a2-gated" data-option-label="A · Keep fence salvage at A2, approval-gated, until recipe-specific promotion evidence exists (recommendation)"><input type="radio" name="fence-policy" value="a2-gated"><span><b>A · Keep it A2 and approval-gated</b><span class="d">The Watcher prepares the candidate in a disposable worktree with exact source and target SHAs, diff and ancestry proof, gate results, rollback and expiry. A human confirms. Promotion needs at least 30 approved candidates with zero scope escapes, zero wrong-attempt attribution and no human reversal, per recipe and never as a global switch.</span></span></label>
   <label data-option-id="shadow-promote" data-option-label="B · Promote automatically once a shadow cohort passes"><input type="radio" name="fence-policy" value="shadow-promote"><span><b>B · Promote automatically after a shadow cohort</b><span class="d">Removes the approval step once the counters are met. Faster, and it moves the judgment about scope escapes from a person to a threshold.</span></span></label>
   <label data-option-id="drop-fence" data-option-label="C · Drop fence salvage from the Watcher entirely"><input type="radio" name="fence-policy" value="drop-fence"><span><b>C · Drop fence salvage from the Watcher</b><span class="d">Salvage stays a manual operator procedure. Smaller surface, and the recovery that motivated the Dossier stays hand-made.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by AGT-W73 (decided 11 October 2026): A2 work is prepared as a proposal and a person approves it, so fence salvage stays approval-gated (option A), decided by the Engine rather than the Watcher.</p>
 
 <div class="decision" data-decision-id="proposal-promotion" data-decision-kind="single" data-decision-label="Proposal auto-approval">
   <h3>D3 · May a detector class ever auto-approve its proposals?</h3>
@@ -374,13 +377,14 @@
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="decision-capture" data-decision-kind="single" data-decision-label="Decision capture">
+<div class="decision" data-decision-id="decision-capture" data-decision-kind="single" data-decision-label="Decision capture" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D8 · How do decisions taken outside the tool reach the feed?</h3>
   <label data-option-id="chat-first" data-option-label="A · Make the orchestrator chat the preferred decision place first, import later (recommendation)"><input type="radio" name="decision-capture" value="chat-first"><span><b>A · Orchestrator chat first, import later</b><span class="d">Decisions land in the feed automatically because they are taken inside the tool. The gap closes at the source instead of being patched afterwards.</span></span></label>
   <label data-option-id="import-first" data-option-label="B · Build the import for external decisions first"><input type="radio" name="decision-capture" value="import-first"><span><b>B · Import first</b><span class="d">A paste or import path turns an external decision into a feed entry immediately, and it leaves the habit unchanged.</span></span></label>
   <label data-option-id="both" data-option-label="C · Both, in parallel"><input type="radio" name="decision-capture" value="both"><span><b>C · Both in parallel</b><span class="d">Fastest coverage, largest slice.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decision that the operator log replaces local operator notes: decisions are recorded inside the tool at the source, which is option A.</p>
 
 <div class="decision" data-decision-id="rollup-budget" data-decision-kind="single" data-decision-label="Rollup budget">
   <h3>D9 · Which token budget per daily and weekly rollup is acceptable?</h3>
@@ -398,12 +402,13 @@
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="telemetry-authority" data-decision-kind="single" data-decision-label="Telemetry action authority">
+<div class="decision" data-decision-id="telemetry-authority" data-decision-kind="single" data-decision-label="Telemetry action authority" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D11 · Does the telemetry bus remain inert?</h3>
   <label data-option-id="inert" data-option-label="A · Keep the bus inert; only the orchestrator may act through existing APIs and approved recipes (recommendation)"><input type="radio" name="telemetry-authority" value="inert"><span><b>A · Keep the bus inert</b><span class="d">A telemetry event or cluster never moves a card or mutates Git. Only the orchestrator may request an action through an existing application authority, with policy admission, an idempotent receipt and verification.</span></span></label>
   <label data-option-id="revise-authority" data-option-label="B · Revise the authority boundary before implementation"><input type="radio" name="telemetry-authority" value="revise-authority"><span><b>B · Revise the authority boundary</b><span class="d">Return the action path for a new proposal before any cross-application collector or automated healing card is implemented.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Engine decision (AGT-W65 D14, AGT-W73): only the Orchestrator Engine decides and acts through Task Server intents, so the bus stays inert (option A).</p>
 
 <div class="decision" data-decision-id="telemetry-privacy" data-decision-kind="single" data-decision-label="Telemetry privacy posture">
   <h3>D12 · Is the local-only privacy posture approved?</h3>

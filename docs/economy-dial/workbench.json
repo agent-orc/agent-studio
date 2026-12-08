@@ -7,7 +7,7 @@
   "status": "decided",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-27T22:55:04Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3951"
   ],
@@ -114,5 +114,30 @@
     }
   ],
   "key": "AGT-W3462",
-  "editedBy": "AGT-3951"
+  "editedBy": "AGT-3951",
+  "review": {
+    "verdict": "partially-superseded",
+    "supersededBy": [
+      "AGT-W3477"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Accepted on 27 November 2026; no slice ED-1 to ED-11 found on develop. Since the Codex-only decision of 6 December 2026 (AGT-4729) every rung and floor must resolve on Codex alone: D6 same-rung fallback to the other provider, D11 Claude weight measurement and the Claude rungs of the D15 creative ladder apply only where Claude is signed in."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "partially-superseded",
+      "supersededBy": [
+        "AGT-W3477"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Accepted on 27 November 2026; no slice ED-1 to ED-11 found on develop. Since the Codex-only decision of 6 December 2026 (AGT-4729) every rung and floor must resolve on Codex alone: D6 same-rung fallback to the other provider, D11 Claude weight measurement and the Claude rungs of the D15 creative ladder apply only where Claude is signed in."
+    }
+  ],
+  "tags": [
+    "token-economy",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

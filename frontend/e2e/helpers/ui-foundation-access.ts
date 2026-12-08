@@ -82,6 +82,7 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof accessS
   await page.route('**/api/auth/users', route => json(route, state.users));
   // Operator agents and standing grants have their own spec (operator-agents.spec.ts); this server answers without them.
   await page.route(url => url.pathname.startsWith('/api/auth/iam/operator-agents') || url.pathname.startsWith('/api/auth/iam/operator-approvals')
+    || url.pathname.startsWith('/api/auth/iam/operator-confirmation-levels')
     || url.pathname.startsWith('/api/auth/audit/')
     || url.pathname === '/api/auth/iam/operator-catalogue' || url.pathname.startsWith('/api/auth/iam/standing-grants'),
     route => json(route, { message: 'Not found' }, 404));

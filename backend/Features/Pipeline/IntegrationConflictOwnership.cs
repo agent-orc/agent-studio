@@ -80,6 +80,22 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
             && link.RepairSource == RepairSource(original, link.IntegrationBranch));
     }
 
+    /// <summary>
+    /// AGT-4812: the card an integration repair card repairs, or null for
+    /// any other card. An unreadable link answers null, so attribution keeps
+    /// requiring the repair's own key.
+    /// </summary>
+    internal TaskInfo? RepairedSource(TaskInfo card)
+    {
+        if (!IsRepair(card)) return null;
+        try { return Original(card) is { } original && original.Id != card.Id ? original : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Integration repair source read");
+            return null;
+        }
+    }
+
     internal static void LinkRepair(TaskInfo repair, TaskInfo original)
         => Write(Path.Combine(repair.FolderPath, OwnershipPrefix + ".original.json"), original.Id);
 

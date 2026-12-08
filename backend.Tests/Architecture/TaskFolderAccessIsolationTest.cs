@@ -218,6 +218,9 @@ public class TaskFolderAccessIsolationTest
                 "Adapts the external task clean-home store; failed-start cleanup never targets the job-folder tree.",
             ["backend/Features/Cli/Execution/DurableLocalCliProcess.cs"] =
                 "AGT-2780 worker spool directory is outside the task folder tree and owned by the durable worker lifecycle.",
+            // AGT-4727: the brief check runs its model call without a checkout.
+            ["backend/Features/Tasks/BriefCheck/BriefCheckRunner.cs"] =
+                "Deletes only the empty per-call OS temp directory the brief check runs in, never task storage.",
             ["backend/Features/Cli/Routing/OneShot/CodexOneShot.cs"] =
                 "Deletes only the per-call OS temp directory created for bounded multimodal image arguments, never task storage.",
 

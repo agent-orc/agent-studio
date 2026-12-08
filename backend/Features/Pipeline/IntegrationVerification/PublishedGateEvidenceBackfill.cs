@@ -14,6 +14,11 @@ namespace AgentStudio.Pipeline;
 /// test level the gate's own selection chose for that commit (build-only when
 /// no test is affected) and records it in the entry. Containment alone never
 /// creates evidence.
+/// AGT-4744: an entry carries the time its receipt was written. Stamped with
+/// the time of the repair, every start re-added hundreds of old receipts as
+/// the newest entries; the per-branch bound then dropped them again together
+/// with the gates recorded by real pushes (691 entries in four minutes on
+/// 6 December 2026, against a bound of 200).
 /// </summary>
 public sealed class PublishedGateEvidenceBackfill(
     TaskScannerService scanner, GitService git, IHostApplicationLifetime lifetime,
@@ -175,7 +180,7 @@ public sealed class PublishedGateEvidenceBackfill(
             if (!PublishedGateEvidenceStore.Append(watchPath, new PublishedGateEvidence(
                     project, branch, receipt.Sha, GatePrefix, jobId,
                     nameof(BuildTestGateVerdict.Ok), receipt.Reason, receipt.Sha,
-                    DateTimeOffset.UtcNow, Backfilled: true, GateLog: $"{jobId}/{gateLog.Replace('\\', '/')}",
+                    receipt.WrittenAtUtc, Backfilled: true, GateLog: $"{jobId}/{gateLog.Replace('\\', '/')}",
                     TestLevel: receipt.TestLevel)))
             {
                 counts?.Skipped();
@@ -189,7 +194,8 @@ public sealed class PublishedGateEvidenceBackfill(
         return added;
     }
 
-    internal sealed record PassedReceipt(string Path, string Sha, string Reason, string TestLevel);
+    internal sealed record PassedReceipt(string Path, string Sha, string Reason, string TestLevel,
+        DateTimeOffset WrittenAtUtc);
 
     /// <summary>
     /// The card's executed, green pre-develop gate receipts whose expected and
@@ -220,7 +226,8 @@ public sealed class PublishedGateEvidenceBackfill(
                     || !string.Equals(expected, tested, StringComparison.OrdinalIgnoreCase)
                     || !reasonLine.StartsWith("reason=", StringComparison.Ordinal)
                     || TestLevel(reasonLine) is not { } level) continue;
-                receipts.Add(new(path, tested!.ToLowerInvariant(), reasonLine["reason=".Length..], level));
+                receipts.Add(new(path, tested!.ToLowerInvariant(), reasonLine["reason=".Length..], level,
+                    new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero)));
             }
             catch (IOException ex)
             {

@@ -7,7 +7,7 @@
   "status": "decision-pending",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-10T21:00:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3573"
   ],
@@ -24,16 +24,7 @@
     "AGT-3715"
   ],
   "tags": [
-    "personas",
-    "orchestrator",
-    "operations",
-    "backups",
-    "security",
-    "magazine",
-    "importance",
-    "budgets",
-    "capabilities",
-    "grants"
+    "observation"
   ],
   "openDecisions": [
     {
@@ -44,7 +35,8 @@
       "ownerDecision": "Decided as recommended by the owner on 9 November 2026.",
       "status": "resolved",
       "selectedOption": "B",
-      "resolution": "recommended"
+      "resolution": "recommended",
+      "superseded": "Superseded on 2026-12-06 in part by the operator access decision (AGT-4747, AGT-4748): activation no longer always needs step-up; the Owner sets free, click or second factor per operation. The descriptor catalogue and shadow period stay as decided."
     },
     {
       "id": "PT-D2",
@@ -161,16 +153,32 @@
       "question": "Is a persona the role descriptor itself, or an instance of a role?",
       "recommendation": "Role template plus persona instances; one role, many personas, each its own principal.",
       "rejectedOption": "One persona per descriptor; free personas without roles.",
-      "state": "pending",
-      "ownerDecision": "Pending. Added by the Persona capabilities addendum on 10 November 2026."
+      "state": "decided",
+      "ownerDecision": "Pending. Added by the Persona capabilities addendum on 10 November 2026.",
+      "resolved": "Answered on 2026-11-28 by the global personas concept accepted by the Owner (AGT-4377, AGT-W3473): a role has instances at installation, workspace or project scope, each with its own identity, charter revision, budget and grant.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4377",
+        "AGT-W3473"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of the global personas concept (AGT-4377, AGT-W3473) on 2026-11-28; marked decided 2026-12-07"
     },
     {
       "id": "PT-D14",
       "question": "Where can a persona be assigned, and how does that map onto IAM scopes?",
       "recommendation": "Installation, workspace or project assignment; new IAM scope kind registry-workspace.",
       "rejectedOption": "Workspace only; project only with listed projects.",
-      "state": "pending",
-      "ownerDecision": "Pending. Added by the Persona capabilities addendum on 10 November 2026."
+      "state": "decided",
+      "ownerDecision": "Pending. Added by the Persona capabilities addendum on 10 November 2026.",
+      "resolved": "Answered in part on 2026-11-28 by the global personas concept (AGT-4377, AGT-W3473): personas are assigned at installation, workspace or project scope. How the scope maps onto access rights now follows the API token role and rights model (AGT-4747, AGT-4748).",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4377",
+        "AGT-W3473",
+        "AGT-4747",
+        "AGT-4748"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of the global personas concept (AGT-4377, AGT-W3473) on 2026-11-28; the mapping onto access rights follows the API token role and rights model (AGT-4747, AGT-4748); marked decided 2026-12-07"
     },
     {
       "id": "PT-D15",
@@ -563,5 +571,22 @@
       "promptMarkdown": "# Persona page: grants matrix, timeline and usage tabs\n\nSource: docs/persona-team/index.html (AGT-3573, Persona capabilities addendum of 10 November 2026), decisions PT-D16, PT-D19. Read that Dossier\u0027s Persona capabilities section and its workbench.json first, then AGENTS.md, docs/start/contribution-and-style-guide.html, docs/security-model/index.html and docs/operations/security/overview.md (SM-1, SM-4, SM-5). Use the Dossier\u0027s recommended option for each named decision unless a recorded owner decision selects another, and record in results/status.md which option you implemented.\n\nDependencies: PT-6, PT-15, PT-18. Resolve card ids (PT-n) to promoted task keys before starting dependent work.\n\nEntry points: the PT-6 persona page, the PT-15 grant routes, the PT-18 timeline and usage routes, docs/quality/frontend/style-guide/living-rules.md.\n\n## Deliver\nAdd the Grants, Timeline and Usage tabs as in the Dossier mockups. Grants: one row per capability with template default, persona state, scope, limits, expiry and use count; narrowing applies at once, widening asks for step-up; explicit T2 grants in their own panel with expiry, uses and revoke. Timeline: log entries grouped by day and occurrence with trigger, reads, actions, outputs and cost; refusals tinted. Usage: tiles and per-capability table split by trigger kind, tokens by trigger, unused-grant suggestion. Both themes, 390 px.\n\n## Out of scope\nThe Team page and role page layout beyond the role grouping.\n\n## Acceptance\n- Usage tiles equal the sums of their table rows\n- A refused action appears in the timeline with its refusal code\n- Revoking an explicit T2 grant paints optimistically and rolls back on failure\n- Playwright light and dark captures of the three tabs at desktop and 390 px are saved to results\n\nThis is one bounded slice. Keep changes to its scope, update the owning docs, and add the Playwright or unit coverage named in Acceptance."
     }
   ],
-  "key": "AGT-W3459"
+  "key": "AGT-W3459",
+  "review": {
+    "verdict": "current",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "PT-1 to PT-12 are on develop (AGT-3594 to AGT-3605). PT-D13 and PT-D14 are answered by the global personas concept (AGT-W3473). PT-D15 to PT-D20 (capability catalogue, grants, bypass grants, triggers, persona log, enforcement) stay open and should be framed on the API token role and rights model of AGT-4747 and AGT-4748; step-up in PT-D1 is now an Owner-set level per operation."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "current",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "PT-1 to PT-12 are on develop (AGT-3594 to AGT-3605). PT-D13 and PT-D14 are answered by the global personas concept (AGT-W3473). PT-D15 to PT-D20 (capability catalogue, grants, bypass grants, triggers, persona log, enforcement) stay open and should be framed on the API token role and rights model of AGT-4747 and AGT-4748; step-up in PT-D1 is now an Owner-set level per operation."
+    }
+  ],
+  "taggingStatus": "tagged"
 }

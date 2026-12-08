@@ -4,24 +4,22 @@
   "title": "Konzept-Pipeline: Karten, die Dossier-Dokumente liefern",
   "summary": "Ein eigener Pipeline-Typ für Konzept-/Design-Karten. Ihr Ergebnis ist ein erstklassiges Dossier-Konzept (Ordner + workbench.json + Hausstil-Seite), nicht gemergter Code. Gate ist Konzept-Review + Sichtblick statt Build/Test/Merge. Baut additiv auf den Planning/Research-Task-Kinds (2026-05) auf und schließt die Lücke, an der Design-Karten heute bouncen.",
   "entrypoint": "index.html",
-  "status": "documented",
+  "status": "archived",
   "phase": "decision-ready",
-  "updatedAt": "2026-08-11T14:45:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",
-  "statusReason": "Concept mode, Dossier publishing, sight review, and promotion are implemented; AGT-2355 remains a separately tracked usage case.",
+  "statusReason": "Concept mode, Dossier placement, concept review, sight review and promotion are built and documented in docs/system/domains/pipeline.md and review.md (2026-12-06, AGT-4757)",
   "sourceTaskKeys": [
     "AGT-2301",
     "AGT-2355"
   ],
   "key": "AGT-W4",
   "review": {
-    "verdict": "partially-superseded",
-    "supersededBy": [
-      "AGT-W24"
-    ],
-    "reviewedAt": "2026-09-13T10:20:00Z",
-    "reviewedBy": "Operator",
-    "note": "AGT-W53 matrix approved by the operator on 2026-09-13; consolidation, archiving with artefacts and area tags follow AGT-W55."
+    "verdict": "historical",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Built in August 2026 (TaskModes concept, ConceptWorkbench, promote-concept). The three open questions (lane, agent autonomy, one Dossier per card) were settled by the shipped defaults and later by decision cards (AGT-W54). Kept as the origin record of the concept pipeline."
   },
   "reviewHistory": [
     {
@@ -32,6 +30,17 @@
       "reviewedAt": "2026-09-13T10:20:00Z",
       "reviewedBy": "Operator",
       "note": "AGT-W53 matrix approved by the operator on 2026-09-13; consolidation, archiving with artefacts and area tags follow AGT-W55."
+    },
+    {
+      "verdict": "historical",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Built in August 2026 (TaskModes concept, ConceptWorkbench, promote-concept). The three open questions (lane, agent autonomy, one Dossier per card) were settled by the shipped defaults and later by decision cards (AGT-W54). Kept as the origin record of the concept pipeline."
     }
-  ]
+  ],
+  "tags": [
+    "dossiers-and-documentation"
+  ],
+  "taggingStatus": "tagged"
 }

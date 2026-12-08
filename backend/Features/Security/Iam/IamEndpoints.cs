@@ -124,6 +124,7 @@ public static class IamEndpoints
         iam.MapOperatorKillSwitchEndpoints();
         iam.MapStandingGrantEndpoints();
         iam.MapOperatorApprovalEndpoints();
+        iam.MapOperatorConfirmationLevelOwnerEndpoints();
         iam.MapBreakGlassWindowEndpoints();
     }
 

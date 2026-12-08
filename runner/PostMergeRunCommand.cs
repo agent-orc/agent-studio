@@ -161,7 +161,7 @@ public sealed class PostMergeRunCommand
         }
         if (recoveryOnly) return 0;
         using (var escalation = await _http.PostAsync(StateUrl() + "/escalation-check", null, ct))
-            escalation.EnsureSuccessStatusCode();
+            PostMergeHostScheduler.EnsureAccepted(escalation, "escalation check");
         var host = _probeHost();
         var admissionReason = host.ActiveSlots >= _options.MaxSlots
             || host.LoadPerCore is { } load && load > CoverageRunOptions.DefaultMaxLoadPerCore
@@ -201,7 +201,7 @@ public sealed class PostMergeRunCommand
                 if (!reset.Success) throw new IOException(reset.StdErr);
             }
         }
-        var state = await _http.GetFromJsonAsync<PostMergeProjectState>(StateUrl(), Json, ct)
+        var state = await PostMergeHostScheduler.ReadStateAsync(_http, StateUrl(), ct)
             ?? throw new IOException("Post-merge state was unavailable.");
         // An active suite owns the checkout and FETCH_HEAD. Observers only
         // update this separate ref and Git's object database.
@@ -228,7 +228,10 @@ public sealed class PostMergeRunCommand
         var nightlyChecked = _options.Mode == "nightly" && state.Runs.Any(run => run.Kind == "nightly"
             && run.Status == "green" && run.TipSha == tip
             && run.StartedAtUtc.UtcDateTime.Date == now.UtcDateTime.Date);
-        if (string.Equals(tip, state.LastGreenSha, StringComparison.OrdinalIgnoreCase)
+        // AGT-4760: an owner lift or a run-again request measures the current tip again, even when
+        // it is the last green tip or already has a red receipt.
+        var fresh = _options.Mode == "window" && state.FreshRun is not null;
+        if (!fresh && string.Equals(tip, state.LastGreenSha, StringComparison.OrdinalIgnoreCase)
             && (_options.Mode == "window" || nightlyChecked))
         {
             await ObserveWindow(tip, null, now, state.WindowMinutes ?? (int)_options.Window.TotalMinutes, null, ct);
@@ -245,7 +248,10 @@ public sealed class PostMergeRunCommand
 
         DateTimeOffset? windowOpened = null;
         var windowMinutes = state.WindowMinutes ?? (int)_options.Window.TotalMinutes;
-        var from = observeOnly ? state.ActiveRun?.TipSha ?? state.LastWindowTipSha : state.LastWindowTipSha;
+        // A fresh run selects from the last green tip, so it covers every merge the red window had.
+        var from = observeOnly ? state.ActiveRun?.TipSha ?? state.LastWindowTipSha
+            : fresh ? (string.Equals(tip, state.LastGreenSha, StringComparison.OrdinalIgnoreCase) ? null : state.LastGreenSha)
+            : state.LastWindowTipSha;
         IReadOnlyList<(string Sha, DateTimeOffset At)> merges = [];
         if (_options.Mode == "window")
         {
@@ -268,14 +274,14 @@ public sealed class PostMergeRunCommand
                     ? TimeSpan.FromMinutes(minutes) : _options.Window);
             await ObserveWindow(tip, merges.Count == 0 ? null : merges.Min(merge => merge.At), now,
                 state.WindowMinutes ?? (int)_options.Window.TotalMinutes, admissionReason, ct);
-            if (!close.Close) { _output.WriteLine($"post-merge pending tip={tip}: {close.Reason}"); return 0; }
+            if (!close.Close && !fresh) { _output.WriteLine($"post-merge pending tip={tip}: {close.Reason}"); return 0; }
         }
 
         if (!observeOnly && _options.UseGateCapacity)
         {
             using var placement = await _http.PostAsJsonAsync(StateUrl() + "/placement?kind=" + _options.Mode,
                 new PostMergeWindowObservation(tip, windowOpened, now, windowMinutes, admissionReason), Json, ct);
-            placement.EnsureSuccessStatusCode();
+            PostMergeHostScheduler.EnsureAccepted(placement, "placement");
             var destination = await placement.Content.ReadFromJsonAsync<PostMergePlacement>(Json, ct);
             if (destination?.Executor == "gate")
             {
@@ -288,7 +294,7 @@ public sealed class PostMergeRunCommand
                 OnWindowNeedsCodingCapacity?.Invoke();
         }
         var promoted = _options.Mode == "window"
-            && PostMergeSchedulingPolicy.DeadlineReached(windowOpened, windowMinutes, now);
+            && (fresh || PostMergeSchedulingPolicy.DeadlineReached(windowOpened, windowMinutes, now));
         if (observeOnly || placementOnly || !_options.GateExecution && !promoted && admissionReason is not null)
         {
             if (admissionReason is not null) _output.WriteLine($"post-merge waiting: {admissionReason}");
@@ -301,7 +307,7 @@ public sealed class PostMergeRunCommand
         {
             using var closed = await _http.PostAsJsonAsync(StateUrl() + "/close-window",
                 new PostMergeWindowClosure(tip, now, NoTestDefinition), Json, ct);
-            closed.EnsureSuccessStatusCode();
+            PostMergeHostScheduler.EnsureAccepted(closed, "window closure");
             return 0;
         }
         var changed = new List<string>();
@@ -503,6 +509,8 @@ public sealed class PostMergeRunCommand
         }
         var status = verdicts.All(v => v.ExitCode == 0) && verdicts.Count >= commands.Count
             ? "green" : "red";
+        // AGT-4760: a canary failure parsed only into a verdict's failed tests counts as well.
+        _canaryFailed |= verdicts.Any(verdict => verdict.ExitCode != 0 && TestEnvelope.CanaryFailed(verdict.FailedTests ?? []));
         if (_canaryFailed && RedTestTriagePolicy.ClassificationHint(new(TestEnvelope.CanaryName, "backend-base", RedTestCategory.Base)
             { EnvelopeCanary = RedTestResult.Fail }) == RedTestClassification.Environment) status = "inconclusive";
         PostMergeFailureEvidence? failure = null;
@@ -842,7 +850,7 @@ public sealed class PostMergeRunCommand
         request.Headers.Add("X-Post-Merge-Operation", recover ? "recover" : "renew");
         if (journal.RecoveryId is not null) request.Headers.Add("X-Post-Merge-Recovery-Id", journal.RecoveryId);
         using var response = await _http.SendAsync(request, deadline.Token);
-        response.EnsureSuccessStatusCode();
+        PostMergeHostScheduler.EnsureAccepted(response, recover ? "run custody recovery" : "run custody renewal");
         var custody = await response.Content.ReadFromJsonAsync<HostCustody>(Json, ct)
             ?? throw new IOException("Post-merge custody response was empty.");
         journal.Fence = custody.Fence;
@@ -870,7 +878,7 @@ public sealed class PostMergeRunCommand
 
     private async Task<bool> WasSupersededAsync(CancellationToken ct)
     {
-        var state = await _http.GetFromJsonAsync<PostMergeProjectState>(StateUrl(), Json, ct)
+        var state = await PostMergeHostScheduler.ReadStateAsync(_http, StateUrl(), ct)
             ?? throw new IOException("Post-merge state was unavailable during recovery.");
         var journal = _journal!;
         if (state.ActiveRun?.Id == journal.Started.Id) return false;
@@ -1372,7 +1380,7 @@ public sealed class PostMergeRunCommand
     {
         using var response = await _http.PostAsJsonAsync(StateUrl() + "/window",
             new PostMergeWindowObservation(tip, opened, now, minutes, admissionReason), Json, ct);
-        response.EnsureSuccessStatusCode();
+        PostMergeHostScheduler.EnsureAccepted(response, "window observation");
     }
 
     internal Func<TimeSpan, CancellationToken, Task> ReceiptDelay { get; init; } = Task.Delay;
@@ -1399,7 +1407,7 @@ public sealed class PostMergeRunCommand
                     return;
                 }
                 if ((int)response.StatusCode < 500 || attempt == 2)
-                    response.EnsureSuccessStatusCode();
+                    PostMergeHostScheduler.EnsureAccepted(response, "run receipt");
             }
             catch (HttpRequestException exception) when (attempt < 2 && !ct.IsCancellationRequested
                 && (exception.StatusCode is null || (int)exception.StatusCode >= 500))

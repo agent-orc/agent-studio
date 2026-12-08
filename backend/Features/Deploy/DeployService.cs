@@ -194,7 +194,9 @@ public sealed class DeployService
             var lastTerminal = develop.Runs.LastOrDefault(run => run.Status is "red" or "green");
             var held = _postMergeQuarantines?.Read(projectRecord.Id).Entries.Any(entry => entry.Kind == "held"
                 && AgentStudio.Runner.MonolithTransitionAdapter.QuarantineActive(entry, _clock.GetUtcNow())) == true;
+            // AGT-4760: a red receipt the owner lifted as an environment fault no longer stops develop.
             var lineStop = develop.LineStop ?? (lastTerminal?.TestVerdicts is null && lastTerminal?.Status == "red"
+                && develop.StopLifts.All(lift => lift.RunId != lastTerminal.Id)
                 ? "Legacy red develop receipt" : null);
             if (!AgentStudio.Runner.MonolithTransitionAdapter.MayReleaseQuarantines(lineStop, held))
                 return DeployOutcome<Release>.Conflict(
@@ -1977,18 +1979,17 @@ public sealed class DeployService
             var card = ProductionFailureCard.Build(project, run, runs, releases, excerpt);
             try
             {
-                var cardId = _mutations.CreateJob(new AgentStudio.Shared.CreateTaskRequest
+                var cardId = _mutations.CreateJob(card.Brief.Apply(new AgentStudio.Shared.CreateTaskRequest
                 {
                     Id = FailureCardId(run.Id),
                     Title = card.Title,
-                    PromptMarkdown = card.Prompt,
                     WatchPath = watchPath,
                     TargetState = TaskStates.Backlog,
                     TaskType = TaskTypes.Bug,
                     Tags = ["production-deployment"],
                     CreationSource = "deployment",
                     CreatedBy = "system",
-                });
+                }));
                 if (cardId is null)
                     _logger.LogWarning("Could not create Production failure card for deployment {DeploymentId}", run.Id);
             }

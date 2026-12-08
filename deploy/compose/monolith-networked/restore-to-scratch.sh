@@ -50,7 +50,7 @@ with tarfile.open(sys.argv[1]) as archive:
 PY
 rm -f "$scratch/backup.tar"
 mv "$scratch/data/.env" "$scratch/stack/.env"
-cp "$stack"/compose.yaml "$stack"/Caddyfile.* "$stack"/cloudflare-ips.caddy "$scratch/stack/"
+cp "$stack"/compose.yaml "$stack"/runtime-compatibility.yaml "$stack"/Caddyfile.* "$stack"/cloudflare-ips.caddy "$scratch/stack/"
 python3 - "$scratch" <<'PY'
 import pathlib, sys
 root = pathlib.Path(sys.argv[1])

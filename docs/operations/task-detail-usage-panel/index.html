@@ -148,6 +148,7 @@
     <span><b>Ort im Code:</b> <code>overview-pane.component</code> (Pipeline, Task total, Agent Work), <code>pipeline-token-usage.component</code> (Tokens by run)</span>
   </div>
 </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> archived - alternative A is built and the decision is restated in AGT-W60 (AGT-4757).</p>
 
 <section id="befund" class="box">
   <h4>Befund</h4>
@@ -303,8 +304,9 @@ Container-Queries, und der Anteilsbalken macht die Verteilung der Kosten auf die
 Zahl sichtbar. B ist die zweite Wahl, wenn die Modellnamen je Lauf wichtiger sind als der Anteil.</p>
 
 <h2 id="entscheidung" data-concept-section="open-decisions"><span class="no">§6</span>Entscheidung</h2>
-<div class="decision" data-decision-id="usage-panel-layout" data-decision-kind="single" data-decision-label="Layout des Verbrauchsblocks im Task-Detail">
+<div class="decision" data-decision-id="usage-panel-layout" data-decision-kind="single" data-decision-label="Layout des Verbrauchsblocks im Task-Detail" data-decision-status="decided" data-selected-option-id="a-same-grid">
   <h3>Welche Alternative wird umgesetzt?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (a-same-grid), built by AGT-2707, AGT-2769; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="a-same-grid" data-option-label="A · Dieselben Spalten (Empfehlung)"><input type="radio" name="usage-panel-layout" value="a-same-grid"><span><b>A · Dieselben Spalten</b><span class="d">Summe, Läufe und Agent-Arbeit als Zeilen des Pipeline-Rasters, Anteilsbalken je Lauf.</span></span></label>
   <label data-option-id="b-table" data-option-label="B · Tabelle mit eigener Kopfzeile"><input type="radio" name="usage-panel-layout" value="b-table"><span><b>B · Tabelle mit eigener Kopfzeile</b><span class="d">Läufe als Tabelle auf denselben Spalten-Tracks, Summe als Fußzeile, Agent-Arbeit als Streifen.</span></span></label>
   <label data-option-id="c-tiles" data-option-label="C · Kennzahlen-Kacheln, Läufe im Raster"><input type="radio" name="usage-panel-layout" value="c-tiles"><span><b>C · Kennzahlen-Kacheln, Läufe im Raster</b><span class="d">Vier Kacheln in Pipeline-Breite, darunter die Läufe im Pipeline-Raster.</span></span></label>

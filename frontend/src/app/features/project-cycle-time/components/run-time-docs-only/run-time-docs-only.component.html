@@ -1,0 +1,96 @@
+<div class="rtd" data-testid="run-time-docs-only">
+  <p class="rtd__note" data-testid="run-time-docs-only-coverage">
+    {{ data().rows.length }} of {{ data().docsOnlyCards }} documentation-only cards (newest first, limit {{ data().limit }})
+    among {{ data().completedCards }} completed cards. {{ data().excludedCards }} changed a path outside the documentation
+    paths and are left out; {{ data().unclassifiedCards }} have no recorded delivery paths yet (a run-time backfill with
+    recompute classifies older reviews).
+  </p>
+
+  @if (rows().length) {
+    <div class="rtd__metrics" data-testid="run-time-docs-only-metrics">
+      @for (m of metrics(); track m.key) {
+        <div class="rtd__metric" [attr.data-metric]="m.key">
+          <span>{{ m.label }}</span>
+          <strong>{{ m.value }}</strong>
+          <small>{{ m.detail }}</small>
+        </div>
+      }
+    </div>
+
+    <div class="rt-table-wrap">
+      <table class="rt-table" data-testid="run-time-docs-only-stages">
+        <caption>Time sinks of documentation-only cards, largest first</caption>
+        <thead>
+          <tr>
+            <th scope="col">Stage</th>
+            <th scope="col" class="rt-num">Median</th>
+            <th scope="col" class="rt-num">p90</th>
+            <th scope="col" class="rt-num">Total</th>
+            <th scope="col" class="rt-num">Share</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (s of stages(); track s.key) {
+            <tr [attr.data-stage]="s.key" [class.rtd__largest]="isLargest(s)">
+              <th scope="row">{{ s.label }}</th>
+              <td class="rt-num">{{ minutes(s.p50Seconds) }}</td>
+              <td class="rt-num">{{ minutes(s.p90Seconds) }}</td>
+              <td class="rt-num">{{ minutes(s.totalSeconds) }}</td>
+              <td class="rt-num">{{ share(s.share) }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <div class="rt-table-wrap">
+      <table class="rt-table" data-testid="run-time-docs-only-cards">
+        <caption>Documentation-only cards from Ready to integrated</caption>
+        <thead>
+          <tr>
+            <th scope="col">Card</th>
+            <th scope="col">Completed</th>
+            <th scope="col" class="rt-num">Paths</th>
+            <th scope="col" class="rt-num">Ready</th>
+            <th scope="col" class="rt-num">Coding runs</th>
+            <th scope="col" class="rt-num">Coding</th>
+            <th scope="col" class="rt-num">Preparation</th>
+            <th scope="col" class="rt-num">Review wait</th>
+            <th scope="col" class="rt-num">Reviews</th>
+            <th scope="col" class="rt-num">Review steps</th>
+            <th scope="col">Review models</th>
+            <th scope="col" class="rt-num">Review</th>
+            <th scope="col" class="rt-num">Integration</th>
+            <th scope="col" class="rt-num">Claim to integrated</th>
+            <th scope="col" class="rt-num">Cost</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of rows(); track row.taskId) {
+            <tr [attr.data-task]="row.taskKey">
+              <th scope="row">
+                <button type="button" class="rtd__task" [cacTooltip]="row.title" (click)="open(row)">{{ row.taskKey }}</button>
+              </th>
+              <td>{{ completed(row.completedAt) }}</td>
+              <td class="rt-num">{{ row.changedPaths ?? '–' }}</td>
+              <td class="rt-num">{{ minutes(row.readySeconds) }}</td>
+              <td class="rt-num">{{ row.codingRuns }}</td>
+              <td class="rt-num">{{ minutes(row.codingSeconds) }}</td>
+              <td class="rt-num">{{ minutes(row.codingPreparationSeconds) }}</td>
+              <td class="rt-num">{{ minutes(row.reviewWaitSeconds) }}</td>
+              <td class="rt-num">{{ row.reviews }}</td>
+              <td class="rt-num">{{ row.reviewSteps }}</td>
+              <td>{{ models(row) }}</td>
+              <td class="rt-num">{{ minutes(row.reviewSeconds) }}</td>
+              <td class="rt-num">{{ minutes(row.integrationSeconds) }}</td>
+              <td class="rt-num">{{ minutes(row.claimToIntegratedSeconds) }}</td>
+              <td class="rt-num">{{ usd(row.costUsd) }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <p class="rtd__note" data-testid="run-time-docs-only-empty">No accepted documentation-only card in this window.</p>
+  }
+</div>

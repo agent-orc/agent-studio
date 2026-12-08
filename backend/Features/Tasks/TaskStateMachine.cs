@@ -50,6 +50,8 @@ public class TaskStateMachine
     private readonly bool _guardedDelivery;
     private readonly CliRouter? _cliRouter;
     private readonly AgentStudio.Pipeline.BatchGateStore? _batchStore;
+    // AGT-4727: records the brief check on every entry into Ready, under the lane lock.
+    private readonly BriefCheckEntry? _briefCheck;
 
     public TaskStateMachine(
         TaskScannerService scanner,
@@ -65,7 +67,8 @@ public class TaskStateMachine
         AgentStudio.Pipeline.TaskGateCancellationRegistry? gateCancellation = null,
         TaskMutationService? mutations = null,
         CliRouter? cliRouter = null,
-        AgentStudio.Pipeline.BatchGateStore? batchStore = null)
+        AgentStudio.Pipeline.BatchGateStore? batchStore = null,
+        BriefCheckEntry? briefCheck = null)
     {
         _scanner = scanner;
         _logger = logger;
@@ -83,6 +86,7 @@ public class TaskStateMachine
         _mutations = mutations;
         _cliRouter = cliRouter;
         _batchStore = batchStore;
+        _briefCheck = briefCheck;
         _guardedDelivery = configuration?.GetValue("DeliveryChain:Guarded", true) ?? true;
     }
 
@@ -213,6 +217,12 @@ public class TaskStateMachine
                 "The card changed after the intervention.");
         if (recheck.State == targetState) return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: recheck.FolderPath);
 
+        // AGT-4727: a claim that raced the pickup filters cannot start a card
+        // whose brief check is still open. The hold expires on its own.
+        if (targetState == TaskStates.Progress && BriefCheckGate.Holds(recheck))
+            return new MoveJobOutcome(MoveJobStatus.Failure,
+                "brief-check-pending: the brief check of this card has not finished. Wait for it, or skip the check.");
+
         if (archiveOverrideRollback && (recheck.State != TaskStates.Archive
             || targetState != TaskStates.Completed))
             return new MoveJobOutcome(MoveJobStatus.Failure,
@@ -230,7 +240,10 @@ public class TaskStateMachine
         if (_guardedDelivery && _integrationStatus is not null && !archiveOverrideRollback
             && !(targetState == TaskStates.Archive && recutArchive?.Allows(recheck) == true))
         {
-            var status = targetState == TaskStates.Completed
+            // Archive reads the card's own status in every lane: a queue-lane
+            // card has no board projection, and the guard must still see
+            // whether it ever delivered (AGT-4743).
+            var status = targetState is TaskStates.Completed or TaskStates.Archive
                 ? _integrationStatus.BuildForCompletion(recheck)
                 : _integrationStatus.BuildLookup([recheck]).GetValueOrDefault(recheck.TaskKey);
             var authorizedPark = operatorDecisionPark && cause == "engine-decision"
@@ -252,6 +265,7 @@ public class TaskStateMachine
                     $"{admission.Category}: {admission.RecoveryAction} Current status: {status?.Status ?? "unknown"}.");
             }
             if (targetState == TaskStates.Archive && !archiveOverride
+                && !DeliveryLanePolicy.IsNeverDelivered(recheck.State, status?.Status)
                 && AcceptanceIntegrationPolicy.IsIntegrationRequired(recheck)
                 && DeliveryLanePolicy.IsAcceptedDeliveryStale(recheck, status))
                 return new MoveJobOutcome(MoveJobStatus.IntegrationFailed,
@@ -331,6 +345,8 @@ public class TaskStateMachine
                     if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                         TaskJsonFile.RemoveField(recheck.FolderPath, "completionClaim", _logger);
                     ClearIncompatiblePhase(recheck.FolderPath, targetState, recheck.State);
+                    if (targetState == TaskStates.Ready)
+                        _briefCheck?.OnReadyEntry(recheck.FolderPath, recheck.ProjectName);
                     RecordLaneChange(recheck.FolderPath, recheck.State, targetState, cause, authorityWrite, reason,
                         transitionCause, transitionDetail, operationId);
                     RecordParkedBlocker(recheck.FolderPath, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
@@ -418,6 +434,8 @@ public class TaskStateMachine
             if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                 TaskJsonFile.RemoveField(targetDir, "completionClaim", _logger);
             ClearIncompatiblePhase(targetDir, targetState, recheck.State);
+            if (targetState == TaskStates.Ready)
+                _briefCheck?.OnReadyEntry(targetDir, recheck.ProjectName);
             // T2b: write the lane-change ledger row to the *new* folder (the
             // source folder is gone after the move above).
             RecordLaneChange(targetDir, recheck.State, targetState, cause, authorityWrite, reason,
@@ -600,10 +618,12 @@ public class TaskStateMachine
         // Build the new ordering: existing pending-intent jobs first (keep
         // their relative order), then the promoted job, then the other
         // placed jobs.
-        var pendingHead = ready.Where(j => j.Id != jobId && j.PendingIntent != null).ToList();
-        var rest = ready.Where(j => j.Id != jobId && j.PendingIntent == null
+        // AGT-4775: compare the resolved card id; jobId may be the card key.
+        var id = info.Id;
+        var pendingHead = ready.Where(j => j.Id != id && j.PendingIntent != null).ToList();
+        var rest = ready.Where(j => j.Id != id && j.PendingIntent == null
                                     && j.Order != LaneSortStrategies.UnpinnedOrder).ToList();
-        var target = ready.FirstOrDefault(j => j.Id == jobId)
+        var target = ready.FirstOrDefault(j => j.Id == id)
                      ?? _scanner.FindJob(jobId, watchPath); // post-move re-fetch
         if (target == null) return 0;
 
@@ -622,7 +642,7 @@ public class TaskStateMachine
         _scanner.InvalidateCache();
         _notifier?.PublishBulkChanged();
 
-        return ordered.FindIndex(j => j.Id == jobId) + 1;
+        return ordered.FindIndex(j => j.Id == id) + 1;
     }
 
     /// <summary>
@@ -850,6 +870,9 @@ public class TaskStateMachine
                 // lane changes, so re-stamp the entry time like a normal move.
                 TaskJsonFile.UpdateField(targetDir, "enteredLaneAt", enteredLaneAt, _logger);
                 ClearIncompatiblePhase(targetDir, targetState, Path.GetFileName(stateDir));
+                if (targetState == TaskStates.Ready && _briefCheck is not null
+                    && _scanner.GetWatchPaths().FirstOrDefault(entry => WatchPathComparison.PathsEqual(entry.Path, watchPath)) is { } project)
+                    _briefCheck.OnReadyEntry(targetDir, project.Name);
                 // T2b: archive / dead-letter / restore are real lane crossings;
                 // record them in the ledger like a normal move. From-lane is the
                 // source folder's parent directory name.
@@ -1483,10 +1506,12 @@ public class TaskStateMachine
             .ThenBy(j => j.Id, StringComparer.Ordinal)
             .ToList();
 
-        var moved = laneJobs.FirstOrDefault(j => j.Id == jobId);
+        // AGT-4775: callers may address the card by key; FindJob resolves
+        // either, the lane rows carry the card id.
+        var moved = laneJobs.FirstOrDefault(j => j.Id == info.Id);
         if (moved == null) return false;
 
-        var others = laneJobs.Where(j => j.Id != jobId).ToList();
+        var others = laneJobs.Where(j => j.Id != info.Id).ToList();
         var slot = Math.Clamp(targetIndex, 0, others.Count);
         var ordered = new List<TaskInfo>(others.Count + 1);
         ordered.AddRange(others.Take(slot));
@@ -1519,6 +1544,9 @@ public class TaskStateMachine
         foreach (var info in _scanner.ScanAllJobs())
         {
             byKey[(info.WatchPath.ToLowerInvariant(), info.Id)] = info.FolderPath;
+            // AGT-4775: an operator client addresses cards by key.
+            if (!string.IsNullOrWhiteSpace(info.Key))
+                byKey.TryAdd((info.WatchPath.ToLowerInvariant(), info.Key), info.FolderPath);
         }
 
         for (int i = 0; i < jobs.Count; i++)

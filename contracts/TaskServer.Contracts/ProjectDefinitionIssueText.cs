@@ -14,6 +14,21 @@ public static partial class ProjectDefinitionIssueText
 {
     /// <summary>Start of every invalid-definition reason; the merge-gate triage matches on it.</summary>
     public const string InvalidPrefix = "Repository execution definition is invalid";
+    public const string Incompatibility = "project-definition-incompatible";
+    public const string RequiresPlatform = "requires-platform";
+    public const string CompatibilityRecovery =
+        "Split the change. Integrate and deploy platform support to the runner and gate hosts first, then deliver the project definition.";
+
+    public static bool IsCompatibilityIssue(ProjectDefinitionIssue issue)
+        => issue.Code is "unknown-field" or RequiresPlatform or "unsupported-capability";
+
+    public static string RefusalReason(IReadOnlyList<ProjectDefinitionIssue> issues)
+        => issues.Any(IsCompatibilityIssue)
+            ? $"{Incompatibility}. {CompatibilityRecovery} {InvalidReason(issues)}"
+            : InvalidReason(issues);
+
+    public static bool IsCompatibilityRefusal(string? reason)
+        => reason?.StartsWith(Incompatibility + ".", StringComparison.Ordinal) == true;
 
     /// <summary>Upper bound of the reason text. Issues that do not fit are counted, not listed.</summary>
     public const int MaxLength = 1200;

@@ -46,6 +46,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Equal(CliTypes.Codex, created.CliType);
         Assert.Equal(ModelIds.Gpt62Sol, created.Model);
         Assert.Equal("medium", created.ThinkingLevel);
+        CardBriefAssert.HasSummaryAndSections(created);
         Assert.Null(opened.RedMinutes);
         if (noRelevantMerges)
         {
@@ -60,16 +61,18 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         clock.Advance(TimeSpan.FromHours(2));
         service.AskOwnerWhenOverdue(project);
         service.AskOwnerWhenOverdue(project);
-        // The elapsed timer leaves the existing repair and its lane in place.
+        // AGT-4760: the stopped line asks the owner once; the timer leaves the repair and its lane in place.
         var asked = Assert.Single(store.Read(project.Id).Incidents!);
         Assert.False(asked.Escalated);
-        Assert.Null(asked.OwnerAskedAtUtc);
+        Assert.Equal(clock.GetUtcNow(), asked.OwnerAskedAtUtc);
         Assert.Null(asked.OwnerQuestion);
+        Assert.Equal(RedDevelopRepairPolicy.StoppedLineQuestionReason, Assert.Single(asked.OwnerQuestions).Reason);
         Assert.Equal(TaskStates.Ready, scanner.FindJob(opened.RepairCardId, projectPath)!.State);
         Assert.Null(store.Read(project.Id).AttributionEscalatedTaskId);
         Assert.DoesNotContain(ReviewDecisionLog.ReadAll(_root, project.DisplayName),
             record => record.JobId == opened.RepairCardId);
-        Assert.Empty(OwnerItems(project, store));
+        Assert.Contains(nameof(RedDevelopOwnerOption.LiftEnvironmentStop),
+            Assert.Single(OwnerItems(project, store)).OwnerOptions!.Select(option => option.Id));
         clock.Advance(TimeSpan.FromMinutes(37));
         var green = red with { Id = "green", Status = "green", Verdicts = [new("dotnet test", 0, false)],
             StartedAtUtc = Now.AddMinutes(156), FinishedAtUtc = Now.AddMinutes(157), Failure = null };
@@ -109,9 +112,10 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Equal(lane, scanner.FindJob(repair, project.StorageLocation)!.State);
         var incident = Assert.Single(store.Read(project.Id).Incidents!);
         Assert.False(incident.Escalated);
-        Assert.Null(incident.OwnerAskedAtUtc);
+        // AGT-4760: a line stopped for three hours asks the owner exactly once and moves no card.
+        Assert.Equal(RedDevelopRepairPolicy.StoppedLineQuestionReason, Assert.Single(incident.OwnerQuestions).Reason);
         Assert.DoesNotContain(ReviewDecisionLog.ReadAll(_root, project.DisplayName), row => row.JobId == repair);
-        Assert.Empty(OwnerItems(project, store));
+        Assert.Single(OwnerItems(project, store));
     }
 
     [Fact]
@@ -131,7 +135,8 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         var incident = Assert.Single(store.Read(project.Id).Incidents!);
         Assert.Equal(nameof(RedDevelopRepairAction.Revert), incident.Action);
         Assert.Null(incident.OwnerQuestion);
-        Assert.Empty(OwnerItems(project, store));
+        // AGT-4760: the stopped line's question recommends the clean revert.
+        Assert.Equal(nameof(RedDevelopOwnerOption.RevertAttributedMerge), Assert.Single(incident.OwnerQuestions).Recommended);
     }
 
     [Fact]
@@ -294,6 +299,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Null(store.Read(project.Id).LineStop);
         var repair = scanner.FindJob(entry.Card, project.StorageLocation)!;
         Assert.Equal("Repair red test: Demo.Tests.Fails", repair.Title);
+        CardBriefAssert.HasSummaryAndSections(repair);
         Assert.Equal(CliTypes.Codex, repair.CliType);
         Assert.Equal(ModelIds.Gpt62Sol, repair.Model);
         Assert.Equal("medium", repair.ThinkingLevel);
@@ -537,6 +543,35 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Contains(Quarantines(store).Read(project.Id).IncidentLog, log => log.Actions.Contains("LineStop"));
     }
 
+    [Theory]
+    [InlineData("command")]
+    [InlineData("per-test")]
+    [InlineData("failure-list")]
+    [InlineData("host-report")]
+    public void Missing_reference_envelope_disqualifies_the_whole_receipt(string source)
+    {
+        const string canary = "OrchestratorApi.Tests.TestEnvelopeCanaryTests.Test_process_has_the_declared_envelope";
+        var (project, _, _, _, _, store, service) = Setup();
+        var red = TypedRed(category: "base");
+        red = source switch
+        {
+            "command" => red with { Verdicts = [new("dotnet test", 1, false, FailedTests: [canary])] },
+            "per-test" => red with { TestVerdicts = [.. red.TestVerdicts!, TypedRed("base", canary).TestVerdicts![0]] },
+            "failure-list" => red with { Failure = red.Failure! with { FailingTests = [canary] }, TestVerdicts = null },
+            _ => red with { EnvelopeCanaryPassed = false },
+        };
+        Record(store, service, project, red);
+        var state = store.Read(project.Id);
+        Assert.Equal("inconclusive", state.DevelopState);
+        Assert.Equal("Run had no reference envelope.", state.InconclusiveReason);
+        Assert.Null(state.LineStop);
+        Assert.Null(state.LastWindowTipSha);
+        Assert.Empty(state.Incidents!);
+        Assert.Empty(service.ActiveQuarantines(project));
+        Assert.False(new AgentStudio.OrchestrationDecisions.PostMergeVerification(Tip, "window").IsMeasuredBy(red));
+        Assert.Null(PostMergeCoveragePolicy.LastMeasurement(state));
+    }
+
     [Fact]
     public void Flaky_third_distinct_run_starts_report_only_and_environment_remains_inconclusive()
     {
@@ -579,7 +614,9 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         clock.Advance(TimeSpan.FromHours(24));
         service.AskOwnerWhenOverdue(project);
         service.AskOwnerWhenOverdue(project);
-        Assert.Empty(store.Read(project.Id).Incidents!.Single().OwnerQuestions);
+        // No ladder question; only the stopped line's single owner question (AGT-4760).
+        Assert.Equal(RedDevelopRepairPolicy.StoppedLineQuestionReason,
+            Assert.Single(store.Read(project.Id).Incidents!.Single().OwnerQuestions).Reason);
         Assert.NotNull(store.Read(project.Id).LineStop);
         Assert.Equal(1, Quarantines(store).Read(project.Id).Entries.Single().Renewals);
     }

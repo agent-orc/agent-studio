@@ -71,48 +71,63 @@
           <dd class="tsi__numeric">{{ time(found.expiresAt) }}</dd>
         </dl>
 
-        <div class="tsi__choices">
-          <label>Operator agent
-            <select data-testid="terminal-sign-in-agent" (change)="setAgent($any($event.target).value)">
-              <option value="" [selected]="!agentId()">Choose an operator agent</option>
-              @for (agent of found.agents; track agent.id) { <option [value]="agent.id" [selected]="agent.id === agentId()">{{ agent.name }}</option> }
-            </select>
-          </label>
-          @if (requestedAgentMissing()) {
-            <p class="access-hint" data-testid="terminal-sign-in-agent-missing">The terminal asked for "{{ found.requestedAgent }}", which is not an active operator agent.</p>
-          }
-          <label>Lifetime
-            <select data-testid="terminal-sign-in-lifetime" (change)="setLifetime($any($event.target).value)">
-              @for (hour of allowedLifetimes(); track hour) { <option [value]="'' + hour" [selected]="hour === lifetime()">{{ lifetimeLabel(hour) }}</option> }
-            </select>
-          </label>
-        </div>
-
-        <fieldset class="tsi__classes" data-testid="terminal-sign-in-classes">
-          <legend>Action classes</legend>
-          @for (actionClass of found.requestedClasses; track actionClass.id) {
-            <label class="tsi__check">
-              <input type="checkbox" [attr.data-testid]="'terminal-sign-in-class-' + actionClass.id" [checked]="!removed().has(actionClass.id)" (change)="toggleClass(actionClass.id, $any($event.target).checked)" />
-              <span>{{ actionClass.title }} <code class="tsi__mono">{{ actionClass.id }}</code></span>
+        @if (noAgents()) {
+          <div class="tsi__blocked" role="status" data-testid="terminal-sign-in-no-agents">
+            <p class="tsi__blocked-title">No operator agent is available. Create one first.</p>
+            <p class="access-hint">A terminal session always acts as an operator agent. Create one in Settings &gt; Access &gt; Operator agents, then run <code class="tsi__mono">studio-op login --agent "&lt;name&gt;"</code> again in the terminal. Deny this sign-in if you did not start it.</p>
+          </div>
+          <div class="tsi__actions">
+            <button type="button" data-testid="terminal-sign-in-create-agent" (click)="openAccess('access-operators')">Open Settings &gt; Access &gt; Operator agents</button>
+            <button type="button" class="access-secondary" data-testid="terminal-sign-in-deny" [disabled]="signIn.busy()" (click)="deny()">Deny</button>
+            <button type="button" class="access-quiet" data-testid="terminal-sign-in-close" (click)="close()">Close</button>
+          </div>
+        } @else {
+          <div class="tsi__choices">
+            <label>Operator agent
+              <select data-testid="terminal-sign-in-agent" (change)="setAgent($any($event.target).value)">
+                <option value="" [selected]="!agentId()">Choose an operator agent</option>
+                @for (agent of found.agents; track agent.id) { <option [value]="agent.id" [selected]="agent.id === agentId()">{{ agent.name }}</option> }
+              </select>
             </label>
-          } @empty {
-            <p class="access-hint">The terminal requested no action classes.</p>
-          }
-          @if (found.requestedClasses.length) {
-            <p class="access-hint">You can remove requested classes, never add one. Until elevated action classes are switched on, the session has the operator agent role only.</p>
-          }
-        </fieldset>
+            @if (requestedAgentMissing()) {
+              <p class="access-hint" data-testid="terminal-sign-in-agent-missing">The terminal asked for "{{ found.requestedAgent }}", which is not an active operator agent.</p>
+            }
+            <label>Lifetime
+              <select data-testid="terminal-sign-in-lifetime" (change)="setLifetime($any($event.target).value)">
+                @for (hour of allowedLifetimes(); track hour) { <option [value]="'' + hour" [selected]="hour === lifetime()">{{ lifetimeLabel(hour) }}</option> }
+              </select>
+            </label>
+          </div>
 
-        <div class="tsi__factor">
-          <app-owner-step-up [disabled]="signIn.busy()" inputTestId="terminal-sign-in-factor" />
-          <p class="access-hint">Confirming asks for a fresh second factor.</p>
-        </div>
+          <fieldset class="tsi__classes" data-testid="terminal-sign-in-classes">
+            <legend>Action classes</legend>
+            @for (actionClass of found.requestedClasses; track actionClass.id) {
+              <label class="tsi__check">
+                <input type="checkbox" [attr.data-testid]="'terminal-sign-in-class-' + actionClass.id" [checked]="!removed().has(actionClass.id)" (change)="toggleClass(actionClass.id, $any($event.target).checked)" />
+                <span>{{ actionClass.title }} <code class="tsi__mono">{{ actionClass.id }}</code></span>
+              </label>
+            } @empty {
+              <p class="access-hint">The terminal requested no action classes.</p>
+            }
+            @if (found.requestedClasses.length) {
+              <p class="access-hint">You can remove requested classes, never add one. Until elevated action classes are switched on, the session has the operator agent role only.</p>
+            }
+          </fieldset>
 
-        <div class="tsi__actions">
-          <button type="button" data-testid="terminal-sign-in-confirm" [disabled]="!canConfirm()" (click)="confirm()">Confirm sign-in</button>
-          <button type="button" class="access-secondary" data-testid="terminal-sign-in-deny" [disabled]="signIn.busy()" (click)="deny()">Deny</button>
-          <button type="button" class="access-quiet" data-testid="terminal-sign-in-close" (click)="close()">Close</button>
-        </div>
+          <div class="tsi__factor">
+            <app-owner-step-up [disabled]="signIn.busy()" inputTestId="terminal-sign-in-factor" [acceptedText]="factorAcceptedText()" />
+            <p class="access-hint">Confirming asks for a fresh second factor. Verifying it is one step; the sign-in is only confirmed with Confirm sign-in.</p>
+          </div>
+
+          <div class="tsi__actions">
+            <button type="button" data-testid="terminal-sign-in-confirm" [disabled]="!canConfirm()" [attr.aria-describedby]="confirmBlocker() ? 'terminal-sign-in-blocker' : null" (click)="confirm()">Confirm sign-in</button>
+            <button type="button" class="access-secondary" data-testid="terminal-sign-in-deny" [disabled]="signIn.busy()" (click)="deny()">Deny</button>
+            <button type="button" class="access-quiet" data-testid="terminal-sign-in-close" (click)="close()">Close</button>
+            @if (confirmBlocker(); as reason) {
+              <p class="access-hint tsi__blocker" id="terminal-sign-in-blocker" data-testid="terminal-sign-in-confirm-reason">{{ reason }}</p>
+            }
+          </div>
+        }
       } @else {
         <div class="tsi__actions">
           <button type="button" class="access-quiet" data-testid="terminal-sign-in-close" (click)="close()">Close</button>

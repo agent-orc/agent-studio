@@ -5,8 +5,8 @@
   "summary": "Adopted D1-D14 target for remote candidate construction, verification, merge and push under Task Server authority, with local Studio as observer. Eight ordered, bounded implementation cards are specified. This is a concept decision, not shipped behavior or completed human sight review.",
   "entrypoint": "index.html",
   "status": "decided",
-  "phase": "implementation-ready",
-  "updatedAt": "2026-09-25T10:18:23Z",
+  "phase": "decision-ready",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-2369",
     "AGT-2881"
@@ -188,6 +188,15 @@
       "reviewedAt": "2026-09-14T00:00:00Z",
       "reviewedBy": "AGT-2801",
       "note": "Consolidated into the Gates theme Dossier docs/operations/gates (AGT-W59) on 2026-09-14 per AGT-W55 D1 and D2; content preserved there, this Dossier stays readable as History."
+    },
+    {
+      "verdict": "partially-superseded",
+      "supersededBy": [
+        "AGT-W3479"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Direction confirmed by the Owner: integration authority lives on the execution hosts and the Studio observes. The remote integration role under a Task Server lease is built (AGT-3061, AGT-W65); a measured shadow cutover and retirement of Studio-side merging were not found on develop. D2 host roles and D10 Windows gate host are replaced by the any-host decision (28.11.) and k3s (AGT-W3479). Gate names follow AGT-W3478."
     }
   ],
   "decisionRecord": {
@@ -195,5 +204,20 @@
     "source": "AGT-2881 continuous-session operator direction",
     "adoptedOptions": "Recommended options D1-D14",
     "humanSightReview": "pending"
-  }
+  },
+  "review": {
+    "verdict": "partially-superseded",
+    "supersededBy": [
+      "AGT-W3479"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Direction confirmed by the Owner: integration authority lives on the execution hosts and the Studio observes. The remote integration role under a Task Server lease is built (AGT-3061, AGT-W65); a measured shadow cutover and retirement of Studio-side merging were not found on develop. D2 host roles and D10 Windows gate host are replaced by the any-host decision (28.11.) and k3s (AGT-W3479). Gate names follow AGT-W3478."
+  },
+  "tags": [
+    "gates-and-review",
+    "architecture",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

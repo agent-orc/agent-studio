@@ -282,7 +282,10 @@ public sealed record RunSpecDto(
     string? TaskTitle = null,
     bool AllowWebAccess = false,
     int? StatusCommandIntervalSeconds = null, string? LedgerProjectId = null, string? CardMode = null,
-    string? TaskSummary = null);
+    string? TaskSummary = null,
+    // AGT-4784: the project's human co-author. Older servers omit it, so
+    // runner commits then carry no trailer.
+    AgentStudio.TaskServer.Contracts.CommitCoAuthor? CommitCoAuthor = null);
 
 public sealed record RunnerClaimResponse(
     RunnerClaimStatus Status,
@@ -324,7 +327,9 @@ public sealed record RunnerClaimResponse(
     // "review-fix-round" base must be used as given; the worktree never falls
     // back to the integration branch for it.
     string? ContinuationBaseReason = null,
-    AgentStudio.TaskServer.Contracts.PhysicalHostGrant? PhysicalGrant = null);
+    AgentStudio.TaskServer.Contracts.PhysicalHostGrant? PhysicalGrant = null,
+    // AGT-4781: the runner record's claim load threshold, echoed on every poll.
+    AgentStudio.TaskServer.Contracts.CentralClaimLoadThresholdDto? ClaimLoadThreshold = null);
 
 public static class RemoteChatWorkKinds
 {

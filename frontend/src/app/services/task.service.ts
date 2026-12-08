@@ -10,6 +10,7 @@ import type {
   ArchivedTasksResponse,
   BatchMoveItemInput,
   BatchMoveJobResponse,
+  BriefCheckRecord,
   CreateTaskRequest,
   GroupedJobs,
   GroupedJobsResponse,
@@ -438,6 +439,20 @@ class RefreshQueue {
     this.queuedSilent = null;
     return queuedSilent;
   }
+}
+
+/** AGT-4727: effective brief check setting of a project (backend `BriefCheckSettingsResponse`). */
+export interface BriefCheckSettings {
+  enabled: boolean;
+  cliType: string;
+  model: string;
+  thinkingLevel: string;
+  configured: {
+    enabled?: boolean | null;
+    cliType?: string | null;
+    model?: string | null;
+    thinkingLevel?: string | null;
+  } | null;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -1017,6 +1032,19 @@ export class TaskService {
     ).pipe(this.afterMutation(jobId, watchPath, targetState));
   }
 
+  /**
+   * AGT-4743: the Owner confirms an operator's archive request. The card's
+   * delivery is not integrated, so this is an archive override with a reason;
+   * the server refuses it to anyone without project.cards.override.
+   */
+  archiveWithOverride(jobId: string, reason: string, watchPath?: string) {
+    return this.http.post(
+      `${this.taskV1Url(jobId)}/move`,
+      { targetState: TaskState.Archive, archiveOverride: true, reason },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath, TaskState.Archive));
+  }
+
   reviewContentAgainstCurrentBrief(jobId: string, watchPath?: string) {
     return this.http.post<{ reviewAttemptId: string; briefVersion: string }>(
       `${this.taskV1Url(jobId)}/content-review`, {}, this.withWatchPath(watchPath),
@@ -1044,6 +1072,35 @@ export class TaskService {
     return this.http.post(
       `${this.taskV1Url(jobId)}/older-brief-delivery/decision`,
       { decision },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath));
+  }
+
+  /** AGT-4727: the effective brief check setting of a project and its stored override. */
+  getBriefCheckSettings(projectName: string) {
+    return this.http.get<BriefCheckSettings>(`${this.baseUrl}/projects/${encodeURIComponent(projectName)}/brief-check`);
+  }
+
+  /** AGT-4727: store the brief check setting; null fields use the defaults. */
+  setBriefCheckSettings(projectName: string, setting: NonNullable<BriefCheckSettings['configured']>) {
+    return this.http.put<BriefCheckSettings>(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/brief-check`, setting);
+  }
+
+  /** AGT-4727: run a card despite its brief check findings; owner or operator only. */
+  runDespiteBriefCheck(jobId: string, reason?: string, watchPath?: string) {
+    return this.http.post<{ briefCheck: BriefCheckRecord | null }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/brief-check/run-anyway`,
+      { reason: reason ?? null },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath));
+  }
+
+  /** AGT-4727: exempt a card from the brief check; owner or operator only. */
+  skipBriefCheck(jobId: string, reason?: string, watchPath?: string) {
+    return this.http.post<{ briefCheck: BriefCheckRecord | null }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/brief-check/skip`,
+      { reason: reason ?? null },
       this.withWatchPath(watchPath),
     ).pipe(this.afterMutation(jobId, watchPath));
   }

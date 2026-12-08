@@ -3,6 +3,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { ApiMemorySnapshot } from '../../../../models/api-memory.model';
 import type { ApiStallSnapshot } from '../../../../models/api-stall.model';
 import { ApiStallPanelComponent } from './api-stall-panel.component';
 
@@ -20,6 +21,32 @@ function snapshot(overrides: Partial<ApiStallSnapshot> = {}): ApiStallSnapshot {
   };
 }
 
+const GIB = 1024 ** 3;
+
+function memory(overrides: Partial<ApiMemorySnapshot> = {}): ApiMemorySnapshot {
+  return {
+    status: 'ok',
+    checkedAtUtc: '2026-12-06T22:01:54Z',
+    startedAtUtc: '2026-12-06T21:57:25Z',
+    intervalSeconds: 15,
+    warningPercent: 70,
+    criticalPercent: 85,
+    usedBytes: 2 * GIB,
+    limitBytes: 20 * GIB,
+    limitSource: 'cgroup',
+    percent: 10,
+    gcHeapBytes: GIB,
+    gcCommittedBytes: 2 * GIB,
+    containerUsedBytes: 3 * GIB,
+    peakBytes: 3 * GIB,
+    peakAtUtc: '2026-12-06T21:59:49Z',
+    startupPeakBytes: 3 * GIB,
+    startupWindowMinutes: 10,
+    lastCrossing: null,
+    ...overrides,
+  };
+}
+
 async function mount() {
   await TestBed.configureTestingModule({
     imports: [ApiStallPanelComponent],
@@ -28,14 +55,16 @@ async function mount() {
   const fixture = TestBed.createComponent(ApiStallPanelComponent);
   const http = TestBed.inject(HttpTestingController);
   const request = http.expectOne('/api/diagnostics/api-stalls');
-  return { fixture, request, host: fixture.nativeElement as HTMLElement };
+  const memoryRequest = http.expectOne('/api/diagnostics/api-memory');
+  return { fixture, request, memoryRequest, host: fixture.nativeElement as HTMLElement };
 }
 
 describe('ApiStallPanelComponent', () => {
   afterEach(() => TestBed.inject(HttpTestingController).verify());
 
   it('stays quiet while no stall is recorded', async () => {
-    const { fixture, request, host } = await mount();
+    const { fixture, request, memoryRequest, host } = await mount();
+    memoryRequest.flush(memory());
     request.flush(snapshot());
     fixture.detectChanges();
     expect(host.querySelector('[data-testid="api-stall-status"]')?.textContent?.trim()).toBe('Responsive');
@@ -44,7 +73,8 @@ describe('ApiStallPanelComponent', () => {
   });
 
   it('shows the alarm with the delay of each recent stall', async () => {
-    const { fixture, request, host } = await mount();
+    const { fixture, request, memoryRequest, host } = await mount();
+    memoryRequest.flush('unavailable', { status: 503, statusText: 'Unavailable' });
     request.flush(snapshot({
       status: 'alarm',
       maxDelayMs: 61_000,
@@ -66,8 +96,150 @@ describe('ApiStallPanelComponent', () => {
     expect(rows[1].getAttribute('data-alarm')).toBe('false');
   });
 
+  it('shows the memory reading against the limit', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory());
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-memory-status"]')?.textContent?.trim()).toBe('Memory normal');
+    expect(host.querySelector('[data-testid="api-memory-summary"]')?.textContent).toContain('2.0 of 20.0 GiB');
+    expect(host.querySelector('[data-testid="api-memory-crossing"]')).toBeNull();
+  });
+
+  it('lists the byte-budgeted caches with their entries, size and budget', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    const mib = 1024 ** 2;
+    memoryRequest.flush(memory({
+      caches: {
+        estimatedBytes: 70.5 * mib,
+        budgetBytes: 320 * mib,
+        items: [
+          { name: 'git-sha-range', owner: 'GitService', entries: 140, estimatedBytes: 12.25 * mib, budgetBytes: 64 * mib, estimateMethod: 'walked value graph' },
+          { name: 'board-bodies', owner: 'BoardReadConcurrencyGate', entries: 6, estimatedBytes: 51 * mib, budgetBytes: 64 * mib, estimateMethod: 'body byte length' },
+          { name: 'search-task-text', owner: 'GlobalSearchIndexes', entries: 3778, estimatedBytes: 7.25 * mib, budgetBytes: 128 * mib, estimateMethod: '2 bytes per char' },
+          { name: 'git-head-keyed', owner: 'GitService', entries: 0, estimatedBytes: 0, budgetBytes: 64 * mib, estimateMethod: 'walked value graph' },
+        ],
+      },
+    }));
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-memory-caches-summary"]')?.textContent).toMatch(/70\.5\s+of\s+320\s+MiB/);
+    const rows = Array.from(host.querySelectorAll('[data-testid="api-memory-caches"] tbody tr'));
+    expect(rows.map(row => row.getAttribute('data-cache'))).toEqual(['git-sha-range', 'board-bodies', 'search-task-text', 'git-head-keyed']);
+    expect(rows[1].textContent).toContain('Board bodies');
+    expect(rows[1].textContent).toContain('51.0');
+    expect(rows[2].textContent).toContain('3778');
+    expect(rows[2].textContent).toContain('128');
+    expect(rows[0].querySelector('td')?.getAttribute('title')).toBe('walked value graph');
+  });
+
+  it('shows no cache table for a host without cache readings', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory());
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-memory"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="api-memory-caches"]')).toBeNull();
+  });
+
+  it('shows the directories the file watchers cover', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory({
+      fileWatches: {
+        watchers: 3,
+        watchedDirectories: 412,
+        excludedSubtrees: 2100,
+        owners: [
+          { owner: 'task-folders', watchers: 1, watchedDirectories: 380, excludedSubtrees: 2100 },
+          { owner: 'git-state', watchers: 2, watchedDirectories: 32, excludedSubtrees: 0 },
+        ],
+      },
+    }));
+    fixture.detectChanges();
+    const line = host.querySelector('[data-testid="api-file-watches"]')?.textContent?.replace(/\s+/g, ' ') ?? '';
+    expect(line).toContain('File watchers cover 412 directories.');
+    expect(line).toContain('task-folders 380, git-state 32.');
+    expect(line).toContain('Left out: 2100 folders such as archived cards');
+  });
+
+  it('shows no file watch line for an API without the count', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory());
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-file-watches"]')).toBeNull();
+  });
+
+  it('names the warning crossing and the largest owners', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory({
+      status: 'warning',
+      usedBytes: 14.5 * GIB,
+      percent: 72.5,
+      lastCrossing: {
+        detectedAtUtc: '2026-12-06T21:52:10Z',
+        level: 'warning',
+        usedBytes: 14.5 * GIB,
+        limitBytes: 20 * GIB,
+        percent: 72.5,
+        gcHeapBytes: 13 * GIB,
+        topConsumers: [
+          { owner: 'TaskIndexCache', field: '_folderFacts', items: 4017, estimatedBytes: 300 * 1024 ** 2 },
+          { owner: 'GitService', field: '_shaRangeCache', items: 512, estimatedBytes: 64 * 1024 ** 2 },
+        ],
+      },
+    }));
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-memory"]')?.getAttribute('data-status')).toBe('warning');
+    expect(host.querySelector('[data-testid="api-memory-status"]')?.textContent?.trim()).toBe('Memory high');
+    const crossing = host.querySelector('[data-testid="api-memory-crossing"]')?.textContent ?? '';
+    expect(crossing).toContain('72.5');
+    expect(crossing).toContain('TaskIndexCache._folderFacts about 300 MiB,');
+    expect(crossing).toContain('GitService._shaRangeCache about 64 MiB.');
+  });
+
+  it('lists the largest bounded caches with their size and limit (AGT-4799)', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory({
+      boundedCaches: [
+        { owner: 'PipelineExecutionLog', cache: 'records', entries: 12, estimatedBytes: 1024 ** 2, limitBytes: 64 * 1024 ** 2, limitEntries: null, onMiss: 'file' },
+        { owner: 'AgentMessageBusStore', cache: 'window:agent-taskboard', entries: 41250, estimatedBytes: 9.5 * 1024 ** 2, limitBytes: null, limitEntries: 50000, onMiss: 'day files' },
+        { owner: 'AttemptAuthorityService', cache: 'review-subjects', entries: 0, estimatedBytes: 0, limitBytes: 64 * 1024 ** 2, limitEntries: null, onMiss: 'subject files' },
+      ],
+    }));
+    fixture.detectChanges();
+    const rows = Array.from(host.querySelectorAll('[data-testid="api-memory-bounded-caches"] tbody tr'))
+      .map(row => Array.from(row.querySelectorAll('td')).map(cell => cell.textContent?.trim()));
+    expect(rows).toEqual([
+      ['AgentMessageBusStore window:agent-taskboard', '41,250', '9.5', '50,000 entries'],
+      ['PipelineExecutionLog records', '12', '1.0', '64.0 MiB'],
+      ['AttemptAuthorityService review-subjects', '0', '0.0', '64.0 MiB'],
+    ]);
+  });
+
+  it('shows no cache table for a host without bounded caches', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory());
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-memory-bounded-caches"]')).toBeNull();
+  });
+
+  it('shows no memory line for an answer that is not a memory reading', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush([]);
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-stall-panel"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="api-memory"]')).toBeNull();
+  });
+
   it('hides itself when the route cannot be read', async () => {
-    const { fixture, request, host } = await mount();
+    const { fixture, request, memoryRequest, host } = await mount();
+    memoryRequest.flush('forbidden', { status: 403, statusText: 'Forbidden' });
     request.flush('forbidden', { status: 403, statusText: 'Forbidden' });
     fixture.detectChanges();
     expect(host.querySelector('[data-testid="api-stall-panel"]')).toBeNull();

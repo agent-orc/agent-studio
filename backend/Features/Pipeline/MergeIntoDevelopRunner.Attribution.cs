@@ -39,7 +39,14 @@ public sealed partial class MergeIntoDevelopRunner
             .ToArray() ?? [];
         var recovered = subject is not null && chain.Any(commit => commit.RecoveredAttribution
             && commit.DeliveryAttemptId == subject.RunAttemptId);
-        if (!missing && !recovered && repairs.Length == 0 && recorded.Length == 0) return null;
+        // AGT-4812: an integration repair card delivers the commits of the
+        // card it repairs; that card's chain must list them as well.
+        var repairedSource = task is null ? null : new IntegrationConflictOwnership(_taskScanner!).RepairedSource(task);
+        if (!missing && !recovered && repairs.Length == 0 && recorded.Length == 0)
+        {
+            RecordRepairedSourceCommits(repairedSource, root, chain);
+            return null;
+        }
 
         if (subject is null || task is null || _attemptAuthority is null)
             return Hold("The task, immutable review subject or attempt authority is unavailable.");
@@ -99,7 +106,8 @@ public sealed partial class MergeIntoDevelopRunner
             var attribution = RemoteCommitAttributionGuard.Attribute(subject.TaskKey, proof.SourceRef,
                 range.Commits, origin, RemoteCommitAttributionGuard.CardReferencedKeys(task),
                 mergeParentOnIntegration: parent => _git.IsAncestor(root, parent, published),
-                continuationRange: continuation);
+                continuationRange: continuation,
+                linkedSourceKey: repairedSource is null ? null : repairedSource.Key ?? repairedSource.Id);
             if (!attribution.Accepted)
                 return Hold(attribution.Warning ?? "The immutable range could not be attributed to the reviewed task.");
             if (attribution.Commits.Count == 0)
@@ -138,7 +146,11 @@ public sealed partial class MergeIntoDevelopRunner
             }
         }
 
-        if (!missing && repairRecord is null) return null;
+        if (!missing && repairRecord is null)
+        {
+            RecordRepairedSourceCommits(repairedSource, root, commits);
+            return null;
+        }
         bool saved = false;
         if (!Apply(() =>
             {
@@ -152,6 +164,7 @@ public sealed partial class MergeIntoDevelopRunner
             return MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.StaleAttempt,
                 "The reviewed delivery changed before attribution could be saved.");
         if (!saved) return Hold("The recovered commit chain or the repair publication record could not be saved.");
+        RecordRepairedSourceCommits(repairedSource, root, commits);
 
         return repairRecord is null ? null : MergeIntoIntegrationResult.Of(
             MergeIntoIntegrationOutcome.AlreadyMerged, mergedSha: repairRecord.IntegrationSha) with
@@ -164,6 +177,24 @@ public sealed partial class MergeIntoDevelopRunner
         MergeIntoIntegrationResult Hold(string reason) => MergeIntoIntegrationResult.Failed(
             AcceptedIntegrationFailureCodes.ReviewedAttributionPending,
             $"Reviewed delivery attribution is pending for {delivery.ExpectedResultSha ?? reviewedResultSha ?? jobId}. {reason}");
+    }
+
+    /// <summary>
+    /// AGT-4812: adds to <paramref name="source"/>'s chain the commits of its
+    /// reviewed delivery that its linked repair carries: the ancestors of the
+    /// source's reviewed result. A refused write is logged; the repair's own
+    /// integration does not depend on it.
+    /// </summary>
+    private void RecordRepairedSourceCommits(TaskInfo? source, string root, IReadOnlyList<TaskCommitInfo> commits)
+    {
+        if (source is null || _taskMutations is null || commits.Count == 0) return;
+        var subject = ReviewSubjectStore.Read(source.FolderPath);
+        if (subject is null || !ReviewSubjectStore.IsValidResultSha(subject.ResultSha)) return;
+        var carried = commits.Where(commit => _git.IsAncestor(root, commit.Sha, subject.ResultSha)).ToList();
+        if (carried.Count > 0 && !_taskMutations.RecordRepairedSourceCommitsOnFolder(source.FolderPath, subject, carried))
+            _logger.LogWarning(
+                "repaired-source-commits-not-recorded source={SourceId} resultSha={ResultSha} commits={Commits}",
+                source.Id, subject.ResultSha, carried.Count);
     }
 
     private ReviewedAttribution? ReadReviewedAttribution(string folder, string project, string? repositoryId,
@@ -289,4 +320,62 @@ public sealed partial class MergeIntoDevelopRunner
 
     private static bool SameAttributionValue(string? left, string? right) =>
         string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// AGT-4802: waits between attribution writes after a store error. Each
+    /// retry reads the persisted chain again under the task-file gate, and a
+    /// replay of the same replacement mapping is idempotent.
+    /// </summary>
+    internal static readonly IReadOnlyList<TimeSpan> RebaseAttributionRetryDelays =
+        [TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(400)];
+
+    /// <summary>
+    /// Persists the mechanical rebase attribution of a merge that is still
+    /// local. A transient store error is retried a bounded number of times
+    /// before the caller rolls the merge back; every refusal is logged with
+    /// the store, the exception and the delivery it belongs to. The waits do
+    /// not observe the merge's cancellation: the caller must still roll back.
+    /// </summary>
+    private async Task<(MechanicalRebaseAttributionWrite Write, int Attempts)> PersistMechanicalRebaseAttributionAsync(
+        string jobId,
+        string folder,
+        IReadOnlyList<RebasedCommitReplacement> replacements,
+        ReviewSubjectRecord? subject)
+    {
+        var delivery = subject ?? ReviewSubjectStore.Read(folder);
+        var limit = RebaseAttributionRetryDelays.Count + 1;
+        for (var attempt = 1; ; attempt++)
+        {
+            var write = _taskMutations!.TryRecordMechanicalRebaseOnFolder(folder, replacements, subject);
+            if (write.Persisted)
+            {
+                if (attempt > 1)
+                    _logger.LogInformation(
+                        "rebase-attribution-persisted job={JobId} runAttempt={RunAttempt} resultSha={ResultSha} attempt={Attempt}/{Limit}",
+                        jobId, delivery?.RunAttemptId ?? "none", delivery?.ResultSha ?? "none", attempt, limit);
+                return (write, attempt);
+            }
+
+            var retry = write.Transient && attempt < limit;
+            _logger.Log(retry ? LogLevel.Warning : LogLevel.Error, write.Error,
+                "rebase-attribution-refused job={JobId} runAttempt={RunAttempt} resultSha={ResultSha} attempt={Attempt}/{Limit} "
+                + "refusal={Refusal} store={Store} exception={ExceptionType} message={ExceptionMessage} retry={Retry}",
+                jobId, delivery?.RunAttemptId ?? "none", delivery?.ResultSha ?? "none", attempt, limit,
+                write.Refusal, write.Store, write.Error?.GetType().FullName ?? "none",
+                OneLine(write.Error?.Message), retry);
+            if (!retry) return (write, attempt);
+            await Task.Delay(RebaseAttributionRetryDelays[attempt - 1], CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The failure reason of an attribution write that stayed refused.</summary>
+    internal static string RebaseAttributionFailure(
+        MechanicalRebaseAttributionWrite write, int attempts, string rolledBack, GitWorktreeResult? rollback)
+    {
+        var cause = $"Mechanical rebase attribution could not be persisted after {attempts} attempt(s) ({OneLine(write.Describe())})";
+        return rollback?.Success == true
+            ? $"{cause}; {rolledBack}."
+            : $"{cause} and rollback failed ({rollback?.Error ?? "missing rollback anchor"}); "
+              + AcceptedIntegrationFailureCodes.RebaseAttributionManualRepair + ".";
+    }
 }

@@ -26,6 +26,10 @@ export class OperatorBatchSheetComponent {
   readonly sourceText = instructionSourceLabel;
   readonly untrusted = isUntrustedSource;
   readonly executed = computed(() => this.batch()?.items.filter(item => item.state === 'executed').length ?? 0);
+  /** AGT-4743: the items the Owner can select; the others say why not. */
+  readonly selectable = computed(() => this.batch()?.items.filter(item => !item.refusal).map(item => item.index) ?? []);
+  readonly allSelected = computed(() => this.selectable().length > 0
+    && this.selectable().every(index => this.selected().has(index)));
   readonly classLabels: Readonly<Partial<Record<string, string>>> = {
     'cards.accept-override': 'Accept with review reservations',
     'cards.archive-override': 'Archive without protected delivery',
@@ -61,6 +65,9 @@ export class OperatorBatchSheetComponent {
   open(batch: OperatorBatch): void {
     this.focused.set(batch.id);
     this.selected.set(new Set(batch.items.filter(item => !item.refusal).map(item => item.index)));
+  }
+  toggleAll(checked: boolean): void {
+    this.selected.set(new Set(checked ? this.selectable() : []));
   }
   toggle(index: number, checked: boolean): void {
     const next = new Set(this.selected());

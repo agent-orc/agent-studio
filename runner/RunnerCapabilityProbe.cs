@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -141,7 +142,10 @@ internal static class RunnerCapabilityProbe
         TimeProvider? clock = null,
         string? hostBootId = null,
         CodexReviewSandboxProbe? codexReviewSandbox = null,
-        string? repositoryAccessRefusal = null)
+        string? repositoryAccessRefusal = null,
+        Func<string>? postMergeEnvelope = null,
+        string? postMergeEnvelopeRefusal = null,
+        string? postMergeAdmissionRefusal = null)
     {
         var list = new List<AdvertisedCapabilityDto>
         {
@@ -201,8 +205,20 @@ internal static class RunnerCapabilityProbe
         }
         if (options.Role == "coding")
         {
+            // AGT-4760: the detail names the test envelope this daemon's post-merge commands get.
+            // A host without it still observes windows and places them on gate hosts, but the
+            // server grants it no execution. AGT-4738: a daemon that found no delegated subtree at
+            // start does not poll post-merge at all and reports the refusal instead; the latest
+            // Studio refusal of a claim or grant follows the envelope after a separator.
             list.Add(Capability(CapabilityProtocol.CodingPostMerge, "executor", null, null,
-                options.PostMergeEnabled ? "ready" : "disabled"));
+                postMergeEnvelopeRefusal is not null ? "unavailable" : options.PostMergeEnabled ? "ready" : "disabled",
+                postMergeEnvelopeRefusal
+                ?? (options.PostMergeEnabled
+                    ? PostMergeEnvironmentFaultPolicy.CapabilityDetailPrefix
+                        + (postMergeEnvelope ?? PostMergeEnvelopeProbe.TestEnvelopeKind)()
+                        + (postMergeAdmissionRefusal is null ? ""
+                            : PostMergeEnvironmentFaultPolicy.CapabilityDetailSeparator + postMergeAdmissionRefusal)
+                    : postMergeAdmissionRefusal)));
             // The advertised status is the only lever that keeps a card away from
             // a host whose provider login is gone: the task server admits a claim
             // only while every required capability reads exactly "ready"

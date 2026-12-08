@@ -2481,9 +2481,10 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         Assert.True(Directory.Exists(active));
         Assert.True(Directory.Exists(young));
         Assert.True(Directory.Exists(baseline));
-        Assert.True(Directory.Exists(verify));
+        // AGT-4753: the per-host verify cache is obsolete and ages out.
+        Assert.False(Directory.Exists(verify));
         Assert.True(Directory.Exists(unrelated));
-        Assert.Equal(new ReviewWorkspaceRetentionResult(3, 1, 1, 1, 1), result);
+        Assert.Equal(new ReviewWorkspaceRetentionResult(4, 2, 1, 1, 1), result);
     }
 
     [Fact]

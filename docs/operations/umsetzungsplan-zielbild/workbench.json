@@ -4,11 +4,11 @@
   "title": "Umsetzungsplan Richtung Zielbild",
   "summary": "Detaillierter kartenbasierter Plan vom Stand 27.07. zum Zielbild, in vier Phasen: P0 Pipeline heilen (Runner-v1/CAR, Build-Gate, Reste-Batch 2302+2375+ModelRouting), P1 Container-Default (Basis-Images E3, Installer=Container-Default, Self-Push+Tokens, Isolation/Worktree/Nachbarrepos), P2 Verteilte Plattform (Epics 2129/2130/2132, CAR-Kette 2370-2373, Control-Plane 2230/2277), P3 SSH-Tunnel ablösen + Token-Refresh-Konzept. Enthaelt Roberts Leitplanken (Container-Default sofort ab Installer, Isolation gilt dem Agent nicht den Sourcen, Self-Push mit Git+CLI-Tokens, gepflegte Basis-Images), die Spawn-Pfad-Konvergenz auf CAR (von den Entscheidungen verstaerkt), und Verifikation im selben Container mit Dockerfile-im-Repo + Image-als-Sidecar + agent-gepflegter Umgebung (E6). Buendelung nach Ueberlappung: Architektur=koordinierte Batches, Features=Tasks. Offene Punkte: Token-Refresh ohne Tunnel.",
   "entrypoint": "index.html",
-  "status": "documented",
+  "status": "archived",
   "phase": "decision-ready",
-  "updatedAt": "2026-09-14T00:00:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",
-  "statusReason": "The target implementation plan has been realized in the current architecture and remains as a historical planning record.",
+  "statusReason": "July 2026 plan, superseded by AGT-W14 in September; its container-default and self-push premises are replaced by the k3s platform AGT-W3479 and platform-owned Git with host identity (2026-12-06, AGT-4757)",
   "sourceTaskKeys": [
     "AGT-2129",
     "AGT-2130",
@@ -21,11 +21,12 @@
   "review": {
     "verdict": "superseded",
     "supersededBy": [
-      "AGT-W14"
+      "AGT-W14",
+      "AGT-W3479"
     ],
-    "reviewedAt": "2026-09-14T00:00:00Z",
-    "reviewedBy": "AGT-2798",
-    "note": "Superseded by AGT-W14: absorbed as a history section in the rewritten North star (docs/operations/nordstern/index.html §6), which names the decision that replaced it. Follows AGT-W55 §2 and §3 and the operator's answers to D1 and D2 of 2026-09-13; per the D2 note a Dossier superseded by a theme Dossier needs no separate archive artefact, because its content lives in the theme Dossier. Status moved to documented so it leaves the current list and stays readable under History. Recorded by AGT-2798."
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Absorbed into the North star history (AGT-2798). On 6 December 2026 the container default with docker-compose images is replaced by k3s with gVisor and Kata (AGT-W3479, AGT-4731), agent self-push with Git and CLI tokens by platform-owned Git (ADR-0052) and host identity plus GitHub App (28.11.2026), and the SSH tunnel question by API access."
   },
   "reviewHistory": [
     {
@@ -46,6 +47,20 @@
       "reviewedAt": "2026-09-14T00:00:00Z",
       "reviewedBy": "AGT-2798",
       "note": "Superseded by AGT-W14: absorbed as a history section in the rewritten North star (docs/operations/nordstern/index.html §6), which names the decision that replaced it. Follows AGT-W55 §2 and §3 and the operator's answers to D1 and D2 of 2026-09-13; per the D2 note a Dossier superseded by a theme Dossier needs no separate archive artefact, because its content lives in the theme Dossier. Status moved to documented so it leaves the current list and stays readable under History. Recorded by AGT-2798."
+    },
+    {
+      "verdict": "superseded",
+      "supersededBy": [
+        "AGT-W14",
+        "AGT-W3479"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Absorbed into the North star history (AGT-2798). On 6 December 2026 the container default with docker-compose images is replaced by k3s with gVisor and Kata (AGT-W3479, AGT-4731), agent self-push with Git and CLI tokens by platform-owned Git (ADR-0052) and host identity plus GitHub App (28.11.2026), and the SSH tunnel question by API access."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner"
+  ],
+  "taggingStatus": "tagged"
 }

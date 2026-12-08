@@ -164,6 +164,23 @@ public sealed class CodingCapacityTests
     }
 
     [Fact]
+    public void An_operator_park_is_one_parked_block_with_its_reason()
+    {
+        // AGT-4782: queue and why name the park, not a generic eligibility refusal.
+        var card = Card("A") with { OperatorPark = new OperatorPark
+            { Reason = "Hold for the duplicate", ParkedAt = Now, ParkedBy = "service-account:operator" } };
+        var forecast = new CapacityForecast(new SelectionRoute("codex", "gpt-6-sol", "high"),
+            new QuotaAdmissionPlan(QuotaAdmissionOutcome.LaunchPrimary, "codex", "gpt-6-sol", "high", false, "healthy", null, null));
+        var blocks = CapacityClaimability.Blocks(card, new() { PickupMode = "auto", ExecutionLocation = "runner" },
+            [new("runner", "runner", "host", 12, 0, new HashSet<string>())], TaskReferenceIndex.Build([card]),
+            new Dictionary<string, TaskIntegrationStatus>(), forecast, new(true, 0, null), null);
+        var block = Assert.Single(blocks);
+        Assert.Equal("parked", block.Class);
+        Assert.Contains("Hold for the duplicate", block.Reason);
+        Assert.Contains("service-account:operator", block.Reason);
+    }
+
+    [Fact]
     public void A_dependency_wait_is_not_mislabelled_as_a_dispatch_rule()
     {
         var card = Card("A", TaskStates.Ready, "MISSING");
@@ -188,6 +205,29 @@ public sealed class CodingCapacityTests
             new(true, 0, null), new(true, "admitted"));
         Assert.DoesNotContain(blocks, block => block.Reason.Contains("old-refusal"));
         Assert.Contains(blocks, block => block.Class == "dispatch-rule" && block.Reason.Contains("manual"));
+    }
+
+    [Fact]
+    public void A_pending_completion_refusal_blocks_even_under_an_admitting_dispatch_plan()
+    {
+        // AGT-4774: studio-op why answered "unexplained" while the lease
+        // authority refused the card for its earlier attempt's completion.
+        var card = Card("A") with
+        {
+            RemoteDispatchRejection = new()
+            {
+                RejectedAtUtc = Now, Code = RemoteDispatchRejection.CompletionPendingCode,
+                Reason = $"Earlier run attempt run_1 owns a pending completion since {Now:O}.",
+            },
+        };
+        var forecast = new CapacityForecast(new SelectionRoute("codex", "gpt-6-sol", "high"),
+            new QuotaAdmissionPlan(QuotaAdmissionOutcome.LaunchPrimary, "codex", "gpt-6-sol", "high", false, "healthy", null, null));
+        var blocks = CapacityClaimability.Blocks(card, new() { PickupMode = "auto", ExecutionLocation = "runner" },
+            [new("runner", "runner", "host", 12, 0, new HashSet<string>())], TaskReferenceIndex.Build([card]),
+            new Dictionary<string, TaskIntegrationStatus>(), forecast, new(true, 0, null), new(true, "admitted"));
+        var block = Assert.Single(blocks);
+        Assert.Equal("dispatch-rule", block.Class);
+        Assert.StartsWith("Last claim refusal: completion-pending: Earlier run attempt run_1", block.Reason);
     }
 
     [Fact]

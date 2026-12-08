@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -40,6 +41,8 @@ public sealed class PrivateRepositoryReviewClaimTests : IDisposable
 
     public PrivateRepositoryReviewClaimTests()
     {
+        // Claims are persisted and reread, but this fixture never simulates a power loss.
+        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         _watchPath = Path.Combine(_workspace, "projects", ProjectName);
         foreach (var state in TaskStates.All)
             Directory.CreateDirectory(Path.Combine(_watchPath, state));
@@ -680,10 +683,11 @@ public sealed class PrivateRepositoryReviewClaimTests : IDisposable
 
     private WebApplicationFactory<Program> BuildFactory(string? otherWatchPath = null,
         AgentStudio.Security.RunnerPrincipal? runner = null) =>
-        new WebApplicationFactory<Program>()
+        new TestHostFactory()
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");
+                builder.ConfigureTestServices(TestHostFactory.RemoveBackgroundHostedServices);
                 if (runner is not null)
                     builder.ConfigureServices(services => services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(
                         new RunnerPrincipalInjection(runner, "/api/v1/runners", "/api/v1/reviews")));

@@ -134,11 +134,8 @@ public sealed class OperatorAgentIdentityTests : IDisposable
         var actor = $"operator-agent:{agent.Id}/session:{session.Session.Id}";
         var start = _store.ControlPlaneAudit.HeadSequence;
 
-        // SM-4: the write is a routine stage deploy of a gate-verified commit
-        // under the Owner's standing grant.
-        var grant = _store.CreateStandingGrant(new CreateStandingGrantRequest(agent.Id, [OperatorOperationIds.StageDeploy],
-            new StandingGrantScope(OperatorScopeKinds.Environment, "alpha", IamEnvironments.Stage), 5, null, null, "Stage deploys"),
-            SteppedUpOwner());
+        // SM-4 with the Owner decision of 06.12.2026: the write is a stage deploy
+        // of a gate-verified commit, free by default, so no standing grant is used.
         string? ambientActor = null;
         var write = await Run("POST", "/api/projects/{projectName}/environments/releases", "/api/projects/alpha/environments/releases",
             session.Secret, "{\"artifact\":\"sha256:aa\",\"commit\":\"c0ffee\"}", _ => ambientActor = OperatorActorScope.Current?.Actor,
@@ -159,8 +156,9 @@ public sealed class OperatorAgentIdentityTests : IDisposable
             (entry.Stream, entry.Actor, entry.Session, entry.DelegatedBy));
         Assert.Equal(("POST /api/projects/alpha/environments/releases", "project:alpha"), (entry.Operation, entry.Target));
         var details = entry.Details!.Value;
-        Assert.Equal((OperatorOperationIds.StageDeploy, "T1", grant.Id),
-            (details.GetProperty("operation").GetString(), details.GetProperty("tier").GetString(), details.GetProperty("grantId").GetString()));
+        Assert.Equal((OperatorOperationIds.StageDeploy, "T1", OperatorConfirmationLevels.Free, (string?)null),
+            (details.GetProperty("operation").GetString(), details.GetProperty("tier").GetString(),
+                details.GetProperty("level").GetString(), details.GetProperty("grantId").GetString()));
         Assert.StartsWith("sha256:", entry.ParameterDigest);
         Assert.DoesNotContain(session.Secret, entry.Raw, StringComparison.Ordinal);
     }
@@ -208,8 +206,9 @@ public sealed class OperatorAgentIdentityTests : IDisposable
         const string pattern = "/api/hosts/{id}/certificates";
         const string path = "/api/hosts/sample-host/certificates";
 
+        // AGT-4747: a host certificate waits for the Owner's click outside the window.
         var withoutWindow = await Run("POST", pattern, path, session.Secret, "{}");
-        Assert.Equal(OperatorPolicyReasons.GrantRequired, withoutWindow.Error);
+        Assert.Equal(OperatorPolicyReasons.ApprovalRequired, withoutWindow.Error);
 
         var credential = _store.IssueBreakGlassCredential(SteppedUpOwner());
         _store.OpenBreakGlassWindow(SteppedUpOwner(), credential, [session.Session.Id], 2, "sample-project");
@@ -220,7 +219,7 @@ public sealed class OperatorAgentIdentityTests : IDisposable
 
         _clock.Advance(TimeSpan.FromHours(2));
         var afterWindow = await Run("POST", pattern, path, session.Secret, "{}");
-        Assert.Equal(OperatorPolicyReasons.GrantRequired, afterWindow.Error);
+        Assert.Equal(OperatorPolicyReasons.ApprovalRequired, afterWindow.Error);
     }
 
     private async Task<Outcome> Run(string method, string pattern, string path, string token, string? body = null,

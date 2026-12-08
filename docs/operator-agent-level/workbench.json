@@ -4,10 +4,10 @@
   "title": "Coding-agent CLIs as the operator level",
   "summary": "Makes the coding-agent CLI session that already operates Agent Studio an explicit product level next to the in-app chat. Defines roles and identities (owner, in-app chat, operator agent, runners, review hosts) and what stays with the owner. Derives the operator surface from the working set of 1 to 3 November 2026 and names the gaps: a decision stream instead of polling, cross-project batch triage, continue with the result ref, a capacity view, deploy and restart preflight. Turns six guardrails into server-enforced rules, and shares context through the card timeline, a new operator log, Dossiers and an attention lease. Recommended: an official studio-op CLI over documented REST with one portable skill, an SSE decision stream with a watcher lease, an attention lease plus revision checks, and a narrow operator role now, mapped onto SM-1 later. The operator agent runs on its own subscription and routes model changes through central model selection (AGT-3459). Ten implementation cards and a website page outline. Evidence includes light and dark captures from a fresh networked monolith.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "documented",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-27T22:54:26Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3462"
   ],
@@ -211,5 +211,26 @@
     }
   ],
   "key": "AGT-W3456",
-  "editedBy": "AGT-3462"
+  "editedBy": "AGT-3462",
+  "statusReason": "All ten slices OP-1 to OP-10 are delivered (AGT-3481 to AGT-3490, 4 and 5 November 2026); OA-D4\u0027s later move to an SM-1 principal is replaced by API token access with role and rights (AGT-4747, AGT-4748) (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "current",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Describes the built operator level: studio-op CLI, decision stream, attention lease, Task Server operator log, capacity view and preflight. Superseded in part on 6 December 2026 by the operator access decision (AGT-4747, AGT-4748): the operator agent keeps an API token with role and rights instead of moving to an SM-1 principal, and T2 step-up becomes an Owner-set level per operation (free, click, second factor)."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "current",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Describes the built operator level: studio-op CLI, decision stream, attention lease, Task Server operator log, capacity view and preflight. Superseded in part on 6 December 2026 by the operator access decision (AGT-4747, AGT-4748): the operator agent keeps an API token with role and rights instead of moving to an SM-1 principal, and T2 step-up becomes an Owner-set level per operation (free, click, second factor)."
+    }
+  ],
+  "tags": [
+    "operations"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -20,6 +20,15 @@ public static class GateEnvironmentRetrySources
     public const string Shutdown = "shutdown";
 
     /// <summary>
+    /// AGT-4805: replay of a merge refused because another delivery's
+    /// integration handoff owned the ref. Not a rung: the card only waited.
+    /// </summary>
+    public const string HandoffHold = "handoff-hold";
+
+    /// <summary>Sources that replay without spending a rung of the bounded ladder.</summary>
+    public static bool SpendsNoRung(string? source) => source is Shutdown or HandoffHold;
+
+    /// <summary>
     /// AGT-3792: the replay of a card the gate transport escalated, once the
     /// gate host answers again. Like the operator action it is the "retry the
     /// gate" the escalation asked for, so it restarts the bounded ladder.
@@ -106,7 +115,7 @@ public static class GateEnvironmentRetryReceipts
         var lastOperatorRetry = ladderRetries.LastOrDefault(entry =>
             GateEnvironmentRetrySources.RestartsLadder(entry.Details?.GetValueOrDefault(SourceKey)));
         var spent = ladderRetries.Count(entry =>
-            entry.Details?.GetValueOrDefault(SourceKey) != GateEnvironmentRetrySources.Shutdown
+            !GateEnvironmentRetrySources.SpendsNoRung(entry.Details?.GetValueOrDefault(SourceKey))
             && (lastOperatorRetry is null || Utc(entry.Ts) > Utc(lastOperatorRetry.Ts)));
 
         var parked = entries.LastOrDefault(entry =>

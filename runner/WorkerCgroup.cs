@@ -206,7 +206,7 @@ internal sealed class WorkerCgroup
     /// first. Processes that no worker owns any more otherwise prevent
     /// delegation for the rest of the host's life.</para>
     /// </summary>
-    internal static void AnnounceEnvelope(
+    internal static bool AnnounceEnvelope(
         RunnerOptions options,
         IEnumerable<string> retainedWorkerDirectories,
         StraySweepContext strays,
@@ -217,7 +217,7 @@ internal sealed class WorkerCgroup
         {
             log("worker resource envelope disabled by RUNNER_WORKER_ENVELOPE=0; "
                 + $"{uncappedWorkerDescription} run uncapped");
-            return;
+            return false;
         }
 
         var envelope = WorkerResourceEnvelope.FromOptions(options);
@@ -227,6 +227,7 @@ internal sealed class WorkerCgroup
         var root = EnsureDelegationRoot(log, strays);
         if (root is not null)
             SweepAbandoned(root, retainedWorkerDirectories, log);
+        return root is not null;
     }
 
     /// <summary>

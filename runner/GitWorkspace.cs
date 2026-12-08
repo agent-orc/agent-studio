@@ -22,6 +22,7 @@ public sealed partial class GitWorkspace
     private readonly string _safeTaskKey;
     private readonly string _taskKey;
     private readonly string? _taskTitle;
+    private readonly CommitCoAuthor? _commitCoAuthor;
     private readonly string? _gitRemote;
     private readonly string? _gitPushRemote;
     private readonly string _baseBranch;
@@ -70,9 +71,11 @@ public sealed partial class GitWorkspace
         string? continuationBaseSha = null,
         string? continuationBaseReason = null,
         string? taskTitle = null,
-        bool requiresContinuationBase = false)
+        bool requiresContinuationBase = false,
+        CommitCoAuthor? commitCoAuthor = null)
     {
         _options = options;
+        _commitCoAuthor = CommitCoAuthor.Normalize(commitCoAuthor);
         _log = log;
         _restoredBaseSha = string.IsNullOrWhiteSpace(restoredBaseSha) ? null : restoredBaseSha.Trim();
         _taskKey = taskKey.Trim();
@@ -483,8 +486,9 @@ public sealed partial class GitWorkspace
             }
 
             var commit = await Git(["-c", "user.name=Agent Studio Runner",
-                "-c", "user.email=runner@agent-studio.invalid", "commit-tree", merge.StdOut.Trim(),
-                "-p", deliverySha, "-p", integrationSha, "-m", "Merge integration branch after net-change publication"], RepoPath, ct);
+                "-c", $"user.email={RunnerCommitEmail}", "commit-tree", merge.StdOut.Trim(),
+                "-p", deliverySha, "-p", integrationSha,
+                "-m", WithCommitCoAuthor("Merge integration branch after net-change publication")], RepoPath, ct);
             var head = commit.StdOut.Trim();
             await Git(["reset", "--hard", head], RepoPath, ct);
             await SaveContinuationPreparationAsync(new(ContinuationMergePreparationOutcome.Merged,
@@ -508,10 +512,14 @@ public sealed partial class GitWorkspace
         string? error = null;
         if (!await IsAncestorAsync(integrationSha, deliverySha, ct))
         {
+            // Git's own subject for this merge, plus the co-author trailer when set.
+            List<string> mergeMessage = _commitCoAuthor is null
+                ? []
+                : ["-m", WithCommitCoAuthor($"Merge commit '{integrationSha}'")];
             var merged = await ProjectGitAsync([
                 "-c", "user.name=Agent Studio Runner",
-                "-c", "user.email=runner@agent-studio.invalid",
-                "merge", "--no-ff", "--no-edit", integrationSha
+                "-c", $"user.email={RunnerCommitEmail}",
+                "merge", "--no-ff", "--no-edit", .. mergeMessage, integrationSha
             ], RepoPath, ct);
             if (merged.Success)
                 outcome = ContinuationMergePreparationOutcome.Merged;
@@ -1313,8 +1321,8 @@ public sealed partial class GitWorkspace
                     pushProtection: cause);
             await Git([
                 "-c", "user.name=Agent Studio Runner",
-                "-c", "user.email=runner@agent-studio.invalid",
-                "commit", "-m", SalvageCommitMessage(outcome, sourceRunAttemptId)
+                "-c", $"user.email={RunnerCommitEmail}",
+                "commit", "-m", WithCommitCoAuthor(SalvageCommitMessage(outcome, sourceRunAttemptId))
             ], RepoPath, ct);
             _log($"worktree-salvage-commit-created path={RepoPath} outcome={outcome}");
         }
@@ -1463,6 +1471,15 @@ public sealed partial class GitWorkspace
 
     private static readonly char[] SubjectEdgeSeparators =
         [' ', '\u00b7', ':', '-', '\u2013', '\u2014', ',', ';', '/', '|'];
+
+    private const string RunnerCommitEmail = "runner@agent-studio.invalid";
+
+    /// <summary>
+    /// AGT-4784: the project's human co-author as one trailer on every commit
+    /// this workspace writes. A claim from an older server carries none.
+    /// </summary>
+    internal string WithCommitCoAuthor(string message)
+        => CommitCoAuthor.Apply(_commitCoAuthor, message, RunnerCommitEmail);
 
     internal string SalvageCommitMessage(string outcome, string? sourceRunAttemptId)
     {

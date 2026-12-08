@@ -417,6 +417,8 @@ public sealed class RemoteReviewExecutor
             async Task<int?> LaunchOrSettleAsync()
             {
                 slot = SaveSlot(slot with { Phase = "launching" });
+                await ReviewVerifyReceiptExchange.OfferAsync(
+                    _client, _authority.Lease, slot.AttemptId, workspace, slot.WorkerDirectory, _log);
                 DurableReviewProcess process;
                 try
                 {
@@ -742,6 +744,8 @@ public sealed class RemoteReviewExecutor
             }
         }
 
+        await ReviewVerifyReceiptExchange.PublishAsync(
+            _client, _authority.Lease, slot.AttemptId, evidence.Commands, _log);
         if (BeforeReportSubmissionOverride is not null)
             await BeforeReportSubmissionOverride(ct);
 
@@ -799,6 +803,7 @@ public sealed class RemoteReviewExecutor
                     SuiteSelection: SuiteCoverage(slot.Claim.Subject?.Plan.SuiteSelection, evidence.Commands))
                 {
                     TargetMergeConflict = evidence.TargetMergeConflict,
+                    VerifyReuse = ReviewVerifyReceiptPolicy.Summarize(evidence.Commands),
                 });
                 if (slot.ReducedReportSubmitted)
                     request = ReviewReportArtifactBudget.Reduce(request);
@@ -1248,6 +1253,8 @@ public sealed class RemoteReviewExecutor
         if (action == ReviewLeaseRecoveryAction.ReRegister)
         {
             var lease = _authority.Lease;
+            PersistedReviewSlot workerSlot;
+            lock (_slotGate) workerSlot = _slot;
             var reportedAttempt = new RunnerActiveAttempt(
                 RunnerAttemptKinds.Review,
                 attemptId,
@@ -1255,7 +1262,8 @@ public sealed class RemoteReviewExecutor
                 lease.LeaseId,
                 lease.Fence,
                 lease.AuthorityEpoch,
-                lease.InstanceId);
+                lease.InstanceId,
+                RunnerReleaseIdentity.DescribeWorker(workerSlot.WorkerReleaseId, workerSlot.WorkerBinaryPath));
             var adopted = await TryReRegisterAttemptAsync(
                 reportedAttempt,
                 context,

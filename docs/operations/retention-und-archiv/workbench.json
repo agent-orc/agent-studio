@@ -42,5 +42,10 @@
       "reviewedBy": "AGT-2898",
       "note": "R1 through R4 are delivered by AGT-2743 through AGT-2746 and archived on the board; develop contains the retention engine, Task Server API and scheduler, admin UI, S3 target, integrity checks, and operator documentation."
     }
-  ]
+  ],
+  "tags": [
+    "retention",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -240,7 +240,8 @@ req.on('error', e => console.log('ERR', e.message));
 req.write(body); req.end();
 ```
 
-A 200 with `{"id":"..."}` means success. A 409 with `"Job already exists or
+A 200 with `{"id":"...","taskKey":"...","routing":...}` means success; `taskKey`
+is the card key to address it by. A 409 with `"Job already exists or
 invalid input"` is the most common failure; nine times out of ten the cause is
 the `watchPath` not matching `/api/watch-paths`.
 
@@ -316,7 +317,10 @@ Notes:
 
 Use this when a hot bug needs to be picked up before the existing queue, but
 the task is already in `2-ready` or `0-backlog`. The state machine handles the
-atomic reorder on disk.
+atomic reorder on disk. Cards with a pending follow-up stay ahead of the
+promoted card. To set an exact head order, send the whole lane to
+`POST /api/tasks/reorder`, or use `studio-op top KEY...`. Read the resulting
+dispatch order with `GET /api/tasks/ready-queue?project=<name>`, not with the board.
 
 Reference: [`scripts/move-to-top.js`](scripts/move-to-top.js).
 

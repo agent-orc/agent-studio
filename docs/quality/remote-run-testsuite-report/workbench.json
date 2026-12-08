@@ -4,11 +4,11 @@
   "title": "Remote Run Infrastructure Test Report",
   "summary": "Clickable offline acceptance matrix, phase timelines, injected incidents, recovery outcomes, exact revisions, and raw evidence from deterministic validated run-result fixtures.",
   "entrypoint": "index.html",
-  "status": "documented",
+  "status": "archived",
   "phase": "testing",
-  "updatedAt": "2026-08-11T14:45:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",
-  "statusReason": "The 2026-07-29 remote-run acceptance report is validated and complete; AGT-2200 and AGT-2398 are archived.",
+  "statusReason": "Fixed acceptance report of 29 July 2026, already reviewed as historical; a dated report is archived as routine (AGT-4743) (2026-12-06, AGT-4757).",
   "sourceTaskKeys": [
     "AGT-2200",
     "AGT-2398"
@@ -36,5 +36,11 @@
       "reviewedBy": "AGT-2801",
       "note": "Historical under AGT-W55 D2: the 2026-07-29 remote-run acceptance report is a fixed dated report and needs no artefact; confirmed 2026-09-14 while consolidating AGT-W59 Gates."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "testing",
+    "evidence"
+  ],
+  "taggingStatus": "tagged"
 }

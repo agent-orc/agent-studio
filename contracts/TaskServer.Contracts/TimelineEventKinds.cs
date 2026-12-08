@@ -80,6 +80,23 @@ public static class TimelineEventKinds
     public const string CommitSubjectKeyAttributionRepaired = "commit_subject_key_attribution_repaired";
     /// <summary>An operator move fenced a remote attempt while retaining its work as reference.</summary>
     public const string RunAttemptRevoked = "run_attempt_revoked";
+    /// <summary>
+    /// AGT-4774: an operator moved a card to Ready while its earlier run attempt
+    /// still owns a pending completion. The move is allowed; remote dispatch
+    /// skips the card until the server acknowledges that completion.
+    /// </summary>
+    public const string ReadyWithPendingCompletion = "ready_with_pending_completion";
+    /// <summary>
+    /// AGT-4790: a run attempt's completion stayed pending longer than the
+    /// threshold. Written once per attempt with the operator-feed alarm.
+    /// </summary>
+    public const string CompletionPendingOverdue = "completion_pending_overdue";
+    /// <summary>
+    /// AGT-4790: a pending completion was settled from server evidence (an
+    /// operator action or a matching runner replay) without a lane move, or a
+    /// never-terminal attempt was closed without a result.
+    /// </summary>
+    public const string RunCompletionRecovered = "run_completion_recovered";
     /// <summary>An operator withdrew a card from an active batch before moving its lane.</summary>
     public const string BatchWithdrawn = "batch_withdrawn";
     /// <summary>A remote result awaits an operator decision because its brief is older.</summary>
@@ -190,6 +207,19 @@ public static class TimelineEventKinds
     public const string BriefChanged = "brief_changed";
     /// <summary>An owner requested a content-only review of the current brief.</summary>
     public const string ContentReviewRequested = "content_review_requested";
+    /// <summary>AGT-4727: the brief check found no problem; the card stays in Ready.</summary>
+    public const string BriefCheckPassed = "brief_check_passed";
+    /// <summary>AGT-4727: the brief check recorded findings; details carry the checklist items.</summary>
+    public const string BriefCheckFindings = "brief_check_findings";
+    /// <summary>
+    /// AGT-4727: the brief check failed or timed out and the card runs anyway.
+    /// The feed records the same failure with the topic <c>brief-check-unavailable</c>.
+    /// </summary>
+    public const string BriefCheckUnavailable = "brief_check_unavailable";
+    /// <summary>AGT-4727: an owner or operator chose "run anyway" despite findings.</summary>
+    public const string BriefCheckReleased = "brief_check_released";
+    /// <summary>AGT-4727: an owner or operator exempted the card from the brief check.</summary>
+    public const string BriefCheckSkipped = "brief_check_skipped";
     /// <summary>
     /// AGT-3467: the settlement journal of the card's current review reads as
     /// repair, so completion has no content verdict. Written once per review
@@ -249,12 +279,24 @@ public static class TimelineEventKinds
     /// </summary>
     public const string TaskReleased = "task_released";
 
+    /// <summary>
+    /// AGT-4782: an operator parked the card out of dispatch in its lane, or
+    /// unparked it. <see cref="TimelineEvent.Details"/> carries <c>parked</c>,
+    /// the lane and the reason.
+    /// </summary>
+    public const string OperatorParked = "operator_parked";
+
     /// <summary>A repository package release containing this card was pushed.</summary>
     public const string PackageReleased = "package_released";
     /// <summary>The task's lane changed (any move).</summary>
     public const string LaneChanged = "lane_changed";
     /// <summary>An owner tried to move a card, but the transition refused it with a reason.</summary>
     public const string OwnerMoveRefused = "owner_move_refused";
+    /// <summary>
+    /// AGT-4743: an operator asked the Owner to archive a card whose delivery
+    /// is not integrated; the Owner confirms it on the card.
+    /// </summary>
+    public const string ArchiveRequested = "archive_requested";
     /// <summary>
     /// Another card was folded into this one via the consolidation API
     /// (sibling task). The merge endpoint mirrors the secondary's

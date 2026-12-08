@@ -238,7 +238,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     : RunnerCapabilityProbe.ReviewRegistrationCapabilities(options)]
                 : [
                     Contract.ReviewCapabilities.CodingExecutor,
-                    .. (options.PostMergeEnabled ? new[] { Contract.CapabilityProtocol.CodingPostMerge } : []),
+                    .. (options.PostMergeEnabled && PostMergeEnvelopeRefusal is null ? new[] { Contract.CapabilityProtocol.CodingPostMerge } : []),
                     "claim",
                     "events",
                     "artifacts",
@@ -438,6 +438,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     public bool UsesHostOrchestrator => _useV1 && _supportsHostOrchestrator;
     internal bool HasAcceptedHostWork(string taskKey)
         => _hostAcceptedWork.ContainsKey(taskKey);
+    internal string? PostMergeEnvelopeRefusal { get; set; }
+    internal string? PostMergeAdmissionRefusal { get; set; }
+
     internal string RunnerInstanceId => _runnerInstanceIdOverride
                                         ?? $"{_options?.Hostname ?? Environment.MachineName}:{Environment.ProcessId}";
     internal int HostMaxParallelism => Math.Clamp(
@@ -584,9 +587,11 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     ContextMode: route.CleanContext ? CodingAgentRunner.Model.CliContextModes.Clean : null,
                     FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
                     StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds,
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(acceptance.CommitCoAuthor),
                     LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode, TaskSummary: acceptance.Task.Summary)
                 : new RunSpecDto(FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
                     StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds,
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(acceptance.CommitCoAuthor),
                     LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode, TaskSummary: acceptance.Task.Summary),
             FreshRunReason: acceptance.MechanicalDelta is null
                 ? acceptance.MechanicalFreshRoute?.Reason : null,
@@ -845,6 +850,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             // v1 plane, so a ceiling changed in Studio takes effect on the next
             // poll without restarting the daemon.
             AdoptCentralMaxParallelism(legacy.DesiredMaxParallelism);
+            AdoptClaimLoadThreshold(legacy.ClaimLoadThreshold);
             return legacy;
         }
 
@@ -913,6 +919,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             RunSpec: !route.HasRoute && claim.MechanicalFreshRoute is null && claim.FollowUp is null
                 ? new RunSpecDto(BriefVersion: claim.Run.BriefVersion, TaskTitle: claim.Task.Title,
                     StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds,
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(claim.CommitCoAuthor),
                     LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode, TaskSummary: claim.Task.Summary)
                 : new RunSpecDto(
                     route.CliType,
@@ -923,6 +930,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     BriefVersion: claim.Run.BriefVersion,
                     TaskTitle: claim.Task.Title,
                     StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds,
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(claim.CommitCoAuthor),
                     LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode, TaskSummary: claim.Task.Summary),
             ContinuationBaseRef: claim.ContinuationBaseRef,
             ContinuationBaseSha: claim.ContinuationBaseSha,
@@ -1482,6 +1490,31 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                ?? throw new TaskServerException(500, "Empty review report response.");
     }
 
+    /// <summary>
+    /// AGT-4753: the stored green verification receipts for these keys, read
+    /// under the attempt's review lease.
+    /// </summary>
+    public async Task<Contract.ReviewVerifyReceiptLookupResponse> LookupReviewVerifyReceiptsAsync(
+        string attemptId,
+        Contract.ReviewVerifyReceiptLookupRequest request,
+        CancellationToken ct)
+        => await PostJsonAsync<Contract.ReviewVerifyReceiptLookupRequest, Contract.ReviewVerifyReceiptLookupResponse>(
+               $"/api/v1/reviews/attempts/{Uri.EscapeDataString(attemptId)}/verify-receipts/lookup",
+               request,
+               ct)
+           ?? throw new TaskServerException(500, "Empty verification receipt lookup response.");
+
+    /// <summary>AGT-4753: publishes the attempt's executed verification results under its review lease.</summary>
+    public async Task<Contract.ReviewVerifyReceiptPublishResponse> PublishReviewVerifyReceiptsAsync(
+        string attemptId,
+        Contract.ReviewVerifyReceiptPublishRequest request,
+        CancellationToken ct)
+        => await PostJsonAsync<Contract.ReviewVerifyReceiptPublishRequest, Contract.ReviewVerifyReceiptPublishResponse>(
+               $"/api/v1/reviews/attempts/{Uri.EscapeDataString(attemptId)}/verify-receipts",
+               request,
+               ct)
+           ?? throw new TaskServerException(500, "Empty verification receipt publish response.");
+
     public async Task<Contract.ReviewCleanupResponse> CleanupReviewAsync(
         string attemptId,
         Contract.ReviewCleanupRequest request,
@@ -1785,6 +1818,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             ct);
         _advertisementRoundTripMs = Math.Round(roundTrip.Elapsed.TotalMilliseconds, 1);
         AdoptRoleMaxParallelism(snapshot?.RoleMaxParallelism);
+        AdoptClaimLoadThreshold(snapshot?.ClaimLoadThreshold);
         if (snapshot is not null)
         {
             foreach (var sent in capabilities.Where(item => item.Category == "model-acceptance"))

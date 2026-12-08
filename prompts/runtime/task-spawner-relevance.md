@@ -64,17 +64,23 @@ exactly one decision sentinel:
 ```
 
 If — and only if — `relevant=yes`, also add the generated follow-up task in
-these two sections:
+these three sections, written by the card-writing guide at the end of this
+prompt:
 
 ```
 ### SPAWN_TITLE
 <one concise, imperative title for the follow-up task, no key prefix>
 
+### SPAWN_SUMMARY
+<three to five sentences for people: what the follow-up delivers, why, which
+boundary applies and what follows>
+
 ### SPAWN_PROMPT
-<a complete, self-contained task prompt for the target project's agent:
-what changed in the source project, what the target project should now do
-about it, and concrete acceptance criteria. Do not assume the target agent can
-see the source repository — describe the change in enough detail to act on.>
+<a complete, self-contained agent brief for the target project's agent with
+the sections Goal, Why, Do, Not in this card and Acceptance: what changed in
+the source project, what the target project should now do about it, and
+concrete acceptance criteria. Do not assume the target agent can see the
+source repository — describe the change in enough detail to act on.>
 ```
 
 Then end with `[[TASK_DONE]]` on its own line.
