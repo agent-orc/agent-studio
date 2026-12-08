@@ -280,6 +280,12 @@ export interface ClaimLoadGate {
   sustainedSeconds: number;
   since: string | null;
   activeSlots: number;
+  /** AGT-4234: why a closed gate is closed; absent from older runners means load. */
+  reason?: 'load' | 'memory-available' | 'memory-pressure' | null;
+  memoryAvailableBytes?: number | null;
+  minimumMemoryAvailableBytes?: number | null;
+  memoryPressureAvg10?: number | null;
+  maximumMemoryPressureAvg10?: number | null;
 }
 
 export interface ReviewPlaneBudget {

@@ -467,6 +467,14 @@ coding hosts with free capacity. It can issue placement-only grants when a
 connected gate can take work from a busy coding host. A coding host already
 handling a suite requests placement-only grants for other eligible projects
 so it can observe their windows even when the gate is offline.
+On the coding host a suite starts only while at most half of its coding slots
+are in use (`PostMergeCodingShare.MaximumBusyShare`, AGT-4234). Above that share
+the run waits also when its window is due, logs
+`post-merge waiting: coding slots 6/8 in use, above the post-merge share of 50%`,
+and reports that sentence as the window's admission reason. Its test commands
+run with one worker's memory ceiling (`memory.max`, `memory.high`, no swap) in
+addition to the CPU ceiling; see the worker envelope in the
+[runner host guide](../../operations/setup/linux-runner-host.md).
 When placement sends a due window back to coding capacity, an active local
 nightly yields its slot. The next poll handles windows before recovering the
 nightly from its journal. Placement on a connected gate lets the nightly
