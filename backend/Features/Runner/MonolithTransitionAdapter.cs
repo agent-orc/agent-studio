@@ -154,6 +154,9 @@ public static class MonolithTransitionAdapter
     internal static bool OwnsIntegrationConflict(ConflictOwner? owner, string cardId, string attemptId, long fence)
         => IntegrationConflictPolicy.Owns(owner, cardId, attemptId, fence);
 
+    internal static bool MaySettlePublishedRepair(string originalLane, bool originalDeliveryContained)
+        => IntegrationConflictPolicy.MaySettlePublishedRepair(originalLane, originalDeliveryContained);
+
     public static int DispatchWaveOrder(int requested, int allocated, string? wave)
         => DispatchWavePolicy.InitialOrder(requested, allocated, wave);
     public static bool DispatchNeedsWave(int count) => DispatchWavePolicy.NeedsWave(count);
