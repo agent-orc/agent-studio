@@ -182,7 +182,7 @@ internal sealed class DurableAgentProcess
             WorkingDirectory = spec.WorkingDirectory,
         };
         foreach (var argument in launch.Arguments) start.ArgumentList.Add(argument);
-        ApplyWorkerEnvironment(start.Environment, spec.CliType);
+        ApplyWorkerEnvironment(start.Environment, spec.CliType, WorkerAttemptTemp.Ensure(workerDirectory));
         if (physicalGrant is not null) cgroup!.VerifyEffective(physicalGrant);
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("Failed to start the detached runner worker.");
@@ -209,12 +209,19 @@ internal sealed class DurableAgentProcess
     /// MSBuild server here reaches every build the agent starts, which is the
     /// only place the runner can fence it: the agent writes its own
     /// <c>dotnet</c> command lines.</para>
+    ///
+    /// <para>Temp folder (AGT-4745): <paramref name="tempPath"/> replaces the
+    /// inherited <c>TMPDIR</c>, so the Roslyn compiler server's pipe, and with it
+    /// the server, belongs to this worker's cgroup. See
+    /// <see cref="WorkerAttemptTemp"/>.</para>
     /// </summary>
     internal static void ApplyWorkerEnvironment(
         IDictionary<string, string?> environment,
-        string? cliType)
+        string? cliType,
+        string? tempPath = null)
     {
         WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(environment, cliType);
+        if (tempPath is not null) environment["TMPDIR"] = tempPath;
     }
 
     /// <summary>
@@ -545,6 +552,10 @@ internal sealed class DurableAgentProcess
         // would race the teardown and be counted as a leftover it killed.
         if (shutdownBuildServers)
             WorkerBuildServerHygiene.ShutdownBuildServers(message => Append("system", message));
+        // AGT-4745: the compiler server's socket lives here; the daemon's slot
+        // cleanup removes it again if the worker never got this far.
+        if (shutdownBuildServers && !WorkerAttemptTemp.Remove(directory))
+            Append("system", "[runner] worker temp directory could not be removed yet");
 
         var result = new DetachedJobResult(
             processResult.ExitCode,
