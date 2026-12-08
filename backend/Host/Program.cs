@@ -806,6 +806,9 @@ builder.Services.AddSingleton<AgentStudio.Deploy.InstanceDeployService>();
 if (!publicDemoExecutionProfile && !builder.Environment.IsEnvironment("Test") && !builder.Environment.IsEnvironment("Testing"))
     builder.Services.AddHostedService<AgentStudio.Deploy.InstanceDeployWorker>();
 builder.Services.AddSingleton<AgentStudio.Deploy.DeployService>();
+builder.Services.AddSingleton<AgentStudio.Deploy.ProductStateService>();
+if (!publicDemoExecutionProfile && !builder.Environment.IsEnvironment("Test") && !builder.Environment.IsEnvironment("Testing"))
+    builder.Services.AddHostedService<AgentStudio.Deploy.ProductStateWorker>();
 builder.Services.AddSingleton<AgentStudio.Deploy.DeploySecretReadiness>();
 builder.Services.AddSingleton<AgentStudio.QualityStudio.QualityReleaseRangeVerdictClient>();
 builder.Services.AddSingleton<AgentStudio.Deploy.ReleaseCandidateGate>();
@@ -1888,6 +1891,7 @@ builder.Services.AddSingleton<AgentStudio.Areas.AreaRegistryService>();
 builder.Services.AddSingleton<AgentStudio.Areas.AreaGlossaryService>();
 builder.Services.AddSingleton<WorkbenchTagService>();
 builder.Services.AddSingleton<WorkbenchLifecycleService>();
+builder.Services.AddSingleton<DossierAuthoringService>();
 builder.Services.AddSingleton<AgentStudio.Proposals.ProjectProposalService>();
 builder.Services.AddSingleton<AgentStudio.Proposals.ProjectProposalDraftingService>();
 // Wiki-grading maintenance run (AGT-2051): the maintenance-model default (its own

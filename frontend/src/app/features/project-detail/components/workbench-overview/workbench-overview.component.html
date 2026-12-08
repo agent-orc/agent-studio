@@ -69,6 +69,7 @@
               @for (item of decisionPending(); track item.projectName + ':' + item.workbench.id) {
                 <app-workbench-overview-card mode="decision" [item]="item"
                   [references]="referenceStatuses(item)" [referencesLoading]="referenceStatusesLoading()"
+                  [productState]="productState(item)"
                   [excerptExpanded]="excerptExpanded(item)" [excerptCanExpand]="excerptCanExpand(item)"
                   (openRequested)="open(item)"
                   (excerptToggleRequested)="toggleExcerpt(item)" />
@@ -86,7 +87,7 @@
                       aria-controls="workbench-overview-active-list"
                       (click)="toggleSection('current', currentHeader, 'workbench-overview-active-list')">
                 <app-disclosure-marker class="workbench-overview__section-chevron" [open]="sectionExpanded('current')" />
-                <div><h2>Current</h2><p>Active work and accepted delivery, ordered by latest movement.</p></div>
+                <div><h2>Current</h2><p>Drafts, active work and accepted delivery, ordered by latest movement.</p></div>
                 <span data-testid="workbench-overview-active-count"><app-count-badge [value]="current().length" /></span>
               </button>
             </header>
@@ -95,6 +96,7 @@
               @for (item of current(); track item.projectName + ':' + item.workbench.id) {
                 <app-workbench-overview-card mode="current" [item]="item"
                   [references]="referenceStatuses(item)" [referencesLoading]="referenceStatusesLoading()"
+                  [productState]="productState(item)"
                   [excerptExpanded]="excerptExpanded(item)" [excerptCanExpand]="excerptCanExpand(item)"
                   (openRequested)="open(item)" (excerptToggleRequested)="toggleExcerpt(item)" />
               }
@@ -153,6 +155,7 @@
                 <div id="workbench-overview-completed-list" class="workbench-overview__history-list" data-testid="workbench-overview-completed-list">
                   @for (item of documented(); track item.projectName + ':' + item.workbench.id) {
                     <app-workbench-overview-card mode="history" [item]="item"
+                      [productState]="productState(item)"
                       [excerptExpanded]="excerptExpanded(item)" [excerptCanExpand]="excerptCanExpand(item)"
                       (openRequested)="open(item)" (excerptToggleRequested)="toggleExcerpt(item)" />
                   } @empty { <p class="workbench-overview__history-empty">No documented items.</p> }

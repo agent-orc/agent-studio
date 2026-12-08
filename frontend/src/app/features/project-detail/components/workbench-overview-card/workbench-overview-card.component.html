@@ -17,9 +17,17 @@
             [attr.title]="project().displayName" [attr.aria-label]="'Project ' + project().displayName">
         <i aria-hidden="true"></i>{{ project().shortCode || project().displayName }}
       </span>
+      @if (kindLabel(); as kind) {
+        <span class="workbench-overview__kind" [attr.data-kind]="item().workbench.kind"
+              [attr.data-testid]="'workbench-overview-kind-' + item().projectName + '-' + item().workbench.id">{{ kind }}</span>
+      }
       <app-status-indicator class="workbench-overview__status" [attr.data-status]="item().workbench.status"
                             [tone]="statusTone()" [label]="statusLabel()" [compact]="true"
                             [testId]="'workbench-overview-status-' + item().projectName + '-' + item().workbench.id" />
+      @if (productState(); as state) {
+        <sui-product-state-badge [value]="state" [compact]="true"
+                                 [testId]="'workbench-overview-product-state-' + item().projectName + '-' + item().workbench.id" />
+      }
       @if (item().workbench.taggingStatus === 'tagged') {
         <span class="workbench-overview__tagging" data-testid="workbench-tagging-status">
           Auto-tagged

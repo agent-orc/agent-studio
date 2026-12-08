@@ -4,12 +4,13 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 using Xunit.Abstractions;
 
 namespace AgentRunner.Tests;
 
-// clock-independent: sample and answer timestamps only reach fake servers; the gate reads the daemon's own clock.
+// clock-independent: sample timestamps meet only the fixture clocks (policy `now` and the daemon's fake admission clock).
 
 /// <summary>
 /// AGT-4781: on 6 December 2026 the claim load threshold of runner-01 was
@@ -63,14 +64,14 @@ public sealed class CentralClaimLoadThresholdTests(ITestOutputHelper output) : I
         var gate = new ReviewLoadGateObservation();
         Assert.Null(gate.Snapshot(1.5, ClaimLoadThresholds.Bootstrap, Start));
 
-        gate.Observe(ReviewSlotAdmissionPolicy.Decide(Sample(1.8), 0, 2, 1.5), 0, Start);
+        gate.Observe(ReviewSlotAdmissionPolicy.Decide(Sample(1.8), 0, 2, 1.5, now: Start), 0, Start);
         // A slot or disk decision carries no load and leaves the gate as it was.
         gate.Observe(new ReviewSlotAdmissionDecision(false, "slot ceiling reached (2/2)", null), 2, Start.AddSeconds(30));
         var closed = gate.Snapshot(1.5, ClaimLoadThresholds.Bootstrap, Start.AddSeconds(60));
         Assert.Equal(new ClaimLoadGateDto("closed", 1.8, 1.5, 60, Start, 0, ClaimLoadThresholds.Bootstrap), closed);
 
         // The central threshold reopens it from the next decision.
-        gate.Observe(ReviewSlotAdmissionPolicy.Decide(Sample(1.8), 0, 2, 2.0), 0, Start.AddSeconds(90));
+        gate.Observe(ReviewSlotAdmissionPolicy.Decide(Sample(1.8), 0, 2, 2.0, now: Start), 0, Start.AddSeconds(90));
         Assert.Equal(new ClaimLoadGateDto("open", 1.8, 2.0, 0, Start.AddSeconds(90), 0, ClaimLoadThresholds.Central),
             gate.Snapshot(2.0, ClaimLoadThresholds.Central, Start.AddSeconds(100)));
     }
@@ -134,7 +135,16 @@ public sealed class CentralClaimLoadThresholdTests(ITestOutputHelper output) : I
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         // 4.51 load per core, the value of the 6 December gate line.
         var daemon = new RemoteRunnerDaemon(options, client, logs.Enqueue,
-            telemetryProbe: (active, _) => Sample(4.51, active));
+            telemetryProbe: (active, _) => Sample(4.51, active))
+        {
+            // AGT-4216: fresh admission checks sample age, quota, disk and envelope;
+            // fix them so the shared host's cgroup, load and disk cannot decide.
+            AdmissionClock = new FakeTimeProvider(new DateTimeOffset(Start)),
+            AdmissionRoleQuotaProbe = () => 4,
+            AdmissionDiskProbe = () => new(HostDiskPressureLevel.Healthy, "fixture disk", null),
+            AdmissionEnvelopeProbe = () => WorkerResourceEnvelope.Compute(4, options.HostCodingSlots,
+                options.HostReviewSlots, options.WorkerCpuBurst),
+        };
         var run = daemon.RunAsync(stop.Token);
         try
         {

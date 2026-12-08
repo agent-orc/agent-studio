@@ -32,6 +32,7 @@ import { WorkbenchDecisionPanelComponent } from '../workbench-decision-panel/wor
 import { focusLost } from '../workbench-decision-panel/workbench-decision-focus.util';
 import { WorkbenchReviewTagComponent } from '../workbench-review-tag/workbench-review-tag.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { DocumentProductStateComponent } from '../document-product-state/document-product-state.component';
 
 import {
   conceptCardKeys,
@@ -55,6 +56,7 @@ const MAX_INLINE_TASKS = 8;
     WorkbenchDecisionPanelComponent,
     WorkbenchReviewTagComponent,
     StatusIndicatorComponent,
+    DocumentProductStateComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workbench-viewer-header.component.html',

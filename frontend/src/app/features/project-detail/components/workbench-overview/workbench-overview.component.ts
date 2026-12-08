@@ -28,6 +28,8 @@ import { WorkbenchOverviewViewStateService } from './workbench-overview-view-sta
 import { BoardFiltersService } from '../../../board/state/board-filters.service';
 import { TagFiltersComponent } from '../../../../components/tag-filters/tag-filters.component';
 import type { WorkbenchOverview, WorkbenchOverviewItem } from '../../../../models/project-docs.model';
+import type { ProductStateValue } from '@studio/ui';
+import { ProductStateService } from '../../../../services/product-state.service';
 @Component({
   selector: 'app-workbench-overview',
   standalone: true,
@@ -54,6 +56,7 @@ export class WorkbenchOverviewComponent {
   private readonly hub = inject(JobsHubClient);
   private readonly tasks = inject(TaskService);
   private readonly sectionState = inject(DossierSectionStateService);
+  private readonly productStates = inject(ProductStateService);
   private readonly destroyRef = inject(DestroyRef);
   readonly viewState = inject(WorkbenchOverviewViewStateService);
   private refreshHandle: ReturnType<typeof setTimeout> | null = null;
@@ -65,6 +68,8 @@ export class WorkbenchOverviewComponent {
   readonly expandedExcerptKeys = signal<ReadonlySet<string>>(new Set());
   readonly referenceStatusesByItem = signal<ReadonlyMap<string, readonly TaskReferenceStatus[]>>(new Map());
   readonly referenceStatusesLoading = signal(false);
+  /** Product state per document (AGT-4785), one batched read per project. */
+  readonly productStatesByItem = signal<ReadonlyMap<string, ProductStateValue>>(new Map());
 
   readonly filteredItems = computed(() => this.viewState.filter(
     (this.overview()?.items ?? []).filter(item => [...this.tagFilters.activeTagFilter()]
@@ -75,7 +80,9 @@ export class WorkbenchOverviewComponent {
   readonly hasActiveFilters = computed(() => this.viewState.hasActiveState()
     || this.tagFilters.activeTagFilter().size > 0);
   readonly decisionPending = computed(() => this.sortedItemsWithStatus('decision-pending'));
+  // AGT-4761: drafts stand with the current Dossiers, marked by their Draft status.
   readonly current = computed(() => this.viewState.sort([
+    ...this.filteredItemsWithStatus('draft'),
     ...this.filteredItemsWithStatus('active'),
     ...this.filteredItemsWithStatus('decided'),
   ], item => this.statusLabel(item)));
@@ -102,7 +109,7 @@ export class WorkbenchOverviewComponent {
       if (!items) return;
       untracked(() => {
         this.sectionState.observeItems(scope, 'needs-decision', countStatus(items, 'decision-pending'));
-        this.sectionState.observeItems(scope, 'current', countStatus(items, 'active', 'decided'));
+        this.sectionState.observeItems(scope, 'current', countStatus(items, 'draft', 'active', 'decided'));
         this.sectionState.observeItems(scope, 'needs-attention', countStatus(items, 'invalid'));
         this.sectionState.observeItems(scope, 'history', countStatus(items, 'documented', 'archived'));
         this.sectionState.observeItems(scope, 'documented', countStatus(items, 'documented'));
@@ -155,6 +162,9 @@ export class WorkbenchOverviewComponent {
     if (expanded && content?.contains(document.activeElement)) header.focus();
     this.sectionState.setExpanded(this.sectionScope(), section, !expanded);
   }
+  productState(item: WorkbenchOverviewItem): ProductStateValue | null {
+    return this.productStatesByItem().get(this.itemKey(item)) ?? null;
+  }
   referenceStatuses(item: WorkbenchOverviewItem): readonly TaskReferenceStatus[] {
     return this.referenceStatusesByItem().get(this.itemKey(item)) ?? [];
   }
@@ -188,6 +198,7 @@ export class WorkbenchOverviewComponent {
       this.overview.set(null);
       this.referenceStatusesByItem.set(new Map());
       this.referenceStatusesLoading.set(false);
+      this.productStatesByItem.set(new Map());
     }
     this.docs.getWorkbenchOverview(projectName).subscribe({
       next: overview => {
@@ -195,6 +206,7 @@ export class WorkbenchOverviewComponent {
         this.overview.set(overview);
         this.loading.set(false);
         this.hydrateReferenceStatuses(overview, generation);
+        this.hydrateProductStates(overview, generation);
       },
       error: () => {
         if (generation !== this.requestGeneration) return;
@@ -206,12 +218,38 @@ export class WorkbenchOverviewComponent {
     });
   }
 
+  /** One product-state read per project for all its valid documents; a failed read leaves its badges out. */
+  private hydrateProductStates(overview: WorkbenchOverview, generation: number): void {
+    const idsByProject = new Map<string, string[]>();
+    for (const item of overview.items) {
+      if (!item.workbench.valid) continue;
+      const ids = idsByProject.get(item.projectName) ?? [];
+      ids.push(item.workbench.id);
+      idsByProject.set(item.projectName, ids);
+    }
+    for (const [project, ids] of idsByProject) {
+      this.productStates.read(project, { documents: ids }).subscribe({
+        next: response => {
+          if (generation !== this.requestGeneration) return;
+          this.productStatesByItem.update(current => {
+            const next = new Map(current);
+            for (const entry of response.documents) {
+              if (entry.state !== 'unknown') next.set(`${project}:${entry.subject}`, entry);
+            }
+            return next;
+          });
+        },
+        error: () => undefined,
+      });
+    }
+  }
+
   private hydrateReferenceStatuses(overview: WorkbenchOverview, generation: number): void {
     const keysByItem = new Map<string, string[]>();
     const allKeys: string[] = [];
     const seen = new Set<string>();
     for (const item of overview.items) {
-      if (!['decision-pending', 'active', 'decided'].includes(item.workbench.status)) continue;
+      if (!['decision-pending', 'draft', 'active', 'decided'].includes(item.workbench.status)) continue;
       const keys = uniqueKeys(item.workbench.linkedTaskKeys ?? [
         ...(item.workbench.documentation?.references.map(reference => reference.key) ?? []),
         ...(item.workbench.relatedTaskKeys ?? []),

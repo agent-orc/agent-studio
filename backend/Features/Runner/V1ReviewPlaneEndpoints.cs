@@ -1464,8 +1464,14 @@ public static class V1ReviewPlaneEndpoints
             var pendingReviewOccurrence = priorReviewOccurrence is not null
                 && priorReviewOccurrence.Status is ("pending" or "leased" or "applying")
                 && orchestration.GetOccurrence(priorReviewOccurrence.RunId)?.Shadow == false;
-            if (MonolithTransitionSwitch.For(configuration, "ReviewReport") == OrchestrationExecutionMode.Engine
-                || pendingReviewOccurrence)
+
+            var useEngine = MonolithTransitionSwitch.For(configuration, "ReviewReport") == OrchestrationExecutionMode.Engine
+                || pendingReviewOccurrence;
+            var oversizeFallback = false;
+        PrepareSettlement:
+            // A size refusal occurs before the authority write. Prepare the replacement
+            // through the same route so the budget, continuation and verdict all agree.
+            if (useEngine)
             {
                 if (reviewTask is null)
                     return Results.NotFound(new Contract.ApiError("task-not-found", "Review task was not found."));
@@ -1499,7 +1505,9 @@ public static class V1ReviewPlaneEndpoints
                 var engineDiagnosis = acceptedReplay ? null
                     : RepeatedReviewDiagnosis(authority, reviewTask, currentReview, request);
                 if (engineDiagnosis is not null) request = request with { Summary = engineDiagnosis.Summary };
-                var engineReportHash = RemoteReviewSettlementJournal.Hash(request);
+                var engineReportHash = acceptedReplay && priorReport is { Version: >= RemoteReviewSettlementJournal.CurrentVersion }
+                    ? RemoteReviewSettlementJournal.ReportHash(priorReport)
+                    : RemoteReviewSettlementJournal.Hash(request);
                 var engineSettleRequest = new SettleReviewAttemptRequest(
                     new AttemptWriteReference(attemptId, request.Fence, request.AuthorityEpoch,
                         request.IdempotencyKey), request.Workspace.ActualHead, engineOutcome,
@@ -1534,15 +1542,27 @@ public static class V1ReviewPlaneEndpoints
                         reviewTask.ProjectName, reviewTask.Id),
                     DeliveredRounds: ReviewRoundBudgetStore.Read(reviewTask.FolderPath, rounds),
                     MaximumDeliveredRounds: settings.Get(reviewTask.ProjectName).MaxDeliveredReviewRounds);
-                var existingOccurrence = orchestration.GetByIdempotencyKey(reviewOccurrenceKey);
-                var occurrence = existingOccurrence is { Status: not "cancelled" }
-                    ? existingOccurrence
-                    : orchestration.Create(reviewTask.ProjectName, reviewTask.Id,
-                        Contract.OrchestrationStage.ReviewDecision,
-                        JsonSerializer.Serialize(payload, Json),
-                        reviewOccurrenceKey,
-                        reviewTask.State, attemptId, request.Fence, request.AuthorityEpoch,
-                        claimable: false, profile: "ReviewReport");
+                Contract.OrchestrationRunDto GetOrCreateOccurrence(bool replaceUnactivated = false)
+                {
+                    var existing = orchestration.GetByIdempotencyKey(reviewOccurrenceKey);
+                    if (replaceUnactivated && existing is { Status: "pending" })
+                    {
+                        // A server interrupted before settling may have prepared an
+                        // occurrence for the original report on an older release.
+                        orchestration.CancelUnactivated(existing.RunId, "review-report-oversize");
+                        existing = orchestration.GetByIdempotencyKey(reviewOccurrenceKey);
+                    }
+                    return existing is { Status: not "cancelled" }
+                        ? existing
+                        : orchestration.Create(reviewTask.ProjectName, reviewTask.Id,
+                            Contract.OrchestrationStage.ReviewDecision,
+                            JsonSerializer.Serialize(payload, Json),
+                            reviewOccurrenceKey,
+                            reviewTask.State, attemptId, request.Fence, request.AuthorityEpoch,
+                            claimable: false, profile: "ReviewReport");
+                }
+
+                Contract.OrchestrationRunDto? occurrence = null;
                 AttemptWriteResult engineSettled;
                 try
                 {
@@ -1576,15 +1596,25 @@ public static class V1ReviewPlaneEndpoints
                                 // A competing or rejected replay cannot replace it.
                                 if (authority.GetReview(attemptId)?.Reports.Any(item =>
                                         item.AuthorityStatus == AttemptWriteStatus.Accepted) != true)
+                                {
+                                    occurrence = GetOrCreateOccurrence(oversizeFallback);
                                     CompletionContentEvidence.WriteAdmission(reviewTask.FolderPath, attemptId,
                                         request, engineReportHash, contentBudget?.RoundBudget.ContentAdmissions, occurrence.RunId,
                                         currentReview.Subject.Plan?.BriefSha256);
+                                }
                                 return authority.SettleReview(engineSettleRequest);
                             });
                 }
+                catch (RemoteReviewSettlementSizeException)
+                {
+                    if (oversizeFallback) return OversizeReviewIdentity();
+                    request = OversizeReviewReport(request, logger, attemptId);
+                    oversizeFallback = true;
+                    goto PrepareSettlement;
+                }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
-                    if (authority.GetReview(attemptId)?.Reports.Any(item =>
+                    if (occurrence is not null && authority.GetReview(attemptId)?.Reports.Any(item =>
                             item.AuthorityStatus == AttemptWriteStatus.Accepted
                             && item.IdempotencyKey == request.IdempotencyKey) != true)
                     {
@@ -1600,21 +1630,21 @@ public static class V1ReviewPlaneEndpoints
                 }
                 if (RemoteReviewSettlementJournal.IsIdempotencyConflict(engineSettled))
                 {
-                    orchestration.CancelUnactivated(occurrence.RunId, "review-settlement-rejected");
-                    EngineDecisionWaitMarker.Clear(reviewTask.FolderPath, occurrence.RunId);
-                    scanner.InvalidateCache();
-                    scanner.PublishCoreFromKnownFolder(reviewTask.FolderPath);
                     return Results.Conflict(new Contract.ApiError("idempotency-conflict",
                         "The review report key is bound to a different payload."));
                 }
                 if (!engineSettled.Accepted || engineSettled.ReviewAttempt is null)
                 {
-                    orchestration.CancelUnactivated(occurrence.RunId, "review-settlement-rejected");
-                    EngineDecisionWaitMarker.Clear(reviewTask.FolderPath, occurrence.RunId);
-                    scanner.InvalidateCache();
-                    scanner.PublishCoreFromKnownFolder(reviewTask.FolderPath);
+                    if (occurrence is not null)
+                    {
+                        orchestration.CancelUnactivated(occurrence.RunId, "review-settlement-rejected");
+                        EngineDecisionWaitMarker.Clear(reviewTask.FolderPath, occurrence.RunId);
+                        scanner.InvalidateCache();
+                        scanner.PublishCoreFromKnownFolder(reviewTask.FolderPath);
+                    }
                     return AttemptError(engineSettled);
                 }
+                occurrence ??= GetOrCreateOccurrence();
                 try
                 {
                     ReviewRoundBudgetStore.RecordAcceptedEngineReview(reviewTask.FolderPath, payload);
@@ -1911,6 +1941,13 @@ public static class V1ReviewPlaneEndpoints
                                     reviewBriefVersion: currentReview.Subject.Plan?.BriefSha256);
                             return authority.SettleReview(settleRequest);
                         });
+            }
+            catch (RemoteReviewSettlementSizeException)
+            {
+                if (oversizeFallback) return OversizeReviewIdentity();
+                request = OversizeReviewReport(request, logger, attemptId);
+                oversizeFallback = true;
+                goto PrepareSettlement;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -4205,6 +4242,34 @@ public static class V1ReviewPlaneEndpoints
             FailureClassification = "AspectVerdictUnparseable",
             Summary = decision.Reason,
         };
+
+    private static Contract.ReviewReportRequest OversizeReviewReport(
+        Contract.ReviewReportRequest request, ILogger logger, string attemptId)
+    {
+        logger.LogWarning("review-report-oversize attempt={AttemptId} originalOutcome={Outcome}",
+            attemptId, request.Outcome);
+        return new Contract.ReviewReportRequest(
+            request.ExecutorId, request.InstanceId, request.LeaseId, request.Fence, request.IdempotencyKey,
+            "ReviewInfra", "ReviewReportOversize",
+            "The review report exceeded the 512 KiB settlement journal limit after compaction.",
+            request.Workspace with
+            {
+                WorkspaceIdentity = string.Empty,
+                ResourceNamespace = string.Empty,
+                IntegrationRef = null,
+                ChangedPaths = null,
+                DeliveryChangedPaths = null,
+            },
+            new Contract.ReviewEnvironmentDto(
+                request.Environment.HostId, request.ExecutorId, request.InstanceId,
+                string.Empty, string.Empty, string.Empty,
+                new Dictionary<string, string>(), new Dictionary<string, string>()),
+            [], [], [], request.AuthorityEpoch);
+    }
+
+    private static IResult OversizeReviewIdentity()
+        => Results.BadRequest(new Contract.ApiError("review-settlement-identity-too-large",
+            "The report identity or workspace proof exceeds the settlement journal limit."));
 
     internal static string? CreateReviewBudgetFollowUpCard(
         TaskInfo source,

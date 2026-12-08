@@ -17,6 +17,7 @@ import { stopAgent } from '../src/agent.mjs';
 import { boardStudio } from './board-studio.mjs';
 import { routingStudio } from './routing-studio.mjs';
 import { card, fakeToken, reviewProjection, startFakeStudio } from './fake-studio.mjs';
+import { dossierRoutes } from './dossier-fake.mjs';
 
 const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'studio-op.mjs');
 const RUNNER = 'runner_0123456789abcdef0123456789abcdef';
@@ -148,6 +149,9 @@ function article(folder) {
  * The order matters within one fake: a preview precedes its apply, a move precedes the title repair.
  */
 function cases({ prompt, file, article: articleFile }) {
+  const page = path.join(path.dirname(prompt), 'page.html');
+  fs.writeFileSync(page, '<h1>Page</h1>\n');
+  const demo = ['--project', 'Demo App'];
   return {
     agent: { studio: 'agent', success: [], failure: ['extra'] },
     login: { studio: 'login', success: ['--no-qr'], failure: ['extra'] },
@@ -210,6 +214,14 @@ function cases({ prompt, file, article: articleFile }) {
     park: { studio: 'fake', success: ['DEMO-4', '--reason', 'Wait for the release window.'], failure: ['DEMO-4'] },
     unpark: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-404'] },
     delete: { studio: 'fake', success: ['DEMO-12', '--yes'], failure: ['DEMO-12'] },
+    // AGT-4761: the Dossier commands against test/dossier-fake.mjs.
+    'doc new': { studio: 'fake', success: [...demo, '--title', 'JSON draft'], failure: [...demo, '--title', 'X', '--area', 'nowhere'] },
+    'doc publish': { studio: 'fake', success: [page, ...demo, '--new', '--title', 'JSON page'], failure: [page, ...demo, '--id', 'missing'] },
+    'doc set': { studio: 'fake', success: ['seeded', ...demo, '--area', 'token-economy'], failure: ['seeded', ...demo, '--title', 'X', '--revision', 'stale'] },
+    'doc move': { studio: 'fake', success: ['seeded', ...demo, '--to', 'decided', '--reason', 'Accepted.'], failure: ['seeded', ...demo, '--to', 'decided'] },
+    'doc list': { studio: 'fake', success: demo, failure: ['extra'] },
+    'doc show': { studio: 'fake', success: ['seeded', ...demo], failure: ['missing', ...demo] },
+    'doc board': { studio: 'fake', success: demo, failure: ['extra'] },
   };
 }
 
@@ -226,6 +238,7 @@ test('every command prints exactly one JSON document on its success and failure 
     },
     hosts: hostsScenario(),
     dispatch: { now: '2026-12-07T00:00:00Z', ready: [], capacity: hostsScenario().capacity, decisions: [] },
+    dossiers: dossierRoutes([{ project: 'Demo App', id: 'seeded', key: 'DEMO-W1', title: 'Seeded', status: 'decision-pending' }]),
   });
   t.after(() => studio.close());
   const fake = makeHome(studio.url);

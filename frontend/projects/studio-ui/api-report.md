@@ -900,6 +900,100 @@ export declare class PaneTabsComponent implements AfterViewInit, OnDestroy {
 }
 ```
 
+## components/product-state-badge/product-state-badge.component.d.ts
+
+```ts
+import { type ProductStateValue } from './product-state';
+/**
+ * The one product-state badge (AGT-4785): "Live on Production · 0.9.5",
+ * "Released · 0.9.5", "On develop", "Planned" or "Changed on develop, not
+ * released", on the shared status indicator. The tooltip lists every
+ * environment with its release and product version, planned environments that
+ * do not run the object yet, card counts and the object's own files. Cards,
+ * documents, Wiki pages, instructions and releases reuse it with an entry of
+ * `GET /api/product-state`.
+ *
+ *   <sui-product-state-badge [value]="entry" />
+ */
+export declare class ProductStateBadgeComponent {
+    readonly value: import("@angular/core").InputSignal<ProductStateValue>;
+    /** Icon and text without the chip, for dense rows. */
+    readonly compact: import("@angular/core").InputSignal<boolean>;
+    readonly testId: import("@angular/core").InputSignal<string>;
+    readonly label: import("@angular/core").Signal<string>;
+    readonly tone: import("@angular/core").Signal<import("../status-indicator/status-indicator.component").StatusTone>;
+    readonly detail: import("@angular/core").Signal<string>;
+}
+```
+
+## components/product-state-badge/product-state.d.ts
+
+```ts
+import type { StatusTone } from '../status-indicator/status-indicator.component';
+/**
+ * Product state of a card, document or repository file (AGT-4785), as
+ * `GET /api/product-state` returns it. Derived from delivery, never set by
+ * hand. Contract: docs/system/contracts/product-state.md.
+ */
+export type ProductStateName = 'planned' | 'on-develop' | 'released' | 'live' | 'no-delivery' | 'unknown';
+export type ProductEnvironmentStateName = 'live' | 'older' | 'partial' | 'not-deployed' | 'deploying' | 'failed' | 'rolled-back' | 'unknown';
+/** One deploy release and the product version (`VERSION` at its commit, nearest `v*` tag) it carries. */
+export interface ProductStateRelease {
+    id: string;
+    version: string;
+    commitSha: string;
+    createdAtUtc: string;
+    productVersion?: string | null;
+    productTag?: string | null;
+    commitsAfterTag?: number | null;
+}
+export interface ProductStateEnvironment {
+    environmentId: string;
+    name: string;
+    kind: string;
+    state: ProductEnvironmentStateName;
+    release?: ProductStateRelease | null;
+    sinceUtc?: string | null;
+    planned: boolean;
+    liveCount?: number | null;
+    total?: number | null;
+}
+export interface ProductStateCounts {
+    planned: number;
+    onDevelop: number;
+    released: number;
+    live: number;
+    noDelivery: number;
+    unknown: number;
+}
+/** The badge input: one entry of the product-state response. */
+export interface ProductStateValue {
+    subject?: string;
+    state: ProductStateName;
+    release?: ProductStateRelease | null;
+    changedAfterRelease: boolean;
+    environments: readonly ProductStateEnvironment[];
+    plannedNotDeployed: readonly string[];
+    lastChange?: {
+        sha: string;
+        atUtc: string;
+    } | null;
+    counts?: ProductStateCounts | null;
+    files?: readonly ProductStateValue[] | null;
+}
+/** The environment a live object names first: Production before others, then the latest in order. */
+export declare function productStateLiveEnvironment(value: ProductStateValue): ProductStateEnvironment | null;
+/** The product version of a release, falling back to the deploy release version. */
+export declare function productStateVersion(release: ProductStateRelease | null | undefined): string | null;
+/** The compact label: "Live on Production · 0.9.5", "On develop", "Planned", "Changed on develop, not released". */
+export declare function productStateLabel(value: ProductStateValue): string;
+export declare function productStateTone(value: ProductStateValue): StatusTone;
+/** Tooltip text: the label, then one line per environment, planned environments, card counts and own files. */
+export declare function productStateDetail(value: ProductStateValue): string;
+/** "2026.12.07.3 = 0.9.5, 12 commits after v0.9.5". */
+export declare function productStateReleaseText(release: ProductStateRelease): string;
+```
+
 ## components/resizable-splitter/resizable-splitter.directive.d.ts
 
 ```ts
@@ -1586,6 +1680,8 @@ export * from './components/menu/menu.types';
 export * from './components/notification/notification.component';
 export * from './components/pane-header/pane-header.component';
 export * from './components/pane-tabs/pane-tabs.component';
+export * from './components/product-state-badge/product-state';
+export * from './components/product-state-badge/product-state-badge.component';
 export * from './components/resizable-splitter/resizable-splitter.directive';
 export * from './components/row/row.component';
 export * from './components/section-header/section-header.component';

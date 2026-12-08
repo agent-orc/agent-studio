@@ -278,7 +278,10 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
 
     private static string? HoldReason(LinkedIntegrationConflict conflict, TaskInfo card)
         => conflict.Publication is { } published
-            ? $"The linked conflict was published at {published.Sha}."
+            ? conflict.OriginalCardId == card.Id
+                ? $"The linked integration conflict was published at {published.Sha} by gate {published.GateId}. "
+                    + "Review this card in Human Review. Move it there if it is still queued."
+                : $"The linked conflict was published at {published.Sha}."
             : conflict.Owner is { } owner && owner.CardId != card.Id
                 ? $"The linked integration conflict is owned by card {owner.CardId}."
                 : null;
@@ -457,8 +460,16 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
         if (!IsRepair(card) && !File.Exists(Path.Combine(card.FolderPath, QuarantineFile))
             && !File.Exists(SelectedPath(card))) return null;
         var subject = ReviewSubjectStore.Read(card.FolderPath);
-        if (subject is null) return ForClaim(card, branch)?.Conflict;
         var selected = ForClaim(card, branch)?.Conflict;
+        if (subject is null)
+        {
+            if (selected is not null) return selected;
+            return !IsRepair(card) && ContinuationBaseStore.Read(card.FolderPath) is null
+                && ReadQuarantine(card.FolderPath) is { } quarantine
+                ? Find(card, conflict => conflict.Target == TargetOf(branch) && conflict.Publication is not null
+                    && Matches(quarantine.Subject, conflict.Delivery))?.Conflict
+                : null;
+        }
         if (selected is not null && Matches(subject, selected.Delivery)) return selected;
         return Find(card, conflict => conflict.Target == TargetOf(branch)
             && (Matches(subject, conflict.Delivery) || IsResolution(card, conflict, subject)))?.Conflict;
@@ -473,6 +484,32 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
             return null;
         }
     }
+
+    internal LinkedIntegrationConflict? ForRepairResult(TaskInfo card, string branch,
+        GitService git, string repo, string? resultSha)
+        => IsRepair(card) && ReviewSubjectStore.IsValidResultSha(resultSha)
+            ? Find(card, conflict => IsRepairOwner(card, conflict) && conflict.Target == TargetOf(branch)
+                && git.TryIsAncestor(repo, conflict.Resolution!.CommitSha, resultSha!) == true)?.Conflict
+            : null;
+
+    internal LinkedIntegrationConflict? ForRepairApproval(TaskInfo card, string branch, string approvedSha)
+        => IsRepair(card)
+            ? Find(card, conflict => IsRepairOwner(card, conflict) && conflict.Target == TargetOf(branch)
+                && SameSha((conflict.Publication ?? conflict.Candidate)?.Sha, approvedSha))?.Conflict
+            : null;
+
+    private static bool IsRepairOwner(TaskInfo card, LinkedIntegrationConflict conflict)
+        => conflict.RepairCardId == card.Id && conflict.Owner?.CardId == card.Id
+            && conflict.Resolution is not null;
+
+    internal bool IsCurrentOriginalDelivery(TaskInfo original, LinkedIntegrationConflict conflict,
+        ConflictPublication publication)
+        => original.Id == conflict.OriginalCardId
+            && ReadQuarantine(original.FolderPath) is { } quarantine
+            && Matches(quarantine.Subject, conflict.Delivery)
+            && (ReviewSubjectStore.Read(original.FolderPath) is not { } subject || Matches(subject, conflict.Delivery))
+            && (ContinuationBaseStore.Read(original.FolderPath) is not { } pin || Matches(pin, conflict.Delivery))
+            && Find(original, current => current.Id == conflict.Id)?.Conflict.Publication == publication;
 
     internal bool IsResolution(TaskInfo card, LinkedIntegrationConflict conflict)
         => ReviewSubjectStore.Read(card.FolderPath) is { } subject && IsResolution(card, conflict, subject);

@@ -182,7 +182,30 @@ The file-backed endpoint has these durable and asynchronous parts:
    or zero omitted, so an added optional member keeps every hash). Format 3
    keeps embedded artifacts only while each is at most 16 KiB and their total
    at most 128 KiB, keeps at most 64 KiB of output tails
-   per failed step, and caps the complete journal at 512 KiB. It binds the accepted
+   per failed step, and caps the complete journal at 512 KiB. The writer tries
+   32 KiB, 8 KiB and zero per stream. If the journal still exceeds the cap,
+   it tries 8 KiB and zero again with command arguments, diagnosis evidence,
+   verdict summaries and failure message values limited to 4,096 UTF-16 code
+   units each, including a truncation marker that gives the original length.
+   The arguments and diagnosis limits apply to the whole list, counting a
+   separator between entries. Test names, exit codes, classifications, hashes
+   and outcome retain their values. Artifact metadata and digests remain
+   available when the writer drops embedded content. At zero stream bytes,
+   the writer drops all embedded artifact content.
+
+   If the journal still exceeds 512 KiB, both ReviewReport routes settle a
+   compact receipt as `ReviewInfra` with classification `ReviewReportOversize`.
+   The receipt retains the fenced report identity and workspace proof without
+   the oversized evidence. The server acknowledges the terminal attempt with
+   HTTP 200 after the receipt and authority settlement are durable, and the
+   ordinary infrastructure routing owns the next card action. A replay of the
+   original submission under its original key returns the settled outcome.
+   The runner can proceed to its existing cleanup request with the same lease
+   and fence. If even the required identity and workspace proof exceed the
+   limit, the server returns terminal HTTP 400 `review-settlement-identity-too-large`.
+   Storage failures still use the required-write repair response.
+
+   Format 3 binds the accepted
    full-report hash into `ReportSha256`, which hashes the bounded stored report;
    replay uses the accepted hash. A rewritten earlier entry upgrades to format
    3; the legacy submitted hash is dropped because the submitted payload is
@@ -460,6 +483,20 @@ A claim response can no longer carry `LeaseExpired`. On the runner,
 `ReviewClaimRegistrationRecovery.IsRequired` now triggers re-registration only
 on `review-executor-not-registered` (this daemon identity itself lost
 registration), not on a 409 that no longer occurs.
+
+### Detached worker cleanup after lease authority loss (AGT-4827)
+
+The review host checks lease authority on each heartbeat and again before
+adopting or relaunching a saved slot. If renewal or fenced recovery confirms
+the attempt is superseded or its lease cannot be recovered, the host stops
+the detached worker tree, releases its cgroups, and cleans the workspace and
+slot as `ReportRejected`. This includes `Superseded` and terminal refusals
+following `review-attempt-not-leased` or `LeaseExpired`. A saved
+`authority-lost` phase resumes cleanup directly after restart.
+
+HTTP 502 and transport failures keep the detached worker running while the
+host retries. Reports already in submission use their existing settlement
+and replay path.
 
 ## Claim filter: private repository read access (AGT-3077)
 
