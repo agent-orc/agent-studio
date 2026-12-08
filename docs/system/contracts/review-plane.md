@@ -400,10 +400,14 @@ When the Review Plane grades a report as `ReviewInfra / DiagnosisEvidenceInvalid
 it records the candidate-only failing test names that reproduced within the
 review, the commands, and the grade reason for the card and immutable result
 SHA. This includes failures reproduced on the delivery merged with a repaired
-target. The first grade schedules another review. A grade with a different
-set of names also schedules another review until the current set matches a
-previous grade for that card and SHA. Name order and repeated occurrences of
-a name have no effect.
+target. The first grade and later grades with a new set of names are eligible
+for another review. On the file-backed Review Plane, those retries use the
+ordinary infrastructure budget of two linked retries and its backoff. The
+monolith also applies its ordinary cause breaker when configured. If no set
+matches by budget exhaustion, the file-backed plane follows the ordinary
+infrastructure escalation path. A match with a previous grade for that card
+and SHA takes precedence over the retry decision. Name order and repeated
+occurrences of a name have no effect.
 
 On a named match, the card moves to Ready with a coding continuation. When the
 review recorded a result ref, the continuation starts on the reviewed delivery.

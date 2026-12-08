@@ -4437,7 +4437,7 @@
           <td><code>AGT-4216</code>, <code>AGT-4691</code><br><span class="small">repeated-invalid-review-diagnosis (fix <code>AGT-4825</code>)</span></td>
           <td>No CLI crashed. AGT-4216 reached <code>ReviewInfra / DiagnosisEvidenceInvalid</code> nine times for the same test and remained in review until the operator passed the cause to the agent. AGT-4691 reached the same grade four times before a review passed.</td>
           <td>The report grade blocked product attribution and the Task Server admitted another review of the unchanged result each time.</td>
-          <td>A repeat of the same named candidate-only tests now returns the card to Ready with the test names, commands and attempt IDs. Two grades without names reach Escalated with both grade reasons.</td>
+          <td>A repeat of the same named candidate-only tests now returns the card to Ready with the test names, commands and attempt IDs. Two grades without names reach Escalated with both grade reasons. On the file-backed Review Plane, unmatched grades spend the ordinary infrastructure retry budget and reach the ordinary infrastructure escalation when it runs out.</td>
         </tr>
       </tbody>
     </table>

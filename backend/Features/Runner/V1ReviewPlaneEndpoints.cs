@@ -1525,8 +1525,8 @@ public static class V1ReviewPlaneEndpoints
                     MaximumCardRounds: engineCardBudget.Allowed,
                     ConcernRoundsUsed: ReviewConcernRoundStore.Read(reviewTask.FolderPath)?.Used ?? 0,
                     MaximumConcernRounds: settings.Get(reviewTask.ProjectName).MaxReviewConcernRounds,
-                    InfrastructureRetryAvailable: DiagnosisRetryAllowed(request, engineDiagnosis)
-                        ?? authority.HasReviewInfrastructureRetryBudget(attemptId),
+                    InfrastructureRetryAvailable: engineDiagnosis is null
+                        && authority.HasReviewInfrastructureRetryBudget(attemptId),
                     DiagnosisRepeat: engineDiagnosis,
                     MaximumReissues: settings.Get(reviewTask.ProjectName).MaxAutoReissueAttempts
                         ?? configuration.GetValue("ReviewDecisionOrchestrator:MaxAutoReissueAttempts", 2),
@@ -2246,7 +2246,6 @@ public static class V1ReviewPlaneEndpoints
             // at once instead of feeding the cause breaker or the retry budget.
             var diagnosisContractUnsupported = infrastructureFailure
                 && !Contract.ReviewReportDiagnosisPolicy.RetriesOnUnchangedSubject(request.FailureClassification);
-            var diagnosisRetry = DiagnosisRetryAllowed(request, repeatedDiagnosis);
             var probeFailed = false;
             FailureInterventionResult? intervention = null;
             CauseBreakerOutcome? causeBreaker = null;
@@ -2255,7 +2254,7 @@ public static class V1ReviewPlaneEndpoints
             if (infrastructureFailure
                 && !string.Equals(request.FailureClassification, "DiskFull", StringComparison.OrdinalIgnoreCase)
                 && !aspectRetryExhausted
-                && diagnosisRetry is null
+                && repeatedDiagnosis is null
                 && !diagnosisContractUnsupported
                 && (breakerEnabled
                     || PipelineStepConfigResolver.IsEnabled(settings.Get(task.ProjectName), interventionStep)))
@@ -2314,14 +2313,14 @@ public static class V1ReviewPlaneEndpoints
                     intervention = await failureInterventions.RaiseAsync(task, failureEvidence, ct);
                 }
             }
-            if (diagnosisRetry is null && breakerEnabled && request.FailureClassification != "DiskFull"
+            if (repeatedDiagnosis is null && breakerEnabled && request.FailureClassification != "DiskFull"
                 && settled.ReviewAttempt.Outcome != ReviewTerminalOutcome.Pass)
                 probeFailed = causeBreakers.ObserveProbeFailure(task,
                     settled.ReviewAttempt.TaskKey, settled.ReviewAttempt.AttemptId, request.Outcome);
-            var retry = diagnosisRetry ?? (infrastructureFailure && MonolithTransitionAdapter.TransitionDecisionPolicyRetryInfrastructure(
+            var retry = infrastructureFailure && MonolithTransitionAdapter.TransitionDecisionPolicyRetryInfrastructure(
                 authority.HasReviewInfrastructureRetryBudget(settled.ReviewAttempt.AttemptId),
                 aspectRetryExhausted, intervention is not null, probeFailed, !diagnosisContractUnsupported,
-                request.FailureClassification));
+                request.FailureClassification);
             var repeatDiagnosis = infrastructureFailure
                 ? RecordInfrastructureRepeatDiagnosis(authority, timeline, task, settled.ReviewAttempt)
                 : null;
