@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.TaskServer.Diagnostics;
 using AgentStudio.TaskServer;
@@ -148,6 +149,19 @@ builder.Services.AddHostedService(sp => new OperatorCaseRetentionService(
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<OperatorCaseRetentionService>>()));
 builder.Services.AddHostedService<CredentialReminderHostedService>();
 builder.Services.AddHostedService<ReviewCapabilityBlockerMonitor>();
+builder.Services.AddSingleton(services =>
+{
+    var options = services.GetRequiredService<IOptions<TaskServerOptions>>().Value;
+    var broker = services.GetRequiredService<GitHubAppBroker>();
+    return new GitHubRepositoryGit(options.GitCommand,
+        (repository, access, ct) => broker.IssueDedicatedAsync(repository.CloneUrl, access, ct, contentsOnly: true));
+});
+builder.Services.AddSingleton(services =>
+{
+    var options = services.GetRequiredService<IOptions<TaskServerOptions>>().Value;
+    return new WorkspaceExportGit(options.GitCommand, remoteGit: services.GetRequiredService<GitHubRepositoryGit>(),
+        repositoryUrl: options.WorkspaceRepositoryUrl);
+});
 builder.Services.AddSingleton<WorkspaceExportService>();
 builder.Services.AddSingleton<WorkspaceExportStatus>();
 builder.Services.AddHostedService<WorkspaceExportHostedService>();
@@ -162,6 +176,17 @@ if (!string.IsNullOrWhiteSpace(configuredUrl)
 await using var app = builder.Build();
 if (command.Kind == TaskServerCommandKind.Serve && modelRouteAdmissionEnabled)
     app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ValidateModelRouteAdmission();
+if (command.Kind == TaskServerCommandKind.WorkspaceGit)
+{
+    var options = app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value;
+    var target = Path.GetFullPath(command.ExportTarget!);
+    var git = app.Services.GetRequiredService<WorkspaceExportGit>();
+    var timeout = TimeSpan.FromSeconds(Math.Clamp(options.WorkspaceExportPushTimeoutSeconds, 10, 3600));
+    var result = await git.SynchronizeAsync(command.WorkspaceGitOperation!, target, WorkspaceExportGit.Branch(options), timeout, default);
+    if (result.Code == 0) return 0;
+    Console.Error.WriteLine($"Task Server workspace {command.WorkspaceGitOperation} failed: {result.Error}");
+    return 1;
+}
 var store = app.Services.GetRequiredService<TaskServerStore>();
 // The broker lists the store's repositories, so the store reads GitHub's visibility through this hook.
 store.ReportedRepositoryPrivate = app.Services
@@ -236,9 +261,7 @@ if (command.Kind == TaskServerCommandKind.Export)
         var exported = await app.Services.GetRequiredService<WorkspaceExportService>().ExportAsync(target, default);
         WorkspaceExportCommit? committed = null;
         if (command.ExportCommit && WorkspaceExportGit.IsRepository(target))
-            committed = await new WorkspaceExportGit(
-                    app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.GitCommand)
-                .CommitAsync(target, exported, default);
+            committed = await app.Services.GetRequiredService<WorkspaceExportGit>().CommitAsync(target, exported, default);
         Console.WriteLine(JsonSerializer.Serialize(new { export = exported, commit = committed }, commandJson));
         return committed?.Error is null ? 0 : 1;
     }
