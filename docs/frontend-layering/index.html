@@ -1,0 +1,946 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Frontend layers and feature ownership | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+<style>
+  .doc-band .meta code {
+    background: color-mix(in srgb, var(--article-on-band) 18%, transparent);
+    color: var(--article-on-band);
+  }
+
+  .architecture {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.45fr);
+    gap: 22px;
+    align-items: start;
+  }
+
+  .architecture .diagram-wrap { margin-top: 20px; }
+  svg.layer-diagram { min-width: 0; max-width: 390px; margin-inline: auto; }
+  .cuts-table th[scope="row"] { min-width: 10ch; }
+  .card-plan th[scope="row"] { width: 43%; }
+  .card-plan th[scope="row"] > small { display: block; margin-top: 3px; color: var(--article-muted); font-weight: 400; }
+
+  .layout-mark {
+    display: inline-block;
+    margin-inline-start: 0.16em;
+    padding: 0 0.42em;
+    border-radius: 0.3em;
+    background: var(--article-warn-soft);
+    color: var(--article-warn);
+    font-size: 0.78em;
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 0.13em;
+    vertical-align: 0.08em;
+    white-space: nowrap;
+  }
+
+  .audit-note { margin: 20px 0 0; max-width: var(--article-measure); }
+  .audit-note summary { color: var(--article-link); font-weight: 650; cursor: pointer; }
+  .audit-note[open] summary { margin-bottom: 12px; }
+
+  @media (max-width: 820px) {
+    .architecture { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  }
+
+  @media (max-width: 900px) {
+    thead th, thead th.num { white-space: normal; }
+  }
+
+  @media (min-width: 641px) and (max-width: 820px) {
+    th, td { padding-inline: 8px; }
+    tfoot .num { white-space: normal; }
+  }
+
+  @media (max-width: 640px) {
+    .doc-band .lede { font-size: 1rem; line-height: 1.5; }
+    .doc-band .figures { margin-block: 24px; gap: 12px 16px; }
+    .doc-band .figure:last-child {
+      grid-column: 1 / -1;
+      display: flex;
+      gap: 12px;
+      align-items: baseline;
+    }
+    .jump a { display: flex; align-items: center; min-height: 44px; }
+    .card-plan th[scope="row"] { width: auto; }
+    .card-plan td[data-label="Acceptance evidence"] { display: block; }
+    .card-plan td[data-label="Acceptance evidence"]::before { display: block; }
+  }
+</style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>Twenty-nine frontend features form one import cycle.</h1>
+  <p class="lede">Move shared contracts below features, give each capability its own client, and split task and project detail into lazy entries. Keep both layouts during the migration.</p>
+  <p class="meta"><span><b>Measured</b> <time datetime="2026-12-08">8 December 2026</time></span><span><b>Sources</b> AGT-4854 · O9, O10, O11, D9 · develop <code>f71abd0f38</code> and <code>cb5f239d3a</code></span><span><b>Phase</b> Decision-ready</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>29 / 51</b><span>features in the largest cycle</span></li>
+    <li class="figure"><b>126</b><span>edges inside that cycle</span></li>
+    <li class="figure"><b>3,601</b><span>lines in TaskService</span></li>
+    <li class="figure"><b>65,263</b><span>non-spec TypeScript lines across both detail features</span></li>
+    <li class="figure"><b>57</b><span>app files calling native intervals, including the wrapper</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#evidence">Evidence</a><a href="#alternatives">Alternatives</a><a href="#recommendation">Recommendation</a><a href="#cuts">Cycle cuts</a><a href="#clients">Clients and models</a><a href="#details">Detail features</a><a href="#timers">Timers</a><a href="#open-decisions">Open decisions</a><a href="#implementation">Card plan</a>
+  </nav>
+</header>
+<main>
+<section id="evidence" data-concept-section="evidence">
+  <h2>Evidence</h2>
+  <p class="section-lede">The current develop head is <code>f71abd0f38853788f8320b60a0b2c17a8e7251a5</code>. The source census also reruns the original <code>cb5f239d3a</code> baseline with the same rules.</p>
+  <figure class="chart">
+    <ul class="legend" aria-label="Graph membership"><li class="c2">Inside the largest cycle</li><li class="c8">Elsewhere in the graph</li></ul>
+    <div class="stack-rows">
+      <div class="stack-row"><span class="stack-label">Original features</span><div class="stack" role="img" aria-label="28 inside the cycle and 22 outside"><span class="seg c2" style="--n:28">28</span><span class="seg c8" style="--n:22">22</span></div><span class="stack-total">50</span></div>
+      <div class="stack-row"><span class="stack-label">Current features</span><div class="stack" role="img" aria-label="29 inside the cycle and 22 outside"><span class="seg c2" style="--n:29">29</span><span class="seg c8" style="--n:22">22</span></div><span class="stack-total">51</span></div>
+      <div class="stack-row"><span class="stack-label">Original edges</span><div class="stack" role="img" aria-label="123 internal to the cycle and 51 elsewhere"><span class="seg c2" style="--n:123">123</span><span class="seg c8" style="--n:51">51</span></div><span class="stack-total">174</span></div>
+      <div class="stack-row"><span class="stack-label">Current edges</span><div class="stack" role="img" aria-label="126 internal to the cycle and 51 elsewhere"><span class="seg c2" style="--n:126">126</span><span class="seg c8" style="--n:51">51</span></div><span class="stack-total">177</span></div>
+    </div>
+    <figcaption><b>E1 · Import graph.</b> Read each bar as a share of its row total. Each edge represents a distinct directed feature-folder pair. A strongly connected component (SCC) is a set of folders that can all reach one another. Each revision has one multi-folder SCC.</figcaption>
+  </figure>
+  <p><code>release-pages</code> adds three edges. <code>project-deploy-releases.ts</code> imports <code>release-page-links.ts</code>, that link helper imports Wiki routing from <code>project-detail</code>, and <code>project-hub-view.component.ts</code> imports the release page component. The direct feature graph already contains the cycle. Imports from shared layers back into features provide additional paths in the full app graph.</p>
+
+  <table class="matrix" style="--matrix-hue:var(--cat-7)">
+    <caption>E2 · Feature references from shared app code on current develop. Violet intensity indicates reference count within this table.</caption>
+    <thead><tr><th class="id">ID</th><th scope="col">Source</th><th scope="col" class="num">References</th><th scope="col" class="num">Feature targets</th><th scope="col">Finding</th></tr></thead>
+    <tbody>
+      <tr><td class="id">O9a</td><th scope="row"><code>services/</code></th><td class="num heat" style="--v:100%">36</td><td class="num">17</td><td>Ten importing files. <code>task.service.ts</code> accounts for 24 references to 13 distinct feature folders, including 11 to orchestrator. It has 256 class methods, 239 of them public by syntax, and 229 explicit <code>this.http</code> request calls.</td></tr>
+      <tr><td class="id">O9b</td><th scope="row"><code>models/</code></th><td class="num heat" style="--v:11%">4</td><td class="num">3</td><td><code>task.model.ts</code> has 2,996 lines and three direct, type-only references to Git, Tokens and Orchestrator. <code>task-core.model.ts</code> already draws types from it.</td></tr>
+      <tr><td class="id">O9c</td><th scope="row"><code>components/</code></th><td class="num heat" style="--v:39%">14</td><td class="num">5</td><td>Ten importing files. CLI (7), Remote Hosts (3), Git (2), Tokens (1) and Board (1).</td></tr>
+    </tbody>
+  </table>
+  <table>
+    <caption>E3 · Detail feature size on current develop. The repeated baseline figures use the same census.</caption>
+    <thead><tr><th class="id">ID</th><th scope="col">Feature</th><th scope="col" class="num">Non-spec TS files</th><th scope="col" class="num">Non-spec TS lines</th><th scope="col" class="num">Spec lines</th><th scope="col" class="num">Direct peer folders</th><th scope="col" class="num">All tracked files</th></tr></thead>
+    <tbody>
+      <tr><td class="id">O11a</td><th scope="row"><code>task-detail</code></th><td class="num">178</td><td class="num">33,151</td><td class="num">28,958</td><td class="num">24</td><td class="num">501</td></tr>
+      <tr><td class="id">O11b</td><th scope="row"><code>project-detail</code></th><td class="num">218</td><td class="num">32,112</td><td class="num">22,681</td><td class="num">22</td><td class="num">648</td></tr>
+    </tbody>
+    <tfoot><tr><td class="id">Total</td><th scope="row">Both</th><td class="num">396</td><td class="num">65,263</td><td class="num">51,639</td><td class="num">33 distinct</td><td class="num">1,149</td></tr></tfoot>
+  </table>
+  <p>The older snapshot has the same task-detail counts. Its project-detail census is 213 non-spec TypeScript files, 31,643 non-spec TypeScript lines, 22,170 spec lines and 21 direct peer folders. Adding the two features’ old peer counts gives 45, with 32 distinct targets after deduplication. Counting product TypeScript, templates and styles with test helpers excluded gives 56,975 lines for task-detail and 64,990 for project-detail on current develop.</p>
+  <p>Current incoming feature edges are 11 for Tokens and eight each for Board, Remote Hosts and Studio Shell. The five cuts target shared contracts reused across those edges. Reciprocal imports that carry UI composition need separate rewiring.</p>
+  <details class="audit-note">
+    <summary>Counting method and cycle membership</summary>
+    <p>Read tracked trees at the two SHAs with <code>git ls-tree -r</code> and <code>git archive</code>. Parse TypeScript under <code>frontend/src/app</code>, excluding declarations, specs, test files and <code>testing</code>, <code>fixtures</code> and <code>__tests__</code> directories for the import graph and timer census. Resolve relative specifiers to tracked source files or <code>index.ts</code>. Count static imports, type imports, re-exports, inline <code>import()</code> types and literal dynamic imports. External packages and references outside <code>src/app</code> lie outside this graph.</p>
+    <p>Project file endpoints to their immediate <code>features/&lt;name&gt;</code> folder, drop self-edges, deduplicate directed pairs and compute SCCs on the resulting graph. With literal dynamic loads excluded, the current SCC still has 29 folders and 125 internal edges. A folder SCC measures architectural coupling, including types and lazy loads. A file-level runtime cycle requires a separate check.</p>
+    <p>For size, group tracked <code>.ts</code> by <code>.spec.ts</code> suffix and count physical lines, including blank and comment lines and an unterminated last line if present. Non-spec TypeScript includes helpers. The broader product-source total excludes the test-helper directories and includes HTML and styles. The service method count uses TypeScript class method declarations. The timer census counts ambient native call spellings and direct wrapper calls, with file and call counts reported separately.</p>
+    <p>Under this counting method the original service-to-feature count is 13, the original task-model count is three, and the original TaskService method estimate of about 216 differs from the 256 class declarations measured at both revisions. The current service and model have the same line totals as the prompt baseline.</p>
+    <p><b>Current SCC members.</b> acceptance-readiness, batch-gate, board, cli, credentials, deployments, flow-health, magazine, operator-attention, orchestrator, persona-team, polling, project-detail, project-token-usage, quota, release-pages, remote-hosts, run-timeline, server-checkout, shell, structure, studio-shell, task-detail, task-pipeline, task-timeline, token-analysis, tokens, usage-cockpit, verbose-debug.</p>
+  </details>
+</section>
+<section id="alternatives" data-concept-section="alternatives">
+  <h2>Alternatives</h2>
+  <table>
+    <thead><tr><th class="id">ID</th><th scope="col">Approach</th><th scope="col">Effect</th><th scope="col">Trade-off</th></tr></thead>
+    <tbody>
+      <tr><td class="id">A1</td><th scope="row">Facade retention</th><td>Keep TaskService as a permanent consumer entry and delegate internally to smaller clients.</td><td>Preserves the call shape. The facade still centralizes feature contracts and makes independent loading and ownership harder to verify.</td></tr>
+      <tr><td class="id">A2</td><th scope="row">Layered extraction</th><td>Put reusable transport and browser primitives in core, shared wire contracts and clients in domain, and view state in its feature.</td><td>Supports incremental endpoint and pane migration. Compatibility adapters require explicit retirement criteria.</td></tr>
+      <tr><td class="id">A3</td><th scope="row">Single cutover</th><td>Move the shared files, switch the detail hosts and turn on strict lint in one delivery.</td><td>Compresses transition time. Simultaneous changes to routes, state and requests increase merge conflict and regression scope.</td></tr>
+    </tbody>
+  </table>
+  <p>The legacy layout choice is independent of the architectural option. Its two outcomes are described in <a href="#open-decisions">Open decisions</a>.</p>
+</section>
+<section id="recommendation" data-concept-section="recommendation">
+  <h2>Recommendation</h2>
+  <p class="section-lede">Adopt A2. Set the import guard up front, remove reverse paths in small steps and enforce the final invariant once the baseline reaches zero.</p>
+  <div class="architecture">
+    <figure class="diagram-wrap">
+      <svg class="diagram layer-diagram" viewBox="0 0 360 374" role="img" aria-labelledby="layers-title">
+        <title id="layers-title">Allowed imports from composition through features and domain to core</title>
+        <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path class="arrowhead" d="M0 0L8 4L0 8Z"/></marker></defs>
+        <g class="edge" data-edge="root feature"><path d="M35 64V107" marker-end="url(#arrow)"/><text x="50" y="89">binds hosts and ports</text></g>
+        <g class="edge" data-edge="feature domain"><path d="M35 158V201" marker-end="url(#arrow)"/><text x="50" y="183">calls capability clients</text></g>
+        <g class="edge" data-edge="domain core"><path d="M35 252V295" marker-end="url(#arrow)"/><text x="50" y="277">uses transport and primitives</text></g>
+        <g class="node" data-node="root" tabindex="0"><rect x="14" y="14" width="330" height="50" rx="8"/><text x="30" y="35">Application composition</text><text class="sub" x="30" y="51">app.ts · app.config.ts · host entries</text></g>
+        <g class="node" data-node="feature" tabindex="0"><rect x="14" y="108" width="330" height="50" rx="8"/><text x="30" y="129">Features</text><text class="sub" x="30" y="145">Views · UI state · deferred entries</text></g>
+        <g class="node" data-node="domain" tabindex="0"><rect x="14" y="202" width="330" height="50" rx="8"/><text x="30" y="223">Domain</text><text class="sub" x="30" y="239">Tasks · Git · execution · tokens · projects</text></g>
+        <g class="node" data-node="core" tabindex="0"><rect x="14" y="296" width="330" height="50" rx="8"/><text x="30" y="317">Core</text><text class="sub" x="30" y="333">HTTP · navigation · workspace · timers</text></g>
+      </svg>
+      <figcaption><b>R1 · Layer direction.</b> Arrows show allowed imports. Upper layers may also import core directly.</figcaption>
+    </figure>
+    <div>
+      <table class="layer-table">
+        <thead><tr><th class="id">ID</th><th scope="col">Layer</th><th scope="col">Import rule</th></tr></thead>
+        <tbody>
+          <tr><td class="id">R1</td><th scope="row">Core</th><td>Core and external framework or platform libraries. Declare ports here when infrastructure needs a callback. Bind domain clients at composition.</td></tr>
+          <tr><td class="id">R2</td><th scope="row">Domain</th><td>Core and acyclic domain contracts or clients through narrow capability entries. Shared task primitives live in <code>domain/tasks</code>.</td></tr>
+          <tr><td class="id">R3</td><th scope="row">Features</th><td>Same feature, domain and core. Use a named, registered public entry for an acyclic peer dependency. UI peers that require two-way coordination communicate through composition, callbacks or shared state.</td></tr>
+          <tr><td class="id">R4</td><th scope="row">Composition</th><td>Root application and explicit host entries bind DI ports and import lazy feature entries. Lower layers may only reference the contracts those hosts implement.</td></tr>
+          <tr><td class="id">R5</td><th scope="row">Existing shared folders</th><td><code>services</code>, <code>models</code>, <code>components</code>, <code>utils</code>, <code>pipes</code>, <code>directives</code> and <code>concept-docs</code> follow the same downward rule. Treat reusable presentational code as a consumer of inputs or domain types.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <h3>Import guard</h3>
+  <p>Add a compiler-resolved import rule to <code>frontend/scripts</code> and run it through <code>lint:structure</code> and CI. The current TypeScript lint runner is Oxlint. The structural guard can resolve relative paths, aliases and barrels with the app tsconfig and check the whole dependency graph.</p>
+  <p>Include type-only imports, re-exports, import-equals and string-literal dynamic imports. Require literal internal load targets so a computed path cannot bypass the check. Report file, line, resolved target, rule and a cycle witness. Resolve peer imports to a named public entry and count lazy and type edges in the architectural graph. Track exact existing exceptions by source, target, edge kind and owner, reject new exceptions and stale entries, then remove the baseline when the rules pass without it.</p>
+</section>
+<section id="cuts">
+  <h2>Cycle cuts</h2>
+  <p>Paths in the table are relative to <code>frontend/src/app</code>. The numeric checks count source references or concrete pollers on current develop as named in each row. <a class="layout-mark" href="#open-decisions">L1</a> marks work whose host wiring or verification follows the open layout choice.</p>
+  <table class="cuts-table">
+    <thead><tr><th class="id">ID</th><th scope="col">Cut</th><th scope="col">Current witnesses</th><th scope="col">Boundary after the cut</th></tr></thead>
+    <tbody>
+      <tr><td class="id">C1</td><th scope="row">Workspace <a class="layout-mark" href="#open-decisions">L1</a></th><td><code>features/shell/state/</code> owns all three services. Workspace Overlays imports the ledger hash parser from Usage Cockpit. Workspace Manager calls <code>TaskService.getRegistryWorkspaces()</code> and <code>refresh(true)</code>. Studio Shell imports all three through <code>shell</code> or directly.</td><td>Move overlay intent, manager state and preferences to <code>core/workspace</code>. Move the needed ledger hash codec to <code>core/navigation</code> and provide a workspace directory and refresh port at the root. Bind each active overlay host to the same singleton. Leave renderers in feature UI.</td></tr>
+      <tr><td class="id">C2</td><th scope="row">Navigation <a class="layout-mark" href="#open-decisions">L1</a></th><td><code>studio-route.ts</code> has eight direct consumers, and <code>studio-tab-state.service.ts</code> has 24 direct consumers, before barrel consumers. Tab state depends on studio-shell types, panel state and <code>task-tab-scope.ts</code>. Shell onboarding imports it directly.</td><td>Move route and tab contracts, codec, persistence and task-scope helpers to <code>core/navigation</code>. Separate panel state contracts from the activity bar. Keep stored keys, aliases, hash arguments and back/forward behavior. Host adapters preserve supported route entry points under L1.</td></tr>
+      <tr><td class="id">C3</td><th scope="row">Tokens and timeline</th><td><code>model-prices.ts</code> and <code>token-cost-tooltip.util.ts</code> have four and five direct consumers, respectively. <code>RunRecord</code> uses <code>TaskTokenSummary</code> and shared task execution types. Price storage currently takes <code>TokenPriceBasis</code> from the cost breakdown service.</td><td>Put model prices, tooltip formatting, <code>TokenPriceBasis</code>, <code>TaskTokenSummary</code> and the wire-only <code>run-timeline.model.ts</code> types in <code>domain/tokens</code>. Draw execution location and context primitives from <code>domain/tasks</code>. Keep chart, dialog and timeline presentation in feature UI.</td></tr>
+      <tr><td class="id">C4</td><th scope="row">Polling <a class="layout-mark" href="#open-decisions">L1</a></th><td>Eight subclasses live under <code>features/polling</code>. <code>task-detail/services/task-artifacts.service.ts</code> makes nine base consumers overall. <code>CliOutputPollService</code> is standalone and uses <code>getJobOutput()</code> and a native elapsed ticker. The current polling folder imports seven peer feature folders.</td><td>Give a generic <code>core/polling</code> controller a fetch function per consumer. Bind endpoint clients and task eligibility at provider or component scope. Preserve each poller’s lifecycle and share scheduling with the CLI output poller while keeping its buffers local. Bind providers once per task context across the selected host wiring.</td></tr>
+      <tr><td class="id">C5</td><th scope="row">Persona assignment</th><td>One direct edge each way. <code>PersonaTeamView.ask()</code> opens <code>OrchestratorPanelStateService</code>. The side sheet renders <code>AssignmentPanelComponent</code> and calls <code>command()</code> before sending chat.</td><td>Move assignment UI and API to a shared leaf feature with an explicit public entry. Emit the Team Ask intent to the host. Preserve ownership gating and the distinction between handled commands and chat messages.</td></tr>
+    </tbody>
+  </table>
+  <p>The five cuts remove the listed paths. Further cuts are needed for an acyclic graph. Shell still references Studio Shell’s appearance controls, and Studio Shell still references Shell’s account controls and project drag-and-drop service. Board and Task Detail also import one another through selection, triage and board state. Put UI coordination in composition, move Wiki link encoding below Release Pages and Project Detail, then eliminate the remaining cyclic peer edges reported by the guard. Acceptance is zero multi-feature SCCs with the same edge scope after every registered entry is included.</p>
+</section>
+<section id="clients">
+  <h2>Clients and models</h2>
+  <p>Give each capability an API client and adjacent wire model. Use <code>domain/&lt;capability&gt;</code> for contracts consumed by multiple features and keep view-only protocol, Git and project DTO projections inside their feature. Where a capability has a single UI consumer and no reusable contract, its feature can own the client and model. All clients use the same <code>core/http</code> transport conventions.</p>
+  <table>
+    <thead><tr><th class="id">ID</th><th scope="col">Owner</th><th scope="col">From TaskService</th><th scope="col">Boundary to preserve</th></tr></thead>
+    <tbody>
+      <tr><td class="id">M1</td><th scope="row">Tasks and documents</th><td><code>getCore</code>, detail resources, legacy detail, prompt and results history. A read client and document client own their own wire shapes.</td><td>Keep ETag and 304 handling, per-task resource loading and legacy fallbacks. Task Detail assembles its view model from the selected resources.</td></tr>
+      <tr><td class="id">M2</td><th scope="row">Lifecycle and board <a class="layout-mark" href="#open-decisions">L1</a></th><td>Grouped reads, create, move, batch move, continue and archive. Split transport from the domain task store and board presentation.</td><td>Keep one grouped store and JobsHub subscription, refresh queues, optimistic updates and invalidation. Compose the same store across allowed host paths.</td></tr>
+      <tr><td class="id">M3</td><th scope="row">Git and execution</th><td><code>getGitStatus</code>, diff and provenance. Execution clients cover CLI output, task and run timeline, pipeline, screenshots, telemetry, plans and summaries.</td><td>Preserve query scope, Git warming retries, output cursors, pagination and payload defaults. Poller providers bind endpoint functions.</td></tr>
+      <tr><td class="id">M4</td><th scope="row">Orchestration</th><td>Chat, contexts, sessions, feed, logs and settings. Model types such as <code>OrchestratorLogEntry</code> and <code>OrchestratorSession</code> live with their domain contracts.</td><td>Keep authorization and endpoint behavior in the same interceptor chain. Chat composition and session presentation stay in the feature.</td></tr>
+      <tr><td class="id">M5</td><th scope="row">Projects and workspace <a class="layout-mark" href="#open-decisions">L1</a></th><td>Registry, project configuration, project lookups and URLs. Compose the workspace port with the registry client and task-store invalidation.</td><td>Keep stable project identity, watchPath fallback, archive semantics and port bindings in each supported host.</td></tr>
+      <tr><td class="id">M6</td><th scope="row">Delivery and usage</th><td>Deployment, environments, publishing, project testing, evidence, project token reports and review observations. Use existing capability clients where they already own the endpoint.</td><td>Keep write authorization, retry and idempotency behavior, partial results and independent loading states.</td></tr>
+    </tbody>
+  </table>
+  <p>The reduced core task model belongs in <code>domain/tasks</code>. Start from identity, lane vocabulary, task mode, the smallest shared task projection and the existing <code>TaskCore</code> and resource envelopes. Inventory <code>TaskInfo</code> field consumers and move endpoint-specific fields with their wire models. Relocate the composite <code>TaskDetail</code> shape to its read adapter or view assembler. Review core fields at the wire boundary so optional fields and older payloads continue to decode.</p>
+  <p>For each extraction, inventory methods and call sites with verb, route, parameters, headers, response, side effects and tests. Retain at most one temporary forwarding implementation per method. Migrate call sites and remove the old export after the final caller switches. Move shared UI adapters with domain-aware controls or give them neutral inputs. Finish with zero reverse shared imports and no product callers of the old TaskService entry.</p>
+</section>
+<section id="details">
+  <h2>Detail features <a class="layout-mark" href="#open-decisions">L1</a></h2>
+  <p>The current entry points include <code>features/task-detail/task-detail.ts</code>, <code>app.html</code>, <code>features/project-detail/components/project-detail/</code> and Studio Shell’s <code>project-hub-view</code>. Project Hub already contains deferred blocks for Wiki, Deploy and Security. The extraction moves ownership and ensures their imports stay out of eager barrels. Task Detail currently owns pane layout and mounts its panes through template branches.</p>
+  <table>
+    <thead><tr><th class="id">ID</th><th scope="col">Lazy entry</th><th scope="col">First activation</th><th scope="col">Parity checks</th></tr></thead>
+    <tbody>
+      <tr><td class="id">S1</td><th scope="row"><code>project-wiki</code></th><td>Wiki rail or deep link. Move Wiki section, readers and stewardship state.</td><td>Restore document and folder targets, preserve hashes, handle project switches and retain HTML and Markdown rendering.</td></tr>
+      <tr><td class="id">S2</td><th scope="row"><code>project-deploy</code></th><td>Deploy rail, <code>deployment</code> alias or <code>pipeline</code> steps alias. Move Deploy area, release links and step UI.</td><td>Preserve Overview and Steps, staging retry, approval and release link targets.</td></tr>
+      <tr><td class="id">S3</td><th scope="row"><code>project-security</code></th><td>Security rail or supported legacy route. Move security section and posture view state.</td><td>Keep baseline and review history independently loadable with local failure and retry.</td></tr>
+      <tr><td class="id">S4</td><th scope="row"><code>task-overview</code></th><td>Default on task activation or a restored Overview tab. Move the Overview pane and its owned children.</td><td>Keep task switching, title editing, references and prompt popovers responsive. Avoid loading other pane chunks from this entry.</td></tr>
+      <tr><td class="id">S5</td><th scope="row"><code>task-protocol</code></th><td>Visible Protocol pane, a restored inspector Protocol tab or a visible split. Move execution, timeline and protocol presentation.</td><td>Preserve run history, failures, screenshots, live versus snapshot requests and CLI output cursor behavior.</td></tr>
+      <tr><td class="id">S6</td><th scope="row"><code>task-git</code></th><td>Eligible task Git or Diff activation, including restored splits. Move Git pane, tree, diff and provenance UI.</td><td>Keep concept-task Git suppression, split and maximize state, diff selection and warming handling.</td></tr>
+    </tbody>
+  </table>
+  <p>Keep task identity, selected tab and pane visibility in the detail shell. Keep project identity, rail state and route aliases in the project host. Load one public standalone component per slice with <code>@defer</code> inside the activation branch or an explicit literal loader. Use typed inputs and outputs, scoped providers, local fallbacks, and cancellation for a stale selection. An existing split that opens two panes can load both, once each. Keep other sections listed in the shell registry so later moves can use the same boundary.</p>
+  <p>For each slice, capture a cold shell and activation in the browser. Confirm the lazy entry and its exclusive requests are absent before activation, then verify resource timing, selected-context isolation, direct links and browser history. The code path and browser matrix for each slice follow <a href="#open-decisions">L1</a>.</p>
+</section>
+<section id="timers">
+  <h2>Timers</h2>
+  <table>
+    <caption>E4 · Timer census on current develop. App counts cover production TypeScript under frontend/src/app.</caption>
+    <thead><tr><th class="id">ID</th><th scope="col">Source</th><th scope="col" class="num">Files</th><th scope="col" class="num">Calls</th></tr></thead>
+    <tbody>
+      <tr><td class="id">D9a</td><th scope="row">Native <code>setInterval</code> including the wrapper implementation and qualified calls</th><td class="num">57</td><td class="num">61</td></tr>
+      <tr><td class="id">D9b</td><th scope="row">Direct application calls to <code>setVisibleInterval</code> and its delayed alias, including the task poller base</th><td class="num">27</td><td class="num">31</td></tr>
+      <tr><td class="id">D9c</td><th scope="row">Shipped Studio UI library outside the app census. Notification-stack toolbar dock measurement.</th><td class="num">1</td><td class="num">1</td></tr>
+    </tbody>
+  </table>
+  <p>Two app files count in both app rows. The census gives 26 wrapper users if the task poller base is excluded. It gives 56 app files with raw calls when the wrapper implementation is excluded. CLI output’s elapsed ticker and <code>services/now-tick.service.ts</code> are examples of raw interval consumers.</p>
+  <p>Promote <code>utils/visible-interval.ts</code> to <code>core/timers</code> as the only native recurring timer implementation. Keep clear and delayed-first-tick semantics. Let callers choose a visible or always policy with documented background purpose. Separate clock ticks and network scheduling from one-shot deadlines. For foreground polling that should refresh on visibility return, let the poller request a single refresh with existing in-flight deduplication. Use the actual clock for elapsed displays and access expiry.</p>
+  <p>Port the shared task poll controller and CLI elapsed ticker, then migrate the rest by behavior. Audit recurring RxJS <code>interval</code> and periodic <code>timer</code> sources alongside native timers. For the shipped UI notification stack, prefer layout observation if equivalent or an injected scheduler contract to avoid a library import into app core. <a class="layout-mark" href="#open-decisions">L1</a> applies to root or legacy-only timer consumers and their browser coverage.</p>
+  <p>Enforce the raw interval rule in the same lint path. It checks references to the ambient global and its qualified or computed member forms on <code>window</code>, <code>self</code> and <code>globalThis</code>, including local aliases. The one primitive path is allowed. Test-only clock fakes are scoped separately. Verify visibility, cadence, first fetch, non-overlap, stale responses, access expiry and teardown before removing the old entry.</p>
+</section>
+<section id="open-decisions" data-concept-section="open-decisions">
+  <h2>Open decisions</h2>
+  <p>Source evidence for L1 is the conditional at <code>frontend/src/app/app.html:10</code>, its flag-off branch around line 435 and the default-on <code>vsCodeLayout</code> storage-backed setting in <code>services/feature-flags.service.ts</code>. Tests such as <code>e2e/layout/vscode-layout-flag.spec.ts</code> and <code>e2e/task-detail/detail-keyboard-containment.spec.ts</code> exercise the explicit off path.</p>
+  <div class="decision" data-decision-id="legacy-layout" data-decision-kind="single" data-decision-label="Legacy layout during extraction">
+    <h3>L1 · Which layout hosts the extracted features?</h3>
+    <label data-option-id="retain" data-option-label="A · Keep both layouts"><input type="radio" name="legacy-layout" value="retain" checked><span><b>A · Keep both layouts</b> <span class="badge accent">Recommended</span><span class="d">Keep the flag-off host during the architecture migration and forward to the same lazy entries and state contracts. Test both supported paths. Later removal can be reviewed as its own product change.</span></span></label>
+    <label data-option-id="retire" data-option-label="B · Retire the flag-off layout now"><input type="radio" name="legacy-layout" value="retire"><span><b>B · Retire the flag-off layout now</b><span class="d">Prove equivalent flows in Studio before deleting the flag-off branch, obsolete flag readers and exclusive chrome. Preserve supported legacy inbound URLs, hashes and settings. Migrate affected browser fixtures to the supported host.</span></span></label>
+    <div data-comment="Note (optional)"><textarea aria-label="Layout decision note" placeholder="Note (optional)"></textarea></div>
+  </div>
+  <p>Use A as the working choice until the recorded owner decision selects B. The cuts in core and domain and the final import and timer invariants apply either way. L1 marks workspace and navigation host wiring, task provider scope, shared client composition, shell and board host changes, all six lazy view moves, and legacy-only interval callers. For A, compatibility adapters and dual-host verification are part of those slices. For B, preserve both reachable hosts up to F15. Remove obsolete hosts and adapters only after route and feature parity is established in that slice.</p>
+</section>
+<!-- agent-studio:implementation-section:start -->
+<section id="implementation" data-document-section="implementation">
+  <h2>Card plan</h2>
+  <p>Deliver in the listed order. Each card depends on the preceding card in <code>workbench.json</code>. The chain keeps shared import sites, route registries, providers and lint baselines from being edited concurrently. Every brief includes its acceptance scope. Cards marked L1 follow the working option or the recorded owner selection.</p>
+  <table class="card-plan">
+    <caption>Implementation slices in delivery order</caption>
+    <thead><tr><th class="id">ID</th><th scope="col">Card and scope</th><th scope="col">Acceptance evidence</th><th scope="col">After</th></tr></thead>
+    <tbody>
+      <tr id="F01"><td class="id">F01</td><th scope="row">Baseline the frontend import guard<small>The current graph has 177 edges between 51 feature folders.</small></th><td>The graph reports 51 features, 177 edges and the 29-folder SCC at the pinned revision using the Dossier counting scope.</td><td>Start</td></tr>
+      <tr id="F02"><td class="id">F02</td><th scope="row">Extract Studio navigation contracts <a class="layout-mark" href="#open-decisions">L1</a><small>Split shell presentation dependencies so navigation is available to callers without mounting either shell.</small></th><td>The navigation files import no feature modules. Focused studio-route and studio-tab-state specs pass.</td><td><a href="#F01">F01</a></td></tr>
+      <tr id="F03"><td class="id">F03</td><th scope="row">Extract workspace state <a class="layout-mark" href="#open-decisions">L1</a><small>Bind workspace queries and refresh at the application root.</small></th><td>Core workspace has zero domain or feature imports. Existing UI preferences and workspace overlay tests pass.</td><td><a href="#F02">F02</a></td></tr>
+      <tr id="F04"><td class="id">F04</td><th scope="row">Extract token and run timeline contracts<small>Consumers can continue using the same cost and execution data through feature-free contracts.</small></th><td>The moved contracts have zero imports from features or from models/task.model.ts. Pricing, missing-price tooltip and timeline fixture specs pass.</td><td><a href="#F03">F03</a></td></tr>
+      <tr id="F05"><td class="id">F05</td><th scope="row">Invert task poller fetch dependencies <a class="layout-mark" href="#open-decisions">L1</a><small>The shared lifecycle can then operate independently of task clients and feature DTOs.</small></th><td>The graph contains no features/polling hub. Core polling tests exercise visibility, selection changes, cancellation, errors and teardown.</td><td><a href="#F04">F04</a></td></tr>
+      <tr id="F06"><td class="id">F06</td><th scope="row">Separate persona assignments from orchestration<small>The two features can share assignment behavior with a single dependency direction.</small></th><td>The graph has zero persona-team to orchestrator and orchestrator to persona-team edges.</td><td><a href="#F05">F05</a></td></tr>
+      <tr id="F07"><td class="id">F07</td><th scope="row">Establish the task model and API transport<small>The model captures task identity, lifecycle and the existing core read envelope.</small></th><td>Domain task primitives build without feature or legacy-model imports. Request helper tests cover URL, query, interceptors and errors.</td><td><a href="#F06">F06</a></td></tr>
+      <tr id="F08"><td class="id">F08</td><th scope="row">Extract task read and document clients<small>Keep core, resource, and text DTOs at the owners that consume them.</small></th><td>Request fixture parity covers ETag, project and watchPath scope, compatibility fallback and errors.</td><td><a href="#F07">F07</a></td></tr>
+      <tr id="F09"><td class="id">F09</td><th scope="row">Separate the task store from lifecycle clients <a class="layout-mark" href="#open-decisions">L1</a><small>Board and app callers keep one task store and one mutation path.</small></th><td>One state store handles board refresh and JobsHub invalidation. Board movement, reorder rollback, continue and grouped refresh tests pass.</td><td><a href="#F08">F08</a></td></tr>
+      <tr id="F10"><td class="id">F10</td><th scope="row">Extract execution and protocol clients<small>Task protocol and Git consume endpoint-specific public contracts, and the poller callbacks bind these clients.</small></th><td>Request contract specs cover route, parameters and response for each moved family. Git and protocol specs exercise paging, warming and cancellation.</td><td><a href="#F09">F09</a></td></tr>
+      <tr id="F11"><td class="id">F11</td><th scope="row">Extract orchestrator clients and models<small>Chat and operator views keep their feature state and renderers.</small></th><td>TaskService and models/task.model.ts have zero orchestrator feature imports. Direct and inline type imports resolve to domain/orchestration.</td><td><a href="#F10">F10</a></td></tr>
+      <tr id="F12"><td class="id">F12</td><th scope="row">Extract project registry and workspace clients <a class="layout-mark" href="#open-decisions">L1</a><small>Keep core workspace dependent on its own port.</small></th><td>Request specs cover project IDs, watch paths, archive flags, URL start rules and failure paths.</td><td><a href="#F11">F11</a></td></tr>
+      <tr id="F13"><td class="id">F13</td><th scope="row">Extract project delivery and usage clients<small>Project detail keeps only its view state and composition.</small></th><td>Each listed endpoint family has one implementation and request fixtures preserve authorization, scoping and wire shape.</td><td><a href="#F12">F12</a></td></tr>
+      <tr id="F14"><td class="id">F14</td><th scope="row">Close legacy shared import paths <a class="layout-mark" href="#open-decisions">L1</a><small>Domain-aware controls get an owning feature or accept inputs from their hosts.</small></th><td>Production core, domain, services, models, components, utils, pipes and directives have zero direct imports from features.</td><td><a href="#F13">F13</a></td></tr>
+      <tr id="F15"><td class="id">F15</td><th scope="row">Apply the layout choice at the root <a class="layout-mark" href="#open-decisions">L1</a><small>The selected L1 option determines which hosts the extraction cards must support.</small></th><td>The result records A or B and the affected files. For A, flag-on and flag-off host paths pass targeted tests. For B, stale flag-off storage cannot reach removed code and supported old links still resolve.</td><td><a href="#F14">F14</a></td></tr>
+      <tr id="F16"><td class="id">F16</td><th scope="row">Separate shell composition and route codecs <a class="layout-mark" href="#open-decisions">L1</a><small>Keep route parsing with navigation and put view composition at the root.</small></th><td>The direct import graph has no shell to studio-shell edge and no Release Pages to Project Detail edge.</td><td><a href="#F15">F15</a></td></tr>
+      <tr id="F17"><td class="id">F17</td><th scope="row">Separate board commands from task detail <a class="layout-mark" href="#open-decisions">L1</a><small>Board and Task Detail can each keep their own presentation.</small></th><td>Neither board nor task-detail must import the other feature implementation. Triage, selection, acceptance refusal and filter behavior pass existing tests.</td><td><a href="#F16">F16</a></td></tr>
+      <tr id="F18"><td class="id">F18</td><th scope="row">Lazy-load project Wiki <a class="layout-mark" href="#open-decisions">L1</a><small>Keep the shared route codec and any cross-feature Dossier and Wiki metadata contracts outside the lazy entry.</small></th><td>The cold shell does not fetch the project-wiki entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.</td><td><a href="#F17">F17</a></td></tr>
+      <tr id="F19"><td class="id">F19</td><th scope="row">Lazy-load project Deploy <a class="layout-mark" href="#open-decisions">L1</a><small>The release and route link codecs stay reusable by consumers outside Deploy.</small></th><td>The cold shell does not fetch the project-deploy entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.</td><td><a href="#F18">F18</a></td></tr>
+      <tr id="F20"><td class="id">F20</td><th scope="row">Lazy-load project Security <a class="layout-mark" href="#open-decisions">L1</a><small>Keep any cross-feature security projection in its domain client.</small></th><td>The cold shell does not fetch the project-security entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.</td><td><a href="#F19">F19</a></td></tr>
+      <tr id="F21"><td class="id">F21</td><th scope="row">Lazy-load task Overview <a class="layout-mark" href="#open-decisions">L1</a><small>Overview can start after task activation without pulling the other task panes into its chunk.</small></th><td>The cold shell does not fetch the task-overview entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.</td><td><a href="#F20">F20</a></td></tr>
+      <tr id="F22"><td class="id">F22</td><th scope="row">Lazy-load task Protocol <a class="layout-mark" href="#open-decisions">L1</a><small>The lifecycle controller and wire types remain available outside the Protocol entry.</small></th><td>The cold shell does not fetch the task-protocol entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.</td><td><a href="#F21">F21</a></td></tr>
+      <tr id="F23"><td class="id">F23</td><th scope="row">Lazy-load task Git <a class="layout-mark" href="#open-decisions">L1</a><small>Git uses the domain Git client and preserves per-task UI state.</small></th><td>The cold shell does not fetch the task-git entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.</td><td><a href="#F22">F22</a></td></tr>
+      <tr id="F24"><td class="id">F24</td><th scope="row">Remove board and orchestration cycle edges <a class="layout-mark" href="#open-decisions">L1</a><small>Move reusable decisions and data below both consumers and let the composition host open feature views.</small></th><td>The delivered graph has no cyclic edge incident on board or orchestrator. The removed import sites and replacement contracts are listed.</td><td><a href="#F23">F23</a></td></tr>
+      <tr id="F25"><td class="id">F25</td><th scope="row">Remove workspace and usage cycle edges <a class="layout-mark" href="#open-decisions">L1</a><small>Keep route intents and neutral workspace contracts below UI consumers.</small></th><td>The production graph has zero multi-feature SCCs with type, re-export and literal dynamic edges included. The report names each resolved feedback edge and any remaining acyclic registered public entry.</td><td><a href="#F24">F24</a></td></tr>
+      <tr id="F26"><td class="id">F26</td><th scope="row">Centralize the visibility timer base<small>Consumers can choose a documented visibility policy while preserving cadence and cleanup.</small></th><td>Timer specs cover visible and hidden states, always mode, delayed start, resume, first tick and destroy. A single native interval path drives all wrapper consumers.</td><td><a href="#F25">F25</a></td></tr>
+      <tr id="F27"><td class="id">F27</td><th scope="row">Move recurring timers to the visibility base <a class="layout-mark" href="#open-decisions">L1</a><small>Retain dedicated deadline and background semantics with an explicit policy.</small></th><td>The app survey yields no raw native interval outside core/timers. Every remaining periodic RxJS source has a documented reason or uses the timer base.</td><td><a href="#F26">F26</a></td></tr>
+      <tr id="F28"><td class="id">F28</td><th scope="row">Enforce strict frontend layer and timer rules<small>Shared layers can only import down the stack, and product recurring intervals use the core timer.</small></th><td>Lint fixtures reject the forbidden import forms, a feature cycle, raw global and qualified interval calls and aliases. Lint accepts a proper public acyclic import, the core timer and local test fakes.</td><td><a href="#F27">F27</a></td></tr>
+    </tbody>
+  </table>
+  <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+  </ol>
+</section>
+<!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>
