@@ -44,7 +44,7 @@ public class TaskStateMachine
         || (targetState is TaskStates.Ready or TaskStates.Progress
             && task.References?.DependsOn.Count is > 0);
     private readonly TaskIntegrationStatusService? _integrationStatus;
-    private readonly AgentStudio.Runner.AttemptAuthorityService? _attemptAuthority;
+    private readonly AgentStudio.Review.AttemptAuthorityService? _attemptAuthority;
     private readonly AgentStudio.Pipeline.TaskGateCancellationRegistry? _gateCancellation;
     private readonly TaskMutationService? _mutations;
     private readonly bool _guardedDelivery;
@@ -63,7 +63,7 @@ public class TaskStateMachine
         AgentStudio.Pipeline.WorkspaceEvidenceQueue? evidenceQueue = null,
         TaskIntegrationStatusService? integrationStatus = null,
         IConfiguration? configuration = null,
-        AgentStudio.Runner.AttemptAuthorityService? attemptAuthority = null,
+        AgentStudio.Review.AttemptAuthorityService? attemptAuthority = null,
         AgentStudio.Pipeline.TaskGateCancellationRegistry? gateCancellation = null,
         TaskMutationService? mutations = null,
         CliRouter? cliRouter = null,

@@ -10,7 +10,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Nodes;
 using AgentStudio.OrchestrationDecisions;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 public sealed record AttemptIndexedDeliveryRef(
     string TaskKey,

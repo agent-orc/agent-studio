@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>A claim drain that remains in force when the remote outcome is unknown.</summary>
 public interface IRestartClaimFence : IDisposable

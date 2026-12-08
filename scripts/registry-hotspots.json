@@ -122,7 +122,7 @@
       "bytes": 125741
     },
     {
-      "path": "backend/Features/Runner/AttemptAuthorityService.cs",
+      "path": "backend/Features/Review/AttemptAuthorityService.cs",
       "status": "measured-backlog",
       "strategy": "Extract review planning alongside ReviewPlanReader. Split review claim and lease operations, review report settlement, run attempt lifecycle, and journal checkpoint and migration code into responsibility-specific partials. Preserve the shared authority lock, persistence ordering, receipt replay, and public API.",
       "lines": 5095,

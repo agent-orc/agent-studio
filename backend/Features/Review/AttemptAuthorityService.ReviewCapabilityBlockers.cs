@@ -1,7 +1,7 @@
 using AgentStudio.TaskServer.Contracts;
 using LocalReviewAttempt = AgentStudio.Shared.ReviewAttemptDto;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 public sealed partial class AttemptAuthorityService
 {

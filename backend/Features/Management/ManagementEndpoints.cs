@@ -103,7 +103,7 @@ public static class ManagementEndpoints
         group.MapGet("/remote-hosts", (
             HttpContext context,
             AgentStudio.Runner.V1ReviewExecutorRegistry registry,
-            AgentStudio.Runner.AttemptAuthorityService authority,
+            AgentStudio.Review.AttemptAuthorityService authority,
             AgentStudio.Runner.ReviewClaimUnclaimableLog unclaimable,
             IConfiguration configuration) =>
         {

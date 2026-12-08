@@ -39,7 +39,7 @@ if (args is ["--downgrade-attempt-authority-schema6", var taskRepository])
 {
     if (ServingGeneration.IsManaged(taskRepository))
         throw new InvalidOperationException("Managed serving generations require rollback by verified transfer.");
-    AgentStudio.Runner.AttemptAuthorityService.DowngradeToSchema6(taskRepository);
+    AgentStudio.Review.AttemptAuthorityService.DowngradeToSchema6(taskRepository);
     return;
 }
 
@@ -1846,7 +1846,7 @@ if (!publicDemoExecutionProfile)
 // exactly that way). The AI Operator decides a bounded watchdog recall.
 builder.Services.AddSingleton<AgentStudio.Tasks.IParkedBlockerProbe>(sp =>
     new AgentStudio.Tasks.ParkedBlockerProbe(sp.GetService<AgentStudio.Git.GitService>(),
-        sp.GetService<AgentStudio.Runner.AttemptAuthorityService>()));
+        sp.GetService<AgentStudio.Review.AttemptAuthorityService>()));
 builder.Services.AddSingleton<AgentStudio.Tasks.ParkedCardRecallSweep>();
 builder.Services.AddSingleton<IAiOperatorEffect>(sp =>
     sp.GetRequiredService<AgentStudio.Tasks.ParkedCardRecallSweep>());

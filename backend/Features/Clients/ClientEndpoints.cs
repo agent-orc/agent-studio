@@ -119,7 +119,7 @@ public static class ClientEndpoints
         clients.MapGet("/{id}/drain-status", (
             string id,
             ClientIdentityStore store,
-            AgentStudio.Runner.AttemptAuthorityService authority) =>
+            AgentStudio.Review.AttemptAuthorityService authority) =>
         {
             var record = store.Find(id);
             if (record is null) return Results.NotFound(new { error = "client-not-found" });
@@ -131,7 +131,7 @@ public static class ClientEndpoints
         clients.MapPost("/{id}/deploy-switch", (
             string id,
             ClientIdentityStore store,
-            AgentStudio.Runner.AttemptAuthorityService authority) =>
+            AgentStudio.Review.AttemptAuthorityService authority) =>
         {
             var record = store.Find(id);
             if (record is null) return Results.NotFound(new { error = "client-not-found" });
@@ -149,7 +149,7 @@ public static class ClientEndpoints
         clients.MapPost("/{id}/deploy-cancel", (
             string id,
             ClientIdentityStore store,
-            AgentStudio.Runner.AttemptAuthorityService authority) =>
+            AgentStudio.Review.AttemptAuthorityService authority) =>
         {
             var result = store.CancelDrainBeforeSwitch(id);
             if (result is null) return Results.NotFound(new { error = "client-not-found-retired-or-retiring" });

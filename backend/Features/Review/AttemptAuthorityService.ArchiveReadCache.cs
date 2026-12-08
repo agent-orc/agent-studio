@@ -1,7 +1,7 @@
 using System.Text.Json;
 using AgentStudio.Shared;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Archive reads served from a byte-bounded cache of per-card history

@@ -1,7 +1,7 @@
 using AgentStudio.Diagnostics;
 using AgentStudio.Shared;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Review subjects by content digest, bounded by estimated bytes (AGT-4799).

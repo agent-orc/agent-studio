@@ -1,4 +1,4 @@
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Builds the attempt-authority archive index once after the host has started

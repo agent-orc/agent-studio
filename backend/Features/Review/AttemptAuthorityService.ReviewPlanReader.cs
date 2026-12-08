@@ -2,7 +2,7 @@ using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using Contract = AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 public sealed partial class AttemptAuthorityService
 {

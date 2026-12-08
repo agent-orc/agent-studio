@@ -1,4 +1,4 @@
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Result of <see cref="AttemptAuthorityService.ScheduleReviewInfrastructureRetry"/>.
