@@ -52,6 +52,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Topic | Start here |
 |---|---|
 | Studio release history, ancestry mapping, pending deliveries and card live state | [studio-releases.md](../system/contracts/studio-releases.md) |
+| Product state of cards, documents and files (planned, on develop, released, live since), `GET /api/product-state`, deploy release to product version mapping, the shared product-state badge (AGT-4785) | [product-state.md](../system/contracts/product-state.md) |
 | Card-writing guide: card format, platform default and project addition, delivery to authoring runs, system card builder and read endpoint (AGT-4726) | [system/contracts/card-writing-guide.md](../system/contracts/card-writing-guide.md) |
 | Brief check before Ready: trigger, pickup hold, verdict and fail-open rules, model setting, run anyway and skip, evaluation endpoint (AGT-4727) | [system/contracts/brief-check.md](../system/contracts/brief-check.md) |
 | Manual Windows TPM and macOS Secure Enclave probe | [operator-elevated-session/hardware-probe.md](../operator-elevated-session/hardware-probe.md) |

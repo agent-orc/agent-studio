@@ -311,6 +311,20 @@ public static class GitReadSpawnScenarios
                     .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
                 await host.Get("/api/runner/orchestrator-feed");
             }),
+        Scenario("Product state: warming, then background facts for cards, documents and paths (AGT-4785)",
+            "Inventory boundary: other reads",
+            ["/api/product-state"],
+            async host =>
+            {
+                var project = GitFactsBoardFixture.ProjectName;
+                var url = $"/api/product-state?project={project}&cards={GitFactsBoardFixture.IntegratedReview.ToUpperInvariant()},"
+                    + $"{GitFactsBoardFixture.InProgress.ToUpperInvariant()}&paths={GitFactsBoardFixture.WikiPage},docs/missing.md";
+                await host.Get(url);
+                // The background refresh reads Git outside any request scope.
+                host.Services.GetRequiredService<AgentStudio.Deploy.ProductStateService>().Refresh(project);
+                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>().PreloadWikiContent(project);
+                await host.Get(url + "&documents=missing-document&releases=true");
+            }),
         Scenario("Publishing reads: status, panel, stored-run probe", "Inventory boundary: publishing",
             ["/api/projects/{project}/publish-status", "/api/projects/{project}/publish/{targetId}/panel",
              "/api/projects/{project}/publish/{targetId}/run"],
