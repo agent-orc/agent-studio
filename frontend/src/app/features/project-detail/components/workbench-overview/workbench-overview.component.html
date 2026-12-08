@@ -86,7 +86,7 @@
                       aria-controls="workbench-overview-active-list"
                       (click)="toggleSection('current', currentHeader, 'workbench-overview-active-list')">
                 <app-disclosure-marker class="workbench-overview__section-chevron" [open]="sectionExpanded('current')" />
-                <div><h2>Current</h2><p>Active work and accepted delivery, ordered by latest movement.</p></div>
+                <div><h2>Current</h2><p>Drafts, active work and accepted delivery, ordered by latest movement.</p></div>
                 <span data-testid="workbench-overview-active-count"><app-count-badge [value]="current().length" /></span>
               </button>
             </header>

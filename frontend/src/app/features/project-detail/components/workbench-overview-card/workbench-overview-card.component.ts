@@ -10,7 +10,7 @@ import { StudioIconComponent, type StudioIconName } from '@studio/ui/components/
 import type { ArticlePattern, WorkbenchOverviewItem } from '../../../../models/project-docs.model';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
 import { WorkbenchReviewTagComponent } from '../workbench-review-tag/workbench-review-tag.component';
-import { dossierStatusLabel, dossierStatusTone } from '../../../../models/dossier-presentation';
+import { dossierKindLabel, dossierStatusLabel, dossierStatusTone } from '../../../../models/dossier-presentation';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 type OverviewCardMode = 'decision' | 'current' | 'invalid' | 'history';
@@ -54,6 +54,7 @@ export class WorkbenchOverviewCardComponent {
   readonly keyTestId = computed(() => `workbench-overview-key-${this.item().projectName}-${this.item().workbench.id}`);
   readonly excerptId = computed(() => `workbench-overview-excerpt-${this.itemKey().replace(/[^a-zA-Z0-9_-]+/g, '-')}`);
   readonly excerptToggleTestId = computed(() => `workbench-overview-excerpt-toggle-${this.item().projectName}-${this.item().workbench.id}`);
+  readonly kindLabel = computed(() => dossierKindLabel(this.item().workbench.kind));
   readonly actionsTestId = computed(() => `workbench-overview-actions-${this.item().projectName}-${this.item().workbench.id}`);
 
   statusLabel(): string {

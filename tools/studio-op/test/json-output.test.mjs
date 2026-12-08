@@ -16,6 +16,7 @@ import { keyThumbprint, writePrivateFile } from '../src/login.mjs';
 import { stopAgent } from '../src/agent.mjs';
 import { boardStudio } from './board-studio.mjs';
 import { card, fakeToken, reviewProjection, startFakeStudio } from './fake-studio.mjs';
+import { dossierRoutes } from './dossier-fake.mjs';
 
 const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'studio-op.mjs');
 const RUNNER = 'runner_0123456789abcdef0123456789abcdef';
@@ -147,6 +148,9 @@ function article(folder) {
  * The order matters within one fake: a preview precedes its apply, a move precedes the title repair.
  */
 function cases({ prompt, file, article: articleFile }) {
+  const page = path.join(path.dirname(prompt), 'page.html');
+  fs.writeFileSync(page, '<h1>Page</h1>\n');
+  const demo = ['--project', 'Demo App'];
   return {
     agent: { studio: 'agent', success: [], failure: ['extra'] },
     login: { studio: 'login', success: ['--no-qr'], failure: ['extra'] },
@@ -198,6 +202,21 @@ function cases({ prompt, file, article: articleFile }) {
     get: { studio: 'board', success: ['api/echo'], failure: ['/api/tasks/DEMO-404'] },
     post: { studio: 'board', success: ['/api/echo', '{"value":1}'], failure: ['/api/echo', '{"value":'] },
     put: { studio: 'board', success: ['/api/tasks/DEMO-1/model', '{"model":"one"}'], failure: ['/api/tasks/DEMO-404/model', '{"model":"one"}'] },
+    // AGT-4782: the single-card operations (their rows were missing, so this test failed on develop).
+    attempts: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-4', 'extra'] },
+    park: { studio: 'fake', success: ['DEMO-7', '--reason', 'Waiting for the Owner.'], failure: ['DEMO-7'] },
+    unpark: { studio: 'fake', success: ['DEMO-7'], failure: ['DEMO-7', 'extra'] },
+    brief: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-4', 'extra'] },
+    delete: { studio: 'fake', success: ['DEMO-11', '--yes'], failure: ['DEMO-11'] },
+    summary: { studio: 'fake', success: ['DEMO-4', 'Short summary.'], failure: ['DEMO-4'] },
+    // AGT-4761: the Dossier commands against test/dossier-fake.mjs.
+    'doc new': { studio: 'fake', success: [...demo, '--title', 'JSON draft'], failure: [...demo, '--title', 'X', '--area', 'nowhere'] },
+    'doc publish': { studio: 'fake', success: [page, ...demo, '--new', '--title', 'JSON page'], failure: [page, ...demo, '--id', 'missing'] },
+    'doc set': { studio: 'fake', success: ['seeded', ...demo, '--area', 'token-economy'], failure: ['seeded', ...demo, '--title', 'X', '--revision', 'stale'] },
+    'doc move': { studio: 'fake', success: ['seeded', ...demo, '--to', 'decided', '--reason', 'Accepted.'], failure: ['seeded', ...demo, '--to', 'decided'] },
+    'doc list': { studio: 'fake', success: demo, failure: ['extra'] },
+    'doc show': { studio: 'fake', success: ['seeded', ...demo], failure: ['missing', ...demo] },
+    'doc board': { studio: 'fake', success: demo, failure: ['extra'] },
   };
 }
 
@@ -209,9 +228,11 @@ test('every command prints exactly one JSON document on its success and failure 
       'DEMO-4': { card: card('DEMO-4', { state: '2-ready' }) },
       'DEMO-7': { card: card('DEMO-7', { state: '0-backlog' }) },
       'DEMO-10': { card: card('DEMO-10', { state: '0-backlog' }) },
+      'DEMO-11': { card: card('DEMO-11', { state: '0-backlog' }) },
     },
     hosts: hostsScenario(),
     dispatch: { now: '2026-12-07T00:00:00Z', ready: [], capacity: hostsScenario().capacity, decisions: [] },
+    dossiers: dossierRoutes([{ project: 'Demo App', id: 'seeded', key: 'DEMO-W1', title: 'Seeded', status: 'decision-pending' }]),
   });
   t.after(() => studio.close());
   const fake = makeHome(studio.url);

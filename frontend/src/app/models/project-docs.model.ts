@@ -213,7 +213,7 @@ export interface WikiRevisionContent {
   content: string;
 }
 
-export type WorkbenchStatus = 'active' | 'decision-pending' | 'decided' | 'documented' | 'archived' | 'invalid';
+export type WorkbenchStatus = 'draft' | 'active' | 'decision-pending' | 'decided' | 'documented' | 'archived' | 'invalid';
 export type WorkbenchDecisionStage = 'prepared' | 'pending' | 'failed' | 'succeeded' | 'archived';
 export type ArticlePattern = 'ui' | 'concept';
 export type WorkbenchReviewVerdict = 'current' | 'partially-superseded' | 'superseded' | 'historical';
@@ -406,6 +406,14 @@ export interface WorkbenchListItem {
   title: string;
   summary: string;
   status: WorkbenchStatus;
+  /** AGT-4761: plan, decision, research, guide or story; shown only as the small label in the Dossier list. */
+  kind?: string | null;
+  /** The kind's own state name when stored (backend/Policies/dossier-kinds.v1.json). */
+  state?: string | null;
+  /** The derived board column: draft, proposed, in-delivery, current or archived. */
+  column?: string | null;
+  /** How the entrypoint renders: an HTML page in the sandboxed frame, or Markdown through the wiki renderer. */
+  entryFormat?: 'html' | 'markdown';
   phase: 'shaping' | 'testing' | 'decision-ready' | null;
   updatedAtUtc: string;
   createdAtUtc?: string | null;

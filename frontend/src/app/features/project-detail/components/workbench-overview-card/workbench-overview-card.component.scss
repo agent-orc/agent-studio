@@ -71,7 +71,8 @@
       background: var(--workbench-project);
     }
   }
-  &__tagging {
+  &__tagging,
+  &__kind {
     color: var(--studio-fg-muted);
     font-weight: 560;
   }

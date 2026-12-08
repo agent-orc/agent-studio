@@ -142,6 +142,7 @@ public static class EndpointMapping
         app.MapCrashRecoveryEndpoints();
         app.MapProjectRegressionRadarEndpoints();
         app.MapProjectDocsEndpoints();
+        app.MapDossierAuthoringEndpoints();
         app.MapBriefCheckProjectEndpoints();
         app.MapProjectProposalEndpoints();
         app.MapWikiGradingEndpoints();

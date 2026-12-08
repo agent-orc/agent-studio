@@ -37,6 +37,7 @@ import { NotificationService } from '@studio/ui/services/notification.service';
 import { DossierPromotionNoticeComponent } from '../dossier-promotion-notice/dossier-promotion-notice.component';
 import { DossierFrameAnchorsDirective } from './dossier-frame-anchors.directive';
 import { ThemeService } from '../../../studio-shell/services/theme.service';
+import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 
 /**
  * Trusted host chrome around repository-authored HTML. The artifact receives an
@@ -56,7 +57,7 @@ import { ThemeService } from '../../../studio-shell/services/theme.service';
     WorkbenchDecisionPanelComponent,
     DossierCardListComponent,
     ConceptPromotionComponent,
-    DossierPromotionNoticeComponent, DossierFrameAnchorsDirective,
+    DossierPromotionNoticeComponent, DossierFrameAnchorsDirective, MarkdownViewComponent,
   ],
   // One open action panel per Dossier view (AGT-3875).
   providers: [ActionPanelCoordinator],
@@ -120,22 +121,22 @@ export class WorkbenchViewerComponent implements OnDestroy {
     this.document()!, this.decisionDrafts.draft(this.projectName(), this.document()!.workbench.id)?.responses));
   private viewedDossier: { project: string; id: string; title: string } | null = null;
 
-  readonly srcdoc = computed(() => {
-    const document = this.document();
+  /** Resolves page-relative images and assets of the HTML frame and the Markdown view alike. */
+  readonly assetResolver = computed(() => {
     const project = this.projectName();
-    const docRelPath = workbenchDocRelPath(document?.workbench.entryPath);
-    return buildIsolatedHtmlSrcdoc(document?.html ?? '', {
-      workbenchDecisions: true,
-      documentPattern: document?.workbench.pattern === 'ui' ? 'ui' : 'concept',
-      colorScheme: this.theme(),
-      resolveAssetSrc: docRelPath
-        ? (src) => resolveWikiImageSrc(src, docRelPath, (rel) => this.docs.wikiAssetUrl(project, rel))
-        : undefined,
-    });
+    const docRelPath = workbenchDocRelPath(this.document()?.workbench.entryPath);
+    return docRelPath
+      ? (src: string) => resolveWikiImageSrc(src, docRelPath, (rel) => this.docs.wikiAssetUrl(project, rel)) : null;
   });
-  readonly decisionMarkup = computed(() =>
-    discoverWorkbenchDecisionMarkup(this.document()?.html ?? ''),
-  );
+  readonly srcdoc = computed(() => buildIsolatedHtmlSrcdoc(this.document()?.html ?? '', {
+    workbenchDecisions: true,
+    documentPattern: this.document()?.workbench.pattern === 'ui' ? 'ui' : 'concept',
+    colorScheme: this.theme(),
+    resolveAssetSrc: this.assetResolver() ?? undefined,
+  }));
+  /** AGT-4761: an index.md entrypoint renders with the wiki Markdown renderer instead of the HTML frame. */
+  readonly markdownEntry = computed(() => this.document()?.workbench.entryFormat === 'markdown');
+  readonly decisionMarkup = computed(() => discoverWorkbenchDecisionMarkup(this.document()?.html ?? ''));
 
   constructor() {
     effect(() => {
@@ -200,19 +201,21 @@ export class WorkbenchViewerComponent implements OnDestroy {
       return;
     }
     if (message?.type !== ISOLATED_HTML_LINK_MESSAGE || typeof message.href !== 'string') return;
+    this.followLink(message.href, message.button === 1 || message.ctrlKey === true || message.metaKey === true);
+  }
+
+  /** A link in a Markdown page crosses the same boundary as a link in the HTML frame. */
+  onMarkdownLink(event: MouseEvent): void {
+    const href = (event.target as Element | null)?.closest?.('a[href]')?.getAttribute('href');
+    if (!href || href.startsWith('#')) return;
+    event.preventDefault();
+    this.followLink(href, event.button === 1 || event.ctrlKey || event.metaKey);
+  }
+  private followLink(href: string, newTab: boolean): void {
     const entryPath = this.document()?.workbench.entryPath;
-    if (!entryPath) return;
-    const navigation = resolveIsolatedHtmlNavigation(entryPath, message.href);
-    if (navigation?.kind === 'wiki') {
-      this.openWiki.emit({
-        relPath: navigation.relPath,
-        reuse: message.button === 1 || message.ctrlKey === true || message.metaKey === true
-          ? 'new'
-          : 'replace-current',
-      });
-    } else if (navigation?.kind === 'external') {
-      void openIsolatedHtmlExternalLink(this.confirmDialog, navigation.url);
-    }
+    const navigation = entryPath ? resolveIsolatedHtmlNavigation(entryPath, href) : null;
+    if (navigation?.kind === 'wiki') this.openWiki.emit({ relPath: navigation.relPath, reuse: newTab ? 'new' : 'replace-current' });
+    else if (navigation?.kind === 'external') void openIsolatedHtmlExternalLink(this.confirmDialog, navigation.url);
   }
 
   /** Closing or reloading the browser tab with unsaved answers asks first. */

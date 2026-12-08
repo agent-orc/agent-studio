@@ -114,6 +114,16 @@
   outline-offset: 2px;
 }
 
+// AGT-4761: an index.md Dossier page, rendered by the wiki Markdown renderer.
+.workbench-viewer__markdown {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--studio-spacing-4);
+  background: var(--studio-bg-elevated);
+}
+
 .workbench-viewer__frame {
   display: block;
   flex: 1 1 auto;

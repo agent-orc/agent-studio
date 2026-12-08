@@ -696,6 +696,16 @@ public class ProjectDocsService
         return snapshot == null ? null : WorkbenchCatalogueService.ReadEntryHtml(snapshot.Source, item);
     }
 
+    /// <summary>
+    /// AGT-4761: the Dossier revision (fingerprint of descriptor and page) from
+    /// the published Wiki snapshot, without Git; the authoring writes compare it.
+    /// </summary>
+    public string? ReadWikiWorkbenchRevision(string projectName, WorkbenchListItem item)
+    {
+        var snapshot = _wikiContentCache.GetSnapshot(projectName);
+        return snapshot == null ? null : WorkbenchCatalogueService.RevisionOf(snapshot.Source, item);
+    }
+
     internal WorkbenchCatalogue? ListDecisionWorkbenches(ProjectRecord project)
         => _workbenches?.ListForDecisionDesk(project, _wikiContentCache.TryGetPublished(project.Id));
 

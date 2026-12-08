@@ -31,6 +31,7 @@ directly.
 For creating many cards, reordering or bulk triage of lanes, the
 [task-api skill](../task-api/SKILL.md) stays the reference; `studio-op create`
 and `studio-op move` cover the single-card cases.
+Create a Dossier with `studio-op doc new` (or publish a local page with `studio-op doc publish --new`), not with a concept card, unless the Owner wants a full concept round ([Dossiers](../../../docs/operations/setup/studio-op.md#dossiers)).
 
 ## Setup check (every session)
 
