@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bereitstellung nach Octopus-Muster | Programm-Dossier</title>
+<title>Deploy on the Octopus model | Program Dossier</title>
 <style>
   :root {
     color-scheme: light;
@@ -100,244 +100,244 @@
 <body>
 <main>
 <header class="page">
-  <p class="kicker">Programm-Dossier · Agent Orchestrator</p>
-  <h1>Bereitstellung nach Octopus-Muster</h1>
-  <p class="lede">Die Teile von Octopus Deploy weitgehend vollständig in der Plattform abbilden: Umgebungen, Lebenszyklen, Releases, Deploy-Prozesse, Variablen, Runbooks, Mandanten, Dashboard. Pipelines sind dabei Bürger erster Klasse, und jede Karte weiß, in welchen Umgebungen sie läuft.</p>
+  <p class="kicker">Program Dossier · Agent Orchestrator</p>
+  <h1>Deploy on the Octopus model</h1>
+  <p class="lede">Map the parts of Octopus Deploy into the platform almost completely: environments, lifecycles, releases, deploy processes, variables, runbooks, tenants, dashboard. Pipelines are first-class citizens, and every card knows which environments it runs in.</p>
   <div class="meta">
-    <span><b>Stand</b> 16.10.2026</span>
-    <span><b>Anlass</b> Operator-Vorgaben 16.10.2026 abends</span>
-    <span><b>Baut auf</b> Integrierte Plattform §6 bis §9, Anwendungs-Lebenszyklus §12 und §13, AGT-W51 D8</span>
-    <span><b>Recherche</b> offizielle Octopus-Dokumentation, abgerufen am 16.10.2026 (Quellen am Ende)</span>
+    <span><b>As of</b> 16.10.2026</span>
+    <span><b>Trigger</b> Operator guidance on the evening of 16.10.2026</span>
+    <span><b>Builds on</b> Integrated platform §6 to §9, Application lifecycle §12 and §13, AGT-W51 D8</span>
+    <span><b>Research</b> official Octopus documentation, retrieved on 16.10.2026 (sources at the end)</span>
   </div>
 </header>
 <p class="cleanup-note"><strong>Status 6 December 2026:</strong> decided - no work on this Dossier is running; the Deploy area, Studio as Production and the workspace dashboard were built on the recommended options (AGT-3879, AGT-3949, AGT-4253), and hosting targets follow the k3s decision AGT-W3479 (AGT-4757).</p>
 
 <div class="box accent">
-  <b>Kernaussage.</b> Octopus trennt das, was gebaut wurde (Release), von dem Weg, den es nimmt (Lebenszyklus), und von dem, was dabei passiert (Prozess, Variablen). Genau diese Trennung übernehmen wir. Dazu kommt, was Octopus von außen anbinden muss: Die Karten sind bei uns selbst die Work-Items. Pipeline und Prozess stehen ganz im Repo, auch die Verweise auf Geheimnisse. Externe Secret-Speicher sind echte Adapter und keine Prozess-Schritte. Das bestehende Panel „Deployment“ wird durch einen eigenen Bereich „Deploy“ je Projekt ersetzt. Deploy ist keine eigene Software: Es ist ein Bereich der einen Anwendung, mit derselben Anmeldung, denselben Karten und demselben Zustand (Operator, 16.10.2026). Erstes Projekt ist die Website, mit Staging remote und Production.
+  <b>Key point.</b> Octopus separates what was built (the release) from the path it takes (the lifecycle) and from what happens on the way (process, variables). We adopt exactly this separation. On top of that comes what Octopus has to connect from outside: here the cards are the work items themselves. Pipeline and process live entirely in the repo, including the references to secrets. External secret stores are real adapters, not process steps. The existing "Deployment" panel is replaced by a separate "Deploy" area per project. Deploy is not separate software: it is an area of the one application, with the same sign-in, the same cards and the same state (Operator, 16.10.2026). The first project is the website, with remote Staging and Production.
 </div>
 
 <nav class="toc">
-  <a href="#s1">§1 Anlass und Vorgaben</a><br>
-  <a href="#s2">§2 Landkarte: Octopus → Agent Orchestrator</a><br>
-  <a href="#s3">§3 Oberfläche</a><br>
-  <a href="#s4">§4 Karten und Umgebungen</a><br>
-  <a href="#s5">§5 Geheimnisse nach dem Octopus-Vergleich</a><br>
-  <a href="#s6">§6 Bestehendes Deployment überarbeiten</a><br>
-  <a href="#s7">§7 Erste Projekte</a><br>
-  <a href="#s8">§8 Stufen und Karten</a><br>
-  <a href="#s9">§9 Entscheidungen</a><br>
-  <a href="#quellen">§ Quellen</a>
+  <a href="#s1">§1 Trigger and guidance</a><br>
+  <a href="#s2">§2 Map: Octopus → Agent Orchestrator</a><br>
+  <a href="#s3">§3 UI</a><br>
+  <a href="#s4">§4 Cards and environments</a><br>
+  <a href="#s5">§5 Secrets after the Octopus comparison</a><br>
+  <a href="#s6">§6 Rework the existing deployment</a><br>
+  <a href="#s7">§7 First projects</a><br>
+  <a href="#s8">§8 Stages and cards</a><br>
+  <a href="#s9">§9 Decisions</a><br>
+  <a href="#quellen">§ Sources</a>
 </nav>
 
-<h2 id="s1"><span class="no">§1</span>Anlass und Vorgaben</h2>
-<p>Operator-Vorgaben vom 16.10.2026, sinngemäß und in der Reihenfolge, in der sie kamen:</p>
+<h2 id="s1"><span class="no">§1</span>Trigger and guidance</h2>
+<p>Operator guidance of 16.10.2026, paraphrased and in the order it came:</p>
 <ol>
-  <li>Hosting kann Docker sein, ist aber vor allem ein Prozessschritt in der Pipeline.</li>
-  <li>Pipelines werden über YAML konfiguriert und sind im Werkzeug sichtbar, als Bürger erster Klasse. Jede Karte weiß, in welchen Umgebungen sie schon deployt ist. Also CI/CD, aber besser integriertes Deployment, nach dem Vorbild Octopus Deploy.</li>
-  <li>Bei der Oberfläche sollen wir uns an Octopus bedienen. Die Entwicklung kann schon starten. Jedes Projekt bekommt eine Umgebungs- und eine Pipeline-Ansicht, aber neu gedacht.</li>
-  <li>Projekte, für die das relevant ist, werden gleich angebunden, zuerst die Website. Staging ist dann nicht mehr lokal, sondern remote. Zwei Stufen reichen vorerst: Staging und Production. Kompliziertere Szenarien kommen später.</li>
-  <li>Auch das Secret-Management von Octopus ansehen.</li>
-  <li>Die Octopus-Teile weitgehend vollständig abbilden.</li>
-  <li>Das bestehende Deployment im Admin-Bereich ist dort nur eines von vielen Panels und muss überarbeitet werden.</li>
+  <li>Hosting can be Docker, but above all it is a process step in the pipeline.</li>
+  <li>Pipelines are configured in YAML and are visible in the tool as first-class citizens. Every card knows which environments it is already deployed to. So CI/CD, but with better integrated deployment, modeled on Octopus Deploy.</li>
+  <li>For the UI we should borrow from Octopus. Development can start now. Every project gets an environment view and a pipeline view, but rethought.</li>
+  <li>Projects where this matters are connected right away, the website first. Staging is then no longer local but remote. Two stages are enough for now: Staging and Production. More complex scenarios come later.</li>
+  <li>Also look at the secret management of Octopus.</li>
+  <li>Map the Octopus parts almost completely.</li>
+  <li>The existing deployment in the admin area is only one of many panels there and must be reworked.</li>
 </ol>
 
-<h2 id="s2"><span class="no">§2</span>Landkarte: Octopus → Agent Orchestrator</h2>
-<p>P1 bis P4 sind die Stufen aus §8. „Anders“ heißt: Wir übernehmen den Zweck, lösen ihn aber anders.</p>
+<h2 id="s2"><span class="no">§2</span>Map: Octopus → Agent Orchestrator</h2>
+<p>P1 to P4 are the stages from §8. "Different" means: we adopt the purpose but solve it differently.</p>
 <div class="tablewrap">
 <table>
-  <thead><tr><th>Octopus</th><th>Was es dort ist</th><th>Bei uns</th><th>Stufe</th></tr></thead>
+  <thead><tr><th>Octopus</th><th>What it is there</th><th>Here</th><th>Stage</th></tr></thead>
   <tbody>
-    <tr><td><b>Environments</b></td><td>geordnete Ziele mit Tags und Guided-failure-Modus</td><td>Umgebungen je Projekt; zuerst Staging und Production, Reihenfolge bestimmt die Anzeige</td><td>P1</td></tr>
-    <tr><td><b>Lifecycles, Phasen</b></td><td>Phasen mit automatischem oder manuellem Deploy, „required to progress“</td><td>Lebenszyklen aus <code>project.yml</code>; Standard: Staging automatisch nach Integration, Production mit Freigabe</td><td>P1 Standard, P3 frei</td></tr>
-    <tr><td><b>Channels</b></td><td>verschiedene Lebenszyklen je Art von Release</td><td>Kanäle, z. B. Hotfix</td><td>P3</td></tr>
-    <tr><td><b>Releases</b></td><td>unveränderlicher Snapshot von Prozess und Variablen</td><td>Release mit Artefakt-Digests, Prozess-Version, Variablen-Version, Commit und enthaltenen Karten</td><td>P1</td></tr>
-    <tr><td><b>Deployments, Task Log</b></td><td>Schritte mit Meldungen, Guided failure (retry, skip, fail), Manual intervention</td><td>Deploy-Lauf mit Schritt-Log, Wiederholen, Überspringen, Abbrechen, Freigabe-Schritt</td><td>P1 Log, P2 Guided failure</td></tr>
-    <tr><td><b>Deployment Process</b></td><td>Schritte, Bedingungen je Umgebung und Kanal, parallel, required</td><td><code>deploy:</code> in <code>project.yml</code>, Bedingungen je Umgebung und Kanal, parallele Gruppen</td><td>P1 einfach, P2 voll</td></tr>
-    <tr><td><b>Step Templates</b></td><td>über 300 eingebaute und Community-Vorlagen, Nutzungs-Übersicht</td><td>Schritt-Vorlagen im Produkt (Container starten, statische Seite, Migration, Health, Freigabe, Benachrichtigung) und je Organisation, mit Nutzungs-Übersicht</td><td>P2</td></tr>
-    <tr><td><b>Targets, Target tags</b></td><td>Deploy-Ziele mit Tags in Tag-Sets</td><td>Ziele: Laufzeit-Host, VM per SSH, statischer Webspace, Kubernetes, Cloud; Tags</td><td>P1 Web-VM, P3 weitere</td></tr>
+    <tr><td><b>Environments</b></td><td>ordered targets with tags and guided failure mode</td><td>Environments per project; first Staging and Production, the order sets the display</td><td>P1</td></tr>
+    <tr><td><b>Lifecycles, Phases</b></td><td>phases with automatic or manual deploy, "required to progress"</td><td>Lifecycles from <code>project.yml</code>; default: Staging automatic after integration, Production with approval</td><td>P1 default, P3 free</td></tr>
+    <tr><td><b>Channels</b></td><td>different lifecycles per kind of release</td><td>Channels, for example hotfix</td><td>P3</td></tr>
+    <tr><td><b>Releases</b></td><td>immutable snapshot of process and variables</td><td>Release with artifact digests, process version, variables version, commit and included cards</td><td>P1</td></tr>
+    <tr><td><b>Deployments, Task Log</b></td><td>steps with messages, guided failure (retry, skip, fail), manual intervention</td><td>Deploy run with step log, retry, skip, cancel, approval step</td><td>P1 log, P2 guided failure</td></tr>
+    <tr><td><b>Deployment Process</b></td><td>steps, conditions per environment and channel, parallel, required</td><td><code>deploy:</code> in <code>project.yml</code>, conditions per environment and channel, parallel groups</td><td>P1 simple, P2 full</td></tr>
+    <tr><td><b>Step Templates</b></td><td>more than 300 built-in and community templates, usage overview</td><td>Step templates in the product (start container, static site, migration, health, approval, notification) and per organization, with usage overview</td><td>P2</td></tr>
+    <tr><td><b>Targets, Target tags</b></td><td>deploy targets with tags in tag sets</td><td>Targets: runtime host, VM over SSH, static web space, Kubernetes, cloud; tags</td><td>P1 web VM, P3 more</td></tr>
     <tr><td colspan="4"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): hosted applications deploy to the k3s cluster (Services and ingress, with the rebuilt memucho server as Linux prod node and the web VM joining), so Kubernetes is the main target, not a P3 extra.</p></td></tr>
-    <tr><td><b>Workers, Pools</b></td><td>führen Schritte aus, die nicht auf dem Ziel laufen</td><td>Deploy-Aufträge in der Arbeitszone, Pools je Rolle</td><td>P1</td></tr>
-    <tr><td><b>Variables, Scopes</b></td><td>Scopes nach Umgebung, Ziel, Tag, Schritt, Kanal, Mandant; spezifischster Wert gewinnt; gleiche Scope-Art ODER, verschiedene UND</td><td>dieselbe Präzedenz-Regel; Werte in <code>project.yml</code>, Geheimnisse nur als <code>secret://</code>-Verweis</td><td>P2</td></tr>
-    <tr><td><b>Library Variable Sets</b></td><td>projektübergreifend geteilt, Projektwert gewinnt bei Gleichstand</td><td>Variablen-Sets je Workspace oder Organisation</td><td>P2</td></tr>
-    <tr><td><b>Sensitive variables</b></td><td>verschlüsselt, write-only, Masking „best effort“</td><td>Secret-Provider (Integrierte Plattform §9): write-only, Masking, Lesezugriffe auch im Audit</td><td>P2</td></tr>
-    <tr><td><b>Accounts, Certificates</b></td><td>Cloud-, SSH-, Token-Konten; Zertifikate mit Ablauf-Ereignissen</td><td>Konten und Zertifikate als eigene Objekte im Zugangs-Inventar, mit Ablaufwarnung</td><td>P3</td></tr>
-    <tr><td><b>OpenID Connect</b></td><td>Octopus als Issuer, Subject aus Space, Projekt, Mandant, Umgebung</td><td>Plattform als Issuer, Subject aus Organisation, Projekt, Mandant, Umgebung</td><td>P3</td></tr>
-    <tr><td><b>Runbooks</b></td><td>Betriebsaufgaben je Projekt, geplante Auslöser, Rechte je Umgebung</td><td>Runbooks aus <code>project.yml</code>, geplante Auslöser, Freigaben je Umgebung</td><td>P2</td></tr>
-    <tr><td><b>Tenants</b></td><td>ein Prozess für viele Kunden, Tenant-Tags und -Variablen</td><td>Mandanten-Deploys für Kunden-Installationen</td><td>P4</td></tr>
-    <tr><td><b>Config as Code</b></td><td>Prozess und nicht-sensitive Variablen in Git, Branch-Umschalter, Geheimnisse bleiben in der Datenbank</td><td>alles im Repo inklusive der Geheimnis-Verweise; Branch-Umschalter in der Prozess-Ansicht</td><td>P1 (anders)</td></tr>
-    <tr><td><b>Dashboard</b></td><td>Projekte × Umgebungen</td><td>Workspace-Dashboard Projekte × Umgebungen, Zelle mit Release, Alter, Status</td><td>P1</td></tr>
-    <tr><td><b>Project dashboard</b></td><td>Status-Karte je Umgebung, „newer release available“, wartende Releases</td><td>Bereich „Bereitstellung“, Übersicht (§3)</td><td>P1</td></tr>
-    <tr><td><b>Environment status, Timeline</b></td><td>Kacheln für letzten Deploy, App-Health, Sync; Zeitleiste mit Redeploy</td><td>Umgebungs-Seite mit Health aus dem Betrieb (Integrierte Plattform §8) und Zeitleiste</td><td>P1 Zeitleiste, P2 Health</td></tr>
-    <tr><td><b>Pipeline Explorer</b></td><td>Lebenszyklus und Prozess als Diagramm, Warnungen vor dem Deploy</td><td>Pipeline-Ansicht: CI-Stufen und Deploy-Prozess in einem Diagramm, Warnungen (fehlende Verweise, Ziel nicht erreichbar, Zertifikat läuft ab)</td><td>P1 Diagramm, P2 Warnungen</td></tr>
-    <tr><td><b>Deployment changes</b></td><td>Work-Items seit dem letzten Deploy in diese Umgebung</td><td>Karten seit dem letzten Deploy in diese Umgebung, direkt aus der Kette Karte → Commit → Release</td><td>P1 (anders)</td></tr>
-    <tr><td><b>Release notes, Issue tracker</b></td><td>Notizen aus Work-Items, Deploy-Status nach Jira zurückschreiben</td><td>Release-Notizen aus Karten; Deploy-Status steht auf der Karte selbst</td><td>P1 (anders)</td></tr>
-    <tr><td><b>Insights</b></td><td>DORA-Kennzahlen je Projekt</td><td>DORA aus eigenen Daten (Integrierte Plattform §8)</td><td>P2</td></tr>
-    <tr><td><b>Live status</b></td><td>Health und Sync für Kubernetes, „Stale“ ohne Daten</td><td>Health und Abgleich Soll/Ist je Umgebung, „veraltet“ ohne Daten</td><td>P3</td></tr>
-    <tr><td><b>Argo CD, GitOps</b></td><td>Image-Tags nach Git, Abgleich bis „healthy“</td><td>Adapter für GitOps-Ziele</td><td>P4</td></tr>
-    <tr><td><b>Platform Hub</b></td><td>Prozess- und Projekt-Vorlagen, Richtlinien</td><td>Vorlagen und Richtlinien je Organisation, z. B. „Production nur mit Freigabe“</td><td>P4</td></tr>
-    <tr><td><b>Spaces</b></td><td>harte Grenze zwischen Teams</td><td>Organisation als Mandantengrenze (Lebenszyklus-Dossier §16)</td><td>P4</td></tr>
-    <tr><td><b>Teams, User roles, Scopes</b></td><td>Rollen je Projekt, Projektgruppe, Umgebung, Mandant</td><td>Rollen je Bereich, Gruppen, Dienstkonten (Integrierte Plattform §9.5)</td><td>P2</td></tr>
-    <tr><td><b>Audit log</b></td><td>alle ändernden Aktionen, Secrets als Hash-Hinweis</td><td>dasselbe, dazu Lesezugriffe auf Geheimnisse</td><td>P1</td></tr>
+    <tr><td><b>Workers, Pools</b></td><td>run steps that do not run on the target</td><td>Deploy jobs in the work zone, pools per role</td><td>P1</td></tr>
+    <tr><td><b>Variables, Scopes</b></td><td>scopes by environment, target, tag, step, channel, tenant; the most specific value wins; same scope kind OR, different kinds AND</td><td>the same precedence rule; values in <code>project.yml</code>, secrets only as a <code>secret://</code> reference</td><td>P2</td></tr>
+    <tr><td><b>Library Variable Sets</b></td><td>shared across projects, the project value wins on a tie</td><td>Variable sets per workspace or organization</td><td>P2</td></tr>
+    <tr><td><b>Sensitive variables</b></td><td>encrypted, write-only, masking "best effort"</td><td>Secret provider (Integrated platform §9): write-only, masking, read access also in the audit</td><td>P2</td></tr>
+    <tr><td><b>Accounts, Certificates</b></td><td>cloud, SSH and token accounts; certificates with expiry events</td><td>Accounts and certificates as separate objects in the credential inventory, with expiry warning</td><td>P3</td></tr>
+    <tr><td><b>OpenID Connect</b></td><td>Octopus as issuer, subject from space, project, tenant, environment</td><td>Platform as issuer, subject from organization, project, tenant, environment</td><td>P3</td></tr>
+    <tr><td><b>Runbooks</b></td><td>operations tasks per project, scheduled triggers, permissions per environment</td><td>Runbooks from <code>project.yml</code>, scheduled triggers, approvals per environment</td><td>P2</td></tr>
+    <tr><td><b>Tenants</b></td><td>one process for many customers, tenant tags and tenant variables</td><td>Tenant deploys for customer installations</td><td>P4</td></tr>
+    <tr><td><b>Config as Code</b></td><td>process and non-sensitive variables in Git, branch switcher, secrets stay in the database</td><td>everything in the repo including the secret references; branch switcher in the process view</td><td>P1 (different)</td></tr>
+    <tr><td><b>Dashboard</b></td><td>projects × environments</td><td>Workspace dashboard projects × environments, cell with release, age, status</td><td>P1</td></tr>
+    <tr><td><b>Project dashboard</b></td><td>status card per environment, "newer release available", waiting releases</td><td>"Deploy" area, Overview (§3)</td><td>P1</td></tr>
+    <tr><td><b>Environment status, Timeline</b></td><td>tiles for last deploy, app health, sync; timeline with redeploy</td><td>Environment page with health from operations (Integrated platform §8) and timeline</td><td>P1 timeline, P2 health</td></tr>
+    <tr><td><b>Pipeline Explorer</b></td><td>lifecycle and process as a diagram, warnings before the deploy</td><td>Pipeline view: CI stages and deploy process in one diagram, warnings (missing references, target not reachable, certificate expires)</td><td>P1 diagram, P2 warnings</td></tr>
+    <tr><td><b>Deployment changes</b></td><td>work items since the last deploy to this environment</td><td>Cards since the last deploy to this environment, directly from the chain card → commit → release</td><td>P1 (different)</td></tr>
+    <tr><td><b>Release notes, Issue tracker</b></td><td>notes from work items, write deploy status back to Jira</td><td>Release notes from cards; the deploy status is on the card itself</td><td>P1 (different)</td></tr>
+    <tr><td><b>Insights</b></td><td>DORA metrics per project</td><td>DORA from our own data (Integrated platform §8)</td><td>P2</td></tr>
+    <tr><td><b>Live status</b></td><td>health and sync for Kubernetes, "Stale" without data</td><td>Health and target versus actual comparison per environment, "stale" without data</td><td>P3</td></tr>
+    <tr><td><b>Argo CD, GitOps</b></td><td>image tags to Git, sync until "healthy"</td><td>Adapter for GitOps targets</td><td>P4</td></tr>
+    <tr><td><b>Platform Hub</b></td><td>process and project templates, policies</td><td>Templates and policies per organization, for example "Production only with approval"</td><td>P4</td></tr>
+    <tr><td><b>Spaces</b></td><td>hard boundary between teams</td><td>Organization as tenant boundary (lifecycle Dossier §16)</td><td>P4</td></tr>
+    <tr><td><b>Teams, User roles, Scopes</b></td><td>roles per project, project group, environment, tenant</td><td>Roles per scope, groups, service accounts (Integrated platform §9.5)</td><td>P2</td></tr>
+    <tr><td><b>Audit log</b></td><td>all changing actions, secrets as a hash hint</td><td>the same, plus read access to secrets</td><td>P1</td></tr>
   </tbody>
 </table>
 </div>
 
-<h2 id="s3"><span class="no">§3</span>Oberfläche</h2>
-<p>Jedes Projekt bekommt einen eigenen Bereich <b>Bereitstellung</b> mit sechs Ansichten: Übersicht, Releases, Pipeline, Variablen, Runbooks, Betrieb. Er ersetzt das Panel „Deployment“ in der Insight-Gruppe (§6). Dazu kommt ein <b>Dashboard</b> je Workspace mit allen Projekten über allen Umgebungen.</p>
+<h2 id="s3"><span class="no">§3</span>UI</h2>
+<p>Every project gets its own <b>Deploy</b> area with six views: Overview, Releases, Pipeline, Variables, Runbooks, Operations. It replaces the "Deployment" panel in the insight group (§6). In addition there is a <b>dashboard</b> per workspace with all projects across all environments.</p>
 <figure>
   <div class="figscroll">
-  <svg viewBox="0 0 1000 470" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Entwurf: Übersicht des Bereichs Bereitstellung">
+  <svg viewBox="0 0 1000 470" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Draft: Overview of the Deploy area">
     <rect class="zp" x="20" y="20" width="960" height="430" rx="10"/>
-    <text x="40" y="52" class="t-zone">Agent Studio Website · Bereitstellung</text>
-    <text x="40" y="76" class="t-small">Übersicht   Releases   Pipeline   Variablen   Runbooks   Betrieb</text>
+    <text x="40" y="52" class="t-zone">Agent Studio Website · Deploy</text>
+    <text x="40" y="76" class="t-small">Overview   Releases   Pipeline   Variables   Runbooks   Operations</text>
     <line x1="40" y1="84" x2="96" y2="84" class="flow"/>
 
     <rect class="z-ctl" x="40" y="100" width="440" height="170" rx="9"/>
-    <text x="58" y="128" class="t-step">Staging</text><text x="370" y="128" class="t-tag tag-ok">gesund</text>
-    <text x="58" y="152" class="t-pill">Release 2026.10.16.3 · vor 12 min</text>
-    <text x="58" y="172" class="t-small">Commit 4f1c2e0 · 3 Karten seit dem letzten Deploy</text>
-    <text x="58" y="192" class="t-small">WEB-33 Sicherheitsmodell · WEB-34 CI eingebaut · WEB-35 Staging</text>
-    <rect class="zp" x="58" y="212" width="130" height="34" rx="7"/><text x="72" y="234" class="t-pill">Nach Production</text>
-    <rect class="zp" x="198" y="212" width="110" height="34" rx="7"/><text x="212" y="234" class="t-pill">Erneut deployen</text>
+    <text x="58" y="128" class="t-step">Staging</text><text x="370" y="128" class="t-tag tag-ok">healthy</text>
+    <text x="58" y="152" class="t-pill">Release 2026.10.16.3 · 12 min ago</text>
+    <text x="58" y="172" class="t-small">Commit 4f1c2e0 · 3 cards since the last deploy</text>
+    <text x="58" y="192" class="t-small">WEB-33 Security model · WEB-34 CI built in · WEB-35 Staging</text>
+    <rect class="zp" x="58" y="212" width="130" height="34" rx="7"/><text x="72" y="234" class="t-pill">To Production</text>
+    <rect class="zp" x="198" y="212" width="110" height="34" rx="7"/><text x="212" y="234" class="t-pill">Redeploy</text>
     <rect class="zp" x="318" y="212" width="80" height="34" rx="7"/><text x="332" y="234" class="t-pill">Log</text>
 
     <rect class="z-run" x="500" y="100" width="460" height="170" rx="9"/>
-    <text x="518" y="128" class="t-step">Production</text><text x="850" y="128" class="t-tag tag-ok">gesund</text>
-    <text x="518" y="152" class="t-pill">Release 2026.10.15.2 · seit gestern 22:10</text>
-    <text x="518" y="172" class="t-small">Neueres Release verfügbar: 2026.10.16.3 (3 Karten)</text>
-    <text x="518" y="192" class="t-small">Freigabe nötig: Owner oder Maintainer</text>
-    <rect class="zp" x="518" y="212" width="150" height="34" rx="7"/><text x="532" y="234" class="t-pill">Freigeben und deployen</text>
-    <rect class="zp" x="678" y="212" width="130" height="34" rx="7"/><text x="692" y="234" class="t-pill">Zurück auf Vorversion</text>
+    <text x="518" y="128" class="t-step">Production</text><text x="850" y="128" class="t-tag tag-ok">healthy</text>
+    <text x="518" y="152" class="t-pill">Release 2026.10.15.2 · since yesterday 22:10</text>
+    <text x="518" y="172" class="t-small">Newer release available: 2026.10.16.3 (3 cards)</text>
+    <text x="518" y="192" class="t-small">Approval needed: Owner or Maintainer</text>
+    <rect class="zp" x="518" y="212" width="150" height="34" rx="7"/><text x="532" y="234" class="t-pill">Approve and deploy</text>
+    <rect class="zp" x="678" y="212" width="130" height="34" rx="7"/><text x="692" y="234" class="t-pill">Roll back</text>
 
-    <text x="40" y="300" class="t-step">Zeitleiste</text>
+    <text x="40" y="300" class="t-step">Timeline</text>
     <line x1="40" y1="330" x2="960" y2="330" class="flow"/>
     <circle cx="140" cy="330" r="7" class="s-ok step"/><text x="110" y="356" class="t-small">Prod 15.10.</text>
     <circle cx="420" cy="330" r="7" class="s-ok step"/><text x="390" y="356" class="t-small">Staging 16.10.</text>
-    <circle cx="700" cy="330" r="7" class="s-part step"/><text x="660" y="356" class="t-small">Staging, Rückweg</text>
-    <circle cx="880" cy="330" r="7" class="s-ok step"/><text x="850" y="356" class="t-small">Staging jetzt</text>
+    <circle cx="700" cy="330" r="7" class="s-part step"/><text x="660" y="356" class="t-small">Staging, rollback</text>
+    <circle cx="880" cy="330" r="7" class="s-ok step"/><text x="850" y="356" class="t-small">Staging now</text>
 
-    <text x="40" y="396" class="t-step">Wartende Releases</text>
-    <text x="40" y="420" class="t-small">2026.10.16.4 · Build läuft · enthält WEB-36 · Pipeline-Ansicht zeigt den Fortschritt</text>
+    <text x="40" y="396" class="t-step">Waiting releases</text>
+    <text x="40" y="420" class="t-small">2026.10.16.4 · build running · contains WEB-36 · the pipeline view shows the progress</text>
   </svg>
   </div>
-  <figcaption>Abbildung 1. Entwurf der Übersicht: eine Status-Karte je Umgebung nach dem Octopus-Muster, mit Release, Alter, Health, Karten seit dem letzten Deploy, Hinweis auf ein neueres Release und den Aktionen, darunter Zeitleiste und wartende Releases.</figcaption>
+  <figcaption>Figure 1. Draft of the overview: one status card per environment on the Octopus model, with release, age, health, cards since the last deploy, a hint about a newer release and the actions, below them the timeline and waiting releases.</figcaption>
 </figure>
 <div class="tablewrap">
 <table>
-  <thead><tr><th>Ansicht</th><th>Inhalt</th><th>Octopus-Vorbild</th></tr></thead>
+  <thead><tr><th>View</th><th>Content</th><th>Octopus model</th></tr></thead>
   <tbody>
-    <tr><td><b>Übersicht</b></td><td>Status-Karte je Umgebung, Zeitleiste, wartende Releases (Abbildung 1)</td><td>Project dashboard, Environment status, Timeline</td></tr>
-    <tr><td><b>Releases</b></td><td>Liste und Release-Seite: Karten, Artefakte mit Herkunft, Snapshot von Prozess und Variablen mit Commit, Deploys je Umgebung, Freigaben</td><td>Releases, Deployment changes, Release notes</td></tr>
-    <tr><td><b>Pipeline</b></td><td>ein Diagramm von den CI-Stufen bis Production; je Schritt Ziel, Zugänge, Bedingungen; Warnungen vor dem Deploy; Läufe mit Dauer und Log; Branch-Umschalter</td><td>Pipeline Explorer, Process editor, Config as Code</td></tr>
-    <tr><td><b>Variablen</b></td><td>Tabelle mit Spalten je Umgebung, Scopes und Präzedenz sichtbar, Geheimnisse nur als Verweis mit Status</td><td>Variables editor, Library variable sets</td></tr>
-    <tr><td><b>Runbooks</b></td><td>Betriebsaufgaben mit letzter Ausführung, Auslösern, Freigaben</td><td>Runbooks</td></tr>
-    <tr><td><b>Betrieb</b></td><td>Health, Antwortzeiten, Fehler, Nutzung, Last, Logs je Umgebung mit Deploy-Markierungen</td><td>Environment status (App health), Insights, Live status</td></tr>
+    <tr><td><b>Overview</b></td><td>Status card per environment, timeline, waiting releases (Figure 1)</td><td>Project dashboard, Environment status, Timeline</td></tr>
+    <tr><td><b>Releases</b></td><td>List and release page: cards, artifacts with provenance, snapshot of process and variables with commit, deploys per environment, approvals</td><td>Releases, Deployment changes, Release notes</td></tr>
+    <tr><td><b>Pipeline</b></td><td>One diagram from the CI stages to Production; per step the target, credentials and conditions; warnings before the deploy; runs with duration and log; branch switcher</td><td>Pipeline Explorer, Process editor, Config as Code</td></tr>
+    <tr><td><b>Variables</b></td><td>Table with a column per environment, scopes and precedence visible, secrets only as a reference with status</td><td>Variables editor, Library variable sets</td></tr>
+    <tr><td><b>Runbooks</b></td><td>Operations tasks with last run, triggers, approvals</td><td>Runbooks</td></tr>
+    <tr><td><b>Operations</b></td><td>Health, response times, errors, usage, load, logs per environment with deploy markers</td><td>Environment status (App health), Insights, Live status</td></tr>
   </tbody>
 </table>
 </div>
-<p>Neu gedacht gegenüber Octopus: Auf jeder Ansicht sind die Karten das Bindeglied. Ein Klick auf eine Karte zeigt ihren Weg durch die Umgebungen. Der Chat neben der Ansicht kennt Release, Umgebung und Log: „Warum ist Staging rot?“ bekommt eine Antwort mit Logauszug und Karten.</p>
+<p>Rethought compared with Octopus: on every view the cards are the link. A click on a card shows its path through the environments. The chat next to the view knows the release, the environment and the log: "Why is Staging red?" gets an answer with a log excerpt and the cards.</p>
 
-<h2 id="s4"><span class="no">§4</span>Karten und Umgebungen</h2>
+<h2 id="s4"><span class="no">§4</span>Cards and environments</h2>
 <ul>
-  <li><b>Auf jeder Karte</b> stehen Abzeichen je Umgebung: wann, welches Release, mit welchem Status. Auch der Fall „noch nicht in Production“ ist sichtbar.</li>
-  <li><b>Im Board</b> filtert man nach Umgebung, z. B. „in Staging, nicht in Production“.</li>
-  <li><b>Karten seit dem letzten Deploy:</b> Jede Umgebung zeigt, welche Karten mit dem nächsten Deploy dazukommen. Das ersetzt das „Deployment changes“ von Octopus und braucht keinen Issue-Tracker.</li>
-  <li><b>Release-Notizen</b> entstehen aus den Karten, in Produktsprache, für Staging als Vorschau.</li>
-  <li><b>Ein Rückweg</b> markiert die Karten des zurückgenommenen Releases. Ein Fehler in Production wird eine Karte mit Release und den Karten des letzten Deploys.</li>
+  <li><b>On every card</b> there are badges per environment: when, which release, with which state. The case "not yet in Production" is visible too.</li>
+  <li><b>On the board</b> you filter by environment, for example "in Staging, not in Production".</li>
+  <li><b>Cards since the last deploy:</b> every environment shows which cards the next deploy adds. This replaces "Deployment changes" in Octopus and needs no issue tracker.</li>
+  <li><b>Release notes</b> are generated from the cards, in product language, as a preview for Staging.</li>
+  <li><b>A rollback</b> marks the cards of the withdrawn release. A failure in Production becomes a card with the release and the cards of the last deploy.</li>
 </ul>
 
-<h2 id="s5"><span class="no">§5</span>Geheimnisse nach dem Octopus-Vergleich</h2>
-<p>Octopus speichert sensitive Variablen verschlüsselt in der Datenbank (AES-256 ab 2024.4). Sie sind nur schreibbar, auch per API nicht auslesbar. Der Haupt-Schlüssel entsteht bei der Installation und ist mit Windows DPAPI geschützt. Masking in Logs ist „best effort“, und Octopus nennt sich selbst ausdrücklich keinen zweiseitigen Schlüsseltresor. Externe Speicher (Vault, Azure Key Vault, AWS und GCP Secret Manager, 1Password, Bitwarden) gibt es nur als Community-Schritte. Laut Dokumentation kommt an die Werte, wer den Prozess bearbeiten darf. Bei Config as Code bleiben sensitive Werte in der Datenbank und sind auf jedem Branch gleich.</p>
+<h2 id="s5"><span class="no">§5</span>Secrets after the Octopus comparison</h2>
+<p>Octopus stores sensitive variables encrypted in the database (AES-256 since 2024.4). They are write-only and cannot be read back, not even through the API. The master key is created at installation and protected with Windows DPAPI. Masking in logs is "best effort", and Octopus explicitly says it is not a two-way key vault. External stores (Vault, Azure Key Vault, AWS and GCP Secret Manager, 1Password, Bitwarden) exist only as community steps. According to the documentation, anyone who may edit the process can get to the values. With Config as Code, sensitive values stay in the database and are the same on every branch.</p>
 <div class="tablewrap">
 <table>
-  <thead><tr><th>Übernehmen</th><th>Anders machen</th></tr></thead>
+  <thead><tr><th>Adopt</th><th>Do differently</th></tr></thead>
   <tbody>
-    <tr><td>Geheimnisse nur schreibbar, im Audit als Änderungs-Hinweis ohne Wert</td><td>externe Speicher als Adapter des Secret-Providers, aufgelöst erst zur Laufzeit beim Verbraucher, nicht als Prozess-Schritt</td></tr>
-    <tr><td>eigene Berechtigung für Werte ohne Umgebungs-Scope</td><td><code>secret://</code>-Verweise im Repo, damit Config as Code vollständig ist und Branches eigene Verweise haben können</td></tr>
-    <tr><td>Konten und Zertifikate als eigene Objekte mit Ablaufwarnung</td><td>Haupt-Schlüssel austauschbar (Betriebssystem-Schlüsselspeicher, Datei, KMS, Vault Transit) statt fest an DPAPI</td></tr>
-    <tr><td>Plattform als OIDC-Issuer, Subject aus Organisation, Projekt, Mandant, Umgebung</td><td>auch Lesezugriffe auf Geheimnisse im Audit</td></tr>
-    <tr><td>Präzedenz der Scopes (spezifischster Wert gewinnt)</td><td>Masking zusätzlich vor dem Speichern der Logs, nicht nur in der Anzeige</td></tr>
+    <tr><td>Secrets are write-only and appear in the audit as a change hint without the value</td><td>External stores as adapters of the secret provider, resolved only at run time by the consumer, not as a process step</td></tr>
+    <tr><td>A separate permission for values without an environment scope</td><td><code>secret://</code> references in the repo, so that Config as Code is complete and branches can have their own references</td></tr>
+    <tr><td>Accounts and certificates as separate objects with expiry warning</td><td>A replaceable master key (operating system key store, file, KMS, Vault Transit) instead of a fixed DPAPI binding</td></tr>
+    <tr><td>Platform as OIDC issuer, subject from organization, project, tenant, environment</td><td>Read access to secrets also in the audit</td></tr>
+    <tr><td>Scope precedence (the most specific value wins)</td><td>Masking also before the logs are stored, not only in the display</td></tr>
   </tbody>
 </table>
 </div>
-<p>Das Modell selbst steht in der Integrierten Plattform §9. Dieses Dossier legt nur fest, wie es in Prozess und Variablen erscheint.</p>
+<p>The model itself is in Integrated platform §9. This Dossier only defines how it appears in process and variables.</p>
 
-<h2 id="s6"><span class="no">§6</span>Bestehendes Deployment überarbeiten</h2>
+<h2 id="s6"><span class="no">§6</span>Rework the existing deployment</h2>
 <div class="tablewrap">
 <table>
-  <thead><tr><th>Heute</th><th>Wo</th><th>Künftig</th></tr></thead>
+  <thead><tr><th>Today</th><th>Where</th><th>Future</th></tr></thead>
   <tbody>
-    <tr><td>Panel „Deployment“, eines von vielen in der Insight-Gruppe des Projekts (Overview, Project URLs, Deployment, Integration, Git View, Visual Evidence, Drift)</td><td><code>project-shell.config.ts</code>, <code>project-deployment-panel</code></td><td>eigener Bereich „Bereitstellung“ mit sechs Ansichten (§3); das Panel entfällt</td></tr>
-    <tr><td>Deploy-Ziele aus <code>docs/deployments/**/deployment.json</code>, Start als sichtbare Agenten-Aufgabe; Verlauf aus dem Neustart-Protokoll des Studios selbst</td><td><code>ProjectDeploymentSummaryService.cs</code>, <code>deployment-definition-editor</code></td><td>Deploy-Prozess aus <code>project.yml</code> Schema 2; vorhandene <code>deployment.json</code> werden einmalig übernommen; Verlauf je Umgebung aus echten Deploy-Läufen</td></tr>
-    <tr><td>Veröffentlichen von Paketen und Websites</td><td><code>project-publish-panel</code>, <code>backend/Features/Publishing/</code></td><td>Schritt-Vorlagen „Paket veröffentlichen“ und „statische Seite veröffentlichen“ im Deploy-Prozess</td></tr>
-    <tr><td>Umgebungen, Deploy-Auftrag, Freigabe, Rückweg (in Arbeit)</td><td>AGT-3176</td><td>Grundlage der Stufe P1</td></tr>
-    <tr><td>Update der Plattform selbst</td><td>Einstellungen: Update-Center</td><td>bleibt Verwaltung der Plattform; später als Projekt „Agent Orchestrator“ mit eigenen Umgebungen</td></tr>
+    <tr><td>"Deployment" panel, one of many in the insight group of the project (Overview, Project URLs, Deployment, Integration, Git View, Visual Evidence, Drift)</td><td><code>project-shell.config.ts</code>, <code>project-deployment-panel</code></td><td>A separate "Deploy" area with six views (§3); the panel goes away</td></tr>
+    <tr><td>Deploy targets from <code>docs/deployments/**/deployment.json</code>, started as a visible agent task; history from the restart log of the Studio itself</td><td><code>ProjectDeploymentSummaryService.cs</code>, <code>deployment-definition-editor</code></td><td>Deploy process from <code>project.yml</code> schema 2; existing <code>deployment.json</code> files are imported once; history per environment from real deploy runs</td></tr>
+    <tr><td>Publishing packages and websites</td><td><code>project-publish-panel</code>, <code>backend/Features/Publishing/</code></td><td>Step templates "Publish package" and "Publish static site" in the deploy process</td></tr>
+    <tr><td>Environments, deploy job, approval, rollback (in progress)</td><td>AGT-3176</td><td>Foundation of stage P1</td></tr>
+    <tr><td>Update of the platform itself</td><td>Settings: Update center</td><td>Stays platform administration; later a project "Agent Orchestrator" with its own environments</td></tr>
   </tbody>
 </table>
 </div>
 
-<h2 id="s7"><span class="no">§7</span>Erste Projekte</h2>
+<h2 id="s7"><span class="no">§7</span>First projects</h2>
 <ol>
-  <li><b>Agent Studio Website</b> (WEB): Staging aus develop, remote auf der Web-VM unter <code>agent-orchestrator.dev/_staging/studio/</code>; Production aus main wie heute. Vorbereitet durch WEB-35 und AOW-15. Später läuft das unter einer Staging-Subdomain, sobald der DNS-Eintrag steht.</li>
-  <li><b>Weitere Websites</b> auf derselben Web-VM: Agent Orchestrator, Quality Studio, Voice Lint, Runner, Chat. Gleiches Muster, eine Zeile je Site in <code>sites.json</code>.</li>
-  <li><b>MemoWikis</b> als erste Anwendung mit Datenbank und vielen Geheimnissen (Integrierte Plattform §12).</li>
-  <li><b>Agent Orchestrator selbst</b>: develop → Stable als eigenes Projekt im eigenen System. Damit läuft der Deploy, den der Operator heute per Skript fährt, über dieselben Releases und Freigaben.</li>
+  <li><b>Agent Studio Website</b> (WEB): Staging from develop, remote on the web VM under <code>agent-orchestrator.dev/_staging/studio/</code>; Production from main as today. Prepared by WEB-35 and AOW-15. Later this runs under a staging subdomain once the DNS entry exists.</li>
+  <li><b>More websites</b> on the same web VM: Agent Orchestrator, Quality Studio, Voice Lint, Runner, Chat. Same pattern, one line per site in <code>sites.json</code>.</li>
+  <li><b>MemoWikis</b> as the first application with a database and many secrets (Integrated platform §12).</li>
+  <li><b>Agent Orchestrator itself</b>: develop → Stable as its own project in its own system. The deploy that the Operator runs by script today then goes through the same releases and approvals.</li>
 </ol>
 
-<h2 id="s8"><span class="no">§8</span>Stufen und Karten</h2>
+<h2 id="s8"><span class="no">§8</span>Stages and cards</h2>
 <div class="tablewrap">
 <table>
-  <thead><tr><th>Stufe</th><th>Inhalt</th><th>Abnahme</th></tr></thead>
+  <thead><tr><th>Stage</th><th>Content</th><th>Acceptance</th></tr></thead>
   <tbody>
-    <tr><td><b>P1</b></td><td>Umgebungen (Staging, Production), Standard-Lebenszyklus, Releases, Deploy-Lauf mit Log, einfacher Prozess aus <code>project.yml</code>, Ziel Web-VM, Bereich „Bereitstellung“ mit Übersicht, Releases und Pipeline-Diagramm, Workspace-Dashboard, Karten-Abzeichen und Karten seit dem letzten Deploy, Audit</td><td>Die Website läuft über Staging nach Production; jede Karte zeigt ihren Stand</td></tr>
-    <tr><td><b>P2</b></td><td>voller Prozess mit Bedingungen und parallelen Gruppen, Schritt-Vorlagen, Variablen mit Scopes und Präzedenz, Geheimnis-Verweise, Guided failure, Runbooks, Rechte je Bereich, Betrieb und DORA</td><td>MemoWikis läuft mit eigenen Geheimnissen je Umgebung</td></tr>
-    <tr><td><b>P3</b></td><td>freie Lebenszyklen und Kanäle, weitere Ziele (SSH, Kubernetes, Cloud), Konten und Zertifikate, OIDC, Live-Status</td><td>Ein Projekt deployt auf ein fremdes Ziel ohne gespeicherte Cloud-Schlüssel</td></tr>
-    <tr><td><b>P4</b></td><td>Mandanten-Deploys, Vorlagen und Richtlinien je Organisation, GitOps-Adapter, Organisation als Mandantengrenze</td><td>Ein Release geht an zwei Kunden-Installationen mit eigenen Variablen</td></tr>
+    <tr><td><b>P1</b></td><td>Environments (Staging, Production), default lifecycle, releases, deploy run with log, simple process from <code>project.yml</code>, web VM target, "Deploy" area with overview, releases and pipeline diagram, workspace dashboard, card badges and cards since the last deploy, audit</td><td>The website goes through Staging to Production; every card shows its state</td></tr>
+    <tr><td><b>P2</b></td><td>Full process with conditions and parallel groups, step templates, variables with scopes and precedence, secret references, guided failure, runbooks, permissions per scope, operations and DORA</td><td>MemoWikis runs with its own secrets per environment</td></tr>
+    <tr><td><b>P3</b></td><td>Free lifecycles and channels, more targets (SSH, Kubernetes, cloud), accounts and certificates, OIDC, live status</td><td>A project deploys to an external target without stored cloud keys</td></tr>
+    <tr><td><b>P4</b></td><td>Tenant deploys, templates and policies per organization, GitOps adapter, organization as tenant boundary</td><td>One release goes to two customer installations with their own variables</td></tr>
   </tbody>
 </table>
 </div>
-<p>Die Karten der Stufe P1 sind in <code>workbench.json</code> beschrieben (BD-1 bis BD-5). Sie starten sofort, soweit sie nicht auf AGT-3176 warten.</p>
+<p>The cards of stage P1 are described in <code>workbench.json</code> (BD-1 to BD-5). They start right away, unless they wait for AGT-3176.</p>
 
-<h2 id="s9"><span class="no">§9</span>Entscheidungen</h2>
+<h2 id="s9"><span class="no">§9</span>Decisions</h2>
 
-<div class="decision" data-decision-id="bd-bereich" data-decision-kind="single" data-decision-label="BD-D1 Ort in der Oberfläche" data-decision-status="decided" data-selected-option-id="eigener-bereich">
-  <h3>BD-D1 · Wo lebt die Bereitstellung in der Oberfläche?</h3>
+<div class="decision" data-decision-id="bd-bereich" data-decision-kind="single" data-decision-label="BD-D1 Place in the UI" data-decision-status="decided" data-selected-option-id="eigener-bereich">
+  <h3>BD-D1 · Where does Deploy live in the UI?</h3>
   <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (eigener-bereich), built by AGT-3879, AGT-3949, AGT-4253; decided by delivery, working assumption confirmed 2026-12-07.</p>
-  <label data-option-id="eigener-bereich" data-option-label="A · Eigener Bereich je Projekt mit sechs Ansichten plus Workspace-Dashboard; das Panel Deployment entfällt (Empfehlung)"><input type="radio" name="bd-bereich" value="eigener-bereich"><span><b>A · Eigener Bereich und Dashboard</b><span class="d">Bereitstellung wird so sichtbar wie das Board; das Dashboard zeigt alle Projekte über alle Umgebungen.</span></span></label>
-  <label data-option-id="panel-erweitern" data-option-label="B · Das bestehende Panel erweitern"><input type="radio" name="bd-bereich" value="panel-erweitern"><span><b>B · Panel erweitern</b><span class="d">Weniger Umbau; bleibt eines von vielen Panels.</span></span></label>
-  <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
+  <label data-option-id="eigener-bereich" data-option-label="A · A separate area per project with six views plus a workspace dashboard; the Deployment panel goes away (recommended)"><input type="radio" name="bd-bereich" value="eigener-bereich"><span><b>A · Separate area and dashboard</b><span class="d">Deploy becomes as visible as the board; the dashboard shows all projects across all environments.</span></span></label>
+  <label data-option-id="panel-erweitern" data-option-label="B · Extend the existing panel"><input type="radio" name="bd-bereich" value="panel-erweitern"><span><b>B · Extend the panel</b><span class="d">Less rework; stays one of many panels.</span></span></label>
+  <div data-comment="Comment (optional)"><textarea placeholder="Comment (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="bd-umfang-p1" data-decision-kind="single" data-decision-label="BD-D2 Umfang der Stufe P1" data-decision-status="decided" data-selected-option-id="p1-wie-beschrieben">
-  <h3>BD-D2 · Was gehört in die erste Stufe?</h3>
+<div class="decision" data-decision-id="bd-umfang-p1" data-decision-kind="single" data-decision-label="BD-D2 Scope of stage P1" data-decision-status="decided" data-selected-option-id="p1-wie-beschrieben">
+  <h3>BD-D2 · What belongs in the first stage?</h3>
   <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (p1-wie-beschrieben), built by AGT-3879, AGT-3949, AGT-4253; decided by delivery, working assumption confirmed 2026-12-07.</p>
-  <label data-option-id="p1-wie-beschrieben" data-option-label="A · P1 wie in §8: zwei Umgebungen, Releases, Übersicht, Pipeline-Diagramm, Dashboard, Karten-Stand (Empfehlung)"><input type="radio" name="bd-umfang-p1" value="p1-wie-beschrieben"><span><b>A · P1 wie beschrieben</b><span class="d">Die Website läuft durch, die Karten zeigen ihren Stand; Variablen-Editor und Runbooks folgen in P2.</span></span></label>
-  <label data-option-id="p1-mit-variablen" data-option-label="B · P1 plus Variablen-Editor und Geheimnis-Verweise"><input type="radio" name="bd-umfang-p1" value="p1-mit-variablen"><span><b>B · P1 mit Variablen</b><span class="d">Vollständiger für Apps; die Website braucht keine Geheimnisse, die Stufe dauert länger.</span></span></label>
-  <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
+  <label data-option-id="p1-wie-beschrieben" data-option-label="A · P1 as in §8: two environments, releases, overview, pipeline diagram, dashboard, card state (recommended)"><input type="radio" name="bd-umfang-p1" value="p1-wie-beschrieben"><span><b>A · P1 as described</b><span class="d">The website goes all the way through and the cards show their state; the variables editor and runbooks follow in P2.</span></span></label>
+  <label data-option-id="p1-mit-variablen" data-option-label="B · P1 plus variables editor and secret references"><input type="radio" name="bd-umfang-p1" value="p1-mit-variablen"><span><b>B · P1 with variables</b><span class="d">More complete for apps; the website needs no secrets, and the stage takes longer.</span></span></label>
+  <div data-comment="Comment (optional)"><textarea placeholder="Comment (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="bd-staging-adresse" data-decision-kind="single" data-decision-label="BD-D3 Adresse von Staging" data-decision-status="decided" data-decision-outcome="superseded">
-  <h3>BD-D3 · Unter welcher Adresse läuft Staging?</h3>
+<div class="decision" data-decision-id="bd-staging-adresse" data-decision-kind="single" data-decision-label="BD-D3 Address of Staging" data-decision-status="decided" data-decision-outcome="superseded">
+  <h3>BD-D3 · At which address does Staging run?</h3>
   <p class="superseded-note"><strong>Superseded.</strong> Superseded by the k3s execution platform decision of 2026-12-06 (AGT-W3479, AGT-4731): staging runs in the cluster behind its ingress. Marked on 7 December 2026 (AGT-4762).</p>
-  <label data-option-id="pfad-dann-subdomain" data-option-label="A · Sofort unter /_staging/<site>/, später staging.agent-orchestrator.dev nach dem DNS-Eintrag (Empfehlung)"><input type="radio" name="bd-staging-adresse" value="pfad-dann-subdomain"><span><b>A · Pfad sofort, Subdomain später</b><span class="d">Kein Warten auf DNS; eine Zeile im Proxy schaltet später um.</span></span></label>
-  <label data-option-id="nur-subdomain" data-option-label="B · Nur Subdomain, erst nach dem DNS-Eintrag"><input type="radio" name="bd-staging-adresse" value="nur-subdomain"><span><b>B · Nur Subdomain</b><span class="d">Sauberere Trennung von Production; Start erst nach dem DNS-Eintrag durch den Owner.</span></span></label>
-  <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
+  <label data-option-id="pfad-dann-subdomain" data-option-label="A · Right away under /_staging/<site>/, later staging.agent-orchestrator.dev after the DNS entry (recommended)"><input type="radio" name="bd-staging-adresse" value="pfad-dann-subdomain"><span><b>A · Path now, subdomain later</b><span class="d">No waiting for DNS; one line in the proxy switches over later.</span></span></label>
+  <label data-option-id="nur-subdomain" data-option-label="B · Subdomain only, after the DNS entry"><input type="radio" name="bd-staging-adresse" value="nur-subdomain"><span><b>B · Subdomain only</b><span class="d">Cleaner separation from Production; starts only after the Owner adds the DNS entry.</span></span></label>
+  <div data-comment="Comment (optional)"><textarea placeholder="Comment (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="bd-eigenes-projekt" data-decision-kind="single" data-decision-label="BD-D4 Plattform deployt sich selbst" data-decision-status="decided" data-decision-outcome="superseded">
-  <h3>BD-D4 · Läuft der Deploy der Plattform selbst über das neue System?</h3>
+<div class="decision" data-decision-id="bd-eigenes-projekt" data-decision-kind="single" data-decision-label="BD-D4 Platform deploys itself" data-decision-status="decided" data-decision-outcome="superseded">
+  <h3>BD-D4 · Does the deploy of the platform itself go through the new system?</h3>
   <p class="superseded-note"><strong>Superseded.</strong> Superseded by the k3s execution platform decision of 2026-12-06 (AGT-W3479, AGT-4731): the Studio moves into the cluster later, so how it deploys itself follows that rollout. Marked on 7 December 2026 (AGT-4762).</p>
-  <label data-option-id="ja-nach-p1" data-option-label="A · Ja, nach P1: develop → Stable als Projekt mit Releases und Freigaben (Empfehlung)"><input type="radio" name="bd-eigenes-projekt" value="ja-nach-p1"><span><b>A · Ja, nach P1</b><span class="d">Der eigene, häufigste Deploy prüft das System täglich; das Operator-Skript wird ersetzt.</span></span></label>
-  <label data-option-id="nein" data-option-label="B · Nein, die Plattform bleibt beim Skript-Deploy"><input type="radio" name="bd-eigenes-projekt" value="nein"><span><b>B · Nein</b><span class="d">Kein Risiko für den eigenen Betrieb; das System wird seltener benutzt.</span></span></label>
-  <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
+  <label data-option-id="ja-nach-p1" data-option-label="A · Yes, after P1: develop → Stable as a project with releases and approvals (recommended)"><input type="radio" name="bd-eigenes-projekt" value="ja-nach-p1"><span><b>A · Yes, after P1</b><span class="d">Our own and most frequent deploy tests the system every day; the Operator script is replaced.</span></span></label>
+  <label data-option-id="nein" data-option-label="B · No, the platform stays on the script deploy"><input type="radio" name="bd-eigenes-projekt" value="nein"><span><b>B · No</b><span class="d">No risk for our own operations; the system is used less often.</span></span></label>
+  <div data-comment="Comment (optional)"><textarea placeholder="Comment (optional)"></textarea></div>
 </div>
 
-<h2 id="quellen">§ Quellen</h2>
+<h2 id="quellen">§ Sources</h2>
 <ul>
-  <li>Octopus-Dokumentation, abgerufen am 16.10.2026: Getting started, Project dashboard, Environment status, Pipeline Explorer, Releases, Environment timeline, Deployments, Deployment process, Step conditions, Custom step templates, Workers, Target tags, Environments, Lifecycles, Runbooks, Tenants, Variables, Library variable sets, Config as Code, Platform Hub, Insights, Kubernetes live object status, Argo CD, Jira and GitHub issue tracking, Release notes, Deployment changes, Sensitive variables, Data encryption, Unscoped variables, Accounts, Certificates, OpenID Connect, Service accounts, Users and teams, User roles, Spaces, Auditing (alle unter <code>octopus.com/docs/…</code>); Integrationen 1Password Connect, Bitwarden, Keeper (<code>octopus.com/integrations/…</code>).</li>
+  <li>Octopus documentation, retrieved on 16.10.2026: Getting started, Project dashboard, Environment status, Pipeline Explorer, Releases, Environment timeline, Deployments, Deployment process, Step conditions, Custom step templates, Workers, Target tags, Environments, Lifecycles, Runbooks, Tenants, Variables, Library variable sets, Config as Code, Platform Hub, Insights, Kubernetes live object status, Argo CD, Jira and GitHub issue tracking, Release notes, Deployment changes, Sensitive variables, Data encryption, Unscoped variables, Accounts, Certificates, OpenID Connect, Service accounts, Users and teams, User roles, Spaces, Auditing (all under <code>octopus.com/docs/…</code>); integrations 1Password Connect, Bitwarden, Keeper (<code>octopus.com/integrations/…</code>).</li>
   <li>Code: <code>frontend/src/app/features/project-detail/components/project-shell/project-shell.config.ts</code>, <code>project-deployment-panel</code>, <code>deployment-definition-editor</code>, <code>project-publish-panel</code>, <code>backend/Features/Projects/ProjectDeploymentSummaryService.cs</code>, <code>backend/Features/Publishing/</code>, <code>.agent-studio/project.yml</code>.</li>
   <li>Dossiers: <code>docs/operations/integrierte-plattform</code>, <code>docs/operations/application-lifecycle</code>, <code>docs/operations/docker-ausfuehrungswelt-migration</code> (AGT-W51 D8).</li>
-  <li>Hosting: <code>agent-orc/website</code> <code>hosting/sites.json</code>; Karten WEB-35, AOW-15.</li>
+  <li>Hosting: <code>agent-orc/website</code> <code>hosting/sites.json</code>; cards WEB-35, AOW-15.</li>
 </ul>
 <!-- agent-studio:implementation-section:start -->
 <section id="implementation" data-document-section="implementation">
@@ -347,7 +347,7 @@
 <!-- agent-studio:implementation-log:start -->
 <li data-implementation-entry="" data-task-key="AGT-3879" data-delivered-at="2026-11-18" data-slice="Studio instance as Production">
   <strong>AGT-3879 · Studio instance as Production</strong>
-  <span>Delivered: the running Studio shows as the Production environment of its source project with live release, live-since time and the cards of its first-parent range; a deploy record API behind a deploy reporter token (start, idempotent steps, finish) with a curl recipe in the operations runbook; the integrated-not-live-yet list, live-since card badges and the deployed flow counter; failed and 30-minute stalled runs naming the last step; first start records the running version. Covered by InstanceDeployTests and the Bereitstellung component specs.</span>
+  <span>Delivered: the running Studio shows as the Production environment of its source project with live release, live-since time and the cards of its first-parent range; a deploy record API behind a deploy reporter token (start, idempotent steps, finish) with a curl recipe in the operations runbook; the integrated-not-live-yet list, live-since card badges and the deployed flow counter; failed and 30-minute stalled runs naming the last step; first start records the running version. Covered by InstanceDeployTests and the Deploy area component specs.</span>
 </li>
 <li data-implementation-entry="" data-task-key="AGT-3949" data-delivered-at="2026-11-22" data-slice="Workspace dashboard data">
   <strong>AGT-3949 · Workspace dashboard data</strong>
