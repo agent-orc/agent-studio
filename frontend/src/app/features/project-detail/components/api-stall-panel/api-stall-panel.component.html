@@ -15,6 +15,17 @@
         </p>
         <span class="api-stalls__state" data-testid="api-memory-status" [attr.data-status]="m.status">{{ memoryLabel() }}</span>
       </div>
+      @if (m.fileWatches; as w) {
+        <p class="api-stalls__note" data-testid="api-file-watches">
+          File watchers cover <span class="api-stalls__num">{{ w.watchedDirectories }}</span> directories.
+          @for (owner of w.owners; track owner.owner; let last = $last) {
+            {{ owner.owner }} <span class="api-stalls__num">{{ owner.watchedDirectories }}</span>{{ last ? '.' : ',' }}
+          }
+          @if (w.excludedSubtrees > 0) {
+            Left out: <span class="api-stalls__num">{{ w.excludedSubtrees }}</span> folders such as archived cards and Git object stores.
+          }
+        </p>
+      }
       @if (m.lastCrossing; as c) {
         <p class="api-stalls__note" data-testid="api-memory-crossing">
           Passed <span class="api-stalls__num">{{ c.percent }}</span> % at {{ time(c.detectedAtUtc) }}.
