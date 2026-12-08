@@ -1085,6 +1085,10 @@ builder.Services.AddSingleton<VisualQaService>();
 builder.Services.AddSingleton<IVisualQaService>(provider => provider.GetRequiredService<VisualQaService>());
 builder.Services.AddSingleton<PromptReviewService>();
 builder.Services.AddSingleton<PromptAdminService>();
+// Instructions family (AGT-4787): one catalogue of prompts, skills, agent docs and charters.
+builder.Services.AddSingleton(_ => new AgentStudio.Instructions.InstructionOwnerMap());
+builder.Services.AddSingleton<AgentStudio.Instructions.InstructionHistoryService>();
+builder.Services.AddSingleton<AgentStudio.Instructions.InstructionCatalogService>();
 builder.Services.AddSingleton<TitleGenerationService>();
 builder.Services.AddSingleton<PromptEnhancementService>();
 builder.Services.AddSingleton<AgentStudio.AdHoc.AdHocUsageRecorder>();

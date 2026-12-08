@@ -13,6 +13,7 @@ import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { PromptNavSplitterDirective } from './prompt-nav-splitter.directive';
+import { PromptDiffLine, buildPromptDiff } from './prompt-diff';
 import { PromptCatalogueNavComponent } from '../prompt-catalogue-nav/prompt-catalogue-nav.component';
 import { PromptAdminLandingComponent } from '../prompt-admin-landing/prompt-admin-landing.component';
 import { PromptReviewSectionComponent } from '../prompt-review-section/prompt-review-section.component';
@@ -21,6 +22,14 @@ import { PromptCoverageSectionComponent } from '../prompt-coverage-section/promp
 import { PromptMetaSummaryComponent } from '../prompt-meta-summary/prompt-meta-summary.component';
 import { GitTelemetryPanelComponent } from '../git-telemetry-panel/git-telemetry-panel.component';
 import { BoardSourcePanelComponent } from '../board-source-panel/board-source-panel.component';
+import { InstructionCatalogueComponent } from '../instruction-catalogue/instruction-catalogue.component';
+import { InstructionDetailComponent } from '../instruction-detail/instruction-detail.component';
+import { InstructionReleaseHistoryComponent } from '../instruction-release-history/instruction-release-history.component';
+import {
+  InstructionCatalogService,
+  InstructionDetail,
+  InstructionItem,
+} from '../../../../services/instruction-catalog.service';
 import {
   PromptAdminService,
   PromptDetail,
@@ -29,14 +38,10 @@ import {
   PromptReviewRunResponse,
 } from '../../../../services/prompt-admin.service';
 
-interface PromptDiffLine {
-  kind: 'same' | 'added' | 'removed';
-  prefix: string;
-  text: string;
-}
-
 /**
- * Admin surface for the application-wide system prompts (the
+ * The Instructions view (AGT-4787): the catalogue of everything agents read
+ * on its landing, the read-only detail of skills, agent docs and charters,
+ * and the admin surface for the application-wide system prompts (the
  * `prompts/runtime/*.md` templates). Lists every template with a description
  * of what it steers, shows the shipped default vs the user override, and lets
  * the operator edit (override), reset to default, or re-baseline an override
@@ -59,6 +64,9 @@ interface PromptDiffLine {
     PromptMetaSummaryComponent,
     GitTelemetryPanelComponent,
     BoardSourcePanelComponent,
+    InstructionCatalogueComponent,
+    InstructionDetailComponent,
+    InstructionReleaseHistoryComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './prompt-admin-panel.component.html',
@@ -66,6 +74,7 @@ interface PromptDiffLine {
 })
 export class PromptAdminPanelComponent implements OnInit {
   private readonly api = inject(PromptAdminService);
+  private readonly instructions = inject(InstructionCatalogService);
   /** Project scope for the shared catalogue; null renders every origin. */
   readonly projectName = input<string | null>(null);
   private readonly detailScroll = viewChild<ElementRef<HTMLElement>>('detailScroll');
@@ -75,6 +84,10 @@ export class PromptAdminPanelComponent implements OnInit {
 
   readonly selectedName = signal<string | null>(null);
   readonly detail = signal<PromptDetail | null>(null);
+  /** Owner and release history of the selected prompt; null until loaded or when it fails. */
+  readonly promptInstruction = signal<InstructionDetail | null>(null);
+  /** An open skill, agent doc or charter (no prompt selected). */
+  readonly instructionDetail = signal<InstructionDetail | null>(null);
   readonly draft = signal<string>('');
   readonly busy = signal(false);
   readonly actionError = signal<string | null>(null);
@@ -96,7 +109,7 @@ export class PromptAdminPanelComponent implements OnInit {
   readonly diffLines = computed<PromptDiffLine[]>(() => {
     const d = this.detail();
     if (!d?.hasOverride || d.defaultContent == null || d.overrideContent == null) return [];
-    return this.buildDiff(d.defaultContent, d.overrideContent);
+    return buildPromptDiff(d.defaultContent, d.overrideContent);
   });
 
   ngOnInit(): void {
@@ -110,8 +123,33 @@ export class PromptAdminPanelComponent implements OnInit {
   goHome(): void {
     this.selectedName.set(null);
     this.detail.set(null);
+    this.promptInstruction.set(null);
+    this.instructionDetail.set(null);
     this.actionError.set(null);
     this.scrollDetailToTop();
+  }
+
+  /** A prompt (shipped or override) opens the prompt detail; every other type its read-only detail. */
+  async openInstruction(item: InstructionItem): Promise<void> {
+    if (item.type === 'prompt') {
+      await this.select(item.name);
+      return;
+    }
+    if (this.busy()) return;
+    this.busy.set(true);
+    this.actionError.set(null);
+    try {
+      const detail = await this.instructions.detail(item.id);
+      this.selectedName.set(null);
+      this.detail.set(null);
+      this.promptInstruction.set(null);
+      this.instructionDetail.set(detail);
+      this.scrollDetailToTop();
+    } catch (err: unknown) {
+      this.actionError.set(this.describe(err, 'Failed to load instruction'));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   async select(name: string): Promise<void> {
@@ -125,12 +163,25 @@ export class PromptAdminPanelComponent implements OnInit {
       const detail = this.withRegistryArrays(await this.api.getDetail(name));
       this.selectedName.set(name);
       this.detail.set(detail);
+      this.instructionDetail.set(null);
+      this.promptInstruction.set(null);
       this.draft.set(detail.effectiveContent);
       this.scrollDetailToTop();
+      void this.loadPromptInstruction(name);
     } catch (err: unknown) {
       this.actionError.set(this.describe(err, 'Failed to load prompt'));
     } finally {
       this.busy.set(false);
+    }
+  }
+
+  /** Best effort: the prompt detail stays usable when the Instructions read fails. */
+  private async loadPromptInstruction(name: string): Promise<void> {
+    try {
+      const detail = await this.instructions.detail(`prompt:${name}`);
+      if (this.selectedName() === name) this.promptInstruction.set(detail);
+    } catch {
+      if (this.selectedName() === name) this.promptInstruction.set(null);
     }
   }
 
@@ -297,81 +348,6 @@ export class PromptAdminPanelComponent implements OnInit {
       `>>>>>>> Current shipped default, ${currentLabel}`,
       '',
     ].join('\n');
-  }
-
-  private buildDiff(defaultText: string, overrideText: string): PromptDiffLine[] {
-    const oldLines = this.splitLines(defaultText);
-    const newLines = this.splitLines(overrideText);
-    if (oldLines.length > 700 || newLines.length > 700) {
-      return this.buildCompactDiff(oldLines, newLines);
-    }
-
-    const table = Array.from(
-      { length: oldLines.length + 1 },
-      () => new Uint16Array(newLines.length + 1)
-    );
-    for (let i = oldLines.length - 1; i >= 0; i--) {
-      for (let j = newLines.length - 1; j >= 0; j--) {
-        table[i][j] = oldLines[i] === newLines[j]
-          ? table[i + 1][j + 1] + 1
-          : Math.max(table[i + 1][j], table[i][j + 1]);
-      }
-    }
-
-    const lines: PromptDiffLine[] = [];
-    let i = 0;
-    let j = 0;
-    while (i < oldLines.length && j < newLines.length) {
-      if (oldLines[i] === newLines[j]) {
-        lines.push({ kind: 'same', prefix: ' ', text: oldLines[i] });
-        i++;
-        j++;
-      } else if (table[i + 1][j] >= table[i][j + 1]) {
-        lines.push({ kind: 'removed', prefix: '-', text: oldLines[i++] });
-      } else {
-        lines.push({ kind: 'added', prefix: '+', text: newLines[j++] });
-      }
-    }
-    while (i < oldLines.length) lines.push({ kind: 'removed', prefix: '-', text: oldLines[i++] });
-    while (j < newLines.length) lines.push({ kind: 'added', prefix: '+', text: newLines[j++] });
-    return lines;
-  }
-
-  private buildCompactDiff(oldLines: string[], newLines: string[]): PromptDiffLine[] {
-    let prefix = 0;
-    while (
-      prefix < oldLines.length &&
-      prefix < newLines.length &&
-      oldLines[prefix] === newLines[prefix]
-    ) {
-      prefix++;
-    }
-
-    let suffix = 0;
-    while (
-      suffix < oldLines.length - prefix &&
-      suffix < newLines.length - prefix &&
-      oldLines[oldLines.length - suffix - 1] === newLines[newLines.length - suffix - 1]
-    ) {
-      suffix++;
-    }
-
-    const lines: PromptDiffLine[] = [];
-    for (let i = 0; i < prefix; i++) lines.push({ kind: 'same', prefix: ' ', text: oldLines[i] });
-    for (let i = prefix; i < oldLines.length - suffix; i++) {
-      lines.push({ kind: 'removed', prefix: '-', text: oldLines[i] });
-    }
-    for (let i = prefix; i < newLines.length - suffix; i++) {
-      lines.push({ kind: 'added', prefix: '+', text: newLines[i] });
-    }
-    for (let i = oldLines.length - suffix; i < oldLines.length; i++) {
-      lines.push({ kind: 'same', prefix: ' ', text: oldLines[i] });
-    }
-    return lines;
-  }
-
-  private splitLines(text: string): string[] {
-    return text.replace(/\r\n/g, '\n').split('\n');
   }
 
   /** Older prompt registries did not return these read-only metadata arrays.
