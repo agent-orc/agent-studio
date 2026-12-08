@@ -1,4 +1,4 @@
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>Projects the local journal onto the shared recurrence policy.</summary>
 public static class RepeatedAspectBlockPolicy

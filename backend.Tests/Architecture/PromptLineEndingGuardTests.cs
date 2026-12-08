@@ -32,7 +32,7 @@ public sealed partial class PromptLineEndingGuardTests
             ["backend/Features/Runner/PromptEnrichmentService.cs"] = ["RenderLaunchContext"],
             ["backend/Features/Runner/IntakeRunner.cs"] = ["RenderEnrichedContextMarkdown", "RenderConstraintMarkdown"],
             ["backend/Features/Runner/ReissuePromptExperiment.cs"] = ["BuildTreatmentFindings"],
-            ["backend/Features/Runner/ReviewDecisionOrchestrator.cs"] = ["BuildBranchDiffSummary", "BuildDiffSummary"],
+            ["backend/Features/Review/ReviewDecisionOrchestrator.cs"] = ["BuildBranchDiffSummary", "BuildDiffSummary"],
             ["backend/Features/Runner/OrchestratorChat.cs"] =
             [
                 "ResolveCommit", "AppendScopedPreamble", "AppendContextLedger", "AppendResolvedBlocks",

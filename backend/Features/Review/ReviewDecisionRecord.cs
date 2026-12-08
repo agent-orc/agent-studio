@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Append-only record describing one decision the

@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Pure parsing for the review-decision orchestrator's outputs.

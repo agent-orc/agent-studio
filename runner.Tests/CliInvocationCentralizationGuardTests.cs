@@ -60,6 +60,7 @@ public class CliInvocationCentralizationGuardTests
         "runner",
         "backend/Features/Cli",
         "backend/Features/Runner",
+        "backend/Features/Review",
     ];
 
     /// <summary>Anything that turns a command line into a live operating-system process.</summary>

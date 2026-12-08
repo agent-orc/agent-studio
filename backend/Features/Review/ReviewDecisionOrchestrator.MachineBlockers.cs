@@ -4,7 +4,7 @@ using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using ReviewAttemptDto = AgentStudio.Shared.ReviewAttemptDto;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 public sealed partial class ReviewDecisionOrchestrator
 {

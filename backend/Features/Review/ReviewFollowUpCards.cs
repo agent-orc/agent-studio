@@ -1,9 +1,8 @@
 using AgentStudio.OrchestrationDecisions;
-using AgentStudio.Review;
 using AgentStudio.Tasks;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Card text of the linked review follow-ups (<c>review-concern-follow-up</c>,

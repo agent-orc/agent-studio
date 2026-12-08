@@ -5,7 +5,7 @@ using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Prompts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Background loop that reads the <c>4-auto-review</c> lane (ADR-0025) and

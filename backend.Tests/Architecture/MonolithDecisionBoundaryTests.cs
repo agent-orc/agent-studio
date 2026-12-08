@@ -71,7 +71,7 @@ public sealed class MonolithDecisionBoundaryTests
     };
 
     private static readonly Regex WorkflowFolder = new(
-        @"^backend/(Features/(Runner|Pipeline|Tasks|Supervisor)|Shared/Runner)/", RegexOptions.Compiled);
+        @"^backend/(Features/(Runner|Review|Pipeline|Tasks|Supervisor)|Shared/Runner)/", RegexOptions.Compiled);
     private static readonly Regex HostTransitionRule = new(
         @"\b(?:new\s+(?:TransitionDecision|AiOperatorDecision)\s*\(|class\s+\w*TransitionDecision\w*\b)",
         RegexOptions.Compiled);

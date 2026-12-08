@@ -6,7 +6,7 @@ using AgentStudio.Cli;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>Produces a bounded, redacted review signal from a mutable CLI log.</summary>
 public static class ReviewDecisionEvidenceReader

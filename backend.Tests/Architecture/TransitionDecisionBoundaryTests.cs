@@ -135,7 +135,7 @@ public sealed class TransitionDecisionBoundaryTests
             ["backend/Features/Runner/V1ReviewPlaneEndpoints.cs"] =
                 [@"var\s+budgetDecision\s*=\s*MonolithTransitionAdapter\.ReviewBudget\([\s\S]{0,1800}var\s+roundBudget\s*=\s*budgetDecision\.RoundBudget",
                  @"var\s+shadowDecision\s*=\s*MonolithTransitionAdapter\.Decide\([\s\S]{0,900}monolithAction:\s*shadowDecision\.Action"],
-            ["backend/Features/Runner/ReviewDecisionOrchestrator.cs"] =
+            ["backend/Features/Review/ReviewDecisionOrchestrator.cs"] =
                 [@"var\s+budgetDecision\s*=\s*MonolithTransitionAdapter\.ReviewBudget\([\s\S]{0,1800}var\s+roundBudget\s*=\s*budgetDecision\.RoundBudget"],
             ["backend/Features/Runner/OperatorSweeps/OperatorSweepService.cs"] =
                 [@"var\s+decision\s*=\s*MonolithTransitionAdapter\.Sweep\([\s\S]{0,250}decision\.Action"],
