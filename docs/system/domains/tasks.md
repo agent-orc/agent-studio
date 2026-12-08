@@ -392,7 +392,10 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   `TaskInfo.ConceptDossier` projects that same primary `task.json.dossier` path
   for the detail notice. The result-document path is a backfill input for older
   cards, not a separate visible link. The correction action writes the primary
-  association; a no-dossier decision clears it. A concept in `5-human-review` or
+  association; a no-dossier decision clears it. A small-story concept records
+  the no-dossier reason `small story` itself and projects its attached
+  `results/...html` page as `attachedPage`, which the notice renders on the
+  card detail. A concept in `5-human-review` or
   `6-completed` with neither a link nor a deliberate no-dossier explanation
   gets one compact `No dossier linked` notice with the two correction actions.
   The catalogue projects `linkedTaskKeys` from those primary associations for

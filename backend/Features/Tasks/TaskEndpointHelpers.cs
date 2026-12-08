@@ -420,6 +420,7 @@ internal static class TaskEndpointHelpers
             ReferenceSource = job.Dossier is null ? null : "task.json.dossier",
             NoDossierNeeded = job.Dossier is null && legacy.NoDossierNeeded,
             NoDossierReason = job.Dossier is null ? legacy.NoDossierReason : null,
+            AttachedPage = job.Dossier is null ? legacy.AttachedPage : null,
         };
     }
 
