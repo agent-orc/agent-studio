@@ -113,10 +113,15 @@ asks of you before it runs is your confirmation level for it (see
 routing, green acceptance and archives run at once.
 
 1. Create the credential in Studio, signed in as the Owner:
-   - **API token** (default): **Settings > Access**, section **Service
-     accounts and API tokens**, role `operator` (it binds the narrow
+   - **API token** (default): **Settings > Access**, section **API tokens**,
+     **New API token**, role `operator` (it binds the narrow
      `operator-agent` role, OA-D4), the projects to operate or all projects,
-     expiry 30 days (the default, at most 365). Studio shows the secret once.
+     expiry 30 days (the default; 7, 90 or 365 days). Studio shows the secret
+     once, together with a ready-to-copy setup line for step 2 and 3:
+     `umask 077 && mkdir -p ~/.config/agent-studio && printf '%s\n' '{"url":"<this Studio>","tokenFile":"operator-token"}' > ~/.config/agent-studio/studio-op.json && cat > ~/.config/agent-studio/operator-token`.
+     Run it as the agent user, paste the token, press Enter, then Ctrl-D. It
+     replaces an existing `studio-op.json`; the token never appears in an
+     argument or the shell history.
    - **Operator session** (optional, device-bound): `studio-op login`, see
      [Login](#login). It needs an operator agent in **Settings > Access >
      Operator agents** ([operator agent setup](operator-agent.md), step 1) and
@@ -212,10 +217,11 @@ result; a rejection exits 4, a lapse after 15 minutes exits 12. Without
 `--wait`, repeat the same command once you approved it; commands with an
 `--approval` option (`routing apply`, `post-merge lift-stop`) redeem the id
 directly. Every refusal that names a level also names the switch that
-changes it: **Settings > Access > Confirmation levels**. Until that page
-ships, change a level with
-`PUT /api/auth/iam/operator-confirmation-levels/{operation}` from your
-signed-in browser session after a step-up; a token can never change one.
+changes it: **Settings > Access > Confirmation levels**. There you flip any
+operation's level and save all changes with one second factor; a token can
+never change one. Waiting requests are listed in **Settings > Access >
+Waiting requests**, where you confirm or deny several at once with one
+second factor.
 
 ### Refusals
 

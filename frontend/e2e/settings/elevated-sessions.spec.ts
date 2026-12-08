@@ -15,7 +15,7 @@ test('classes, re-arm, header, activity filters and session actions at desktop a
   await stubPilotOwner(page);
   await page.clock.setFixedTime(new Date('2026-11-26T10:00:00Z'));
   await page.route('**/healthz', route => json(route, { status: 'ok' }));
-  await page.route(url => ['/api/auth/iam/operator-batches', '/api/auth/iam/operator-approvals', '/api/auth/iam/standing-grants', '/api/auth/iam/break-glass/windows'].includes(url.pathname), route => json(route, []));
+  await page.route(url => ['/api/auth/iam/operator-batches', '/api/auth/iam/operator-approvals', '/api/auth/iam/operator-confirmation-levels', '/api/auth/iam/standing-grants', '/api/auth/iam/break-glass/windows'].includes(url.pathname), route => json(route, []));
   await page.route('**/api/auth/iam/operator-catalogue', route => json(route, { operations: [], defaultGrantDays: 7, maxGrantDays: 30, defaultRatePerHour: 60, maxRatePerHour: 1000 }));
   await page.route('**/api/auth/audit/backups**', route => json(route, { entries: [], integrity: { state: 'verified', verifiedThrough: 0, alert: false } }));
   await page.route('**/api/usage/cockpit**', route => json(route, { workspaceId: 'ws_main', clis: [], cost: null }));
