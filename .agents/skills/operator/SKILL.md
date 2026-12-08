@@ -218,7 +218,11 @@ command again. Stop the loop on 9, 15 and 28.
 ## Runbooks
 
 Each runbook starts with a read, acts with the smallest operation, and ends
-with a log entry. Use `--json` when you parse the output.
+with a log entry. Use `--json` when you parse the output: stdout is then
+exactly one JSON document, on success and on failure, and notes go to stderr.
+Send a large `put` or `post` body with `--body-file FILE` or `-` (stdin), not
+as an argument. In Git Bash, write API paths without the leading slash
+(`studio-op get api/clients`).
 
 ### 1. Server-first deploy
 
