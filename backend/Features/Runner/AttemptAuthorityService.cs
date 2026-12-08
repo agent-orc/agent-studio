@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.Shared;
 using System.Text.Json.Serialization;
 using System.Text.Json.Nodes;
 using AgentStudio.OrchestrationDecisions;
@@ -162,8 +163,6 @@ public sealed partial class AttemptAuthorityService
     private readonly Dictionary<string, JsonObject> _recordSnapshots = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dirtyRecordIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _terminalTaskKeys = new(StringComparer.OrdinalIgnoreCase);
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> _subjectBytes =
-        new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _metadataHashes = new(StringComparer.Ordinal);
     private long _journalSequence;
     private int _journalEntries;
@@ -291,6 +290,9 @@ public sealed partial class AttemptAuthorityService
             ArchiveCacheBudget(configuration, ArchiveShardCacheBytesKey, DefaultArchiveShardCacheBytes),
             StringComparer.OrdinalIgnoreCase,
             () => _utcNow().Ticks);
+        _subjectCache = new ByteBudgetLruCache<ReviewSubjectPayload>(
+            ArchiveCacheBudget(configuration, SubjectCacheBytesKey, DefaultSubjectCacheBytes),
+            StringComparer.OrdinalIgnoreCase);
         _useJournal = _writer is AtomicJsonFileWriter;
         var root = configuration["TaskRepository"];
         _path = string.IsNullOrWhiteSpace(root) ? null : Path.Combine(root, RelativePath);
@@ -3890,17 +3892,19 @@ public sealed partial class AttemptAuthorityService
         if (subject.Digest is null || subject.SubjectId.Length != 0) return subject;
         if (!ValidContentDigest(subject.Digest))
             throw new InvalidDataException("Attempt authority subject digest is invalid.");
-        var bytes = _subjectBytes.GetOrAdd(subject.Digest, digest =>
+        // AGT-4799: the cache keeps the parsed payload, so a hit costs one
+        // record copy instead of a JSON parse; a miss reads the subject file.
+        if (!_subjectCache.TryGet(subject.Digest, static _ => true, out var payload))
         {
-            var path = SubjectPath(digest);
+            var path = SubjectPath(subject.Digest);
             var content = File.ReadAllBytes(path);
-            if (!string.Equals(Convert.ToHexString(SHA256.HashData(content)), digest,
+            if (!string.Equals(Convert.ToHexString(SHA256.HashData(content)), subject.Digest,
                     StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Attempt authority subject digest mismatch: {path}");
-            return content;
-        });
-        var payload = JsonSerializer.Deserialize<ReviewSubjectPayload>(bytes, JsonOptions)
-            ?? throw new InvalidDataException($"Attempt authority subject is null: {subject.Digest}");
+            payload = JsonSerializer.Deserialize<ReviewSubjectPayload>(content, JsonOptions)
+                ?? throw new InvalidDataException($"Attempt authority subject is null: {subject.Digest}");
+            _subjectCache.Set(subject.Digest, payload, SubjectCacheBytes(content.Length));
+        }
         return payload.ToRecord(subject.Digest);
     }
 
@@ -3951,7 +3955,10 @@ public sealed partial class AttemptAuthorityService
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             _writer.Write(path, Encoding.UTF8.GetString(bytes));
         }
-        _subjectBytes.TryAdd(digest, bytes);
+        _subjectCache.Set(digest, new ReviewSubjectPayload(subject)
+        {
+            EvidenceDigestInputs = [.. subject.EvidenceDigestInputs ?? []],
+        }, SubjectCacheBytes(bytes.Length));
         subject.Digest = digest;
     }
 
@@ -5271,7 +5278,8 @@ public sealed partial class AttemptAuthorityService
             SourceRunAttemptId = SourceRunAttemptId,
             TaskRequirementsHash = TaskRequirementsHash,
             ReviewPolicyHash = ReviewPolicyHash,
-            EvidenceDigestInputs = EvidenceDigestInputs,
+            // A cached payload is shared; each record gets its own list.
+            EvidenceDigestInputs = [.. EvidenceDigestInputs ?? []],
             RepositoryUrl = RepositoryUrl,
             ResultRef = ResultRef,
             CodingHostId = CodingHostId,

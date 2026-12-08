@@ -191,5 +191,9 @@
       "reviewedBy": "AGT-4757",
       "note": "Historical lifecycle concept of 16.10.2026. Project start, environments, releases, quotas, preview and product role are built; the platform view continues in AGT-W81 and AGT-W82. D3, D4, D6 and D15 (V1 VM on KORI, order versus dynamic placement, kori-docker memory, own Studio VM) are replaced by the k3s decision of 06.12.2026 (AGT-W3479, AGT-4731). The scenario run AGT-3178 and the vanilla platforms V1 to V4 were not found on develop."
     }
-  ]
+  ],
+  "tags": [
+    "delivery-chain"
+  ],
+  "taggingStatus": "tagged"
 }

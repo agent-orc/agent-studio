@@ -101,5 +101,9 @@
       "reviewedBy": "AGT-4757",
       "note": "Accepted on 28.11.2026 with recommendations WI-D1 to WI-D7, in line with the Owner decision of 28.11. (host identity plus GitHub App, short-lived and revocable). WI-1 delivered by AGT-4340; WI-2 to WI-8 not found on develop. On the k3s platform (AGT-W3479) cluster workloads should federate with the WI-2 issuer instead of holding stored target keys."
     }
-  ]
+  ],
+  "tags": [
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

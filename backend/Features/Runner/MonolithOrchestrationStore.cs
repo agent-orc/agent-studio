@@ -461,15 +461,13 @@ public sealed class MonolithOrchestrationStore
     /// <summary>
     /// Compares every shadow occurrence that holds both receipts. A comparison
     /// lost between saving a receipt and comparing it is recovered here, so a
-    /// mismatch always resets the switch streak.
+    /// mismatch always resets the switch streak. AGT-4794: the pass reads and
+    /// writes the rollout state at most once, and not at all when every
+    /// comparison is already recorded.
     /// </summary>
     public void RecoverShadowComparisons()
     {
-        lock (_gate)
-            foreach (var item in _runs.Values.Where(value => value.Shadow)
-                         .OrderBy(value => value.CreationSequence).ThenBy(value => value.Run.CreatedAt)
-                         .ThenBy(value => value.Run.RunId).ToArray())
-                CompareShadow(item);
+        lock (_gate) CompareShadows();
     }
 
     /// <summary>Shadow occurrences whose monolith outcome is not recorded yet.</summary>
@@ -530,10 +528,7 @@ public sealed class MonolithOrchestrationStore
             if (string.Equals(target, "engine", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(target, "canary", StringComparison.OrdinalIgnoreCase))
             {
-                foreach (var item in _runs.Values.Where(value => value.Shadow)
-                             .OrderBy(value => value.CreationSequence).ThenBy(value => value.Run.CreatedAt)
-                             .ThenBy(value => value.Run.RunId).ToArray())
-                    CompareShadow(item);
+                CompareShadows();
                 if (_runs.Values.Any(item => item.Shadow && item.Profile == profile
                         && item.Run.Status != "cancelled" && item.ShadowResolution is null
                         && (item.MonolithReceipt is null || item.EngineReceipt is null)))
@@ -548,6 +543,21 @@ public sealed class MonolithOrchestrationStore
         if (item.MonolithReceipt is not null && item.EngineReceipt is not null && item.Profile is not null)
             _rollout?.Compare(item.Profile, item.MonolithReceipt, item.EngineReceipt, item.Run.CreatedAt,
                 item.CreationSequence);
+    }
+
+    /// <summary>Compares every comparable shadow occurrence in creation order in one rollout pass.</summary>
+    private void CompareShadows()
+    {
+        if (_rollout is null) return;
+        var comparisons = _runs.Values
+            .Where(value => value.Shadow && value.MonolithReceipt is not null && value.EngineReceipt is not null
+                && value.Profile is not null)
+            .OrderBy(value => value.CreationSequence).ThenBy(value => value.Run.CreatedAt)
+            .ThenBy(value => value.Run.RunId)
+            .Select(value => new OrchestrationShadowComparison(value.Profile!, value.MonolithReceipt!,
+                value.EngineReceipt!, value.Run.CreatedAt, value.CreationSequence))
+            .ToArray();
+        _rollout.CompareAll(comparisons);
     }
 
     private static OrchestrationDecisionReceipt MonolithDecisionReceipt(MonolithOrchestrationOccurrence item,

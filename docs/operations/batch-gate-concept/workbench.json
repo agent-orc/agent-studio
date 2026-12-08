@@ -54,5 +54,10 @@
       "reviewedBy": "AGT-2895",
       "note": "AGT-W59 preserves the complete batch-gate design and all open decisions, while develop still has no Batch Gate implementation; this source Dossier is superseded and archived."
     }
-  ]
+  ],
+  "tags": [
+    "gates-and-review",
+    "testing"
+  ],
+  "taggingStatus": "tagged"
 }

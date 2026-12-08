@@ -23,11 +23,8 @@
     "docs/persona-team/"
   ],
   "tags": [
-    "skills",
-    "prompt-enrichment",
-    "knowledge",
-    "quality",
-    "cross-project"
+    "gates-and-review",
+    "quality"
   ],
   "openDecisions": [
     {
@@ -478,5 +475,6 @@
       "editedAt": "2026-12-07T12:00:00Z",
       "note": "all implementation cards terminal"
     }
-  ]
+  ],
+  "taggingStatus": "tagged"
 }

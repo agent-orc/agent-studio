@@ -275,8 +275,8 @@ public static partial class DeterministicTestScope
     /// The test command for one .NET test project. A declared command that
     /// already targets the project is reused as written, so its flags (for
     /// example <c>--no-build</c>) and its omitted-inventory identity hold.
-    /// Any other project inherits the flags of the first declared
-    /// <c>dotnet test</c> command. <paramref name="classes"/> narrows the filter.
+    /// Any other project inherits the flags and the stage declaration of the
+    /// first declared <c>dotnet test</c> command. <paramref name="classes"/> narrows the filter.
     /// </summary>
     internal static VerifyCommand? DotNetProjectCommand(
         VerifyPlan plan, string project, IReadOnlyList<string>? classes, bool excludeMachineBound = false)
@@ -328,6 +328,7 @@ public static partial class DeterministicTestScope
                 : TestSelectionPlanner.DotNetFilterSuffix(plan, classes)))
         {
             Shell = template.Shell,
+            Stage = template.Stage,
         };
     }
 

@@ -179,6 +179,14 @@ public sealed record OperatorConfirmationLevelView(
 
 public sealed record SetOperatorConfirmationLevelRequest(string? Level, string? Note);
 
+/// <summary>
+/// One save of the levels page (AGT-4748): several changes, one note, one
+/// second factor (<c>PUT /api/auth/iam/operator-confirmation-levels</c>).
+/// </summary>
+public sealed record SetOperatorConfirmationLevelsRequest(IReadOnlyList<OperatorConfirmationLevelChange>? Changes, string? Note);
+
+public sealed record OperatorConfirmationLevelChange(string? Operation, string? Level);
+
 /// <summary>What an operator principal may do and what Studio asks of the Owner first (<c>GET /api/operator/access</c>).</summary>
 public sealed record OperatorAccessView(
     string Actor,

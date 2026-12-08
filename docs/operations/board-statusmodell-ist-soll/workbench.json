@@ -60,5 +60,11 @@
       "note": "Operator review: AGT-W3 is consolidated into AGT-W57 Delivery chain Dossier; section 7 maps its durable knowledge. No archive artefact is needed."
     }
   ],
-  "statusReason": "Consolidated into the Delivery chain Dossier AGT-W57 (Operator review 2026-09-25); kept only as history (2026-12-06, AGT-4757)"
+  "statusReason": "Consolidated into the Delivery chain Dossier AGT-W57 (Operator review 2026-09-25); kept only as history (2026-12-06, AGT-4757)",
+  "tags": [
+    "task-and-board-ui",
+    "decision",
+    "correctness"
+  ],
+  "taggingStatus": "tagged"
 }

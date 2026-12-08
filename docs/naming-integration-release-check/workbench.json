@@ -221,5 +221,10 @@
       "decisionId": "retirement"
     }
   ],
-  "key": "AGT-W3478"
+  "key": "AGT-W3478",
+  "tags": [
+    "delivery-chain",
+    "migration"
+  ],
+  "taggingStatus": "tagged"
 }

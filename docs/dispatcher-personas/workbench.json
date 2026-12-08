@@ -28,14 +28,7 @@
     "docs/economy-dial/"
   ],
   "tags": [
-    "personas",
-    "dispatcher",
-    "scheduling",
-    "merge-conflicts",
-    "parallelism",
-    "replay",
-    "rework",
-    "card-cut"
+    "execution-and-runner"
   ],
   "openDecisions": [
     {
@@ -476,5 +469,6 @@
   ],
   "key": "AGT-W3464",
   "editedBy": "AGT-3974",
-  "statusReason": "All twelve slices DS-0 to DS-11 are on develop (AGT-3990 to AGT-4001, 23 to 26 November 2026), audited by AGT-4059 and completed by AGT-4256; the Dossier is the reference (2026-12-06, AGT-4757)"
+  "statusReason": "All twelve slices DS-0 to DS-11 are on develop (AGT-3990 to AGT-4001, 23 to 26 November 2026), audited by AGT-4059 and completed by AGT-4256; the Dossier is the reference (2026-12-06, AGT-4757)",
+  "taggingStatus": "tagged"
 }

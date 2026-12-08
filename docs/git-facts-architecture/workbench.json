@@ -191,5 +191,11 @@
       "editedAt": "2026-12-07T12:00:00Z",
       "note": "all implementation cards terminal"
     }
-  ]
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "performance",
+    "architecture"
+  ],
+  "taggingStatus": "tagged"
 }

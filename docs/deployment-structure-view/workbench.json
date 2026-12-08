@@ -124,5 +124,11 @@
       "note": "D2 (own SVG renderer) is replaced by the AGT-W3463 own Canvas 2D engine, and that canvas replaces the Structure view once it reaches parity. The declared skeleton with observed overlay (D3) and the Operations placement (D5) are built."
     }
   ],
-  "key": "AGT-W3484"
+  "key": "AGT-W3484",
+  "tags": [
+    "observation",
+    "ui-ux",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

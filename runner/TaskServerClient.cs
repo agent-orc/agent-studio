@@ -1487,6 +1487,31 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                ?? throw new TaskServerException(500, "Empty review report response.");
     }
 
+    /// <summary>
+    /// AGT-4753: the stored green verification receipts for these keys, read
+    /// under the attempt's review lease.
+    /// </summary>
+    public async Task<Contract.ReviewVerifyReceiptLookupResponse> LookupReviewVerifyReceiptsAsync(
+        string attemptId,
+        Contract.ReviewVerifyReceiptLookupRequest request,
+        CancellationToken ct)
+        => await PostJsonAsync<Contract.ReviewVerifyReceiptLookupRequest, Contract.ReviewVerifyReceiptLookupResponse>(
+               $"/api/v1/reviews/attempts/{Uri.EscapeDataString(attemptId)}/verify-receipts/lookup",
+               request,
+               ct)
+           ?? throw new TaskServerException(500, "Empty verification receipt lookup response.");
+
+    /// <summary>AGT-4753: publishes the attempt's executed verification results under its review lease.</summary>
+    public async Task<Contract.ReviewVerifyReceiptPublishResponse> PublishReviewVerifyReceiptsAsync(
+        string attemptId,
+        Contract.ReviewVerifyReceiptPublishRequest request,
+        CancellationToken ct)
+        => await PostJsonAsync<Contract.ReviewVerifyReceiptPublishRequest, Contract.ReviewVerifyReceiptPublishResponse>(
+               $"/api/v1/reviews/attempts/{Uri.EscapeDataString(attemptId)}/verify-receipts",
+               request,
+               ct)
+           ?? throw new TaskServerException(500, "Empty verification receipt publish response.");
+
     public async Task<Contract.ReviewCleanupResponse> CleanupReviewAsync(
         string attemptId,
         Contract.ReviewCleanupRequest request,

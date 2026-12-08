@@ -3232,7 +3232,12 @@ comparison before Quality Studio's verdict contract can decide a review.
   pinned commit. Command lists retain command order and verification coverage.
   [Stage fields and precedence](../../operations/setup/onboard-a-project.md#declare-gate-stage-resources)
   and [host admission and receipts](../../operations/remote-hosts.md#gate-stage-memory-agt-4698)
-  describe the contract and the central fallback retained during rollout.
+  describe the contract.
+- AGT-4721: the Studio declares its gate stage resources in
+  `.agent-studio/project.yml`. `GateHostMemory` and `BuildTestGateRunner` no
+  longer classify frontend builds or .NET tests and no longer inject
+  `GOMEMLIMIT`; narrowed invocations inherit the stage of the command they
+  narrow, and undeclared commands take the 1 GiB shared default.
 - AGT-2827: a project's build profile or a review pipeline-step edit only
   reaches a ReviewAttempt that is still queued (`Pending`, unclaimed) for that
   project - `AttemptAuthorityService.ReplanPendingReview`, driven by
@@ -3356,6 +3361,8 @@ comparison before Quality Studio's verdict contract can decide a review.
   website-hardwired): target project, relevance question, and spawn lane come from
   `ProjectSettings.TaskSpawner`. Driven from `ReviewDecisionOrchestrator`
   (`RunTaskSpawnerPostStepAsync`); template `prompts/runtime/task-spawner-relevance.md`.
+  The prompt ends with the target project's [card-writing guide](../contracts/card-writing-guide.md),
+  and an optional `### SPAWN_SUMMARY` reply section becomes the card summary.
 - `backend/Features/Pipeline/AgentsWikiSyncPostStepRunner.cs`: the opt-in
   `post-agents-wiki-sync` step (AGT-1782). Deterministic (no LLM): it keeps the
   AGENTS.md -> wiki pointers for a set of designated topics consistent (no dead /
@@ -4508,6 +4515,31 @@ operator changes cause the step to fail before its writer runs.
     the integrated Dossier, promotion records the accepted state on that
     placed copy; a complete checkout Dossier uses the managed repository
     mutation path (AGT-3670).
+  - Small story (Owner decision E7, 2026-12-07): a concept whose result is a
+    single UI wish with at most five cards and no open decision is a card
+    with an attached page, not a Dossier. The run changes no repository file
+    and writes `results/small-story.json` (`title`, `summary`, `page`, and
+    one to five `cards` in the `implementationTasks` item shape) plus the
+    self-contained page it names under `results/`. The rule and its
+    threshold live in one section of `prompts/runtime/mode-framing-concept.md`;
+    `ConceptSmallStoryContract.MaxCards` holds the same number. Placement
+    takes this path only when the delivery's diff against the integration
+    line is empty and the declaration exists; a delivery that changes the
+    repository is always a Dossier delivery. An invalid declaration (no
+    page, no card, more than five cards, or a decision card) is refused as
+    `concept-dossier-rejected` before the merge. After the no-op merge,
+    placement writes the no-dossier record with reason `small story` and the
+    attached page (`.metadata/concept-dossier-closure.json`), records the
+    placement row as `small-story-attached`, and creates the cards through
+    `ConceptPromotionService.PromoteSmallStory`: coding cards in Preparation,
+    related to the concept card, with `dependsOn` edges from the card ids,
+    recorded in the same promotion ledger, so Retry integration creates no
+    second set. The card then waits for sight review with the
+    `concept-sight-review` marker. `TaskInfo.ConceptDossier.attachedPage`
+    carries the page, and the card detail's concept notice shows it in a
+    sandboxed frame. The concept-fit review receives the declaration and the
+    page as its material instead of a Dossier. Existing story Dossiers stay
+    as they are.
   - A concept delivery never joins a batch, so it always takes this
     per-delivery merge.
   - A new `workbench.json` without a document key gets one in the integration
@@ -5838,7 +5870,16 @@ to `1`. Then write the instruction body in Markdown. The `id` must match the
 filename without `.md` and use lowercase letters, digits and hyphens. Use a
 `MAJOR.MINOR.PATCH` version. The `appliesTo.cli` and `appliesTo.mode` arrays
 both have to match. Use `["*"]` for all values, or list the lowercase CLI or
-mode ids. The file limit is 16,384 UTF-8 bytes.
+mode ids. An optional `appliesTo.role` array (value `card-author`) selects the
+rule for prompts outside a task launch, such as persona runs and the task
+spawner; task launches ignore it. The file limit is 16,384 UTF-8 bytes.
+
+A platform rule with `"projectAddition": true` accepts a project file with
+its own id as an addition instead of rejecting it as `duplicate-id`. The
+addition carries only `schemaVersion`, `id` and `version`; its body follows
+the default body, and its receipt has source `project` and reason
+`project-addition`. The [card-writing guide](../contracts/card-writing-guide.md)
+is the only such rule today.
 
 For example, `.agent-studio/prompt-rules/check-fixtures.md` could contain:
 

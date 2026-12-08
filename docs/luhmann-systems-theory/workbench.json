@@ -33,18 +33,7 @@
     "AGT-3604",
     "AGT-3605"
   ],
-  "tags": [
-    "theory",
-    "luhmann",
-    "organisation",
-    "observation",
-    "personas",
-    "magazine",
-    "trust",
-    "risk",
-    "memory",
-    "wiki"
-  ],
+  "tags": [],
   "openDecisions": [
     {
       "id": "LT-D1",
@@ -250,5 +239,6 @@
       "promptMarkdown": "# Persona records split by resolved model route\n\nSource: docs/luhmann-systems-theory/index.html (AGT-3606), decision LT-D8, principle P6, P8. Read that Dossier\u0027s sections Coupling and the owner, Organisation and decision (personnel), then AGENTS.md, docs/start/contribution-and-style-guide.html and docs/persona-team/index.html (Stats, Evaluation) and docs/model-selection-and-fallback/index.html. Use the Dossier\u0027s recommended option unless a recorded owner decision selects another, and record in results/status.md which option you implemented. Persona slice keys (PT-n) map to AGT-3594 to AGT-3605 by assumption; confirm against card titles before depending on them.\n\nDependencies: PT-7 (AGT-3600, assumed) and AGT-3459 central model selection.\n\nEntry points: Persona occurrence receipts, the stats projection and character sheet from PT-7, ModelSelectionService outcomes.\n\n## Deliver\n1. Record the resolved model route (capability class, model id, primary or fallback) on every persona occurrence receipt.\n2. Split the derived record by charter revision and by resolved model, as PT-7 already splits by revision.\n3. Write one \u0027personnel change\u0027 history entry when the resolved primary model behind a persona changes, and show before and after on the sheet for four weeks.\n\n## Out of scope\nChanging model selection policy; fallbacks outside the capability class.\n\n## Acceptance\n- Every occurrence receipt carries the resolved route\n- Stats split by revision and model, with denominators, and hide below five decided items\n- A model change writes exactly one personnel-change entry\n- The sheet shows before and after in light and dark captures\n\nUse the central design tokens and shared components for any UI; capture light and dark Playwright screenshots into the task results for every visible change. Keep repository text in English and without em dashes. When adding a document under docs/, add one row to docs/start/README.md."
     }
   ],
-  "key": "AGT-W3460"
+  "key": "AGT-W3460",
+  "taggingStatus": "tagged"
 }

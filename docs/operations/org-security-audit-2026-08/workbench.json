@@ -39,5 +39,9 @@
       "note": "Archived as a point-in-time record (routine archiving, AGT-4743). F2 and the demo write boundary were closed by AGT-2669; F1 and the Quality Studio and website findings (F3 to F7) were never triaged into cards and are not verified against current code, so a fresh audit is the right vehicle, not this record."
     }
   ],
-  "statusReason": "Dated point-in-time audit of 25.08.2026; AGT-2669 closed the demo write and replay findings and the remaining findings must be re-verified by a fresh audit against current code (2026-12-06, AGT-4757)"
+  "statusReason": "Dated point-in-time audit of 25.08.2026; AGT-2669 closed the demo write and replay findings and the remaining findings must be re-verified by a fresh audit against current code (2026-12-06, AGT-4757)",
+  "tags": [
+    "evidence"
+  ],
+  "taggingStatus": "tagged"
 }

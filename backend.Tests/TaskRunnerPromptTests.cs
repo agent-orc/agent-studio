@@ -946,6 +946,19 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    public void RenderModeFraming_Concept_StatesTheSmallStoryRuleWithItsThreshold()
+    {
+        var framing = Prompts().RenderModeFraming("concept", allowWebAccess: false);
+
+        Assert.Equal(5, AgentStudio.Pipeline.ConceptSmallStoryContract.MaxCards);
+        Assert.Contains("single UI wish that needs at most five cards and has no open decision", framing);
+        Assert.Contains(AgentStudio.Pipeline.ConceptSmallStoryContract.DeclarationRelativePath, framing);
+        Assert.Contains($"records \"{AgentStudio.Pipeline.ConceptSmallStoryContract.Reason}\"", framing);
+        Assert.Contains("creates the cards as children of this card", framing);
+        Assert.Contains("create no `docs/` directory", framing);
+    }
+
+    [Fact]
     public void RenderDossierMaintenanceFraming_CarriesTargetsAndAppendOnlyContract()
     {
         var framing = Prompts().RenderDossierMaintenanceFraming(
