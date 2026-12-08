@@ -623,17 +623,6 @@ export function hostRoleLabel(role: HostRole): string {
   return role === 'local' ? 'Local' : 'Remote';
 }
 
-export function runnerServiceRoleLabel(role: RunnerServiceRole | null | undefined): string {
-  switch (role) {
-    case 'local': return 'Local';
-    case 'coding': return 'Coding';
-    case 'review': return 'Review';
-    case 'integration': return 'Integration';
-    case 'runner':
-    default: return 'Runner';
-  }
-}
-
 /** Which execution plane a runner belongs to: the coding daemon or the review (auto-review post-processing) daemon. */
 export type HostExecutorRole = 'coding' | 'review';
 
