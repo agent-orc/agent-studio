@@ -39,6 +39,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.CardAttention, OperatorTier.T1 },
         { OperatorOperationIds.CardArchive, OperatorTier.T1 },
         { OperatorOperationIds.CardAccept, OperatorTier.T1 },
+        { OperatorOperationIds.GoalChange, OperatorTier.T1 },
         { OperatorOperationIds.AttentionDismiss, OperatorTier.T1 },
         { OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1 },
         { OperatorOperationIds.OperatorLogAppend, OperatorTier.T1 },

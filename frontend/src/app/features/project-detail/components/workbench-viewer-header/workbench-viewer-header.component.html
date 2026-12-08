@@ -95,6 +95,8 @@
     </span>
   }
 
+  <app-dossier-goal-links [projectName]="projectName()" [goals]="document().workbench.goals" />
+
   <span
     class="viewer-head__decisions"
     [class.viewer-head__decisions--open]="openDecisionCount() > 0"

@@ -182,6 +182,16 @@ function cases({ prompt, file, article: articleFile }) {
     log: { studio: 'fake', success: ['--project', 'Demo App'], failure: ['--project', 'Demo App', '--frobnicate'] },
     'log append': { studio: 'fake', success: ['--project', 'Demo App', '--kind', 'did', '--text', 'Moved DEMO-4.', '--card', 'DEMO-4'], failure: ['--project', 'Demo App', '--kind', 'guessed', '--text', 'x'] },
     'magazine publish': { studio: 'fake', success: [articleFile], failure: [articleFile, '--scope', 'project:FOREIGN'] },
+    // AGT-4768: goals and the goals a Dossier serves.
+    'goal list': { studio: 'fake', success: ['--project', 'Demo App'], failure: ['--project', 'Demo App', '--type', 'banana'] },
+    'goal show': { studio: 'fake', success: ['DEMO-G1'], failure: ['DEMO-G404'] },
+    'goal new': { studio: 'fake', success: ['--project', 'Demo App', '--type', 'outcome', '--title', 'Docs are current', '--owner', 'documentation-editor'],
+      failure: ['--project', 'Demo App', '--type', 'outcome', '--title', 'Docs are current', '--owner', 'documentation-editor', '--rank', '3'] },
+    'goal set': { studio: 'fake', success: ['DEMO-G3', '--health', 'at-risk'], failure: ['DEMO-G404', '--title', 'Gone'] },
+    'goal move': { studio: 'fake', success: ['DEMO-G3', '--to', 'achieved', '--reason', 'Target met'], failure: ['DEMO-G3', '--to', 'closed'] },
+    'goal continue': { studio: 'fake', success: ['DEMO-G2', '--check', 'restore test age', '--frequency', 'weekly', '--threshold', 'under 30 days',
+      '--consequence', 'Plan a restore drill', '--rank', '9', '--reason', 'Keep it held'], failure: ['DEMO-G1', '--rank', '9'] },
+    'doc set': { studio: 'fake', success: ['DEMO-W3', '--project', 'Demo App', '--goal', 'DEMO-G1'], failure: ['DEMO-W3', '--project', 'Demo App'] },
     snap: { studio: 'board', success: [], failure: ['--frobnicate'] },
     card: { studio: 'board', success: ['DEMO-1'], failure: ['DEMO-404'] },
     ready: { studio: 'board', success: [], failure: ['--project'] },
@@ -198,6 +208,13 @@ function cases({ prompt, file, article: articleFile }) {
     get: { studio: 'board', success: ['api/echo'], failure: ['/api/tasks/DEMO-404'] },
     post: { studio: 'board', success: ['/api/echo', '{"value":1}'], failure: ['/api/echo', '{"value":'] },
     put: { studio: 'board', success: ['/api/tasks/DEMO-1/model', '{"model":"one"}'], failure: ['/api/tasks/DEMO-404/model', '{"model":"one"}'] },
+    // AGT-4782 single-card operations; they were missing from this table.
+    attempts: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-4', 'DEMO-7'] },
+    park: { studio: 'fake', success: ['DEMO-7', '--reason', 'Hold for the goal card'], failure: ['DEMO-7'] },
+    unpark: { studio: 'fake', success: ['DEMO-7'], failure: ['DEMO-404'] },
+    brief: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-404'] },
+    summary: { studio: 'fake', success: ['DEMO-4', 'Short summary'], failure: ['DEMO-4'] },
+    delete: { studio: 'fake', success: ['DEMO-10', '--yes'], failure: ['DEMO-10'] },
   };
 }
 

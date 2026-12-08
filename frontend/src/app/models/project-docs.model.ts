@@ -437,6 +437,8 @@ export interface WorkbenchListItem {
   review?: WorkbenchReview | null;
   /** Server-derived from the configured age threshold and related-card completion. */
   reviewDue?: boolean;
+  /** Keys of the project goals this Dossier contributes to (AGT-4768). */
+  goals?: string[];
 }
 
 export interface RecordWorkbenchReviewRequest {

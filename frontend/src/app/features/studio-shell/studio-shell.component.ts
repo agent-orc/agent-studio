@@ -1168,7 +1168,7 @@ export class StudioShellComponent {
       case 'workspace-settings':
         return 'Workspace settings';
       case 'team':
-        return tab.personaId === 'magazine' ? 'Magazine' : tab.personaId ? 'Persona · ' + tab.personaId : 'Team';
+        return tab.personaId === 'magazine' ? 'Magazine' : tab.personaId?.startsWith('goals:') ? `Goals · ${this.registryProjects().find(p => p.id === tab.personaId!.slice(6))?.displayName ?? tab.personaId.slice(6)}` : tab.personaId ? 'Persona · ' + tab.personaId : 'Team';
       case 'deployment-dashboard':
         return 'Deployment dashboard';
       case 'structure':

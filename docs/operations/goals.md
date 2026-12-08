@@ -1,0 +1,177 @@
+# Goals
+
+A goal states what a project wants to achieve or to keep true. Goals give
+Dossiers and personas a shared reference: a Dossier names the goals it serves,
+and each goal names the persona that answers for it.
+
+Decision record: Owner decision of 07.12.2026 on the concept "Dokumente und
+Ziele", decisions E3 to E6. Card: AGT-4768.
+
+## Two types
+
+| Type | Meaning | Done when |
+|---|---|---|
+| Outcome | A result the project wants to reach, for example "Restore takes one hour". | It is achieved. |
+| Guardrail | A condition the project must keep, for example "The software is secure". | Never. It is held, checked again and again. |
+
+An achieved Outcome can continue as a Guardrail: the result is reached and
+must now stay true. The route `continue-as-guardrail` (or `studio-op goal
+continue`) creates a new Guardrail. The Outcome keeps the state `achieved`
+and records the new key in `heldAs`; the Guardrail records the Outcome in
+`continuesOutcome`.
+
+## Owner and contributors
+
+Every goal has exactly one owner persona (`owner`, a persona id such as
+`security-officer`). The owner answers for the goal. Other personas that work
+toward it are `contributors`; there may be none. Owner and contributors must
+be personas of the installation catalogue (`backend/Policies/personas/`), and
+the owner is never also a contributor.
+
+## Storage
+
+- One JSON file per goal in the project repository: `docs/goals/<KEY>.json`,
+  for example `docs/goals/AGT-G1.json`.
+- Keys read `<ShortCode>-G<n>`, for example `AGT-G1`. The project registry
+  issues them from a per-project counter, the same way it issues Dossier keys
+  (`AGT-W12`).
+- Studio writes every change as one managed, path-scoped commit. Do not edit
+  the files by hand.
+- Every write checks the revision. The client reads the goal, then sends its
+  `revision` as `expectedRevision`. When another writer changed the goal in
+  between, Studio answers 409 `stale-revision`. Read again and repeat.
+
+## States
+
+Outcome:
+
+| From | To |
+|---|---|
+| `proposed` (start) | `active`, `dropped` |
+| `active` | `achieved`, `dropped` |
+| `achieved` | `closed` |
+
+While an Outcome is `active` it also has a health: `on-track`, `at-risk` or
+`off-track`. In any other state the health is empty.
+
+Guardrail:
+
+| From | To |
+|---|---|
+| `defined` (start) | `healthy` |
+| `healthy` | `at-risk` |
+| `at-risk` | `healthy`, `breached` |
+| `breached` | `healthy` |
+
+Any other move is refused with 409 `invalid-transition`.
+
+## History
+
+Every state change appends an entry to `history`: actor, time (UTC), reason,
+previous state and new state. The reason is one line of 1 to 500 characters;
+the actor defaults to `Operator`. A governance change (rank, hard limit,
+threshold confirmation) also appends an entry; it carries `field` with
+`rank`, `hardLimit` or `threshold`. `lastStateChange` is the newest entry
+without `field`.
+
+## Rank
+
+Each Guardrail has a fixed rank: 1 is the most important. Ranks are unique
+among the Guardrails of a project; a taken rank is refused with 409
+`rank-taken`. The rank orders Guardrails when they conflict. Only the Owner
+sets or changes a rank after creation, through the governance route.
+
+## Hard limits
+
+A Guardrail with `hardLimit: true` protects security or recoverability. No
+persona weighs a hard limit against other goals. When work would break a hard
+limit, the conflict goes to the Owner. Only the Owner sets or clears
+`hardLimit`.
+
+## Thresholds
+
+A Guardrail has a threshold: the value that tells held from not held, for
+example "No open High finding older than 7 days". A new threshold starts with
+status `proposed`. Any edit of the threshold text makes it `proposed` again.
+The Owner confirms it through the governance route (`confirmThreshold`);
+then its status is `confirmed`.
+
+## Dossiers and goals
+
+A Dossier names the goals it serves in the `goals` field of its
+`workbench.json`, a list of goal keys. Set it through
+`PUT /api/projects/{p}/workbenches/{id}/goals` or with `studio-op doc set
+--goal`. The list is replaced as a whole; an empty list clears it. The goal
+read returns the Dossiers that name the goal as `documents`, and the Dossier
+list returns `goals` for each Dossier.
+
+## Seeded Guardrails
+
+The project starts with eight Guardrails, all in state `defined` with a
+`proposed` threshold. The Owner confirms each threshold.
+
+| Key | Title | Rank | Hard limit | Threshold | Owner | Contributors |
+|---|---|---|---|---|---|---|
+| `AGT-G1` | The software is secure | 1 | yes | No open High finding older than 7 days | `security-officer` | `operations-warden`, `quality-lead` |
+| `AGT-G2` | The installation is recoverable | 2 | yes | Last successful restore test younger than 30 days | `operations-warden` | `reliability-engineer` |
+| `AGT-G3` | Work flows | 3 | no | No standstill longer than 2 hours | `reliability-engineer` | `chief-of-staff` |
+| `AGT-G4` | Cost stays in budget | 4 | no | Each model provider stays within its weekly budget | `cost-controller` | `budget-steward`, `operations-warden` |
+| `AGT-G5` | Delivery is good | 5 | no | At most 2 review rounds per card on average | `quality-lead` | `reliability-engineer` |
+| `AGT-G6` | The Studio is fast | 6 | no | Card switch under 100 ms | `reliability-engineer` | `design-lead` |
+| `AGT-G7` | The UI is consistent | 7 | no | No violation of the hard style rules | `design-lead` | `quality-lead` |
+| `AGT-G8` | The docs are accurate | 8 | no | No drift finding older than 14 days | `documentation-editor` | `product-manager` |
+
+Nothing is measured yet. A goal changes state only when someone moves it.
+Wiring the checks to measurements is a later card.
+
+## Permissions
+
+| Action | Needs |
+|---|---|
+| Read goals | `project.read` |
+| Create, change fields, move, continue as Guardrail, set the goals of a Dossier | The operator role: permission `project.cards.write`, operator catalogue operation `goal.change`, tier T1 |
+| Rank, hard limit, threshold confirmation (governance route) | The Owner only. Other callers get 403. |
+
+## API
+
+`{p}` accepts the project display name, registry id or short code (`AGT`).
+JSON is camelCase. Refusals carry `errorCode`: `validation` (400),
+`not-found` (404), `stale-revision`, `invalid-transition`, `rank-taken` and
+`write-failed` (409).
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). |
+| GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents` and `revision`. |
+| POST | `/api/projects/{p}/goals` | Create a goal. An Outcome starts `proposed`, a Guardrail `defined`. |
+| PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, measure, target date, health, check, threshold, consequence, review date. |
+| POST | `/api/projects/{p}/goals/{key}/move` | Change the state with a reason. |
+| POST | `/api/projects/{p}/goals/{key}/continue-as-guardrail` | An achieved Outcome continues as a new Guardrail. |
+| PUT | `/api/projects/{p}/goals/{key}/governance` | Rank, hard limit, threshold confirmation. Owner only. |
+| PUT | `/api/projects/{p}/workbenches/{id}/goals` | Replace the goals a Dossier serves. |
+
+## Goals page
+
+Studio shows the goals of a project in the Team view under "Goals by
+project", at `#/workspace/team/goals:<project>`.
+
+## studio-op
+
+The commands are listed with their routes in the
+[studio-op command table](setup/studio-op.md#commands); see also
+[Goals in studio-op](setup/studio-op.md#goals). Examples:
+
+```sh
+studio-op goal list --project AGT --type guardrail
+studio-op goal show AGT-G1
+studio-op goal new --project AGT --type outcome --title "Restore takes one hour" \
+  --owner operations-warden --measure "restore drill duration" --target-date 2027-03-31
+studio-op goal set AGT-G9 --health at-risk
+studio-op goal move AGT-G9 --to active --reason "Work on the restore drill starts"
+studio-op goal continue AGT-G9 --check "Restore drill duration" --frequency monthly \
+  --threshold "Restore in under one hour" --consequence "Plan a restore drill" --rank 9 \
+  --reason "Keep the restore time"
+studio-op goal set AGT-G1 --confirm-threshold --reason "Owner confirms the threshold"
+studio-op doc set AGT-W12 --project AGT --goal AGT-G1 --goal AGT-G2
+studio-op doc set AGT-W12 --project AGT --clear-goals
+```

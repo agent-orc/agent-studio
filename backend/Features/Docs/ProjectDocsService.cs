@@ -663,6 +663,14 @@ public class ProjectDocsService
         return _workbenches?.WithLinkedTaskKeys(filtered, projectName) ?? filtered;
     }
 
+    /// <summary>
+    /// The source of the published Wiki snapshot, for read surfaces that sit
+    /// beside the Wiki in the same docs/ tree, such as the goal files
+    /// (AGT-4768). Reading it never starts Git once the snapshot is warm.
+    /// </summary>
+    internal WikiSourceContext? GetWikiSource(string projectName) =>
+        _wikiContentCache.GetSnapshot(projectName)?.Source;
+
     public WorkbenchOverview GetWikiWorkbenchOverview(
         IEnumerable<string> projectNames,
         string? projectName = null)

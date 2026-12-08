@@ -1,0 +1,61 @@
+@let item = goal();
+<article class="goal" [class.goal--breached]="item.state === 'breached'" [attr.data-testid]="'goal-' + item.key" [attr.aria-labelledby]="'goal-title-' + item.key">
+  <header class="goal__head">
+    @if (guardrail() && item.rank !== null) {
+      <span class="goal__rank" data-testid="goal-rank"><span class="studio-label">Rank</span> <strong>{{ item.rank }}</strong></span>
+    }
+    <div class="goal__identity">
+      <span class="goal__key">{{ item.key }}</span>
+      <h3 [id]="'goal-title-' + item.key">{{ item.title }}</h3>
+    </div>
+    <app-status-indicator class="goal__state" [tone]="stateTone()" [label]="stateLabel()" [testId]="'goal-state-' + item.key" />
+  </header>
+
+  @if (item.hardLimit || (item.state === 'active' && item.health)) {
+    <div class="goal__marks">
+      @if (item.hardLimit) { <span class="goal__badge" data-testid="goal-hard-limit">Hard limit</span> }
+      @if (item.state === 'active' && item.health; as health) {
+        <app-status-indicator [tone]="healthTone(health)" [label]="healthLabel(health)" [compact]="true" [testId]="'goal-health-' + item.key" />
+      }
+    </div>
+  }
+
+  <dl class="goal__facts">
+    <div><dt>Owner</dt><dd data-testid="goal-owner">{{ personaLabel(item.owner) }}</dd></div>
+    <div><dt>Contributors</dt><dd data-testid="goal-contributors">{{ contributors() || 'None' }}</dd></div>
+    @if (guardrail()) {
+      @if (item.check; as check) { <div><dt>Check</dt><dd>{{ check.what }} <span class="goal__muted">· {{ check.frequency }}</span></dd></div> }
+      @if (item.threshold; as threshold) {
+        <div><dt>Threshold</dt><dd data-testid="goal-threshold">{{ threshold.value }}
+          @if (threshold.status === 'proposed') { <span class="goal__badge goal__badge--quiet" data-testid="goal-threshold-proposed">Proposed</span> }
+        </dd></div>
+      }
+      @if (item.consequence) { <div class="goal__wide"><dt>Consequence</dt><dd>{{ item.consequence }}</dd></div> }
+      @if (item.reviewDate) { <div><dt>Review</dt><dd class="goal__num">{{ item.reviewDate }}</dd></div> }
+      @if (item.continuesOutcome) { <div><dt>Continues</dt><dd>{{ item.continuesOutcome }}</dd></div> }
+    } @else {
+      @if (item.measure) { <div class="goal__wide"><dt>Measure</dt><dd data-testid="goal-measure">{{ item.measure }}</dd></div> }
+      <div><dt>Target date</dt><dd class="goal__num" data-testid="goal-target-date">{{ item.targetDate || 'Not set' }}</dd></div>
+      @if (item.heldAs) { <div><dt>Held as</dt><dd data-testid="goal-held-as">{{ item.heldAs }}</dd></div> }
+    }
+  </dl>
+
+  <p class="goal__change" data-testid="goal-last-change">
+    @if (lastChange(); as change) {
+      <span class="goal__num">{{ change.at | date: 'yyyy-MM-dd' }}</span> · {{ transitionLabel(change) }} by {{ change.actor }}<span class="goal__reason">{{ change.reason }}</span>
+    } @else { No state change yet }
+  </p>
+
+  @if (item.documents.length) {
+    <section class="goal__docs" [attr.aria-label]="'Contributing Dossiers for ' + item.key">
+      <span class="studio-label">Contributing Dossiers</span>
+      <ul>
+        @for (doc of item.documents; track doc.id) {
+          <li><button type="button" class="goal__doc" [attr.data-testid]="'goal-document-' + doc.id" (click)="openDocument.emit(doc)">
+            @if (doc.key) { <span class="goal__key">{{ doc.key }}</span> }<span>{{ doc.title }}</span>
+          </button></li>
+        }
+      </ul>
+    </section>
+  }
+</article>

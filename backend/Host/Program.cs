@@ -1960,6 +1960,9 @@ builder.Services.AddSingleton<WorkbenchReviewService>();
 builder.Services.AddSingleton<AgentStudio.Areas.AreaRegistryService>();
 builder.Services.AddSingleton<AgentStudio.Areas.AreaGlossaryService>();
 builder.Services.AddSingleton<WorkbenchTagService>();
+// AGT-4768: goal objects in docs/goals/ and the Dossier goals[] link.
+builder.Services.AddSingleton<AgentStudio.Goals.GoalService>();
+builder.Services.AddSingleton<WorkbenchGoalService>();
 builder.Services.AddSingleton<WorkbenchLifecycleService>();
 builder.Services.AddSingleton<AgentStudio.Proposals.ProjectProposalService>();
 builder.Services.AddSingleton<AgentStudio.Proposals.ProjectProposalDraftingService>();

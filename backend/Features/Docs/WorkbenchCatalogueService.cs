@@ -621,6 +621,7 @@ public sealed class WorkbenchCatalogueService
                     CreatedAtUtc = created,
                     Pattern = ArticlePatterns.Normalize(OptionalString(obj, "pattern")),
                     Tags = ReadTags(obj),
+                    Goals = WorkbenchGoalService.ReadDescriptorGoals(obj),
                     TaggingStatus = OptionalString(obj, "taggingStatus") switch
                     {
                         "tagged" => "tagged", "tags-proposed" => "tags-proposed", _ => null,
@@ -1492,6 +1493,11 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     /// </summary>
     public string[] Tags { get; init; } = [];
     public string? TaggingStatus { get; init; }
+    /// <summary>
+    /// AGT-4768: keys of the goals this Dossier contributes to, from the
+    /// descriptor's optional <c>goals[]</c>. Written by <see cref="WorkbenchGoalService"/>.
+    /// </summary>
+    public string[] Goals { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore]
     public string[] DescriptorSourceTaskKeys { get; init; } = [];
     public string[] RelatedTaskKeys { get; init; } = [];

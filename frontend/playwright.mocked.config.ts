@@ -43,6 +43,7 @@ export default defineConfig({
       '**/workspace/structure-view.spec.ts',
       '**/workspace/structure-live.spec.ts',
       '**/persona-team/team-page.spec.ts',
+      '**/persona-team/goals-page.spec.ts',
       '**/project/project-deploy-area.spec.ts',
       '**/studio-shell/activity-bar-single-active.spec.ts',
       '**/visual-evidence/status-indicator-surfaces.spec.ts',

@@ -55,6 +55,7 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.CardAttention] = Free,
         [OperatorOperationIds.CardArchive] = Free,
         [OperatorOperationIds.CardAccept] = Free,
+        [OperatorOperationIds.GoalChange] = Free,
         [OperatorOperationIds.AttentionDismiss] = Free,
         [OperatorOperationIds.OperatorArtifactRetry] = Free,
         [OperatorOperationIds.OperatorLogAppend] = Free,

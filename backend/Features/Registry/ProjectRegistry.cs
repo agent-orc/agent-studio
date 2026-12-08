@@ -371,6 +371,53 @@ public sealed partial class ProjectRegistry
     }
 
     /// <summary>
+    /// Atomically reserves and persists the next goal key sequence for
+    /// <paramref name="projectId"/> (AGT-4768). Goal keys have their own
+    /// counter beside task and document keys, so no namespace leaves gaps in
+    /// another.
+    /// </summary>
+    public int IssueNextGoalKey(string projectId)
+    {
+        EnsureLoaded();
+        lock (_gate)
+        {
+            var idx = _state.Projects.FindIndex(p =>
+                string.Equals(p.Id, projectId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+                throw new KeyNotFoundException($"Unknown projectId: {projectId}");
+
+            var current = _state.Projects[idx];
+            var issued = current.NextGoalKeySeq;
+            var next = _state.Projects.ToList();
+            next[idx] = current with { NextGoalKeySeq = issued + 1 };
+            ReplaceStateAndPersistLocked(_state with { Projects = next });
+            return issued;
+        }
+    }
+
+    /// <summary>
+    /// Raises <see cref="ProjectRecord.NextGoalKeySeq"/> to at least the
+    /// supplied floor. The goal service derives the floor from the goal files
+    /// before it mints, so a rewound registry snapshot never reuses a key.
+    /// </summary>
+    public void EnsureGoalKeyFloor(string projectId, int floor)
+    {
+        if (floor < 1) return;
+        EnsureLoaded();
+        lock (_gate)
+        {
+            var idx = _state.Projects.FindIndex(p =>
+                string.Equals(p.Id, projectId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0) throw new KeyNotFoundException($"Unknown projectId: {projectId}");
+            var current = _state.Projects[idx];
+            if (current.NextGoalKeySeq >= floor) return;
+            var next = _state.Projects.ToList();
+            next[idx] = current with { NextGoalKeySeq = floor };
+            ReplaceStateAndPersistLocked(_state with { Projects = next });
+        }
+    }
+
+    /// <summary>
     /// Raises <see cref="ProjectRecord.NextTaskKeySeq"/> for the project
     /// to at least <paramref name="floor"/>. Used by the F45c migration
     /// after stamping existing tasks. No-op when already at or above.

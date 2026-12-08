@@ -1,0 +1,89 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideZonelessChangeDetection } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import type { RegistryWorkspaceListItem } from '../../../models/task.model';
+import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
+import { GoalsViewComponent } from './goals-view';
+import type { GoalList, GoalView } from './goals.model';
+
+const seeded = { at: '2026-12-01T09:00:00Z', actor: 'Operator', reason: 'Seeded from the goal concept.', from: null, to: 'defined' };
+const goal = (key: string, overrides: Partial<GoalView>): GoalView => ({
+  key, type: 'guardrail', title: key, state: 'defined', owner: 'security-officer', contributors: ['quality-lead'],
+  measure: null, targetDate: null, health: null, heldAs: null, check: { what: 'Audit findings', frequency: 'weekly' },
+  threshold: { value: 'No open critical finding', status: 'proposed' }, consequence: null, reviewDate: null, rank: null,
+  hardLimit: false, continuesOutcome: null, history: [seeded], lastStateChange: seeded, documents: [],
+  path: `docs/goals/${key}.json`, revision: 'r1', ...overrides,
+});
+const list: GoalList = { projectName: 'Demo Project', folder: 'docs/goals', count: 4, invalid: [{ path: 'docs/goals/AGT-G9.json', error: 'Invalid JSON.' }],
+  items: [
+    goal('AGT-G2', { title: 'The installation is recoverable', rank: 2, hardLimit: true, threshold: { value: 'Restore in 4 h', status: 'confirmed' } }),
+    goal('AGT-G1', { title: 'The software is secure', rank: 1, hardLimit: true }),
+    goal('AGT-G3', { title: 'Work flows', rank: 3 }),
+    goal('AGT-G4', { type: 'outcome', title: 'Goals are visible', state: 'active', health: 'on-track', check: null, threshold: null,
+      measure: 'Goals page ships', targetDate: '2027-01-31', owner: 'product-manager', contributors: [],
+      documents: [{ id: 'goal-objects', key: 'AGT-W12', title: 'Goal objects', status: 'active', entryPath: 'docs/workbenches/goal-objects/index.html' }] }),
+  ] };
+const workspaces = [{ id: 'ws', displayName: 'Workspace', projects: [{ id: 'PROJ-002', displayName: 'Demo Project', shortCode: 'AGT' }] }] as unknown as RegistryWorkspaceListItem[];
+
+describe('GoalsViewComponent', () => {
+  const open = vi.fn();
+  function setup(projectId: string) {
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
+      { provide: StudioTabStateService, useValue: { open } }] });
+    const fixture = TestBed.createComponent(GoalsViewComponent);
+    fixture.componentRef.setInput('projectId', projectId);
+    fixture.componentRef.setInput('workspaces', workspaces);
+    fixture.detectChanges();
+    return { fixture, http: TestBed.inject(HttpTestingController), host: fixture.nativeElement as HTMLElement };
+  }
+  const testIds = (host: HTMLElement, root: string, selector: string) =>
+    [...host.querySelectorAll(`[data-testid="${root}"] ${selector}`)].map(node => node.getAttribute('data-testid'));
+
+  beforeEach(() => open.mockReset());
+
+  it('renders Guardrails by rank beside Outcomes with markers and documents', async () => {
+    const { fixture, http, host } = setup('PROJ-002');
+    http.expectOne('/api/projects/PROJ-002/goals').flush(list);
+    await fixture.whenStable();
+    expect(testIds(host, 'goals-lane-guardrails', 'article')).toEqual(['goal-AGT-G1', 'goal-AGT-G2', 'goal-AGT-G3']);
+    expect(testIds(host, 'goals-lane-outcomes', 'article')).toEqual(['goal-AGT-G4']);
+    expect(host.querySelector('[data-testid="goals-guardrail-count"]')?.textContent?.trim()).toBe('3');
+    expect(host.querySelectorAll('[data-testid="goals-lane-guardrails"] [data-testid="goal-hard-limit"]')).toHaveLength(2);
+    expect(host.querySelector('[data-testid="goal-AGT-G3"] [data-testid="goal-hard-limit"]')).toBeNull();
+    expect(host.querySelector('[data-testid="goal-AGT-G1"] [data-testid="goal-threshold-proposed"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="goal-AGT-G2"] [data-testid="goal-threshold-proposed"]')).toBeNull();
+    expect(host.querySelector('[data-testid="goal-AGT-G1"] [data-testid="goal-owner"]')?.textContent).toContain('Security officer');
+    expect(host.querySelector('[data-testid="goal-state-AGT-G4"]')?.textContent).toContain('Active');
+    expect(host.querySelector('[data-testid="goal-health-AGT-G4"]')?.textContent).toContain('On track');
+    expect(host.querySelector('[data-testid="goal-AGT-G1"] [data-testid="goal-last-change"]')?.textContent).toContain('Seeded from the goal concept.');
+    expect(host.querySelector('[data-testid="goals-invalid"]')?.textContent).toContain('docs/goals/AGT-G9.json');
+    (host.querySelector('[data-testid="goal-document-goal-objects"]') as HTMLButtonElement).click();
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ kind: 'workbench', projectName: 'Demo Project', projectId: 'PROJ-002',
+      workbenchId: 'goal-objects', key: 'AGT-W12' }));
+    http.verify();
+  });
+
+  it('loads a project that is not in the workspace list and reports an empty lane', async () => {
+    const { fixture, http, host } = setup('Other Project');
+    http.expectOne('/api/projects/Other%20Project/goals').flush({ ...list, projectName: 'Other Project', invalid: [], items: [] });
+    await fixture.whenStable();
+    expect(host.querySelector('[data-testid="goals-project"]')?.textContent).toContain('Other Project');
+    expect(host.querySelector('[data-testid="goals-lane-guardrails"]')?.textContent).toContain('no Guardrails yet');
+    expect(host.querySelector('[data-testid="goals-lane-outcomes"]')?.textContent).toContain('no Outcomes yet');
+    http.verify();
+  });
+
+  it('shows an error with a reload that retries', async () => {
+    const { fixture, http, host } = setup('PROJ-002');
+    http.expectOne('/api/projects/PROJ-002/goals').flush({}, { status: 500, statusText: 'Server Error' });
+    await fixture.whenStable();
+    expect(host.querySelector('[data-testid="goals-error"]')?.textContent).toContain('Goals could not be loaded.');
+    (host.querySelector('[data-testid="goals-reload"]') as HTMLButtonElement).click();
+    http.expectOne('/api/projects/PROJ-002/goals').flush(list);
+    await fixture.whenStable();
+    expect(host.querySelector('[data-testid="goals-error"]')).toBeNull();
+    expect(host.querySelectorAll('app-goal-card')).toHaveLength(4);
+    http.verify();
+  });
+});
