@@ -23,6 +23,7 @@ const HOLD_LABELS: Record<string, string> = {
   'host-capability-missing': 'Host capability',
   'quota-wait': 'Quota wait',
   'brief-check': 'Brief check',
+  'operator-park': 'Parked',
 };
 
 interface RunnerReasonText {

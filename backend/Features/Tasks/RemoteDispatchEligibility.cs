@@ -42,6 +42,8 @@ public static class RemoteDispatchEligibility
         ArgumentNullException.ThrowIfNull(references);
 
         return ProjectExecutionPolicy.AllowsAutomaticPickup(project)
+               // AGT-4782: an operator park holds the card in its lane, out of every claim.
+               && task.OperatorPark is null
                && !TaskKinds.IsDecision(task.Kind)
                && !RetiredContainerTask.IsRetired(task)
                && ProjectExecutionPolicy.IsAssignedRemote(project, runnerId, runnerName)

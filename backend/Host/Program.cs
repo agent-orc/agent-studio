@@ -561,6 +561,11 @@ builder.Services.AddOperatorKillSwitch();
 builder.Services.AddSecurityPosture();
 builder.Services.AddBreakGlassWindows();
 builder.Services.AddHostedService<AgentStudio.Diagnostics.LastSeenPersistenceService>();
+// AGT-4739: per-route call counts by caller class, seeded once from the audit log.
+builder.Services.AddSingleton<AgentStudio.Diagnostics.RouteUsageStore>();
+builder.Services.AddSingleton<AgentStudio.Diagnostics.RouteTemplateResolver>();
+builder.Services.AddSingleton<AgentStudio.Diagnostics.RouteUsageReportBuilder>();
+builder.Services.AddHostedService<AgentStudio.Diagnostics.RouteUsageService>();
 builder.Services.AddSingleton<IKeyEncryptionKeySource, ConfiguredKeyEncryptionKeySource>();
 builder.Services.AddHttpClient("secret-external", client => client.Timeout = TimeSpan.FromSeconds(10))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
@@ -966,6 +971,10 @@ builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensusServi
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.MemoryFootprintCensusService>());
 // AGT-4744: warns at 70 % of the API's memory limit, before an OutOfMemoryException.
 builder.Services.AddSingleton<AgentStudio.Diagnostics.ApiMemoryMonitor>();
+// AGT-4798: the byte-budgeted caches the memory monitor reports (ApiMemory:CacheBudgets).
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<GitService>());
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<BoardReadConcurrencyGate>());
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<AgentStudio.Search.GlobalSearchIndexes>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.ApiMemoryMonitor>());
 // Board card enrichment shared by the board routes and the persisted board
 // (Git facts S5): the persister writes the slim cards of each published
@@ -2207,6 +2216,10 @@ if (networkedSecurityProfile) app.UseStudioResponseHeaders();
 // same legacy handlers, guards, and security checks as before (AGT-2983).
 app.UseStudioV1LegacyRouteAlias(TaskServerPlaneProxy.IsConfigured(app.Configuration));
 app.UseRouting();
+// Count each request by its route template and caller class (AGT-4739). The
+// template comes from the endpoint routing selected; the caller class is read
+// after the access middleware below has run.
+app.UseMiddleware<AgentStudio.Diagnostics.RouteUsageMiddleware>();
 // Every matched GET runs in a Git read scope keyed by its route template, so
 // a read that starts Git outside the frozen S1 exceptions is counted, warned
 // and, in strict mode, rejected (AGT-3321).
@@ -2756,6 +2769,13 @@ watcher.OnJobChanged += _ => jobStatsMetadataCache.Invalidate();
 // the board response also projects generated sidecars, so the validator folds
 // in a counter over the raw path stream.
 app.Services.GetRequiredService<TaskSidecarGeneration>().Attach(watcher);
+// AGT-4800: archived card folders are not watched. A card the API restores
+// from the archive is watched again at once instead of at the next timed pass.
+app.Services.GetRequiredService<TaskChangeNotifier>().TaskMoved += move =>
+{
+    if (string.Equals(move.FromState, TaskStates.Archive, StringComparison.Ordinal))
+        _ = Task.Run(watcher.ReconcileArchivedCards);
+};
 
 // Central wiki read model: bind the process-wide cache and rebuild it eagerly
 // on debounced docs/ watcher events. All wiki endpoints then read an

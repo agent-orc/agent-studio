@@ -40,6 +40,7 @@ export function holdHeadline(mechanism: string, reason = ''): string {
     case 'quota-wait': return quotaWaitHeadline(reason);
     case 'crash-backoff': return 'Crash cooldown before the next attempt';
     case 'brief-check': return 'Brief check before the run';
+    case 'operator-park': return 'Parked by an operator, out of dispatch';
     default: return 'Queued, but not pickable';
   }
 }

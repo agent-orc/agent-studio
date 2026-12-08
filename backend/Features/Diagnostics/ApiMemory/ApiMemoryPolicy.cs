@@ -29,8 +29,10 @@ public sealed record ApiMemoryCrossing(
     IReadOnlyList<ApiMemoryConsumer> TopConsumers);
 
 /// <summary>
-/// Wire shape of <c>GET /api/diagnostics/api-memory</c>. <see cref="BoundedCaches"/>
-/// lists the bounded caches of the singletons created so far (AGT-4799).
+/// Wire shape of <c>GET /api/diagnostics/api-memory</c>. <see cref="Caches"/>
+/// lists the byte-budgeted caches (AGT-4798); <see cref="BoundedCaches"/>
+/// lists the bounded caches of the singletons created so far (AGT-4799);
+/// <see cref="FileWatches"/> the directories the file watchers cover (AGT-4800).
 /// </summary>
 public sealed record ApiMemorySnapshot(
     string Status,
@@ -51,7 +53,40 @@ public sealed record ApiMemorySnapshot(
     long StartupPeakBytes,
     int StartupWindowMinutes,
     ApiMemoryCrossing? LastCrossing,
-    IReadOnlyList<BoundedCacheReading> BoundedCaches);
+    ApiMemoryCaches Caches,
+    IReadOnlyList<BoundedCacheReading> BoundedCaches,
+    ApiFileWatchSummary FileWatches);
+
+/// <summary>
+/// Directories the API's file watchers cover (AGT-4800). On Linux each one is
+/// a kernel inotify watch and a source of events the API has to process.
+/// </summary>
+public sealed record ApiFileWatchSummary(
+    int Watchers,
+    int WatchedDirectories,
+    int ExcludedSubtrees,
+    IReadOnlyList<FileWatchOwnerCount> Owners)
+{
+    public static ApiFileWatchSummary From(IReadOnlyList<FileWatchOwnerCount> owners)
+        => new(owners.Sum(owner => owner.Watchers), owners.Sum(owner => owner.WatchedDirectories),
+            owners.Sum(owner => owner.ExcludedSubtrees), owners);
+}
+
+/// <summary>
+/// The byte-budgeted caches (AGT-4798): each cache's entries, estimated bytes,
+/// budget and estimate method, and the sums over all of them. An empty list
+/// means no budgeted cache has been created yet in this process.
+/// </summary>
+public sealed record ApiMemoryCaches(
+    long EstimatedBytes,
+    long BudgetBytes,
+    IReadOnlyList<ApiCacheReading> Items)
+{
+    public static ApiMemoryCaches Empty { get; } = new(0, 0, []);
+
+    public static ApiMemoryCaches Of(IReadOnlyList<ApiCacheReading> items)
+        => new(items.Sum(item => item.EstimatedBytes), items.Sum(item => item.BudgetBytes), items);
+}
 
 public enum ApiMemoryLevel
 {

@@ -1078,6 +1078,7 @@ public class TaskScannerService : ITaskScanner
                 Provenance = ReadProvenance(raw),
                 ExternalCompletion = ReadExternalCompletion(raw),
                 RemoteDispatchRejection = ReadRemoteDispatchRejection(raw),
+                OperatorPark = ReadOperatorPark(raw),
                 Decision = ReadDecision(raw),
                 Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview
             };
@@ -1371,6 +1372,21 @@ public class TaskScannerService : ITaskScanner
             }
         }
         return result;
+    }
+
+    private static OperatorPark? ReadOperatorPark(JsonElement raw)
+    {
+        if (!raw.TryGetProperty(OperatorPark.FieldName, out var park) || park.ValueKind != JsonValueKind.Object)
+            return null;
+        try
+        {
+            // An unreadable park still holds the card: dispatch fails closed until it is unparked.
+            return park.Deserialize<OperatorPark>(TaskJsonFile.ReadOpts) ?? new OperatorPark();
+        }
+        catch (JsonException)
+        {
+            return new OperatorPark { Reason = "The operator park record is unreadable; unpark the card to release it." };
+        }
     }
 
     private static RemoteDispatchRejection? ReadRemoteDispatchRejection(JsonElement raw)

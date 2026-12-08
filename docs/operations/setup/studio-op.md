@@ -81,18 +81,29 @@ PowerShell.
 
 **Git Bash rewrites API paths.** In Git Bash (MSYS), an argument that starts
 with `/` is converted to a Windows path before Node sees it:
-`studio-op get /api/operator/coding-capacity` arrives as
-`C:/Program Files/Git/api/operator/coding-capacity` and fails with
-`invalid-path` (exit 2). A path that contains `?` escapes the conversion, so
-the failure looks random. Run such commands with the conversion off:
+`studio-op get /api/clients` arrives as `C:/Program Files/Git/api/clients`.
+A path that contains `?` escapes the conversion. `studio-op` handles both
+forms:
 
-```sh
-MSYS_NO_PATHCONV=1 studio-op get /api/operator/coding-capacity
-```
+- Write the API path without its leading slash; Git Bash leaves it alone:
 
-`studio-op` names this cause when the path it received looks converted (a drive
-letter, then `Git/api/`). Windows PowerShell and `cmd.exe` do not convert
-paths.
+  ```sh
+  studio-op get api/clients
+  ```
+
+- A path that starts with a drive letter is always a converted one. When it
+  holds an `api` segment, `studio-op` restores the API path from that segment
+  (`C:/Program Files/Git/api/clients` becomes `/api/clients`, the query is
+  kept) and says so on stderr. A converted path without an `api` segment fails
+  with `invalid-path` (exit 2), and the message names Git Bash and
+  `MSYS_NO_PATHCONV=1`.
+- To switch the conversion off for one command:
+
+  ```sh
+  MSYS_NO_PATHCONV=1 studio-op get /api/clients
+  ```
+
+Windows PowerShell and `cmd.exe` do not convert paths.
 
 ## Set up the token (Owner)
 
@@ -259,8 +270,11 @@ Every command accepts `--json`, `--url`, `--config`, `--token-file` and
 The global options may also stand before the command: `studio-op --json
 accept AGT-1` is `studio-op accept AGT-1 --json`. Any other option before the
 command is a usage error (`unknown-option`, exit 2); it never prints the help
-text. JSON commands emit one document. The continuous `watch --json` emits one
-JSON object per event line (NDJSON). Progress and refusal reasons go to stderr.
+text. With `--json`, every command writes exactly one JSON document to stdout,
+on success and on failure; so do `--version`, the help and `<command> --help`.
+Parse stdout with one `JSON.parse`. Progress, notes and refusal reasons go to
+stderr as text, never as a second JSON document. The continuous `watch --json`
+is the one stream: one JSON object per event line (NDJSON).
 
 ### Board working set
 
@@ -278,7 +292,7 @@ named cards at the head of Ready.
 | Command | Behavior |
 |---|---|
 | `snap` | Counts every lane (Archive uses the paged endpoint's total), Progress with CLI, escalations with date and first reason line, Human Review with an `accept` verdict, gate slots and pending work per project, open batches. |
-| `card KEY... [--project NAME]` | Lane, CLI, model, reasoning level, parked reason, review verdict and integration state. |
+| `card KEY... [--project NAME]` | Lane, CLI, model, reasoning level, parked reason (an operator park from `studio-op park`, else a decision-lane park), review verdict and integration state. |
 | `ready [--project NAME]` | Ready in the order the remote claim scan offers it, from [`GET /api/tasks/ready-queue`](../operator-api.md#ready-queue-order). Each line reads `POSITION KEY PROJECT MODEL LEVEL`. Within a project this is the dispatch order. Across projects the cards interleave by rank, so each project's head comes before any second card. This order is not the board list, which shows one project after the other. The claim skips cards that the asking runner cannot take, such as cards with an open dependency, and those cards keep their place. |
 | `deps [LANE...]` | Edges of open cards and each predecessor's current lane, including archived predecessors; missing targets say `not-found`. |
 | `continue KEY FILE [LEVEL] [CLI] [MODEL]` | Read the file and submit a round. Also accepts the existing `--prompt-file`, `--thinking`, `--cli` and `--model` options. Reports the actual server status: queued to Ready, started, or saved. |
@@ -288,23 +302,25 @@ named cards at the head of Ready.
 | `depends KEY [DEP...]` | Replace dependencies, preserving the other reference relations; no DEP clears the list. |
 | `accept KEY...` | Apply the green-evidence check below, then request completion. An existing card with red or missing review evidence returns `accept-refused` and exits 7. `accept --batch FILE` takes no key; see [Override batches](#override-batches). |
 | `accept-with-reason KEY "reason"` | Submit `operatorOverride: true` and the written reason to the completion route. The server decides authority and may refuse, including when Owner approval is required. |
-| `create FILE` | Create the JSON array below in Backlog, resolve local ids to stable keys, set all dependencies and relations, then promote and order each project's cards in Ready. A rerun of the same file reuses the cards an interrupted run left behind (see below). |
+| `create FILE` | Create the JSON array below in Backlog, resolve local ids to stable keys, set all dependencies and relations, then promote and order each project's cards in Ready. A rerun of the same file reuses the cards an interrupted run left behind (see below). A card's optional `summary` (at most 1,000 characters) is sent with its create. |
 | `quota` | Per-subscription window used percent, reset time and reading status from `/api/operator/capacity` (also available as cached readings to project-scoped tokens). Missing readings stay unknown. |
-| `queue [--project NAME]` | Ready in dispatch order with the reason each card is not claimed now. Reads `GET /api/tasks/ready-queue`, `GET /api/operator/coding-capacity` and [`GET /api/operator/claim-decisions`](../operator-api.md#claim-decisions) in parallel, three calls for the whole queue. Header lines read `project NAME: limit USED of LIMIT (KEYS); slots USED/TOTAL used, FREE free, N admissible; ready R, claimable C` and `runner NAME: FREE free of TOTAL (USED used, N admissible)`. Each card line reads `POSITION KEY MODEL LEVEL CLASS[@RUNNER]: REASON`, with `(xN)` for a refusal repeated N times and `[+N]` when more reasons apply (JSON lists all under `reasons`). Classes: `dependency`, `parked`, `pending-completion`, `earlier-run-leased`, `overlap`, `project-limit`, `capability` (host capability or model acceptance), `quota`, `refused` (another claim refusal code), `dispatch-rule`, `admission`, `slot`, `behind` (claimable, but enough claimable cards are ahead for the admissible slots) and `claimable` (no blocker; names the starvation watchdog's cause when one is recorded). The runner is named when the reason comes from a runner's claim refusal. A refusal recorded before the card entered Ready is ignored. On a Studio without the claim decision route the reasons come from capacity alone and a line says so. |
+| `queue [--project NAME]` | Ready in dispatch order with the reason each card is not claimed now. Reads `GET /api/tasks/ready-queue`, `GET /api/operator/coding-capacity` and [`GET /api/operator/claim-decisions`](../operator-api.md#claim-decisions) in parallel, three calls for the whole queue. Header lines read `project NAME: limit USED of LIMIT (KEYS); slots USED/TOTAL used, FREE free, N admissible; ready R, claimable C` and `runner NAME: FREE free of TOTAL (USED used, N admissible)`. Each card line reads `POSITION KEY MODEL LEVEL CLASS[@RUNNER]: REASON`, with `(xN)` for a refusal repeated N times and `[+N]` when more reasons apply (JSON lists all under `reasons`). Classes: `dependency`, `parked` (an operator park with who, when and why, or a decision-lane park), `pending-completion`, `earlier-run-leased`, `overlap`, `project-limit`, `capability` (host capability or model acceptance), `quota`, `refused` (another claim refusal code), `dispatch-rule`, `admission`, `slot`, `behind` (claimable, but enough claimable cards are ahead for the admissible slots) and `claimable` (no blocker; names the starvation watchdog's cause when one is recorded). The runner is named when the reason comes from a runner's claim refusal. A refusal recorded before the card entered Ready is ignored. On a Studio without the claim decision route the reasons come from capacity alone and a line says so. |
 | `claims [--runner NAME] [--since 15m] [--card KEY] [--limit N]` | Recent claim decisions from [`GET /api/operator/claim-decisions`](../operator-api.md#claim-decisions), oldest first: `TIME RUNNER KIND KEY [xN since TIME] CODE: REASON` for `claimed`, `rejected` and `lease-refused`, and `TIME fleet starvation waiting=N availableSlots=N: KEY: CAUSE; ...` for watchdog summaries. `--since` takes `90s`, `15m`, `2h` or bare minutes; the server keeps 60 minutes. `--runner` matches the runner name or id and keeps fleet summaries. |
 | `why [KEY] [--project NAME]` | With a key, for a Ready card: show every published dependency, dispatch-rule and quota blocker plus exhausted project coding slots. Uses `/api/operator/coding-capacity`; no blocker is reported as an unexplained wait, not a promise to dispatch. For a card in Auto Review, show the latest review host placement from `reviewPlacements` of `/api/runner/auto-review-queue` (class `review-host`, with the reason code, coding host and detail) and the oldest pending attempt's unclaimable reason when it is this card. Without a key: the same output as `queue`. Dependency waits come first and a stale repository preflight proof last: the runner refreshes that 5-minute proof only while it claims, so it goes stale whenever nothing is claimable. Such a proof without a failed probe reads `refreshes on the next claim`. |
 | `watch [--interval SECONDS] [--timeout SECONDS]` | Continuously poll board and batch snapshots for lane changes, new escalations and newly red batch or member gates. The default interval is 2 seconds. When Studio is unreachable, answers 5xx or answers 202 while its index warms, the watch reads again with backoff (from the interval up to 30 seconds) and keeps its last snapshot as the baseline. Ctrl-C (SIGINT), SIGTERM and `--timeout` release the watcher lease and local lock and exit 0. A lost watcher lease ends it with 28, as in [Decision watcher](#decision-watcher). |
-| `get PATH`, `post PATH JSON`, `put PATH JSON` | Call an API path on the configured Studio origin. Card writes automatically acquire attention using the same query and send `If-Match`. Authorization remains the server's responsibility. |
+| `get PATH`, `post PATH JSON`, `put PATH JSON` | Call an API path on the configured Studio origin. `PATH` may be written without its leading slash (`api/tasks/AGT-1`); a path Git Bash converted is restored or refused, see Git Bash above. `post` and `put` take the JSON body inline, from stdin with `-` (`studio-op put api/tasks/AGT-1/model - < body.json`) or from a file with `--body-file FILE` (`--body-file -` also reads stdin); a file or stdin body may hold up to 4 MB (`text-file-too-large` or `body-too-large` above that), so a large brief does not run into the Windows command-line limit of 32,767 characters. Give the body once: inline and `--body-file` together fail with `body-ambiguous`. The body must be valid JSON (`invalid-json`, exit 2) and must not hold a token-shaped value (`token-in-content`); nothing is sent otherwise. Card writes automatically acquire attention using the same query and send `If-Match`. Authorization remains the server's responsibility. |
 
 Card commands that take `--project` use the Studio project display name to
 disambiguate a key. Bulk `create` uses display names from `/api/watch-paths`
 and its resolved storage path, never the repository path. Input `id` values
 are local labels and are not sent as storage slugs. If omitted, the local id
-is the card's one-based position as a string.
+is the card's one-based position as a string. An optional `summary` string of
+at most 1,000 characters becomes the card's short summary; a longer or
+non-string value is refused before any mutation.
 
 The fields of a card in the file are `id`, `title`, `project`, `mode`, `type`
-(`bug`, `feature` or `chore`), `level`, `cli`, `model`, `prompt`, `dependsOn`
-and `relatedTo`. `dependsOn` and `relatedTo` name local ids of the same file
+(`bug`, `feature` or `chore`), `level`, `cli`, `model`, `prompt`, `summary`,
+`dependsOn` and `relatedTo`. `dependsOn` and `relatedTo` name local ids of the same file
 or keys of existing cards, such as `AGT-4732`; `relatedTo` replaces the card's
 related list. `create` validates duplicate ids, unknown local ids, cycles and
 the existence of every named existing card before any mutation (an unknown
@@ -365,7 +381,8 @@ requires host separation. See
     "id": "parser", "title": "Add the parser", "project": "Demo App",
     "mode": "coding", "type": "feature", "level": "high",
     "cli": "codex", "model": "<model from your Studio catalogue>",
-    "prompt": "Implement the parser and verify its public input contract."
+    "prompt": "Implement the parser and verify its public input contract.",
+    "summary": "Adds the input parser."
   },
   {
     "id": "consumer", "title": "Use the parser", "project": "Demo App",
@@ -436,8 +453,14 @@ The existing advanced operator commands remain available:
 | `accept --batch <items.json> [--source <text>] [--project <p>] [--no-wait]` | `POST` and `GET /api/auth/operator-session/batches` | Override acceptances for the Owner's confirmation; needs an elevated operator session with `cards.accept-override`. Each item is `{ "card", "reason", "reservation", "project" }`; see [Archive](#archive) for the batch flow. |
 | `archive <card>... --reason <text>` | `.../attention`, `POST /api/tasks/{card}/move` per card | See [Archive](#archive). |
 | `archive --batch <items.json> [--source <text>] [--project <p>] [--no-wait]` | `POST` and `GET /api/auth/operator-session/batches` | Protected cards only, for the Owner's confirmation; needs an elevated operator session with `cards.archive-override`. See [Archive](#archive). |
-| `create --project <p> --title <t> [--ready] [--prompt-file <f>] [--type bug\|feature\|chore] [--cli <cli>] [--mode <mode>] [--model <model>] [--thinking <level>] [--depends-on <key>]... [--id <slug>]` | `GET /api/watch-paths`, `POST /api/tasks/`, `GET /api/tasks/{id}`, with `--depends-on` also `PUT .../references` and a fenced `.../move` | `--ready` creates in `2-ready`, otherwise `0-backlog`. `--mode`, `--model` and `--thinking` are the bulk file's `mode`, `model` and `level`. Every `--depends-on` card must exist; a card with dependencies is created in Backlog, gets its edges, and only then moves to Ready. Prints the new card key. |
+| `create --project <p> --title <t> [--ready] [--prompt-file <f>] [--type bug\|feature\|chore] [--cli <cli>] [--mode <mode>] [--model <model>] [--thinking <level>] [--depends-on <key>]... [--id <slug>] [--summary <text>]` | `GET /api/watch-paths`, `POST /api/tasks/`, `GET /api/tasks/{id}`, with `--depends-on` also `PUT .../references` and a fenced `.../move` | `--ready` creates in `2-ready`, otherwise `0-backlog`. `--mode`, `--model` and `--thinking` are the bulk file's `mode`, `model` and `level`. Every `--depends-on` card must exist; a card with dependencies is created in Backlog, gets its edges, and only then moves to Ready. `--summary` sets the short summary (at most 1,000 characters). Prints the new card key. |
 | `title <card> <title>` | `.../attention`, `PUT /api/tasks/{card}/title` | |
+| `attempts <card> [--project <p>]` | `GET /api/attempts/tasks/{card}`; for a legacy card without attempts under its key, the same route with its task key or id | Current (`*`) and earlier run and review attempts: state, outcome, runner, start, lease expiry, pending completion and since when, result branch, terminal reason. See [Single-card operations](#single-card-operations). Needs `workspace.operate`. |
+| `park <card> --reason <text> [--stop]` | `GET /api/attempts/tasks/{card}`, `.../attention`, `POST /api/tasks/{card}/park`; with `--stop` and a live run first `POST /api/tasks/{card}/stop` | Holds the card out of dispatch in its lane. `run-live` (6) with a live run and no `--stop`. Operation `card.requeue`. |
+| `unpark <card>` | `.../attention`, `POST /api/tasks/{card}/unpark` | Returns the card to dispatch; says so when it was not parked. Operation `card.requeue`. |
+| `brief <card> [--file <f>]` | `GET /api/tasks/{card}`; with `--file` also `GET /api/attempts/tasks/{card}`, `.../attention`, `PUT /api/tasks/{card}/files/prompt.md` | Prints the brief; `--file` replaces it (up to 256 KB) and prints a short diff. `run-live` (6) while a run is live. |
+| `delete <card> --yes [--reason <text>]` | `GET /api/tasks/{card}`, `GET /api/attempts/tasks/{card}`, `.../attention`, `DELETE /api/tasks/{card}` | Drafts that never started only. `data.delete`, `second-factor` by default: prints the confirmation link and exits 12; with `--wait` it waits for the Owner and repeats the request. |
+| `summary <card> <text>` | `.../attention`, `PUT /api/tasks/{card}/summary` | The short summary, at most 1,000 characters; Studio refuses it while a run is live (`task-running`, 6). |
 | `capacity` | `GET /api/operator/capacity` | |
 | `backups` | `GET /api/operator/backups` | Installation backup state and warnings (AGT-3574); the off-host target and key fingerprints are shown only with installation-wide operate permission, and host paths in error text read `<path>` without it (AGT-3737). |
 | `security [--soon]` | `GET /api/security/posture` | Read only. The installation security view ranked by severity; `--soon` lists only what needs action within 14 days, in the text and the `--json` findings (`soonOnly: true`; the summary keeps the installation-wide counts). Needs `security.posture.read`, which the `operator-agent` role holds. |
@@ -716,6 +739,39 @@ T1 operation `card.archive`; see
 [Override batches](#override-batches). A batch item that needs no Owner says
 so and names the routine command.
 
+### Single-card operations
+
+These commands replace raw API calls and Studio clicks for one card
+(AGT-4782). They use the advanced exit codes: 2 for local input errors, 5 for
+a missing card, 6 for the refusals below, 12 for an Owner confirmation.
+
+- `studio-op attempts AGT-4745` reads the attempt authority. A line
+  `Completion pending: run <id> since <time>` means the earlier run still owns
+  its completion and the claim skips the card (AGT-4774); report it to the
+  Owner if it lasts.
+- `studio-op park AGT-4745 --reason "Hold until AGT-4774 lands"` takes the
+  card out of dispatch without moving it and without touching an attempt. The
+  reason is one line of 8 to 500 characters. With a live run the command
+  refuses with `run-live`; `--stop` stops the run first and parks once it has
+  ended (it waits about a minute). The stop route needs `project.runs.operate`
+  and is not catalogued for an operator session, so a session asks the Owner
+  to stop the run instead. `card` and `queue` show the reason as
+  `parked`; the board shows the `operator-park` hold. The park stays across
+  lane moves until `studio-op unpark AGT-4745`. Studio refuses a Completed or
+  Archived card (`card-terminal`) and a card in run admission (`card-park-busy`).
+- `studio-op brief AGT-4744` prints the brief. `--file brief.md` sends the
+  file as the request body, so a large brief never becomes a shell argument.
+  It is refused with `run-live` while a run is live: Studio refuses a local CLI
+  run, and studio-op checks the attempt authority for a remote one.
+- `studio-op delete AGT-4755 --yes` deletes only a draft that never started:
+  it refuses a card with run attempts (`card-started`), and Studio refuses any
+  other execution or delivery evidence (`card-delete-protected`). The output
+  names the deleted key, title, lane and project. Retain started work with
+  `archive`.
+- `studio-op summary AGT-4782 "Adds operator park and brief commands."` sets
+  the short summary; `create --summary` and the bulk `summary` field set it at
+  creation.
+
 ### Override batches
 
 An override batch asks the Owner to confirm card moves that the routine
@@ -882,7 +938,7 @@ refusals. A script written before that branches on the numbers below now.
 |---:|---|
 | 0 | Done. `watch --decisions --timeout`: no event in time. The continuous `watch`: Ctrl-C, SIGTERM or `--timeout`. |
 | 1 | Failure: Studio 5xx, an unexpected error, `top-not-applied`, a failed `routing drill`, `created-key-missing`, `login-credential-not-active`. |
-| 2 | Usage error or invalid input: `unknown-option`, `unknown-command`, `invalid-json`, `invalid-path`, `use-accept`, `archive-reason-required`, `token-in-content`, `login-credential-outranked`; Studio 400 or 422. |
+| 2 | Usage error or invalid input: `unknown-option`, `unknown-command`, `invalid-json`, `invalid-path`, `body-ambiguous`, `body-too-large`, `use-accept`, `archive-reason-required`, `token-in-content`, `login-credential-outranked`; Studio 400 or 422. |
 | 3 | Local credential refusal before any request: the [refusals table](#refusals) (`token-file-*`, `token-environment-*`, `token-argument-refused`, `token-requires-https`, `origin-mismatch`, `signer-unavailable`). |
 | 4 | Forbidden: Studio 403 without a more specific code. |
 | 5 | Not found: Studio 404, a missing card, `unknown-card`, `unknown-project`. |

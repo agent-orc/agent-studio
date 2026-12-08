@@ -17,6 +17,39 @@ export interface ApiMemoryCrossing {
   topConsumers: ApiMemoryConsumer[];
 }
 
+/** One byte-budgeted API cache (AGT-4798). */
+export interface ApiCacheReading {
+  name: string;
+  owner: string;
+  entries: number;
+  estimatedBytes: number;
+  budgetBytes: number;
+  estimateMethod: string;
+}
+
+/** The byte-budgeted caches and the sums over them. */
+export interface ApiMemoryCaches {
+  estimatedBytes: number;
+  budgetBytes: number;
+  items: ApiCacheReading[];
+}
+
+/** Directories one file watcher owner covers (AGT-4800). */
+export interface ApiFileWatchOwner {
+  owner: string;
+  watchers: number;
+  watchedDirectories: number;
+  excludedSubtrees: number;
+}
+
+/** Directories the API's file watchers cover; each is a kernel watch on Linux. */
+export interface ApiFileWatchSummary {
+  watchers: number;
+  watchedDirectories: number;
+  excludedSubtrees: number;
+  owners: ApiFileWatchOwner[];
+}
+
 /**
  * One bounded in-memory cache with its size and limit (AGT-4799). A null
  * limit means the cache is not bounded on that axis; `onMiss` names where an
@@ -52,6 +85,10 @@ export interface ApiMemorySnapshot {
   startupPeakBytes: number;
   startupWindowMinutes: number;
   lastCrossing: ApiMemoryCrossing | null;
+  /** Absent on a host older than AGT-4798. */
+  caches?: ApiMemoryCaches;
   /** Absent on hosts older than AGT-4799. */
   boundedCaches?: ApiMemoryBoundedCache[];
+  /** Absent on an API older than AGT-4800. */
+  fileWatches?: ApiFileWatchSummary;
 }

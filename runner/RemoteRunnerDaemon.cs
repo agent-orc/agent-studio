@@ -148,6 +148,14 @@ public sealed class RemoteRunnerDaemon
                 _log, containerAuthorityWatch.Token, () => _client.CreatePersistedGitCredentialSource(slot)))
             .ToArray();
 
+        var envelopeAvailable = WorkerCgroup.AnnounceEnvelope(
+            _options,
+            persistedAtStartup.Select(slot => slot.WorkerDirectory),
+            StraySweepContextFor(persistedAtStartup),
+            "detached workers",
+            _log);
+        if (!envelopeAvailable)
+            _client.PostMergeEnvelopeRefusal = AgentStudio.TaskServer.Contracts.PostMergeClaimProtocol.EnvelopeUnavailable;
         string clientId;
         try
         {
@@ -167,12 +175,6 @@ public sealed class RemoteRunnerDaemon
             $"authenticated daemon '{_options.RunnerName}' with attribution '{clientId}'; " +
             $"slots={_client.HostMaxParallelism} " +
             $"admission={(_client.UsesHostOrchestrator ? "host-permits" : "claims")}");
-        WorkerCgroup.AnnounceEnvelope(
-            _options,
-            persistedAtStartup.Select(slot => slot.WorkerDirectory),
-            StraySweepContextFor(persistedAtStartup),
-            "detached workers",
-            _log);
         var handoffRecovery = new DurableHandoffRecovery(_options, _client, _log);
         var resultPushOutbox = new MonolithResultPushOutbox(_options, _client, _log);
 
@@ -462,7 +464,9 @@ public sealed class RemoteRunnerDaemon
                         gitCapability.CanPushWorkflows,
                         gitCapability.Detail,
                         connectivity: connectivity.Snapshot,
-                        repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
+                        repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal,
+                        postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
+                        postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
                     RunnerCapabilityProbe.Telemetry(latestTelemetry, salvageStore: salvage?.Current,
                         claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
                     capabilityGeneration,
@@ -538,7 +542,7 @@ public sealed class RemoteRunnerDaemon
         var interactiveChat = new InteractiveChatAdmission(_options, _client, _log);
         var interactivePoll = interactiveChat.PollAsync(auxiliaryStop.Token);
         using var postMergeStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
-        var postMergePoll = _options.Role == "coding" && _options.PostMergeEnabled
+        var postMergePoll = _options.Role == "coding" && _options.PostMergeEnabled && envelopeAvailable
             ? PostMergeHostScheduler.RunForHostAsync(_options, _client,
                 () => Volatile.Read(ref codingOccupancy) + interactiveChat.HeavyCount, _log, postMergeStop.Token)
             : Task.CompletedTask;
@@ -710,7 +714,9 @@ public sealed class RemoteRunnerDaemon
                                 gitCapability.CanPushWorkflows,
                                 gitCapability.Detail,
                                 connectivity: connectivity.Snapshot,
-                                repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
+                                repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal,
+                                postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
+                                postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
                             RunnerCapabilityProbe.Telemetry(capabilityTelemetry, salvageStore: salvage?.Current,
                                 claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
                             generation,
@@ -750,7 +756,9 @@ public sealed class RemoteRunnerDaemon
                             RunnerCapabilityProbe.Advertise(
                                 _options, gitCapability.CanPush, gitCapability.CanPushWorkflows,
                                 gitCapability.Detail, connectivity: connectivity.Snapshot,
-                                repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
+                                repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal,
+                                postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
+                                postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
                             RunnerCapabilityProbe.Telemetry(latestTelemetry, salvageStore: salvage?.Current,
                                 claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
                             generation, ct),
