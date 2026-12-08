@@ -430,6 +430,20 @@ A claim response can no longer carry `LeaseExpired`. On the runner,
 on `review-executor-not-registered` (this daemon identity itself lost
 registration), not on a 409 that no longer occurs.
 
+### Detached worker cleanup after lease authority loss (AGT-4827)
+
+The review host checks lease authority on each heartbeat and again before
+adopting or relaunching a saved slot. If renewal or fenced recovery confirms
+the attempt is superseded or its lease cannot be recovered, the host stops
+the detached worker tree, releases its cgroups, and cleans the workspace and
+slot as `ReportRejected`. This includes `Superseded` and terminal refusals
+following `review-attempt-not-leased` or `LeaseExpired`. A saved
+`authority-lost` phase resumes cleanup directly after restart.
+
+HTTP 502 and transport failures keep the detached worker running while the
+host retries. Reports already in submission use their existing settlement
+and replay path.
+
 ## Claim filter: private repository read access (AGT-3077)
 
 A plan sealed with `PrivateRepository = true` requires the executor
