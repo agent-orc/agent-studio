@@ -439,6 +439,27 @@ describe('WorkbenchOverviewComponent', () => {
       vi.useRealTimers();
     }
   });
+  it('renders Dossiers without product-state badges when the response omits documents', async () => {
+    await TestBed.configureTestingModule({
+      imports: [WorkbenchOverviewComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(WorkbenchOverviewComponent);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/workbenches').flush(overview([item('active', 'active')]));
+
+    const response: Partial<ProductStateResponse> = productStateResponse('Demo', []);
+    delete response.documents;
+    http.expectOne(request => request.url === '/api/product-state').flush(response);
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('[data-testid="workbench-overview-item-Demo-active"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="workbench-overview-product-state-Demo-active"]')).toBeNull();
+    http.verify();
+  });
+
   it('lists a draft with the current Dossiers, marked as a draft, and shows the kind label only where set (AGT-4761)', async () => {
     await TestBed.configureTestingModule({
       imports: [WorkbenchOverviewComponent],
@@ -453,7 +474,9 @@ describe('WorkbenchOverviewComponent', () => {
     http.expectOne(request => request.url === '/api/workbenches' && request.params.get('project') === 'Demo')
       .flush(overview([draft, item('plain', 'active')], 'Demo'));
     fixture.detectChanges();
+    http.expectOne(request => request.url === '/api/product-state').flush(productStateResponse('Demo', []));
     await fixture.whenStable();
+    http.expectOne('/api/projects/Demo/tags').flush({ items: [] });
 
     const host = fixture.nativeElement as HTMLElement;
     const list = host.querySelector('[data-testid="workbench-overview-active-list"]') as HTMLElement;
@@ -462,6 +485,6 @@ describe('WorkbenchOverviewComponent', () => {
     expect(host.querySelector('[data-testid="workbench-overview-kind-Demo-retry-budget"]')?.textContent?.trim()).toBe('Decision');
     expect(host.querySelector('[data-testid="workbench-overview-kind-Demo-plain"]')).toBeNull();
     expect(host.querySelector('[data-testid="workbench-overview-current-count"]')?.textContent).toContain('2 current');
-    http.match(() => true).forEach(request => request.flush(request.request.url.endsWith('/tags') ? { items: [] } : []));
+    http.verify();
   });
 });
