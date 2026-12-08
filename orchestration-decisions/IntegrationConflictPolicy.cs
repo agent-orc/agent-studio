@@ -44,6 +44,9 @@ public sealed record QueuedConflictPrecheckFacts(
 /// <summary>Conflict recovery limits, retry admission and overlapping delivery order.</summary>
 public static class IntegrationConflictPolicy
 {
+    public static bool MaySettlePublishedRepair(string originalLane, bool originalDeliveryContained)
+        => originalDeliveryContained && originalLane is TaskStates.Ready or TaskStates.Backlog or TaskStates.Escalated;
+
     public const int MaximumRounds = 2;
     public static readonly TimeSpan ReservationLimit = TimeSpan.FromMinutes(30);
 

@@ -17,6 +17,18 @@ export interface ApiMemoryCrossing {
   topConsumers: ApiMemoryConsumer[];
 }
 
+/** A sustained allocation churn warning (AGT-4797): five-minute averages and the limits they passed. */
+export interface ApiMemoryChurnCrossing {
+  detectedAtUtc: string;
+  allocationBytesPerSecond: number;
+  gen2PerMinute: number;
+  gcPausePercent: number;
+  windowSeconds: number;
+  reasons: ('allocation' | 'gen2')[];
+  gcHeapBytes: number;
+  gcCommittedBytes: number;
+}
+
 /** One byte-budgeted API cache (AGT-4798). */
 export interface ApiCacheReading {
   name: string;
@@ -85,6 +97,16 @@ export interface ApiMemorySnapshot {
   startupPeakBytes: number;
   startupWindowMinutes: number;
   lastCrossing: ApiMemoryCrossing | null;
+  /** AGT-4797: allocation churn, averaged over the churn window; absent on older hosts. */
+  churnStatus?: 'ok' | 'warning';
+  allocationBytesPerSecond?: number | null;
+  gen2PerMinute?: number | null;
+  gcPausePercent?: number | null;
+  churnWindowSeconds?: number;
+  churnWindowMinutes?: number;
+  allocationWarningBytesPerSecond?: number;
+  gen2WarningIntervalSeconds?: number;
+  lastChurnCrossing?: ApiMemoryChurnCrossing | null;
   /** Absent on a host older than AGT-4798. */
   caches?: ApiMemoryCaches;
   /** Absent on hosts older than AGT-4799. */

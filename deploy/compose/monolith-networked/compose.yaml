@@ -57,6 +57,8 @@ services:
     # scratch files to /tmp; a disk-backed directory keeps them out of mem_limit.
     pids_limit: 8192
     # .NET caps its heap at 75 % of this limit; 8g stalled on a real workspace.
+    # GC settings stay at the .NET defaults on purpose: measured in
+    # docs/operations/api-memory.md, "GC settings decision" (AGT-4797).
     mem_limit: ${STUDIO_API_MEMORY_LIMIT:-20g}
     environment:
       ASPNETCORE_ENVIRONMENT: Production
