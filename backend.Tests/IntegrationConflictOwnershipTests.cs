@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentStudio.Persistence;
 using AgentStudio.Shared;
+using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -150,6 +151,37 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
             ["sha"] = new string('c', 40), ["gateId"] = "gate-approved", ["reason"] = "Exact tree passed.",
         };
         File.WriteAllText(path, record.ToJsonString());
+    }
+
+    [Fact]
+    public void Claim_hold_names_the_saved_sha_and_the_recorded_resolution_sha_and_ref()
+    {
+        Link(_delivery, Sha('b'));
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority,
+            utcNow: null, new IntegrationConflictOwnership(_scanner));
+        var earlier = Claim(leases, _repair).Lease!;
+        leases.Release(new RunLeaseReleaseRequest(earlier.TaskKey, earlier.LeaseId, earlier.FencingToken,
+            earlier.RunnerId, earlier.AttemptId, earlier.AuthorityEpoch, "earlier-release"));
+        var resolution = SeedRecordedResolution(_original, earlier);
+
+        Assert.Equal("The linked integration conflict is waiting for its fenced resolution: "
+            + $"the saved base aaaaaaaaa does not match the recorded resolution ccccccccc ({resolution.Ref}).",
+            leases.ConflictHold(_repair, "develop"));
+        Assert.Equal(earlier.AttemptId, authority.GetTaskProjection(_repair.TaskKey).CurrentRunAttempt?.AttemptId);
+    }
+
+    internal static ContinuationBaseRecord SeedRecordedResolution(TaskInfo original, RunLeaseInfoDto lease)
+    {
+        var sha = Sha('c');
+        var resolution = new ContinuationBaseRecord(
+            FencedGitRefs.ImmutableResult(lease.AttemptId!, lease.FencingToken, sha), sha,
+            ContinueRoundBasePolicy.Reason, lease.AttemptId!, FixedTime, RetainUntilIntegrated: true);
+        var path = Assert.Single(Directory.GetFiles(original.FolderPath, "integration-conflict-ownership-*.json"));
+        var record = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        record["resolution"] = JsonSerializer.SerializeToNode(resolution, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        File.WriteAllText(path, record.ToJsonString());
+        return resolution;
     }
 
     [Fact, Trait("Category", "MachineBound")]

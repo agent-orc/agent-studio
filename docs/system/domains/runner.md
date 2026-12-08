@@ -3397,6 +3397,18 @@ every poll answered `Empty` and the cards behind it were never offered.
 the card in the same scan. The refusal stays in the card's dispatch rejection
 and in `GET /api/operator/claim-decisions`; the Ready order is unchanged.
 
+When a saved base disagrees with a recorded resolution, the
+`linked-integration-conflict` reason includes both nine-character SHAs and
+the resolution ref. `studio-op why <card>` shows the reason through the
+coding-capacity dispatch block. On the next continue, steer or extend round
+that starts from a runner claim, a repair card still pinned to the original
+delivery uses its own recorded resolution by default, provided it owns the
+current conflict and there is no publication or approved candidate. Existing
+cards pick up this behavior when the next round is sent. An explicit
+`baseRef`, a review fix-round base, and a base that already matches the
+resolution keep their existing behavior. The timeline and the continue
+response identify the replacement base as `conflict-resolution` (AGT-4819).
+
 A pending completion is settled again in three ways (AGT-4790):
 
 - **Runner replay.** The runner keeps an unacknowledged completion in its slot
