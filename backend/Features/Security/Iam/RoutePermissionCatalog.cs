@@ -470,7 +470,7 @@ public static class RoutePermissionCatalog
         // These collections expose installation-wide prompts, runner identity,
         // recovery and operational records without per-project filtering.
         Add("R", IamPermissions.WorkspaceOperate,
-            "/api/admin/prompts/**", "/api/admin/config/**", "/api/admin/git-telemetry/**", "/api/clients/**",
+            "/api/admin/prompts/**", "/api/admin/instructions/**", "/api/admin/config/**", "/api/admin/git-telemetry/**", "/api/clients/**",
             "/api/host/filesystems",
             "/api/watcher/**", "/api/crash-recovery/**", "/api/cause-breakers/**",
             "/api/workspace/summary", "/api/workspaces/{}/quota/**",

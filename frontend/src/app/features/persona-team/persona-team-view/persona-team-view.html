@@ -233,7 +233,8 @@
       }
       @case ('charter') { <section class="team-charter"><h2>Charter</h2><p>{{ person.descriptor.charter }}</p><p>Role: {{ person.activation?.roleId || person.id }} · Revision: {{ person.activation?.descriptorRevision || person.revision }}</p>
         @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && person.adoptableRevision) { <ng-container *ngTemplateOutlet="verification" /><button type="button" [disabled]="!!busy()" (click)="change(person, 'adopt')">Adopt revision {{ person.adoptableRevision }}</button> }
-        <h2>Revision history</h2><ul>@for (event of person.activation?.history ?? []; track $index) { <li>{{ event.at | date:'medium' }} · {{ event.action }} · {{ event.descriptorRevision }}</li> }</ul></section> }
+        <h2>Revision history</h2><ul>@for (event of person.activation?.history ?? []; track $index) { <li>{{ event.at | date:'medium' }} · {{ event.action }} · {{ event.descriptorRevision }}</li> }</ul>
+        <app-persona-instructions [personaId]="person.id" /></section> }
       @case ('history') { <div class="team-list">@for (event of person.activation?.history ?? []; track $index) { <div class="team-row"><span>{{ event.at | date:'medium' }}</span><strong>{{ event.action }}</strong><span>{{ event.state }}</span></div> } @empty { <p class="team-message">No history yet.</p> }</div> }
     }
   } @else if (!loading()) { <p class="team-message">Persona not found in this workspace.</p> }

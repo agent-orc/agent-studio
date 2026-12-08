@@ -192,6 +192,7 @@ public static class EndpointMapping
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapDevToolsEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapUpdateServiceTokenEndpoints();
         app.MapAdminConfigEndpoints();
+        AgentStudio.Instructions.InstructionEndpoints.MapInstructionEndpoints(app);
         app.MapGitTelemetryAdminEndpoints();
         app.MapBoardSourceEndpoints();
         app.MapBranchSweepEndpoints();
