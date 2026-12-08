@@ -79,6 +79,17 @@ public static class ProjectDocsEndpoints
                 : Results.Ok(catalogue);
         });
 
+        // The effective card-writing guide (platform default plus the optional
+        // project addition) that authoring runs receive, for authors outside
+        // the platform: operator scripts and the create dialog (AGT-4726).
+        app.MapGet("/api/projects/{projectName}/card-writing-guide", (string projectName, AgentStudio.Runner.CardWritingGuide guide) =>
+        {
+            var effective = guide.Read(projectName);
+            return effective == null
+                ? Results.NotFound(new { error = $"Unknown project '{projectName}'" })
+                : Results.Ok(effective);
+        });
+
         // Repository-owned experiment Dossiers. The catalogue is discovered by
         // scanning docs/ recursively for workbench.json descriptors (post-2026-07
         // migration the workbench folders are theme-distributed, e.g. under

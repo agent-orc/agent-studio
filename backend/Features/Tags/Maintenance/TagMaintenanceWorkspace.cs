@@ -137,12 +137,12 @@ public sealed class TagMaintenanceWorkspace(TaskScannerService scanner, TaskMuta
         var watch = scanner.GetWatchPaths().Single(p => p.Name == project);
         var id = "tag-maintenance-" + decision.Id;
         if (scanner.FindJob(id, watch.Path) != null) return id;
-        return tasks.CreateJob(new CreateTaskRequest
+        return tasks.CreateJob(TagMaintenancePolicy.Card(project, decision).Apply(new CreateTaskRequest
         {
             Id = id, WatchPath = watch.Path, Title = TagMaintenancePolicy.CardTitle(decision.Proposal),
-            TargetState = TaskStates.Backlog, PromptMarkdown = TagMaintenancePolicy.Card(project, decision),
+            TargetState = TaskStates.Backlog,
             CreationSource = "tag-maintenance", CreatedBy = "Tag maintenance", Tags = ["decision"],
-        }) ?? throw new InvalidOperationException("Decision card creation failed.");
+        })) ?? throw new InvalidOperationException("Decision card creation failed.");
     }
 
     public string Read(TagMaintenanceChange change)

@@ -1859,8 +1859,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     output,
                     ct,
                     phase: "verification",
-                    projectPreparation, verification: command,
-                    useMeasurement: !guardStep && (command.Stage is null || command.Stage.Command.Trim() == command.Command.Trim()))
+                    projectPreparation,
+                    verification: backendGuardStep ? IntegrationBackendGuardCheck.Bound(stageContext?.Plan) : command)
                     .ConfigureAwait(false);
             }
             process = process with { CommandKind = command.Kind, CommandEcosystem = command.Ecosystem };
@@ -1936,7 +1936,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                         output,
                         ct,
                         phase: FlakyRerunPhase,
-                        projectPreparation, verification: command, useMeasurement: false)
+                        projectPreparation, verification: command)
                         .ConfigureAwait(false);
                     evidence.Add(rerunProcess);
                     if (rerunProcess.OomKilled)
@@ -2670,8 +2670,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         ProjectPreparationResult? projectPreparation,
         GateShardHangWatch? shardWatch = null,
         VerifyCommand? verification = null,
-        bool useMeasurement = true,
-        string? shardMeasurementCommand = null)
+        bool stageMeasurement = false)
     {
         var executableCommand = command;
         string? reportDirectory = null;
@@ -2704,7 +2703,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         return RunProcessAsync(
             workingDirectory, command, fileName, args,
             budget, elapsedBefore, output, ct, phase, projectPreparation, reportDirectory, reportPrefix, shardWatch, verification,
-            useMeasurement, shardMeasurementCommand);
+            stageMeasurement);
     }
 
     private async Task<BuildTestGateProcessEvidence> RunProcessAsync(
@@ -2722,16 +2721,13 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         string? reportPrefix,
         GateShardHangWatch? shardWatch,
         VerifyCommand? verification,
-        bool useMeasurement,
-        string? shardMeasurementCommand)
+        bool stageMeasurement)
     {
         var startedAt = DateTimeOffset.UtcNow;
-        var stage = verification?.Stage;
         var context = budget.Stages;
         var hostMemory = context?.Memory;
-        var allowExclusive = context?.Plan.HasStageDeclarations == true
-            && verification?.Kind is VerifyCommandKind.Build or VerifyCommandKind.Test;
-        var admission = GateHostMemory.Request.Resolve(stage, command, shardMeasurementCommand, allowExclusive);
+        var admission = GateHostMemory.Request.Resolve(context?.Plan, verification, command, stageMeasurement);
+        var stage = admission.Stage;
         var resourcesDeclaration = stage?.Resources;
         var stageId = stage?.Id ?? GateStageContext.LegacyStageId(
             verification is null ? phase : $"{verification.Kind}:{verification.WorkingSubdir}",
@@ -2775,7 +2771,6 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         // command does needs an inherited listener, so the boundary is unconditional
         // and runs after every layer that builds this environment.
         HostListenerEnvironment.RemoveFrom(psi.Environment);
-        if (hostMemory is not null) admission.ApplyEnvironment(psi.Environment, stage);
         var queueClock = Stopwatch.StartNew();
         var admissionBudget = budget.Limit - elapsedBefore;
         GateHostMemory.CapacityException? refusal = null;
@@ -2820,9 +2815,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             try
             {
                 return await hostMemory.AcquireAsync(context!.Project, stageId,
-                    useMeasurement && stage is not null ? context.Plan.MeasurementRevision(stage) : null,
+                    stage is null ? null : context.Plan.MeasurementRevision(stage),
                     admission.Resources, deadline.Token, trackStage: stage is not null,
-                    centralFallback: admission.CentralFallback, legacyMeasuredCommand: admission.LegacyMeasuredCommand).ConfigureAwait(false);
+                    sharedDefault: admission.SharedDefault, invocation: admission.Invocation).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested)
             {

@@ -1,0 +1,533 @@
+{
+  "schemaVersion": 1,
+  "id": "backend-cut-plan",
+  "title": "Backend dependency graph and cut plan",
+  "summary": "Measured with the compiler, 58 of 59 backend areas form one cycle and 8 areas with 315,193 lines remain at 10 files. Recommend a layered split into 17 projects, cut bottom-up from Shared and a thin Host, that lowers the mean compiled backend lines per change by 36 %, paired with AGT-4750 test projects that follow the layers. Re-checked on develop bd7222515b on 8 December 2026: the plan is current.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-07T23:58:34Z",
+  "sourceTaskKeys": [
+    "AGT-4752"
+  ],
+  "openDecisions": [
+    {
+      "id": "composition-root",
+      "decisionId": "composition-root",
+      "title": "Composition root",
+      "question": "Does the Host become a thin project above all feature projects?",
+      "options": {
+        "A": "Thin Host: OrchestratorApi keeps only Host files and references every project",
+        "B": "Host stays inside the residual feature project; only libraries leave below it"
+      },
+      "recommended": "A",
+      "recommendation": "A. Thin Host",
+      "rationale": "One small card; it lets every consumer area become a project above the features."
+    },
+    {
+      "id": "depth",
+      "decisionId": "depth",
+      "title": "Core split depth",
+      "question": "How far does the core split go?",
+      "options": {
+        "C": "Layered core: Git, Security, Cli, Tasks and Pipeline as projects, checkpoint before Tasks",
+        "B": "Peel the edges: Shared, Host, Platform and consumers; the core stays one project",
+        "A": "Guard only"
+      },
+      "recommended": "C",
+      "recommendation": "C. Layered core with a checkpoint before the Tasks cards",
+      "rationale": "The core track takes the mean compiled backend lines per change from 515,623 to 340,846; B reaches 454,199."
+    },
+    {
+      "id": "moved-types",
+      "decisionId": "moved-types",
+      "title": "Moved types and namespaces",
+      "question": "Where does a type go when a lower project needs it?",
+      "options": {
+        "A": "Into the folder of the lowest project that uses it, with that folder namespace",
+        "B": "Into per-area contracts projects that keep the owner namespace",
+        "C": "Into Shared"
+      },
+      "recommended": "A",
+      "recommendation": "A. Lowest using project, folder namespace",
+      "rationale": "Keeps the namespace-follows-folder rule and adds no project kind; C would make Shared the most rebuilt project."
+    },
+    {
+      "id": "tests",
+      "decisionId": "tests",
+      "title": "Test projects",
+      "question": "How do the test projects follow the backend projects?",
+      "options": {
+        "A": "Keep the eleven AGT-4750 test projects; once the core projects exist, move the test areas above AgentStudio.Features out of the lower ones and give each test project only the production references of its layer; runner.Tests references only what its five files use",
+        "B": "Keep the AGT-4750 test projects with the whole backend in their shared props",
+        "C": "Regroup the test files once more, one test project per target project"
+      },
+      "recommended": "A",
+      "recommendation": "A. AGT-4750 projects follow the layers",
+      "rationale": "With shared references the whole plan saves 22 % of compiled lines including tests; test projects that follow the layers bound the saving at 36 %, and most test files already sit in the project of their layer."
+    },
+    {
+      "id": "grouping",
+      "decisionId": "grouping",
+      "title": "Grouping of small areas",
+      "question": "Do small areas get their own projects?",
+      "options": {
+        "A": "Group: Platform for 19 small libraries, Apps for 16 small consumers, own projects from about 3,000 lines",
+        "B": "One project per area"
+      },
+      "recommended": "A",
+      "recommendation": "A. Platform and Apps groups",
+      "rationale": "One project per area means about 60 projects and their build overhead for little gain per area."
+    },
+    {
+      "id": "personas",
+      "decisionId": "personas",
+      "title": "Personas",
+      "question": "How does Personas leave the feature project?",
+      "options": {
+        "A": "Own project, last in the consumer track",
+        "B": "Together with Magazine and Dispatch"
+      },
+      "recommended": "A",
+      "recommendation": "A. Own project, last in the consumer track",
+      "rationale": "Magazine is in the core cycle today and would enlarge the step."
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "guard",
+      "title": "Ratchet the backend layer references",
+      "dependsOn": [],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060composition-root\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. \u0060tools/dependency-map\u0060 exists on develop since AGT-4750 (\u0060afc2651a9a\u0060) and maps the test files of \u0060backend.Tests\u0060. Extend it with a production mode ported from \u0060docs/backend-cut-plan/analysis/Program.cs\u0060: symbol-level references between the areas of the Dossier, internal symbols, DI registrations and route wiring. Keep its test-split behaviour, plan and tests unchanged. Then point \u0060docs/backend-cut-plan/analysis/run.sh\u0060 at the extended tool and delete \u0060analysis/DependencyMap.csproj\u0060 and \u0060analysis/Program.cs\u0060, so that one Roslyn dependency tool remains. Add a check that maps areas to the target projects of the Dossier layout and fails when the number of upward type references between two planned projects grows above a checked-in baseline. Each later cut lowers the baseline in the same change. Run the check in the Integration check and document how to regenerate the baseline. Product code stays unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "guard",
+        "criteria": [
+          "A new reference from a lower planned project to a higher one fails the check with the file, line and symbol.",
+          "The baseline equals the Dossier measurement at the starting commit, and a rerun at that commit reproduces it.",
+          "\u0060tools/dependency-map\u0060 is the only Roslyn dependency tool: it holds the production measurement, its AGT-4750 tests still pass, and \u0060docs/backend-cut-plan/analysis/run.sh\u0060 calls it."
+        ]
+      },
+      "decisionId": "composition-root"
+    },
+    {
+      "id": "shared",
+      "title": "Shared stops referencing features; AgentStudio.Shared",
+      "dependsOn": [
+        "guard"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060moved-types\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = shared\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Remove all 36 Shared to feature references (24 types in 13 areas, list in \u0060data/shared-to-feature.csv\u0060), mostly by moving records and helpers such as \u0060ReviewProjectionView\u0060, \u0060RemoteClaimFailureState\u0060, \u0060TaskCoreRecord\u0060 and \u0060SilentCatch\u0060 into Shared. Then add \u0060backend/Directory.Build.props\u0060 and \u0060backend/Directory.Build.targets\u0060 as described in the Dossier layout, create \u0060backend/Shared/AgentStudio.Shared.csproj\u0060, remove \u0060Shared/**\u0060 from \u0060OrchestratorApi.csproj\u0060 and reference the new project. List the backend test assemblies as friend assemblies in \u0060backend/Directory.Build.props\u0060 as the Dossier layout shows: \u0060OrchestratorApi.Tests\u0060 and \u0060OrchestratorApi.Isolated.Tests\u0060, plus the eleven \u0060OrchestratorApi.\u003CName\u003E.Tests\u0060 assemblies of \u0060tools/dependency-map/backend-tests.plan.json\u0060, because \u0060scripts/split-backend-tests.py\u0060 replaces the old friend assembly only in \u0060.csproj\u0060 files. Keep namespaces \u0060AgentStudio.Shared\u0060; moved types take the namespace of their new folder. Update \u0060docs/system/architecture/backend-structure/\u0060 for the new project. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "shared",
+        "criteria": [
+          "AgentStudio.Shared builds alone and references no backend project; the backend and all test projects build.",
+          "The architecture guards pass and the dependency map reports no Shared to feature reference."
+        ]
+      },
+      "decisionId": "moved-types"
+    },
+    {
+      "id": "host",
+      "title": "Host becomes the composition root",
+      "dependsOn": [
+        "shared"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060composition-root\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = host\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Make every feature stop using Host types: move \u0060TaskServerPlaneProxy\u0060 and its endpoint record into a feature, give \u0060OrchestratorContextHubBroadcaster\u0060 and \u0060TaskHub\u0060 an interface in the features, and keep \u0060EndpointMapping\u0060 in the Host by passing what Connector needs. Create \u0060backend/Features/AgentStudio.Features.csproj\u0060 for the remaining features and reduce \u0060OrchestratorApi.csproj\u0060 to \u0060Host/**\u0060 and the root files, referencing all backend projects. The assembly name stays \u0060OrchestratorApi\u0060. Make the 29 Host registrations of internal types public or move them into the feature as an \u0060Add...\u0060 module. Change \u0060TestHostFactoryTests\u0060 to identify product services by the set of backend assemblies instead of \u0060typeof(Program).Assembly\u0060. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "host",
+        "criteria": [
+          "OrchestratorApi contains only the Host files and starts, serves the frontend and runs the host tests unchanged.",
+          "No feature references a Host type, and publishing produces the same entry assembly and process name."
+        ]
+      },
+      "decisionId": "composition-root"
+    },
+    {
+      "id": "platform",
+      "title": "Platform project with the leaf infrastructure areas",
+      "dependsOn": [
+        "host"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060grouping\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = platform\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Create \u0060AgentStudio.Platform\u0060 from Persistence, State, Configuration, Runtime, GeneratedFiles and ExecutionPreparation, below AgentStudio.Features. Persistence already has no outgoing references. Check \u0060BuildIdentity\u0060, which reads its own assembly identity, and keep the reported build identity that of the entry assembly. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "platform",
+        "criteria": [
+          "AgentStudio.Platform references only AgentStudio.Shared and builds alone.",
+          "The build identity endpoint reports the same values as before."
+        ]
+      },
+      "decisionId": "grouping"
+    },
+    {
+      "id": "platform-services",
+      "title": "Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus",
+      "dependsOn": [
+        "platform"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060grouping\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = platform-services\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Move AdHoc, TaskAccess, Quota, TestRuns, Clients and Bus into AgentStudio.Platform. The planner needs 34 moves down, 7 moves up and 11 interfaces. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "platform-services",
+        "criteria": [
+          "The six areas compile in AgentStudio.Platform without any reference to AgentStudio.Features.",
+          "Their tests pass unchanged apart from moved type namespaces."
+        ]
+      },
+      "decisionId": "grouping"
+    },
+    {
+      "id": "platform-prompts-secrets",
+      "title": "Platform: Prompts, Secrets, Telemetry",
+      "dependsOn": [
+        "platform-services"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060grouping\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = platform-prompts-secrets\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Move Prompts, Secrets and Telemetry into AgentStudio.Platform (36 moves down, 5 up, 8 interfaces). Runtime prompt files stay content items of the Host. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "platform-prompts-secrets",
+        "criteria": [
+          "Prompts, Secrets and Telemetry compile in AgentStudio.Platform without references to AgentStudio.Features.",
+          "Runtime prompts load from the same paths in a published build."
+        ]
+      },
+      "decisionId": "grouping"
+    },
+    {
+      "id": "platform-diagnostics",
+      "title": "Platform: Diagnostics, QualityStudio, Areas, RegressionRadar",
+      "dependsOn": [
+        "platform-prompts-secrets"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060grouping\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = platform-diagnostics\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Move Diagnostics, QualityStudio, Areas and RegressionRadar into AgentStudio.Platform (27 moves down, 13 up, 9 interfaces). \u0060MemoryFootprintCensus\u0060 scans only its own assembly for static collections; make it scan every backend assembly. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "platform-diagnostics",
+        "criteria": [
+          "The four areas compile in AgentStudio.Platform without references to AgentStudio.Features.",
+          "The memory census reports static collections from all backend assemblies."
+        ]
+      },
+      "decisionId": "grouping"
+    },
+    {
+      "id": "core-git",
+      "title": "Git stops referencing Tasks, Pipeline and Runner; AgentStudio.Git",
+      "dependsOn": [
+        "platform-diagnostics"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060moved-types\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = core-git\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Make Git a library below Tasks: 45 moves down, 3 consumer services move up, 36 interfaces, mostly for task store and runner services used by Git cleanup and branch services. \u0060GitService\u0060 passes its own assembly to \u0060RuntimeAssetPublication\u0060; pass the entry assembly instead. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "core-git",
+        "criteria": [
+          "AgentStudio.Git references only Shared and Platform and builds alone.",
+          "Git, worktree and branch-retention tests pass, and the runtime asset publication reads the same assembly as before."
+        ]
+      },
+      "decisionId": "moved-types"
+    },
+    {
+      "id": "core-security",
+      "title": "Security below the features; AgentStudio.Security",
+      "dependsOn": [
+        "core-git"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060moved-types\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = core-security\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Make Security a library below Tasks (47 moves down, 3 up, 32 interfaces). Route permission declarations (\u0060IamPermissions\u0060, \u0060StudioRoles\u0060, \u0060RoutePermissionEndpointExtensions\u0060) are used by 19 areas and belong in this project. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "core-security",
+        "criteria": [
+          "AgentStudio.Security references only lower projects and builds alone.",
+          "The IAM, route permission inventory and access tests pass unchanged."
+        ]
+      },
+      "decisionId": "moved-types"
+    },
+    {
+      "id": "core-cli",
+      "title": "Cli below the features; AgentStudio.Cli",
+      "dependsOn": [
+        "core-security"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060moved-types\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = core-cli\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Make Cli a library below Tasks (26 moves down, 7 up, 16 interfaces). \u0060DurableLocalCliProcess\u0060 starts the durable worker with \u0060typeof(DurableLocalCliProcess).Assembly.Location\u0060; switch it to the entry assembly before the move, with a test that fails when the worker command names a library assembly. \u0060ModelEquivalenceCatalog\u0060 reads a package resource and keeps working unchanged. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "core-cli",
+        "criteria": [
+          "AgentStudio.Cli references only lower projects and builds alone.",
+          "A durable local CLI worker starts through the entry assembly in the process-backed test."
+        ]
+      },
+      "decisionId": "moved-types"
+    },
+    {
+      "id": "tasks-runner-cut",
+      "title": "Tasks stops referencing Runner",
+      "dependsOn": [
+        "core-cli"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060depth\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. First rerun the dependency map and compare the Tasks figures with the Dossier; report the difference. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = core-tasks\u0060 and \u0060owning_area = Runner\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Remove every reference from Tasks, Projects and Registry to Runner types without creating a project yet. The hubs are \u0060AttemptAuthorityService\u0060, \u0060TaskRunnerService\u0060, \u0060MonolithTransitionAdapter\u0060, \u0060RunLeaseService\u0060 and the orchestrator log types. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "tasks-runner-cut",
+        "criteria": [
+          "No type in Tasks, Projects or Registry references a Runner type, measured by the dependency map.",
+          "Behaviour is unchanged: the task, transition and runner test classes that mention the changed types pass."
+        ]
+      },
+      "decisionId": "depth"
+    },
+    {
+      "id": "tasks-pipeline-cut",
+      "title": "Tasks stops referencing Pipeline",
+      "dependsOn": [
+        "tasks-runner-cut"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060depth\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = core-tasks\u0060 and \u0060owning_area\u0060 Pipeline or Review: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Remove every reference from Tasks, Projects and Registry to Pipeline and Review types without creating a project yet. The hubs are \u0060ReviewSubjectStore\u0060, \u0060ReviewSubjectRecord\u0060, \u0060PipelineCatalogue\u0060, \u0060PipelineExecutionLog\u0060 and \u0060BatchGateStore\u0060. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "tasks-pipeline-cut",
+        "criteria": [
+          "No type in Tasks, Projects or Registry references a Pipeline or Review type, measured by the dependency map.",
+          "The pipeline, review subject and batch gate tests that mention the changed types pass."
+        ]
+      },
+      "decisionId": "depth"
+    },
+    {
+      "id": "core-tasks",
+      "title": "AgentStudio.Tasks with Projects and Registry",
+      "dependsOn": [
+        "tasks-pipeline-cut"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060depth\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = core-tasks\u0060 whose \u0060owning_area\u0060 is neither Runner, Pipeline nor Review: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Remove the remaining upward references (Deploy, Docs, Operator, Tokens and smaller areas; endpoint and hosted service types of Tasks, Projects and Registry that only the Host uses move up into AgentStudio.Features) and create \u0060AgentStudio.Tasks\u0060 from Tasks, Projects and Registry below Pipeline. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "core-tasks",
+        "criteria": [
+          "AgentStudio.Tasks references only Shared, Platform, Git, Security and Cli and builds alone.",
+          "All task, project and registry test classes pass and the mean recompile figure is reported against the Dossier."
+        ]
+      },
+      "decisionId": "depth"
+    },
+    {
+      "id": "core-pipeline",
+      "title": "Pipeline stops referencing Runner; AgentStudio.Pipeline",
+      "dependsOn": [
+        "core-tasks"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060depth\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = core-pipeline\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Create \u0060AgentStudio.Pipeline\u0060 from Pipeline and Review below AgentStudio.Features (49 moves down, 9 up, 40 interfaces). Move the embedded resources read by \u0060ConceptWorkbenchContract\u0060, \u0060ModelMigrationCatalogRegistry\u0060 and \u0060ModelRoutingPolicyRegistry\u0060 into this project with unchanged logical names, and update the \u0060runner/AgentRunner.csproj\u0060 source links if \u0060MachineGateSlots.cs\u0060 or \u0060GateSlotFairnessPolicy.cs\u0060 move. Update \u0060TestHostFactoryTests\u0060, which expects \u0060BatchGatePilotHostedService\u0060 in the entry assembly. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "core-pipeline",
+        "criteria": [
+          "AgentStudio.Pipeline references only lower projects and builds alone; the runner still compiles its linked files.",
+          "Routing policy, migration catalogue and concept workbench resources load in a published build."
+        ]
+      },
+      "decisionId": "depth"
+    },
+    {
+      "id": "tests-layers",
+      "title": "Backend test projects reference only their layer",
+      "dependsOn": [
+        "core-pipeline"
+      ],
+      "section": "recommendation",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "tests-layers",
+        "criteria": [
+          "Every backend test project below AgentStudio.Features references only the target projects its files use; none of them references AgentStudio.Features, AgentStudio.Apps, a consumer project or the Host.",
+          "A declaration change in AgentStudio.Git rebuilds only the test projects that reference AgentStudio.Git; the card shows the build output of one such change.",
+          "The card reports the mean compiled lines per backend card with the new references, computed like \u0060docs/backend-cut-plan/data/recheck/test-recompile.csv\u0060, against 815,055 with shared references and the bound of 683,170 after the Pipeline step.",
+          "runner.Tests references only the backend projects its five backend-using files need, and the AGT-4750 layout guard and the architecture guards pass."
+        ]
+      },
+      "decisionId": "tests",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html (section Test projects, Relation to the AGT-4750 test split) and the active AGENTS.md. Apply the recorded operator decision \u0060tests\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented; with option B, report that the slice is not needed and change nothing. The slice needs the AGT-4750 move: if \u0060backend.Tests\u0060 is still one project, stop and report that. Run \u0060tools/dependency-map\u0060 with \u0060--facts\u0060 to list the production areas each test file uses. In \u0060tools/dependency-map/backend-tests-split.json\u0060, move the areas whose target project sits at or above AgentStudio.Features out of the Pipeline, Gates, Tasks, Projects, Operations and Agents test projects into upper test projects (Design, Tags, Search, Deploy, GitHubApp, Publishing, ProjectGraph, Proposals, Management, Admin, Connector, Readiness and HostSetup today; see \u0060docs/backend-cut-plan/data/recheck/test-projects.csv\u0060), and rerun \u0060scripts/split-backend-tests.py\u0060 to move the files. Then replace the production references in \u0060backend.Tests/Directory.Build.props\u0060 by references in each test project: a test project references only the target projects its files use. Reduce the backend reference of \u0060runner.Tests/AgentRunner.Tests.csproj\u0060 to the projects its five backend-using files need. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test projects you changed."
+    },
+    {
+      "id": "consumer-drift",
+      "title": "Drift as its own project above the features",
+      "dependsOn": [
+        "host"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060grouping\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = consumer-drift\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Create \u0060AgentStudio.Drift\u0060 from \u0060backend/Features/Drift\u0060 between AgentStudio.Features and the Host. One upward reference remains to fix. Move its Host registrations into an \u0060AddDrift\u0060 module and its routes into its own mapping method. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "consumer-drift",
+        "criteria": [
+          "AgentStudio.Drift is referenced only by the Host and builds alone.",
+          "The Drift tests pass and its routes answer as before."
+        ]
+      },
+      "decisionId": "grouping"
+    },
+    {
+      "id": "consumer-supervisor",
+      "title": "Supervisor as its own project above the features",
+      "dependsOn": [
+        "host"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060grouping\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = consumer-supervisor\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Create \u0060AgentStudio.Supervisor\u0060 from \u0060backend/Features/Supervisor\u0060 between AgentStudio.Features and the Host. Two upward references remain to fix. Move its Host registrations into an \u0060AddSupervisor\u0060 module and its routes into its own mapping method. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "consumer-supervisor",
+        "criteria": [
+          "AgentStudio.Supervisor is referenced only by the Host and builds alone.",
+          "The Supervisor tests pass and its routes answer as before."
+        ]
+      },
+      "decisionId": "grouping"
+    },
+    {
+      "id": "consumer-watcher",
+      "title": "Watcher as its own project above the features",
+      "dependsOn": [
+        "host"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060grouping\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = consumer-watcher\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Create \u0060AgentStudio.Watcher\u0060 from \u0060backend/Features/Watcher\u0060 between AgentStudio.Features and the Host. The planner needs 9 moves down, 1 up and 11 interfaces; Watcher uses persona sweep services. Move its Host registrations into an \u0060AddWatcher\u0060 module and its routes into its own mapping method. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "consumer-watcher",
+        "criteria": [
+          "AgentStudio.Watcher is referenced only by the Host and builds alone.",
+          "The Watcher tests pass and its routes answer as before."
+        ]
+      },
+      "decisionId": "grouping"
+    },
+    {
+      "id": "apps",
+      "title": "Apps project with the consumers nothing else uses",
+      "dependsOn": [
+        "host"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060grouping\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = apps\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Create \u0060AgentStudio.Apps\u0060 from Design, Search, Companion, Proposals, DemoReplay, Admin, HostSetup, Conversation, ProjectGraph and Connector. No other area references them. \u0060ConnectorRouteInventory\u0060 reads \u0060routes.json\u0060 from its own assembly; move that embedded resource with it under the same logical name. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "apps",
+        "criteria": [
+          "AgentStudio.Apps is referenced only by the Host and builds alone.",
+          "The connector route inventory loads its routes in a published build."
+        ]
+      },
+      "decisionId": "grouping"
+    },
+    {
+      "id": "apps-rest",
+      "title": "Apps: Tags, Publishing, ProjectChat, Readiness, GitHubApp, Projection",
+      "dependsOn": [
+        "apps"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060grouping\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = apps-rest\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Move Tags, Publishing, ProjectChat, Readiness, GitHubApp and Projection into AgentStudio.Apps (4 moves down, 16 interfaces). Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "apps-rest",
+        "criteria": [
+          "The six areas compile in AgentStudio.Apps without being referenced by lower projects.",
+          "Their tests pass unchanged."
+        ]
+      },
+      "decisionId": "grouping"
+    },
+    {
+      "id": "consumer-analysis",
+      "title": "Analysis as its own project above the features",
+      "dependsOn": [
+        "host"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060grouping\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = consumer-analysis\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Create \u0060AgentStudio.Analysis\u0060 between AgentStudio.Features and the Host. Seven files reference it from lower projects; three interfaces resolve them. Move its Host registrations into an \u0060AddAnalysis\u0060 module. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "consumer-analysis",
+        "criteria": [
+          "AgentStudio.Analysis is referenced only by the Host and builds alone.",
+          "The Analysis tests pass and its routes answer as before."
+        ]
+      },
+      "decisionId": "grouping"
+    },
+    {
+      "id": "consumer-dispatch",
+      "title": "Dispatch as its own project above the features",
+      "dependsOn": [
+        "host"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060grouping\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = consumer-dispatch\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Create \u0060AgentStudio.Dispatch\u0060 between AgentStudio.Features and the Host. \u0060DispatcherCapabilities\u0060 reads embedded dispatcher JSON from its own assembly; move the resources with it under the same logical names. Move its Host registrations into an \u0060AddDispatch\u0060 module. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "consumer-dispatch",
+        "criteria": [
+          "AgentStudio.Dispatch is referenced only by the Host and builds alone.",
+          "The Dispatch tests pass and its routes answer as before."
+        ]
+      },
+      "decisionId": "grouping"
+    },
+    {
+      "id": "consumer-orchestrator",
+      "title": "Orchestrator as its own project above the features",
+      "dependsOn": [
+        "host"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060grouping\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = consumer-orchestrator\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Create \u0060AgentStudio.Orchestrator\u0060 between AgentStudio.Features and the Host. The planner needs 16 moves down and 10 interfaces; it uses the context hub broadcaster of the Host step. Move its Host registrations into an \u0060AddOrchestrator\u0060 module. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "consumer-orchestrator",
+        "criteria": [
+          "AgentStudio.Orchestrator is referenced only by the Host and builds alone.",
+          "The Orchestrator tests pass and its routes answer as before."
+        ]
+      },
+      "decisionId": "grouping"
+    },
+    {
+      "id": "consumer-personas",
+      "title": "Personas as its own project above the features",
+      "dependsOn": [
+        "host"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060personas\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = consumer-personas\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Create \u0060AgentStudio.Personas\u0060 between AgentStudio.Features and the Host. Magazine, Dispatch, Security and Operator use 56 Personas types; the planner moves 55 types down and adds 23 interfaces. \u0060PersonaCatalogue\u0060 and \u0060LineGuardianRole\u0060 read embedded persona JSON from their own assembly; move those resources with the code under the same logical names. Move the 34 Host registrations into an \u0060AddPersonas\u0060 module. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "consumer-personas",
+        "criteria": [
+          "AgentStudio.Personas is referenced only by the Host and builds alone.",
+          "The persona catalogue loads all built-in personas in a published build and the persona tests pass."
+        ]
+      },
+      "decisionId": "personas"
+    }
+  ],
+  "key": "AGT-W3489"
+}

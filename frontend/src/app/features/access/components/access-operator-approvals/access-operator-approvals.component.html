@@ -14,14 +14,39 @@
   }
 
   @if (pending().length) {
+    <div class="approvals__bar" data-testid="access-approvals-bar">
+      <label class="approvals__select">
+        <input type="checkbox" data-testid="access-approvals-select-all" [checked]="allSelected()" [disabled]="!!active"
+               (change)="toggleAll($any($event.target).checked)" />
+        Select all {{ pending().length }} waiting
+      </label>
+      <button type="button" data-testid="access-approvals-confirm-selected"
+              [disabled]="!approvalsService.canDecide() || !selectedIds().length"
+              [appPendingButton]="bulkPending('approve')" pendingLabel="Confirming…"
+              (click)="decideSelected('approve')">Confirm {{ selectedIds().length || '' }} selected</button>
+      <button type="button" class="access-secondary" data-testid="access-approvals-deny-selected"
+              [disabled]="!approvalsService.canDecide() || !selectedIds().length"
+              [appPendingButton]="bulkPending('reject')" pendingLabel="Denying…"
+              (click)="decideSelected('reject')">Deny {{ selectedIds().length || '' }} selected</button>
+      <p class="access-hint approvals__bar-hint" data-testid="access-approvals-bar-hint" aria-live="polite">{{ barHint() }}</p>
+    </div>
+    @if (awaiting()) {
+      <div class="approvals__awaiting" role="status" data-testid="access-approvals-awaiting">
+        <p>{{ awaitingText() }}</p>
+        <button type="button" class="access-secondary" data-testid="access-approvals-awaiting-cancel" (click)="awaiting.set(null)">Not now</button>
+      </div>
+    }
     <div class="access-row">
-      <app-owner-step-up [disabled]="!approvalsService.canDecide()" inputTestId="access-approval-code" />
-      <p class="access-hint approvals__code-hint">A Click request is decided with a click. A Second factor request asks for a fresh second factor first. An approval runs this exact request once, within 15 minutes.</p>
+      <app-owner-step-up [disabled]="!approvalsService.canDecide()" inputTestId="access-approval-code" (verified)="onVerified()" />
+      <p class="access-hint approvals__code-hint">A Click request is decided with a click. A Second factor request asks for your second factor when you confirm or deny it; one verification covers every selected request. A confirmation runs this exact request once, within 15 minutes.</p>
     </div>
     <ul class="approvals__pending" aria-label="Waiting approval requests">
       @for (approval of pending(); track approval.id) {
         <li class="approvals__request" [attr.data-testid]="'access-approval-' + approval.id" [attr.data-approval-id]="approval.id" [attr.data-focused]="approval.id === focused() ? 'true' : null">
           <header class="approvals__head">
+            <input type="checkbox" class="approvals__check" [attr.data-testid]="'access-approval-select-' + approval.id"
+                   [attr.aria-label]="'Select ' + approval.operationTitle + ' by ' + (approval.principalName ?? approval.principalId)"
+                   [checked]="selected().has(approval.id)" [disabled]="!!active" (change)="toggle(approval, $any($event.target).checked)" />
             <span class="access-badge" data-tier="T2">{{ tierText(approval.tier) }}</span>
             <span class="access-badge" [attr.data-level]="approval.level ?? 'second-factor'" [attr.data-testid]="'access-approval-level-' + approval.id">{{ levelText(approval.level) }}</span>
             <strong>{{ approval.operationTitle }}</strong>
@@ -48,7 +73,7 @@
           @if (errors[approval.id]; as reason) {
             <p class="access-error" role="alert">{{ reason }}</p>
             <p class="access-hint" aria-live="polite">
-              @if (active?.id === approval.id || approvalsService.state() === 'loading') {
+              @if (active?.ids?.includes(approval.id) || approvalsService.state() === 'loading') {
                 Checking the current request state…
               } @else if (approvalsService.state() === 'ready') {
                 This request is still waiting. You can confirm again with a fresh second factor.
@@ -59,20 +84,21 @@
           }
           <div class="access-row">
             <label class="approvals__note">Note (optional)
-              <input [attr.data-testid]="'access-approval-note-' + approval.id" [disabled]="active?.id === approval.id" [value]="note(approval)" (input)="setNote(approval, $any($event.target).value)" />
+              <input [attr.data-testid]="'access-approval-note-' + approval.id" [disabled]="!!active?.ids?.includes(approval.id)" [value]="note(approval)" (input)="setNote(approval, $any($event.target).value)" />
             </label>
             <button type="button" [attr.data-testid]="'access-approval-approve-' + approval.id"
-                    [disabled]="!approvalsService.canDecide()" [appPendingButton]="active !== null && active.id === approval.id && active.decision === 'approve'"
-                    pendingLabel="Approving…" (click)="decide(approval, 'approve')">Approve</button>
+                    [disabled]="!approvalsService.canDecide()" [appPendingButton]="rowPending(approval, 'approve')"
+                    pendingLabel="Confirming…" (click)="decide(approval, 'approve')">Confirm</button>
             <button type="button" class="access-secondary" [attr.data-testid]="'access-approval-reject-' + approval.id"
-                    [disabled]="!approvalsService.canDecide()" [appPendingButton]="active !== null && active.id === approval.id && active.decision === 'reject'"
-                    pendingLabel="Rejecting…" (click)="decide(approval, 'reject')">Reject</button>
+                    [disabled]="!approvalsService.canDecide()" [appPendingButton]="rowPending(approval, 'reject')"
+                    pendingLabel="Denying…" (click)="decide(approval, 'reject')">Deny</button>
+            @if (blockedReason(); as reason) { <span class="access-hint">{{ reason }}</span> }
           </div>
         </li>
       }
     </ul>
   } @else if (approvalsService.state() === 'ready') {
-    <p class="access-hint" data-testid="access-approvals-empty">No approval requests are waiting. A request of an operator token or session at level Click or Second factor appears here until you decide or it expires after 15 minutes.</p>
+    <p class="access-hint" data-testid="access-approvals-empty">No approval requests are waiting, so there is nothing to decide now. A request of an operator token or session at level Click or Second factor appears here until you decide or it expires after 15 minutes. To be asked before an operation runs, raise its level under Confirmation levels.</p>
   }
 
   @if (focusedDecided(); as linked) {

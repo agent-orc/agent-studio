@@ -1,0 +1,145 @@
+{
+ "subject": "2bc014b29da926e4125a6bbabd41f2aff954638a",
+ "measuredAt": "2026-12-06",
+ "analysis": {
+  "consumers": {
+   "backend.Tests": {
+    "sourceFiles": 1523,
+    "backendReferenceReplaced": true,
+    "compilerErrors": 0,
+    "namesVisited": 970513,
+    "namesUnbound": 308,
+    "referencesIntoBackend": 196890
+   },
+   "runner.Tests": {
+    "sourceFiles": 219,
+    "backendReferenceReplaced": true,
+    "compilerErrors": 0,
+    "namesVisited": 132117,
+    "namesUnbound": 2,
+    "referencesIntoBackend": 131
+   }
+  },
+  "assembly": "OrchestratorApi",
+  "languageVersion": "14.0",
+  "sourceFiles": 2024,
+  "generatedFiles": 4,
+  "generatorsRun": true,
+  "metadataReferences": 346,
+  "compilerErrors": 0,
+  "namesVisited": 884178,
+  "namesBoundToSymbol": 884063,
+  "namesBoundToCandidate": 10,
+  "namesUnbound": 105,
+  "referencesToSourceSymbols": 291207,
+  "crossAreaReferences": 87947
+ },
+ "areas": 59,
+ "files": 2020,
+ "physicalLines": 515829,
+ "areaLines": 515623,
+ "codeLines": 402580,
+ "declaredTypes": 7001,
+ "internalSymbolsAcrossAreas": 1134,
+ "simpleTypeNamesInSeveralAreas": 30,
+ "areaEdges": 690,
+ "crossAreaReferences": 87937,
+ "cycles": {
+  "1": [
+   {
+    "areas": 58,
+    "lines": 515039
+   }
+  ],
+  "2": [
+   {
+    "areas": 48,
+    "lines": 509355
+   }
+  ],
+  "3": [
+   {
+    "areas": 37,
+    "lines": 498650
+   }
+  ],
+  "5": [
+   {
+    "areas": 20,
+    "lines": 426428
+   }
+  ],
+  "10": [
+   {
+    "areas": 8,
+    "lines": 315193
+   }
+  ],
+  "20": [
+   {
+    "areas": 4,
+    "lines": 260234
+   }
+  ],
+  "30": [
+   {
+    "areas": 3,
+    "lines": 240384
+   }
+  ]
+ },
+ "sharedToFeature": {
+  "rows": 36,
+  "files": 14,
+  "targetAreas": 13,
+  "targetTypes": 24
+ },
+ "compileSeconds": 77.0,
+ "coupling": {
+  "backendCards": 634,
+  "cardsWithDeclarationChange": 527,
+  "areasPerCard": {
+   "basis": "cards with at least one named area (backend-root ignored)",
+   "cards": 634,
+   "1": 224,
+   "2": 162,
+   "3": 106,
+   "4": 63,
+   "5+": 79
+  },
+  "claim59": {
+   "claim": "59 % of develop commits since 29 November touch backend/",
+   "since": "2026-11-29T00:00:00+01:00",
+   "end_sha": "2bc014b29da926e4125a6bbabd41f2aff954638a",
+   "first_parent_merges_diffed_against_first_parent": {
+    "touching_backend": 192,
+    "commits": 370,
+    "share_percent": 51.89
+   },
+   "all_reachable_no_merges": {
+    "touching_backend": 239,
+    "commits": 482,
+    "share_percent": 49.59
+   },
+   "all_reachable_incl_merges_first_parent_diff": {
+    "touching_backend": 355,
+    "commits": 713,
+    "share_percent": 49.79
+   }
+  }
+ },
+ "tests": {
+  "linesAllTestProjects": 521555,
+  "baselineWithTests": 1033887,
+  "finalWithTestsAsToday": 848507,
+  "finalWithTestsMirrored": 664617,
+  "finalMedianWithTestsMirrored": 720925
+ },
+ "model": {
+  "baselineMean": 515623,
+  "finalMean": 330243,
+  "finalMedian": 334172,
+  "finalP90": 515623,
+  "finalProjects": 17
+ }
+}
