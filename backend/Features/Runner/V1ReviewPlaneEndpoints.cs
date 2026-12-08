@@ -308,7 +308,11 @@ public static class V1ReviewPlaneEndpoints
                             hostTelemetry.CpuStealPercent, hostTelemetry.IoWaitPercent,
                             hostTelemetry.CpuCores, hostTelemetry.ActiveSlots,
                             Filesystems: hostTelemetry.Filesystems,
-                            SwapUsedBytes: hostTelemetry.SwapUsedBytes, SwapTotalBytes: hostTelemetry.SwapTotalBytes));
+                            SwapUsedBytes: hostTelemetry.SwapUsedBytes, SwapTotalBytes: hostTelemetry.SwapTotalBytes,
+                            MemoryAvailableBytes: hostTelemetry.MemoryAvailableBytes,
+                            CpuPressureAvg10: hostTelemetry.CpuPressureAvg10,
+                            MemoryPressureAvg10: hostTelemetry.MemoryPressureAvg10,
+                            IoPressureAvg10: hostTelemetry.IoPressureAvg10));
                     }
                     catch (IOException error) when (AgentStudio.Tasks.HostDiskWriteFailure.IsDiskFull(error))
                     {

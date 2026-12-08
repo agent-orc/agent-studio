@@ -523,7 +523,7 @@ public sealed class RemoteTaskRunner
             readOnlyCheckout: false,
             hasFencedGeneration: true);
         if (action == LostWorkerRecoveryAction.None)
-            return new LostWorkerHandoff(null, null, evidence.CrashLine);
+            return new LostWorkerHandoff(null, null, evidence.HandoffDetail);
 
         try
         {
@@ -538,19 +538,19 @@ public sealed class RemoteTaskRunner
                 _log(
                     $"worker-lost-salvage-empty task={slot.TaskKey} attempt={attemptId}; " +
                     "the worktree held no work to continue from");
-                return new LostWorkerHandoff(null, null, evidence.CrashLine);
+                return new LostWorkerHandoff(null, null, evidence.HandoffDetail);
             }
             _log(
                 $"worker-lost-salvaged task={slot.TaskKey} attempt={attemptId} " +
                 $"fence={slot.Lease.FencingToken} ref=refs/heads/{branch} sha={sha}");
-            return new LostWorkerHandoff(branch, sha, evidence.CrashLine);
+            return new LostWorkerHandoff(branch, sha, evidence.HandoffDetail);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _log(
                 $"worker-lost-salvage-failed task={slot.TaskKey} attempt={attemptId} " +
                 $"path={workspace.RepoPath} error={ex.Message}; worktree retained");
-            return new LostWorkerHandoff(null, null, evidence.CrashLine);
+            return new LostWorkerHandoff(null, null, evidence.HandoffDetail);
         }
     }
 
@@ -2080,7 +2080,7 @@ public sealed class RemoteTaskRunner
                     });
                     ProviderAuthProbe.Shared.RecordRunCompleted(activeInvocation.FileName);
                     providerRunRecorded = false;
-                    ReportWorkerEnvelope(slot, shipper);
+                    var envelopeObservation = ReportWorkerEnvelope(slot, shipper);
                     var processResult = ProcessResultFrom(result);
                     var invocation = CliSelection.Resolve(_options, slot.RunSpec);
                     var classified = result.TimedOut
@@ -2092,7 +2092,8 @@ public sealed class RemoteTaskRunner
                             result.LaunchFailed,
                             sameSessionResumeAttempts,
                             invocation,
-                            slot.ModelCapacityRetryAttempts);
+                            slot.ModelCapacityRetryAttempts,
+                            MemoryLimitEvidence(result, envelopeObservation));
                     if (result.ContextFallback == MechanicalContextFallback.RequiresFreshClaim)
                     {
                         classified = classified with
@@ -2343,7 +2344,7 @@ public sealed class RemoteTaskRunner
             : WorkerCgroup.ReleaseFor(slot.WorkerDirectory);
     }
 
-    private void ReportWorkerEnvelope(PersistedRunnerSlot slot, LogShipper shipper)
+    private WorkerEnvelopeObservation ReportWorkerEnvelope(PersistedRunnerSlot slot, LogShipper shipper)
     {
         var envelope = WorkerResourceEnvelope.FromOptions(_options);
         var observation = WorkerCgroup.ObserveWorker(slot.WorkerDirectory, slot.ProcessId);
@@ -2354,7 +2355,20 @@ public sealed class RemoteTaskRunner
             + $"{observation.Describe()} {envelope.Describe()} killedLeftovers={leftovers}";
         _log(line);
         shipper.Add("system", line);
+        return observation;
     }
+
+    /// <summary>
+    /// AGT-4234: the memory-limit evidence of a finished worker. The worker's own
+    /// watch names the killed command; a worker binary without the watch still
+    /// leaves the kernel's count in its cgroup, read before the release.
+    /// </summary>
+    internal static WorkerMemoryLimitEvidence? MemoryLimitEvidence(
+        DetachedJobResult result, WorkerEnvelopeObservation observation)
+        => result.MemoryLimit
+           ?? (observation.Usage is { OomKills: > 0, MemoryMaxBytes: > 0 } usage
+               ? new WorkerMemoryLimitEvidence(usage.MemoryMaxBytes, usage.OomKills, null)
+               : null);
 
     private async Task<bool> HandOffForDaemonRestartAsync(
         PersistedRunnerSlot originalSlot,
@@ -2446,7 +2460,33 @@ public sealed class RemoteTaskRunner
         bool launchFailed,
         int sameSessionResumeAttempts,
         CliSelection.Selection? invocation = null,
-        int modelCapacityRetryAttempts = 0)
+        int modelCapacityRetryAttempts = 0,
+        WorkerMemoryLimitEvidence? memoryLimit = null)
+    {
+        var execution = ClassifyDetachedResult(lease, workspace, result, launchFailed, sameSessionResumeAttempts,
+            invocation, modelCapacityRetryAttempts, memoryLimit);
+        if (execution.ApprovalOnlyReclassified)
+            _log($"[runner] review-requested: reclassified approval-only NeedsInput as Done for {lease.TaskKey}");
+        return execution.Result;
+    }
+
+    /// <summary>
+    /// The classification of a finished coding process, without side effects.
+    /// AGT-4234: a worker whose memory limit killed a process and whose agent
+    /// then did not finish is <see cref="ExecutionOutcomeKind.OutOfMemory"/>
+    /// with the memory-limit sentence as its reason, not a CLI crash. A run
+    /// whose agent recovered and finished, or ended for another reason, keeps
+    /// its own outcome.
+    /// </summary>
+    internal static (RemoteExecutionResult Result, bool ApprovalOnlyReclassified) ClassifyDetachedResult(
+        RunLeaseInfoDto lease,
+        GitWorkspace workspace,
+        ProcessResult result,
+        bool launchFailed,
+        int sameSessionResumeAttempts,
+        CliSelection.Selection? invocation = null,
+        int modelCapacityRetryAttempts = 0,
+        WorkerMemoryLimitEvidence? memoryLimit = null)
     {
         var provider = ProviderOutputEvidenceExtractor.Extract(result.StdOut);
         var sessionState = !string.IsNullOrWhiteSpace(provider.SessionId)
@@ -2466,17 +2506,20 @@ public sealed class RemoteTaskRunner
             EffectiveCliType: invocation?.CliType,
             EffectiveModel: invocation?.Model,
             EffectiveThinkingLevel: invocation?.ThinkingLevel,
-            ObservedModels: provider.ObservedModels);
+            ObservedModels: provider.ObservedModels,
+            // Only a CLI the kernel killed counts: an agent that lost a test host
+            // at the limit and then ended for another reason keeps that reason.
+            OomKilled: memoryLimit is { OomKills: > 0 } && (result.Signal == 9 || result.ExitCode == 137));
         var typed = ExecutionOutcomeAdapter.Classify(factsAfterExit);
+        if (typed.Outcome == ExecutionOutcomeKind.OutOfMemory && factsAfterExit.OomKilled)
+            typed = typed with { Detail = memoryLimit!.Sentence() };
         var sentinelOutcome = SentinelScanner.Scan(result.StdOut);
         var rawOutcome = BuildRunOutcome(typed, provider, sentinelOutcome, result.StdErr);
         var outcome = ApprovalOnlyNeedsInputPolicy.Classify(rawOutcome);
-        if (rawOutcome.Kind == RunOutcomeKind.NeedsInput && outcome.Kind == RunOutcomeKind.Done)
-            _log($"[runner] review-requested: reclassified approval-only NeedsInput as Done for {lease.TaskKey}");
-        return new RemoteExecutionResult(
+        return (new RemoteExecutionResult(
             outcome,
             result.StdOut.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries),
-            typed);
+            typed), rawOutcome.Kind == RunOutcomeKind.NeedsInput && outcome.Kind == RunOutcomeKind.Done);
     }
 
     internal static RunOutcome BuildRunOutcome(
@@ -2501,6 +2544,10 @@ public sealed class RemoteTaskRunner
             ExecutionOutcomeKind.TransientModelCapacity
                 => new RunOutcome(RunOutcomeKind.TransientFailure,
                     provider.FailureMessage ?? "Selected model remained at capacity after same-session retries."),
+            // AGT-4234: the memory-limit sentence names the command and the limit;
+            // a provider's generic failure text must not replace it.
+            ExecutionOutcomeKind.OutOfMemory when !string.IsNullOrWhiteSpace(typed.Detail)
+                => new RunOutcome(RunOutcomeKind.Unknown, typed.Detail),
             _ => new RunOutcome(
                 RunOutcomeKind.Unknown,
                 provider.FailureMessage ?? typed.Detail ?? typed.Outcome.ToString()),
@@ -3621,7 +3668,8 @@ public sealed class RemoteTaskRunner
         string? EffectiveCliType = null,
         string? EffectiveModel = null,
         string? EffectiveThinkingLevel = null,
-        IReadOnlyList<string>? ObservedModels = null)
+        IReadOnlyList<string>? ObservedModels = null,
+        bool OomKilled = false)
         => Facts(
             lease,
             workspace,
@@ -3632,6 +3680,7 @@ public sealed class RemoteTaskRunner
             result.ExitCode,
             result.Signal,
             LaunchFailed: LaunchFailed,
+            OomKilled: OomKilled,
             SessionState: SessionState,
             SessionId: SessionId,
             SameSessionResumeAttempts: SameSessionResumeAttempts,

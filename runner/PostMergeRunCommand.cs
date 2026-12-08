@@ -166,6 +166,12 @@ public sealed class PostMergeRunCommand
         var admissionReason = host.ActiveSlots >= _options.MaxSlots
             || host.LoadPerCore is { } load && load > CoverageRunOptions.DefaultMaxLoadPerCore
             ? $"{host.ActiveSlots} occupied slots, load {host.LoadPerCore:0.00}" : null;
+        // AGT-4234: a due window is promoted past the slot and load reason above,
+        // but never past the coding share: a suite started beside a full coding
+        // host is what pushed the host into swap on 27.11.2026.
+        var codingShareReason = _options.GateExecution
+            ? null : PostMergeCodingShare.Refusal(host.ActiveSlots, _options.MaxSlots);
+        admissionReason = codingShareReason ?? admissionReason;
         if (placementOnly) admissionReason ??= "coding host has no execution capacity";
         if (readOnlyObservation) admissionReason = "post-merge checkout occupied";
         var freeSlots = Math.Max(0, _options.MaxSlots - host.ActiveSlots);
@@ -295,7 +301,8 @@ public sealed class PostMergeRunCommand
         }
         var promoted = _options.Mode == "window"
             && (fresh || PostMergeSchedulingPolicy.DeadlineReached(windowOpened, windowMinutes, now));
-        if (observeOnly || placementOnly || !_options.GateExecution && !promoted && admissionReason is not null)
+        if (observeOnly || placementOnly || codingShareReason is not null
+            || !_options.GateExecution && !promoted && admissionReason is not null)
         {
             if (admissionReason is not null) _output.WriteLine($"post-merge waiting: {admissionReason}");
             return 0;
@@ -1282,8 +1289,12 @@ public sealed class PostMergeRunCommand
         _output.WriteLine($"post-merge {command}");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromHours(2));
+        // AGT-4234: on the coding host the run gets one worker's memory ceiling;
+        // a gate run's reserved cgroup already carries the grant's ceiling.
         using var envelope = WorkerCgroup.PrepareTestCommand(environment, line => _output.WriteLine(line),
-            _testHome, _testTemp, shape, PhysicalCgroup?.CgroupDirectory);
+            _testHome, _testTemp, shape, PhysicalCgroup?.CgroupDirectory,
+            memory: !_options.GateExecution && PhysicalCgroup is null && _hostOptions is { WorkerEnvelopeEnabled: true } host
+                ? WorkerCgroup.TestCommandMemory(WorkerResourceEnvelope.FromOptions(host)) : null);
         if (CommandExecutor is null) await envelope.ProbeSdkAsync(_options.Checkout, ct);
         _lastEnvelope = envelope.Fingerprint(environment, "command=1");
         _sdkVersion ??= _lastEnvelope.SdkVersion;
