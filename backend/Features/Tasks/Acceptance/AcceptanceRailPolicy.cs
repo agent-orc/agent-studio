@@ -171,6 +171,9 @@ public static class AcceptanceRailFacts
     public static bool IsHeld(TaskInfo task, IReadOnlySet<string> holdList)
     {
         if (TaskSlugs.IsHumanDecisionNeeded(task.Id)) return true;
+        // GP-D8 B: a persona-authored Steering delivery keeps human approval,
+        // including review of the indirect effects its timeline lists.
+        if (AgentStudio.Runner.MonolithTransitionAdapter.IsSteeringCard(task.CreationSource)) return true;
         if (task.ParkedBlocker is not null
             && OperatorDecisionBlockers.Contains(task.ParkedBlocker.BlockerType))
         {

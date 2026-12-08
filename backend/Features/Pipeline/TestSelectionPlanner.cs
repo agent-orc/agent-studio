@@ -443,7 +443,7 @@ public static class TestSelectionPlanner
         var impact = testProjects
             .Select(testProject =>
             {
-                var references = ProjectReferenceEntries(testProject);
+                var references = ProjectReferenceEntries(testProject, repositoryPath);
                 var ownChangedFiles = ownership
                     .Where(entry => string.Equals(entry.Project, testProject, StringComparison.OrdinalIgnoreCase))
                     .Select(entry => entry.File)
@@ -592,25 +592,35 @@ public static class TestSelectionPlanner
     }
 
     /// <summary>
-    /// The project's <c>ProjectReference</c> items. A reference with
+    /// The project's <c>ProjectReference</c> items, including those of the
+    /// <c>Directory.Build.props</c> and <c>Directory.Build.targets</c> files
+    /// MSBuild imports for it (AGT-4750: the backend test projects share their
+    /// production references there). A reference with
     /// <c>ReferenceOutputAssembly="false"</c> (attribute or child element) only
     /// orders the build: the tests start that program as a process and cannot
     /// name its types.
     /// </summary>
-    internal static IReadOnlyList<(string Path, bool ProcessLevel)> ProjectReferenceEntries(string project)
+    /// <param name="project">Full path of the project file.</param>
+    /// <param name="repositoryRoot">
+    /// Highest folder whose build files count; without it the walk stops at the
+    /// folder that holds <c>.git</c>.
+    /// </param>
+    internal static IReadOnlyList<(string Path, bool ProcessLevel)> ProjectReferenceEntries(string project,
+        string? repositoryRoot = null)
     {
         try
         {
             var dir = Path.GetDirectoryName(project)!;
-            return XDocument.Load(project).Descendants()
-                .Where(element => element.Name.LocalName == "ProjectReference")
-                .Select(element => (Include: element.Attribute("Include")?.Value, Element: element))
-                .Where(item => !string.IsNullOrWhiteSpace(item.Include))
-                .Select(item => (
-                    Path.GetFullPath(Path.Combine(dir, item.Include!.Replace('\\', '/'))),
-                    IsFalse(item.Element.Attribute("ReferenceOutputAssembly")?.Value
-                        ?? item.Element.Elements()
-                            .FirstOrDefault(child => child.Name.LocalName == "ReferenceOutputAssembly")?.Value)))
+            return ImportedBuildFiles(dir, repositoryRoot).Prepend(project)
+                .SelectMany(file => XDocument.Load(file).Descendants()
+                    .Where(element => element.Name.LocalName == "ProjectReference")
+                    .Select(element => (Include: element.Attribute("Include")?.Value, Element: element))
+                    .Where(item => !string.IsNullOrWhiteSpace(item.Include))
+                    .Select(item => (
+                        Path.GetFullPath(ImportedItemPath(item.Include!, Path.GetDirectoryName(file)!, dir)),
+                        IsFalse(item.Element.Attribute("ReferenceOutputAssembly")?.Value
+                            ?? item.Element.Elements()
+                                .FirstOrDefault(child => child.Name.LocalName == "ReferenceOutputAssembly")?.Value))))
                 .ToList();
         }
         catch (Exception ex)
@@ -622,6 +632,40 @@ public static class TestSelectionPlanner
         static bool IsFalse(string? value)
             => string.Equals(value?.Trim(), "false", StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// The <c>Directory.Build.props</c> and <c>Directory.Build.targets</c> files
+    /// from the project folder up to the repository root. MSBuild imports the
+    /// nearest of each, which by convention imports the next one up; counting
+    /// every one can only add references, so a test selection never shrinks.
+    /// </summary>
+    internal static IEnumerable<string> ImportedBuildFiles(string projectDirectory, string? repositoryRoot)
+    {
+        var root = repositoryRoot is null ? null : Path.GetFullPath(repositoryRoot).TrimEnd(Path.DirectorySeparatorChar);
+        for (var dir = new DirectoryInfo(Path.GetFullPath(projectDirectory)); dir is not null; dir = dir.Parent)
+        {
+            foreach (var name in new[] { "Directory.Build.props", "Directory.Build.targets" })
+            {
+                var file = Path.Combine(dir.FullName, name);
+                if (File.Exists(file)) yield return file;
+            }
+            var top = root is null
+                ? Path.Exists(Path.Combine(dir.FullName, ".git"))
+                : string.Equals(dir.FullName.TrimEnd(Path.DirectorySeparatorChar), root, StringComparison.Ordinal);
+            if (top) yield break;
+        }
+    }
+
+    /// <summary>
+    /// MSBuild resolves a relative item path against the project folder, also
+    /// in an imported file; <c>$(MSBuildThisFileDirectory)</c> names the folder
+    /// of the file that declares the item.
+    /// </summary>
+    private static string ImportedItemPath(string include, string fileDirectory, string projectDirectory)
+        => Path.Combine(projectDirectory, include
+            .Replace("$(MSBuildThisFileDirectory)", fileDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            .Replace("$(MSBuildProjectDirectory)", projectDirectory, StringComparison.OrdinalIgnoreCase)
+            .Replace('\\', '/'));
 
     internal static IReadOnlyList<TestHubHistoryEntry> ReadHistory(string root, string? configuredPath)
     {

@@ -5259,15 +5259,16 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
 
         if (gate.Action == CompletionGate.CompletionGateAction.Escalate)
         {
-            var escalationReason = HumanReviewEscalation.FormatReason(
-                HumanReviewEscalationCategories.CompletionGateUnresolved,
-                gate.Reason);
+            var category = ProjectDefinitionIssueText.IsCompatibilityRefusal(gate.Reason)
+                ? ProjectDefinitionIssueText.Incompatibility : HumanReviewEscalationCategories.CompletionGateUnresolved;
+            var escalationReason = HumanReviewEscalation.FormatReason(category, gate.Reason);
             _chatLog.AppendSupervisor(current, "escalate",
                 $"Auto-review completion gate could not clear unfinished-work evidence. Reason: {escalationReason}. Promoted to {TaskStates.Escalated}.");
 
             var move = GuardedMoveJob(
                 current.Id, TaskStates.Escalated, entry.Path,
-                transitionCause: LaneChangeCauses.Escalated, transitionDetail: "completion-gate");
+                transitionCause: LaneChangeCauses.Escalated,
+                transitionDetail: category == ProjectDefinitionIssueText.Incompatibility ? category : "completion-gate");
             if (move.Status != MoveJobStatus.Success)
             {
                 _logger.LogWarning(

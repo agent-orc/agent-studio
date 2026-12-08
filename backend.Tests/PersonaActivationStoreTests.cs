@@ -50,6 +50,33 @@ public sealed class PersonaActivationStoreTests : IDisposable
     private DateTime Now => _clock.GetUtcNow().UtcDateTime;
 
     [Fact]
+    public void A_preexisting_steering_id_fork_keeps_its_identity_across_catalogue_upgrade()
+    {
+        var catalogue = new PersonaCatalogue();
+        var legacyCatalogue = new PersonaCatalogue(catalogue.Entries.Select(entry => entry.Descriptor)
+            .Where(descriptor => descriptor.Id != SteeringPolicy.Id));
+        var directory = Path.Combine(_root, "persona-catalogue-upgrade");
+        PersonaActivationStore Store(PersonaCatalogue source) =>
+            new(directory, source, _security, id => id == Workspace ? id : null, _clock);
+        var legacy = Store(legacyCatalogue);
+        legacy.Fork(Workspace, Warden, new PersonaForkRequest(SteeringPolicy.Id, "Custom warden"), Owner());
+        var original = legacy.Activate(Workspace, SteeringPolicy.Id, new(), SteppedUpOwner());
+        var principal = _security.FindPersonaPrincipal(Workspace, SteeringPolicy.Id)!;
+
+        var upgraded = Store(catalogue);
+        var entry = Assert.Single(upgraded.List(Workspace).Personas, row => row.Id == SteeringPolicy.Id);
+        Assert.Equal(PersonaSources.Fork, entry.Source);
+        Assert.Equal(original.DescriptorDigest, entry.Activation!.DescriptorDigest);
+        Assert.Null(upgraded.PreviewSteering(Workspace, Owner()).Confirmation);
+        Assert.Equal(principal.Id, _security.MintPersonaOccurrenceSession(Workspace, SteeringPolicy.Id, "custom").Principal.Id);
+
+        upgraded.Deactivate(Workspace, SteeringPolicy.Id, new(), Owner());
+        var reactivated = upgraded.Activate(Workspace, SteeringPolicy.Id, new(), SteppedUpOwner());
+        Assert.Null(reactivated.Steering);
+        Assert.Equal(original.Operations, reactivated.Operations);
+    }
+
+    [Fact]
     public async Task Fleet_subscriber_records_scoped_facts_reconciles_gaps_and_reminds_once()
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

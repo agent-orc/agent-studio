@@ -52,12 +52,16 @@ public sealed class GateHostMemoryTests : IDisposable
 
         // Baseline from the AGT-4698 central admission rules at the AGT-4720 merge base.
         // Entries follow commands.prepare, build, test and lint in project.yml.
+        // Every backend test project (one, or one per area after the split of
+        // AGT-4750) is admitted like the former backend test command.
+        var backendTests = plan.Commands.Count(command => command.Command.StartsWith("dotnet test backend.Tests/", StringComparison.Ordinal));
+        Assert.True(backendTests > 0);
         (long Reserved, string? GoLimit, int Concurrent)[] before =
         [
             (gib, null, 30),
             (gib, null, 30), (gib, null, 30), (16 * gib, "8GiB", 1),
-            (gib, null, 30), (16 * gib, null, 1), (16 * gib, null, 1), (16 * gib, null, 1),
-            (16 * gib, null, 1), (16 * gib, null, 1), (gib, null, 30),
+            (gib, null, 30), .. Enumerable.Repeat((16 * gib, (string?)null, 1), backendTests), (16 * gib, null, 1),
+            (16 * gib, null, 1), (16 * gib, null, 1), (16 * gib, null, 1), (gib, null, 30),
             (gib, null, 30),
         ];
         var commands = new[] { (Command: plan.Prepare!, Verification: (VerifyCommand?)null) }
@@ -78,7 +82,7 @@ public sealed class GateHostMemoryTests : IDisposable
         Assert.Equal(before, after);
 
         // A shard shares the suite peak: 16 GiB cold, the 4 GiB floor, then peak plus 25 %.
-        var backend = plan.Commands.Single(command => command.Command.Contains("backend.Tests/OrchestratorApi.Tests.csproj"));
+        var backend = plan.Commands.First(command => command.Command.Contains("dotnet test backend.Tests/", StringComparison.Ordinal));
         var shard = GateHostMemory.Request.Resolve(plan, backend, backend.Command + " --filter-shard 1", stageMeasurement: true);
         using (var cold = await Acquire(memory, plan, shard, deadline.Token))
         {

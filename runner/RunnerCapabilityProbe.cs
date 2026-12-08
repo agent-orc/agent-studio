@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -141,7 +142,8 @@ internal static class RunnerCapabilityProbe
         TimeProvider? clock = null,
         string? hostBootId = null,
         CodexReviewSandboxProbe? codexReviewSandbox = null,
-        string? repositoryAccessRefusal = null)
+        string? repositoryAccessRefusal = null,
+        Func<string>? postMergeEnvelope = null)
     {
         var list = new List<AdvertisedCapabilityDto>
         {
@@ -201,8 +203,15 @@ internal static class RunnerCapabilityProbe
         }
         if (options.Role == "coding")
         {
+            // AGT-4760: the detail names the test envelope this daemon's post-merge commands get.
+            // A host without it still observes windows and places them on gate hosts, but the
+            // server grants it no execution.
             list.Add(Capability(CapabilityProtocol.CodingPostMerge, "executor", null, null,
-                options.PostMergeEnabled ? "ready" : "disabled"));
+                options.PostMergeEnabled ? "ready" : "disabled",
+                options.PostMergeEnabled
+                    ? PostMergeEnvironmentFaultPolicy.CapabilityDetailPrefix
+                        + (postMergeEnvelope ?? PostMergeEnvelopeProbe.TestEnvelopeKind)()
+                    : null));
             // The advertised status is the only lever that keeps a card away from
             // a host whose provider login is gone: the task server admits a claim
             // only while every required capability reads exactly "ready"

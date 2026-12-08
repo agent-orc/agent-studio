@@ -171,11 +171,13 @@ public sealed class VerifyDefinitionPolicyTests : IDisposable
         Assert.Equal(VerifyDefinitionPolicy.Summary, skipped.Reason);
     }
 
-    [Theory]
-    [InlineData(".agent-studio/project.yml")]
-    [InlineData("docs/notes.md")]
-    public void ReviewPlan_DeliveryAddingTheDefinitionOrDocsOnly_IsNotFlagged(string changed)
-        => Assert.Null(Plan([changed]).VerifyDefinitionMissing);
+    [Fact]
+    public void ReviewPlan_DeliveryAddingTheDefinition_IsNotFlagged()
+        => Assert.Null(Plan([".agent-studio/project.yml"]).VerifyDefinitionMissing);
+
+    [Fact]
+    public void ReviewPlan_UnverifiedDocsOnlyPickupDoesNotBypassMissingDefinition()
+        => Assert.StartsWith(VerifyDefinitionPolicy.MessagePrefix, Plan(["docs/notes.md"]).VerifyDefinitionMissing);
 
     [Fact]
     public void ReviewPlan_DeclaredEmptyDefinition_IsNotFlagged()

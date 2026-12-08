@@ -20,7 +20,10 @@ public sealed record ManagedRepositoryMutationResult(
 /// Commit boundary for backend-owned writes to tracked project-repository
 /// files. The write and its path-scoped commit share one repository gate. A
 /// commit failure restores the bounded paths to HEAD, so the backend never
-/// strands its own uncommitted mutation in an integration checkout.
+/// strands its own uncommitted mutation in an integration checkout. A commit
+/// that will be pushed first fast-forwards the checked-out branch to its
+/// published tip under the project's ref lease (AGT-4759), so it lands on top
+/// of origin instead of on a branch that card integrations left behind.
 /// </summary>
 public sealed class ManagedRepositoryMutationService
 {
@@ -34,22 +37,27 @@ public sealed class ManagedRepositoryMutationService
     public const string DecisionReceiptCommitTrailer = "Agent-Studio-Operation: workbench-decision";
     private static readonly ConcurrentDictionary<string, object> RepositoryGates =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private static readonly TimeSpan PublishedTipLeaseWait = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan PublishedTipFetchBudget = TimeSpan.FromSeconds(60);
 
     private readonly GitService _git;
     private readonly ProjectSettingsService? _settings;
     private readonly WorkspaceArtifactPushQueue? _pushQueue;
     private readonly ILogger<ManagedRepositoryMutationService>? _logger;
+    private readonly RefMutationLeaseService? _refLeases;
 
     public ManagedRepositoryMutationService(
         GitService git,
         ProjectSettingsService? settings = null,
         WorkspaceArtifactPushQueue? pushQueue = null,
-        ILogger<ManagedRepositoryMutationService>? logger = null)
+        ILogger<ManagedRepositoryMutationService>? logger = null,
+        RefMutationLeaseService? refLeases = null)
     {
         _git = git;
         _settings = settings;
         _pushQueue = pushQueue;
         _logger = logger;
+        _refLeases = refLeases;
     }
 
     /// <param name="precondition">
@@ -115,6 +123,13 @@ public sealed class ManagedRepositoryMutationService
                 }
             }
 
+            var pushRequest = before.IsRepo
+                ? PushRequest(projectName, root, operationId, before.Branch, requireCleanCheckoutAndPush)
+                : null;
+            if (pushRequest != null
+                && SyncToPublishedTip(projectName, root, pushRequest.TargetBranch, paths, operationId) is { } stale)
+                return ManagedRepositoryMutationResult.Failed(stale) with { PreconditionFailed = true };
+
             // Compare-and-write: the caller's check of the current file state runs
             // under the same gate as the write, so no other managed write lands between.
             if (precondition?.Invoke() is { } refusal)
@@ -148,7 +163,6 @@ public sealed class ManagedRepositoryMutationService
             if (!changed)
                 return new ManagedRepositoryMutationResult(true, false, false, null, false, null);
 
-            var pushRequest = PushRequest(projectName, root, operationId, before.Branch, requireCleanCheckoutAndPush);
             var intent = pushRequest == null ? null : _pushQueue!.Prepare(pushRequest);
             if (pushRequest != null && intent == null)
             {
@@ -220,6 +234,56 @@ public sealed class ManagedRepositoryMutationService
             operationId,
             TargetBranch: branch,
             Project: projectName);
+    }
+
+    /// <summary>
+    /// Fast-forwards the checked-out branch to origin under the project's ref
+    /// lease. A failed or skipped sync leaves the commit on the local branch;
+    /// the push worker then replays it onto origin. Returns a refusal when the
+    /// fast-forward changed one of <paramref name="paths"/>: the caller built
+    /// its write from the older content and must read it again.
+    /// </summary>
+    private string? SyncToPublishedTip(string projectName, string root, string branch,
+        IReadOnlyCollection<string> paths, string operationId)
+    {
+        RefMutationLeaseService.Lease? lease = null;
+        try
+        {
+            if (_refLeases != null)
+            {
+                using var admission = new CancellationTokenSource(PublishedTipLeaseWait);
+                lease = _refLeases.AcquireAsync(projectName, _git.RepositoryToplevel(root), branch, admission.Token)
+                    .GetAwaiter().GetResult();
+            }
+            using var fetchBudget = new CancellationTokenSource(PublishedTipFetchBudget);
+            var sync = _git.FastForwardCheckoutToPublished(root, branch, paths, fetchBudget.Token);
+            if (!sync.Success)
+            {
+                _logger?.LogWarning(
+                    "managed-repository-mutation published-tip sync skipped project={Project} operation={Operation} branch={Branch} reason={Reason}",
+                    projectName, operationId, branch, sync.Error);
+                return null;
+            }
+            if (sync.Moved)
+                _logger?.LogInformation(
+                    "managed-repository-mutation fast-forwarded project={Project} operation={Operation} branch={Branch} from={From} to={To}",
+                    projectName, operationId, branch, sync.PreviousTip, sync.PublishedTip);
+            return sync.ChangedPaths.Count == 0
+                ? null
+                : $"The checkout moved to the published {branch}, which changed {string.Join(", ", sync.ChangedPaths)}. Read the current content and retry the write.";
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException)
+        {
+            // RepositoryHoldException is an IOException: a handoff owns the ref.
+            _logger?.LogWarning(ex,
+                "managed-repository-mutation published-tip sync skipped project={Project} operation={Operation} branch={Branch}",
+                projectName, operationId, branch);
+            return null;
+        }
+        finally
+        {
+            lease?.Dispose();
+        }
     }
 
     private void CompleteIntent(WorkspaceArtifactPushIntent intent)

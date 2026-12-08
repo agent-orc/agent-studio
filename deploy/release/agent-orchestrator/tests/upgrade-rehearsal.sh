@@ -10,6 +10,10 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SCRIPTS=$(dirname "$HERE")
 command -v jq >/dev/null 2>&1 || { echo "skip: jq is required"; exit 77; }
 
+# Keep calendar formatting/parsing on the real date utility; only +%s is virtual.
+REHEARSAL_DATE_BIN=$(command -v date)
+export REHEARSAL_DATE_BIN
+
 failures=0
 check()
 {
@@ -27,7 +31,8 @@ setup()
     SIM=$(mktemp -d)
     export SIM
     mkdir -p "$SIM/bin" "$SIM/images" "$SIM/versions" "$SIM/config" "$SIM/compose"
-    for role in compose docker curl; do ln -s "$HERE/fake-control-plane.sh" "$SIM/bin/$role"; done
+    "$REHEARSAL_DATE_BIN" +%s >"$SIM/clock"
+    for role in compose docker curl date sleep; do ln -s "$HERE/fake-control-plane.sh" "$SIM/bin/$role"; done
     active=$1; shift
     for v in "$@"; do
         echo "$v" | awk -F: '{print $2, $3, $4, $5}' >"$SIM/versions/${v%%:*}"
@@ -45,8 +50,8 @@ setup()
         DOCKER_BIN="$SIM/bin/docker" READY_TIMEOUT_SECONDS=2 DRAIN_TIMEOUT_SECONDS=20
     unset AGENT_ORCHESTRATOR_CANARY_COMMAND
 }
-update() { sh "$SCRIPTS/update-docker.sh" "$@" >>"$SIM/log" 2>&1; }
-rollback() { sh "$SCRIPTS/rollback-docker.sh" "$@" >>"$SIM/log" 2>&1; }
+update() { PATH="$SIM/bin:$PATH" sh "$SCRIPTS/update-docker.sh" "$@" >>"$SIM/log" 2>&1; }
+rollback() { PATH="$SIM/bin:$PATH" sh "$SCRIPTS/rollback-docker.sh" "$@" >>"$SIM/log" 2>&1; }
 env_version() { sed -n 's/^CONTROL_PLANE_VERSION=//p' "$SIM/config/docker.env"; }
 host_json()
 {
@@ -58,7 +63,9 @@ echo "# N-1 to N upgrade with active-run drain and canary"
 setup 1.0.0 1.0.0:24:1:2 1.1.0:24:1:2
 echo 3 >"$SIM/active-runs"
 AGENT_ORCHESTRATOR_CANARY_COMMAND=true; export AGENT_ORCHESTRATOR_CANARY_COMMAND
+drain_started=$(cat "$SIM/clock")
 check "update exits 0" update 1.1.0
+check "drain advances three two-second poll intervals" eq "$(( $(cat "$SIM/clock") - drain_started ))" 6
 check "outcome succeeded" eq "$(m .progress.outcome)" succeeded
 check "observed version is N" eq "$(m .observed.version)" 1.1.0
 check "observed authority digest is the running N image" eq "$(m '.observed.components[0].imageDigest')" "registry.example/agent@sha256:digest-1.1.0"
@@ -72,7 +79,9 @@ echo "# drain is bounded"
 setup 1.0.0 1.0.0:24:1:2 1.1.0:24:1:2
 echo 5 >"$SIM/active-runs"; touch "$SIM/runs-never-settle"
 DRAIN_TIMEOUT_SECONDS=1; export DRAIN_TIMEOUT_SECONDS
+drain_started=$(cat "$SIM/clock")
 check "update refuses after the drain bound" eval '! update 1.1.0'
+check "bounded drain stops at its first expired poll" eq "$(( $(cat "$SIM/clock") - drain_started ))" 2
 check "version unchanged" eq "$(env_version)" 1.0.0
 check "admission restored" eq "$(cat "$SIM/mode")" Normal
 check "no container switched" eq "$(cat "$SIM/events" 2>/dev/null)" ""

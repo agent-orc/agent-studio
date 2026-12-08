@@ -86,9 +86,13 @@ public sealed class ProjectExecutionStageTests : IDisposable
         var frontend = Assert.Single(definition.Stages, stage => stage.Id == "frontend-build");
         Assert.Equal(16 * GateHostMemory.GiB, frontend.Resources!.MemoryBytes);
         Assert.Equal("8GiB", frontend.Environment["GOMEMLIMIT"]);
-        var backend = Assert.Single(definition.Stages, stage => stage.Id == "backend-tests");
-        Assert.Equal(new ProjectStageResources(16 * GateHostMemory.GiB, MeasuredFloorBytes: 4 * GateHostMemory.GiB,
-            PeakMarginPercent: 25, MeasurementGroup: "backend-routine"), backend.Resources);
+        // backend-tests, or one backend-<area>-tests stage per area project after the split of AGT-4750.
+        var backend = definition.Stages.Where(stage => stage.Id.StartsWith("backend-", StringComparison.Ordinal)
+            && stage.Id.EndsWith("-tests", StringComparison.Ordinal) && stage.Id != "backend-isolated-tests").ToList();
+        Assert.NotEmpty(backend);
+        Assert.All(backend, stage => Assert.Equal(new ProjectStageResources(16 * GateHostMemory.GiB,
+            MeasuredFloorBytes: 4 * GateHostMemory.GiB, PeakMarginPercent: 25,
+            MeasurementGroup: stage.Id[..^"-tests".Length] + "-routine"), stage.Resources));
     }
 
     private Task<BuildTestGateResult> Run(BuildProfile? profile, bool processLaunchAllowed = false)

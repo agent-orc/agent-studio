@@ -4,10 +4,10 @@
   "title": "Dispatcher personas: competing strategies that order, separate, chain and cut cards",
   "summary": "A new persona role decides which Ready card starts when, what runs in parallel and what is chained, and for packaging personas how findings are cut into cards. Dispatcher personas name pure, versioned strategies evaluated in the decision library (model-free in the hot path); one is live per project, the others run in shadow on the same facts. Five starter personas: Queue keeper (today\u0027s order), Area warden (one card per forecast module), Surveyor (file overlap), Historian (learns from a new conflict ledger with partner attribution), Packer (packages and chains overlapping findings before the start). Today\u0027s local pick-gate derives a scope from prompt paths but compares only with running cards, and the remote claim that ran the 17 November wave applies no scope rule. A replay of the 57 playthrough cards of that wave, rebuilt from git, matches history (20 replayed against 21 observed cards needing a develop sync) and shows the Area warden on forecast modules cutting that to 7 with instant integration; with an integration lag a running-only check leaves 29 to 35 cards for every strategy, an in-flight check 12 to 15. The keyword areas of the prompt enrichment are too coarse (53 of 55 cards tagged frontend, pair precision 0.23). Criteria combine into one weighted value with a parallelism gate, because a plain sum ranks a nearly sequential warden first. Ten decisions with recommendations, character sheet and review page mockups, and twelve slices whose area separation is carried entirely by dependsOn edges.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "documented",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-24T00:00:07Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3974"
   ],
@@ -51,7 +51,14 @@
       "recommended": "B",
       "recommendation": "B. Persona names a pure strategy in the decision library",
       "rationale": "Decisions are frequent and must be replayable, explainable and token-free; sessions only write recut texts and reports.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of the concept (AGT-3974): option B as recommended, built in DS-0 to DS-11.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-3974",
+        "AGT-3990 to AGT-4001"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "DS-D2",
@@ -66,7 +73,14 @@
       "recommended": "B",
       "recommendation": "B. Separate dispatch plan read by the pick-gate; pins and urgent stay hard",
       "rationale": "Owner drags keep their meaning and plans stay comparable between personas.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of the concept (AGT-3974): option B as recommended, built in DS-0 to DS-11.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-3974",
+        "AGT-3990 to AGT-4001"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "DS-D3",
@@ -81,7 +95,14 @@
       "recommended": "B",
       "recommendation": "B. Bounded T1 (order, hold at most 24 h, own edges, exclusive, bounded recut); T2 for every bypass",
       "rationale": "Follows the persona team tiers; nothing that bypasses a check runs on a standing grant.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of the concept (AGT-3974): option B as recommended, built in DS-0 to DS-11.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-3974",
+        "AGT-3990 to AGT-4001"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "DS-D4",
@@ -96,7 +117,14 @@
       "recommended": "B",
       "recommendation": "B. Shared model-free forecast: cited paths, co-change expansion, module map, confidence; real files recorded",
       "rationale": "Pair F1 0.52 to 0.56 at zero tokens against 0.37 for keyword areas; a model-assisted forecast stays a persona option.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of the concept (AGT-3974): option B as recommended, built in DS-0 to DS-11.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-3974",
+        "AGT-3990 to AGT-4001"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "DS-D5",
@@ -111,7 +139,14 @@
       "recommended": "B",
       "recommendation": "B. Append-only ledger with partner attribution and admitting decisions, backfilled for 30 days",
       "rationale": "Without partner and decision a conflict cannot be charged to a dispatcher.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of the concept (AGT-3974): option B as recommended, built in DS-0 to DS-11.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-3974",
+        "AGT-3990 to AGT-4001"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "DS-D6",
@@ -126,7 +161,14 @@
       "recommended": "B",
       "recommendation": "B. Replay, then shadow, then alternating live by wave window per project, behind a guard",
       "rationale": "Cheap and safe first; real tokens and behaviour only for the top two.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of the concept (AGT-3974): option B as recommended, built in DS-0 to DS-11.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-3974",
+        "AGT-3990 to AGT-4001"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "DS-D7",
@@ -141,7 +183,14 @@
       "recommended": "B",
       "recommendation": "B. Weighted sum with min-max scores and a parallelism gate at 0.8; default weights 30, 25, 10, 10, 10, 5, 5, 5",
       "rationale": "A plain sum ranks a nearly sequential warden first (81); the gate drops it to 45.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of the concept (AGT-3974): option B as recommended, built in DS-0 to DS-11.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-3974",
+        "AGT-3990 to AGT-4001"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "DS-D8",
@@ -156,7 +205,14 @@
       "recommended": "B",
       "recommendation": "B. Packer recuts unstarted automated-source cards with undo; sources emit wave id and cited paths; size from a source prior",
       "rationale": "Waves of 57 cards arrive in one minute; size is not predictable from text (r at most 0.12), so a source prior bounds packages.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of the concept (AGT-3974): option B as recommended, built in DS-0 to DS-11.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-3974",
+        "AGT-3990 to AGT-4001"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "DS-D9",
@@ -171,7 +227,14 @@
       "recommended": "B",
       "recommendation": "B. Area warden on forecast modules after its shadow gate; Packer in shadow with proposals",
       "rationale": "Most robust in the replay: first or tied first in three of four runs and two points behind the Packer in the base run; model-free, needs no recut rights.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of the concept (AGT-3974): option B as recommended, built in DS-0 to DS-11.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-3974",
+        "AGT-3990 to AGT-4001"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     },
     {
       "id": "DS-D10",
@@ -186,7 +249,14 @@
       "recommended": "B",
       "recommendation": "B. Every in-flight card of the project, from start to integration, on the local pickup and the remote claim",
       "rationale": "With an integration lag of one card duration a running-only check leaves 29 to 35 of 57 cards needing a sync under every strategy; in flight the forecast personas reach 12 to 15. The slot cost is accepted because efficiency comes before lead time.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of the concept (AGT-3974): option B as recommended, built in DS-0 to DS-11.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-3974",
+        "AGT-3990 to AGT-4001"
+      ],
+      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
     }
   ],
   "implementationTasks": [
@@ -405,5 +475,6 @@
     }
   ],
   "key": "AGT-W3464",
-  "editedBy": "AGT-3974"
+  "editedBy": "AGT-3974",
+  "statusReason": "All twelve slices DS-0 to DS-11 are on develop (AGT-3990 to AGT-4001, 23 to 26 November 2026), audited by AGT-4059 and completed by AGT-4256; the Dossier is the reference (2026-12-06, AGT-4757)"
 }

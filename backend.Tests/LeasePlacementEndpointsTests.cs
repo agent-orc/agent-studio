@@ -41,6 +41,8 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         _watchPath = Path.Combine(_workspace, "projects", ProjectName);
         foreach (var state in TaskStates.All)
             Directory.CreateDirectory(Path.Combine(_watchPath, state));
+        // These tests assert admission and persisted state, not power-loss durability.
+        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         SeedOrchestratorSessions();
     }
 
@@ -489,6 +491,8 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
                         ["WatchPaths:0:RootPath"] = _watchPath,
                         ["WatchPaths:0:RepositoryPath"] = _watchPath,
                         ["ReviewDecisionOrchestrator:Enabled"] = "false",
+                        // Requests are sequential; there are no readers to coalesce with.
+                        ["TaskIndexCache:RefreshCoalesceMilliseconds"] = "0",
                     });
                 });
             });

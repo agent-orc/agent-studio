@@ -276,6 +276,43 @@ public sealed class LaneSortStrategyTests : IDisposable
     }
 
     [Fact]
+    public void ReadyQueue_IsThePickupOrderOfReadyCardsOnly()
+    {
+        // AGT-4775: studio-op ready prints this queue. It must equal the
+        // claim scan's order, not the board's project-by-project lane.
+        var jobs = new[]
+        {
+            J("alpha-placed", project: "Alpha", order: 300),
+            J("alpha-new", project: "Alpha", order: LaneSortStrategies.UnpinnedOrder, enteredLaneAt: T(50)),
+            J("bravo-1", project: "Bravo", order: 10),
+            J("bravo-progress", project: "Bravo", order: 1) with { State = TaskStates.Progress },
+        };
+
+        Assert.Equal(new[] { "bravo-1", "alpha-placed", "alpha-new" },
+            LaneSortApplier.ReadyQueue(jobs, _ => new ProjectSettings()).Select(j => j.Id));
+        Assert.Equal(LaneSortApplier.PickupOrder(jobs.Where(j => j.State == TaskStates.Ready), _ => new ProjectSettings()),
+            LaneSortApplier.ReadyQueue(jobs, _ => new ProjectSettings()));
+    }
+
+    [Fact]
+    public void ReadyQueue_LiveProjectUsesThePlanOrderRuleOverTheCurrentCards()
+    {
+        // A live claim plans afresh: pins by order, then urgent unpinned
+        // cards, then lane entry newest first. The lane-entry board strategy
+        // does not lift urgent cards.
+        var jobs = new[]
+        {
+            J("new", key: "L-1", project: "Live", order: LaneSortStrategies.UnpinnedOrder, enteredLaneAt: T(90)),
+            J("urgent", key: "L-2", project: "Live", order: LaneSortStrategies.UnpinnedOrder, enteredLaneAt: T(10)) with { Tags = ["urgent"] },
+            J("pinned", key: "L-3", project: "Live", order: 2),
+        };
+        ProjectSettings Live(string _) => new() { DispatchMode = "live" };
+
+        Assert.Equal(new[] { "pinned", "urgent", "new" }, LaneSortApplier.ReadyQueue(jobs, Live).Select(j => j.Id));
+        Assert.Equal(new[] { "pinned", "new", "urgent" }, LaneSortApplier.ReadyQueue(jobs, _ => new ProjectSettings()).Select(j => j.Id));
+    }
+
+    [Fact]
     public void ProjectSettingsService_SetLaneSortStrategyPersistsAcrossReload()
     {
         var svc = BuildSettings();

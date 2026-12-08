@@ -180,11 +180,34 @@ public sealed class ProjectDeletionAuthorizationTests : IDisposable
         Assert.Contains(entries, entry => entry!.Actor == _ownerId && entry.Outcome == "deleted");
     }
 
+    /// <summary>AGT-4784: the commit co-author names a person in public history, so only the Owner sets it.</summary>
+    [Fact]
+    public async Task Only_the_owner_sets_the_commit_co_author()
+    {
+        var invitation = _security.InviteUser(new InviteUserRequest("coauthor.admin", "Project admin",
+            StudioRoles.Operator, [_project.Id]));
+        var admin = _security.AcceptInvitation(new AcceptInvitationRequest(invitation.Token, "project admin password phrase!"));
+        var body = new { name = "Robin Owner", email = "4242+robin@users.noreply.github.com" };
+        var settings = _factory.Services.GetRequiredService<ProjectSettingsService>();
+
+        using var refused = await Send(HttpMethod.Put, body, admin.SessionToken, admin.CsrfToken, "/commit-co-author", "Deletion");
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Null(settings.Get("Deletion").CommitCoAuthor);
+
+        using var accepted = await Send(HttpMethod.Put, body, path: "/commit-co-author", project: "Deletion");
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        Assert.Equal(new AgentStudio.TaskServer.Contracts.CommitCoAuthor("Robin Owner", "4242+robin@users.noreply.github.com"),
+            settings.Get("Deletion").CommitCoAuthor);
+        using var invalid = await Send(HttpMethod.Put, new { name = "Robin Owner" }, path: "/commit-co-author", project: "Deletion");
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    }
+
     private object Confirmation() => new { confirmation = _project.Id, reason = "retire test project" };
 
-    private async Task<HttpResponseMessage> Send(HttpMethod method, object? body, string? session = null, string? csrf = null)
+    private async Task<HttpResponseMessage> Send(HttpMethod method, object? body, string? session = null, string? csrf = null,
+        string path = "", string? project = null)
     {
-        using var request = new HttpRequestMessage(method, $"/api/projects/{_project.Id}");
+        using var request = new HttpRequestMessage(method, $"/api/projects/{project ?? _project.Id}{path}");
         if (body is not null) request.Content = JsonContent.Create(body);
         request.Headers.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={session ?? _ownerSession}");
         request.Headers.Add("X-CSRF-Token", csrf ?? _ownerCsrf);

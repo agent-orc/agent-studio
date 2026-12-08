@@ -154,6 +154,14 @@ export type CompletionClaimBasis =
  * on the move into `6-completed` and replaced, never appended, so the card
  * always states its current grounds. Mirrors backend `TaskCompletionClaim`.
  */
+/** AGT-4743: an operator asks the Owner to archive a card whose delivery is not integrated. */
+export interface TaskArchiveRequest {
+  requestedBy: string;
+  reason: string;
+  requestedAt: string;
+  integrationStatus: string | null;
+}
+
 export interface TaskCompletionClaim {
   basis: CompletionClaimBasis;
   /** Human-readable evidence for `basis`, shown next to the completion claim. */
@@ -931,6 +939,14 @@ export interface TaskInfo {
   completionClaim?: TaskCompletionClaim | null;
 
   /**
+   * AGT-4743: an operator's open request that the Owner archive this card
+   * although its delivery is not integrated. Mirrors backend
+   * `TaskInfo.ArchiveRequest`; the server drops a request older than the
+   * card's current lane entry.
+   */
+  archiveRequest?: TaskArchiveRequest | null;
+
+  /**
    * PUB-1: read-time "publishable to" signal for accepted (6-completed) cards -
    * which publish targets (npm / NuGet / website) this task's merged work
    * touches, so the card / detail renders a "publishable: npm, website" chip.
@@ -1461,11 +1477,22 @@ export interface PromptEnrichmentReport {
     tokenizer: string;
     tokenBudget: number;
     optionalBlockLimit: number;
+    ruleCharacterLimit?: number | null;
     styleGuideSnapshotId?: string | null;
   };
   detectedAreas: string[];
   candidates: PromptEnrichmentCandidate[];
   appendedBlocks: PromptEnrichmentBlock[];
+  ruleBlocks?: {
+    id: string;
+    version?: string | null;
+    source: 'platform-default' | 'project';
+    sourcePath: string;
+    digestSha256?: string | null;
+    decision: 'included' | 'skipped';
+    reason: string;
+  }[];
+  ruleWarnings?: { code: string; sourcePath: string; message: string }[];
   tokens: {
     tokenizer: string;
     original: number;

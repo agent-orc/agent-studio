@@ -7,12 +7,13 @@
   "status": "decided",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-28T05:53:37Z",
+  "updatedAt": "2026-12-07T10:00:00Z",
   "sourceTaskKeys": [
     "AGT-3989"
   ],
   "relatedTaskKeys": [
-    "AGT-3353"
+    "AGT-3353",
+    "AGT-4747"
   ],
   "implementationTasks": [
     {

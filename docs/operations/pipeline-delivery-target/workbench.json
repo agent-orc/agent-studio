@@ -4,10 +4,10 @@
   "title": "Pipeline target picture: tests before delivery, delivery lanes, central source API",
   "summary": "Updates the target picture after Robert\u0027s request of 20 October 2026. Tests: per card only build, affected tests and fast checks; after merge, window checks and a nightly full suite on develop; the full suite once on the release candidate before delivery, optional per project; red develop is attributed and repaired by revert or fix forward, and holds releases, not merges. Delivery lanes: a Delivery section after Done \u0026 Decide with one column per declared environment, landed and waiting cards projected from releases, deploy runs and CardsSinceLastDeploy (AGT-3201), cards keep their lane state; no Dev environment exists today. Central API: the Task Server serves card state, board and artefacts, derived diffs, history and blame replace request-time git, host object caches replace gate bundles, the workspace repository becomes an export. Ten decisions D1 to D10 with recommendations and thirteen implementation cards.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "documented",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-10-27T09:00:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3276"
   ],
@@ -196,5 +196,22 @@
       "promptMarkdown": "# Task-folder artefacts in the Task Server; workspace repository as export\n\nSource of truth: \u0060docs/operations/pipeline-delivery-target/index.html\u0060 (AGT-3276). Use the Dossier\u0027s recommended option for each open decision unless a recorded operator decision selects another, and record which option you implemented. Section 05 rows \u0022Task-folder artefacts\u0022 and \u0022Release card attribution\u0022, migration M3 and M6, decision D9. Requires the remaining 50 v1 handlers of the remote Task Server runbook.\n\n## Deliver\n\n1. Task files and results write to \u0060task_file_revisions\u0060 and \u0060artifacts\u0060 with content hashes; blobs above the inline limit go to the object store.\n2. Release card attribution (\u0060DeployService.IntegratedCards\u0060) queries the Task Server instead of scanning task folders.\n3. Replace \u0060WorkspaceEvidenceBatcher\u0060 and \u0060WorkspaceArtifactPushWorker\u0060 on the hot path with a periodic export job writing task folders into the workspace repository for audit and offline reading.\n4. Update \u0060docs/operations/workspace-repository-lifecycle.md\u0060.\n\n## Acceptance criteria\n\n- A full export reproduces the task-folder layout readable by today\u0027s tools.\n- A push backlog of the export does not change board latency (measured).\n- Rollback procedure from the runbook rehearsed once on a copy.\n\nRules: tests inject the clock (TestClockGuardTests), every ProcessStartInfo sets CreateNoWindow = true, no empty catch blocks, no whole-file line-ending rewrites, component-size baselines must not rise. Builds and tests run remotely. Report the result SHA in status.md."
     }
   ],
-  "key": "AGT-W84"
+  "key": "AGT-W84",
+  "statusReason": "The decided target picture is built: D1 T-B is the default \"fast\" testing strategy (AGT-3965), with delivery lanes, Task Server board read model, host object cache, workspace export and the Accepted lane name on develop (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "current",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Confirmed by the Owner decision that testing strategy \"fast\" is the default (20./22.11., AGT-3965, AGT-3966). The pre-delivery full suite is now named Release check and the post-merge checks Integration check (AGT-W3478, AGT-4728). Evidence on develop: ProjectAffectedVerifyPlanner, post-merge windows and nightly obligations (AGT-4212), BoardReadModelProjection, HostSourceObjectCache, WorkspaceExportService, lane-presentation Accepted."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "current",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Confirmed by the Owner decision that testing strategy \"fast\" is the default (20./22.11., AGT-3965, AGT-3966). The pre-delivery full suite is now named Release check and the post-merge checks Integration check (AGT-W3478, AGT-4728). Evidence on develop: ProjectAffectedVerifyPlanner, post-merge windows and nightly obligations (AGT-4212), BoardReadModelProjection, HostSourceObjectCache, WorkspaceExportService, lane-presentation Accepted."
+    }
+  ]
 }

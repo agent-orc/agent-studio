@@ -120,71 +120,81 @@
 <section id="open-decisions" data-concept-section="open-decisions">
 <h2>Open decisions</h2>
 <p>Each decision has a recommended working option; it stands until the owner records another. D1 and D7 repeat choices the structure canvas Dossier recommends (its D2 and D9), and D4 stays inside its D1 and D3 (2D by default, no WebGL renderer), so that both pages get one stack and one pair of assessors.</p>
-<!--g:DECISIONS--><div class="decision" id="D1" data-decision-id="ddc-framework" data-decision-kind="single">
-<h3>D1 · Chart framework</h3><p>Which chart framework draws the deployment dashboard and, with it, every chart of the hosting area?</p>
+<!--g:DECISIONS--><div class="decision" id="D1" data-decision-id="ddc-framework" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-framework-a">
+<h3>D1 · Chart framework</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (ddc-framework-a): decided by the Owner's acceptance of concept AGT-3950 on 2026-11-27; marked decided 2026-12-07 (AGT-3950).</p><p>Which chart framework draws the deployment dashboard and, with it, every chart of the hosting area?</p>
 <label data-option-id="ddc-framework-a"><input type="radio" name="D1"><span><b>A</b> · uPlot for time charts plus small own forms on Canvas 2D and SVG (the D2 recommendation of the live structure canvas Dossier)<span class="rec">Recommended</span></span></label>
 <label data-option-id="ddc-framework-b"><input type="radio" name="D1"><span><b>B</b> · Apache ECharts 6, tree-shaken</span></label>
 <label data-option-id="ddc-framework-c"><input type="radio" name="D1"><span><b>C</b> · Chart.js 4 with the matrix, sankey and zoom plugins</span></label>
 <p class="dim">Smallest lazy chunk and fastest filter change in the prototype, one library for the Studio as the structure canvas Dossier already recommends; ECharts stays the measured fallback when a form is needed that is not worth building.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D2" data-decision-id="ddc-wrapper" data-decision-kind="single">
-<h3>D2 · Angular wrapper</h3><p>How do Angular components host a chart?</p>
+<div class="decision" id="D2" data-decision-id="ddc-wrapper" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-wrapper-a">
+<h3>D2 · Angular wrapper</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (ddc-wrapper-a): decided by the Owner's acceptance of concept AGT-3950 on 2026-11-27; marked decided 2026-12-07 (AGT-3950).</p><p>How do Angular components host a chart?</p>
 <label data-option-id="ddc-wrapper-a"><input type="radio" name="D2"><span><b>A</b> · A thin own chart host: signal inputs, one instance reused, ResizeObserver, dispose on destroy, loaded with a dynamic import<span class="rec">Recommended</span></span></label>
 <label data-option-id="ddc-wrapper-b"><input type="radio" name="D2"><span><b>B</b> · A wrapper library of the chosen framework</span></label>
 <label data-option-id="ddc-wrapper-c"><input type="radio" name="D2"><span><b>C</b> · No wrapper, each view talks to the library</span></label>
 <p class="dim">A small component, no second dependency to keep in step with Angular and the library, and the same host serves uPlot and the own forms.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D3" data-decision-id="ddc-order" data-decision-kind="single">
-<h3>D3 · Views first</h3><p>Which views are built first?</p>
+<div class="decision" id="D3" data-decision-id="ddc-order" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-order-a">
+<h3>D3 · Views first</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (ddc-order-a): decided by the Owner's acceptance of concept AGT-3950 on 2026-11-27; marked decided 2026-12-07 (AGT-3950).</p><p>Which views are built first?</p>
 <label data-option-id="ddc-order-a"><input type="radio" name="D3"><span><b>A</b> · Overview and release flow, then the timeline, then the delivery figures<span class="rec">Recommended</span></span></label>
 <label data-option-id="ddc-order-b"><input type="radio" name="D3"><span><b>B</b> · Delivery figures and timeline first</span></label>
 <label data-option-id="ddc-order-c"><input type="radio" name="D3"><span><b>C</b> · All views in one card</span></label>
 <p class="dim">Overview and flow replace the table and the long card column the owner criticised; they need no library, so the first slice proves data, filters and budget.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D4" data-decision-id="ddc-3d" data-decision-kind="single">
-<h3>D4 · 3D</h3><p>Is there a 3D view, and with which renderer?</p>
+<div class="decision" id="D4" data-decision-id="ddc-3d" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-3d-a">
+<h3>D4 · 3D</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (ddc-3d-a): decided by the Owner's acceptance of concept AGT-3950 on 2026-11-27; marked decided 2026-12-07 (AGT-3950).</p><p>Is there a 3D view, and with which renderer?</p>
 <label data-option-id="ddc-3d-a"><input type="radio" name="D4"><span><b>A</b> · Yes, opt-in: the deploy landscape drawn with Canvas 2D, loaded when opened; default views stay 2D<span class="rec">Recommended</span></span></label>
 <label data-option-id="ddc-3d-b"><input type="radio" name="D4"><span><b>B</b> · Yes, opt-in, with three.js (WebGL)</span></label>
 <label data-option-id="ddc-3d-c"><input type="radio" name="D4"><span><b>C</b> · No 3D</span></label>
 <p class="dim">The third axis carries the run count and the view flattens into its 2D heat map; 2.4 kB gzip instead of a second renderer of more than 100 kB, in line with one canvas renderer for the Studio.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D5" data-decision-id="ddc-landing" data-decision-kind="single">
-<h3>D5 · Landing view</h3><p>What does Workspace / Deployments open with?</p>
+<div class="decision" id="D5" data-decision-id="ddc-landing" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-landing-a">
+<h3>D5 · Landing view</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (ddc-landing-a): decided by the Owner's acceptance of concept AGT-3950 on 2026-11-27; marked decided 2026-12-07 (AGT-3950).</p><p>What does Workspace / Deployments open with?</p>
 <label data-option-id="ddc-landing-a"><input type="radio" name="D5"><span><b>A</b> · Delivery figures and the overview tile map, release flow and timeline below on the same page<span class="rec">Recommended</span></span></label>
 <label data-option-id="ddc-landing-b"><input type="radio" name="D5"><span><b>B</b> · The release flow first</span></label>
 <label data-option-id="ddc-landing-c"><input type="radio" name="D5"><span><b>C</b> · Today's table, charts on a second tab</span></label>
 <p class="dim">Answers what is live where and what is behind before any scrolling; a persona may reorder the views for its reader (D9).</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D6" data-decision-id="ddc-topology" data-decision-kind="single">
-<h3>D6 · Topology</h3><p>Where does the topology of hosts, containers and services live?</p>
+<div class="decision" id="D6" data-decision-id="ddc-topology" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-topology-a">
+<h3>D6 · Topology</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (ddc-topology-a): decided by the Owner's acceptance of concept AGT-3950 on 2026-11-27; marked decided 2026-12-07 (AGT-3950).</p><p>Where does the topology of hosts, containers and services live?</p>
 <label data-option-id="ddc-topology-a"><input type="radio" name="D6"><span><b>A</b> · In Operations, as the live structure canvas; the deployment page links to it with the project and environment as filter<span class="rec">Recommended</span></span></label>
 <label data-option-id="ddc-topology-b"><input type="radio" name="D6"><span><b>B</b> · As a tab of the deployment page</span></label>
 <label data-option-id="ddc-topology-c"><input type="radio" name="D6"><span><b>C</b> · In both places</span></label>
 <p class="dim">One drawing of the machines; the canvas has its own concept (AGT-3955) and renderer, and two copies would drift apart.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D7" data-decision-id="ddc-roles" data-decision-kind="single">
-<h3>D7 · Roles that assess</h3><p>Which personas assess the deployment views?</p>
+<div class="decision" id="D7" data-decision-id="ddc-roles" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-roles-a">
+<h3>D7 · Roles that assess</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (ddc-roles-a): decided by the Owner's acceptance of concept AGT-3950 on 2026-11-27; marked decided 2026-12-07 (AGT-3950).</p><p>Which personas assess the deployment views?</p>
 <label data-option-id="ddc-roles-a"><input type="radio" name="D7"><span><b>A</b> · Operations warden and reliability engineer, both already in the catalogue<span class="rec">Recommended</span></span></label>
 <label data-option-id="ddc-roles-b"><input type="radio" name="D7"><span><b>B</b> · Reliability engineer only</span></label>
 <label data-option-id="ddc-roles-c"><input type="radio" name="D7"><span><b>C</b> · Every aspect persona</span></label>
 <p class="dim">Backups, credentials and goals belong to the warden, failure clusters and flow to the reliability engineer; same choice as the structure canvas, so one occurrence can serve both views.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D8" data-decision-id="ddc-cadence" data-decision-kind="single">
-<h3>D8 · Refresh cadence</h3><p>When do the personas reassess the deployment views?</p>
+<div class="decision" id="D8" data-decision-id="ddc-cadence" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-cadence-a">
+<h3>D8 · Refresh cadence</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (ddc-cadence-a): decided by the Owner's acceptance of concept AGT-3950 on 2026-11-27; marked decided 2026-12-07 (AGT-3950).</p><p>When do the personas reassess the deployment views?</p>
 <label data-option-id="ddc-cadence-a"><input type="radio" name="D8"><span><b>A</b> · On relevant fact changes, coalesced, plus a check every 12 hours that calls the model only when the facts digest changed<span class="rec">Recommended</span></span></label>
 <label data-option-id="ddc-cadence-b"><input type="radio" name="D8"><span><b>B</b> · Every hour</span></label>
 <label data-option-id="ddc-cadence-c"><input type="radio" name="D8"><span><b>C</b> · Only on demand</span></label>
 <p class="dim">Fresh after a deploy or a failure, no model call when nothing changed, and inside the weekly allowance of each persona.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D9" data-decision-id="ddc-composition" data-decision-kind="single">
-<h3>D9 · How much the model composes</h3><p>How much of the deployment page may be LLM-composed?</p>
+<div class="decision" id="D9" data-decision-id="ddc-composition" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-composition-b">
+<h3>D9 · How much the model composes</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option B (ddc-composition-b): decided by the Owner's acceptance of concept AGT-3950 on 2026-11-27; marked decided 2026-12-07 (AGT-3950).</p><p>How much of the deployment page may be LLM-composed?</p>
 <label data-option-id="ddc-composition-a"><input type="radio" name="D9"><span><b>A</b> · Facts only</span></label>
 <label data-option-id="ddc-composition-b"><input type="radio" name="D9"><span><b>B</b> · Assessment on top of facts: order of views, emphasised figures and tiles, callouts, goals and a judgement, as a validated view specification<span class="rec">Recommended</span></span></label>
 <label data-option-id="ddc-composition-c"><input type="radio" name="D9"><span><b>C</b> · The model also chooses chart types, grouping and scales</span></label>
 <p class="dim">Facts, scales and colours stay deterministic and comparable from day to day; the persona says what matters and what to do next, and an invalid answer falls back to the facts.</p><div data-comment="Note (optional)"></div>
 </div>
-<div class="decision" id="D10" data-decision-id="ddc-aggregate" data-decision-kind="single">
-<h3>D10 · Aggregation API</h3><p>How do the views get their data?</p>
+<div class="decision" id="D10" data-decision-id="ddc-aggregate" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-aggregate-a">
+<h3>D10 · Aggregation API</h3>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (ddc-aggregate-a): decided by the Owner's acceptance of concept AGT-3950 on 2026-11-27; marked decided 2026-12-07 (AGT-3950).</p><p>How do the views get their data?</p>
 <label data-option-id="ddc-aggregate-a"><input type="radio" name="D10"><span><b>A</b> · One aggregate, GET /api/deploy/dashboard, for all views, plus a paged card list<span class="rec">Recommended</span></span></label>
 <label data-option-id="ddc-aggregate-b"><input type="radio" name="D10"><span><b>B</b> · One endpoint per view</span></label>
 <label data-option-id="ddc-aggregate-c"><input type="radio" name="D10"><span><b>C</b> · Keep joining per-project endpoints in the browser</span></label>

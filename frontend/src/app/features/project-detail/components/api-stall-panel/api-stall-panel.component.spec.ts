@@ -3,6 +3,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { ApiMemorySnapshot } from '../../../../models/api-memory.model';
 import type { ApiStallSnapshot } from '../../../../models/api-stall.model';
 import { ApiStallPanelComponent } from './api-stall-panel.component';
 
@@ -20,6 +21,32 @@ function snapshot(overrides: Partial<ApiStallSnapshot> = {}): ApiStallSnapshot {
   };
 }
 
+const GIB = 1024 ** 3;
+
+function memory(overrides: Partial<ApiMemorySnapshot> = {}): ApiMemorySnapshot {
+  return {
+    status: 'ok',
+    checkedAtUtc: '2026-12-06T22:01:54Z',
+    startedAtUtc: '2026-12-06T21:57:25Z',
+    intervalSeconds: 15,
+    warningPercent: 70,
+    criticalPercent: 85,
+    usedBytes: 2 * GIB,
+    limitBytes: 20 * GIB,
+    limitSource: 'cgroup',
+    percent: 10,
+    gcHeapBytes: GIB,
+    gcCommittedBytes: 2 * GIB,
+    containerUsedBytes: 3 * GIB,
+    peakBytes: 3 * GIB,
+    peakAtUtc: '2026-12-06T21:59:49Z',
+    startupPeakBytes: 3 * GIB,
+    startupWindowMinutes: 10,
+    lastCrossing: null,
+    ...overrides,
+  };
+}
+
 async function mount() {
   await TestBed.configureTestingModule({
     imports: [ApiStallPanelComponent],
@@ -28,14 +55,16 @@ async function mount() {
   const fixture = TestBed.createComponent(ApiStallPanelComponent);
   const http = TestBed.inject(HttpTestingController);
   const request = http.expectOne('/api/diagnostics/api-stalls');
-  return { fixture, request, host: fixture.nativeElement as HTMLElement };
+  const memoryRequest = http.expectOne('/api/diagnostics/api-memory');
+  return { fixture, request, memoryRequest, host: fixture.nativeElement as HTMLElement };
 }
 
 describe('ApiStallPanelComponent', () => {
   afterEach(() => TestBed.inject(HttpTestingController).verify());
 
   it('stays quiet while no stall is recorded', async () => {
-    const { fixture, request, host } = await mount();
+    const { fixture, request, memoryRequest, host } = await mount();
+    memoryRequest.flush(memory());
     request.flush(snapshot());
     fixture.detectChanges();
     expect(host.querySelector('[data-testid="api-stall-status"]')?.textContent?.trim()).toBe('Responsive');
@@ -44,7 +73,8 @@ describe('ApiStallPanelComponent', () => {
   });
 
   it('shows the alarm with the delay of each recent stall', async () => {
-    const { fixture, request, host } = await mount();
+    const { fixture, request, memoryRequest, host } = await mount();
+    memoryRequest.flush('unavailable', { status: 503, statusText: 'Unavailable' });
     request.flush(snapshot({
       status: 'alarm',
       maxDelayMs: 61_000,
@@ -66,8 +96,57 @@ describe('ApiStallPanelComponent', () => {
     expect(rows[1].getAttribute('data-alarm')).toBe('false');
   });
 
+  it('shows the memory reading against the limit', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory());
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-memory-status"]')?.textContent?.trim()).toBe('Memory normal');
+    expect(host.querySelector('[data-testid="api-memory-summary"]')?.textContent).toContain('2.0 of 20.0 GiB');
+    expect(host.querySelector('[data-testid="api-memory-crossing"]')).toBeNull();
+  });
+
+  it('names the warning crossing and the largest owners', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory({
+      status: 'warning',
+      usedBytes: 14.5 * GIB,
+      percent: 72.5,
+      lastCrossing: {
+        detectedAtUtc: '2026-12-06T21:52:10Z',
+        level: 'warning',
+        usedBytes: 14.5 * GIB,
+        limitBytes: 20 * GIB,
+        percent: 72.5,
+        gcHeapBytes: 13 * GIB,
+        topConsumers: [
+          { owner: 'TaskIndexCache', field: '_folderFacts', items: 4017, estimatedBytes: 300 * 1024 ** 2 },
+          { owner: 'GitService', field: '_shaRangeCache', items: 512, estimatedBytes: 64 * 1024 ** 2 },
+        ],
+      },
+    }));
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-memory"]')?.getAttribute('data-status')).toBe('warning');
+    expect(host.querySelector('[data-testid="api-memory-status"]')?.textContent?.trim()).toBe('Memory high');
+    const crossing = host.querySelector('[data-testid="api-memory-crossing"]')?.textContent ?? '';
+    expect(crossing).toContain('72.5');
+    expect(crossing).toContain('TaskIndexCache._folderFacts about 300 MiB,');
+    expect(crossing).toContain('GitService._shaRangeCache about 64 MiB.');
+  });
+
+  it('shows no memory line for an answer that is not a memory reading', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush([]);
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-stall-panel"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="api-memory"]')).toBeNull();
+  });
+
   it('hides itself when the route cannot be read', async () => {
-    const { fixture, request, host } = await mount();
+    const { fixture, request, memoryRequest, host } = await mount();
+    memoryRequest.flush('forbidden', { status: 403, statusText: 'Forbidden' });
     request.flush('forbidden', { status: 403, statusText: 'Forbidden' });
     fixture.detectChanges();
     expect(host.querySelector('[data-testid="api-stall-panel"]')).toBeNull();

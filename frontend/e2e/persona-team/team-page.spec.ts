@@ -180,6 +180,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     const path = new URL(route.request().url()).pathname;
     const json = (body: unknown) => route.fulfill({ json: body });
     if (path === '/api/auth/iam/operator-agents') return json([]);
+    if (path === '/api/magazine/owner-notifications') return json({ notices: [] });
     if (path === '/api/v1/studio/auth/status') return json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: options.owner ? { id: 'owner', role: 'owner', displayName: 'Studio Owner' } : null });
     if (path === '/api/v1/management/remote-hosts' || path === '/api/deploy/run-hosts' || path.startsWith('/api/bus/')) return json([]);
     if (/\/api\/(tags|clients|watch-paths)\/?$/.test(path) || /\/api\/(?:tasks|jobs)$/.test(path)) return json([]);
@@ -563,6 +564,78 @@ for (const width of [1440, 390]) {
     });
   }
 }
+
+test('Steering previews the scoped mandate and confirms with Owner verification', async ({ page }) => {
+  let verified = false;
+  let activated = false;
+  const entry = makeEntry('steering', 'Steering', 'steering', 25000);
+  await page.route('**/api/auth/status', route => route.fulfill({ json: {
+    profile: 'networked', bootstrapRequired: false, authenticated: true,
+    user: { id: 'owner', role: 'owner', hasFactor: true, hasPasskey: false, projects: [] },
+  } }));
+  await setup(page, { owner: true });
+  await page.route('**/api/workspaces/ws-demo/personas', route => route.fulfill({ json: {
+    workspaceId: workspace.id,
+    personas: [{ ...entry, source: 'catalogue', activation: activated ? { ...entry.activation, state: 'shadow' } : null }],
+  } }));
+  await page.route('**/personas/steering/activation-preview', route => route.fulfill({ json: {
+    workspaceId: workspace.id, projectName: project.displayName, confirmation: 'scope-confirmation',
+    scope: { projectId: project.id, repository: 'git.example.test/team/builds', area: 'build.gates',
+      allowedPaths: ['.agent-studio/project.yml', '.agent-studio/build/canary.sh'],
+      allowance: { tokensPerWeek: 25000, sessionsPerWeek: 1, proposalsPerWeek: 1, draftCardsPerWeek: 1, minutesPerSession: 15 },
+      descriptorRevision: '2026.12.1', roleRevision: '2026.12.1', grantRevision: '2026.12.1' },
+    evidence: [
+      { source: 'gate-stage-receipts', status: 'retained-stage-receipts', retainedCount: 3, latestAtUtc: stamp },
+      { source: 'verification-receipts', status: 'retained-green-receipts', retainedCount: 2, latestAtUtc: stamp },
+      { source: 'fleet-operator-cases', status: 'retained-cases', retainedCount: 4, latestAtUtc: stamp },
+      { source: 'reliability-reports', status: 'retained-reports', retainedCount: 1, latestAtUtc: stamp },
+    ],
+  } }));
+  await page.route('**/api/auth/step-up', route => {
+    expect(route.request().postDataJSON()).toEqual({ code: '123456' });
+    verified = true;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/personas/steering/activate', route => {
+    expect(route.request().postDataJSON()).toEqual({ steeringConfirmation: 'scope-confirmation' });
+    if (!verified) return route.fulfill({ status: 403, json: { error: 'step-up-required' } });
+    verified = false;
+    activated = true;
+    return route.fulfill({ json: {} });
+  });
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.getByTestId('team-activate').click();
+  await page.getByRole('button', { name: 'Preview Steering activation' }).click();
+  const preview = page.getByRole('region', { name: 'Steering activation preview' });
+  await expect(preview).toContainText('Demo Project (PROJ-002)');
+  await expect(preview).toContainText('.agent-studio/project.yml');
+  await expect(preview).toContainText('25,000 tokens');
+  await expect(preview).toContainText('3 receipts in the last seven UTC dates');
+  await expect(preview).toContainText('2 retained green receipts');
+  await expect(preview).toContainText('4 gate cases');
+  await expect(preview).toContainText('1 report linked to this project');
+  expect(activated).toBe(false);
+
+  mkdirSync(resultDir, { recursive: true });
+  for (const [width, height] of [[1440, 1000], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await preview.screenshot({ path: join(resultDir, `steering-preview-${width}-${theme}--mocked.png`) });
+    }
+  }
+
+  const confirm = preview.getByRole('button', { name: 'Confirm Steering activation' });
+  await confirm.click();
+  await expect(page.getByRole('alert')).toContainText('Verify again');
+  await page.getByLabel('Authenticator or recovery code').fill('123456');
+  await page.getByRole('button', { name: 'Verify code' }).click();
+  await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
+  await confirm.click();
+  await expect(page.getByTestId('team-card-steering')).toContainText(/shadow/i);
+  expect(verified).toBe(false);
+});
 
 test('Owner verification for persona activation follows the server response', async ({ page }) => {
   const inactive = new Set(['mira', 'aster']);

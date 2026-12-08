@@ -134,6 +134,30 @@ public sealed class PublishedGateEvidenceTests : IDisposable
     }
 
     [Fact]
+    public void Store_RefusesAnEntryTheBoundWouldDropAtOnce_WithoutRewritingTheFile()
+    {
+        // AGT-4744: a full branch keeps its newest entries; an older entry is
+        // refused instead of being written and dropped in the same append.
+        var limit = PublishedGateEvidenceStore.MaxEntriesPerBranch;
+        var seeded = Enumerable.Range(0, limit)
+            .Select(index => Gate(index.ToString("x40")) with { RecordedAtUtc = RecordedAt.AddMinutes(index) })
+            .ToList();
+        Directory.CreateDirectory(_projectFolder);
+        var path = Path.Combine(_projectFolder, PublishedGateEvidenceStore.FileName);
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(seeded,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+        var before = File.ReadAllBytes(path);
+
+        Assert.False(PublishedGateEvidenceStore.Append(_projectFolder,
+            Gate(Tree) with { RecordedAtUtc = RecordedAt.AddDays(-1), Backfilled = true }));
+
+        Assert.Equal(before, File.ReadAllBytes(path));
+        var stored = PublishedGateEvidenceStore.Read(_projectFolder);
+        Assert.Equal(limit, stored.Count);
+        Assert.DoesNotContain(stored, record => record.TreeSha == Tree);
+    }
+
+    [Fact]
     public void Store_ReadsAMalformedFileAsNoEvidence()
     {
         Directory.CreateDirectory(_projectFolder);

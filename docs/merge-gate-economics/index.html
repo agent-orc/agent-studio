@@ -332,6 +332,7 @@
     <p class="lede">Every Agent Studio merge into develop runs the full backend suite for about 42 minutes, one merge at a time across all projects. This Dossier explains why neither existing reuse mechanism fired in the eight gates of 28/29 September 2026. It then proposes a rule set that keeps the gate honest but cheap, with modelled gate time, the guard against a wrong disjointness judgement, and implementation cards.</p>
     <div class="meta"><span><b>Pattern</b> concept</span><span><b>Status</b> decided 2026-10-11</span><span><b>Phase</b> decision-ready</span><span><b>Source</b> AGT-2997</span><span><b>Related</b> Gates Dossier AGT-W59</span><span><b>As of</b> develop <code>742936e0</code>, 29 September 2026</span></div>
   </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> archived - the fast testing strategy replaced the pre-merge develop gate this Dossier tuned; metrics, project map, nightly full run and gate slots are built (AGT-4757).</p>
 <div class="callout" data-tone="accent"><p><b>Status 11 October 2026.</b> The operator follows the recommendations of this Dossier, after the batch gate is live and measured. The measurement slice runs as AGT-3070 together with the first slice of AGT-W70; the remaining slices are promoted only when those numbers show the need. Batch verification (AGT-W59 D1, AGT-3052) changes the baseline: the full suite runs once per wave.</p></div>
 
 
@@ -537,6 +538,7 @@
       </ol>
       <p>The guard ships before the reuse widening, so that no merge is admitted on a disjointness judgement without a scheduled full run behind it.</p>
     </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decision that testing strategy "fast" is the default (20./22.11.): cards run affected tests and integrate without a per-card full suite, post-merge and nightly full runs (AGT-4212) guard the integration branch, so disjoint reuse (A2) is no longer needed; integration authority lives on the execution hosts.</p>
 
     <figure>
       <svg viewBox="0 0 720 300" role="img" aria-labelledby="ladder-title ladder-desc">

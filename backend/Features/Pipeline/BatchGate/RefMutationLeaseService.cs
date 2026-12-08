@@ -78,12 +78,16 @@ public sealed class RefMutationLeaseService
             {
                 var handoffPath = HandoffPath(folder, branch);
                 var reservation = ReadOptional(handoffPath);
-                if ((reservation is not null && (handoffOwner is null
-                        || !reservation.StartsWith(handoffOwner + "\n", StringComparison.Ordinal)))
-                    || (TaskIntegrationBranch.Name(branch) is "main" or "master"
-                        && ReadOptional(HandoffPath(folder, "develop")) is not null))
-                    throw new RepositoryHoldException(project, repository, handoffPath,
-                        "An integration handoff owns this ref.");
+                var developPath = HandoffPath(folder, "develop");
+                var heldBy = reservation is not null && (handoffOwner is null
+                        || !reservation.StartsWith(handoffOwner + "\n", StringComparison.Ordinal))
+                    ? (Path: handoffPath, Value: reservation)
+                    : TaskIntegrationBranch.Name(branch) is "main" or "master"
+                        && ReadOptional(developPath) is { } develop
+                        ? (Path: developPath, Value: develop)
+                        : default;
+                if (heldBy.Value is not null)
+                    throw RepositoryHoldException.ForHandoff(project, repository, heldBy.Path, heldBy.Value);
                 var path = Path.Combine(folder, "fence");
                 var historyPath = Path.Combine(folder, "fence.history");
                 long previous;
@@ -218,6 +222,27 @@ public sealed class RefMutationLeaseService
         public string Project { get; }
         public string Repository { get; }
         public string FencePath { get; }
+
+        /// <summary>AGT-4749: the integration handoff that holds the ref; null for a fence evidence hold.</summary>
+        public string? HandoffOwner { get; private init; }
+
+        /// <summary>The fence the holding handoff was reserved under.</summary>
+        public long? HandoffFence { get; private init; }
+
+        internal static RepositoryHoldException ForHandoff(
+            string project, string repository, string handoffPath, string reservation)
+        {
+            var parts = reservation.Split('\n');
+            var owner = parts[0];
+            long? fence = parts.Length > 1 && long.TryParse(parts[1], NumberStyles.None,
+                CultureInfo.InvariantCulture, out var value) ? value : null;
+            return new RepositoryHoldException(project, repository, handoffPath,
+                $"An integration handoff owns this ref (owner {owner}, fence {fence?.ToString(CultureInfo.InvariantCulture) ?? "unknown"}).")
+            {
+                HandoffOwner = owner,
+                HandoffFence = fence,
+            };
+        }
     }
 
     /// <summary>

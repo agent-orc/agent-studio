@@ -4,11 +4,11 @@
   "title": "Token Economy: reliable signals from Task Server data",
   "summary": "A field-level inventory and validity analysis that separates deterministic evidence, model-judged signals, and confounded model comparisons.",
   "entrypoint": "index.html",
-  "status": "documented",
+  "status": "archived",
   "phase": "decision-ready",
-  "updatedAt": "2026-08-11T14:45:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",
-  "statusReason": "The task-data evidence inventory is complete, and AGT-2293 and AGT-2200 are archived.",
+  "statusReason": "Point-in-time inventory of August 2026; per-call evidence now comes from the model call ledger (AGT-W3474, built by AGT-4435 to AGT-4444) (2026-12-06, AGT-4757)",
   "sourceTaskKeys": [
     "AGT-2293"
   ],
@@ -17,11 +17,13 @@
   ],
   "key": "AGT-W31",
   "review": {
-    "verdict": "current",
-    "supersededBy": [],
-    "reviewedAt": "2026-09-13T10:20:00Z",
-    "reviewedBy": "Operator",
-    "note": "AGT-W53 matrix approved by the operator on 2026-09-13; consolidation, archiving with artefacts and area tags follow AGT-W55."
+    "verdict": "superseded",
+    "supersededBy": [
+      "AGT-W3474"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Archived on 6 December 2026 (AGT-4757). The field inventory describes Task Server data of August 2026; the model call ledger now records and prices each model call with its card, step and host."
   },
   "reviewHistory": [
     {
@@ -30,6 +32,15 @@
       "reviewedAt": "2026-09-13T10:20:00Z",
       "reviewedBy": "Operator",
       "note": "AGT-W53 matrix approved by the operator on 2026-09-13; consolidation, archiving with artefacts and area tags follow AGT-W55."
+    },
+    {
+      "verdict": "superseded",
+      "supersededBy": [
+        "AGT-W3474"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Archived on 6 December 2026 (AGT-4757). The field inventory describes Task Server data of August 2026; the model call ledger now records and prices each model call with its card, step and host."
     }
   ]
 }

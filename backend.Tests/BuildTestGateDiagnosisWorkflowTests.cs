@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using AgentStudio.Pipeline;
+using ProjectDefinitionIssueText = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssueText;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -130,13 +131,7 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
     public async Task Aow15_PreMainGate_InvalidDefinitionInDelivery_IsACodeFailureListingTheIssues()
     {
         if (OperatingSystem.IsWindows()) return;
-        Write("seed.txt", "seed\n");
-        Git("init");
-        Git("config", "user.email", "gate-diagnosis@example.invalid");
-        Git("config", "user.name", "Gate Diagnosis Test");
-        Git("add", ".");
-        Git("commit", "-m", "baseline");
-        Git("branch", "integration-baseline");
+        SeedBaseline();
         // The AOW-15 delivery: a project.yml without commands.prepare.
         Write(".agent-studio/project.yml", """
             schemaVersion: 1
@@ -181,6 +176,60 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
         Assert.Equal(GateFailureRouteAction.FixRound, route.Action);
         Assert.DoesNotContain("repair the gate host",
             GateFailureRoutingPolicy.ParkReason(triage, route with { Action = GateFailureRouteAction.ParkExhausted }));
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Unknown_definition_field_fails_as_delivery_code_before_preparation_or_diagnosis()
+    {
+        SeedBaseline();
+        Write(".agent-studio/project.yml", """
+            schemaVersion: 1
+            stack: [shell]
+            commands:
+              prepare: .agent-studio/prepare
+              build: []
+              test: []
+              lint: []
+            futureStageResources: []
+            """);
+        Write(".agent-studio/prepare", "#!/bin/sh\nexit 99\n");
+        Git("add", ".");
+        Git("commit", "-m", "incompatible candidate");
+        var candidate = Git("rev-parse", "HEAD").Trim();
+        var reporter = new FingerprintReporter();
+        var gate = new PreMainTestGate(new BuildTestGateRunner(NullLogger<BuildTestGateRunner>.Instance,
+            BuildTestMachineGateMode.BypassForHermeticTest, CacheRoot, reporter));
+
+        var result = await gate.RunAsync(new BuildTestGateRequest(Repository, candidate, "merge-into-main")
+        {
+            JobId = "AGT-4722",
+            IntegrationRef = "integration-baseline",
+        }, null, TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        Assert.Equal(BuildTestGateVerdict.Fail, result.Verdict);
+        Assert.Equal(BuildTestGateFailureKind.Code, result.FailureKind);
+        Assert.False(result.IsInfrastructureFailure);
+        Assert.True(result.ProjectDefinitionIncompatible);
+        Assert.Equal(candidate, result.TestedSha);
+        Assert.Null(result.ExitCode);
+        Assert.Null(result.Diagnosis);
+        Assert.Equal(0, reporter.Reads);
+        Assert.StartsWith(ProjectDefinitionIssueText.Incompatibility, result.Reason);
+        Assert.Contains("[unknown-field]", result.Reason);
+        Assert.Equal(ProjectDefinitionIssueText.Incompatibility,
+            MergeIntoDevelopRunner.PreMainGateBlocked(result, result.Reason).FailureCode);
+    }
+
+    private void SeedBaseline()
+    {
+        Write("seed.txt", "seed\n");
+        Git("init");
+        Git("config", "user.email", "gate-diagnosis@example.invalid");
+        Git("config", "user.name", "Gate Diagnosis Test");
+        Git("add", ".");
+        Git("commit", "-m", "baseline");
+        Git("branch", "integration-baseline");
     }
 
     private void Write(string relative, string value)

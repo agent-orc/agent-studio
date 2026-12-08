@@ -173,7 +173,8 @@ public sealed class OperatorPolicyTests
     [Theory]
     [InlineData(TaskStates.Ready, OperatorOperationIds.CardRequeue)]
     [InlineData(TaskStates.Backlog, OperatorOperationIds.CardRequeue)]
-    [InlineData(TaskStates.Completed, OperatorOperationIds.GateBypass)]
+    // AGT-4747: a plain move into Completed is the acceptance the completion check admits only with green evidence.
+    [InlineData(TaskStates.Completed, OperatorOperationIds.CardAccept)]
     [InlineData(TaskStates.HumanReview, OperatorOperationIds.GateBypass)]
     [InlineData(TaskStates.Progress, null)]
     [InlineData(null, null)]

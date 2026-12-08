@@ -35,6 +35,7 @@ public sealed partial class OperatorApprovalFlowTests : IDisposable
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 11, 4, 9, 0, 0, TimeSpan.Zero));
     private readonly RecordingApprovalPush _push = new();
     private string _ownerTotpSecret = string.Empty;
+    private bool _guardedDelivery;
 
     [Fact]
     public async Task Testing_strategy_requires_one_exact_approval_and_audits_the_change()
@@ -298,7 +299,7 @@ public sealed partial class OperatorApprovalFlowTests : IDisposable
     /// ES-2: an archive override by an operator session takes the same
     /// approval path; without a written reason it is refused with the move
     /// routes' reason error and opens no approval request. A plain move into
-    /// Archive stays outside the catalogue.
+    /// Archive is the routine archive and needs its standing grant (AGT-4743).
     /// </summary>
     [Fact]
     public async Task An_archive_override_by_an_operator_session_follows_the_approval_path_and_needs_its_reason()
@@ -317,7 +318,10 @@ public sealed partial class OperatorApprovalFlowTests : IDisposable
             Assert.Equal(TaskCrudEndpoints.OverrideReasonRequired, await Error(missing));
         }
         Assert.Empty(store.ListOperatorApprovals(agentId));
-        await AssertRefused(Move(agent, "alpha-done", new { targetState = TaskStates.Archive, reason }), "operation-not-catalogued");
+        // AGT-4747: a plain archive is free without a standing grant; this card's delivery is not
+        // integrated, so the move route refuses it and puts the request on the card for the Owner.
+        using (var plain = await Move(agent, "alpha-done", new { targetState = TaskStates.Archive, reason }))
+            Assert.Equal((HttpStatusCode.Conflict, OperatorArchivePolicy.NeedsOwner), (plain.StatusCode, await Error(plain)));
 
         var body = new { targetState = TaskStates.Archive, archiveOverride = true, reason };
         var refused = await AssertRefused(Move(agent, "alpha-done", body, source: "owner-chat"), "approval-required");
@@ -604,7 +608,7 @@ public sealed partial class OperatorApprovalFlowTests : IDisposable
                 ["TaskRepository"] = _workspace,
                 ["Security:Profile"] = "networked",
                 ["AllowedHosts"] = "studio.test",
-                ["DeliveryChain:Guarded"] = "false",
+                ["DeliveryChain:Guarded"] = _guardedDelivery ? "true" : "false",
                 ["Secrets:KeyFile"] = Path.Combine(_workspace + "-keys", "secrets.kek"),
                 ["Secrets:KeyEnvironmentVariable"] = "AGENT_STUDIO_TEST_UNSET_KEK_" + Guid.NewGuid().ToString("N"),
                 ["OperatorApprovals:StudioUrl"] = "https://studio.test",

@@ -259,10 +259,12 @@ public static class IntegrationPublisher
             else
             {
                 await Git(["checkout", "-q", "--detach", target], directory, ct);
+                const string integrationEmail = "integration@agent-studio.invalid";
+                var message = CommitCoAuthor.Apply(CommitCoAuthor.Normalize(command.CommitCoAuthor),
+                    $"Integrate {command.TaskId} ({resultSha[..Math.Min(12, resultSha.Length)]})", integrationEmail);
                 var merge = await ProcessRunner.RunAsync("git",
-                    ["-c", "user.name=Agent Studio Integration", "-c", "user.email=integration@agent-studio.invalid",
-                        "merge", "--no-ff", "--no-edit", "-m",
-                        $"Integrate {command.TaskId} ({resultSha[..Math.Min(12, resultSha.Length)]})", resultSha],
+                    ["-c", "user.name=Agent Studio Integration", "-c", $"user.email={integrationEmail}",
+                        "merge", "--no-ff", "--no-edit", "-m", message, resultSha],
                     workingDirectory: directory, ct: ct);
                 if (!merge.Success)
                     return new(IntegrationOutcomeKinds.Conflict, null, OneLine(merge.StdOut + " " + merge.StdErr));
@@ -273,7 +275,8 @@ public static class IntegrationPublisher
             var evidence = await compatibility.VerifyAsync((args, token) => ReadPublicationGitAsync(directory, args, token),
                 branch, target, tip, ct);
             if (!evidence.Allowed)
-                return new(IntegrationOutcomeKinds.RuntimeCompatibilityHeld, null, $"{evidence.Status}: {evidence.Detail}");
+                return new(evidence.ProjectDefinitionIncompatible ? IntegrationOutcomeKinds.ProjectDefinitionIncompatible
+                    : IntegrationOutcomeKinds.RuntimeCompatibilityHeld, null, $"{evidence.Status}: {evidence.Detail}");
 
             // Both possible candidate topologies above are descendants of target.
             var push = await ProcessRunner.RunAsync("git",

@@ -8,17 +8,47 @@
 # and an optional word "fail" (boot fails before migrating the store).
 set -eu
 : "${SIM:?SIM must point at the simulation directory}"
-role=$(basename "$0")
+role=${0##*/}
+
+# The production lifecycle loops call these existing process boundaries. The
+# rehearsal advances their deadline clock instead of spending seconds asleep.
+case "$role" in
+    date)
+        if [ "$#" -eq 1 ] && [ "$1" = "+%s" ]; then
+            IFS= read -r tick <"$SIM/clock"
+            printf '%s\n' "$tick"
+            exit 0
+        fi
+        exec "$REHEARSAL_DATE_BIN" "$@" ;;
+    sleep)
+        [ "$#" -eq 1 ] || exit 2
+        case "$1" in ''|*[!0-9]*) echo "fake sleep needs whole seconds" >&2; exit 2 ;; esac
+        IFS= read -r tick <"$SIM/clock"
+        printf '%s\n' "$((tick + $1))" >"$SIM/clock"
+        exit 0 ;;
+esac
 
 running() { cat "$SIM/running" 2>/dev/null || true; }
 spec() { cat "$SIM/versions/$1" 2>/dev/null || true; }
-field() { spec "$1" | awk -v n="$2" '{print $n}'; }
+field()
+{
+    # A version spec is one line; avoid an awk process for every scalar read.
+    IFS=' ' read -r schema proto_min proto_max failure <"$SIM/versions/$1"
+    case "$2" in
+        1) printf '%s\n' "$schema" ;;
+        2) printf '%s\n' "$proto_min" ;;
+        3) printf '%s\n' "$proto_max" ;;
+        *) echo "unsupported spec field: $2" >&2; return 2 ;;
+    esac
+}
 healthy()
 {
-    v=$(running)
+    IFS= read -r v <"$SIM/running" || return 1
     [ -n "$v" ] || return 1
-    case " $(spec "$v") " in *" fail "*) return 1 ;; esac
-    [ "$(cat "$SIM/store-schema")" -le "$(field "$v" 1)" ]
+    IFS=' ' read -r health_schema health_min health_max health_failure <"$SIM/versions/$v"
+    [ "$health_failure" != "fail" ] || return 1
+    IFS= read -r store_schema <"$SIM/store-schema"
+    [ "$store_schema" -le "$health_schema" ]
 }
 
 case "$role" in
@@ -31,7 +61,10 @@ compose)
             *) break ;;
         esac
     done
-    desired=$(sed -n 's/^CONTROL_PLANE_VERSION=//p' "$env_file" | tail -n 1)
+    desired=
+    while IFS='=' read -r env_key env_value; do
+        [ "$env_key" != "CONTROL_PLANE_VERSION" ] || desired=$env_value
+    done <"$env_file"
     cmd=$1; shift
     case "$cmd" in
         pull)

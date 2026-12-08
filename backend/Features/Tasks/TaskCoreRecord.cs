@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -165,8 +166,44 @@ public sealed record TaskCoreRecord
             Version = 0,
         };
         // Hash every published field. Unchanged facts retain the same validator.
-        var hash = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(record));
-        return record with { Version = BitConverter.ToInt64(hash, 0) };
+        return record with { Version = VersionOf(record) };
+    }
+
+    [ThreadStatic] private static ArrayBufferWriter<byte>? t_versionBuffer;
+    [ThreadStatic] private static Utf8JsonWriter? t_versionWriter;
+    private const int RetainedVersionBufferBytes = 64 * 1024;
+
+    /// <summary>
+    /// The validator: the first eight bytes of the SHA-256 of the record's
+    /// default JSON, the same bytes <see cref="JsonSerializer.SerializeToUtf8Bytes{TValue}(TValue, JsonSerializerOptions?)"/>
+    /// writes. An index refresh hashes every changed card; AGT-4744 serializes
+    /// into a per-thread buffer instead of a new array per card, because the
+    /// refresh's <c>JsonSerializer.WriteBytes</c> was the allocation that met
+    /// the heap limit on 6 December 2026.
+    /// </summary>
+    internal static long VersionOf(TaskCoreRecord record)
+    {
+        var buffer = t_versionBuffer ??= new ArrayBufferWriter<byte>(8 * 1024);
+        var writer = t_versionWriter ??= new Utf8JsonWriter(buffer);
+        buffer.ResetWrittenCount();
+        writer.Reset(buffer);
+        try
+        {
+            JsonSerializer.Serialize(writer, record);
+            writer.Flush();
+            Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+            SHA256.HashData(buffer.WrittenSpan, hash);
+            return BitConverter.ToInt64(hash);
+        }
+        finally
+        {
+            // A rare oversized record must not stay resident on this thread.
+            if (buffer.Capacity > RetainedVersionBufferBytes)
+            {
+                t_versionBuffer = null;
+                t_versionWriter = null;
+            }
+        }
     }
 
     private bool SameDependencies(WaitsOnStatus? waitsOn)
