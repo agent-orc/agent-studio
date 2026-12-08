@@ -91,6 +91,7 @@ public class ProjectDocsService
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly IAtomicJsonFileWriter _fileWriter;
+    private readonly AgentStudio.Personas.PersonaCatalogue? _personas;
 
     public ProjectDocsService(
         TaskScannerService scanner,
@@ -100,8 +101,10 @@ public class ProjectDocsService
         WorkbenchCatalogueService? workbenches = null,
         WikiAgentReadStore? agentReads = null,
         WikiPublicationService? publication = null,
-        IAtomicJsonFileWriter? fileWriter = null)
+        IAtomicJsonFileWriter? fileWriter = null,
+        AgentStudio.Personas.PersonaCatalogue? personas = null)
     {
+        _personas = personas;
         _fileWriter = fileWriter ?? new AtomicJsonFileWriter();
         _scanner = scanner;
         _registry = registry;
@@ -564,6 +567,8 @@ public class ProjectDocsService
         var metadata = LoadWikiMetadataIndex(wikiDir, agentReadWikiDir);
         var folderOrder = LoadWikiOrderMap(wikiDir, "folderOrder");
         var fileOrder = LoadWikiOrderMap(wikiDir, "fileOrder");
+        var workbenchEntries = LoadRegisteredWorkbenchEntries(wikiDir);
+        var stewardship = BuildStewardshipIndex(wikiDir, metadata, workbenchEntries);
         var root = BuildTreeNodes(
             new DirectoryInfo(wikiDir),
             wikiDir,
@@ -571,7 +576,8 @@ public class ProjectDocsService
             _titleCache,
             folderOrder,
             fileOrder,
-            LoadRegisteredWorkbenchTags(wikiDir));
+            workbenchEntries,
+            stewardship);
         var tree = new WikiTree(projectName, "docs", true, root, source.Info);
         var treeResult = new WikiTreeResult(
             tree,
@@ -594,7 +600,7 @@ public class ProjectDocsService
         }
         foreach (var rel in folderPaths)
         {
-            var folder = BuildWikiFolderRaw(projectName, rel, wikiDir, agentReadWikiDir);
+            var folder = BuildWikiFolderRaw(projectName, rel, wikiDir, agentReadWikiDir, stewardship);
             if (folder != null) folders[rel] = folder;
         }
 
@@ -1637,7 +1643,8 @@ public class ProjectDocsService
         ConcurrentDictionary<string, (long Mtime, long Size, string? Title, string[] Tags, string? TaggingStatus)> titleCache,
         IReadOnlyDictionary<string, IReadOnlyList<string>> folderOrderByParent,
         IReadOnlyDictionary<string, IReadOnlyList<string>> fileOrderByParent,
-        IReadOnlyDictionary<string, string[]> registeredWorkbenchTags)
+        IReadOnlyDictionary<string, RegisteredWorkbenchEntry> registeredWorkbenches,
+        Func<string, WikiPageStewardship> stewardship)
     {
         var nodes = new List<WikiTreeNode>();
 
@@ -1649,7 +1656,7 @@ public class ProjectDocsService
             if (IsWikiAppPath(subRel)) continue; // docs/app/ is code contract, not a wiki page
             var children = BuildTreeNodes(
                 sub, docsRoot, metadataByRelPath, titleCache, folderOrderByParent,
-                fileOrderByParent, registeredWorkbenchTags);
+                fileOrderByParent, registeredWorkbenches, stewardship);
             if (children.Count == 0) continue; // prune empty folders
             var rel = Path.GetRelativePath(docsRoot, sub.FullName).Replace('\\', '/');
             nodes.Add(new WikiTreeNode(
@@ -1674,7 +1681,7 @@ public class ProjectDocsService
             var title = facts.Title
                 ?? StripOrderPrefix(Path.GetFileNameWithoutExtension(file.Name));
             metadataByRelPath.TryGetValue(rel, out var metadata);
-            var isWorkbenchEntry = registeredWorkbenchTags.TryGetValue(rel, out var descriptorTags);
+            var isWorkbenchEntry = registeredWorkbenches.TryGetValue(rel, out var workbenchEntry);
             nodes.Add(new WikiTreeNode(
                 file.Name, title, rel, type, [], metadata,
                 BuildClassification(
@@ -1686,8 +1693,9 @@ public class ProjectDocsService
                     isWorkbenchEntry ? "workbench" : null),
                 // A Dossier entry page is tagged by its descriptor, an article
                 // by its own front matter; both reach the tree the same way.
-                isWorkbenchEntry ? descriptorTags! : facts.Tags,
-                isWorkbenchEntry ? null : facts.TaggingStatus));
+                isWorkbenchEntry ? workbenchEntry!.Tags : facts.Tags,
+                isWorkbenchEntry ? null : facts.TaggingStatus,
+                stewardship(rel)));
         }
 
         var dirRel = Path.GetRelativePath(docsRoot, dir.FullName).Replace('\\', '/');
@@ -1871,7 +1879,12 @@ public class ProjectDocsService
                     ClassificationSupersededBy: JsonString(classification, "supersededBy"),
                     ClassificationType: JsonString(classification, "type"),
                     ClassificationAnalyzedAt: JsonString(classification, "analyzedAt"),
-                    AgentReads: _agentReads.Read(agentReadWikiDir, sourceRel, agentReads));
+                    AgentReads: _agentReads.Read(agentReadWikiDir, sourceRel, agentReads),
+                    Kind: JsonString(root, "kind"),
+                    Owner: JsonString(root, "owner"),
+                    Contributors: root.TryGetProperty("contributors", out var contributors)
+                        ? WikiPageStewardshipResolver.PersonaIds(contributors)
+                        : null);
                 index[sourceRel] = metadata;
             }
             catch (Exception __ex)
@@ -1894,6 +1907,34 @@ public class ProjectDocsService
 
         return index;
     }
+
+    /// <summary>
+    /// Kind, owner and contributors per page (AGT-4786), resolved once per
+    /// cache fill from the Dossier descriptors, the sidecars and the Wiki page
+    /// rules, and shared by the tree and the folder views.
+    /// </summary>
+    private Func<string, WikiPageStewardship> BuildStewardshipIndex(
+        string wikiDir,
+        IReadOnlyDictionary<string, WikiTreeMetadata> metadata,
+        IReadOnlyDictionary<string, RegisteredWorkbenchEntry> workbenches)
+    {
+        var resolver = new WikiPageStewardshipResolver(
+            WikiPageRules.Load(wikiDir),
+            id => _personas?.Find(id)?.Descriptor.Title);
+        var resolved = new Dictionary<string, WikiPageStewardship>(StringComparer.OrdinalIgnoreCase);
+        return relPath =>
+        {
+            if (resolved.TryGetValue(relPath, out var known)) return known;
+            var page = resolver.Resolve(
+                relPath,
+                metadata.GetValueOrDefault(relPath),
+                workbenches.GetValueOrDefault(relPath)?.Stewardship);
+            resolved[relPath] = page;
+            return page;
+        };
+    }
+
+    private sealed record RegisteredWorkbenchEntry(string[] Tags, WikiDossierStewardship Stewardship);
 
     private static WikiTreeMetadata AgentReadOnlyMetadata(WikiAgentReads reads) => new(
         DocumentMode: null,
@@ -2011,11 +2052,12 @@ public class ProjectDocsService
     /// with the descriptor's tag ids. This is the registry half of page-type
     /// derivation, keeps the Wiki tree's eye icon aligned with Explorer and the
     /// Workbench tab, and lets a Dossier entry page answer the same area / tag
-    /// filter as a Markdown article (AGT-2803).
+    /// filter as a Markdown article (AGT-2803). Each entry also carries the
+    /// kind, owner and contributors the descriptor records (AGT-4786).
     /// </summary>
-    private static IReadOnlyDictionary<string, string[]> LoadRegisteredWorkbenchTags(string docsRoot)
+    private static IReadOnlyDictionary<string, RegisteredWorkbenchEntry> LoadRegisteredWorkbenchEntries(string docsRoot)
     {
-        var entries = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        var entries = new Dictionary<string, RegisteredWorkbenchEntry>(StringComparer.OrdinalIgnoreCase);
         foreach (var descriptor in Directory.EnumerateFiles(docsRoot, "workbench.json", SearchOption.AllDirectories))
         {
             try
@@ -2038,7 +2080,8 @@ public class ProjectDocsService
                         .Distinct(StringComparer.Ordinal)
                         .ToArray()
                     : [];
-                entries[Path.GetRelativePath(docsRoot, full).Replace('\\', '/')] = tags;
+                entries[Path.GetRelativePath(docsRoot, full).Replace('\\', '/')] =
+                    new RegisteredWorkbenchEntry(tags, WikiDossierStewardship.Read(json.RootElement));
             }
             catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
             {
@@ -2832,7 +2875,8 @@ public class ProjectDocsService
         string projectName,
         string? relPath,
         string? wikiRootOverride = null,
-        string? agentReadWikiRootOverride = null)
+        string? agentReadWikiRootOverride = null,
+        Func<string, WikiPageStewardship>? stewardship = null)
     {
         var baseDir = wikiRootOverride == null ? ResolveBaseDir(projectName) : null;
         if (wikiRootOverride == null && baseDir == null) return null;
@@ -2906,7 +2950,8 @@ public class ProjectDocsService
                 ChildCount: null,
                 Classification: ReadPageClassification(file.FullName, fileRel),
                 UpdatedAtSource: updated.Source,
-                AgentReads: ReadPageAgentReads(agentReadRoot, fileRel, file.FullName + ".meta.json")));
+                AgentReads: ReadPageAgentReads(agentReadRoot, fileRel, file.FullName + ".meta.json"),
+                Stewardship: stewardship?.Invoke(fileRel)));
         }
 
         // Same saved category and document drag-orders as the tree. Unlisted
@@ -3528,7 +3573,12 @@ public record WikiTreeMetadata(
     string? ClassificationSupersededBy = null,
     string? ClassificationType = null,
     string? ClassificationAnalyzedAt = null,
-    WikiAgentReads? AgentReads = null);
+    WikiAgentReads? AgentReads = null,
+    // Raw sidecar stewardship fields (AGT-4786). The API shows the resolved
+    // values on the node's Stewardship instead, so these stay internal.
+    [property: System.Text.Json.Serialization.JsonIgnore] string? Kind = null,
+    [property: System.Text.Json.Serialization.JsonIgnore] string? Owner = null,
+    [property: System.Text.Json.Serialization.JsonIgnore] IReadOnlyList<string>? Contributors = null);
 
 /// <summary>
 /// Curation classification of one wiki page, projected onto tree and folder
@@ -3561,7 +3611,10 @@ public record WikiTreeNode(
     // Page nodes only (AGT-2803): area and facet tag ids, read from the
     // article's front matter or, for a Dossier entry page, from its descriptor.
     string[]? Tags = null,
-    string? TaggingStatus = null);
+    string? TaggingStatus = null,
+    // Page nodes only (AGT-4786): kind, owner and contributors, resolved from
+    // the Dossier descriptor, the sidecar and the Wiki page rules.
+    WikiPageStewardship? Stewardship = null);
 
 /// <summary>
 /// Prunes a wiki tree to the pages that satisfy an area / tag filter. A folder
@@ -3853,7 +3906,9 @@ public record WikiFolderChild(
     // "git" for the last commit's author date; "mtime" only when no commit
     // exists for the page (typically a new, untracked local file).
     string? UpdatedAtSource = null,
-    WikiAgentReads? AgentReads = null);
+    WikiAgentReads? AgentReads = null,
+    // Page rows only (AGT-4786): same values as the tree node.
+    WikiPageStewardship? Stewardship = null);
 
 // ---- Wiki home (curated landing sections) ----
 
