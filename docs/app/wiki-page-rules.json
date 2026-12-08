@@ -1,7 +1,7 @@
 {
   "$schema": "./schemas/wiki-page-rules.schema.json",
   "schemaVersion": 1,
-  "description": "Owner and kind of Wiki pages by folder (Owner decision E16, AGT-4786). Paths are relative to docs/; '*' stands for one folder. The rule with the most segments wins. A page's .meta.json sidecar overrides both, and a Dossier entry page reads its workbench.json first. Pages no kind rule matches stay unset; pages no owner rule matches take defaultOwner. Owners are persona ids of backend/Policies/personas.",
+  "description": "Owner and kind of Wiki pages by folder (Owner decision E16, AGT-4786). Paths are relative to docs/; '*' stands for one folder. The rule with the most segments wins. A page's .meta.json sidecar overrides both, and a Dossier entry page reads its workbench.json first. Pages no kind rule matches stay unset; pages no owner rule matches take defaultOwner. Owners are persona ids of backend/Policies/personas. The areas/<area-id> owners are the area persona that owns the area's Guide (Owner decision E18, AGT-4789).",
   "defaultOwner": "documentation-editor",
   "owners": [
     { "path": "operations", "owner": "operations-warden" },
@@ -14,7 +14,16 @@
     { "path": "concepts", "owner": "product-manager" },
     { "path": "system/architecture", "owner": "chief-of-staff" },
     { "path": "system/cli", "owner": "reliability-engineer" },
-    { "path": "system/common-problems", "owner": "reliability-engineer" }
+    { "path": "system/common-problems", "owner": "reliability-engineer" },
+    { "path": "areas/execution-and-runner", "owner": "reliability-engineer" },
+    { "path": "areas/delivery-chain", "owner": "fleet-operator" },
+    { "path": "areas/gates-and-review", "owner": "quality-lead" },
+    { "path": "areas/observation", "owner": "reliability-engineer" },
+    { "path": "areas/task-and-board-ui", "owner": "queue-keeper" },
+    { "path": "areas/dossiers-and-documentation", "owner": "documentation-editor" },
+    { "path": "areas/websites", "owner": "product-manager" },
+    { "path": "areas/retention", "owner": "operations-warden" },
+    { "path": "areas/token-economy", "owner": "cost-controller" }
   ],
   "kinds": [
     { "path": "*/common-problems", "kind": "guide" },
