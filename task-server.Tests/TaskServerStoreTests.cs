@@ -1266,6 +1266,38 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         Assert.DoesNotContain(audit, item => item.Action == "runner-environment-broken");
     }
 
+    /// <summary>
+    /// AGT-4822: an invalid definition on the card's own branch parks the card
+    /// on the first release with its own cause and continue-round recovery. It
+    /// never enters the host's environment budget, and a replay is idempotent.
+    /// </summary>
+    [Fact]
+    public async Task Invalid_card_definition_parks_on_first_release_as_a_card_fault_not_a_host_failure()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        var run = claim.Run!.RunId;
+        var release = new LeaseReleaseRequest("runner-a", "instance-a", claim.Lease!.LeaseId,
+            claim.Lease.Fence, ProjectDefinitionIssueText.CardDefinitionInvalid,
+            Detail: "stages[4] (line 254) [stage-invalid] Each stage must bind a distinct command");
+        Assert.Equal("released", (await store.ReleaseLeaseAsync(run, release, "runner-a", default)).Status);
+
+        var restarted = Store(temp.Path);
+        await restarted.InitializeAsync();
+        Assert.Equal("released", (await restarted.ReleaseLeaseAsync(run, release, "runner-a", default)).Status);
+        Assert.Equal("5e-escalated", (await restarted.GetTaskAsync(project.ProjectId, task.TaskId, default))!.State);
+        Assert.Empty(await restarted.ListRunnerInfrastructureFailuresAsync(default));
+        var audit = await restarted.ListAuditAsync(0, default);
+        var parked = Assert.Single(audit, item => item.Action == ProjectDefinitionIssueText.CardDefinitionInvalid);
+        Assert.Contains("send a continue round", parked.DetailJson);
+        Assert.Contains("[stage-invalid]", parked.DetailJson);
+        Assert.DoesNotContain(audit, item => item.Action == "runner-environment-broken");
+    }
+
     [Theory]
     [InlineData("continuation-base-missing")]
     [InlineData("continuation-base-moved")]

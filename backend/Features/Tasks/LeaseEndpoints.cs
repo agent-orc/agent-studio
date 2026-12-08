@@ -44,6 +44,12 @@ public static class LeaseEndpoints
     /// without waiting. Returns null and the current holder when another writer
     /// already holds the mark for this card. Dispose the result to release it.
     /// </summary>
+    /// <summary>Escalation reason of a <c>card-definition-invalid</c> release: the runner's issue text plus the recovery.</summary>
+    internal static string CardDefinitionInvalidReason(string? detail)
+        => $"{ProjectDefinitionIssueText.CardDefinitionInvalid}: "
+           + (string.IsNullOrWhiteSpace(detail) ? ProjectDefinitionIssueText.InvalidPrefix + "." : detail.Trim().TrimEnd('.') + ".")
+           + " " + ProjectDefinitionIssueText.CardDefinitionRecovery;
+
     internal static IDisposable? TryEnterCardAdmission(TaskInfo card, string holder, out string? currentHolder)
     {
         var keys = CardAdmissionKeys(card);
@@ -403,6 +409,20 @@ public static class LeaseEndpoints
                         if (moved.Status is not (MoveJobStatus.Success or MoveJobStatus.SourceStateMismatch))
                             return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
                                 title: "Unable to park the incompatible project definition.", detail: moved.Message);
+                    }
+                    if (task is { State: TaskStates.Progress }
+                        && route == RemoteLeaseReleaseRoute.CardDefinitionInvalid)
+                    {
+                        // AGT-4822: a card-content fault. No budget record, so
+                        // the host's environment health is not charged for it.
+                        var moved = await humanReviewEscalation.EscalateAsync(
+                            task.Id, task.WatchPath, task.ProjectName,
+                            HumanReviewEscalationCategories.CardDefinitionInvalid,
+                            CardDefinitionInvalidReason(req.Detail),
+                            ct, releaseWrite, expectedSourceState: TaskStates.Progress);
+                        if (moved.Status is not (MoveJobStatus.Success or MoveJobStatus.SourceStateMismatch))
+                            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                                title: "Unable to park the card's invalid project definition.", detail: moved.Message);
                     }
                     if (task is { State: TaskStates.Progress }
                         && route == RemoteLeaseReleaseRoute.ContinuationBaseUnavailable)

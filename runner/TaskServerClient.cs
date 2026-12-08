@@ -2174,6 +2174,31 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         _hostAcceptedWork.TryRemove(taskKey, out _);
     }
 
+    /// <summary>
+    /// Best-effort diagnostic event on the card's runner-event journal, which
+    /// the card timeline reads. The durable Task Server records the same text
+    /// through the shipped log line instead. A failed write is logged, never thrown.
+    /// </summary>
+    public async Task RecordRunnerDiagnosticAsync(string taskKey, RunLeaseInfoDto lease, string code,
+        string message, Action<string>? log, CancellationToken ct)
+    {
+        if (_useV1) return;
+        try
+        {
+            await PostJsonWithoutResponseAsync(
+                "/api/runner/events",
+                new RunnerEventIngestRequest(
+                    taskKey, "diagnostic", DateTime.UtcNow, message, lease.RunnerId, lease.LeaseId,
+                    lease.FencingToken, $"{code}:{lease.AttemptId ?? lease.LeaseId}", Severity: "warning", Code: code),
+                ct);
+        }
+        catch (Exception ex) when (ex is TaskServerException or HttpRequestException or TaskCanceledException
+                                       && !ct.IsCancellationRequested)
+        {
+            log?.Invoke($"runner-diagnostic-event-failed task={taskKey} code={code}: {ex.Message}");
+        }
+    }
+
     public async Task<LogIngestResponse?> IngestLogsAsync(LogIngestRequest req, CancellationToken ct)
     {
         if (!_useV1)

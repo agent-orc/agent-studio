@@ -2118,10 +2118,11 @@ public sealed partial class TaskServerStore
                 ?? throw new KeyNotFoundException("Run lease was not found.");
             ValidateLeaseReference(lease, request.RunnerId, request.InstanceId, request.LeaseId, request.Fence);
             var definitionRefusal = ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(request.Outcome);
-            if (definitionRefusal && lease.Status == "released"
+            var cardDefinitionRefusal = ProjectDefinitionCompatibilityPolicy.ParksCardDefinitionRelease(request.Outcome);
+            if ((definitionRefusal || cardDefinitionRefusal) && lease.Status == "released"
                 && string.Equals((string?)await ScalarAsync(connection,
                     "SELECT status FROM runs WHERE id = $run;", ct, transaction, ("$run", runId)),
-                    ProjectDefinitionIssueText.Incompatibility, StringComparison.Ordinal))
+                    request.Outcome, StringComparison.Ordinal))
             {
                 released = lease;
                 return;
@@ -2147,6 +2148,9 @@ public sealed partial class TaskServerStore
             var continuationBaseUnavailable = taskInProgress
                 && ContinuationBaseReasons.IsUnavailable(request.Outcome);
             var incompatibleDefinition = taskInProgress && definitionRefusal;
+            // AGT-4822: a card-content fault parks at once and never enters
+            // runner_infrastructure_failures, the host's environment budget.
+            var invalidCardDefinition = taskInProgress && cardDefinitionRefusal;
             var diagnostic = (request.Detail ?? request.Outcome).Replace('\r', ' ').Replace('\n', ' ').Trim();
             if (diagnostic.Length > 1000) diagnostic = diagnostic[..1000];
             var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
@@ -2180,7 +2184,7 @@ public sealed partial class TaskServerStore
                 await ExecuteAsync(connection,
                     "DELETE FROM runner_infrastructure_failures WHERE task_id = $task;",
                     ct, transaction, ("$task", lease.TaskId));
-            var targetState = incompatibleDefinition || continuationBaseUnavailable || (infrastructureFailure
+            var targetState = incompatibleDefinition || invalidCardDefinition || continuationBaseUnavailable || (infrastructureFailure
                 && attempts >= Math.Clamp(_options.RunnerInfrastructureFailureBudget, 1, 20))
                 ? "5e-escalated" : "2-ready";
             await ExecuteAsync(connection, """
@@ -2240,6 +2244,20 @@ public sealed partial class TaskServerStore
                     JsonSerializer.Serialize(evidence), ct);
                 await AppendLifecycleEventAsync(connection, transaction, runId, lease.TaskId,
                     request.Fence, "runner.project-definition.incompatible", evidence, ct);
+            }
+            else if (invalidCardDefinition)
+            {
+                var evidence = new
+                {
+                    category = ProjectDefinitionIssueText.CardDefinitionInvalid,
+                    reasonCode = ProjectDefinitionIssueText.CardDefinitionInvalid,
+                    detail = diagnostic,
+                    recoveryHint = ProjectDefinitionIssueText.CardDefinitionRecovery,
+                };
+                await AuditAsync(connection, transaction, actorId, request.Outcome, "task", lease.TaskId,
+                    JsonSerializer.Serialize(evidence), ct);
+                await AppendLifecycleEventAsync(connection, transaction, runId, lease.TaskId,
+                    request.Fence, "runner.card-definition.invalid", evidence, ct);
             }
             else if (continuationBaseUnavailable)
             {
