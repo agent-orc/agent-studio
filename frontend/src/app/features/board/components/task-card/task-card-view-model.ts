@@ -1247,6 +1247,32 @@ export function buildPhaseBadge(
   return { label, tone: pill.tone, tooltip: pill.tooltip };
 }
 
+/** AGT-4727: the brief check chip of a card. */
+export interface BriefCheckBadge { label: string; tone: 'running' | 'warning'; tooltip: string; }
+
+/**
+ * The brief check holds a Ready card while it runs ("Brief check"), and a card
+ * whose check found problems shows them until the brief is revised or the
+ * card is released. Other verdicts need no chip; the card detail shows them.
+ */
+export function buildBriefCheckBadge(job: TaskInfo): BriefCheckBadge | null {
+  const check = job.briefCheck;
+  if (!check) return null;
+  if ((check.status === 'pending' || check.status === 'running') && job.state === TaskState.Ready)
+    return {
+      label: 'Brief check', tone: 'running',
+      tooltip: 'The brief check reads the summary and the brief before the run. The card runs anyway if the check fails or takes longer than five minutes.',
+    };
+  if (check.status === 'findings' && (job.state === TaskState.Preparation || job.state === TaskState.Ready)) {
+    const count = check.findingCount ?? check.findings?.length ?? 0;
+    return {
+      label: count === 1 ? '1 brief finding' : `${count} brief findings`, tone: 'warning',
+      tooltip: 'The brief check found problems in the brief. Open the card to read them, revise the brief, or run it anyway.',
+    };
+  }
+  return null;
+}
+
 export interface ExecutionBadge { label: string; tone: 'running' | 'failed' | 'noop' | 'blocked' | 'needs-input' | 'stopped'; }
 
 export function buildExecutionBadge(job: TaskInfo): ExecutionBadge | null {

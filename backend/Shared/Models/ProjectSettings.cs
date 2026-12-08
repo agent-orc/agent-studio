@@ -253,6 +253,15 @@ public record ProjectSettings
     public bool? IntakeEnabled { get; init; }
 
     /// <summary>
+    /// AGT-4727: the brief check that runs when a card enters Ready. Null uses
+    /// the defaults of <see cref="BriefCheckSetting"/>: on, Codex
+    /// <c>gpt-6.2-sol</c> with thinking <c>medium</c>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public BriefCheckSetting? BriefCheck { get; init; }
+
+    /// <summary>
     /// F35: per-lane sort strategy override. Map of lane key
     /// (<see cref="TaskStates.Backlog"/> .. <see cref="TaskStates.Archive"/>)
     /// to a strategy id from <see cref="LaneSortStrategies"/>. Null or a
@@ -695,6 +704,20 @@ public sealed record ModelSelectionOverride
 }
 
 public sealed record NonBlockingReviewerSetting(string CliType, string Model, string? ThinkingLevel = null);
+
+/// <summary>Project setting of the brief check (AGT-4727). A null field uses its default.</summary>
+public sealed record BriefCheckSetting(bool? Enabled = null, string? CliType = null, string? Model = null,
+    string? ThinkingLevel = null)
+{
+    public const string DefaultCliType = CliTypes.Codex;
+    public const string DefaultModel = AgentStudio.TaskServer.Contracts.CodexCliRelease.Gpt62Sol;
+    public const string DefaultThinkingLevel = "medium";
+
+    public bool EffectiveEnabled => Enabled != false;
+    public string EffectiveCliType => string.IsNullOrWhiteSpace(CliType) ? DefaultCliType : CliType.Trim();
+    public string EffectiveModel => string.IsNullOrWhiteSpace(Model) ? DefaultModel : Model.Trim();
+    public string EffectiveThinkingLevel => string.IsNullOrWhiteSpace(ThinkingLevel) ? DefaultThinkingLevel : ThinkingLevel.Trim();
+}
 
 public record PipelineStepSetting
 {

@@ -122,6 +122,7 @@ internal static class CapacityClaimability
                 && !RetiredContainerTask.IsRetired(task) && !TaskSlugs.IsHumanDecisionNeeded(task.Id)
                 && BuildProfileGate.AllowsAutoPickup(project.BuildProfile)
                 && (!project.IntakeEnabled.GetValueOrDefault() || task.Phase == LifecyclePhases.IntakePassed)
+                && !BriefCheckGate.Holds(task)
             : RemoteDispatchEligibility.IsAssignedAndRunnable(task, project, host.Id, host.Name, references, integration)))
             blocks.Add(new("dispatch-rule", "Current pickup eligibility rejects this card"));
         if (dispatch is { Admit: false })

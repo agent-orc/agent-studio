@@ -1554,6 +1554,15 @@ builder.Services.AddSingleton<IntakeRunner>();
 builder.Services.AddSingleton<IAiOperatorEffect, IntakeRoutingEffect>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<IntakeHostedService>();
+// AGT-4727: the brief check on every entry into Ready. The entry hook writes a
+// pending record only while the worker runs; BriefCheck:Enabled=false turns
+// the check off on this host.
+builder.Services.AddSingleton<BriefCheckEntry>();
+builder.Services.AddSingleton<BriefCheckRunner>();
+builder.Services.AddSingleton<BriefCheckService>();
+builder.Services.AddSingleton<IAiOperatorEffect, BriefCheckRoutingEffect>();
+if (!publicDemoExecutionProfile)
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<BriefCheckService>());
 builder.Services.AddSingleton<AgentStudio.Pipeline.StudioRuntimeReaders>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<AgentStudio.Pipeline.RuntimeCompatibilityStartupCheck>();
