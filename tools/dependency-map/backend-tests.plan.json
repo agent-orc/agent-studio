@@ -166,8 +166,8 @@
         "update-service",
         "retention"
       ],
-      "files": 149,
-      "lines": 44747,
+      "files": 148,
+      "lines": 44701,
       "tests": 1338,
       "externAliases": [
         "OperationsServerAssembly",
@@ -248,8 +248,8 @@
       "projectFile": "backend.Tests/Support/OrchestratorApi.Support.Tests.csproj",
       "assemblyName": "OrchestratorApi.Support.Tests",
       "areas": [],
-      "files": 31,
-      "lines": 2802,
+      "files": 32,
+      "lines": 2848,
       "tests": 0,
       "externAliases": []
     }
@@ -4772,13 +4772,13 @@
       "reason": "used by support file backend.Tests/Fixtures/TestHost/TestHostFactory.cs"
     },
     {
-      "path": "backend.Tests/Operations/Fixtures/TestHost/LowCostPasswordHashes.cs",
-      "project": "Operations",
-      "target": "backend.Tests/Operations/Fixtures/TestHost/LowCostPasswordHashes.cs",
+      "path": "backend.Tests/Support/Fixtures/TestHost/LowCostPasswordHashes.cs",
+      "project": "Support",
+      "target": "backend.Tests/Support/Fixtures/TestHost/LowCostPasswordHashes.cs",
       "area": "Security",
       "score": 1,
       "lines": 46,
-      "reason": "Security (Operations) has 100 % of feature-area references"
+      "reason": "helper used by Operations, Orchestration, Tasks"
     },
     {
       "path": "backend.Tests/Support/Fixtures/TestHost/OrderOverrideTestCaseOrderer.cs",
