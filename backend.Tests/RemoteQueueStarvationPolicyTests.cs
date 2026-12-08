@@ -327,6 +327,81 @@ public sealed class RemoteQueueStarvationPolicyTests
         Assert.DoesNotContain("causes= ", warning, StringComparison.Ordinal);
     }
 
+    // AGT-4815: on 8 December the starvation record named only AGT-4797 while
+    // AGT-4813 and AGT-4814 waited claimable behind two refused head cards.
+    [Fact]
+    public void Evaluate_names_the_skipped_cards_while_a_claimable_card_waits_behind_them()
+    {
+        var (tasks, references) = PassedOverLane(claimableWaitingMinutes: 5);
+
+        var snapshot = RemoteQueueStarvationPolicy.Evaluate(Now, TimeSpan.FromMinutes(30), tasks,
+            _ => RemoteSettings(), references, [Runner(16, 0, lastClaimMinutesAgo: 1)]);
+
+        Assert.True(snapshot.Active);
+        Assert.False(snapshot.ClaimProgressStalled);
+        Assert.Equal(["AGT-4797", "AGT-4791"], snapshot.ClaimSkippedTaskKeys);
+        var claimable = Assert.Single(snapshot.Items, item => item.TaskKey == "AGT-4813");
+        Assert.False(claimable.ClaimSkipped);
+        Assert.Equal(["AGT-4797", "AGT-4791"], claimable.WaitsBehind);
+        Assert.False(Assert.Single(snapshot.Items, item => item.TaskKey == "AGT-4800").ClaimSkipped);
+        var causes = RemoteQueueStarvationCauses.Describe(snapshot.Items);
+        Assert.Contains("AGT-4797: skipped by the claim, linked-integration-conflict: The linked integration conflict is owned by card repair-integration-delivery-for-agt-4797.",
+            causes, StringComparison.Ordinal);
+        Assert.Contains("AGT-4791: skipped by the claim, lease-acquire-refused: Lease acquire refused: Held:",
+            causes, StringComparison.Ordinal);
+        Assert.Contains("AGT-4813: claimable, not offered while the claim skips AGT-4797, AGT-4791",
+            causes, StringComparison.Ordinal);
+
+        var logger = new CapturingLogger();
+        var watchdog = new RemoteQueueStarvationWatchdog(null!, null!, null!, new ConfigurationBuilder().Build(), logger);
+        watchdog.PublishLogTransition(new RemoteQueueStarvationSnapshot(), snapshot, Now);
+        Assert.Contains("skippedTasks=AGT-4797,AGT-4791",
+            Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning).Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(16, 1)]
+    [InlineData(0, 5)]
+    public void Evaluate_does_not_mark_skipped_cards_without_free_slots_or_a_waiting_claimable_card(
+        int availableSlots, int claimableWaitingMinutes)
+    {
+        var (tasks, references) = PassedOverLane(claimableWaitingMinutes);
+
+        var snapshot = RemoteQueueStarvationPolicy.Evaluate(Now, TimeSpan.FromMinutes(30), tasks,
+            _ => RemoteSettings(), references, [Runner(availableSlots, 0, lastClaimMinutesAgo: 1)]);
+
+        Assert.Empty(snapshot.ClaimSkippedTaskKeys);
+        Assert.All(snapshot.Items, item => Assert.False(item.ClaimSkipped));
+        Assert.DoesNotContain(snapshot.Items, item => item.TaskKey == "AGT-4813");
+        Assert.Equal(["AGT-4791", "AGT-4797", "AGT-4800"], snapshot.Items.Select(item => item.TaskKey).Order(StringComparer.Ordinal));
+    }
+
+    private static (TaskInfo[] Tasks, TaskReferenceIndex References) PassedOverLane(int claimableWaitingMinutes)
+    {
+        TaskInfo Card(string key, int order, int waitingMinutes, RemoteDispatchRejection? rejection = null)
+            => ReadyTask(waitingMinutes) with { Id = key.ToLowerInvariant(), Key = key, Order = order, RemoteDispatchRejection = rejection };
+        TaskInfo[] tasks =
+        [
+            Card("AGT-4797", 10, 400, new RemoteDispatchRejection
+            {
+                Code = "linked-integration-conflict",
+                Reason = "The linked integration conflict is owned by card repair-integration-delivery-for-agt-4797.",
+            }),
+            Card("AGT-4791", 20, 25, new RemoteDispatchRejection
+            {
+                Code = "lease-acquire-refused",
+                Reason = "Lease acquire refused: Held: The linked integration conflict is waiting for its fenced resolution.",
+            }),
+            // A transient refusal is not skipped as durable.
+            Card("AGT-4800", 30, 3, new RemoteDispatchRejection
+            {
+                Code = "lease-acquire-refused", Reason = "Lease acquire refused: Invalid: TaskKey and RunnerId are required.",
+            }),
+            Card("AGT-4813", 620, claimableWaitingMinutes),
+        ];
+        return (tasks, TaskReferenceIndex.Build(tasks));
+    }
+
     private static TaskInfo ReadyTask(int waitingMinutes) => new()
     {
         Id = "task-1",

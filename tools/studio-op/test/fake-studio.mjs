@@ -197,6 +197,14 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         applyDigest: 'frozen-request-digest',
       });
 
+    // AGT-4746: a direct step route change answers its undo id and each step's previous route.
+    if (method === 'POST' && /^\/api\/projects\/[^/]+\/step-routes$/.test(path))
+      return send(200, { id: body.dryRun ? null : 'sr-0123456789ab', dryRun: Boolean(body.dryRun), modelAcceptanceWarnings: [],
+        route: { cli: body.cliType, model: body.model, thinking: body.thinkingLevel, pin: body.pinMode },
+        steps: (body.steps ?? []).map(stepId => ({ pipelineType: 'task', stepId,
+          before: { cliType: null, model: null, thinkingLevel: null, pinMode: 'preference' },
+          after: { cliType: body.cliType, model: body.model, thinkingLevel: body.thinkingLevel, pinMode: body.pinMode } })) });
+
     if (method === 'GET' && /^\/api\/operator\/preflight\/(restart|deploy)$/.test(path))
       return preflightBlockers.length
         ? send(409, { operation: path.split('/').pop(), allowed: false, blockers: preflightBlockers })

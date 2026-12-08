@@ -211,7 +211,7 @@ one level, stored in Studio, not in code
 
 | Level | What happens |
 |---|---|
-| `free` | Runs at once and is audited. Defaults: create, edit, move, requeue, steer, archive, route or model, prompt append, accept with green evidence, review step models, gate rerun, host drain and resume, service restart, stage deploy with full gate evidence, Dossier create, publish, set and move (archiving a Dossier included). |
+| `free` | Runs at once and is audited. Defaults: create, edit, move, requeue, steer, archive, route or model, prompt append, accept with green evidence, review step models, provider preference, gate rerun, host drain and resume, service restart, stage deploy with full gate evidence, Dossier create, publish, set and move (archiving a Dossier included). |
 | `click` | Waits until you approve it with a click in Studio. Defaults: accept override without green evidence, archive of a card with unintegrated delivery, production promote, host configuration and certificates. |
 | `second-factor` | Waits until you approve it with your second factor. Defaults: secrets, keys, access, exposure, data deletion, history rewrite, gate bypass, host enrollment, grants, changing a level, deploy blocker override. |
 
@@ -298,11 +298,13 @@ named cards at the head of Ready.
 | `continue KEY FILE [LEVEL] [CLI] [MODEL]` | Read the file and submit a round. Also accepts the existing `--prompt-file`, `--thinking`, `--cli` and `--model` options. Reports the actual server status: queued to Ready, started, or saved. |
 | `move LANE KEY...` | Move cards sequentially. Lane names such as `ready` and full states such as `2-ready` work. The existing `move KEY LANE` spelling also works. Use `accept` for completion. |
 | `top KEY... [--project NAME]` | Put the cards first in their project's Ready queue in the given order. Cards outside Ready first move there with individually fenced moves (`targetIndex: 0`). If the queue does not then start with the named cards, `top` sends the whole lane in the new order to `POST /api/tasks/reorder`, as a drag and drop on the board does. This places every card in that lane. `top` then reads the queue back. It prints each card's position and exits 1 with `top-not-applied`, naming the actual positions, unless the named cards lead their project's queue in the given order. Cards of different projects each lead their own project. The guarantee is the claim order, not the next start: the claim still skips a head card that cannot run yet, such as one waiting for a dependency. |
-| `route CLI MODEL LEVEL KEY --host HOST --project PROJECT` | Preview a single atomic card route change for Owner confirmation. |
+| `route CLI MODEL LEVEL KEY... [--project NAME] [--pin-mode hard\|preference] [--dry-run] [--reason TEXT]` | Pin the route of each card that is not running with one `PUT /api/tasks/{key}/route` per card (attention and `If-Match` as for every card write). The pin mode defaults to `hard`. Studio refuses a running card with `card-running` (exit 6) and the card keeps the route its run started with; the other cards are still routed, every card is reported, and the first refusal decides the exit code. Studio records each change on the card timeline (`route_changed`, previous and new value); `route` appends one `did` entry per project to the operator log. `--dry-run` reads the cards and prints the change without writing it, marking cards in Progress as refused. `--dry-run --host HOST --project NAME` with one key previews a scoped route request instead, which `routing apply` redeems. |
+| `prompt append KEY... --file SECTION.md [--project NAME]` | Append the section to the prompt of each card that is not running (`POST /api/tasks/{key}/prompt/append`). A card whose prompt already holds the section's first non-blank line as a line of its own is skipped (`appended: false`), so a rerun changes nothing. A running card is refused with `card-running` (exit 6). Studio records the brief change on the card timeline (`brief_changed`). An empty section exits 2 before any request; a section holds at most 64 KiB. |
+| `reroute CLI MODEL LEVEL KEY... [--project NAME]` | Change the CLI, model and reasoning level of unclaimed cards (for example in Backlog or Ready) with two fenced writes per card: `PUT /api/tasks/{card}/cli-type`, then `PUT /api/tasks/{card}/model` with the level. Studio refuses a claimed card with 409. Unlike `route`, it sets no pin and writes no timeline or operator log entry of its own. |
 | `depends KEY [DEP...]` | Replace dependencies, preserving the other reference relations; no DEP clears the list. |
 | `accept KEY...` | Apply the green-evidence check below, then request completion. An existing card with red or missing review evidence returns `accept-refused` and exits 7. `accept --batch FILE` takes no key; see [Override batches](#override-batches). |
 | `accept-with-reason KEY "reason"` | Submit `operatorOverride: true` and the written reason to the completion route. The server decides authority and may refuse, including when Owner approval is required. |
-| `create FILE` | Create the JSON array below in Backlog, resolve local ids to stable keys, set all dependencies and relations, then promote and order each project's cards in Ready. A rerun of the same file reuses the cards an interrupted run left behind (see below). A card's optional `summary` (at most 1,000 characters) is sent with its create. |
+| `create FILE` | Create the JSON array below in Backlog, resolve local ids to stable keys, set all dependencies and relations, then promote and order each project's cards in Ready. Prints `localId -> KEY Ready` per card. A rerun of the same file reuses the cards an interrupted run left behind (see below). A card's optional `summary` (at most 1,000 characters) is sent with its create. |
 | `quota` | Per-subscription window used percent, reset time and reading status from `/api/operator/capacity` (also available as cached readings to project-scoped tokens). Missing readings stay unknown. |
 | `queue [--project NAME]` | Ready in dispatch order with the reason each card is not claimed now. Reads `GET /api/tasks/ready-queue`, `GET /api/operator/coding-capacity` and [`GET /api/operator/claim-decisions`](../operator-api.md#claim-decisions) in parallel, three calls for the whole queue. Header lines read `project NAME: limit USED of LIMIT (KEYS); slots USED/TOTAL used, FREE free, N admissible; ready R, claimable C` and `runner NAME: FREE free of TOTAL (USED used, N admissible)`. Each card line reads `POSITION KEY MODEL LEVEL CLASS[@RUNNER]: REASON`, with `(xN)` for a refusal repeated N times and `[+N]` when more reasons apply (JSON lists all under `reasons`). Classes: `dependency`, `parked` (an operator park with who, when and why, or a decision-lane park), `pending-completion`, `earlier-run-leased`, `overlap`, `project-limit`, `capability` (host capability or model acceptance), `quota`, `refused` (another claim refusal code), `dispatch-rule`, `admission`, `slot`, `behind` (claimable, but enough claimable cards are ahead for the admissible slots) and `claimable` (no blocker; names the starvation watchdog's cause when one is recorded). The runner is named when the reason comes from a runner's claim refusal. A refusal recorded before the card entered Ready is ignored. On a Studio without the claim decision route the reasons come from capacity alone and a line says so. |
 | `claims [--runner NAME] [--since 15m] [--card KEY] [--limit N]` | Recent claim decisions from [`GET /api/operator/claim-decisions`](../operator-api.md#claim-decisions), oldest first: `TIME RUNNER KIND KEY [xN since TIME] CODE: REASON` for `claimed`, `rejected` and `lease-refused`, and `TIME fleet starvation waiting=N availableSlots=N: KEY: CAUSE; ...` for watchdog summaries. `--since` takes `90s`, `15m`, `2h` or bare minutes; the server keeps 60 minutes. `--runner` matches the runner name or id and keeps fleet summaries. |
@@ -318,16 +320,27 @@ is the card's one-based position as a string. An optional `summary` string of
 at most 1,000 characters becomes the card's short summary; a longer or
 non-string value is refused before any mutation.
 
+Each card's `title`, `project`, `mode`, `type` (`bug`, `feature` or `chore`,
+default `chore`), `level`, `cli`, `model`, `prompt` and `summary` go to the
+create route as `title`, the project's watch path, `mode`, `taskType`,
+`thinkingLevel`, `cliType` and `agent`, `model`, `promptMarkdown` and
+`summary`. A given `model` and `level` are stored as explicit choices. Without
+`model`, Studio recommends one and may substitute a quota fallback route.
+
 The fields of a card in the file are `id`, `title`, `project`, `mode`, `type`
 (`bug`, `feature` or `chore`), `level`, `cli`, `model`, `prompt`, `summary`,
 `dependsOn` and `relatedTo`. `dependsOn` and `relatedTo` name local ids of the same file
 or keys of existing cards, such as `AGT-4732`; `relatedTo` replaces the card's
-related list. `create` validates duplicate ids, unknown local ids, cycles and
-the existence of every named existing card before any mutation (an unknown
+related list. `create` validates duplicate ids, unknown local ids, cycles,
+`type`, `cli` and the existence of every named existing card before any mutation (an unknown
 card exits 5 with `unknown-card`).
 
-The create route answers `{ "id": ..., "routing": ... }` without the card key,
-so `create` reads the key from the card detail of that id. Studio has no
+`create` takes each card's stable key from the create answer's `taskKey`
+(`{ "id": ..., "taskKey": "AGT-4742", "routing": ... }`). A Studio older than
+AGT-4742 answers only `{ "id": ..., "routing": ... }`; then `create` reads
+`GET /api/tasks/{id}?project=<name>` and uses `info.key`. If neither names a
+key, `create` stops with `created-key-missing` and names the created card's
+id in `createdId`. Studio has no
 idempotency key for a create. When a create answer is lost (a timeout, an
 unreachable Studio or a 5xx), `create` looks for a card with the same title in
 the project, created by an operator agent since the request, before it sends
@@ -402,8 +415,19 @@ studio-op ready
 studio-op deps ready
 ```
 
-The response maps `parser` and `consumer` to their generated stable keys.
-The second card's dependency is stored before either card reaches Ready.
+The response maps `parser` and `consumer` to their generated stable keys,
+for example:
+
+```json
+{ "ok": true, "command": "create", "cards": [
+  { "localId": "parser", "key": "DEMO-41", "project": "Demo App" },
+  { "localId": "consumer", "key": "DEMO-42", "project": "Demo App" } ] }
+```
+
+Without `--json` the same result reads `parser -> DEMO-41 Ready` and
+`consumer -> DEMO-42 Ready`. The second card's dependency is stored before
+either card reaches Ready, and `DEMO-41` stands before `DEMO-42` at the front
+of Ready.
 
 **3. Send a review follow-up and monitor it.** Put the requested change in
 `follow-up.md`, then queue it and inspect its eventual acceptance:
@@ -453,7 +477,7 @@ The existing advanced operator commands remain available:
 | `accept --batch <items.json> [--source <text>] [--project <p>] [--no-wait]` | `POST` and `GET /api/auth/operator-session/batches` | Override acceptances for the Owner's confirmation; needs an elevated operator session with `cards.accept-override`. Each item is `{ "card", "reason", "reservation", "project" }`; see [Archive](#archive) for the batch flow. |
 | `archive <card>... --reason <text>` | `.../attention`, `POST /api/tasks/{card}/move` per card | See [Archive](#archive). |
 | `archive --batch <items.json> [--source <text>] [--project <p>] [--no-wait]` | `POST` and `GET /api/auth/operator-session/batches` | Protected cards only, for the Owner's confirmation; needs an elevated operator session with `cards.archive-override`. See [Archive](#archive). |
-| `create --project <p> --title <t> [--ready] [--prompt-file <f>] [--type bug\|feature\|chore] [--cli <cli>] [--mode <mode>] [--model <model>] [--thinking <level>] [--depends-on <key>]... [--id <slug>] [--summary <text>]` | `GET /api/watch-paths`, `POST /api/tasks/`, `GET /api/tasks/{id}`, with `--depends-on` also `PUT .../references` and a fenced `.../move` | `--ready` creates in `2-ready`, otherwise `0-backlog`. `--mode`, `--model` and `--thinking` are the bulk file's `mode`, `model` and `level`. Every `--depends-on` card must exist; a card with dependencies is created in Backlog, gets its edges, and only then moves to Ready. `--summary` sets the short summary (at most 1,000 characters). Prints the new card key. |
+| `create --project <p> --title <t> [--ready] [--prompt-file <f>] [--type bug\|feature\|chore] [--cli <cli>] [--mode <mode>] [--model <model>] [--thinking <level>] [--depends-on <key>]... [--id <slug>] [--summary <text>]` | `GET /api/watch-paths`, `POST /api/tasks/`, on an older Studio without `taskKey` `GET /api/tasks/{id}`, with `--depends-on` also `PUT .../references` and a fenced `.../move` | `--ready` creates in `2-ready`, otherwise `0-backlog`. `--mode`, `--model` and `--thinking` are the bulk file's `mode`, `model` and `level`. Every `--depends-on` card must exist; a card with dependencies is created in Backlog, gets its edges, and only then moves to Ready. `--summary` sets the short summary (at most 1,000 characters). Prints the new card key, from the answer's `taskKey` or the detail's `info.key`. |
 | `title <card> <title>` | `.../attention`, `PUT /api/tasks/{card}/title` | |
 | `attempts <card> [--project <p>]` | `GET /api/attempts/tasks/{card}`; for a legacy card without attempts under its key, the same route with its task key or id | Current (`*`) and earlier run and review attempts: state, outcome, runner, start, lease expiry, pending completion and since when, result branch, terminal reason. See [Single-card operations](#single-card-operations). Needs `workspace.operate`. |
 | `park <card> --reason <text> [--stop]` | `GET /api/attempts/tasks/{card}`, `.../attention`, `POST /api/tasks/{card}/park`; with `--stop` and a live run first `POST /api/tasks/{card}/stop` | Holds the card out of dispatch in its lane. `run-live` (6) with a live run and no `--stop`. Operation `card.requeue`. |
@@ -466,11 +490,13 @@ The existing advanced operator commands remain available:
 | `security [--soon]` | `GET /api/security/posture` | Read only. The installation security view ranked by severity; `--soon` lists only what needs action within 14 days, in the text and the `--json` findings (`soonOnly: true`; the summary keeps the installation-wide counts). Needs `security.posture.read`, which the `operator-agent` role holds. |
 | `routing` | `GET /api/model-selection/policy`, `GET /api/operator/capacity` | Central model selection policy and pins. |
 | `routing drill [--project <p>] [--pipeline-type <type>] [--dry-run]` | `GET /api/model-selection/drill` | Dry run of model switching with fake quotas; invokes no model and writes no receipt. Lists missing Token Economy equivalents and the short-step reserve. Exits 1 when the drill fails. |
-| `routing set-step --step <id> --cli <cli> --host <runner> --project <p> [--model <model>] [--thinking <level>] [--pin-mode <mode>] [--pipeline-type <type>]` | `POST /api/projects/{p}/operator-admission/route-change/requests` | Preview one review step change in one project; it changes nothing yet, `routing apply` runs it. `--pin-mode` defaults to `preference`, `--pipeline-type` to `task`. There is no all-projects form: preview each project. See [Routing](#routing). |
+| `routing set-step --project <p> (--step <id>... \| --match <regex>) --cli <cli> --model <model> --thinking <level> [--category <type>]... [--pin-mode <mode>] [--dry-run] [--reason <text>]` | `POST /api/projects/{p}/step-routes`, `POST /api/operator/log` | Set the model of review steps in one project at once and record it in the operator log with its undo id. See [Routing](#routing). |
+| `routing changes --project <p>` | `GET /api/projects/{p}/step-routes` | The project's last 50 step route changes, newest first, with id, time, actor, route, steps and undo state. |
 | `routing receipt <request> --project <p> [--attempt <review attempt>]` | `GET /api/projects/{p}/operator-admission/route-change/requests/{id}` | The request and the observed CLI and model usage of the review attempt. |
 | `routing apply <request> --project <p> [--approval <id>]` | `POST /api/projects/{p}/operator-admission/route-change/requests/{id}/apply` | `project.route-request.apply`, `free` by default: applies at once. At `click` or `second-factor` it prints the confirmation link and exits 12. |
 | `routing extend <request> --project <p> --attempt <review attempt> [--approval <id>]` | `GET` and `POST .../route-change/requests/{id}/extend` | Extend an applied route to future plans after a matching receipt. At `click` or `second-factor` it prints the confirmation link and exits 12; redeem with `--approval`. |
-| `routing undo <request> --project <p> [--approval <id>]` | `GET` and `POST .../route-change/requests/{id}/undo` | Restore the saved route. At `click` or `second-factor` it prints the confirmation link and exits 12; redeem with `--approval`. |
+| `routing undo <id> --project <p> [--approval <id>] [--reason <text>]` | A step route change `sr-...`: `POST /api/projects/{p}/step-routes/{id}/undo`, `POST /api/operator/log`. A scoped route request: `GET` and `POST .../route-change/requests/{id}/undo` | A step route change restores every step it changed, or none: a step a later write changed refuses with `target-changed` (exit 6); undo the newer change first. A repeated undo answers `replay: true` and changes nothing. A route request restores its saved route; at `click` or `second-factor` it prints the confirmation link and exits 12, redeem with `--approval`. |
+| `routing prefer <claude\|codex> --until <time\|N%> [--until <time\|N%>] [--keep <key>]... [--keep-file <file>] [--project <p>] [--reason <text>]`, `routing prefer --off`, `routing prefer` | `GET`, `PUT` and `DELETE /api/model-selection/policy/provider-preference`, `POST /api/operator/log` | The provider preference of central model selection; see [Provider preference](#provider-preference). Without arguments it prints the current setting and whether it applies. |
 | `post-merge lift-stop --project <p> --reason <text> [--run <id>] [--approval <id>]` | `POST /api/projects/{p}/develop-check/lift-environment-stop` | `post-merge.stop-lift` (level at least `click`): without `--approval` it prints the confirmation link and exits 12; repeat the same command with `--approval`, or run it with `--wait`. See [develop stop from an environment fault](../develop-stop-environment-fault.md). |
 | `post-merge run-again --project <p> --reason <text>` | `POST /api/projects/{p}/develop-check/fresh-run` | `gate.rerun` (T1): one fresh post-merge run of the current develop tip, even when it has a receipt. |
 | `preflight restart\|deploy` | `GET /api/operator/preflight/{operation}` | Exit 8 with the named blockers. |
@@ -650,9 +676,11 @@ key ten minutes before it ends, with a device signature and a proof from the
 current key. Renewal and resident status checks do not count as idle activity.
 When a renewal answer is lost (a timeout, a dropped connection or a 5xx), the
 resident retries on its next check with the same next key. For two minutes
-after a renewal Studio still accepts a proof from the replaced key, and a retry
-proven by it for the key Studio already holds gets the same renewal again; it
-cannot rotate to any other key. After that grace, a refused retry makes the
+after a renewal Studio still accepts a proof from the replaced key for exactly
+one request: a `POST` to `/api/auth/operator-session/renew`. A retry proven by
+it for the key Studio already holds gets the same renewal again; it cannot
+rotate to any other key. On every other route the replaced key gets 401
+`dpop-key-mismatch` at once, also inside the grace (AGT-4813). After that grace, a refused retry makes the
 resident check whether Studio holds the next key and keep it. So a lost
 answer does not end the session (AGT-4734).
 A refusal names the reason and asks for `studio-op login`. No second factor is
@@ -996,26 +1024,114 @@ sources:
 
 ### Routing
 
-The Dossier routes review model changes through central model selection
-(AGT-3459). The central consumer policy (`PUT
-/api/model-selection/policy/consumers/{consumer}`) is an installation-wide
-setting and stays with the Owner. For one future review aspect, use
-`studio-op routing set-step --step <id> --cli <cli> --model <model> --thinking <level> --host <runner> --project <project>`.
-For an unclaimed card, use
-`studio-op route <cli> <model> <level> <card> --host <runner> --project <project>`.
+An operator applies routing changes directly and records them; the Owner is
+asked only where work could be lost (Owner direction 06.12.2026, AGT-4746).
+Each operation has its own confirmation level (`card.route`,
+`card.prompt-append`, `project.step-route.set`,
+`routing.provider-preference`), `free` by default; at `click` or
+`second-factor` the command prints the confirmation link and exits 12. A
+running card is never re-routed and its prompt is never changed.
 
-Run `studio-op routing apply <request> --project <project>` with your token or
-session. `project.route-request.apply` is `free` by default, so the route
-applies at once. If you set it to `click` or `second-factor`, the command
-prints the confirmation link and exits 12; after your approval repeat it with
-`--approval <approval-id>`, or run it with `--wait`. Each review request admits one canary on the
-selected runner. Review its evidence with
-`studio-op routing receipt <request> --project <project> --attempt <review-attempt>`.
-If the receipt records matching observed usage, use
-`studio-op routing extend <request> --project <project> --attempt <review-attempt>`
-to request a separate confirmation for future plans. To restore the saved
-route, use `studio-op routing undo <request> --project <project>` and confirm
-that operation separately.
+For an Owner-confirmed route of an unclaimed card pinned to one host, use
+`studio-op route <cli> <model> <level> <card> --dry-run --host <runner> --project <project>`.
+That preview needs a host whose fresh capability report accepts the CLI and
+model for coding in the project (and, for a project that runs remotely, a host
+assigned to it). Any other host id answers `host-route-unsupported`, which is
+what a plain CLI or model change of a Ready card ran into on 6 December 2026.
+
+To pin the route of a card that is not running, use `route` without `--host`
+(see **One card** below). To change the CLI, model and reasoning level of an
+unclaimed card without a pin, for example a Ready card that should run on
+Claude Code instead of Codex, use `reroute`:
+
+```sh
+studio-op reroute claude claude-opus-5-5 high AGT-4740 --project "Agent Studio"
+studio-op card AGT-4740 --project "Agent Studio"
+```
+
+It is the same as these fenced raw writes, in this order (the CLI first, so
+the model is checked against the new CLI):
+
+```sh
+studio-op put '/api/tasks/AGT-4740/cli-type?project=Agent%20Studio' '{"cliType":"claude"}'
+studio-op put '/api/tasks/AGT-4740/model?project=Agent%20Studio' '{"model":"claude-opus-5-5","thinkingLevel":"high"}'
+```
+
+`PUT /api/tasks/{card}/thinking-level` with `{"thinkingLevel":"high"}` changes
+the level alone. Studio refuses these writes with 409 once a run has claimed
+the card. A failed `reroute` reports the completed cards; running it again is
+safe because each write sets the same values.
+
+**One card.** `studio-op route claude claude-opus-5-5 high AGT-12 AGT-13`
+pins both cards, if they are not running, as with the board's route editor:
+CLI, model, thinking level and pin mode in one write. A hard pin keeps the
+card on its route through quota fallbacks and the provider preference.
+
+**Review step models.** `routing set-step` writes the same step setting and
+step model selection as the project's pipeline settings
+(`PUT /api/projects/{p}/pipeline-step`), for many steps at once, and changes
+nothing else of a step (enabled, mode, prompt):
+
+- `--project` names one project; there is no all-projects form.
+- `--category` (also `--pipeline-type`, repeatable or comma-separated) names
+  the task categories: `task` (the default; chores and untyped cards),
+  `bug`, `feature`, `planning`.
+- `--step <id>` (repeatable or comma-separated; a unique suffix such as
+  `code-quality` works) or `--match <regex>` (case-insensitive, matched
+  anywhere in the id) selects among the steps that run a model: the review
+  aspects (`aspect-requirement-fit`, `aspect-code-quality`,
+  `aspect-code-quality-verify`, `aspect-documentation-impact`,
+  `aspect-tests-and-evidence`, `aspect-visual-review`,
+  `aspect-concept-fit`), the grade `post-code-review-grade`, conflict
+  resolution `post-conflict-resolution` and the other model steps of the
+  catalogue. A step that runs no model is refused with
+  `step-runs-no-model`, an unknown one with `unknown-step`, a pattern that
+  matches nothing with `no-matching-step` (all exit 2).
+- `--cli`, `--model` and `--thinking` are required; the thinking level must
+  be one the model takes. For review aspects at least one review host must
+  accept the model (`host-route-unsupported`, exit 2).
+- `--pin-mode` defaults to `preference`; `--dry-run` prints each step's
+  current and new route without writing.
+
+Studio keeps each change with the values it replaced and answers its id
+(`sr-` and 12 hex digits). `studio-op` writes a `did` entry with the id, the
+steps, their previous routes and `--reason` into the project's operator log.
+`studio-op routing undo <id> --project <p>` restores the previous values;
+`studio-op routing changes --project <p>` lists the ids. Queued review
+attempts of the project are replanned after a change and after an undo.
+
+**Scoped route requests.** The confirmed canary flow stays available for a
+card: `studio-op route <cli> <model> <level> <card> --dry-run --host <runner> --project <project>`
+previews a request that `studio-op routing apply <request> --project <project>`
+applies. `routing receipt`, `routing extend` and `routing undo <request>`
+work on such requests as before.
+
+### Provider preference
+
+`studio-op routing prefer claude --until 2026-12-08T12:00Z` makes central
+model selection prefer Claude for new and waiting coding cards until that
+time; `--until 80%` ends it when the preferred provider's most used quota
+window reaches 80 percent; with both, the first reached ends it. A time needs
+its zone (`Z` or an offset). `--keep <key>` (repeatable) and
+`--keep-file <file>` (one key per line or separated by commas, `#` starts a
+comment) list cards that keep their provider. `studio-op routing prefer --off`
+ends it; `studio-op routing prefer` shows it and whether it applies now.
+Setting it again replaces the previous setting.
+
+The preference is the `providerPreference` of the central policy
+(`GET /api/model-selection/policy`). When a card is selected for a fresh run
+(local pickup, remote claim, Task Server plan and the capacity forecast), and
+the card is not kept, not hard-pinned and not on the preferred provider,
+selection switches it to its published equivalent on the preferred provider
+with rule `operator-switch`; the selection reason names the preference. A card
+whose route has no usable equivalent there (no published pair, the target
+quota exhausted, no host accepting the model, or the correctness floor) keeps
+its own route. The card's stored route is not rewritten. A running card is
+never re-routed: a same-session continuation keeps its provider. The setting
+needs `workspace.operate`, which the `operator` role holds; `studio-op` logs
+the change in `--project`, or in every readable project without it. The
+consumer policy itself (`PUT /api/model-selection/policy/consumers/{consumer}`)
+stays an installation-wide setting of the Owner.
 
 ## Exit codes
 
@@ -1033,7 +1149,7 @@ refusals. A script written before that branches on the numbers below now.
 | 3 | Local credential refusal before any request: the [refusals table](#refusals) (`token-file-*`, `token-environment-*`, `token-argument-refused`, `token-requires-https`, `origin-mismatch`, `signer-unavailable`). |
 | 4 | Forbidden: Studio 403 without a more specific code. |
 | 5 | Not found: Studio 404, a missing card, `unknown-card`, `unknown-project`. |
-| 6 | Conflict: Studio 409, 412 or 428 without a more specific code, including `attention-held`, `stale-card-revision`, `archive-needs-owner`, `revision-conflict`, `stale-revision`, `slug-taken`; `task-index-warming` when the index stays cold. |
+| 6 | Conflict: Studio 409, 412 or 428 without a more specific code, including `attention-held`, `stale-card-revision`, `archive-needs-owner`, `revision-conflict`, `card-running` (`route`, `prompt append`), `target-changed` (`routing undo`), `stale-revision`, `slug-taken`; `task-index-warming` when the index stays cold. |
 | 7 | `accept-refused`: the card stays with the Owner (red, missing or disputed evidence, or an open decision). |
 | 8 | `preflight-blocked`: the restart or deploy preflight names blockers. |
 | 9 | `watcher-active`: another watcher holds the lock or lease. |

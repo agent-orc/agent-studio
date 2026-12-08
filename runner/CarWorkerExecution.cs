@@ -34,8 +34,8 @@ namespace AgentRunner;
 ///   CLI flag; absent means YOLO (the zielbild default), where the host config used
 ///   to decide silently.</item>
 ///   <item><b>Clean context</b>: the card's <c>contextMode</c> selects a stable,
-///   task-isolated config home from the shared host store. The credential file
-///   is linked so the host's OAuth refresh writes through.</item>
+///   task-isolated config home from the shared host store. Managed Claude
+///   runs use the daemon credential rather than linking a native file.</item>
 ///   <item><b>Prompt on stdin</b> is preserved via CAR-A
 ///   (<see cref="ClaudePromptTransport.Stdin"/>) — no argv-length or
 ///   <c>/proc/&lt;pid&gt;/cmdline</c> regression.</item>
@@ -129,6 +129,15 @@ internal static class CarWorkerExecution
         };
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType);
+
+        if (cliType == CliSelection.ClaudeCli
+            && (unattendedCoding || CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
+            && ProviderCredentialMonitor.Inspect("claude", cleanContextUserHome).SignInKind
+                == ProviderCredentialMonitor.InteractiveClaudeFile)
+        {
+            append("system", ProviderAccessClassifier.InteractiveClaudeUnsupported);
+            return (new ProcessResult(1, "", ProviderAccessClassifier.InteractiveClaudeUnsupported), false, false);
+        }
 
         var cleanContext = borrowedCleanContext;
         if (cleanContext is null && CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)

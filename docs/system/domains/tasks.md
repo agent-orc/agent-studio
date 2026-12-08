@@ -2027,7 +2027,12 @@ content artifact remains in its folder.
 When the delivery or verdict brief version differs from the current brief,
 Human Review announces the acceptance block before the owner acts. Prompt edits
 record `brief_changed` and retain the immediately preceding text for a brief
-difference view. A refused acceptance records `completion_content_refused` with
+difference view. `POST /api/tasks/{id}/prompt/append` (AGT-4746, operation
+`card.prompt-append`) appends one section through the same write unless the
+prompt already holds the section's first non-blank line as a line of its own;
+it answers `appended` and refuses a running card with `409 card-running`. A
+card route write (`PUT /api/tasks/{id}/route`) records `route_changed` with the
+previous and new CLI, model, thinking level and pin mode. A refused acceptance records `completion_content_refused` with
 the refusal code, text, actor, and all three brief versions. The owner can
 request a content-only remote ReviewAttempt for the same completed RunAttempt;
 its plan contains only `requirement-fit` or `concept-fit` and uses the current
