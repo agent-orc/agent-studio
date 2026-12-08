@@ -102,6 +102,20 @@ compatibility path during this rollout.
 Artifact provenance still names the underlying `container` or `static` kind.
 All SSH steps in one release must use the same artifact kind.
 
+The built-in container template and SSH container executor use the registry
+reference only after provenance verification with the job lease. For an
+artifact under `ghcr.io`, set `STUDIO_ARTIFACT_REGISTRY` on the deploy poll
+process to the internal OCI host and optional port. The executor replaces the
+registry host while preserving the repository path and SHA-256 digest,
+including on rollback of an older GHCR release. A missing or invalid mirror
+setting fails before the target changes. For other private registries,
+publish through the internal registry and record its digest reference in the
+release. The Docker target uses its registry-specific machine TLS identity
+with an isolated Docker CLI configuration. It stages the exact image before
+replacing a service and disables pulls during activation. A failed stage
+leaves the running service in place. SSH step logs and the local container
+executor's error output name the unavailable image and the checks to make.
+
 A tenant deployment requires a `tenantTargets[tenant]` entry in the release's
 committed environment declaration. Its `destination` and `healthUrl` must be
 distinct from the project target and every other tenant target. A missing or

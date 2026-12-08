@@ -50,10 +50,11 @@ public sealed class SshDockerDeployAdapter(IDeploySecretResolver secrets, IDeplo
 
         var compose = DeployTargetValidation.RemotePath(request.Step.ComposeFile);
         var service = DeployTargetValidation.Identifier(request.Step.Service);
-        var image = DeployTargetValidation.Image(request.Artifact);
+        var image = DeployTargetValidation.DeliveryImage(request.Artifact,
+            Environment.GetEnvironmentVariable("STUDIO_ARTIFACT_REGISTRY"));
         // The operator-owned compose service must use image: ${IMAGE}. Check its
         // resolved image before making any change to the running service.
-        var prefix = "IMAGE=" + image + " docker compose -f " + compose;
+        var prefix = $"IMAGE={image} docker --host {DeployTargetValidation.LocalDocker} compose -f {compose}";
         var configured = await Run("ssh", [.. sshOptions, remote, prefix + " config --format json"], ct);
         using var document = JsonDocument.Parse(configured.Output);
         if (!document.RootElement.TryGetProperty("services", out var services)
@@ -61,8 +62,11 @@ public sealed class SshDockerDeployAdapter(IDeploySecretResolver secrets, IDeplo
             || !selected.TryGetProperty("image", out var configuredImage)
             || configuredImage.GetString() != image)
             throw new InvalidDataException("Compose service does not resolve to the release image.");
-        await Run("ssh", [.. sshOptions, remote, prefix + " pull " + service], ct);
-        await Run("ssh", [.. sshOptions, remote, prefix + " up -d --no-deps " + service], ct);
+        var pull = """set -eu; config=$(mktemp -d); trap 'rm -rf -- "$config"' EXIT; """ +
+            $"printf '%s' '{DeployTargetValidation.RegistryConfig}' > \"$config/config.json\"; " +
+            $"docker --config \"$config\" --host {DeployTargetValidation.LocalDocker} pull {image}";
+        await Run("ssh", [.. sshOptions, remote, pull], ct);
+        await Run("ssh", [.. sshOptions, remote, prefix + " up -d --no-deps --no-build --pull never " + service], ct);
     }
 
     private Task<DeployCommandResult> Run(string executable, IReadOnlyList<string> args, CancellationToken ct)

@@ -715,7 +715,7 @@ jobs:
             url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$asset"
             available=false
             for attempt in 1 2 3 4 5 6; do
-              if status="$(curl --fail --silent --show-error --location --connect-timeout 10 --max-time 60 --output /dev/null --write-out '%{http_code}' "$url")" \
+              if status="$(curl -q --fail --silent --show-error --location --connect-timeout 10 --max-time 60 --output /dev/null --write-out '%{http_code}' "$url")" \
                 && [[ "$status" == 200 ]]; then
                 available=true
                 break
@@ -733,18 +733,20 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          set -uo pipefail
-          docker logout ghcr.io
+          set -euo pipefail
+          docker_config="$(mktemp -d)"
+          trap 'rm -rf -- "$docker_config"' EXIT
+          printf '%s\n' '{"auths":{"https://index.docker.io/v1/":{}}}' > "$docker_config/config.json"
           visibility=public
           for name in agent-studio-api agent-studio-web agent-task-server agent-orchestrator-engine agent-studio-bff agent-host agent-operations-server agent-operations-agent agent-work; do
             image="ghcr.io/agent-orc/$name:v$VERSION"
-            if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
+            if docker --config "$docker_config" buildx imagetools inspect "$image" >/dev/null 2>&1; then
               echo "$image: anonymous pull available" >> "$GITHUB_STEP_SUMMARY"
             else
-              echo "$image: anonymous pull unavailable; set this GHCR package to public" >> "$GITHUB_STEP_SUMMARY"
+              echo "$image: anonymous pull unavailable; replicate the pinned digest to the internal registry" >> "$GITHUB_STEP_SUMMARY"
               visibility=private
             fi
           done
           if [[ "$visibility" == private ]]; then
-            echo 'One or more release images require an operator package-visibility change.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'One or more release images require internal delivery.' >> "$GITHUB_STEP_SUMMARY"
           fi

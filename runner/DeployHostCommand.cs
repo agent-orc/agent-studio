@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentRunner.DeployAdapters;
 using AgentStudio.Secrets;
 using AgentStudio.TaskServer.Contracts;
 
@@ -15,6 +16,8 @@ namespace AgentRunner;
 public static class DeployHostCommand
 {
     private sealed class RetryableRegistryException : Exception;
+    private sealed class ImageUnavailableException(string image, Exception cause) :
+        Exception($"Release image unavailable: {image}. Check registry identity and digest replication.", cause);
     private sealed record Claim(string HostId, string? RunbookCapability, HostBinaryIdentity HostBinary);
     private sealed record Job(string Id, string Project, string EnvironmentId, string HostId,
         string Artifact, string Template, string Destination, string? HealthUrl,
@@ -245,6 +248,10 @@ public static class DeployHostCommand
             await renewal;
             return 0;
         }
+        catch (ImageUnavailableException ex)
+        {
+            Console.Error.WriteLine($"Deploy job {job.Id}: {ex.Message}");
+        }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException
             or HttpRequestException or System.ComponentModel.Win32Exception or OperationCanceledException
             or KeyNotFoundException or JsonException)
@@ -336,7 +343,7 @@ public static class DeployHostCommand
         try
         {
             if (job.Template == "container")
-                await Command("docker", ["rm", "-f", ContainerName(job)], ct);
+                await Command("docker", ["--host", DeployTargetValidation.LocalDocker, "rm", "-f", ContainerName(job)], ct);
             else if (job.Template == "static")
             {
                 if (!Path.IsPathFullyQualified(job.Destination) || job.Destination.Contains("..", StringComparison.Ordinal))
@@ -506,6 +513,9 @@ public static class DeployHostCommand
     private static async Task DeployContainer(Job job, HttpClient client, string secretRoot, CancellationToken ct,
         Func<string, IReadOnlyList<string>, CancellationToken, bool, Task> runCommand)
     {
+        var image = DeployTargetValidation.DeliveryImage(job.Artifact,
+            Environment.GetEnvironmentVariable("STUDIO_ARTIFACT_REGISTRY"));
+        if (job.ContainerPort is < 1 or > 65535) throw new InvalidOperationException("Invalid container port.");
         if (!int.TryParse(job.Destination, out var port) || port is < 1 or > 65535)
             throw new InvalidOperationException("Invalid proxy port.");
         var name = ContainerName(job);
@@ -573,11 +583,19 @@ public static class DeployHostCommand
                 await using var writer = new StreamWriter(file);
                 foreach (var line in lines) await writer.WriteLineAsync(line.AsMemory(), ct);
             }
-            await runCommand("docker", ["pull", job.Artifact], ct, false);
-            await runCommand("docker", ["rm", "-f", name], ct, true);
-            if (job.ContainerPort is < 1 or > 65535) throw new InvalidOperationException("Invalid container port.");
-            await runCommand("docker", ["run", "-d", "--name", name, "--restart", "unless-stopped",
-                "--publish", $"127.0.0.1:{port}:{job.ContainerPort}", "--env-file", envFile, job.Artifact], ct, false);
+            await File.WriteAllTextAsync(Path.Combine(envDirectory, "config.json"), DeployTargetValidation.RegistryConfig, ct);
+            string[] docker = ["--config", envDirectory, "--host", DeployTargetValidation.LocalDocker];
+            try
+            {
+                await runCommand("docker", [.. docker, "pull", image], ct, false);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
+            {
+                throw new ImageUnavailableException(image, ex);
+            }
+            await runCommand("docker", [.. docker, "rm", "-f", name], ct, true);
+            await runCommand("docker", [.. docker, "run", "--pull=never", "-d", "--name", name, "--restart", "unless-stopped",
+                "--publish", $"127.0.0.1:{port}:{job.ContainerPort}", "--env-file", envFile, image], ct, false);
         }
         finally
         {

@@ -98,8 +98,9 @@ public sealed class DeployTargetAdapterTests
         Assert.All(commands.Calls, call => Assert.Equal("ssh", call.Executable));
         Assert.Contains("StrictHostKeyChecking=yes", commands.Calls[0].Arguments);
         Assert.Contains("config --format json", commands.Calls[0].Arguments.Last());
-        Assert.Contains("pull web", commands.Calls[1].Arguments.Last());
-        Assert.Contains("up -d --no-deps web", commands.Calls[2].Arguments.Last());
+        Assert.Contains("pull " + Image, commands.Calls[1].Arguments.Last());
+        Assert.Contains("--config", commands.Calls[1].Arguments.Last());
+        Assert.Contains("up -d --no-deps --no-build --pull never web", commands.Calls[2].Arguments.Last());
         Assert.Equal(2, secrets.References.Count);
     }
 

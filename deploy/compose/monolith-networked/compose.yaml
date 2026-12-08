@@ -45,7 +45,8 @@ services:
     # The installed release of the SSH gate host (AGT-4758). Its setting name carries the host name,
     # which only the list form of a Compose environment can interpolate.
     extends: {file: runtime-compatibility.yaml, service: api-runtime-compatibility}
-    image: ghcr.io/agent-orc/agent-studio-api@sha256:${STUDIO_API_DIGEST:?Set the release API image digest}
+    image: ${STUDIO_API_IMAGE_REPOSITORY:-${STUDIO_IMAGE_PREFIX:-ghcr.io/agent-orc}/agent-studio-api}@sha256:${STUDIO_API_DIGEST:?Set the release API image digest}
+    pull_policy: never
     user: '10001:1654'
     read_only: true
     cap_drop: [ALL]
@@ -151,7 +152,8 @@ services:
         ipv4_address: 172.30.83.4
 
   frontend:
-    image: ghcr.io/agent-orc/agent-studio-web@sha256:${STUDIO_WEB_DIGEST:?Set the release web image digest}
+    image: ${STUDIO_WEB_IMAGE_REPOSITORY:-${STUDIO_IMAGE_PREFIX:-ghcr.io/agent-orc}/agent-studio-web}@sha256:${STUDIO_WEB_DIGEST:?Set the release web image digest}
+    pull_policy: never
     user: '10001:10001'
     read_only: true
     cap_drop: [ALL]
@@ -180,7 +182,8 @@ services:
         ipv4_address: 172.30.83.3
 
   operations-bootstrap:
-    image: ghcr.io/agent-orc/agent-operations-server@sha256:${STUDIO_OPERATIONS_SERVER_DIGEST:?Set the operations server image digest}
+    image: ${STUDIO_IMAGE_PREFIX:-ghcr.io/agent-orc}/agent-operations-server@sha256:${STUDIO_OPERATIONS_SERVER_DIGEST:?Set the operations server image digest}
+    pull_policy: never
     command: [bootstrap, /run/operations/principals, /run/operations/agent, /run/operations/client]
     network_mode: none
     read_only: true
@@ -193,7 +196,8 @@ services:
       - ${STUDIO_DATA_DIR}/operations/client-secret:/run/operations/client
 
   operations-server:
-    image: ghcr.io/agent-orc/agent-operations-server@sha256:${STUDIO_OPERATIONS_SERVER_DIGEST:?Set the operations server image digest}
+    image: ${STUDIO_IMAGE_PREFIX:-ghcr.io/agent-orc}/agent-operations-server@sha256:${STUDIO_OPERATIONS_SERVER_DIGEST:?Set the operations server image digest}
+    pull_policy: never
     read_only: true
     pids_limit: 128
     cap_drop: [ALL]
@@ -217,7 +221,8 @@ services:
         ipv4_address: 172.30.83.6
 
   operations-agent:
-    image: ghcr.io/agent-orc/agent-operations-agent@sha256:${STUDIO_OPERATIONS_AGENT_DIGEST:?Set the operations agent image digest}
+    image: ${STUDIO_IMAGE_PREFIX:-ghcr.io/agent-orc}/agent-operations-agent@sha256:${STUDIO_OPERATIONS_AGENT_DIGEST:?Set the operations agent image digest}
+    pull_policy: never
     read_only: true
     pids_limit: 128
     cap_drop: [ALL]
@@ -241,6 +246,7 @@ services:
 
   edge:
     image: caddy@sha256:${STUDIO_EDGE_DIGEST:?Set the edge image digest}
+    pull_policy: never
     user: '10001:10001'
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

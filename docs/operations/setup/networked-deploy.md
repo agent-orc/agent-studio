@@ -2,7 +2,8 @@
 
 `deploy/networked/deploy.sh` drives one server-first release window. It uses
 the approved API and web image digests and builds engine, agent-host, and gate-worker
-artifacts from the same full Git commit in parallel. The repository-owned [`host_adapter.py`](../../../deploy/networked/host_adapter.py)
+artifacts from the same full Git commit in parallel. It prepares the image digests
+on their targets before draining work. The repository-owned [`host_adapter.py`](../../../deploy/networked/host_adapter.py)
 performs the artifact build, SSH transfer, host switch, health checks, and
 rollback. It sends [`remote_host.py`](../../../deploy/networked/remote_host.py)
 over SSH for each host action. The deploy snapshots the adapter, its local
@@ -106,20 +107,23 @@ the new gate variables are written. No host names,
 addresses, accounts, credentials, or private paths belong in the repository.
 The engine has its own manifest role and SSH target; it may share a physical
 host with a coding runner while remaining a separate release step.
-SSH uses batch mode and strict host-key checking. Registry and SSH credentials
-remain in the operator's normal local files; do not put them in the manifest
-or command arguments. The deploy journal records a SHA-256 of the manifest and
+SSH uses batch mode and strict host-key checking with agent forwarding disabled.
+The deployment SSH identity stays in the operator's SSH configuration. The
+manifest names the central builder endpoint and its workload certificate paths.
+The deploy journal records a SHA-256 of the manifest and
 refuses a changed manifest during deploy or rollback.
 
 The manifest contains command arrays already wired to the repository adapter.
 Keep that wiring. `repository` must contain the requested commit; the adapter
-builds from `git archive <commit>`, never from a dirty working tree. Docker
-Buildx pushes API, web, and engine images and returns their registry digests.
+builds from `git archive <commit>`. The controller submits image builds to an
+identity-authenticated BuildKit service with `buildctl`. BuildKit publishes in the
+internal registry and returns the content digest. API and web builds are available
+before the plan is prepared. The deploy builds the engine as part of the window.
 The agent-host and gate-worker releases are immutable tar archives under
 `artifactDirectory/<commit>` with checked SHA-256 values. The gate archive
 contains `OrchestratorApi.dll`; the coding archive is staged into the existing
 `agent-runner-deploy` incoming directory, then the installed helper performs
-its guarded promotion and service restart. Buildx, Docker registry access,
+its guarded promotion and service restart. `buildctl`,
 `dotnet`, `git`, `ssh`, `scp`, and `studio-op` must be available where the
 command runs. Remote hosts need a Python 3 with the tarfile data extraction
 filter (standard in 3.12 and available in earlier patched versions), plus
@@ -139,6 +143,58 @@ root-protected copy, the operator runs
 also refreshes these assets. This bootstrap uses operator privileges rather than
 extending the service account's sudo authority. See the German
 [CLI rollout and rollback runbook](../cli-rollout.md).
+
+### Internal artifact delivery
+
+Set `artifactRegistry` to the internal OCI registry host and optional port.
+Each `images.api`, `images.web`, `images.engine`, `reviewImageRepository`
+and pinned `reviewBaseImage` names a repository on that registry. Set
+`artifactBuilder.address` to the central BuildKit TLS listener and supply
+absolute `ca`, `certificate` and `key` paths for the controller's existing
+workload identity. Restrict the listener to deployment controllers. On
+BuildKit, configure server TLS for the listener, and the registry trust and
+client identity in its `[registry."<host>"]` and
+`[[registry."<host>".keypair]]` configuration. The registry authorizes that
+central builder to write only the declared destination repositories and to
+read their dependencies. Deploy and review target identities have read access
+only. Bind those grants to client certificate identities at the registry.
+Serve OCI requests over TLS and complete the pull on the internal endpoint
+without requiring a GitHub token or redirecting the client to GHCR.
+
+On each Docker target use the registry-specific Docker Engine TLS identity
+under `/etc/docker/certs.d/<host[:port]>/` (`ca.crt`, `client.cert` and
+`client.key`). Stage pulls use the local Docker socket and an isolated CLI
+configuration. Compose activates staged images with pulling disabled.
+The BuildKit session similarly starts with an isolated Docker configuration
+and lets the central BuildKit service present its own registry identity.
+Any supported GHCR credential used to copy release images or the review base
+belongs to central replication. GitHub Actions publication uses the job's
+short-lived permission separately. Keep the current and previous image
+manifests, platform manifests and blobs in the internal registry. Replicate
+without rewriting OCI manifests so the source and internal digests agree.
+
+For a fresh website stack, set `STUDIO_IMAGE_PREFIX` to the internal
+repository namespace, for example `registry.example.test/studio`, and supply
+the five published digests before running `setup.sh`. It stages all four
+Studio images and the public edge image before it creates installation state.
+`--preloaded` skips the fetch for an offline installation or a local test
+stack. In that case stage the exact images yourself before Compose startup.
+On an existing stack, set `STUDIO_IMAGE_PREFIX` for Operations images and
+stage both Operations digests before recreating those services. The networked
+switch writes the API and frontend repository overrides together with their
+digests. The first rollout can snapshot the legacy GHCR API, web and engine
+images. If review used another registry repository, set
+`legacyReviewImageRepository` on that review host. Keep these captured
+digests available under their internal repository names. A legacy tag must
+resolve to the running image's recorded repository digest.
+
+Migrate the manifest as a unit using the example's `prepare_images`,
+`engine_switch`, `review_build` and `review_recreate` command arrays.
+Capture a fresh snapshot and approve a new plan after changing the manifest.
+Existing approval and journal bindings continue to require their original
+manifest. Overlapping worker generations still use their declared slot
+commands. Make those commands start the staged engine reference and provision
+any site-managed review images by internal digest before enabling overlap.
 
 An interrupted release extraction leaves no completed gate or review release;
 the next attempt rebuilds it. An incomplete coding incoming directory is
@@ -193,7 +249,8 @@ and an `agent` runtime user. The repository-owned `review_dockerfile()` in
 `deploy/networked/remote_host.py` installs Codex 0.172.0 and Claude 2.1.332 as
 root, verifies the versions, then returns to `agent`. These pins participate in
 the build-plan digest; an old base cannot silently retain old CLIs. The adapter
-copies the checked agent-host publish output into the review image, records a
+extracts the checked agent-host archive on the controller, sends the review
+build context to central BuildKit, records a
 plan digest from the base image, release SHA, commit, and release identity, and
 verifies that digest on the running containers. The image sets
 `RUNNER_RELEASE_ID` (`<build instant>-review-<commit>`), `RUNNER_RELEASE_COMMIT`,
@@ -201,8 +258,7 @@ and `RUNNER_RELEASE_BUILT_AT` from the deploy: the commit is the deployed commit
 and the build instant is the end of the deploy's build step, passed to
 `review_build` as `{built_at}`. Without them the copied agent host reported only
 `0.9.5+sha.unknown` and Execution Hosts could not tell an old review build from
-the Stable one (AGT-3689). A manifest whose `review_build` command omits
-`{built_at}` falls back to the image build instant. Pass the pinned image into
+the Stable one (AGT-3689). Pass the pinned image into
 each review service as well, for example
 `environment: { RUNNER_REVIEW_IMAGE_REF: "${REVIEW_IMAGE_REF}" }`, so the review
 role reports the image it runs; set `Release__ReviewImages__<hostId>` on the
@@ -211,12 +267,17 @@ running one.
 
 ## Release startup preflight
 
-Before every release switch, stage the exact candidate API image on the target
-server and use its registry digest with the startup preflight from the installed
-stack directory.
+Before preparing the plan, stage the exact internal candidate API reference on
+the target server. Use the same repository and digest for the startup preflight
+from the installed stack directory.
 
 ```sh
-sudo ./preflight-start.sh "${api_image##*@}" 240
+(
+  registry_config=$(mktemp -d)
+  trap 'rm -rf -- "$registry_config"' EXIT
+  printf '%s\n' '{"auths":{"https://index.docker.io/v1/":{}}}' > "$registry_config/config.json"
+  docker --config "$registry_config" --host unix:///var/run/docker.sock pull "$api_image"
+) && sudo env STUDIO_API_IMAGE_REPOSITORY="${api_image%@*}" ./preflight-start.sh "${api_image##*@}" 240
 ```
 
 Install `preflight-start.sh` and `studio-copy.py` from the release's
@@ -244,8 +305,8 @@ bash deploy/networked/deploy.sh snapshot "$commit" --manifest "$manifest" > "$sn
 Use the snapshot's `manifestSha256`, `environment` and `liveIdentities` in the
 operator request JSON. Set `requestId` to the operator request reference,
 `rollbackCommit` to the captured server commit, and `candidate` to an object
-with `commit`, `apiImage` and `webImage`. Both images must use immutable
-registry digests from the exact candidate build. Set `healthDeadlineSeconds`
+with `commit`, `apiImage` and `webImage`. Both must name the configured internal
+repositories and immutable digests from the exact candidate build. Set `healthDeadlineSeconds`
 between 1 and 600 and record the expected `runnerMode`.
 
 The `verification` receipt carries `commit`, `checkedAtUtc`, `planDigest`,
@@ -279,7 +340,12 @@ bash deploy/networked/deploy.sh deploy "$commit" --manifest "$manifest" --journa
 ```
 
 The live run starts with a fresh journal, or continues a journal whose artifact
-retry completed. In the default quiet-point procedure it rechecks the approved live identities, drains the listed
+retry completed. Before draining, it rechecks the approved live identities and
+stages current and candidate digests on the applicable targets. A missing
+digest or inaccessible registry fails the corresponding `prepare_images:<host>`
+step with the exact reference to check, and the deploy record reads
+`stopped-before-switch`. Restore registry access or complete replication, then
+prepare a fresh run. The default quiet-point procedure then drains the listed
 runner identities, waits for a quiet point, then checks pending pushes,
 publishing, active commits, integration gates, drain and review
 occupancy after server drain and immediately before the switch. The server lock
@@ -540,7 +606,7 @@ same identity. If `catalog.json` is unreadable, move it aside first.
 stack=/absolute/path/to/stack
 artifacts=/absolute/path/to/copied/releases
 commit=<full deployed commit>
-api_image=ghcr.io/agent-orc/agent-studio-api@sha256:<deployed API digest>
+api_image=<deployed internal API image reference>
 gate_release=<gate release directory name>
 coding_release=<coding runner release ID>
 review_release=<review RUNNER_RELEASE_ID>

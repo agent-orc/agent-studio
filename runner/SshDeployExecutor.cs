@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentRunner.DeployAdapters;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -16,9 +17,14 @@ public sealed class SshDeployExecutor
     private static readonly Regex RemotePath = new(ProjectDeploymentVocabulary.RemotePathPattern, RegexOptions.CultureInvariant);
     private static readonly Regex Host = new(ProjectDeploymentVocabulary.IdentifierPattern, RegexOptions.CultureInvariant);
     private readonly Func<string, IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>> _run;
+    private readonly string? _artifactRegistry;
 
-    public SshDeployExecutor(Func<string, IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>>? run = null)
-        => _run = run ?? ((file, args, input, ct) => ProcessRunner.RunAsync(file, args, stdin: input, ct: ct));
+    public SshDeployExecutor(Func<string, IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>>? run = null,
+        string? artifactRegistry = null)
+    {
+        _run = run ?? ((file, args, input, ct) => ProcessRunner.RunAsync(file, args, stdin: input, ct: ct));
+        _artifactRegistry = artifactRegistry ?? Environment.GetEnvironmentVariable("STUDIO_ARTIFACT_REGISTRY");
+    }
 
     public async Task ExecuteAsync(string host, ProjectDeployStep step, string artifact, string artifactStore,
         IReadOnlyDictionary<string, string> variables, Func<string, Task> log, CancellationToken ct,
@@ -74,11 +80,11 @@ public sealed class SshDeployExecutor
                     || IsReservedVariable(item.Key)
                     || item.Value.Contains('\n') || item.Value.Contains('\r')))
                     throw new InvalidOperationException("Invalid deploy variable.");
-                Digest(artifact);
+                var image = DeployTargetValidation.DeliveryImage(artifact, _artifactRegistry);
                 // M5: Studio's telemetry variables reach the container even when the compose file does not map them.
                 var inject = DeployTelemetryVocabulary.Variables.Where(variables.ContainsKey).ToArray();
                 await Remote(host, new { action = "compose", file = step.ComposeFile, service = step.Service,
-                    image = artifact, variables, project = composeProject, inject }, limit.Token, log, variables);
+                    image, variables, project = composeProject, inject }, limit.Token, log, variables);
             }
             await log($"Completed {step.Step} on {host}.");
         }
@@ -230,7 +236,14 @@ public sealed class SshDeployExecutor
             variables = p['variables']
             environment = {'PATH': '/usr/bin:/bin', 'HOME': os.path.expanduser('~'), 'LANG': 'C.UTF-8'}
             environment.update(variables)
-            with locked('compose:' + p['file'] + ':' + p['service']):
+            with locked('compose:' + p['file'] + ':' + p['service']), tempfile.TemporaryDirectory() as registry:
+                with open(os.path.join(registry, 'config.json'), 'w', encoding='utf-8') as config:
+                    json.dump({'auths': {'https://index.docker.io/v1/': {}}}, config)
+                docker = ['docker', '--config', registry, '--host', 'unix:///var/run/docker.sock']
+                try:
+                    subprocess.run(docker + ['pull', p['image']], check=True, timeout=120, env=environment)
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                    sys.exit('Release image unavailable: ' + p['image'] + '; verify registry identity and digest replication.')
                 with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', suffix='.yml', delete=False) as override:
                     os.chmod(override.name, 0o600)
                     override.write('services:\n  ' + json.dumps(p['service']) + ':\n    image: ' + json.dumps(p['image']) + '\n')
@@ -239,12 +252,12 @@ public sealed class SshDeployExecutor
                         override.write('    environment:\n' + ''.join('      - ' + json.dumps(name) + '\n' for name in inject))
                     overridefile = override.name
                 try:
-                    base = ['docker', 'compose']
+                    base = docker + ['compose']
                     if p.get('project'):
                         base += ['-p', p['project']]
                     base += ['-f', p['file'], '-f', overridefile]
-                    subprocess.run(base + ['pull', p['service']], check=True, timeout=120, env=environment)
-                    subprocess.run(base + ['up', '-d', '--no-deps', p['service']], check=True, timeout=120, env=environment)
+                    subprocess.run(base + ['up', '-d', '--no-deps', '--no-build', '--pull', 'never', p['service']],
+                                   check=True, timeout=120, env=environment)
                 finally:
                     os.unlink(overridefile)
         else:
