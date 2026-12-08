@@ -445,7 +445,7 @@ describe('WorkbenchOverviewComponent', () => {
   it('shows the kind, the owner and check exactly where stored and derived state differ, and filters by kind', async () => {
     await TestBed.configureTestingModule({
       imports: [WorkbenchOverviewComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), SILENT_PRODUCT_STATE],
     }).compileComponents();
     const fixture = TestBed.createComponent(WorkbenchOverviewComponent);
     fixture.detectChanges();
