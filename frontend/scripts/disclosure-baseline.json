@@ -273,6 +273,10 @@
     "src/app/features/studio-shell/components/studio-tab-overflow/studio-tab-overflow.html": {
       "kind": "popup-trigger",
       "reason": "The phone tab overflow opens an anchored menu of the open tabs; nothing expands in place."
+    },
+    "src/app/features/project-detail/components/document-state-menu/document-state-menu.component.html": {
+      "kind": "popup-trigger",
+      "reason": "The document state button opens an anchored Set state dialog with the kind's states, a reason field and the recent history; nothing expands in the header row."
     }
   }
 }

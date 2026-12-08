@@ -57,8 +57,8 @@
   <button type="button"
           class="studio-ab__btn"
           [class.studio-ab__btn--active]="activeKey() === 'workbenches'"
-          cacTooltip="Dossiers"
-          aria-label="Dossiers"
+          cacTooltip="Documents"
+          aria-label="Documents"
           [attr.aria-current]="activeKey() === 'workbenches' ? 'page' : null"
           data-testid="studio-ab-workbenches"
           (click)="openWorkbenchesRequest.emit()">

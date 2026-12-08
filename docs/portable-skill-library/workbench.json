@@ -5,6 +5,8 @@
   "summary": "A CLI-independent, versioned skills library built on pre-prompt-enrichment, with complete instruction delivery, per-invocation pins and receipts, reverse usage/outcome evidence, controlled quality comparisons and portable release bundles. Reconciles AGT-3465 and the prior skills architecture; thirteen sequential implementation slices.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-07T12:00:00Z",

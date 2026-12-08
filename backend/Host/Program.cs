@@ -1895,6 +1895,7 @@ builder.Services.AddSingleton<AgentStudio.Areas.AreaRegistryService>();
 builder.Services.AddSingleton<AgentStudio.Areas.AreaGlossaryService>();
 builder.Services.AddSingleton<WorkbenchTagService>();
 builder.Services.AddSingleton<WorkbenchLifecycleService>();
+builder.Services.AddSingleton<DocumentStateService>();
 builder.Services.AddSingleton<DossierAuthoringService>();
 builder.Services.AddSingleton<AgentStudio.Proposals.ProjectProposalService>();
 builder.Services.AddSingleton<AgentStudio.Proposals.ProjectProposalDraftingService>();

@@ -5,6 +5,8 @@
   "summary": "Ein Feed pro Projekt (und projektübergreifend): wichtige Entscheidungen und Ereignisse als verlinkte Timeline. Zwei Publika — Menschen sehen high-level, was passiert; Tasks/Agenten finden einen Einstieg und den zuletzt relevanten Kontext. Token-Kosten überall sichtbar; kostenbewusste, inkrementelle Zusammenstellung; tägliche/wöchentliche Zusammenfassungen als Stakeholder-News. Datenlage-Lücke: viele Entscheidungen fallen heute in externen Chats außerhalb des Tools. [Curation 2026-08-18 (AGT-2671): DONE CHECK - still concept-stage with four open operator decisions, stays active/shaping. Durable 'cost-aware composition' pattern (deterministic-first, LLM-only-for-batch-rollup, cache-as-artifact) noted, left in place as too narrow for a standalone page.]",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "statusReason": "Archived after consolidation into AGT-W58 Observation; its four unresolved feed choices are carried by the absorbing Dossier.",
   "phase": "shaping",
   "updatedAt": "2026-08-18T12:00:00Z",

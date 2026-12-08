@@ -345,7 +345,8 @@ public sealed class DossierAuthoringService
                 return Failure(id, "invalid-status",
                     $"A Dossier without a kind moves to {string.Join(", ", DossierKinds.Statuses)}.")
                     with { Allowed = DossierKinds.Statuses };
-            if (status == snapshot.Item.Status && state == snapshot.Item.State)
+            // The catalogue resolves a state for every Dossier (AGT-4766); one without a kind moves by status only.
+            if (status == snapshot.Item.Status && (kind is null || state == snapshot.Item.State))
                 return Unchanged(snapshot);
             var descriptor = snapshot.Descriptor;
             descriptor["status"] = status;

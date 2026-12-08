@@ -236,6 +236,37 @@ export interface WikiRevisionContent {
 }
 
 export type WorkbenchStatus = 'draft' | 'active' | 'decision-pending' | 'decided' | 'documented' | 'archived' | 'invalid';
+
+/** The five board columns every document state belongs to (Owner decision E14). */
+export type DocumentColumn = 'draft' | 'proposed' | 'in-delivery' | 'current' | 'archived';
+
+/** One state of a document kind, served by the backend map with its labels. */
+export interface DocumentStateOption {
+  state: string;
+  label: string;
+  column: DocumentColumn;
+  columnLabel: string;
+}
+
+export interface MoveDocumentStateRequest {
+  state: string;
+  reason: string;
+  actor: string;
+}
+
+export interface DocumentStateResult {
+  success: boolean;
+  errorCode: string | null;
+  error: string | null;
+  workbenchId: string;
+  kind: string | null;
+  state: string | null;
+  status: string | null;
+  owner: string | null;
+  contributors: string[];
+  revision: string | null;
+  idempotent: boolean;
+}
 export type WorkbenchDecisionStage = 'prepared' | 'pending' | 'failed' | 'succeeded' | 'archived';
 export type ArticlePattern = 'ui' | 'concept';
 export type WorkbenchReviewVerdict = 'current' | 'partially-superseded' | 'superseded' | 'historical';
@@ -428,12 +459,6 @@ export interface WorkbenchListItem {
   title: string;
   summary: string;
   status: WorkbenchStatus;
-  /** AGT-4761: plan, decision, research, guide or story; shown only as the small label in the Dossier list. */
-  kind?: string | null;
-  /** The kind's own state name when stored (backend/Policies/dossier-kinds.v1.json). */
-  state?: string | null;
-  /** The derived board column: draft, proposed, in-delivery, current or archived. */
-  column?: string | null;
   /** How the entrypoint renders: an HTML page in the sandboxed frame, or Markdown through the wiki renderer. */
   entryFormat?: 'html' | 'markdown';
   phase: 'shaping' | 'testing' | 'decision-ready' | null;
@@ -467,6 +492,26 @@ export interface WorkbenchListItem {
   review?: WorkbenchReview | null;
   /** Server-derived from the configured age threshold and related-card completion. */
   reviewDue?: boolean;
+  /** Document kind (plan, decision, research, guide, story, backend/Policies/dossier-kinds.v1.json) and its label; null when unset. */
+  kind?: string | null;
+  kindLabel?: string | null;
+  /** The stored state in the kind's vocabulary, its product label, and its board column. */
+  state?: string | null;
+  stateLabel?: string | null;
+  column?: DocumentColumn | null;
+  columnLabel?: string | null;
+  /** What cards, decisions and review suggest; a hint, never written. */
+  derivedState?: string | null;
+  derivedStateLabel?: string | null;
+  derivedColumn?: DocumentColumn | null;
+  derivedReason?: string | null;
+  /** True when stored and derived state differ: the Studio shows `check`. */
+  stateCheck?: boolean;
+  /** Owner persona id and title, and the contributor personas. */
+  owner?: string | null;
+  ownerTitle?: string | null;
+  contributors?: string[];
+  contributorTitles?: string[];
 }
 
 export interface RecordWorkbenchReviewRequest {
@@ -570,6 +615,8 @@ export interface WorkbenchDocument {
   revisionRound?: WorkbenchRevisionRound | null;
   /** Whether Create implementation cards can work for this Dossier (AGT-3875). */
   promotion?: WorkbenchPromotion | null;
+  /** The states the document's kind allows, for the state menu. */
+  states?: DocumentStateOption[] | null;
 }
 
 /** Why a Dossier cannot promote implementation cards; null reason when it can. */
