@@ -6,6 +6,9 @@
 /api/admin/board-source	free	-	-	-
 /api/admin/config/orchestrator	free	-	-	-
 /api/admin/git-telemetry	free	-	-	-
+/api/admin/instructions/	reachable	measured-zero	-	-
+/api/admin/instructions/detail	reachable	measured-zero	-	-
+/api/admin/instructions/personas/{personaId}	reachable	measured-zero	-	-
 /api/admin/prompts/	reachable	frozen	Prompt administration	Prompt revisions from the Git fact store
 /api/admin/prompts/coverage	free	-	-	-
 /api/admin/prompts/{name}	reachable	frozen	Prompt administration	Prompt revisions from the Git fact store
@@ -231,6 +234,7 @@
 /api/projects/{projectName}/batch-gate/run-evidence	free	-	-	-
 /api/projects/{projectName}/batch-gate/run-log	free	-	-	-
 /api/projects/{projectName}/batch-gate/state	free	-	-	-
+/api/projects/{projectName}/brief-check	free	-	-	-
 /api/projects/{projectName}/build-profile	reachable	gap	Pipeline	Pipeline reads from the Git fact store
 /api/projects/{projectName}/card-writing-guide	free	-	-	-
 /api/projects/{projectName}/chat-metadata	free	-	-	-

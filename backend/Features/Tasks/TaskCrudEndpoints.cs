@@ -2209,9 +2209,10 @@ public static class TaskCrudEndpoints
         }
         var jobId = destination is null ? null : mutations.CreateJobWithMagazineDeclaration(req, declaration, destination);
         if (jobId is not null) autoTag.Wake();
+        // `taskKey` is the stable card key clients address the card by; `id` stays the folder id.
         return jobId is null
             ? Results.Conflict("Job already exists or invalid input")
-            : Results.Ok(new { id = jobId, routing = resolvedRouting });
+            : Results.Ok(new { id = jobId, taskKey = mutations.CreatedTaskKey(jobId, destination!), routing = resolvedRouting });
     }
 
     internal static string? AppendDeliveryAcceptanceCriteria(

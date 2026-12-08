@@ -50,6 +50,8 @@ public class TaskStateMachine
     private readonly bool _guardedDelivery;
     private readonly CliRouter? _cliRouter;
     private readonly AgentStudio.Pipeline.BatchGateStore? _batchStore;
+    // AGT-4727: records the brief check on every entry into Ready, under the lane lock.
+    private readonly BriefCheckEntry? _briefCheck;
 
     public TaskStateMachine(
         TaskScannerService scanner,
@@ -65,7 +67,8 @@ public class TaskStateMachine
         AgentStudio.Pipeline.TaskGateCancellationRegistry? gateCancellation = null,
         TaskMutationService? mutations = null,
         CliRouter? cliRouter = null,
-        AgentStudio.Pipeline.BatchGateStore? batchStore = null)
+        AgentStudio.Pipeline.BatchGateStore? batchStore = null,
+        BriefCheckEntry? briefCheck = null)
     {
         _scanner = scanner;
         _logger = logger;
@@ -83,6 +86,7 @@ public class TaskStateMachine
         _mutations = mutations;
         _cliRouter = cliRouter;
         _batchStore = batchStore;
+        _briefCheck = briefCheck;
         _guardedDelivery = configuration?.GetValue("DeliveryChain:Guarded", true) ?? true;
     }
 
@@ -213,6 +217,12 @@ public class TaskStateMachine
                 "The card changed after the intervention.");
         if (recheck.State == targetState) return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: recheck.FolderPath);
 
+        // AGT-4727: a claim that raced the pickup filters cannot start a card
+        // whose brief check is still open. The hold expires on its own.
+        if (targetState == TaskStates.Progress && BriefCheckGate.Holds(recheck))
+            return new MoveJobOutcome(MoveJobStatus.Failure,
+                "brief-check-pending: the brief check of this card has not finished. Wait for it, or skip the check.");
+
         if (archiveOverrideRollback && (recheck.State != TaskStates.Archive
             || targetState != TaskStates.Completed))
             return new MoveJobOutcome(MoveJobStatus.Failure,
@@ -335,6 +345,8 @@ public class TaskStateMachine
                     if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                         TaskJsonFile.RemoveField(recheck.FolderPath, "completionClaim", _logger);
                     ClearIncompatiblePhase(recheck.FolderPath, targetState, recheck.State);
+                    if (targetState == TaskStates.Ready)
+                        _briefCheck?.OnReadyEntry(recheck.FolderPath, recheck.ProjectName);
                     RecordLaneChange(recheck.FolderPath, recheck.State, targetState, cause, authorityWrite, reason,
                         transitionCause, transitionDetail, operationId);
                     RecordParkedBlocker(recheck.FolderPath, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
@@ -422,6 +434,8 @@ public class TaskStateMachine
             if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                 TaskJsonFile.RemoveField(targetDir, "completionClaim", _logger);
             ClearIncompatiblePhase(targetDir, targetState, recheck.State);
+            if (targetState == TaskStates.Ready)
+                _briefCheck?.OnReadyEntry(targetDir, recheck.ProjectName);
             // T2b: write the lane-change ledger row to the *new* folder (the
             // source folder is gone after the move above).
             RecordLaneChange(targetDir, recheck.State, targetState, cause, authorityWrite, reason,
@@ -856,6 +870,9 @@ public class TaskStateMachine
                 // lane changes, so re-stamp the entry time like a normal move.
                 TaskJsonFile.UpdateField(targetDir, "enteredLaneAt", enteredLaneAt, _logger);
                 ClearIncompatiblePhase(targetDir, targetState, Path.GetFileName(stateDir));
+                if (targetState == TaskStates.Ready && _briefCheck is not null
+                    && _scanner.GetWatchPaths().FirstOrDefault(entry => WatchPathComparison.PathsEqual(entry.Path, watchPath)) is { } project)
+                    _briefCheck.OnReadyEntry(targetDir, project.Name);
                 // T2b: archive / dead-letter / restore are real lane crossings;
                 // record them in the ledger like a normal move. From-lane is the
                 // source folder's parent directory name.

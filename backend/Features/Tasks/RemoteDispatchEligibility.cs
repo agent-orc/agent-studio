@@ -51,6 +51,7 @@ public static class RemoteDispatchEligibility
                && !TaskSlugs.IsHumanDecisionNeeded(task.Id)
                && (!project.IntakeEnabled.GetValueOrDefault()
                    || task.Phase == LifecyclePhases.IntakePassed)
+               && !BriefCheckGate.Holds(task)
                && references.EvaluateWaitsOn(task, integration, project.IntegrationBranch)
                    is { Blocked: false, CycleDetected: false };
     }

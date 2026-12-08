@@ -204,6 +204,7 @@
       <!-- Renders only for locally executing projects: remote concurrency is a
            host ceiling (AGT-2302 / AGT-2376), local concurrency is still this. -->
       <app-parallel-execution-card [projectName]="projectName()" />
+      <app-brief-check-settings-card [projectName]="projectName()" />
       <article class="ps-settings__card" data-testid="project-settings-quota-wait">
         <div class="ps-settings__card-head">
           <span class="ps-settings__card-icon" aria-hidden="true">◴</span>

@@ -28,7 +28,9 @@ export async function boardStudio(t) {
   const revisions = new Map();
   const leases = new Set();
   const state = { cards, requests, ignoreReorder: false, refuse: null, stale: false, blocked: true, boardReads: 0, mutateAfterBaseline: false, red: false, watcher: false, heartbeatSeconds: 30, loseWatcher: false,
-    loseCreateAnswers: 0, failCreates: 0, heartbeats: [], boardFailures: [] };
+    loseCreateAnswers: 0, failCreates: 0, heartbeats: [], boardFailures: [],
+    // 'id-only' is a Studio before AGT-4742; 'keyed' also answers the card's taskKey. warming: 202 answers of the card detail.
+    createAnswer: 'id-only', warming: 0, refuseRoute: false };
   const refusal = 'Completion refused: ' + 'The delivery has not reached the integration branch. '.repeat(20) + 'Final refusal detail.';
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -41,6 +43,7 @@ export async function boardStudio(t) {
     if (req.headers.authorization !== `Bearer ${token}`) return send(401, { error: 'unauthenticated' });
     const routeRequests = '/api/projects/Demo/operator-admission/route-change/requests';
     if (route === routeRequests && req.method === 'POST') {
+      if (state.refuseRoute) return send(409, { error: 'host-route-unsupported' });
       routePreview = {
         request: { id: 'preview-1', target: body.target, expiresAt: '2026-11-28T00:00:00Z',
           route: { cli: body.cli, model: body.model, thinking: body.thinking, pin: body.pin },
@@ -141,8 +144,8 @@ export async function boardStudio(t) {
       cards.set(key, card);
       // A timed-out POST: Studio created the card, but its answer never arrives.
       if (state.loseCreateAnswers > 0) { state.loseCreateAnswers--; return req.socket.destroy(); }
-      // The live create route answers { id, routing } without the key (AGT-4734).
-      return send(200, { id: card.id, routing: null });
+      // A Studio before AGT-4742 answers { id, routing } without the key (AGT-4734).
+      return send(200, state.createAnswer === 'keyed' ? { id: card.id, taskKey: key, routing: null } : { id: card.id, routing: null });
     }
     const match = route.match(/^\/api\/tasks\/([^/]+)(\/.*)?$/);
     if (match) {
@@ -151,6 +154,7 @@ export async function boardStudio(t) {
       const card = cards.get(key);
       const suffix = match[2] ?? '';
       if (!card) return send(404, { error: 'not-found' });
+      if (req.method === 'GET' && !suffix && state.warming > 0) { state.warming--; return send(202, { reason: 'task-index-warming' }); }
       if (req.method === 'GET' && !suffix) return send(200, { info: card });
       if (req.method === 'GET' && suffix === '/review-projection') return send(200, reviewProjection());
       const revision = revisions.get(key) ?? 1;
@@ -175,7 +179,8 @@ export async function boardStudio(t) {
       }
       if (suffix === '/continue') { card.state = '2-ready'; return send(202, { status: 'queued' }); }
       if (suffix === '/references') card.references = body;
-      if (suffix === '/model') card.model = body.model;
+      // Like SetJobModel, the model route also takes an explicit thinking level.
+      if (suffix === '/model') { card.model = body.model; if (body.thinkingLevel) card.thinkingLevel = body.thinkingLevel; }
       if (suffix === '/cli-type') card.cliType = body.cliType;
       if (suffix === '/thinking-level') card.thinkingLevel = body.thinkingLevel;
       return send(200, { updated: true, echoed: token });

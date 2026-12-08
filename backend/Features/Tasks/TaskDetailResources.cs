@@ -53,6 +53,7 @@ public static class TaskDetailResources
                 TouchForecast = forecasts.Read(task.ProjectName, task.TaskKey),
                 WaitingReason = presentation.WaitingReason,
                 TransitiveWaiters = presentation.TransitiveWaiters,
+                BriefCheck = task.BriefCheck,
             };
             return Reply(context, core, lookup.ProjectId!, runtime, "overview", "ready", data,
                 null, Modified(Path.Combine(core.FolderPath, "task.json")));
@@ -345,4 +346,6 @@ public sealed record TaskOverviewResource(DecisionContent? Decision,
     public AgentStudio.Dispatch.TouchForecastV1? TouchForecast { get; init; }
     public string? WaitingReason { get; init; }
     public TransitiveWaitersStatus? TransitiveWaiters { get; init; }
+    /// <summary>AGT-4727: the card's brief check, with its findings.</summary>
+    public BriefCheckRecord? BriefCheck { get; init; }
 }

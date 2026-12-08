@@ -2507,7 +2507,10 @@ public static class LeaseEndpoints
                             RemoteCommitAttributionGuard.CardReferencedKeys(task),
                             task.Commits,
                             parent => git.IsAncestor(repoRoot, parent, integrationRefForParents),
-                            continuationRange);
+                            continuationRange,
+                            context.RequestServices.GetService<IntegrationConflictOwnership>()
+                                ?.RepairedSource(task) is { } repairedSource
+                                ? repairedSource.Key ?? repairedSource.Id : null);
                         attributionWarning = string.Join(" ", new[]
                             { deliveryRange.Warning, remoteAttribution.Warning }
                             .Where(value => !string.IsNullOrWhiteSpace(value)));

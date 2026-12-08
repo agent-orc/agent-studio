@@ -1085,6 +1085,10 @@ builder.Services.AddSingleton<VisualQaService>();
 builder.Services.AddSingleton<IVisualQaService>(provider => provider.GetRequiredService<VisualQaService>());
 builder.Services.AddSingleton<PromptReviewService>();
 builder.Services.AddSingleton<PromptAdminService>();
+// Instructions family (AGT-4787): one catalogue of prompts, skills, agent docs and charters.
+builder.Services.AddSingleton(_ => new AgentStudio.Instructions.InstructionOwnerMap());
+builder.Services.AddSingleton<AgentStudio.Instructions.InstructionHistoryService>();
+builder.Services.AddSingleton<AgentStudio.Instructions.InstructionCatalogService>();
 builder.Services.AddSingleton<TitleGenerationService>();
 builder.Services.AddSingleton<PromptEnhancementService>();
 builder.Services.AddSingleton<AgentStudio.AdHoc.AdHocUsageRecorder>();
@@ -1554,6 +1558,15 @@ builder.Services.AddSingleton<IntakeRunner>();
 builder.Services.AddSingleton<IAiOperatorEffect, IntakeRoutingEffect>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<IntakeHostedService>();
+// AGT-4727: the brief check on every entry into Ready. The entry hook writes a
+// pending record only while the worker runs; BriefCheck:Enabled=false turns
+// the check off on this host.
+builder.Services.AddSingleton<BriefCheckEntry>();
+builder.Services.AddSingleton<BriefCheckRunner>();
+builder.Services.AddSingleton<BriefCheckService>();
+builder.Services.AddSingleton<IAiOperatorEffect, BriefCheckRoutingEffect>();
+if (!publicDemoExecutionProfile)
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<BriefCheckService>());
 builder.Services.AddSingleton<AgentStudio.Pipeline.StudioRuntimeReaders>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<AgentStudio.Pipeline.RuntimeCompatibilityStartupCheck>();

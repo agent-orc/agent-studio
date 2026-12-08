@@ -470,7 +470,7 @@ public static class RoutePermissionCatalog
         // These collections expose installation-wide prompts, runner identity,
         // recovery and operational records without per-project filtering.
         Add("R", IamPermissions.WorkspaceOperate,
-            "/api/admin/prompts/**", "/api/admin/config/**", "/api/admin/git-telemetry/**", "/api/clients/**",
+            "/api/admin/prompts/**", "/api/admin/instructions/**", "/api/admin/config/**", "/api/admin/git-telemetry/**", "/api/clients/**",
             "/api/host/filesystems",
             "/api/watcher/**", "/api/crash-recovery/**", "/api/cause-breakers/**",
             "/api/workspace/summary", "/api/workspaces/{}/quota/**",
@@ -531,7 +531,9 @@ public static class RoutePermissionCatalog
             "pipeline/**", "review-results", "integration/**", "integration-records", "commits/integration", "git/**", "code-review",
             "external-completion", "summary/**", "context-usage/refresh", "conversation/invalidate",
             "older-brief-delivery/decision", "open-in-vscode", "review-evidence/**", "preview-feedback",
-            "merge", "merge/**", "content-review");
+            "merge", "merge/**", "content-review",
+            // AGT-4727: the handlers also require owner or operator authority.
+            "brief-check/run-anyway", "brief-check/skip");
         Under("W", IamPermissions.ProjectRunsOperate, "/api/runner/{}",
             "start", "stop", "mode", "orchestrator-log/override");
         Add("W", IamPermissions.ProjectRunsOperate,
@@ -541,7 +543,9 @@ public static class RoutePermissionCatalog
             "pipeline-steps/**", "completed-lane/**", "delivery-claims/**", "external-verifications", "test-runs/**",
             "publish/package", "publish/website", "model-migrations/**", "security/audit", "skill-readiness/**",
             "proposals/**", "proposals", "design/**", "graph/**", "wiki/grading/**", "visual-evidence/**",
-            "execution/proposal", "checkout/**", "gate-result-cache", "urls/{}/start", "urls/test", "urls/{}/process");
+            "execution/proposal", "checkout/**", "gate-result-cache", "urls/{}/start", "urls/test", "urls/{}/process",
+            // AGT-4727: one brief check model call without a card.
+            "brief-check/evaluate");
         Add("POST", IamPermissions.WorkspaceOperate, "/api/projects/{}/operator-candidate-verifications");
         Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/batch-gate/queue-stalls/release");
         Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/cycle-time/run-time/backfill");
