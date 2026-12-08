@@ -855,6 +855,12 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         }
 
         var applied = AppliedAllocationVersion();
+        var requiredCapabilities = _options is null ? null
+            : _options.CliType == CliSelection.ClaudeCli
+                && ProviderAuthProbe.Shared.Current(_options.ClaudeCliBin).Signal is
+                    (Contract.ProviderAccessClassifier.SignInExpiredSignal or Contract.ProviderAccessClassifier.InteractiveSignInUnsupportedSignal)
+                ? RunnerCapabilityProbe.CodingHostRequirements(_options)
+                : RunnerCapabilityProbe.CodingRequirements(_options);
         var claim = await PostJsonAsync<Contract.ClaimRequest, Contract.ClaimResponse>(
             $"/api/v1/runners/{Uri.EscapeDataString(req.RunnerId)}/claims",
             new Contract.ClaimRequest(
@@ -863,7 +869,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 req.RequestedTtlSeconds ?? 120,
                 req.AvailableSlots,
                 ToContract(req.Inventory),
-                _options is null ? null : RunnerCapabilityProbe.CodingRequirements(_options),
+                requiredCapabilities,
                 req.EffectiveMaxParallelism ?? HostMaxParallelism,
                 applied, PhysicalLaunchReady(applied)),
             ct);
@@ -2453,6 +2459,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             Contract.ExecutionOutcomeKind.MechanicalFallback.ToString(), StringComparison.Ordinal)
             || string.Equals(typedOutcome,
                 Contract.ExecutionOutcomeKind.TransientModelCapacity.ToString(), StringComparison.Ordinal)
+            || req.OutcomeDecision?.Outcome == Contract.ExecutionOutcomeKind.ProviderSignInExpired
             ? "2-ready"
             : !string.IsNullOrWhiteSpace(req.NeedsInputMessage)
                 || req.OutcomeDecision?.Outcome == Contract.ExecutionOutcomeKind.ProviderRejectedRequest

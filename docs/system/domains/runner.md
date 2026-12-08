@@ -2451,6 +2451,12 @@ unreported claim expires with its lease and is queued again.
   `ProviderUnauthorized` drains only that provider's capability on the
   reporting host immediately; `GET /api/v1/management/remote-hosts` shows
   `healthState: draining` until a positive provider-auth probe clears it.
+  Claude's explicit pre-turn sign-in failure reports `ProviderSignInExpired`
+  and immediately publishes `signal: sign-in-expired` with
+  `healthOutcome: credential_invalid`. A managed Claude host that relies on
+  a native interactive file advertises `interactive-sign-in-unsupported`.
+  The provider-auth detail names the sign-in kind. The owner's credential
+  inventory projects these fresh signals into Needs you.
   Other providers and hosts remain claimable. The legacy process boundary records
   Bash's child wait status before it returns a conventional high exit code;
   CAR does not infer a signal from an exit number. A voluntary exit 137 remains

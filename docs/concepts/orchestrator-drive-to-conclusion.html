@@ -4411,6 +4411,13 @@
           <td>The receipt still reserved the shared file. Serial recovery waited on AGT-4298 before reaching the reserving card. The lane repeated Git eligibility checks once per second.</td>
           <td>The operator disabled the stale reservation and the lane head started one second later. The lane now requeues admitted owners from their durable settlement before selecting a delivery. Live holds are logged on change and alarm after 30 minutes. Engine completion acknowledges the durable decision before background application.</td>
         </tr>
+        <tr id="case-agt-4791-claude-oauth-rotation">
+          <td>2026-12-07</td>
+          <td><code>AGT-4791</code><br><span class="small">claude-oauth-rotation</span></td>
+          <td>Claude on kori-coding exited before the first model response with <code>authentication_failed</code>. The probe reported healthy. AGT-4760 and other cards reached Escalated as <code>InvalidSession</code>; others returned to Ready.</td>
+          <td>Independent clean-home copies shared one rotating refresh-token lineage. A refresh in one copy invalidated the original file and its other copies.</td>
+          <td>Managed Claude coding refuses the interactive file and uses the daemon credential. A pre-turn OAuth refusal returns the card and its continuation to Ready, holds Claude claims pending a successful probe, and shows the sign-in issue to the owner.</td>
+        </tr>
         <tr id="case-agt-4802-rebase-attribution-persist">
           <td>2026-12-07</td>
           <td><code>AGT-4752</code><br><span class="small">rebase-attribution-failed (fix <code>AGT-4802</code>)</span></td>

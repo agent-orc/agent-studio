@@ -2007,6 +2007,8 @@ public static class LeaseEndpoints
                     req.TaskKey, reportedOutcome, TaskStates.Progress, $"No task '{req.TaskKey}'."));
 
             var outcome = reportedOutcome.Trim().ToLowerInvariant();
+            var providerSignInExpired = req.OutcomeDecision?.Outcome
+                == AgentStudio.TaskServer.Contracts.ExecutionOutcomeKind.ProviderSignInExpired;
             var modelCapacity = req.OutcomeDecision?.Outcome
                 == AgentStudio.TaskServer.Contracts.ExecutionOutcomeKind.TransientModelCapacity;
             var providerRejection = req.OutcomeDecision?.Outcome
@@ -2903,7 +2905,8 @@ public static class LeaseEndpoints
                 evt.Details is not null
                 && evt.Details.TryGetValue("idempotencyKey", out var recordedKey)
                 && string.Equals(recordedKey, completionKey, StringComparison.Ordinal));
-            var runSummary = providerRejection is not null
+            var runSummary = providerSignInExpired ? req.OutcomeDecision!.Detail
+                : providerRejection is not null
                              && providerRejectionPlan?.Action == ProviderRejectionContinuationAction.StartContinuation
                              && providerRejectionPlan.Fallback is { } summaryFallback
                 ? $"Provider refused the request ({ProviderRejectionContinuationPolicy.Describe(providerRejection)}); continued on {summaryFallback.ToModel}."
@@ -2932,6 +2935,14 @@ public static class LeaseEndpoints
             // to Ready and queued another continuation. Its terminal attempt and
             // timeline evidence are durable above; keep the queued prompt in
             // Ready so the next claim can consume it.
+            if (providerSignInExpired)
+            {
+                mutations.RollbackStashedPendingIntent(task.FolderPath);
+                if (mutations.ReadStashedPendingIntent(task.FolderPath) is not null)
+                    return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                        title: "Claude follow-up could not be returned to the queue",
+                        detail: "The run is settled. Retry completion to restore the reserved follow-up.");
+            }
             task = scanner.FindJob(task.Id, task.WatchPath) ?? task;
             if (task.State == TaskStates.Ready && task.PendingIntent is not null)
             {
@@ -2980,7 +2991,7 @@ public static class LeaseEndpoints
             // A remote claim reads the run-scoped fallback from the pending
             // intent. Once that run settles, remove both pending and consumed
             // forms so a later round returns to the card's own route.
-            if (activeModelFallback is not null)
+            if (activeModelFallback is not null && !providerSignInExpired)
                 mutations.DiscardPendingIntent(task.FolderPath);
 
             if (claimFailure is not null)
@@ -3474,7 +3485,7 @@ public static class LeaseEndpoints
             var hasRecoveryResult = !string.IsNullOrWhiteSpace(recoveryRef)
                 && ReviewSubjectStore.IsValidResultSha(recoverySha);
             var recoveryBaseSaved = !resolutionReported;
-            if (outcome is "mechanicalfallback" or "transientfailure"
+            if (!providerSignInExpired && outcome is ("mechanicalfallback" or "transientfailure")
                 && hasRecoveryResult)
             {
                 var ready = scanner.FindJob(task.Id, task.WatchPath) ?? task;

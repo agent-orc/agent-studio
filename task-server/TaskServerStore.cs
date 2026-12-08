@@ -1823,6 +1823,10 @@ public sealed partial class TaskServerStore
             }
             if (modelSelection is not null && configuredRoute.CleanContext)
                 modelSelection = modelSelection with { RequiresCleanContext = true };
+            var providerCapability = CapabilityProtocol.ProviderAuthentication(modelSelection?.Route.CliType ?? configuredRoute.Provider);
+            if (!capabilityAdmission.Required.Contains(providerCapability, StringComparer.Ordinal)
+                && await ReadCapabilityRowAsync(connection, transaction, request.RunnerId, providerCapability, ct) is not null)
+                capabilityAdmission = capabilityAdmission with { Required = [.. capabilityAdmission.Required, providerCapability] };
             var fence = Convert.ToInt64(await ScalarAsync(connection,
                 "SELECT last_fence FROM fence_counters WHERE task_id = $task;", ct, transaction, ("$task", task.TaskId))
                 ?? 0L, CultureInfo.InvariantCulture) + 1;
@@ -2441,6 +2445,7 @@ public sealed partial class TaskServerStore
             request.Outcome, ExecutionOutcomeKind.MechanicalFallback.ToString(),
             StringComparison.OrdinalIgnoreCase);
         var transientModelCapacity = request.OutcomeDecision?.Outcome == ExecutionOutcomeKind.TransientModelCapacity;
+        var providerSignInExpired = request.OutcomeDecision?.Outcome == ExecutionOutcomeKind.ProviderSignInExpired;
         if (mechanicalFallback
             && (request.OutcomeDecision?.Outcome != ExecutionOutcomeKind.MechanicalFallback
                 || request.SessionContinuation is not
@@ -2454,7 +2459,7 @@ public sealed partial class TaskServerStore
         var gateItems = NormalizeGateItems(request.GateItems);
         var needsInput = !string.IsNullOrWhiteSpace(request.NeedsInputMessage);
         var providerRejected = request.OutcomeDecision?.Outcome == ExecutionOutcomeKind.ProviderRejectedRequest;
-        var nextState = mechanicalFallback || transientModelCapacity ? "2-ready"
+        var nextState = mechanicalFallback || transientModelCapacity || providerSignInExpired ? "2-ready"
             : needsInput || providerRejected ? "5-human-review" : "4-auto-review";
         var effectiveSummary = request.Summary;
         if (mechanicalFallback)
@@ -2672,8 +2677,10 @@ public sealed partial class TaskServerStore
                 effectiveSummary = providerRecovery.EscalationReason;
             }
             // A claim with no spawn acknowledgement has not consumed its round.
-            // It remains first in order for the next admitted run.
-            await RequeueClaimedContinuationAsync(connection, transaction, runId, ct);
+            // Claude can reject authentication after spawn, before consuming the prompt.
+            // That failure returns even an acknowledged round to its original queue position.
+            await RequeueClaimedContinuationAsync(connection, transaction, runId, ct,
+                includeConsumed: providerSignInExpired);
             var waitingRound = Convert.ToInt64(await ScalarAsync(connection, """
                 SELECT count(*) FROM continuation_intents
                  WHERE task_id = $task AND status = 'queued';
@@ -2688,7 +2695,7 @@ public sealed partial class TaskServerStore
             var currentBriefVersion = FollowUpPromptDigest.Compute(currentBody);
             var olderBrief = !string.IsNullOrWhiteSpace(claimedBriefVersion)
                 && !string.Equals(claimedBriefVersion, currentBriefVersion, StringComparison.OrdinalIgnoreCase);
-            if (olderBrief && !transientModelCapacity)
+            if (olderBrief && !transientModelCapacity && !providerSignInExpired)
             {
                 nextState = "5e-escalated";
                 effectiveSummary = "Delivered against an older brief; choose accept, use as a starting point, or discard.";
@@ -2749,7 +2756,7 @@ public sealed partial class TaskServerStore
                 ("$repositoryUrl", resultHandoff?.Envelope.RepositoryUrl),
                 ("$resultRef", resultHandoff?.Envelope.ImmutableRemoteRef),
                 ("$bundleSha", resultHandoff?.Envelope.SourceBundleDigest));
-            if (olderBrief && !transientModelCapacity)
+            if (olderBrief && !transientModelCapacity && !providerSignInExpired)
                 await ExecuteAsync(connection, """
                     INSERT INTO older_brief_deliveries(
                         task_id, run_id, brief_version, current_brief_version,

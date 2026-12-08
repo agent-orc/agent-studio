@@ -147,6 +147,18 @@ public sealed class RemoteTaskRunner
             return 3;
         }
 
+        var selection = CliSelection.Resolve(_options, runSpec);
+        if (selection.CliType == CliSelection.ClaudeCli
+            && (ProviderCredentialMonitor.Inspect(selection.FileName).SignInKind == ProviderCredentialMonitor.InteractiveClaudeFile
+                || ProviderAuthProbe.Shared.Current(selection.FileName).Signal is
+                    ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal))
+        {
+            _log($"coding claim returned before execution task={taskKey}: {ProviderAuthProbe.Shared.Current(selection.FileName).Detail}");
+            if (await ReleaseWithRetryAsync(lease, "provider-sign-in-unavailable"))
+                SettleRejectedPermit(hostPermit, pendingSlot);
+            return 2;
+        }
+
         var isProjectClone = !string.IsNullOrWhiteSpace(projectId);
         if (isProjectClone && string.IsNullOrWhiteSpace(repositoryUrl))
         {
@@ -627,6 +639,7 @@ public sealed class RemoteTaskRunner
             inventory: _inventory,
             authority: authority);
         if (reattach
+            && (_client.UsesDurableTaskServer || CliSelection.Resolve(_options, slot.RunSpec).CliType != CliSelection.ClaudeCli)
             && slot.ProcessId is > 0
             && slot.RunSpec?.FollowUp is { } reattachedFollowUp
             && DurableAgentProcess.StartedWithClaimedFollowUp(
@@ -751,10 +764,18 @@ public sealed class RemoteTaskRunner
             var legacyAlreadySettled = false;
             if (outbox is null && latest is not null && HasTerminalDelivery(latest))
             {
+                // The compatibility server deletes its prompt stash at start acknowledgement.
+                // Keep it recoverable until Claude proves it got past authentication.
+                var legacyClaudeFollowUp = outcomeDecision.Outcome != ExecutionOutcomeKind.ProviderSignInExpired
+                    && CliSelection.Resolve(_options, slot.RunSpec).CliType == CliSelection.ClaudeCli
+                    && slot.RunSpec?.FollowUp is { } followUp
+                    && DurableAgentProcess.StartedWithClaimedFollowUp(slot.WorkerDirectory, followUp)
+                    ? followUp.PromptSha256 : null;
                 var custody = await _client.RenewLeaseAsync(new RunLeaseHeartbeatRequest(
                     taskKey, lease.LeaseId, lease.FencingToken, lease.RunnerId, _options.TtlSeconds,
                     lease.AttemptId, lease.AuthorityEpoch,
-                    $"finalizing:{slot.AttemptId}:{Guid.NewGuid():N}", Finalizing: true), daemonShutdown);
+                    $"finalizing:{slot.AttemptId}:{Guid.NewGuid():N}",
+                    StartedPromptSha256: legacyClaudeFollowUp, Finalizing: true), daemonShutdown);
                 if (!custody.Granted)
                 {
                     // Slots from older runners can lack the write-ahead request
@@ -1832,7 +1853,8 @@ public sealed class RemoteTaskRunner
             Phase = "running",
         });
         _inventory.AttachProcess(slot.RunId ?? slot.AttemptId, process.ProcessId);
-        if (acknowledgedFollowUp is { } followUp)
+        if (acknowledgedFollowUp is { } followUp
+            && (_client.UsesDurableTaskServer || invocation.CliType != CliSelection.ClaudeCli))
         {
             heartbeat.ConfirmWorkerStartedWithPrompt(followUp.PromptSha256);
             try
@@ -2054,11 +2076,14 @@ public sealed class RemoteTaskRunner
                         stopDirectiveRecorded: stopped,
                         daemonShutdownRecorded: daemonShutdown.IsCancellationRequested,
                         credentialGeneration: completedGeneration, usageRetry: usageRetry);
-                    if (providerAccess.Kind == ProviderAccessEvidenceKind.AuthenticationFailure)
+                    var expiredSignIn = classified.Decision.Outcome == ExecutionOutcomeKind.ProviderSignInExpired;
+                    if (providerFailure && (expiredSignIn || providerAccess.Kind == ProviderAccessEvidenceKind.AuthenticationFailure))
                     {
                         var provider = invocation.CliType;
                         var claimId = outbox?.Authority.RunId;
-                        var diagnostic = ProviderAuthenticationFailureReason(providerAccess);
+                        var diagnostic = expiredSignIn
+                            ? classified.Decision.Detail!
+                            : ProviderAuthenticationFailureReason(providerAccess);
                         // Diagnosis only: the run's own classification and fenced
                         // completion below must survive a server that rejects or
                         // does not mount the capability route.
@@ -2066,7 +2091,7 @@ public sealed class RemoteTaskRunner
                             _client,
                             _log,
                             CapabilityProtocol.ProviderAuthentication(provider),
-                            "ProviderUnauthorized",
+                            expiredSignIn ? nameof(ExecutionOutcomeKind.ProviderSignInExpired) : "ProviderUnauthorized",
                             diagnostic,
                             $"provider-auth:{claimId ?? slot.Lease.LeaseId}:{slot.Lease.FencingToken}",
                             "run",
@@ -2075,7 +2100,7 @@ public sealed class RemoteTaskRunner
                             stopRun);
                         shipper.Add(
                             "system",
-                            $"[runner] capability-failure capability={CapabilityProtocol.ProviderAuthentication(provider)} classification=ProviderUnauthorized reason={diagnostic}");
+                            $"[runner] capability-failure capability={CapabilityProtocol.ProviderAuthentication(provider)} classification={(expiredSignIn ? nameof(ExecutionOutcomeKind.ProviderSignInExpired) : "ProviderUnauthorized")} reason={diagnostic}");
                     }
                     else if (providerAccess.Kind == ProviderAccessEvidenceKind.RateLimited
                              && providerAuth.Status == ProviderAuthProbe.Limited)
@@ -2415,6 +2440,8 @@ public sealed class RemoteTaskRunner
                 => new RunOutcome(
                     RunOutcomeKind.EnvironmentFailure,
                     DescribePreparationFailure(stdErr ?? string.Empty)),
+            ExecutionOutcomeKind.ProviderSignInExpired
+                => new RunOutcome(RunOutcomeKind.TransientFailure, typed.Detail),
             ExecutionOutcomeKind.TransientModelCapacity
                 => new RunOutcome(RunOutcomeKind.TransientFailure,
                     provider.FailureMessage ?? "Selected model remained at capacity after same-session retries."),
