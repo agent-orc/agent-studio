@@ -3196,6 +3196,13 @@ public sealed partial class AttemptAuthorityService
                 .ToDictionary(group => group.Key, group => group.Max(run => run.CreatedAt), StringComparer.OrdinalIgnoreCase);
     }
 
+    /// <summary>Returns the current review ID, including when its record has been archived.</summary>
+    internal string? GetCurrentReviewAttemptId(string taskKey)
+    {
+        lock (_gate)
+            return _state.CurrentReviewByTask.GetValueOrDefault(Normalize(taskKey));
+    }
+
     public AttemptAuthorityProjection GetTaskProjection(string taskKey, bool includeArchived = false)
     {
         var key = Normalize(taskKey);

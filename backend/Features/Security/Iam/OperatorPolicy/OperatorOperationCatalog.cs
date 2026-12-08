@@ -46,6 +46,14 @@ public static class OperatorOperationIds
     /// review content verdict and, where required, the integration.
     /// </summary>
     public const string CardAccept = "card.accept";
+    /// <summary>AGT-4746: set the route (CLI, model, thinking level, pin) of a card that is not running.</summary>
+    public const string CardRoute = "card.route";
+    /// <summary>AGT-4746: append a section to the prompt of a card that is not running.</summary>
+    public const string CardPromptAppend = "card.prompt-append";
+    /// <summary>AGT-4746: set or undo the model of review steps of one project.</summary>
+    public const string StepRouteSet = "project.step-route.set";
+    /// <summary>AGT-4746: prefer one provider for new and waiting cards, or end it.</summary>
+    public const string ProviderPreferenceSet = "routing.provider-preference";
     public const string AttentionDismiss = "attention.dismiss";
     public const string OperatorArtifactRetry = "operator-artifact.retry";
     public const string OperatorLogAppend = "operator-log.append";
@@ -181,6 +189,14 @@ public static class OperatorOperationCatalog
             "Archive a card without unintegrated delivery, with a written reason"),
         new(OperatorOperationIds.CardAccept, OperatorTier.T1, OperatorScopeKinds.Project,
             "Accept a card in Human Review whose evidence the completion check admits"),
+        new(OperatorOperationIds.CardRoute, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Set the route of a card that is not running"),
+        new(OperatorOperationIds.CardPromptAppend, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Append a section to the prompt of a card that is not running"),
+        new(OperatorOperationIds.StepRouteSet, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Set or undo the model of review steps"),
+        new(OperatorOperationIds.ProviderPreferenceSet, OperatorTier.T1, OperatorScopeKinds.Workspace,
+            "Prefer one provider for new and waiting cards, or end it"),
         new(OperatorOperationIds.AttentionDismiss, OperatorTier.T1, OperatorScopeKinds.Workspace, "Dismiss open operator attention items"),
         new(OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1, OperatorScopeKinds.Host, "Request one exact artifact retry"),
         new(OperatorOperationIds.OperatorLogAppend, OperatorTier.T1, OperatorScopeKinds.Project, "Append an operator log entry"),
@@ -257,13 +273,24 @@ public static class OperatorOperationCatalog
         new("POST", "/api/projects/{}/operator-admission/route-change/requests", OperatorOperationIds.RouteRequestPreview),
         new("POST", "/api/tasks/{}/move", OperatorOperationIds.CardRequeue, OperatorRouteRefinement.CardMove),
         new("POST", "/api/tasks/{}/restore-from-failed-pickup", OperatorOperationIds.CardRequeue),
+        // AGT-4782: parking holds a card out of dispatch in its lane, the authority of a requeue to Backlog.
+        new("POST", "/api/tasks/{}/park", OperatorOperationIds.CardRequeue),
+        new("POST", "/api/tasks/{}/unpark", OperatorOperationIds.CardRequeue),
         new("POST", "/api/tasks/{}/continue", OperatorOperationIds.CardSteer),
         new("POST", "/api/tasks/{}/attention", OperatorOperationIds.CardAttention),
+        new("PUT", "/api/tasks/{}/route", OperatorOperationIds.CardRoute),
+        new("POST", "/api/tasks/{}/prompt/append", OperatorOperationIds.CardPromptAppend),
+        new("POST", "/api/projects/{}/step-routes", OperatorOperationIds.StepRouteSet),
+        new("POST", "/api/projects/{}/step-routes/{}/undo", OperatorOperationIds.StepRouteSet),
+        new("W", "/api/model-selection/policy/provider-preference", OperatorOperationIds.ProviderPreferenceSet),
         new("POST", "/api/operator/attention/dismiss", OperatorOperationIds.AttentionDismiss),
         // AGT-4747: the desk's plain accept applies only a delivery its completion check admits: green acceptance.
         new("POST", "/api/operator/attention/{}/cards/{}/accept", OperatorOperationIds.CardAccept),
         new("POST", "/api/operator/attention/{}/cards/{}/accept-with-reason", OperatorOperationIds.CardAcceptOverride),
         new("POST", "/api/operator/attention/{}/cards/{}/accept-and-move-gap", OperatorOperationIds.GateBypass),
+        // AGT-4727: releasing a card despite brief check findings, or exempting it, bypasses the check.
+        new("POST", "/api/tasks/{}/brief-check/run-anyway", OperatorOperationIds.GateBypass),
+        new("POST", "/api/tasks/{}/brief-check/skip", OperatorOperationIds.GateBypass),
         new("POST", "/api/operator/attention/{}/cards/{}/accept-and-move-gap-with-override", OperatorOperationIds.CardAcceptOverride),
         new("POST", "/api/operator/attention/{}/cards/{}/send-back", OperatorOperationIds.CardSteer),
         new("POST", "/api/projects/{}/operator-admission/{}/preview", OperatorOperationIds.PersonaReportPublish),

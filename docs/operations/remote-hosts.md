@@ -316,17 +316,22 @@ declarations, share memory and stage slot leases on their host. Memory capacity 
 the host's `MemTotal`, with 10% reserved for other memory use. Admission
 checks `memory.current` for constrained cgroups and allows for reclaimable
 inactive file cache. An explicit effective reservation above the admissible
-capacity returns a typed refusal before stage launch. Central reservations
-retain their capacity clamp. The [build-profile contract](setup/onboard-a-project.md#declare-gate-stage-resources)
+capacity returns a typed refusal before stage launch. The 1 GiB shared
+default retains its capacity clamp. The [build-profile contract](setup/onboard-a-project.md#declare-gate-stage-resources)
 describes the fallback and when an uncovered verification stage uses an
 exclusive lease.
 
 The gate resolves command bindings and stage declarations from the tested
-commit. The AGT-4698 central defaults continue to supply the Studio's frontend
-and .NET test settings until the repository opts in. For declared measurements
+commit. The Studio's frontend build and .NET test reservations, and the
+frontend `GOMEMLIMIT`, come from its `.agent-studio/project.yml` (AGT-4721);
+the platform no longer carries them. Its 16 GiB stages need an admissible
+capacity of at least 16 GiB (a memory limit of about 18 GiB): a smaller
+host refuses them with `stage-capacity` where the former central reservation
+clamped. For declared measurements
 the host stores the highest process-tree RSS from successful stages by
 project, stage or measurement group, declaration fingerprint and host
-capacity class. A new source commit with the same declaration uses the
+capacity class. A narrowed invocation, such as a filtered run or guard step,
+keeps a separate sample. A new source commit with the same declaration uses the
 existing sample. A declared `maxPerHost` limits concurrent processes for the
 project and stage across workers.
 
@@ -423,6 +428,29 @@ Server. The legacy runner API likewise escalates a matching in-progress card
 under this cause. Deploy the receiving API before the runner so the new outcome
 parks the card on its first refusal. Existing runners can keep sending their
 current outcomes.
+
+When the card's own branch carries an invalid `.agent-studio/project.yml` that
+is not a compatibility refusal, the coding claim does not report a runner
+environment failure (AGT-4822). Preparation of the card checkout returns
+`definition:invalid`; the runner then reads the definition at the tip of the
+card's integration branch (`refs/remotes/origin/<integration branch>`) and
+validates it against that commit's own files. If it is valid, the run is
+prepared with it and the agent starts. The round prompt opens with a
+`First: repair .agent-studio/project.yml` block that carries the card's issue
+text (`ProjectDefinitionIssueText.RefusalReason`). The run log line and, on the
+legacy API, a `diagnostic` runner event with code `card-definition-substituted`
+name the card SHA, the target ref and SHA, and the issues. If the target's
+definition is invalid too or cannot be read, the runner does not start the
+agent and sends `outcome: "card-definition-invalid"`. Its `detail` holds the
+card's issue text and why the target could not stand in. Both planes move a
+card still in `3-progress` to `5e-escalated` on this first release, with cause
+`card-definition-invalid` and recovery `send a continue round to this card`.
+The durable Task Server records `runner.card-definition.invalid` and an audit
+row of the same name. A repeat of the same fenced release returns the released
+lease without another transition. This outcome spends no runner
+infrastructure budget and never produces `runner-environment-broken`. Gates
+never use the target's definition and keep refusing an invalid one. Deploy the
+receiving API before the runner.
 
 Other release outcomes retain their existing handling. For infrastructure
 failures, `Detail` is an optional single-line diagnostic. The

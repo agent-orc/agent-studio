@@ -51,7 +51,7 @@ namespace AgentStudio.Tasks;
 /// read-after-write without a thundering herd or starvation under continuous
 /// mutation churn.</para>
 /// </summary>
-public sealed class TaskIndexCache
+public sealed class TaskIndexCache : IDisposable
 {
     /// <summary>Coalescing window for the bulk-changed push after a background publish.</summary>
     internal static readonly TimeSpan BulkChangedDebounce = TimeSpan.FromMilliseconds(250);
@@ -73,6 +73,9 @@ public sealed class TaskIndexCache
     private readonly HashSet<string> _pendingFolderPaths = new(PathComparer);
     private bool _enumerateFolders;
     private ITimer? _reconciliationTimer;
+    // Set once by Dispose. A refresh that finishes later must not start a
+    // periodic timer again: an active timer is a process-wide root.
+    private volatile bool _disposed;
     private static StringComparer PathComparer => OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private readonly TaskScannerService _scanner;
@@ -1654,7 +1657,7 @@ public sealed class TaskIndexCache
                         ClearCoreTombstone(key);
                     _snapshotAt = _time.GetUtcNow();
                     _hasSnapshot = true;
-                    if (_incremental && _reconciliationTimer is null)
+                    if (_incremental && _reconciliationTimer is null && !_disposed)
                         _reconciliationTimer = _time.CreateTimer(_ => QueueReconciliation(),
                             null, _reconciliationInterval, _reconciliationInterval);
                     _publishedMutationGen = Math.Max(_publishedMutationGen, mutationGenBefore);
@@ -1837,6 +1840,27 @@ public sealed class TaskIndexCache
         }
     }
 
+    /// <summary>
+    /// Stops the reconciliation and push timers. The runtime's timer queue
+    /// roots every active timer, and through its callback this cache and the
+    /// host services it reaches, so a stopped host stays in memory until its
+    /// timers are disposed (AGT-4719).
+    /// </summary>
+    public void Dispose()
+    {
+        lock (_lock)
+        {
+            _disposed = true;
+            _reconciliationTimer?.Dispose();
+            _reconciliationTimer = null;
+        }
+        lock (_pushLock)
+        {
+            _pushTimer?.Dispose();
+            _pushTimer = null;
+        }
+    }
+
     internal Task QueueReconciliation()
     {
         lock (_lock)
@@ -1943,7 +1967,7 @@ public sealed class TaskIndexCache
         if (_bulkChangedPublisher is null) return;
         lock (_pushLock)
         {
-            if (_pushTimer is not null) return;
+            if (_pushTimer is not null || _disposed) return;
             if (ExecutionContext.IsFlowSuppressed())
             {
                 _pushTimer = _time.CreateTimer(_ => FirePush(), null, BulkChangedDebounce, Timeout.InfiniteTimeSpan);

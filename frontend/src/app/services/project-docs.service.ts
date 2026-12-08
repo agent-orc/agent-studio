@@ -8,6 +8,7 @@ import {
 import { catchError, map, of, throwError } from 'rxjs';
 import {
   ArchitectureOverview,
+  CardWritingGuide,
   ProjectStyleGuideCatalogue,
   SecurityFileContent,
   SecurityMeta,
@@ -101,6 +102,13 @@ export class ProjectDocsService {
   getProjectStyleGuides(projectName: string) {
     return this.http.get<ProjectStyleGuideCatalogue>(
       `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/style-guides`
+    );
+  }
+
+  /** The effective card-writing guide: platform default plus the optional project addition. */
+  getCardWritingGuide(projectName: string) {
+    return this.http.get<CardWritingGuide>(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/card-writing-guide`
     );
   }
 
