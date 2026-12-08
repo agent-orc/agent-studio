@@ -1,4 +1,4 @@
-namespace AgentStudio.Runner;
+namespace AgentStudio.Shared;
 
 /// <summary>
 /// Least-recently-used cache bounded by the estimated retained bytes of its
@@ -28,6 +28,12 @@ internal sealed class ByteBudgetLruCache<TValue> where TValue : class
     }
 
     public long BudgetBytes { get; }
+
+    /// <summary>Entry count and estimated bytes without copying the keys (AGT-4799 memory monitor).</summary>
+    public (int Entries, long UsedBytes) Usage()
+    {
+        lock (_gate) return (_entries.Count, _usedBytes);
+    }
 
     /// <summary>
     /// Returns the cached value when <paramref name="isCurrent"/> accepts it and
