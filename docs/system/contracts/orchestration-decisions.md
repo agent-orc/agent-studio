@@ -119,11 +119,12 @@ decision of 15.10.2026 keeps the per-transition switch as the single selector
 of who decides: every profile defaults to `Monolith`, and with `Monolith`
 selected the monolith decides in process through this library; no host forces
 a mode. The run-liveness, stale-progress, steer-timeout, timeout-salvage,
-gate-environment-retry, delivery-chain, cause-breaker, intake-routing and
-acceptance-rail rules live here (`RunLivenessPolicy`, `StaleProgressPolicy`,
+gate-environment-retry, delivery-chain, cause-breaker, intake-routing,
+acceptance-rail and brief-check-routing rules live here (`RunLivenessPolicy`, `StaleProgressPolicy`,
 `SteerTimeoutPolicy`, `RunTimeoutSalvageContinuationPolicy`,
 `GateEnvironmentRetryPolicy`, `GateCancellationPolicy`, `DeliveryChainPolicy`, `CauseBreakerClosePolicy`,
-`IntakeRoutingPolicy`, `AcceptanceRailDecisionPolicy`). `AiOperatorDecisionPolicy`
+`IntakeRoutingPolicy`, `AcceptanceRailDecisionPolicy`, `BriefCheckRoutingPolicy`; see
+[Brief check before Ready](brief-check.md)). `AiOperatorDecisionPolicy`
 is the AI Operator role of AGT-W73 O1 A: it selects the decider's policy,
 classifies the effect with an autonomy class, and limits it (A0 and A1 act, A2
 becomes a proposal, A3 is asked of a person). The monolith submits frozen facts

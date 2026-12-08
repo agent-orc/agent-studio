@@ -13,6 +13,9 @@ public static class MonolithTransitionAdapter
     internal static bool ParksIncompatibleProjectDefinition(string? outcome)
         => ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(outcome);
 
+    internal static bool ParksInvalidCardDefinition(string? outcome)
+        => ProjectDefinitionCompatibilityPolicy.ParksCardDefinitionRelease(outcome);
+
     internal static bool ParksProjectDefinitionReview(IReadOnlyList<ProjectDefinitionIssue> issues,
         int priorReissues, int maxReissues)
         => ProjectDefinitionCompatibilityPolicy.ParksReviewRefusal(issues, priorReissues, maxReissues);
@@ -153,6 +156,9 @@ public static class MonolithTransitionAdapter
 
     internal static bool OwnsIntegrationConflict(ConflictOwner? owner, string cardId, string attemptId, long fence)
         => IntegrationConflictPolicy.Owns(owner, cardId, attemptId, fence);
+
+    internal static bool MaySettlePublishedRepair(string originalLane, bool originalDeliveryContained)
+        => IntegrationConflictPolicy.MaySettlePublishedRepair(originalLane, originalDeliveryContained);
 
     public static int DispatchWaveOrder(int requested, int allocated, string? wave)
         => DispatchWavePolicy.InitialOrder(requested, allocated, wave);

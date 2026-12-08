@@ -969,11 +969,13 @@ clean home against the current local store. It does not transfer credentials
 between hosts. If a safe drain cannot be proved, leave the operation in
 recovery-required state and keep admission parked.
 
-If an operator temporarily uses the interactive Claude fallback for diagnosis,
-the host's `~/.claude/.credentials.json` must stay a plain file the runner user
-can read and write in place. The supported headless path does not depend on that
-file: clean-context launches receive `CLAUDE_CODE_OAUTH_TOKEN` explicitly after
-their isolated config home is prepared. See the clean-context section of
+Managed Claude coding requires a long-lived `CLAUDE_CODE_OAUTH_TOKEN` or an
+existing environment API key. An interactive `~/.claude/.credentials.json`
+alone leaves Claude claims unavailable and asks the owner to provision a
+long-lived token. The provider authentication detail identifies the effective
+sign-in kind. A pre-turn OAuth refusal marks Claude sign-in expired in
+Execution Hosts and Needs you. A successful real provider probe clears the
+hold. Other providers on the same host remain eligible. See the clean-context section of
 [`docs/system/cli/supported-clis.md`](../../system/cli/supported-clis.md).
 
 ### Claude authentication on headless hosts (fallback)

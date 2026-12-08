@@ -8,7 +8,8 @@ namespace AgentStudio.Pipeline;
 
 /// <summary>Queues T3 on the same durable authority that gate workers claim.</summary>
 public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, PostMergeRunStore store,
-    ProjectRegistry projects, ProjectSettingsService settings, TimeProvider clock, GateCapacitySettings? capacity = null)
+    ProjectRegistry projects, ProjectSettingsService settings, TimeProvider clock, GateCapacitySettings? capacity = null,
+    PostMergeIncidentService? incidents = null)
 {
     private readonly SemaphoreSlim _queue = new(1);
 
@@ -96,6 +97,7 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
             await guard.WaitAsync(ct);
             try
             {
+                incidents?.ReconcileEnvelopeLineStop(project);
                 if (store.ReadGrant(project.Id)?.Lease.ExpiresAtUtc > clock.GetUtcNow()) continue;
                 var state = store.Read(project.Id);
                 if (state.GateSubjectId is { } subjectId)

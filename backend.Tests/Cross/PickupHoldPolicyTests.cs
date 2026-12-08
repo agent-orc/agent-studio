@@ -49,6 +49,24 @@ public class PickupHoldPolicyTests
     }
 
     [Fact]
+    public void OperatorPark_HoldsTheCardInReadyFromThePark_AheadOfARecordedRefusal()
+    {
+        // AGT-4782: the park, not an older refusal, is what keeps the card out of dispatch.
+        var parkedAt = Now.AddHours(-2);
+        var card = Card() with { OperatorPark = new OperatorPark
+            { Reason = "Hold until AGT-4774 lands.", ParkedAt = parkedAt, ParkedBy = "service-account:operator" } };
+        var hold = Evaluate(card, rejection: new RemoteDispatchRejection { Code = "capability-mismatch", RejectedAtUtc = Now });
+
+        Assert.NotNull(hold);
+        Assert.Equal(PickupHoldMechanisms.OperatorPark, hold!.Mechanism);
+        Assert.Contains("Hold until AGT-4774 lands.", hold.Reason);
+        Assert.Contains("service-account:operator", hold.Reason);
+        Assert.Equal(parkedAt, hold.SinceUtc);
+        Assert.False(hold.Unsatisfiable);
+        Assert.Null(Evaluate(card with { State = TaskStates.Backlog }));
+    }
+
+    [Fact]
     public void MissingHostCapabilityHasItsOwnHoldClassificationAndNamesTheKey()
     {
         var hold = Evaluate(Card(), rejection: new RemoteDispatchRejection

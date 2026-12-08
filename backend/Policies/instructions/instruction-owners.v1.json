@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "description": "Owner persona of every skill, agent doc and persona charter (Instructions family, E17). Runtime prompts keep their owner in their own prompts/runtime/<name>.md.meta.json companion. Keys are instruction ids (skill:<path>, agent-doc:<path>, charter:<persona id>); an instruction without a key takes the default of its type, and the charter default 'self' means the persona the charter belongs to. Every owner must be a persona id of backend/Policies/personas.",
+  "defaults": {
+    "skill": "documentation-editor",
+    "agent-doc": "chief-of-staff",
+    "charter": "self"
+  },
+  "owners": {
+    "skill:.agents/skills/operator/SKILL.md": "operations-warden",
+    "skill:.agents/skills/regenerate-readme/SKILL.md": "documentation-editor",
+    "skill:.agents/skills/runtime-log-analysis/SKILL.md": "reliability-engineer",
+    "skill:.agents/skills/task-api/SKILL.md": "queue-keeper",
+    "skill:.agents/skills/visual-design/SKILL.md": "design-lead",
+    "skill:docs/system/cli/skills/cli-claude.md": "reliability-engineer",
+    "skill:docs/system/cli/skills/cli-codex.md": "reliability-engineer",
+    "skill:docs/system/cli/skills/cli-gemini.md": "reliability-engineer",
+    "skill:docs/system/cli/skills/cli-overview.md": "reliability-engineer",
+    "skill:docs/system/cli/skills/sandbox-and-yolo.md": "security-officer",
+    "agent-doc:AGENTS.md": "chief-of-staff",
+    "agent-doc:CLAUDE.md": "chief-of-staff",
+    "agent-doc:GEMINI.md": "chief-of-staff",
+    "agent-doc:.github/copilot-instructions.md": "chief-of-staff",
+    "agent-doc:frontend/AGENTS.md": "chief-of-staff"
+  }
+}

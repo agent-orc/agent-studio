@@ -175,8 +175,9 @@ internal sealed class DecisionDeskGapTransfer(TaskScannerService scanner, TaskMu
         if (prior is null) ReviewEvidenceLog.Append(source.FolderPath, entry, durable: true);
         if (target is null && entry.FollowupJobId is null && obligation.TargetId == CreatedId(finding.Id))
         {
-            var createdId = mutations.CreateReviewGapFollowUp(TaskReviewEvidenceEndpoints.FollowupRequest(source,
-                obligation.TargetTitle, entry.Body!, Preparation) with { Id = obligation.TargetId, CreationSource = CreationSource });
+            var brief = Brief(sourceKey, finding, obligation);
+            var createdId = mutations.CreateReviewGapFollowUp(brief.Apply(TaskReviewEvidenceEndpoints.FollowupRequest(source,
+                obligation.TargetTitle, brief.Prompt, Preparation) with { Id = obligation.TargetId, CreationSource = CreationSource }));
             if (createdId is not null)
                 target = ResolveTarget(source, project, createdId, allowSettled: true, recover: true);
         }
@@ -255,6 +256,27 @@ internal sealed class DecisionDeskGapTransfer(TaskScannerService scanner, TaskMu
     private static string CreatedId(string id) => "review-gap-" + id[EvidencePrefix.Length..];
     private static string Redact(string value) => OperatorCoordinationStore.Redact(value.Trim());
     private static IResult Conflict(string message) => Results.Conflict(new { error = "gap-transfer-held", message });
+
+    // The follow-up card carries the evidence body in the card-writing guide form.
+    private static CardBrief Brief(string sourceKey, DeskGapFinding finding, ReviewGapObligation obligation) => new(
+        Summary: $"The review of {sourceKey} left an open gap in {finding.Aspect}, and the operator accepted the source delivery with it. "
+            + $"This card carries the remaining work: {obligation.Work}",
+        Goal: $"Close the open review gap in {finding.Aspect} that the review of {sourceKey} found.",
+        Why: $"""
+            ### Review finding
+
+            {finding.Finding}
+
+            Source {sourceKey}, run {finding.RunAttemptId}, review {finding.ReviewAttemptId}.
+            Result {finding.Result}
+
+            ### Reason for accepting the source delivery
+
+            {obligation.Reason}
+            """,
+        Do: obligation.Work,
+        NotInThisCard: $"Rework of the accepted delivery of {sourceKey}; it stays accepted.",
+        Acceptance: obligation.Criterion);
 
     private static string Body(string sourceKey, DeskGapFinding finding, ReviewGapObligation obligation) =>
         $"""

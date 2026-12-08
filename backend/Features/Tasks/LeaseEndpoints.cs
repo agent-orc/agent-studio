@@ -44,6 +44,12 @@ public static class LeaseEndpoints
     /// without waiting. Returns null and the current holder when another writer
     /// already holds the mark for this card. Dispose the result to release it.
     /// </summary>
+    /// <summary>Escalation reason of a <c>card-definition-invalid</c> release: the runner's issue text plus the recovery.</summary>
+    internal static string CardDefinitionInvalidReason(string? detail)
+        => $"{ProjectDefinitionIssueText.CardDefinitionInvalid}: "
+           + (string.IsNullOrWhiteSpace(detail) ? ProjectDefinitionIssueText.InvalidPrefix + "." : detail.Trim().TrimEnd('.') + ".")
+           + " " + ProjectDefinitionIssueText.CardDefinitionRecovery;
+
     internal static IDisposable? TryEnterCardAdmission(TaskInfo card, string holder, out string? currentHolder)
     {
         var keys = CardAdmissionKeys(card);
@@ -403,6 +409,20 @@ public static class LeaseEndpoints
                         if (moved.Status is not (MoveJobStatus.Success or MoveJobStatus.SourceStateMismatch))
                             return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
                                 title: "Unable to park the incompatible project definition.", detail: moved.Message);
+                    }
+                    if (task is { State: TaskStates.Progress }
+                        && route == RemoteLeaseReleaseRoute.CardDefinitionInvalid)
+                    {
+                        // AGT-4822: a card-content fault. No budget record, so
+                        // the host's environment health is not charged for it.
+                        var moved = await humanReviewEscalation.EscalateAsync(
+                            task.Id, task.WatchPath, task.ProjectName,
+                            HumanReviewEscalationCategories.CardDefinitionInvalid,
+                            CardDefinitionInvalidReason(req.Detail),
+                            ct, releaseWrite, expectedSourceState: TaskStates.Progress);
+                        if (moved.Status is not (MoveJobStatus.Success or MoveJobStatus.SourceStateMismatch))
+                            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                                title: "Unable to park the card's invalid project definition.", detail: moved.Message);
                     }
                     if (task is { State: TaskStates.Progress }
                         && route == RemoteLeaseReleaseRoute.ContinuationBaseUnavailable)
@@ -1591,6 +1611,10 @@ public static class LeaseEndpoints
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                             Message: "The selected card is being deleted; retry the claim.")));
                     var currentRoute = FindTask(scanner, taskKey);
+                    // AGT-4782: a park written before this mark was taken holds the card.
+                    if (currentRoute?.OperatorPark is not null)
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
+                            Message: "The selected card was parked by an operator; retry the claim.")));
                     if (currentRoute is null || currentRoute.CliType != candidate.CliType ||
                         currentRoute.Model != candidate.Model || currentRoute.ThinkingLevel != candidate.ThinkingLevel ||
                         currentRoute.PinMode != candidate.PinMode || currentRoute.ModelExplicit != candidate.ModelExplicit ||
@@ -2003,6 +2027,8 @@ public static class LeaseEndpoints
                     req.TaskKey, reportedOutcome, TaskStates.Progress, $"No task '{req.TaskKey}'."));
 
             var outcome = reportedOutcome.Trim().ToLowerInvariant();
+            var providerSignInExpired = req.OutcomeDecision?.Outcome
+                == AgentStudio.TaskServer.Contracts.ExecutionOutcomeKind.ProviderSignInExpired;
             var modelCapacity = req.OutcomeDecision?.Outcome
                 == AgentStudio.TaskServer.Contracts.ExecutionOutcomeKind.TransientModelCapacity;
             var providerRejection = req.OutcomeDecision?.Outcome
@@ -2503,7 +2529,10 @@ public static class LeaseEndpoints
                             RemoteCommitAttributionGuard.CardReferencedKeys(task),
                             task.Commits,
                             parent => git.IsAncestor(repoRoot, parent, integrationRefForParents),
-                            continuationRange);
+                            continuationRange,
+                            context.RequestServices.GetService<IntegrationConflictOwnership>()
+                                ?.RepairedSource(task) is { } repairedSource
+                                ? repairedSource.Key ?? repairedSource.Id : null);
                         attributionWarning = string.Join(" ", new[]
                             { deliveryRange.Warning, remoteAttribution.Warning }
                             .Where(value => !string.IsNullOrWhiteSpace(value)));
@@ -2896,7 +2925,8 @@ public static class LeaseEndpoints
                 evt.Details is not null
                 && evt.Details.TryGetValue("idempotencyKey", out var recordedKey)
                 && string.Equals(recordedKey, completionKey, StringComparison.Ordinal));
-            var runSummary = providerRejection is not null
+            var runSummary = providerSignInExpired ? req.OutcomeDecision!.Detail
+                : providerRejection is not null
                              && providerRejectionPlan?.Action == ProviderRejectionContinuationAction.StartContinuation
                              && providerRejectionPlan.Fallback is { } summaryFallback
                 ? $"Provider refused the request ({ProviderRejectionContinuationPolicy.Describe(providerRejection)}); continued on {summaryFallback.ToModel}."
@@ -2925,6 +2955,14 @@ public static class LeaseEndpoints
             // to Ready and queued another continuation. Its terminal attempt and
             // timeline evidence are durable above; keep the queued prompt in
             // Ready so the next claim can consume it.
+            if (providerSignInExpired)
+            {
+                mutations.RollbackStashedPendingIntent(task.FolderPath);
+                if (mutations.ReadStashedPendingIntent(task.FolderPath) is not null)
+                    return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                        title: "Claude follow-up could not be returned to the queue",
+                        detail: "The run is settled. Retry completion to restore the reserved follow-up.");
+            }
             task = scanner.FindJob(task.Id, task.WatchPath) ?? task;
             if (task.State == TaskStates.Ready && task.PendingIntent is not null)
             {
@@ -2973,7 +3011,7 @@ public static class LeaseEndpoints
             // A remote claim reads the run-scoped fallback from the pending
             // intent. Once that run settles, remove both pending and consumed
             // forms so a later round returns to the card's own route.
-            if (activeModelFallback is not null)
+            if (activeModelFallback is not null && !providerSignInExpired)
                 mutations.DiscardPendingIntent(task.FolderPath);
 
             if (claimFailure is not null)
@@ -3467,7 +3505,7 @@ public static class LeaseEndpoints
             var hasRecoveryResult = !string.IsNullOrWhiteSpace(recoveryRef)
                 && ReviewSubjectStore.IsValidResultSha(recoverySha);
             var recoveryBaseSaved = !resolutionReported;
-            if (outcome is "mechanicalfallback" or "transientfailure"
+            if (!providerSignInExpired && outcome is ("mechanicalfallback" or "transientfailure")
                 && hasRecoveryResult)
             {
                 var ready = scanner.FindJob(task.Id, task.WatchPath) ?? task;

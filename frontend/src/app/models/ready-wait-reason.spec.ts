@@ -115,3 +115,11 @@ describe('quota-wait hold (AGT-4692)', () => {
     expect(quotaWaitHeadline('Waiting for provider quota: runner r skipped it')).toBe('Waiting for provider quota');
   });
 });
+
+describe('operator-park hold (AGT-4782)', () => {
+  it('names the park in the lane split and on the card', () => {
+    expect(readyWaitReason({ ...ready('a'), pickupHold: hold('operator-park') }))
+      .toEqual({ kind: 'hold', code: 'operator-park', label: 'parked' });
+    expect(holdHeadline('operator-park')).toBe('Parked by an operator, out of dispatch');
+  });
+});

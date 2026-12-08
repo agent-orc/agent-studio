@@ -35,6 +35,7 @@ public partial class TaskMutationService
     // tests that construct TaskMutationService directly may pass null and
     // simply skip the timeline event.
     private readonly TimelineLog? _timeline;
+    private readonly BriefCheckEntry? _briefCheck;
     private readonly OrchestratorLog? _activityFeed;
     private readonly GitService? _git;
     // Lane mutex: serialise the slug-uniqueness check + folder create in
@@ -55,8 +56,9 @@ public partial class TaskMutationService
     private readonly bool _guardedDelivery;
     private readonly AgentStudio.Projects.ProjectSettingsService? _dispatchSettings;
 
-    public TaskMutationService(TaskScannerService scanner, ClientIdentityStore clients, ProjectRegistry projectRegistry, TaskChangeNotifier notifier, ILogger<TaskMutationService> logger, TimelineLog? timeline = null, LaneMutexRegistry? laneMutex = null, GitService? git = null, IAtomicJsonFileWriter? fileWriter = null, OrchestratorLog? activityFeed = null, IConfiguration? configuration = null, AgentStudio.Projects.ProjectSettingsService? dispatchSettings = null, AttemptAuthorityService? routingAuthority = null, PickupLockFile? pickupLocks = null)
+    public TaskMutationService(TaskScannerService scanner, ClientIdentityStore clients, ProjectRegistry projectRegistry, TaskChangeNotifier notifier, ILogger<TaskMutationService> logger, TimelineLog? timeline = null, LaneMutexRegistry? laneMutex = null, GitService? git = null, IAtomicJsonFileWriter? fileWriter = null, OrchestratorLog? activityFeed = null, IConfiguration? configuration = null, AgentStudio.Projects.ProjectSettingsService? dispatchSettings = null, AttemptAuthorityService? routingAuthority = null, PickupLockFile? pickupLocks = null, BriefCheckEntry? briefCheck = null)
     {
+        _briefCheck = briefCheck;
         _dispatchSettings = dispatchSettings;
         _routingAuthority = routingAuthority;
         _pickupLocks = pickupLocks;
@@ -598,6 +600,56 @@ public partial class TaskMutationService
             }
 
             return WriteCommitState(folderPath, ApplyCommitMetadata(union, metadata), allowEmptyReplacement: true);
+        }
+    }
+
+    /// <summary>
+    /// AGT-4812: records on a repaired card the commits of its reviewed
+    /// delivery that its linked integration repair carried. The caller passes
+    /// only ancestors of <paramref name="subject"/>'s result. Commits already
+    /// on the chain are left unchanged and nothing is removed, so a replay is
+    /// a no-op. Refused when the card's review subject changed meanwhile.
+    /// </summary>
+    public bool RecordRepairedSourceCommitsOnFolder(
+        string folderPath,
+        ReviewSubjectRecord subject,
+        IReadOnlyList<TaskCommitInfo> carried)
+    {
+        var metadata = PrepareCommitMetadata(folderPath, carried);
+        lock (TaskJsonFile.SyncRoot(folderPath))
+        {
+            if (!Directory.Exists(folderPath) || ReviewSubjectStore.Read(folderPath) != subject) return false;
+            var persisted = ReadPersistedCommitChain(folderPath);
+            if (persisted is null) return false;
+            var added = carried
+                .Where(commit => !string.IsNullOrWhiteSpace(commit.Sha) && !persisted.Any(existing =>
+                    string.Equals(existing.Sha, commit.Sha, StringComparison.OrdinalIgnoreCase)))
+                .DistinctBy(commit => commit.Sha, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (added.Count == 0) return true;
+            var generation = persisted.FirstOrDefault(commit => string.Equals(
+                    commit.DeliveryAttemptId, subject.RunAttemptId, StringComparison.OrdinalIgnoreCase))?.DeliveryGeneration
+                ?? (persisted.Select(commit => commit.DeliveryGeneration ?? 0).DefaultIfEmpty().Max() + 1);
+            var deliveryRef = TaskIntegrationBranch.Name(subject.ImmutableResultRef ?? subject.ResultRef, fallback: "");
+            var chain = persisted.Concat(added.Select(commit => commit with
+            {
+                Branch = string.IsNullOrEmpty(deliveryRef) ? commit.Branch : deliveryRef,
+                RunAttemptId = subject.RunAttemptId,
+                RunnerId = subject.Executor,
+                ResultSha = subject.ResultSha,
+                DeliveryGeneration = generation,
+                DeliveryAttemptId = subject.RunAttemptId,
+                DeliveryRef = string.IsNullOrEmpty(deliveryRef) ? commit.Branch : deliveryRef,
+                RecoveredAttribution = false,
+                IntegrationRule = null,
+                SupersededBySha = null,
+                SupersededByAttempt = null,
+                PushStatus = null,
+                PushAttempts = 0,
+                PushNextRetryAtUtc = null,
+                PushError = null,
+            }).OrderBy(commit => commit.At)).ToList();
+            return WriteCommitState(folderPath, ApplyCommitMetadata(chain, metadata));
         }
     }
 
@@ -1762,6 +1814,73 @@ public partial class TaskMutationService
         return Updated(info);
     }
 
+    /// <summary>
+    /// AGT-4782: parks a card out of dispatch in its lane, or unparks it
+    /// (<paramref name="reason"/> null). Runs under the card's lane mutex and
+    /// admission mark: a remote claim either holds the mark already (the park
+    /// is refused as busy) or re-reads the card under it after the park.
+    /// <paramref name="liveRun"/> names a live run of the card; parking one is
+    /// refused, unparking never is.
+    /// </summary>
+    internal OperatorParkOutcome SetOperatorPark(string jobId, string? watchPath, string? reason, string actor,
+        Func<TaskInfo, string?> liveRun)
+    {
+        var found = _scanner.FindJob(jobId, watchPath);
+        if (found is null) return new(OperatorParkStatus.NotFound);
+        using var lane = _laneMutex.Acquire(found.WatchPath);
+        lock (TaskJsonFile.SyncRoot(found.FolderPath))
+        {
+            using var admission = LeaseEndpoints.TryEnterCardAdmission(found, "operator park", out var admittedBy);
+            if (admission is null)
+                return new(OperatorParkStatus.Busy, Message: $"Run admission of this card is in progress ({admittedBy}). Retry the park.");
+            var info = _scanner.FindJob(jobId, watchPath);
+            if (info is null) return new(OperatorParkStatus.NotFound);
+            if (reason is null)
+            {
+                if (info.OperatorPark is null) return new(OperatorParkStatus.Unchanged, info);
+                var cleared = WriteOperatorPark(info, null, actor);
+                return cleared == TaskJsonWriteStatus.Persisted ? new(OperatorParkStatus.Done, info) : new(OperatorParkStatus.WriteFailed, info, cleared);
+            }
+            if (info.State is TaskStates.Completed or TaskStates.Archive)
+                return new(OperatorParkStatus.Terminal, info, Message: $"The card is in {info.State}; only an open card is parked.");
+            if (liveRun(info) is { } run)
+                return new(OperatorParkStatus.RunLive, info, Message: $"The card has a live run ({run}). Stop it before parking; parking never touches a live attempt.");
+            var park = new OperatorPark { Reason = reason, ParkedAt = DateTime.UtcNow, ParkedBy = actor };
+            var written = WriteOperatorPark(info, park, actor);
+            return written == TaskJsonWriteStatus.Persisted
+                ? new(OperatorParkStatus.Done, info, Park: park) : new(OperatorParkStatus.WriteFailed, info, written);
+        }
+    }
+
+    private TaskJsonWriteStatus WriteOperatorPark(TaskInfo info, OperatorPark? park, string actor)
+    {
+        var status = park is null
+            ? TaskJsonFile.ClearField(info.FolderPath, OperatorPark.FieldName, _logger, _keyFileWriter)
+            : TaskJsonFile.UpdateFieldWithStatus(info.FolderPath, OperatorPark.FieldName, park, _logger, _keyFileWriter);
+        if (status != TaskJsonWriteStatus.Persisted)
+        {
+            InvalidateUnconfirmedWrite(info, status);
+            return status;
+        }
+        _timeline?.Append(
+            info.FolderPath,
+            TimelineEventKinds.OperatorParked,
+            actor,
+            summary: park is null
+                ? "Unparked: dispatch may take the card again"
+                : $"Parked out of dispatch in {info.State}: {park.Reason}",
+            details: new()
+            {
+                ["parked"] = park is null ? "false" : "true",
+                ["lane"] = info.State,
+                ["reason"] = park?.Reason ?? info.OperatorPark?.Reason ?? "",
+            });
+        _logger.LogInformation("operator-park job={JobId} parked={Parked} lane={Lane} actor={Actor}",
+            info.Id, park is not null, info.State, actor);
+        Updated(info);
+        return status;
+    }
+
     public bool SetJobRequiresIntegration(string jobId, bool? requiresIntegration, string? watchPath = null)
         => WriteJobRequiresIntegration(jobId, requiresIntegration, watchPath) == TaskJsonWriteStatus.Persisted;
 
@@ -2563,6 +2682,10 @@ public partial class TaskMutationService
         WatchPathEntry destination)
         => CreateJob(request, initialReferences: null, declaration: declaration, destination: destination);
 
+    /// <summary>The stable key a create wrote to task.json, for the create answer.</summary>
+    internal string? CreatedTaskKey(string jobId, WatchPathEntry destination)
+        => _scanner.FindPublishedJob(jobId, destination.Path)?.Key;
+
     internal string? CreateReviewGapFollowUp(CreateTaskRequest request)
         => CreateJob(request, initialReferences: null, createExactReviewGap: true);
 
@@ -2885,6 +3008,12 @@ public partial class TaskMutationService
         }
 
         jobJson["key"] = storageId;
+        // AGT-4727: a card created directly in Ready starts with its brief check
+        // pending, in the same write that makes it visible to claimers.
+        if (targetState == TaskStates.Ready && _briefCheck?.ForCreate(entry.Name, req.CreationSource, req.Summary,
+                declaration is null ? req.PromptMarkdown
+                    : MagazineDeliverableContract.Instructions(req.PromptMarkdown, declaration)) is { } briefCheck)
+            jobJson[BriefCheckGate.Field] = briefCheck;
         if (declaration is not null)
             jobJson[ResearchMagazineDeliverable.Field] = JsonSerializer.SerializeToElement(declaration, MagazineJson);
 
@@ -3973,3 +4102,9 @@ public sealed record BackfillThinkingLevelEntry
     public string Model { get; init; } = "";
     public string ResolvedThinkingLevel { get; init; } = "";
 }
+
+/// <summary>AGT-4782: what a park or unpark did; the endpoint maps it to the HTTP answer.</summary>
+internal enum OperatorParkStatus { Done, Unchanged, NotFound, Busy, RunLive, Terminal, WriteFailed }
+
+internal sealed record OperatorParkOutcome(OperatorParkStatus Status, TaskInfo? Card = null,
+    TaskJsonWriteStatus Write = TaskJsonWriteStatus.Persisted, string? Message = null, OperatorPark? Park = null);

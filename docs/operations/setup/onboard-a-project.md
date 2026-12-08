@@ -310,15 +310,19 @@ sanitized environment and cache bindings. A malformed declaration reports
 that exceeds the selected host's admissible capacity returns
 `stage-capacity` with the requested bytes and capacity.
 
-During rollout, projects with no stage declarations keep their current
-admission. The existing central defaults still reserve 16 GiB and set
-`GOMEMLIMIT=8GiB` for classified frontend builds. Classified .NET test
-invocations keep a 16 GiB startup reservation, a 4 GiB measured floor and a
-25% peak margin. Central requests still clamp to host capacity. The 1 GiB
-shared default still applies to preparation and lint without a classified
-or declared reservation. In a plan that opts into stage declarations, a
-build or test with neither an explicit reservation nor a classified
-fallback takes exclusive host-memory admission (GP-D7 B).
+The platform holds no memory value or command rule for any toolchain. Every
+reservation and environment value comes from the stage declarations; the
+Studio declares its own in `.agent-studio/project.yml` (AGT-4721). A command
+without its own binding uses the stage of the plan command with the same kind,
+directory and text. A narrowed invocation of a declared command, such as a
+class-filtered test run, a guard step, a scanner step or a targeted re-run,
+keeps that stage's reservation. Shards share the peak of their stage, and any
+other narrowed invocation records its own peak. Preparation, lint and any
+command without a declared source take the 1 GiB shared default, which clamps
+to host capacity. In a plan that opts into stage declarations, a build or test
+that the project lists without a reservation takes exclusive host-memory
+admission (GP-D7 B). A project without declarations runs every stage on the
+shared default.
 
 Both `GET /api/projects/{project}/build-profile` and
 `POST /api/projects/{project}/build-profile/validate` accept an optional
