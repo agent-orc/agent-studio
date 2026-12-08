@@ -1,7 +1,7 @@
 using System.Text;
 using AgentStudio.Prompts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Renders the card-owned requirement boundary for semantic review. Structured

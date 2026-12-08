@@ -10,11 +10,10 @@ using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Registry;
 using Microsoft.Extensions.Logging;
 using Contract = AgentStudio.TaskServer.Contracts;
-using AgentStudio.Review;
 using AgentStudio.Tasks;
 using AgentStudio.Security;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Freezes deterministic tool gates and read-only semantic aspect calls into the

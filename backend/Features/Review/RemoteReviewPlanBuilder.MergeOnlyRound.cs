@@ -2,7 +2,7 @@ using AgentStudio.Pipeline;
 using AgentStudio.Shared;
 using Contract = AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// AGT-3968: the review after a round whose new commits are only merges of

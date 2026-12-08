@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 using AgentStudio.Security;
 using AgentStudio.Prompts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Pure builders for the two evidence sources every review / aspect prompt must

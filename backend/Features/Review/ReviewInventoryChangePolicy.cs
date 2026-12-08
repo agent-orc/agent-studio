@@ -1,7 +1,7 @@
 using System.Xml;
 using System.Xml.Linq;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>Conservative classification of test project inventory changes.</summary>
 internal static class ReviewInventoryChangePolicy

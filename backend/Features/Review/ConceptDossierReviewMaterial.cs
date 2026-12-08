@@ -2,7 +2,7 @@ using AgentStudio.Pipeline;
 using AgentStudio.Tasks;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>The review CLI starts in the full checkout of the immutable delivery.</summary>
 public static class ConceptDossierReviewMaterial
