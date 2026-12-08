@@ -643,9 +643,11 @@ key ten minutes before it ends, with a device signature and a proof from the
 current key. Renewal and resident status checks do not count as idle activity.
 When a renewal answer is lost (a timeout, a dropped connection or a 5xx), the
 resident retries on its next check with the same next key. For two minutes
-after a renewal Studio still accepts a proof from the replaced key, and a retry
-proven by it for the key Studio already holds gets the same renewal again; it
-cannot rotate to any other key. After that grace, a refused retry makes the
+after a renewal Studio still accepts a proof from the replaced key for exactly
+one request: a `POST` to `/api/auth/operator-session/renew`. A retry proven by
+it for the key Studio already holds gets the same renewal again; it cannot
+rotate to any other key. On every other route the replaced key gets 401
+`dpop-key-mismatch` at once, also inside the grace (AGT-4813). After that grace, a refused retry makes the
 resident check whether Studio holds the next key and keep it. So a lost
 answer does not end the session (AGT-4734).
 A refusal names the reason and asks for `studio-op login`. No second factor is
