@@ -669,6 +669,18 @@ if [[ "$release_rc" == 0 && -n "$project" && -n "$deploy_token_file" && ( -n "$r
   else
     [[ "$deploy_http_code" == 202 ]] || { log "stage queue request returned HTTP $deploy_http_code"; exit 9; }
     log "stage queued for project=$project commit=$candidate_sha artifact=$deploy_artifact"
+    # AGT-4788 (Owner decision E18): the CHANGELOG.md section generated from this
+    # release record, kept with the evidence. Main is already pushed, so this never
+    # fails the promotion; commit the section to develop with
+    # changelog-section.sh --changelog CHANGELOG.md --section-file <file>.
+    release_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' \
+      "$evidence_dir/deploy-queue-response.json" 2>/dev/null) || release_id=
+    if [[ -n "$release_id" ]] && ATP_API="$api" "$script_dir/changelog-section.sh" --project "$project" \
+      --version "$release_id" --out "$evidence_dir/changelog-section.md" 2>>"$evidence_dir/changelog-section.log"; then
+      log "changelog section generated: $evidence_dir/changelog-section.md"
+    else
+      log "changelog section not generated (see changelog-section.log); rerun scripts/release/changelog-section.sh"
+    fi
   fi
 fi
 

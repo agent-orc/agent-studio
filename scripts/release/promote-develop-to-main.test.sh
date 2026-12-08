@@ -5,6 +5,7 @@ set -Eeuo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 driver_source="$repo_root/scripts/release/promote-develop-to-main.sh"
 window_source="$repo_root/scripts/release/release-gate-window.sh"
+changelog_source="$repo_root/scripts/release/changelog-section.sh"
 test_root=$(mktemp -d 2>/dev/null || mktemp -d -t promotion-tests)
 trap 'rm -rf -- "$test_root"' EXIT HUP INT TERM
 
@@ -87,8 +88,9 @@ make_fixture() {
   mkdir -p "$seed/scripts/release"
   cp "$driver_source" "$seed/scripts/release/promote-develop-to-main.sh"
   cp "$window_source" "$seed/scripts/release/release-gate-window.sh"
+  cp "$changelog_source" "$seed/scripts/release/changelog-section.sh"
   chmod +x "$seed/scripts/release/promote-develop-to-main.sh" \
-    "$seed/scripts/release/release-gate-window.sh"
+    "$seed/scripts/release/release-gate-window.sh" "$seed/scripts/release/changelog-section.sh"
 
   case "$gate_mode" in
     pass)
@@ -408,10 +410,11 @@ cat > "$auto_curl_bin/curl" <<'FAKE'
 set -eu
 body=
 url=
+out=
 while (($#)); do
   case "$1" in
     --data) body="$2"; shift 2 ;;
-    -o) printf '{}\n' > "$2"; shift 2 ;;
+    -o) out="$2"; shift 2 ;;
     -H) if [[ "$2" == @* ]]; then grep -Fq 'Authorization: Bearer test-gate-credential' "${2#@}"; fi; shift 2 ;;
     http*) url="$1"; shift ;;
     *) shift ;;
@@ -419,8 +422,13 @@ while (($#)); do
 done
 if [[ "$url" == */api/deploy/gate-releases ]]; then
   printf '%s\n' "$body" > "${FAKE_DEPLOY_LOG:?}"
+  printf '{"id":"rel-auto","version":"2026.12.08.1"}\n' > "$out"
   printf 202
+elif [[ "$url" == */api/projects/Demo/deploy/release-pages/rel-auto/changelog\?format=markdown ]]; then
+  printf '## [2026.12.08.1] - 2026-12-08\n\n<!-- generated-release-section: 2026.12.08.1 -->\n' > "$out"
+  printf 200
 else
+  [[ -z "$out" ]] || printf '{}\n' > "$out"
   printf 200
 fi
 FAKE
@@ -439,6 +447,7 @@ grep -Fq "\"artifact\":\"release-package@sha256:$auto_digest\",\"sourceSha256\":
   "$auto_root/releases/$auto_sha/deploy-artifact.json"
 grep -Fq '"gate":"passed"' "$auto_root/releases/$auto_sha/promotion-record.json"
 grep -Fq '"gateRunId":"release/test-package-auto"' "$auto_root/releases/$auto_sha/promotion-record.json"
+grep -Fq '<!-- generated-release-section: 2026.12.08.1 -->' "$auto_root/evidence/changelog-section.md"
 printf '%s\n' 'gate-built artifact queued to stage passed'
 
 # A 409 for a superseded release comes after main is pushed: the driver logs
