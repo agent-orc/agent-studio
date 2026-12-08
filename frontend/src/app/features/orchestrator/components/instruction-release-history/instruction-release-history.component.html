@@ -1,0 +1,46 @@
+<section class="release-history" data-testid="instruction-release-history" aria-labelledby="release-history-title">
+  <header class="release-history__head">
+    <h4 id="release-history-title">Owner and release history</h4>
+    <!-- Product state slot (AGT-4785): renders nothing while the backend sends null. -->
+    @if (detail().item.productState; as state) {
+      <span class="release-history__state" data-testid="instruction-product-state">{{ state.label }}</span>
+    }
+  </header>
+  <p class="release-history__owner">
+    Owner: <strong data-testid="instruction-detail-owner">{{ ownerLabel() }}</strong>
+    @if (detail().item.revision) { · revision <code>{{ detail().item.revision }}</code> }
+  </p>
+
+  @switch (detail().historyStatus.state) {
+    @case ('pending') {
+      <p class="release-history__note">Reading the Git history…</p>
+    }
+    @case ('unavailable') {
+      <p class="release-history__note">No Git history: {{ detail().historyStatus.reason ?? 'unavailable' }}</p>
+    }
+    @default {
+      @for (group of groups(); track group.release) {
+        <div class="release-history__group" [attr.data-testid]="'instruction-release-' + (group.release ?? 'unreleased')">
+          <h5>{{ releaseLabel(group.release) }}</h5>
+          <ol>
+            @for (commit of group.commits; track commit.sha) {
+              <li>
+                <span class="release-history__date">{{ commit.committedAt | date:'dd.MM.yyyy' }}</span>
+                <span class="release-history__subject">{{ commit.subject }}</span>
+                <code>{{ shortSha(commit.sha) }}</code>
+              </li>
+            }
+          </ol>
+        </div>
+      } @empty {
+        <p class="release-history__note">
+          @if (detail().item.isOverride) {
+            Overrides live outside Git; this one has no release history.
+          } @else {
+            No commit has changed this instruction.
+          }
+        </p>
+      }
+    }
+  }
+</section>

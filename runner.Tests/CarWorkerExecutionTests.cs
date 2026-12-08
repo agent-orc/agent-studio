@@ -451,7 +451,8 @@ public sealed class CarWorkerExecutionTests : IDisposable
                     {
                         ["FAKE_TERMINATION"] = mode,
                     },
-                });
+                },
+                cleanContextUserHome: Path.Combine(_root, "user"));
             Assert.False(timedOut);
             Assert.False(launchFailed);
             return result;

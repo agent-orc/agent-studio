@@ -13,6 +13,37 @@ public static class RemoteRunPrompt
     private const string FollowUpMarkerPrefix = "agent-studio-follow-up-claim-sha256:";
 
     /// <summary>
+    /// AGT-4822: the block that opens the round prompt when the card checkout's
+    /// own definition was invalid and the round was prepared with the
+    /// integration target's definition. It names the file and the issue text
+    /// (<see cref="AgentStudio.TaskServer.Contracts.ProjectDefinitionIssueText.RefusalReason"/>)
+    /// as the first thing to fix.
+    /// </summary>
+    public static string CardDefinitionRepairPreface(
+        AgentStudio.TaskServer.Contracts.ProjectDefinitionFallback fallback, string? cardSha)
+    {
+        ArgumentNullException.ThrowIfNull(fallback);
+        var path = AgentStudio.TaskServer.Contracts.ProjectPreparationPaths.Definition;
+        return $"## First: repair `{path}`" + PromptText.NewLine + PromptText.NewLine
+            + $"This card's branch{(string.IsNullOrWhiteSpace(cardSha) ? string.Empty : $" (commit {cardSha})")} "
+            + $"carries an invalid `{path}`. This round was prepared with the integration target's definition "
+            + $"({fallback.TargetRef} at {fallback.TargetSha}) instead. Fix `{path}` on this branch before any other "
+            + "work, and check it with the repository's definition validation. The gate refuses the delivery while "
+            + "the file stays invalid." + PromptText.NewLine + PromptText.NewLine
+            + fallback.CardIssueText + PromptText.NewLine + PromptText.NewLine
+            + "---" + PromptText.NewLine + PromptText.NewLine;
+    }
+
+    /// <summary>One-line timeline text of a definition substitution: both SHAs and the card's issues.</summary>
+    public static string CardDefinitionSubstitutionEvent(
+        AgentStudio.TaskServer.Contracts.ProjectDefinitionFallback fallback, string? cardSha)
+    {
+        ArgumentNullException.ThrowIfNull(fallback);
+        return $"card-definition-substituted cardSha={(string.IsNullOrWhiteSpace(cardSha) ? "unknown" : cardSha)} "
+            + $"targetRef={fallback.TargetRef} targetSha={fallback.TargetSha}: {fallback.CardIssueText}";
+    }
+
+    /// <summary>
     /// Adds a claimed follow-up as an identity-marked prompt block. Authored
     /// task text is deliberately not used for deduplication: a short follow-up
     /// such as "continue" may already occur in the task without having been

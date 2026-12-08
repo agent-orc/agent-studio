@@ -127,7 +127,9 @@ Write `summary` and `promptMarkdown` by the project's card-writing guide:
 `copilot`, or `gemini`) and should match. Do not use `agent: "human"` as a
 parking mechanism; choose a non-running lane instead.
 
-Returns `200 {"id":"..."}` or `409 "Job already exists or invalid input"`.
+Returns `200 {"id":"...","taskKey":"ASS-123","routing":null}` or `409 "Job already exists or invalid input"`.
+`id` is the folder id; `taskKey` is the stable card key (AGT-4742). An older
+Studio omits `taskKey`; read `GET /api/tasks/{id}?project=<name>` and use `info.key`.
 
 ### `PUT /api/tasks/{jobId}/state?watchPath=...`
 

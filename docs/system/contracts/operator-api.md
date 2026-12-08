@@ -30,9 +30,8 @@ is `batch-isolation-active`.
 | `modeOverride` | no | Echo of a concept or planning card's mode, to confirm an implementation-shaped prompt. |
 | `baseRef` | no | One of the card's own result refs, full (`refs/heads/...`) or short, to start from instead of the latest. |
 
-A round that is queued for a runner claim starts from the card's latest
-recorded result ref; the operator no longer types refs into the prompt. The
-answer names the base the run starts from:
+A round queued for a runner claim can use the card's latest recorded result
+ref. The answer names the base the run starts from:
 
 ```json
 {
@@ -48,8 +47,14 @@ answer names the base the run starts from:
 ```
 
 `base.source` is `latest-result`, `explicit` (the `baseRef` you sent),
-`review-fix-round` (the delivery a `ProductFailure` review graded) or
-`existing` (a base another round already saved, such as a salvage). `base` is
+`review-fix-round` (the delivery a `ProductFailure` review graded),
+`existing` (a base another round already saved, such as a salvage), or
+`conflict-resolution`. With no `baseRef`, `conflict-resolution` replaces
+the original delivery saved on an integration repair card with the card's
+recorded resolution when the card owns that conflict and the current conflict
+has no publication or approved candidate. This default applies on the next
+round on an existing card and preserves review fix-round bases and bases that
+already match the resolution. `base` is
 absent when the round keeps today's checkout: the card has no result ref, the
 round starts on this host, or it joins a run that is still live. The card
 timeline shows the same base as a "Run base" entry with the base SHA.

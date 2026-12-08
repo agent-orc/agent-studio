@@ -2451,6 +2451,12 @@ unreported claim expires with its lease and is queued again.
   `ProviderUnauthorized` drains only that provider's capability on the
   reporting host immediately; `GET /api/v1/management/remote-hosts` shows
   `healthState: draining` until a positive provider-auth probe clears it.
+  Claude's explicit pre-turn sign-in failure reports `ProviderSignInExpired`
+  and immediately publishes `signal: sign-in-expired` with
+  `healthOutcome: credential_invalid`. A managed Claude host that relies on
+  a native interactive file advertises `interactive-sign-in-unsupported`.
+  The provider-auth detail names the sign-in kind. The owner's credential
+  inventory projects these fresh signals into Needs you.
   Other providers and hosts remain claimable. The legacy process boundary records
   Bash's child wait status before it returns a conventional high exit code;
   CAR does not infer a signal from an exit number. A voluntary exit 137 remains
@@ -3179,6 +3185,17 @@ The watchdog emits the rate-limited `remote-ready-starvation` warning event and
 clears the acute signal when claim progress, the queue, or capacity recovers.
 A recorded `completion-pending` refusal is a block cause like host disk
 pressure: the card's `causes=` entry reads `completion-pending: <reason>`.
+A claim refusal that holds on the next poll (`linked-integration-conflict`,
+`host-capability-missing`, or `lease-acquire-refused` with `Held:`, see
+`RemoteClaimDurableRefusal`) marks a passed-over queue as soon as a live Runner
+has free slots and an unrefused routed Ready card has waited at least
+`RemoteQueueStarvationPolicy.ClaimableGrace` (2 minutes), without waiting for
+the age threshold (AGT-4815). Each refused card then carries `claimSkipped:
+true` and its `causes=` entry reads `skipped by the claim, <code>: <reason>`.
+The waiting card is returned with `waitsBehind` (the skipped card keys of its
+project), and its entry reads `claimable, not offered while the claim skips
+<keys>`. The snapshot lists the skipped keys in `claimSkippedTaskKeys`, and the
+warning line names them in `skippedTasks=`.
 
 `RemoteClaimDecisionLog` (AGT-4780) keeps the claim's decisions in memory for
 the operator: every refusal the claim records (also an unchanged one the
@@ -3364,6 +3381,33 @@ coding-capacity blocks behind `studio-op why`, and the starvation watchdog's
 `causes=` name the pending completion. An operator move of such a card to
 Ready is allowed. It appends a `ready_with_pending_completion` timeline event
 that names the attempt.
+
+A card whose linked integration conflict holds the claim (AGT-4815) is skipped
+before any lease is taken. The scan asks the same conflict claim decision the
+guarded acquire applies after its lease: a conflict owned by another card, a
+published conflict, and a conflict the card itself owns but that still waits
+for its fenced resolution (live earlier owner attempt, an approved publication
+candidate, or a recorded resolution the card's pin does not match) all record
+`linked-integration-conflict` with the hold reason and the scan continues with
+the next card. Before AGT-4815 the last case took a lease, released it at once,
+and recorded `lease-acquire-refused` (`Held: The linked integration conflict is
+waiting for its fenced resolution.`). That spent the claim's idempotency key, so
+every poll answered `Empty` and the cards behind it were never offered.
+`host-capability-missing` and an acquire the attempt authority holds also skip
+the card in the same scan. The refusal stays in the card's dispatch rejection
+and in `GET /api/operator/claim-decisions`; the Ready order is unchanged.
+
+When a saved base disagrees with a recorded resolution, the
+`linked-integration-conflict` reason includes both nine-character SHAs and
+the resolution ref. `studio-op why <card>` shows the reason through the
+coding-capacity dispatch block. On the next continue, steer or extend round
+that starts from a runner claim, a repair card still pinned to the original
+delivery uses its own recorded resolution by default, provided it owns the
+current conflict and there is no publication or approved candidate. Existing
+cards pick up this behavior when the next round is sent. An explicit
+`baseRef`, a review fix-round base, and a base that already matches the
+resolution keep their existing behavior. The timeline and the continue
+response identify the replacement base as `conflict-resolution` (AGT-4819).
 
 A pending completion is settled again in three ways (AGT-4790):
 

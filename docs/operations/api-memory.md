@@ -1,10 +1,13 @@
-# API memory: the 6 December 2026 OOM, the causes fixed, the measured footprint and the 70 % warning
+# API memory: the 6 December 2026 OOM, the 7 December allocation churn, the warnings and the GC settings
 
 What made the Studio API run out of memory on runner-01, what was changed,
 the memory measured before and after against its container limit, how the API
 now warns before it runs out, and how to take a heap dump of the production
-container (AGT-4744). The stall side of the API is in
-[api-stalls.md](api-stalls.md).
+container (AGT-4744). Then the production measurement of 7 December, which
+showed that the pressure came from allocation churn rather than retained
+data, the churn warning, the production-shaped load test, the method to
+repeat the diagnosis, and the decision on GC settings (AGT-4797). The stall
+side of the API is in [api-stalls.md](api-stalls.md).
 
 ## The incident (6 December 2026)
 
@@ -94,6 +97,87 @@ after the next deploy (`startupPeakBytes`, `peakBytes`, and the
 `api-memory-pressure` lines); the card's target is below 50 % (10 GiB) during
 startup and over 24 hours.
 
+## Allocation churn: production, 7 December 2026
+
+Measured by the operator on runner-01 against the live API at commit
+`a01bcc72c1` (image of that day), with the [method below](#diagnosing-allocation-churn-on-the-production-api).
+
+| Measure | Value |
+|---|---|
+| Working set | 11.3 GiB |
+| GC committed | 9.8 to 10.2 GiB, of a 15 GiB heap hard limit (container limit 20 GiB) |
+| Live objects after a full GC (`dotnet-gcdump`) | 2.24 GB |
+| Allocation rate | 1.1 to 1.75 GiB per second, 24 % of it large objects (85 KB or more) |
+| Gen2 collections | about one every 5 seconds |
+| Time paused in GC | about 10 % |
+| Large object heap | 5.75 to 6.0 GiB, 1.0 GiB of it fragmentation |
+
+Most of the memory was garbage waiting for collection, not data the API keeps.
+The AGT-4744 monitor saw only the footprint (working set 56 % of the limit,
+below its 70 % warning), so it stayed quiet.
+
+Share of all allocated bytes by first application frame (15-second
+allocation trace):
+
+| Site | Share | What it allocates | Follow-up |
+|---|---:|---|---|
+| U1 `OverlapComparisonSet.IsCurrentCard` | 38 % | `File.ReadAllText` and `JsonDocument.Parse` of every card's `task.json`, about three times per live card for every Ready card on each coding-capacity read | Fixed by AGT-4792 |
+| U2 `AttemptAuthorityService.LoadArchive` via `LoadCachedArchive` | 27 % | Whole archive shards (up to 32 MB) parsed again for each history read of a completed card; the cache held four shards | Fixed by AGT-4793 |
+| U5 `TimelineLog`, `BoundedFileRead`, `OrchestratorLog` | 10 % | Log tails and whole orchestrator logs re-read per request | Open |
+| U3 `OrchestrationRolloutStore` | 8 % | `.orchestration-rollout.json` read whole for each shadow comparison | Open |
+| U4 `AttemptAuthorityService.ResolveSubject` | 6 % | Review subject deserialized on every projection read | Open |
+| U6 `TaskGitSignature` | 3 % | SHA-256 over a serialization of each card | Open |
+| U7 `HostTelemetryStore.Append` | 2.5 % | The whole telemetry file read and rewritten per heartbeat | Open |
+| Board rebuild, core index, wiki fill, message bus | at most 0.1 % each | | |
+
+Data shape of that day: 3,778 `task.json` files (45 MB) in the Agent Studio
+workspace; 734 attempt authority archive shards in `workspace/.metadata`
+(706 hourly `attempt-authority.archive-yyyy-MM-dd-HH.json` and 28 daily,
+208 MB in total, the largest 32 MB); FileSystemWatchers on 27,681
+directories. The AGT-4744 synthetic load had no runner claims and no archive,
+which is why it did not show U1 and U2.
+
+## Diagnosing allocation churn on the production API
+
+Use this when the `api-memory-churn` warning fires, or when the working set is
+high but a heap dump shows little live data. The tools run on the host, not in
+the container; they talk to the runtime through its diagnostic socket, which
+the container keeps in `${STUDIO_DATA_DIR}/api-tmp` (its `/tmp`).
+
+1. **Install the tools once on the host**, next to a .NET runtime of the same
+   major version:
+   `dotnet tool install --tool-path /opt/dotnet-diag dotnet-counters` (and
+   `dotnet-gcdump`, `dotnet-trace`). Set `DOTNET_ROOT` to the host runtime if
+   the tools do not find it.
+2. **Find the socket** as root. Either through the data directory, as in the
+   [heap dump procedure](#heap-dump-of-the-production-api), or through the
+   process: `ls -t /proc/<pid>/root/tmp/dotnet-diagnostic-*-socket | head -n 1`,
+   where `<pid>` is the API's host process id (`docker top`). Every tool takes
+   `--diagnostic-port "<socket>,connect"`.
+3. **Counters (a minute, no pause).**
+   `dotnet-counters monitor --diagnostic-port "$sock,connect" --counters System.Runtime`
+   shows allocation rate (`dotnet.gc.heap.total_allocated`), collections per
+   generation (`dotnet.gc.collections`), time paused (`dotnet.gc.pause.time`),
+   heap size per generation including the large object heap, and its
+   fragmentation. Allocation in GiB per second with a gen2 collection every
+   few seconds is churn; a large gen2 that keeps growing is retention.
+4. **Live data (one dump).** `dotnet-gcdump collect` as in the heap dump
+   procedure. It forces a full blocking collection and pauses the API for
+   several seconds; take one, not a series. In the report, size times count is
+   the bytes per type; the total is the live heap. Compare it with GC
+   committed: a large gap is garbage, not data.
+5. **Allocation sites (15 seconds).**
+   `dotnet-trace collect --diagnostic-port "$sock,connect" --duration 00:00:00:15 --clrevents gc --clreventlevel verbose -o /var/tmp/alloc.nettrace`
+   records the GC `AllocationTick` event (about one per 100 KB allocated) with
+   its stack. Group the sampled bytes by the first frame in an `AgentStudio`
+   namespace: `dotnet run -c Release --project tools/alloc-sites -- /var/tmp/alloc.nettrace`
+   prints the share, the bytes and the large-object share per site (a small
+   console tool over `Microsoft.Diagnostics.Tracing.TraceEvent`; build it where
+   NuGet is reachable and copy the output if the host has no SDK). PerfView's
+   "GC Heap Alloc Ignore Free" view gives the same grouping on Windows.
+6. **Record the result here** with the date, the deployed commit, the
+   counters, the live heap and the top sites, as in the section above.
+
 ## The memory warning
 
 `ApiMemoryMonitor` (hosted service, every API host) reads the process every
@@ -136,6 +220,11 @@ is raised once per crossing: the warning again only after usage fell below
 | `lastCrossing` | The last raised level: time, level, reading and `topConsumers` (`owner`, `field`, `items`, `estimatedBytes`). |
 | `boundedCaches` | Every bounded cache of a service created so far: `owner`, `cache`, `entries`, `estimatedBytes`, `limitBytes` and `limitEntries` (null when that axis is not bounded), `onMiss` (where an evicted entry is read again). See [bounded caches](#bounded-caches-agt-4799). |
 | `warningPercent`, `criticalPercent`, `intervalSeconds`, `startedAtUtc`, `checkedAtUtc` | Thresholds and timing. |
+| `churnStatus` | `ok`, or `warning` while a churn warning is raised (below). |
+| `allocationBytesPerSecond`, `gen2PerMinute`, `gcPausePercent` | Bytes allocated per second, gen2 collections per minute and the share of wall time the GC paused the process, averaged over `churnWindowSeconds`; null before the second reading. |
+| `churnWindowSeconds`, `churnWindowMinutes` | The span the averages cover now, and the configured window. |
+| `allocationWarningBytesPerSecond`, `gen2WarningIntervalSeconds` | The churn limits; 0 means that warning is off. |
+| `lastChurnCrossing` | The last churn warning: time, the three averages, the window, `reasons` (`allocation`, `gen2`), GC heap and committed bytes. |
 | `caches` | AGT-4798: the byte-budgeted caches. `estimatedBytes` and `budgetBytes` are the sums; `items` holds one entry per cache with `name`, `owner`, `entries`, `estimatedBytes`, `budgetBytes` and `estimateMethod`. Read when the snapshot is served, not every 15 seconds. A host before AGT-4798 omits the field. |
 | `fileWatches` | Directories the file watchers cover: `watchers`, `watchedDirectories`, `excludedSubtrees` and `owners` (`owner`, `watchers`, `watchedDirectories`, `excludedSubtrees`), largest first. See [File watchers](#file-watchers-agt-4800). |
 
@@ -143,10 +232,221 @@ Operations shows the reading in the **Studio API responsiveness** panel:
 **Memory normal**, **Memory high** from 70 %, **Memory critical** from 85 %,
 the directories the file watchers cover per owner, and, after a crossing, when
 it happened and the largest owners. The `api-memory-pressure` line carries
-`watchedDirectories` as well. Below the reading a table lists each budgeted
-cache with its entries, estimated MiB and budget MiB; hovering a cache name
-shows its estimate method. A second table lists the eight largest bounded
-caches with entries, size and limit.
+`watchedDirectories` as well. Below the memory line, the churn line shows the
+three averages with **Churn normal** or **Churn high**. Below the reading a
+table lists each budgeted cache with its entries, estimated MiB and budget
+MiB; hovering a cache name shows its estimate method. A second table lists the
+eight largest bounded caches with entries, size and limit.
+
+### The churn warning (AGT-4797)
+
+The footprint shares above cannot see the 7 December pattern: the working set
+stayed at 56 % while the API spent a tenth of its time collecting garbage.
+Each reading therefore also takes the GC's running totals
+(`GC.GetTotalAllocatedBytes`, `GC.CollectionCount(2)`,
+`GC.GetTotalPauseDuration`), and the monitor averages them over the churn
+window. When the readings cover the whole window and either average passes
+its limit, the monitor:
+
+- logs one line:
+
+  ```text
+  api-memory-churn level=warning reasons=allocation,gen2 allocMiBPerSecond=1229 gen2PerMinute=12 gcPausePercent=10.2 windowSeconds=300 allocLimitMiBPerSecond=500 gen2LimitSeconds=30 gcHeapMiB=4096 gcCommittedMiB=10240 usedMiB=11571
+  ```
+
+- appends one installation-wide operator-feed event: topic `api_memory_churn`,
+  no project, severity `Warn`, tags `api-memory`, `installation` and
+  `churn:<reason>`, the crossing as payload; an event that could not be
+  appended is sent again on the next reading;
+- stays raised until both averages fell below 80 % of their limits, then logs
+  `api-memory-churn-recovered`. Churn that hovers at a limit is one warning.
+
+| Setting | Default | Meaning |
+|---|---:|---|
+| `ApiMemory:AllocationWarningMiBPerSecond` | 500 | Warn when the average allocation rate is above this. 0 turns it off. |
+| `ApiMemory:Gen2WarningIntervalSeconds` | 30 | Warn when gen2 collections run more often than once per this many seconds on average. 0 turns it off. |
+| `ApiMemory:ChurnWindowMinutes` | 5 | The averaging window, and how long churn must last before it warns. |
+
+A value that is not a whole number in range stops the API at start, like
+other misread limits. In the Compose deployment set them as
+`ApiMemory__AllocationWarningMiBPerSecond` and so on.
+
+Why these defaults: 7 December ran at 1.1 to 1.75 GiB/s with a gen2 every
+5 seconds and 10 % of the time in GC. 500 MiB/s is about a third of that
+rate, and one gen2 per 30 seconds is six times rarer; below both, the GC
+keeps up without scanning the whole heap all the time. The production-shaped
+load test still passes both after AGT-4792 and AGT-4793 (about 1 GiB/s, a gen2
+every 2 seconds, see [below](#measured-after-the-fixes)), because the other
+sites of that day are open, so expect the warning after the next deploy. It
+is raised once and stays raised; it should clear when the follow-up fixes
+land. Raise a limit by configuration only with a measurement that shows the
+higher rate is harmless. Five minutes, because one 15-second reading sees
+zero or one gen2 collection and a single burst (a board rebuild, a
+`dotnet-gcdump`, the archive index at start) must not warn.
+
+## Production-shaped load test
+
+The AGT-4744 load had small cards, no runner traffic and no attempt archive,
+so the sites of 7 December did not run. One command now measures a commit on
+a workspace with the shape of that day:
+
+```sh
+DIAG_TOOLS=/opt/dotnet-diag scripts/api-stall-load/memory-load.sh --ref develop --duration 900
+```
+
+It publishes the commit (Release) from a clean export, generates the
+workspace once into `--work` (default `/tmp/api-memory-load`, about 2.3 GB
+and 20 minutes; with the copy each run makes and the published API, keep 6 GB free), drives it for the duration and prints:
+
+```text
+commit 2632fdfbdc-worktree, steady state after 180 s:
+  allocation rate   972 MiB/s (max 1932 MiB/s over 5 s)
+  gen2 collections  28.93 per minute (one every 2 s), GC pause 25.3 %
+  live heap         1045 MB (gcdump at the end)
+```
+
+`summary.json` in the run directory has the same figures under `memory`, the
+first 180 seconds apart as `startup` (`WARMUP_SECONDS`), the large object heap
+and its fragmentation, the API's own monitor reading at the end, and the
+request counts. `--ref worktree` measures the checkout with uncommitted
+changes. `TRACE_AT_SECONDS=600` records a 15-second allocation trace
+(`alloc.nettrace`, needs `dotnet-trace`) at that point of the load; group it
+with `tools/alloc-sites` as in step 5 of the method above. The API gets the heap limit of the 20 GiB container
+(`DOTNET_GCHeapHardLimit=0x3C0000000`) and 12 processors like runner-01
+(`DOTNET_PROCESSOR_COUNT=12`); any other `DOTNET_GC*` variable is passed
+through, which is how a GC setting is measured. It needs `node`, `curl`,
+`dotnet-counters`, `dotnet-gcdump` and `dotnet-stack`.
+
+| Shape | Workspace (`generate-workspace.mjs --shape production`) | Production, 7 December |
+|---|---|---|
+| Cards | 4,000 in one project; 2,000 on the board, 30 Ready, 25 in Progress and 15 in review (40 in flight) | 3,778 |
+| `task.json` | 4,000 files, 60 MB, mostly lane provenance | 45 MB |
+| Attempt archive | 734 shards (706 hourly, 28 daily), 196 MB, the largest 31 MB; 3,310 completed cards whose current run and review point into it, history over 1 to 12 shards (p50 1, p95 7) | 734 shards, 208 MB, largest 32 MB |
+| Review subjects | One digest-addressed subject per archived card | |
+| Telemetry | Four runners with 48 hours of 15-second samples | |
+| Shadow orchestration | `ReviewReport` in shadow, 400 occurrences with both receipts, a 1 MB rollout file | |
+| Logs | 3 MB timelines on the 40 cards in flight, a 4 MB orchestrator log | |
+
+The traffic (`drive.mjs --shape production`) adds to the AGT-4744 board
+readers, mover and agent churn: four runners with a capability heartbeat and
+telemetry every 15 s and a claim every 5 s; a coding-capacity read every 5 s;
+two history readers on detail, runs and timeline of completed cards, the
+timeline of cards in flight and the orchestrator log; and agents appending to
+the timelines in flight. The API's own operator decision publisher reads
+coding capacity every 5 s in the background, as in production.
+
+## Measured after the fixes
+
+Measured on 7 and 8 December 2026 on the AGT-4797 task host (28 cores, the API
+limited to 12 processors and a 15 GiB heap as above), 900 seconds of
+production-shaped load per run, figures for the steady state after the first
+180 seconds. Before is the deployed commit `a01bcc72c1`; after is `develop` at
+`2632fdfbdc` with AGT-4792 (overlap check) and AGT-4793 (archive cache), plus
+this card's monitor. Each version ran twice; the second run of each recorded a
+15-second allocation trace at 600 seconds. The raw reports are in the task
+results (`memory-load/`).
+
+| Measure | Production 7 Dec (`a01bcc72c1`) | Before, run 1 / run 2 | After, run 1 / run 2 |
+|---|---:|---:|---:|
+| Allocation rate | 1.1 to 1.75 GiB/s | 822 / 1,345 MiB/s | 972 / 1,245 MiB/s |
+| Gen2 collections | one every 5 s | one every 3 s (19.5 / 21.6 per minute) | one every 2 s (28.9 / 34.0 per minute) |
+| Time paused in GC | about 10 % | 43.0 / 36.9 % | 25.3 / 22.8 % |
+| Live heap (gcdump at the end) | 2.24 GB | dump failed / 1,414 MB | 1,045 / 941 MB |
+| GC committed, mean / max | 9.8 to 10.2 GiB | 3,769 / 5,111 and 4,694 / 6,589 MB | 3,218 / 3,874 and 3,591 / 3,934 MB |
+| Large object heap at the end, fragmentation | 5.75 to 6.0 GiB, 1.0 GiB | 1,561 MB, 239 MB / 1,542 MB, 473 MB | 833 MB, 488 MB / 1,101 MB, 590 MB |
+| Requests served in 900 s | | 6,912 / 8,130 | 9,238 / 10,987 |
+| Coding-capacity read, mean | | 89.2 / 66.8 s | 0.6 / 0.4 s |
+| Runner claim, mean | | 66.2 / 57.7 s (19 timeouts in run 1) | 21.6 / 7.1 s |
+| Card detail, mean | | 1,050 / 597 ms | 78 / 40 ms |
+| Monitor churn status at the end | (no churn fields) | (no churn fields) | `warning`, raised at the first full window |
+
+Allocation sites, share of sampled bytes:
+
+| Site | Production 7 Dec | Before (run 2) | After (run 2) |
+|---|---:|---:|---:|
+| U1 `OverlapComparisonSet.IsCurrentCard` | 38 % | 44.4 % | not sampled |
+| U2 `AttemptAuthorityService.LoadArchive` | 27 % | 27.7 % | not sampled |
+| U5 timeline and log tails (`TaskCoreTimeline.Read`, `BoundedFileRead`, `TimelineLog`, `OrchestratorLog`) | 10 % | 9.0 % | 25.7 % |
+| U3 `OrchestrationRolloutStore.Read` | 8 % | 4.8 % | below 0.9 % |
+| U4 `AttemptAuthorityService.ResolveSubject` | 6 % | below 0.1 % | below 0.9 % |
+| U6 `TaskGitSignature.For` | 3 % | 0.1 % | 24.0 % |
+| U7 `HostTelemetryStore` (`Read`, `Append`) | 2.5 % | 1.2 % | 9.5 % |
+| Large objects | 24 % | 15.1 % | 20.8 % |
+
+What this shows:
+
+- **The load test reproduces 7 December on the deployed commit.** U1 and
+  U2 lead with 44 % and 28 %, as in production (38 % and 27 %); the API
+  spends a third of its time in GC, and claims and capacity reads time out.
+  The AGT-4744 load would not have shown this. It reproduces the churn and
+  its sites, not the footprint: GC committed reaches 3.8 to 6.6 GB here
+  against 10 GiB in production, which had run for hours with watchers on
+  27,681 directories.
+- **AGT-4792 and AGT-4793 remove U1 and U2.** Neither appears in the after
+  trace. Capacity reads fall from over a minute to under a second, claims stop
+  timing out, the live heap and the large object heap shrink, and the GC pause
+  share falls from about 40 % to about 24 %.
+- **Total churn did not fall.** The fixed API serves a third more requests
+  in the same time, and the sites that remain open allocate as much as before:
+  `TaskGitSignature` (U6) and the log tail reads (U5) now lead with about a
+  quarter each, host telemetry (U7) follows. The allocation rate stays near
+  1 GiB/s with a gen2 collection every 2 seconds, above both churn limits.
+  These sites are the follow-up cards; the churn warning stays raised until
+  they land. The after shares come from this load's traffic mix; production
+  may weight U6 and U7 differently, so confirm the order with one production
+  trace after the deploy.
+- **Footprint is not the problem here.** GC committed stays at 3.2 to 3.9 GB
+  and the working set below 4.4 GB, about a fifth of the 20 GiB limit.
+
+## GC settings decision (8 December 2026)
+
+**Decision: keep the .NET GC defaults** (Server GC, concurrent, heap limit
+75 % of the container limit). No `DOTNET_GC*` setting is added to the deploy
+configuration; `deploy/compose/monolith-networked/compose.yaml` points here
+next to the API's `mem_limit`.
+
+Measured with the production-shaped load test on the fixed `develop`, the
+candidate the 7 December numbers suggested against two default runs:
+
+| Measure (steady state) | Defaults, run 1 / run 2 | `DOTNET_GCConserveMemory=5` |
+|---|---:|---:|
+| Allocation rate | 972 / 1,245 MiB/s | 1,372 MiB/s |
+| Gen2 collections per minute | 28.9 / 34.0 | 36.7 |
+| Time paused in GC | 25.3 / 22.8 % | 22.3 % |
+| GC committed, mean / max | 3,218 / 3,874 and 3,591 / 3,934 MB | 3,873 / 4,233 MB |
+| Working set, max | 3,957 / 4,362 MB | 4,667 MB |
+| Large object heap at the end, fragmentation | 833 MB, 488 MB / 1,101 MB, 590 MB | 1,304 MB, 481 MB |
+| Live heap at the end | 1,045 / 941 MB | 933 MB |
+| Requests served in 900 s | 9,238 / 10,987 | 11,994 |
+
+Why no change:
+
+- **The footprint levers have nothing to fix.** `GCConserveMemory` (compact
+  the large object heap sooner) and `GCHeapHardLimitPercent` (a lower heap
+  cap) trade CPU for less committed memory. After the fixes the API commits
+  3.2 to 4.2 GB and its working set stays below 4.7 GB, under a quarter of the
+  20 GiB limit. `GCConserveMemory=5` left committed memory and fragmentation
+  within the spread of the default runs, at the same pause share; the
+  differences in rate and throughput track the run order (each run served
+  more requests than the one before), not the setting.
+- **A lower heap cap makes churn worse, not better.** At about 1 GiB/s the GC
+  would reach a lower cap sooner and collect gen2 more often. On 6 December the
+  API ran out of memory at the current cap, so headroom is not to be given up
+  before production shows it unused. Not measured, because the direction is
+  given by the mechanism.
+- **The remaining pressure is allocation, and its owners are known.** U5, U6
+  and U7 (and U3 and U4 in production) allocate the churn. A GC setting would
+  move the cost, not remove it, and would blur the signal the churn warning
+  now gives.
+
+Revisit when one of these holds, and measure first with
+`DOTNET_GCConserveMemory=<n>` (or another `DOTNET_GC*`) on
+`scripts/api-stall-load/memory-load.sh`:
+
+- production shows `api-memory-pressure` (70 % of the limit) while a
+  `dotnet-gcdump` finds the live heap far below GC committed;
+- the follow-up fixes of U3 to U7 have landed and the churn warning still
+  fires.
 
 ## Cache byte budgets (AGT-4798)
 
@@ -188,6 +488,47 @@ text of all cards fits the 128 MiB budget every query after the first reads no
 file. When the cards' text exceeds the budget, the least recently read cards
 are read from disk again on the next query. Raise `SearchTaskTextMiB` if the
 `search-task-text` row stays at its budget.
+
+## Append-only log cache (AGT-4796, AGT-4821)
+
+`AppendOnlyLogCache` keeps the parsed rows of the card timelines and the
+orchestrator journals with the byte position read so far, so an unchanged log
+is not read again and a grown one reads only its new bytes. Its retained size
+is estimated as twice the text plus 64 bytes per row, and all logs share one
+budget, `AppendOnlyLogCache:BudgetBytes` (bytes; `0` disables the cache). A log
+estimated above the budget is read without caching, on every read.
+
+On 8 December 2026 (Deploy 75, `caaa49b8dd`) the Task Server allocated
+1.35 GB/s; 27 % came from `OrchestratorLog.ReadEntries` ->
+`AppendOnlyLogCache.Read` parsing the whole Agent Studio journal again. That
+journal held 18.8 MB in four segments (23,544 lines), an estimate of about
+39 MB, above the old 32 MiB default budget, so it was never kept.
+
+AGT-4821 raised the default budget to **256 MiB**. It keeps that journal
+beside the card timelines and the smaller project journals until the journal
+grows about five-fold, and it is the upper bound of the cache: under 2 % of
+the 15 GiB heap limit of a 20 GiB container. If a journal outgrows it, its
+reads stop being cached again; raise `AppendOnlyLogCache:BudgetBytes` rather
+than trimming the journal.
+
+Readers that show only recent entries call `OrchestratorLog.ReadLatest`, which
+reads the newest 2 MiB of the journal (about 2,600 entries at the measured
+800 bytes per entry) or serves them from a cached whole read, and reads the
+whole journal only when that tail holds fewer entries than requested:
+
+| Reader | Read |
+|---|---|
+| `GET /api/runner/orchestrator-feed` (newest 500 of all projects and the workspace) | Newest 500 per journal |
+| Project snapshot (`ProjectSnapshotEndpoints`, latest 5) | Newest 5 |
+| Project orchestrator boot context (`ProjectRunner`, latest 10) | Newest 10 |
+| `GET /api/runner/{projectName}/orchestrator-log` (returns every entry, no paging) | Whole journal |
+| Duplicate checks before an append (`PipelineHealthService.BatchAdmissionFailed`, `DecisionReminderSweep`, `AutoTaggingService`, the engine admission and applier checks, receipt replays in `OrchestratorLog.Append`) | Whole journal |
+| `BetterCandidateUsageReportService` (admissions of every job in a date range) | Whole journal |
+
+The whole-journal readers keep the full journal in the cache, so the bounded
+readers are served from it without reading; the bounded tail matters when the
+cache holds no whole read, for example after a restart or an eviction.
+`WatcherActivityProjector` and `StallInterventionReceipts` only append.
 
 ## Bounded caches (AGT-4799)
 
@@ -299,5 +640,10 @@ out="/var/tmp/api-$(date -u +%Y%m%dT%H%M%SZ).gcdump"
   roots above; then decide whether further owners need a bound.
 - Record the production startup peak and 24-hour steady state from the memory
   monitor after the deploy.
+- After the deploy of AGT-4792, AGT-4793 and AGT-4797: record the churn
+  averages from `GET /api/diagnostics/api-memory` and one production
+  allocation trace, and compare them with the 7 December numbers above.
+- Fix the remaining allocation sites U3 to U7 (separate cards); the churn
+  warning should clear after them.
 - Read `fileWatches` on production after the AGT-4800 deploy and record the
   per-owner counts next to the 27,681 directories of 7 December.

@@ -124,6 +124,19 @@ export async function readCard(ctx, card, project) {
   }
 }
 
+/**
+ * The stable key of a card the create route just made. Studio answers
+ * `taskKey` beside the folder id; an older Studio answers `{id, routing}`
+ * only, so the key is read from the card detail by that id.
+ */
+export async function createdKey(ctx, answer, project) {
+  const key = answer?.taskKey ?? answer?.key;
+  if (key) return key;
+  if (!answer?.id) return null;
+  const card = await readCard(ctx, answer.id, project);
+  return card?.key ?? card?.taskKey ?? null;
+}
+
 export async function watchPathFor(ctx, project) {
   const paths = await ctx.client.request('GET', '/api/watch-paths');
   const match = (Array.isArray(paths) ? paths : []).find(entry =>
@@ -514,20 +527,6 @@ export const COMMANDS = {
           `Short-step reserve: ${data.shortStepReservePoints} percentage points`,
           (data.cases ?? []).map(item => `${item.scenario} ${item.workClass}: ${item.selection.outcome} ${item.selection.route.cliType}/${item.selection.route.model}`),
           (data.missingEquivalence ?? []).map(item => `Missing equivalence: ${item.stepId ?? item.consumer} ${item.preferred.cliType}/${item.preferred.model}/${item.preferred.thinkingLevel ?? 'default'}`)) };
-    },
-  },
-
-  'routing set-step': {
-    summary: 'Preview a scoped route change for one future review step; routing apply runs it.',
-    spec: { step: 'string', cli: 'string', model: 'string', thinking: 'string', pinMode: 'string',
-      pipelineType: 'string', project: 'string', host: 'string' },
-    async run(ctx, positionals, options) {
-      if (positionals.length) throw usage('unexpected-argument', 'routing set-step takes options only.');
-      return previewRoute(ctx, required(options, 'project'), {
-        kind: 'review-step', target: required(options, 'step'), pipelineType: options.pipelineType ?? 'task',
-        cli: required(options, 'cli'), model: options.model, thinking: options.thinking,
-        pin: options.pinMode ?? 'preference', host: required(options, 'host'),
-      });
     },
   },
 

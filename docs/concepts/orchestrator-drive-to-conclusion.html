@@ -4411,12 +4411,26 @@
           <td>The receipt still reserved the shared file. Serial recovery waited on AGT-4298 before reaching the reserving card. The lane repeated Git eligibility checks once per second.</td>
           <td>The operator disabled the stale reservation and the lane head started one second later. The lane now requeues admitted owners from their durable settlement before selecting a delivery. Live holds are logged on change and alarm after 30 minutes. Engine completion acknowledges the durable decision before background application.</td>
         </tr>
+        <tr id="case-agt-4791-claude-oauth-rotation">
+          <td>2026-12-07</td>
+          <td><code>AGT-4791</code><br><span class="small">claude-oauth-rotation</span></td>
+          <td>Claude on kori-coding exited before the first model response with <code>authentication_failed</code>. The probe reported healthy. AGT-4760 and other cards reached Escalated as <code>InvalidSession</code>; others returned to Ready.</td>
+          <td>Independent clean-home copies shared one rotating refresh-token lineage. A refresh in one copy invalidated the original file and its other copies.</td>
+          <td>Managed Claude coding refuses the interactive file and uses the daemon credential. A pre-turn OAuth refusal returns the card and its continuation to Ready, holds Claude claims pending a successful probe, and shows the sign-in issue to the owner.</td>
+        </tr>
         <tr id="case-agt-4802-rebase-attribution-persist">
           <td>2026-12-07</td>
           <td><code>AGT-4752</code><br><span class="small">rebase-attribution-failed (fix <code>AGT-4802</code>)</span></td>
           <td>The merge into develop passed its build gate at 12:40:36Z. Three seconds later the integration rolled develop back with <code>rebase-attribution-failed</code> and no cause. The passed delivery reached Escalated. Retry integration refused it with <code>gate-environment-human-hold</code>, so only a new coding round could clear it. This was the second occurrence in 72 hours.</td>
           <td>The commit-chain write returned only a boolean, so the log named neither the refused store nor the exception. The failure code was not operator-replayable, and its untyped park reason recorded an operator-decision hold.</td>
           <td>The write now reports the refusal, the store (<code>task.json commits[]</code>, <code>review-subject.json</code>) and the exception, logged with job, run attempt and result SHA. An I/O or access error is retried twice with a fresh read before rollback. A rolled-back failure parks as <code>[rebase-attribution-failed] &lt;cause&gt;</code>, and Retry integration replays the same passed delivery. If the rollback itself failed, the card still needs manual repair.</td>
+        </tr>
+        <tr id="case-agt-4822-card-definition-invalid">
+          <td>2026-12-08</td>
+          <td><code>AGT-4809</code><br><span class="small">card-definition-invalid (fix <code>AGT-4822</code>)</span></td>
+          <td>Result 495a07522f merged develop's gate <code>stages:</code> into the split <code>project.yml</code> of AGT-4751. <code>stages[4]</code> then bound a command missing from the declared list (<code>[stage-invalid]</code>). Every later claim stopped in preparation with <code>definition:invalid</code> before the agent started. After 3 attempts the card reached Escalated at 02:11Z as <code>runner-environment-broken</code>, with a host repair hint, although the host was fine.</td>
+          <td>Strict preparation read the card checkout's own definition and refused it. The remote claim path counted every prelaunch preparation failure against the runner-environment budget, so a card-content defect looked like a broken host. No agent round could repair the file.</td>
+          <td>A coding claim now prepares with the integration target's definition when it is valid at its own commit. The round prompt opens with the repair and names the issue text, and the run log names both SHAs. If the target is invalid too, the runner releases <code>card-definition-invalid</code>. Both planes park the card on the first release with a continue-round recovery and spend no environment budget. Gates keep refusing. Terminal: Escalated; the operator moves AGT-4809 to Ready after deployment.</td>
         </tr>
       </tbody>
     </table>

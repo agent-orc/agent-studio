@@ -64,6 +64,10 @@
           </span>
         </div>
 
+        @if (promptInstruction(); as history) {
+          <app-instruction-release-history [detail]="history" />
+        }
+
         <app-prompt-meta-summary [detail]="d" />
 
         <app-prompt-call-telemetry [detail]="d" />
@@ -195,7 +199,13 @@
             <pre class="prompts__default">{{ d.defaultContent }}</pre>
           </div>
         }
+      } @else if (instructionDetail(); as instruction) {
+        <app-instruction-detail [detail]="instruction" />
       } @else {
+        <app-instruction-catalogue
+          [projectName]="projectName()"
+          (openInstruction)="openInstruction($event)" />
+
         <app-git-telemetry-panel />
         <app-board-source-panel />
 

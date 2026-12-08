@@ -15,6 +15,7 @@ import { COMMANDS, main } from '../src/cli.mjs';
 import { keyThumbprint, writePrivateFile } from '../src/login.mjs';
 import { stopAgent } from '../src/agent.mjs';
 import { boardStudio } from './board-studio.mjs';
+import { routingStudio } from './routing-studio.mjs';
 import { card, fakeToken, reviewProjection, startFakeStudio } from './fake-studio.mjs';
 
 const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'studio-op.mjs');
@@ -164,7 +165,12 @@ function cases({ prompt, file, article: articleFile }) {
     security: { studio: 'fake', success: [], failure: ['--frobnicate'] },
     routing: { studio: 'fake', success: [], failure: ['--frobnicate'] },
     'routing drill': { studio: 'drill', success: ['--dry-run'], failure: ['--dry-run'], failing: true },
-    'routing set-step': { studio: 'board', success: ['--step', 'aspect-code-quality', '--cli', 'codex', '--project', 'Demo', '--host', 'review-runner'], failure: ['--project', 'Demo'] },
+    // The scoped route preview creates preview-1, which routing receipt, apply, extend and undo below redeem.
+    route: { studio: 'board', success: ['codex', 'new-model', 'low', 'DEMO-1', '--project', 'Demo', '--host', 'coding-runner', '--dry-run'], failure: ['codex'] },
+    'routing set-step': { studio: 'routing', success: ['--step', 'aspect-code-quality', '--cli', 'codex', '--model', 'gpt-6-sol', '--thinking', 'high', '--project', 'Demo'], failure: ['--project', 'Demo'] },
+    'routing changes': { studio: 'routing', success: ['--project', 'Demo'], failure: [] },
+    'routing prefer': { studio: 'routing', success: ['claude', '--until', '2099-01-01T00:00Z', '--project', 'Demo'], failure: ['gemini', '--until', '80%'] },
+    'prompt append': { studio: 'routing', success: ['DEMO-1', '--file', prompt], failure: ['DEMO-2', '--file', prompt] },
     'routing receipt': { studio: 'board', success: ['preview-1', '--project', 'Demo'], failure: ['preview-404', '--project', 'Demo'] },
     'routing apply': { studio: 'board', success: ['preview-1', '--project', 'Demo', '--approval', 'approval-1'], failure: ['preview-1', '--project', 'Demo'] },
     'routing extend': { studio: 'board', success: ['preview-1', '--project', 'Demo', '--attempt', 'review-1', '--approval', 'approval-1'], failure: ['preview-1', '--project', 'Demo'] },
@@ -187,7 +193,7 @@ function cases({ prompt, file, article: articleFile }) {
     ready: { studio: 'board', success: [], failure: ['--project'] },
     deps: { studio: 'board', success: ['ready'], failure: ['--frobnicate'] },
     top: { studio: 'board', success: ['DEMO-1'], failure: ['DEMO-404'] },
-    route: { studio: 'board', success: ['codex', 'new-model', 'low', 'DEMO-1', '--project', 'Demo', '--host', 'coding-runner'], failure: ['codex'] },
+    reroute: { studio: 'board', success: ['claude', 'new-model', 'high', 'DEMO-1', '--project', 'Demo'], failure: ['gpt', 'new-model', 'high', 'DEMO-1'] },
     depends: { studio: 'board', success: ['DEMO-1', 'DEMO-3'], failure: ['DEMO-404', 'DEMO-3'] },
     'accept-with-reason': { studio: 'board', success: ['DEMO-4', 'A code-free delivery accepted by the authorized owner.'], failure: ['DEMO-404', 'A code-free delivery accepted by the authorized owner.'] },
     create: { studio: 'board', success: [file], failure: ['--project', 'Demo'] },
@@ -198,17 +204,25 @@ function cases({ prompt, file, article: articleFile }) {
     get: { studio: 'board', success: ['api/echo'], failure: ['/api/tasks/DEMO-404'] },
     post: { studio: 'board', success: ['/api/echo', '{"value":1}'], failure: ['/api/echo', '{"value":'] },
     put: { studio: 'board', success: ['/api/tasks/DEMO-1/model', '{"model":"one"}'], failure: ['/api/tasks/DEMO-404/model', '{"model":"one"}'] },
+    attempts: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-404'] },
+    brief: { studio: 'fake', success: ['DEMO-4', '--file', prompt], failure: ['DEMO-404'] },
+    summary: { studio: 'fake', success: ['DEMO-4', 'Holds the review finding.'], failure: ['DEMO-4'] },
+    park: { studio: 'fake', success: ['DEMO-4', '--reason', 'Wait for the release window.'], failure: ['DEMO-4'] },
+    unpark: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-404'] },
+    delete: { studio: 'fake', success: ['DEMO-12', '--yes'], failure: ['DEMO-12'] },
   };
 }
 
 test('every command prints exactly one JSON document on its success and failure path', { timeout: 120_000 }, async t => {
   const board = await boardStudio(t);
+  const routing = await routingStudio(t);
   const studio = await startFakeStudio({
     cards: {
       'DEMO-1': { card: card('DEMO-1'), projection: reviewProjection() },
       'DEMO-4': { card: card('DEMO-4', { state: '2-ready' }) },
       'DEMO-7': { card: card('DEMO-7', { state: '0-backlog' }) },
       'DEMO-10': { card: card('DEMO-10', { state: '0-backlog' }) },
+      'DEMO-12': { card: card('DEMO-12', { state: '0-backlog' }) },
     },
     hosts: hostsScenario(),
     dispatch: { now: '2026-12-07T00:00:00Z', ready: [], capacity: hostsScenario().capacity, decisions: [] },
@@ -228,6 +242,7 @@ test('every command prints exactly one JSON document on its success and failure 
   const run = async (name, args, row) => {
     const argv = [...name.split(' '), ...args];
     if (row.studio === 'board') return board.run(argv);
+    if (row.studio === 'routing') return routing.run(argv);
     if (row.studio === 'fake') return inProcess(argv, fake);
     if (row.studio === 'drill') {
       const answer = args === row.failure && row.failing ? { ...drill, passed: false } : drill;
