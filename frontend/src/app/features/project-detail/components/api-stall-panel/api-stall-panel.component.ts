@@ -16,6 +16,8 @@ const MIB = 1024 ** 2;
  * no stall is recorded and hides itself when the route is not readable.
  * AGT-4744: it also shows the API's memory against its limit and, once the
  * API passed its warning share, when that was and the largest owners.
+ * AGT-4797: and the allocation churn (allocation rate, gen2 collections per
+ * minute, GC pause share) with its own warning.
  */
 @Component({
   selector: 'app-api-stall-panel',
@@ -36,6 +38,12 @@ export class ApiStallPanelComponent {
       default: return 'Memory normal';
     }
   });
+  /** Null until the API has two readings to average, and on hosts without churn fields. */
+  readonly allocationRate = computed(() => {
+    const rate = this.memory()?.allocationBytesPerSecond;
+    return typeof rate === 'number' ? rate : null;
+  });
+  readonly churnLabel = computed(() => this.memory()?.churnStatus === 'warning' ? 'Churn high' : 'Churn normal');
   readonly shown = computed(() => this.snapshot()?.recent.slice(0, SHOWN_STALLS) ?? []);
   readonly statusLabel = computed(() => {
     switch (this.snapshot()?.status) {
@@ -69,6 +77,10 @@ export class ApiStallPanelComponent {
 
   mib(bytes: number): string {
     return Math.round(bytes / MIB).toString();
+  }
+
+  minutes(seconds: number): string {
+    return (seconds / 60).toFixed(1);
   }
 
   seconds(ms: number): string {

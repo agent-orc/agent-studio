@@ -135,6 +135,42 @@ describe('ApiStallPanelComponent', () => {
     expect(crossing).toContain('GitService._shaRangeCache about 64 MiB.');
   });
 
+  it('shows the allocation churn and its warning', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory({
+      churnStatus: 'warning',
+      allocationBytesPerSecond: 1229 * 1024 ** 2,
+      gen2PerMinute: 12,
+      gcPausePercent: 10.2,
+      churnWindowSeconds: 300,
+      churnWindowMinutes: 5,
+      allocationWarningBytesPerSecond: 500 * 1024 ** 2,
+      gen2WarningIntervalSeconds: 30,
+      lastChurnCrossing: null,
+    }));
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-memory-churn"]')?.getAttribute('data-status')).toBe('warning');
+    expect(host.querySelector('[data-testid="api-memory-churn-status"]')?.textContent?.trim()).toBe('Churn high');
+    const summary = host.querySelector('[data-testid="api-memory-churn-summary"]')?.textContent?.replace(/\s+/g, ' ') ?? '';
+    expect(summary).toContain('Allocation 1229 MiB/s, 12 gen2 collections per minute, 10.2 % of the time in GC pauses over the last 5.0 minutes.');
+    expect(summary).toContain('5-minute average passes 500 MiB/s or one gen2 collection every 30 s.');
+  });
+
+  it('waits for a second reading before it shows a rate, and hides churn for an older host', async () => {
+    const { fixture, request, memoryRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory({ churnStatus: 'ok', allocationBytesPerSecond: null, churnWindowMinutes: 5, allocationWarningBytesPerSecond: 500 * 1024 ** 2, gen2WarningIntervalSeconds: 30 }));
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-memory-churn-status"]')?.textContent?.trim()).toBe('Churn normal');
+    expect(host.querySelector('[data-testid="api-memory-churn-summary"]')?.textContent).toContain('appears after the second reading');
+
+    fixture.componentInstance.memory.set(memory());
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="api-memory"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="api-memory-churn"]')).toBeNull();
+  });
+
   it('shows no memory line for an answer that is not a memory reading', async () => {
     const { fixture, request, memoryRequest, host } = await mount();
     request.flush(snapshot());
