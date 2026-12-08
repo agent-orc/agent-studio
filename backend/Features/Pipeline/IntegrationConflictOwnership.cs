@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Persistence;
@@ -27,6 +29,9 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
     private const string OwnershipPrefix = "integration-conflict-ownership";
     private static string ConflictPath(string folder, string id) => Path.Combine(folder, $"{OwnershipPrefix}-{id}.json");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    // The host scanner is shared by the singleton and by short-lived ownership readers.
+    private static readonly ConditionalWeakTable<TaskScannerService,
+        ConcurrentDictionary<(string WatchPath, string CardId, string CreationSource), LegacyOriginalLookup>> LegacyOriginals = new();
 
     private static QuarantinedIntegrationDelivery? ReadQuarantine(string folder)
         => Read<QuarantinedIntegrationDelivery>(Path.Combine(folder, QuarantineFile));
@@ -74,10 +79,36 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
         if (!IsRepair(card)) return card;
         if (Read<string>(Path.Combine(card.FolderPath, OwnershipPrefix + ".original.json")) is { } originalId)
             return scanner.FindJob(originalId, card.WatchPath);
-        return scanner.ScanAutomationJobsWithArchive(card.WatchPath).FirstOrDefault(original =>
-            !IsRepair(original) && ReadQuarantine(original.FolderPath) is { } link
-            && link.RepairCardId == card.Id && link.RepairSource == card.CreationSource
-            && link.RepairSource == RepairSource(original, link.IntegrationBranch));
+
+        var originals = LegacyOriginals.GetValue(scanner, static _ => new());
+        var lookup = originals.GetOrAdd((card.WatchPath, card.Id, card.CreationSource!), static _ => new());
+        return lookup.Resolve(scanner, card);
+    }
+
+    private sealed class LegacyOriginalLookup
+    {
+        private readonly object _gate = new();
+        private List<TaskInfo>? _candidates;
+        private TaskInfo? _original;
+        private bool _resolved;
+
+        public TaskInfo? Resolve(TaskScannerService scanner, TaskInfo card)
+        {
+            lock (_gate)
+            {
+                if (_resolved) return _original;
+
+                // Retain the scan if a record read fails so the next call can retry the read.
+                _candidates ??= scanner.ScanAutomationJobsWithArchive(card.WatchPath);
+                _original = _candidates.FirstOrDefault(original =>
+                    !IsRepair(original) && ReadQuarantine(original.FolderPath) is { } link
+                    && link.RepairCardId == card.Id && link.RepairSource == card.CreationSource
+                    && link.RepairSource == RepairSource(original, link.IntegrationBranch));
+                _resolved = true;
+                _candidates = null;
+                return _original;
+            }
+        }
     }
 
     /// <summary>
@@ -562,6 +593,8 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
     {
         try
         {
+            // Attributes reports absence without hiding access errors or treating a directory as missing.
+            if (new FileInfo(path).Attributes == (FileAttributes)(-1)) return null;
             return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json)
                 ?? throw new JsonException($"Missing conflict ownership record at {path}.");
         }
