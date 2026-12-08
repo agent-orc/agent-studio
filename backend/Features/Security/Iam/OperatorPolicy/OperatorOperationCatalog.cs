@@ -57,6 +57,14 @@ public static class OperatorOperationIds
     public const string AttentionDismiss = "attention.dismiss";
     public const string OperatorArtifactRetry = "operator-artifact.retry";
     public const string OperatorLogAppend = "operator-log.append";
+    /// <summary>AGT-4761: create a draft Dossier in a new docs/ folder.</summary>
+    public const string DossierCreate = "dossier.create";
+    /// <summary>AGT-4761: publish a page into a Dossier.</summary>
+    public const string DossierPublish = "dossier.publish";
+    /// <summary>AGT-4761: set a Dossier's kind, area, tags, title or summary.</summary>
+    public const string DossierSet = "dossier.set";
+    /// <summary>AGT-4761: move a Dossier's status with a reason; archiving is routine, like a card archive.</summary>
+    public const string DossierMove = "dossier.move";
     public const string ServiceRestart = "service.restart";
     public const string HostDrain = "host.drain";
     public const string HostResume = "host.resume";
@@ -200,6 +208,12 @@ public static class OperatorOperationCatalog
         new(OperatorOperationIds.AttentionDismiss, OperatorTier.T1, OperatorScopeKinds.Workspace, "Dismiss open operator attention items"),
         new(OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1, OperatorScopeKinds.Host, "Request one exact artifact retry"),
         new(OperatorOperationIds.OperatorLogAppend, OperatorTier.T1, OperatorScopeKinds.Project, "Append an operator log entry"),
+        new(OperatorOperationIds.DossierCreate, OperatorTier.T1, OperatorScopeKinds.Project, "Create a draft Dossier"),
+        new(OperatorOperationIds.DossierPublish, OperatorTier.T1, OperatorScopeKinds.Project, "Publish a Dossier page"),
+        new(OperatorOperationIds.DossierSet, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Set a Dossier's kind, area, tags, title or summary"),
+        new(OperatorOperationIds.DossierMove, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Move a Dossier's status with a written reason, archiving included"),
         new(OperatorOperationIds.ServiceRestart, OperatorTier.T1, OperatorScopeKinds.Host, "Restart an allowlisted service"),
         new(OperatorOperationIds.HostDrain, OperatorTier.T1, OperatorScopeKinds.Host, "Drain a host"),
         new(OperatorOperationIds.HostResume, OperatorTier.T1, OperatorScopeKinds.Host, "Resume a host"),
@@ -296,6 +310,11 @@ public static class OperatorOperationCatalog
         new("POST", "/api/projects/{}/operator-admission/{}/preview", OperatorOperationIds.PersonaReportPublish),
         new("POST", "/api/operator/log", OperatorOperationIds.OperatorLogAppend),
         new("POST", "/api/operator/log/article", OperatorOperationIds.OperatorLogAppend),
+        // AGT-4761: Dossier authoring from the terminal.
+        new("POST", "/api/projects/{}/dossiers", OperatorOperationIds.DossierCreate),
+        new("PUT", "/api/projects/{}/dossiers/{}/page", OperatorOperationIds.DossierPublish),
+        new("PUT", "/api/projects/{}/dossiers/{}/fields", OperatorOperationIds.DossierSet),
+        new("POST", "/api/projects/{}/dossiers/{}/move", OperatorOperationIds.DossierMove),
         new("POST", "/api/hosts/{}/certificates", OperatorOperationIds.HostCertificateIssue),
         new("POST", "/api/hosts/{}/certificates/{}/revoke", OperatorOperationIds.HostCertificateRevoke),
         new("POST", "/api/hosts/{}/inspect", OperatorOperationIds.HostInspect),

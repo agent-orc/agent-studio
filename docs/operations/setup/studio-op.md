@@ -211,7 +211,7 @@ one level, stored in Studio, not in code
 
 | Level | What happens |
 |---|---|
-| `free` | Runs at once and is audited. Defaults: create, edit, move, requeue, steer, archive, route or model, prompt append, accept with green evidence, review step models, provider preference, gate rerun, host drain and resume, service restart, stage deploy with full gate evidence. |
+| `free` | Runs at once and is audited. Defaults: create, edit, move, requeue, steer, archive, route or model, prompt append, accept with green evidence, review step models, provider preference, gate rerun, host drain and resume, service restart, stage deploy with full gate evidence, Dossier create, publish, set and move (archiving a Dossier included). |
 | `click` | Waits until you approve it with a click in Studio. Defaults: accept override without green evidence, archive of a card with unintegrated delivery, production promote, host configuration and certificates. |
 | `second-factor` | Waits until you approve it with your second factor. Defaults: secrets, keys, access, exposure, data deletion, history rewrite, gate bypass, host enrollment, grants, changing a level, deploy blocker override. |
 
@@ -509,6 +509,13 @@ The existing advanced operator commands remain available:
 | `host reprobe <runner> (--capability <key> \| --cli <name>)` | `GET /api/clients`, `POST /api/clients/{id}/capabilities/reprobe` | `host.inspect` (T0): the runner re-probes one capability on its next claim answer. `--cli claude` means `provider-auth:claude`. |
 | `log [--project <p>] [--after <cursor>]` | `GET /api/operator/log` | |
 | `log append --project <p> --kind observed\|decided\|did\|handoff (--text <t> \| --text-file <f>) [--card <key>]... [--audit <id>]...` | `POST /api/operator/log` | |
+| `doc new --project <p> --title <t> [--summary <s>] [--kind <k>] [--area <a>] [--tag <t>]... [--body-file <f>] [--format markdown\|html] [--slug <s>]` | `POST /api/projects/{p}/dossiers` | A draft Dossier in a new `docs/<slug>/` folder; prints key, id, path and revision. See [Dossiers](#dossiers). Operation `dossier.create`. |
+| `doc publish <file> --project <p> (--new --title <t> [--kind] [--area] [--tag]... [--summary] [--slug] \| --id <id> [--revision <r>])` | `POST /api/projects/{p}/dossiers`; with `--id` also `GET /api/projects/{p}/dossiers/{id}` and `PUT /api/projects/{p}/dossiers/{id}/page` | A local `.html` or `.md` page (at most 2 MiB) as a new draft or as the page of an existing Dossier. Operations `dossier.create` and `dossier.publish`. |
+| `doc set <id> --project <p> [--kind <k> [--state <s>] [--reason <r>]] [--area <a>] [--tag <t>]... [--clear-tags] [--title <t>] [--summary <s>] [--revision <r>]` | `GET /api/projects/{p}/dossiers/{id}`, `PUT /api/projects/{p}/dossiers/{id}/fields` | Kind, area, tags, title and summary. Operation `dossier.set`. |
+| `doc move <id> --to <state> --reason <text> --project <p> [--revision <r>]` | `GET /api/projects/{p}/dossiers/{id}`, `POST /api/projects/{p}/dossiers/{id}/move` | A state of the Dossier's kind, or a status without a kind; the reason goes into its history. Operation `dossier.move`. |
+| `doc list [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/workbenches` | One line per Dossier: key, kind and state (or status), title, tags. |
+| `doc show <id> --project <p> [--page]` | `GET /api/projects/{p}/dossiers/{id}` (with `--page` `?page=true`) | Fields, revision, cards done of total, open decisions and history; `--page` prints the page. |
+| `doc board [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/dossiers/kinds`, `GET /api/workbenches` | The Dossiers grouped by the five board columns, each with its count, cards done of total and open decisions. |
 | `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--persona <name>]` | `GET` and `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
 
 ### Runner hosts
@@ -890,6 +897,90 @@ table in [Exit codes](#exit-codes) for both commands: 401
 `operator-session-required` exits 15, 403 `batch-class-required` exits 4,
 404 exits 5, 409 exits 6.
 
+### Dossiers
+
+`studio-op doc` creates and maintains Dossiers from the terminal (AGT-4761,
+Owner decision S3 of 07.12.2026). Create a Dossier with `doc new`, not with a
+concept card, unless you want a full concept round. A page written in a local
+session goes into Studio with `doc publish`.
+
+```bash
+studio-op doc new --project PROJ-002 --title "Gate retry budget" --kind decision --area gates-and-review
+# Created draft AGT-W412 gate-retry-budget (decision draft, column draft) at docs/gate-retry-budget/index.md, revision 3f1c...
+studio-op doc publish page.html --project PROJ-002 --new --title "Operator guide" --kind guide --area dossiers-and-documentation
+studio-op doc publish notes.md --project PROJ-002 --id gate-retry-budget
+studio-op doc set gate-retry-budget --project PROJ-002 --area token-economy --tag security
+studio-op doc move gate-retry-budget --project PROJ-002 --to open --reason "Ready for the Owner's decision."
+studio-op doc board --project PROJ-002 --area token-economy
+studio-op doc list --project PROJ-002 --kind decision --status open --json
+```
+
+- **Where it lands.** `doc new` and `doc publish --new` write
+  `docs/<slug>/workbench.json` (status `draft`) and the page, `index.md` or
+  `index.html`, in the project checkout and commit both in one managed commit
+  that Studio pushes to the project branch, as every other Dossier write. The
+  slug comes from the title unless `--slug` names it. An existing folder or
+  Dossier id is refused with `slug-taken` (exit 6); nothing is overwritten.
+  The new Dossier gets the next `PROJECT-W<n>` key at once.
+- **Kinds and states.** `--kind` is one of `plan`, `decision`, `research`,
+  `guide` and `story`. Each kind has its own states, and every state belongs to
+  one of the five board columns Draft, Proposed, In delivery, Current and
+  Archived. The one map is `backend/Policies/dossier-kinds.v1.json`, served at
+  `GET /api/dossiers/kinds`; `doc board` reads its columns from there.
+
+  | Kind | Draft | Proposed | In delivery | Current | Archived |
+  |---|---|---|---|---|---|
+  | plan | draft | proposed | in-delivery | current | archived |
+  | story | draft | proposed | in-delivery | - | done |
+  | decision | draft | open | - | decided | superseded |
+  | research | draft | - | in-progress | published | outdated |
+  | guide | draft | - | - | current | archived |
+
+  A Dossier without a kind keeps the develop statuses `draft`,
+  `decision-pending`, `active`, `decided`, `documented` and `archived`.
+  Studio stores the status beside the kind's state, so the Dossier list keeps
+  its sections.
+- **Moves.** `doc move` needs `--reason` (one line, at most 500 characters);
+  without it the command exits 2 before any request. A state the kind does not
+  have is refused with `state-not-in-kind` (exit 2), and the message names the
+  allowed states. Each move appends an entry with actor, time and reason to
+  the Dossier's `lifecycleHistory`. Archiving a Dossier is routine, like
+  archiving a card.
+- **Fields.** `--area` must be an area tag (`kind: area`) of the project; an
+  empty `--area ''` removes it. `--tag` replaces the facet tags and is checked
+  against the tag vocabulary; `--clear-tags` removes them. Unknown ids exit 2
+  (`unknown-area`, `unknown-tag`) and name the allowed areas. `doc set --kind`
+  maps the state: a draft stays a draft, Research becomes a Plan in
+  `proposed` or a Decision in `open`, otherwise the state in the same column.
+  When the new kind has no state there, name it with `--state`. Changing an
+  existing kind needs `--reason`; the history records it.
+- **Revisions.** The Dossier revision is the fingerprint of its descriptor and
+  page: `revision` in `GET /api/projects/{p}/dossiers/{id}` (a read from the
+  published Wiki snapshot that starts no Git) and in every `doc` answer; the
+  viewer read `GET /api/projects/{p}/workbenches/{id}` shows the same value as
+  `fingerprint`. `doc publish --id`, `doc set` and `doc move` read the current
+  revision first unless `--revision` names one. A Dossier that changed since
+  that revision is refused with `stale-revision` (exit 6).
+- **Filters.** `--area` and `--tag` match the Dossier's tags like the Studio
+  Dossier list filter: every named id must be present. `--status` matches the
+  status, the kind's state or the board column. `--json` prints one document
+  for scripts.
+
+API limits:
+
+- A page holds at most 2 MiB of UTF-8 (`page-too-large`, exit 2 before any
+  request). A page that loads a script or stylesheet from another host is
+  refused with `remote-resource` (exit 2); inline it or link to it as a plain
+  anchor. Studio shows an HTML page in the same sandboxed frame as every
+  Dossier page and renders an `index.md` page with the wiki Markdown renderer.
+- The routes need `project.dossiers.write`, which the `operator-agent` and
+  `developer` roles hold. The operations `dossier.create`, `dossier.publish`,
+  `dossier.set` and `dossier.move` run at level `free` by default.
+- A Dossier with descriptor schema 2 follows its decision gate: `doc move`
+  and a kind change refuse it with `schema-unsupported` (exit 6).
+- Deriving the status from the cards, a board in Studio and goals are not
+  part of `doc`.
+
 ### Magazine
 
 `magazine publish` publishes or refreshes one magazine article
@@ -1054,11 +1145,11 @@ refusals. A script written before that branches on the numbers below now.
 |---:|---|
 | 0 | Done. `watch --decisions --timeout`: no event in time. The continuous `watch`: Ctrl-C, SIGTERM or `--timeout`. |
 | 1 | Failure: Studio 5xx, an unexpected error, `top-not-applied`, a failed `routing drill`, `created-key-missing`, `login-credential-not-active`. |
-| 2 | Usage error or invalid input: `unknown-option`, `unknown-command`, `invalid-json`, `invalid-path`, `body-ambiguous`, `body-too-large`, `use-accept`, `archive-reason-required`, `token-in-content`, `login-credential-outranked`; Studio 400 or 422. |
+| 2 | Usage error or invalid input: `unknown-option`, `unknown-command`, `invalid-json`, `invalid-path`, `body-ambiguous`, `body-too-large`, `use-accept`, `archive-reason-required`, `token-in-content`, `login-credential-outranked`, `reason-required`, `page-too-large`; Studio 400 or 422, such as `unknown-area`, `unknown-kind`, `state-not-in-kind`, `remote-resource`. |
 | 3 | Local credential refusal before any request: the [refusals table](#refusals) (`token-file-*`, `token-environment-*`, `token-argument-refused`, `token-requires-https`, `origin-mismatch`, `signer-unavailable`). |
 | 4 | Forbidden: Studio 403 without a more specific code. |
 | 5 | Not found: Studio 404, a missing card, `unknown-card`, `unknown-project`. |
-| 6 | Conflict: Studio 409, 412 or 428 without a more specific code, including `attention-held`, `stale-card-revision`, `archive-needs-owner`, `revision-conflict`, `card-running` (`route`, `prompt append`), `target-changed` (`routing undo`); `task-index-warming` when the index stays cold. |
+| 6 | Conflict: Studio 409, 412 or 428 without a more specific code, including `attention-held`, `stale-card-revision`, `archive-needs-owner`, `revision-conflict`, `card-running` (`route`, `prompt append`), `target-changed` (`routing undo`), `stale-revision`, `slug-taken`; `task-index-warming` when the index stays cold. |
 | 7 | `accept-refused`: the card stays with the Owner (red, missing or disputed evidence, or an open decision). |
 | 8 | `preflight-blocked`: the restart or deploy preflight names blockers. |
 | 9 | `watcher-active`: another watcher holds the lock or lease. |

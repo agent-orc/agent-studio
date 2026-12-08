@@ -80,7 +80,9 @@ export class WorkbenchOverviewComponent {
   readonly hasActiveFilters = computed(() => this.viewState.hasActiveState()
     || this.tagFilters.activeTagFilter().size > 0);
   readonly decisionPending = computed(() => this.sortedItemsWithStatus('decision-pending'));
+  // AGT-4761: drafts stand with the current Dossiers, marked by their Draft status.
   readonly current = computed(() => this.viewState.sort([
+    ...this.filteredItemsWithStatus('draft'),
     ...this.filteredItemsWithStatus('active'),
     ...this.filteredItemsWithStatus('decided'),
   ], item => this.statusLabel(item)));
@@ -107,7 +109,7 @@ export class WorkbenchOverviewComponent {
       if (!items) return;
       untracked(() => {
         this.sectionState.observeItems(scope, 'needs-decision', countStatus(items, 'decision-pending'));
-        this.sectionState.observeItems(scope, 'current', countStatus(items, 'active', 'decided'));
+        this.sectionState.observeItems(scope, 'current', countStatus(items, 'draft', 'active', 'decided'));
         this.sectionState.observeItems(scope, 'needs-attention', countStatus(items, 'invalid'));
         this.sectionState.observeItems(scope, 'history', countStatus(items, 'documented', 'archived'));
         this.sectionState.observeItems(scope, 'documented', countStatus(items, 'documented'));
@@ -247,7 +249,7 @@ export class WorkbenchOverviewComponent {
     const allKeys: string[] = [];
     const seen = new Set<string>();
     for (const item of overview.items) {
-      if (!['decision-pending', 'active', 'decided'].includes(item.workbench.status)) continue;
+      if (!['decision-pending', 'draft', 'active', 'decided'].includes(item.workbench.status)) continue;
       const keys = uniqueKeys(item.workbench.linkedTaskKeys ?? [
         ...(item.workbench.documentation?.references.map(reference => reference.key) ?? []),
         ...(item.workbench.relatedTaskKeys ?? []),

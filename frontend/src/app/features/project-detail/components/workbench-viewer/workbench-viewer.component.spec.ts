@@ -152,6 +152,47 @@ describe('WorkbenchViewerComponent', () => {
     }));
   });
 
+  it('renders an index.md entrypoint with the wiki Markdown renderer instead of the frame (AGT-4761)', async () => {
+    await TestBed.configureTestingModule({
+      imports: [WorkbenchViewerComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: TaskService, useValue: { getReferenceStatuses: () => of([]), getCliModelCatalog: () => of({ models: [], source: 'test' }), refresh: vi.fn() } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(WorkbenchViewerComponent);
+    fixture.componentRef.setInput('projectName', 'Demo');
+    fixture.componentRef.setInput('workbenchId', 'retry-budget');
+    const opened = vi.fn();
+    fixture.componentInstance.openWiki.subscribe(opened);
+    fixture.detectChanges();
+    const markdown: WorkbenchDocument = {
+      ...DOCUMENT,
+      workbench: {
+        ...DOCUMENT.workbench, id: 'retry-budget', key: 'DEM-W9', status: 'draft', kind: 'decision',
+        entryPath: 'docs/retry-budget/index.md', entryFormat: 'markdown',
+      },
+      html: '# Retry budget\n\nSee [the guide](../guide/index.md).\n',
+    };
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/projects/Demo/workbenches/retry-budget').flush(markdown);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    http.match('/api/projects/Demo/workbenches/DEM-W9/references').forEach(request => request.flush({
+      projectName: 'Demo', workbenchKey: 'DEM-W9', workbenchId: 'retry-budget', legacyTaskKeys: [], items: [],
+    }));
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('[data-testid="workbench-viewer-frame"]')).toBeNull();
+    const rendered = host.querySelector('[data-testid="workbench-viewer-markdown"]') as HTMLElement;
+    expect(rendered.querySelector('h1')?.textContent).toContain('Retry budget');
+    const link = rendered.querySelector('a') as HTMLAnchorElement;
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(opened).toHaveBeenCalledWith({ relPath: 'guide/index.md', reuse: 'replace-current' });
+  });
+
   it('scrolls to the anchor a decision link asked for once the frame reports it (AGT-4756)', async () => {
     await TestBed.configureTestingModule({
       imports: [WorkbenchViewerComponent],

@@ -20,6 +20,7 @@ export interface DossierPresentationInput {
 export function dossierStatusLabel(item: DossierPresentationInput): string {
   if (item.valid === false) return 'Needs attention';
   switch (item.status) {
+    case 'draft': return 'Draft';
     case 'decision-pending': return 'Decision pending';
     case 'active': return item.phase ?? 'Active';
     case 'decided': return 'In implementation';
@@ -30,6 +31,7 @@ export function dossierStatusLabel(item: DossierPresentationInput): string {
 }
 
 const DOSSIER_STATUS_TONES: Readonly<Record<string, StatusTone>> = {
+  draft: 'neutral',
   'decision-pending': 'warning',
   active: 'info',
   decided: 'success',
@@ -46,6 +48,12 @@ const DOSSIER_STATUS_TONES: Readonly<Record<string, StatusTone>> = {
 export function dossierStatusTone(item: Pick<DossierPresentationInput, 'status' | 'valid'>): StatusTone {
   if (item.valid === false) return 'danger';
   return DOSSIER_STATUS_TONES[item.status] ?? 'neutral';
+}
+
+/** The kind label of the Dossier list (AGT-4761): the kind id in sentence case, or null when unset. */
+export function dossierKindLabel(kind: string | null | undefined): string | null {
+  const value = kind?.trim();
+  return value ? value.charAt(0).toUpperCase() + value.slice(1) : null;
 }
 
 /** Presentation-variant glyph: UI dossiers read as a surface, concepts as a document. */
