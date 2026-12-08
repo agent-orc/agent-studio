@@ -3537,7 +3537,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             if (latest is not null
                 && !string.Equals(latest.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase))
             {
-                CreatePostAcceptanceConcernFollowUp(latest, followUp, attemptId, ledger);
+                CreatePostAcceptanceConcernFollowUp(latest, decision.Findings, attemptId, ledger);
             }
             else
             {
@@ -3588,7 +3588,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
 
     private void CreatePostAcceptanceConcernFollowUp(
         TaskInfo source,
-        string followUp,
+        IReadOnlyList<ReviewFollowUpFinding> findings,
         string reviewAttemptId,
         ReviewConcernRoundLedger ledger)
     {
@@ -3600,7 +3600,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                 source.Id);
             return;
         }
-        var followUpId = _taskMutations.CreateReviewFollowUp(new AgentStudio.Shared.CreateTaskRequest
+        var followUpId = _taskMutations.CreateReviewFollowUp(ReviewFollowUpCards.Concerns(source.Key ?? source.Id,
+            reviewAttemptId, findings).Apply(new AgentStudio.Shared.CreateTaskRequest
         {
             Title = $"Follow-up: review concerns in {source.Key ?? source.Id}",
             Agent = source.Agent,
@@ -3608,13 +3609,12 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             Model = source.Model,
             ThinkingLevel = source.ThinkingLevel,
             WatchPath = source.WatchPath,
-            PromptMarkdown = $"{followUp}\n\nSource card: {source.Key ?? source.Id}. The source was already accepted or integrated, so do not reopen or rewrite its accepted delivery.",
             TargetState = TaskStates.Ready,
             TaskType = TaskTypes.Bug,
             OwnerClientId = source.OwnerClientId,
             CreationSource = "review-concern-follow-up",
             CreatedBy = "pipeline",
-        }, source);
+        }), source);
         var created = followUpId is null ? null : _scanner.FindJob(followUpId, source.WatchPath);
         if (created is null)
         {
@@ -3674,10 +3674,11 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             && string.Equals(task.Title, title, StringComparison.Ordinal));
         var findings = string.Join("\n\n", report.Verdicts
             .Where(verdict => verdict.Status != AspectStatus.Pass)
-            .Select(verdict => $"## {verdict.Aspect}: {verdict.Summary}\n\n{verdict.Body}"));
+            .Select(verdict => $"### {verdict.Aspect}: {verdict.Summary}\n\n{verdict.Body}"));
         if (created is null)
         {
-            var id = _taskMutations.CreateReviewFollowUp(new AgentStudio.Shared.CreateTaskRequest
+            var id = _taskMutations.CreateReviewFollowUp(ReviewFollowUpCards.Budget(source.Key ?? source.Id, budget, findings)
+                .Apply(new AgentStudio.Shared.CreateTaskRequest
             {
                 Title = title,
                 Agent = source.Agent,
@@ -3685,13 +3686,12 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                 Model = source.Model,
                 ThinkingLevel = source.ThinkingLevel,
                 WatchPath = source.WatchPath,
-                PromptMarkdown = $"Review round {budget.RoundNumber} of {budget.MaximumRounds} spent the source card's budget at {budget.SpentBy}. Address the open findings below in this follow-up. Source card: {source.Key ?? source.Id}.\n\n{findings}",
                 TargetState = TransitionDecisionPolicy.LinkedFollowUpLane,
                 TaskType = TaskTypes.Bug,
                 OwnerClientId = source.OwnerClientId,
                 CreationSource = "review-budget-follow-up",
                 CreatedBy = "pipeline",
-            }, source);
+            }), source);
             created = id is null ? null : _scanner.FindJob(id, source.WatchPath);
         }
         else if (ReviewRoundBudgetStore.Read(source.FolderPath).Rounds

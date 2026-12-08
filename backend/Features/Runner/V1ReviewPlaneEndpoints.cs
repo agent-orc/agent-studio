@@ -2377,7 +2377,8 @@ public static class V1ReviewPlaneEndpoints
                     var followUp = BuildRemoteConcernFollowUp(reviewFollowUp.Findings, settled.ReviewAttempt.AttemptId);
                     if (!string.Equals(task.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase))
                     {
-                        var followUpId = mutations.CreateReviewFollowUp(new CreateTaskRequest
+                        var followUpId = mutations.CreateReviewFollowUp(ReviewFollowUpCards.Concerns(task.Key ?? task.Id,
+                            settled.ReviewAttempt.AttemptId, reviewFollowUp.Findings).Apply(new CreateTaskRequest
                         {
                             Title = $"Follow-up: review concerns in {task.Key ?? task.Id}",
                             Agent = task.Agent,
@@ -2385,13 +2386,12 @@ public static class V1ReviewPlaneEndpoints
                             Model = task.Model,
                             ThinkingLevel = task.ThinkingLevel,
                             WatchPath = task.WatchPath,
-                            PromptMarkdown = $"{followUp}\n\nSource card: {task.Key ?? task.Id}. The source was already accepted or integrated, so do not reopen or rewrite its accepted delivery.",
                             TargetState = TaskStates.Ready,
                             TaskType = TaskTypes.Bug,
                             OwnerClientId = task.OwnerClientId,
                             CreationSource = "review-concern-follow-up",
                             CreatedBy = "pipeline",
-                        }, task);
+                        }), task);
                         var created = followUpId is null ? null : scanner.FindJob(followUpId, task.WatchPath);
                         if (created is not null)
                         {
@@ -2537,7 +2537,7 @@ public static class V1ReviewPlaneEndpoints
                         {
                             var createdKey = CreateRemoteConcernFollowUpCard(
                                 racedTask,
-                                followUp,
+                                reviewFollowUp.Findings,
                                 consumedConcernRound,
                                 settled.ReviewAttempt.AttemptId,
                                 mutations,
@@ -4185,7 +4185,8 @@ public static class V1ReviewPlaneEndpoints
                 + (string.IsNullOrWhiteSpace(verdict.EvidenceChecked) ? "" : $" Evidence: {verdict.EvidenceChecked}")));
         if (created is null)
         {
-            var id = mutations.CreateReviewFollowUp(new CreateTaskRequest
+            var id = mutations.CreateReviewFollowUp(ReviewFollowUpCards.Budget(source.Key ?? source.Id, budget, findings)
+                .Apply(new CreateTaskRequest
             {
                 Title = title,
                 Agent = source.Agent,
@@ -4193,13 +4194,12 @@ public static class V1ReviewPlaneEndpoints
                 Model = source.Model,
                 ThinkingLevel = source.ThinkingLevel,
                 WatchPath = source.WatchPath,
-                PromptMarkdown = $"Review round {budget.RoundNumber} of {budget.MaximumRounds} spent the source card's budget at {budget.SpentBy}. Address these open findings in a linked follow-up. Source card: {source.Key ?? source.Id}.\n\n{findings}",
                 TargetState = TransitionDecisionPolicy.LinkedFollowUpLane,
                 TaskType = TaskTypes.Bug,
                 OwnerClientId = source.OwnerClientId,
                 CreationSource = "review-budget-follow-up",
                 CreatedBy = "pipeline",
-            }, source);
+            }), source);
             created = id is null ? null : scanner.FindJob(id, source.WatchPath);
         }
         else if (ReviewRoundBudgetStore.Read(source.FolderPath).Rounds
@@ -4228,14 +4228,15 @@ public static class V1ReviewPlaneEndpoints
 
     private static string? CreateRemoteConcernFollowUpCard(
         TaskInfo source,
-        string followUp,
+        IReadOnlyList<Contract.ReviewFollowUpFinding> findings,
         ReviewConcernRoundLedger concernRound,
         string reviewAttemptId,
         TaskMutationService mutations,
         TaskScannerService scanner,
         TimelineLog timeline)
     {
-        var followUpId = mutations.CreateReviewFollowUp(new CreateTaskRequest
+        var followUpId = mutations.CreateReviewFollowUp(ReviewFollowUpCards.Concerns(source.Key ?? source.Id,
+            reviewAttemptId, findings).Apply(new CreateTaskRequest
         {
             Title = $"Follow-up: review concerns in {source.Key ?? source.Id}",
             Agent = source.Agent,
@@ -4243,13 +4244,12 @@ public static class V1ReviewPlaneEndpoints
             Model = source.Model,
             ThinkingLevel = source.ThinkingLevel,
             WatchPath = source.WatchPath,
-            PromptMarkdown = $"{followUp}\n\nSource card: {source.Key ?? source.Id}. The source was already accepted or integrated, so do not reopen or rewrite its accepted delivery.",
             TargetState = TaskStates.Ready,
             TaskType = TaskTypes.Bug,
             OwnerClientId = source.OwnerClientId,
             CreationSource = "review-concern-follow-up",
             CreatedBy = "pipeline",
-        }, source);
+        }), source);
         var created = followUpId is null ? null : scanner.FindJob(followUpId, source.WatchPath);
         if (created is null) return null;
 

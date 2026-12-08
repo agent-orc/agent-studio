@@ -379,6 +379,7 @@ public sealed class EnvironmentHealthServiceTests : IDisposable
         Assert.Contains("Deployed: 2026-10-19 07:30 UTC", prompt);
         Assert.Contains("Release cards: CARD-1, CARD-2", prompt);
         Assert.Contains("Restart count: 4", prompt);
+        CardBriefAssert.HasSummaryAndSections(card);
         Assert.Contains("process crashed", prompt);
         Assert.DoesNotContain(credential, prompt);
         Assert.Contains("#/projects/PROJ-002/deploy?view=operations&environmentId=stage&since=", prompt);
@@ -417,6 +418,7 @@ public sealed class EnvironmentHealthServiceTests : IDisposable
 
         var card = Assert.Single(fixture.Cards());
         Assert.StartsWith("Renew TLS certificate", card.Title);
+        CardBriefAssert.HasSummaryAndSections(card);
         Assert.Equal("certificate-warning", Assert.Single(fixture.Comments(card)).Details!["change"]);
         Assert.Equal(2, fixture.Activity().Count(entry => entry.Topic == OrchestratorLogTopics.EnvironmentCertificateExpiring));
         Assert.Equal(notAfter, Assert.Single(Assert.Single(fixture.Service.Read(Project)!.Environments).Checks).CertificateNotAfter);

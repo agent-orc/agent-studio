@@ -916,6 +916,31 @@ export interface ArchitectureOverview {
   decisions: ArchitectureDecisionSummary[];
 }
 
+/** A rule-file problem the backend skipped; mirrors `PromptRuleWarning`. */
+export interface PromptRuleWarning {
+  code: string;
+  sourcePath: string;
+  message: string;
+}
+
+/**
+ * The effective card-writing guide of a project (AGT-4726): the platform
+ * default plus the optional project addition, as authoring runs receive it.
+ * Mirrors backend `CardWritingGuideResponse`.
+ */
+export interface CardWritingGuide {
+  id: string;
+  heading: string;
+  version: string;
+  hash: string;
+  markdown: string;
+  checklistMarkdown: string;
+  platformVersion: string;
+  projectVersion: string | null;
+  projectSourcePath: string | null;
+  warnings: PromptRuleWarning[];
+}
+
 export interface ProjectStyleGuideAppliesTo {
   projects: string[];
   technologies: string[];

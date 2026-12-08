@@ -48,6 +48,7 @@ public sealed class DecisionDeskGapTransferTests : IDisposable
             var child = Assert.Single(Scanner(host).ScanWatchPathRaw(_fixture.Store), task => task.Id != Key);
             Assert.Equal(receipt.Gap.TargetKey, child.Key);
             Assert.Contains(Criterion, File.ReadAllText(Path.Combine(child.FolderPath, "prompt.md")));
+            CardBriefAssert.HasSummaryAndSections(child);
             childKey = receipt.Gap.TargetKey;
             receiptId = receipt.Id;
         }

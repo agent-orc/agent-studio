@@ -206,30 +206,37 @@ public static class TagMaintenancePolicy
     private static string Collapse(string? value) =>
         string.Join(' ', (value ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
-    public static string Card(string project, TagMaintenanceDecision decision) => $"""
-        # Tag maintenance decision: {decision.Proposal.Kind}
+    /// <summary>The decision card in the shared <see cref="AgentStudio.Tasks.CardBrief"/> form.</summary>
+    public static AgentStudio.Tasks.CardBrief Card(string project, TagMaintenanceDecision decision) => new(
+        Summary: $"Tag maintenance decision {decision.Id} proposes a {decision.Proposal.Kind} change in project {project}. "
+            + "The operator chooses keep or apply; moving or running this card does not approve it. "
+            + "Apply changes only the exact changes listed in this card.",
+        Goal: $"Record the operator's choice, keep or apply, for tag maintenance decision {decision.Id} ({decision.Proposal.Kind}).",
+        Why: $"""
+            Project: {project}. Decision: {decision.Id}.
+            {decision.Proposal.Reason}
 
-        Project: {project}. Decision: {decision.Id}.
-        {decision.Proposal.Reason}
+            Evidence: {string.Join(", ", decision.Proposal.Evidence)}
 
-        Evidence: {string.Join(", ", decision.Proposal.Evidence)}
+            ### Options and consequences
 
-        ## Options and consequences
+            - Keep: reject this proposal. Registry, tags and glossary remain as they are.
+            - Apply: explicitly approve the exact changes below. Facet registry changes are workspace-wide;
+              tag and glossary rewrites are limited to this project. Saved filters using a removed id need updating.
+              Area ids and platform provenance tags are protected. Stale data blocks application.
 
-        - Keep: reject this proposal. Registry, tags and glossary remain as they are.
-        - Apply: explicitly approve the exact changes below. Facet registry changes are workspace-wide;
-          tag and glossary rewrites are limited to this project. Saved filters using a removed id need updating.
-          Area ids and platform provenance tags are protected. Stale data blocks application.
+            ### Exact changes (before and after)
 
-        This is a prose decision card pending W54. Moving or running this card does not approve it.
-        Submit POST /api/projects/{Uri.EscapeDataString(project)}/tag-maintenance/decisions/{decision.Id}
-        with JSON {Encode(new { option = "apply" })} or {Encode(new { option = "keep" })} and the operator's X-Client-Id.
-        Only submit apply after an explicit operator choice. The response and maintenance report contain the audit.
-
-        ## Exact changes (before and after)
-
-        ```json
-        {JsonSerializer.Serialize(decision.Changes, new JsonSerializerOptions(Json) { WriteIndented = true })}
-        ```
-        """;
+            ```json
+            {JsonSerializer.Serialize(decision.Changes, new JsonSerializerOptions(Json) { WriteIndented = true })}
+            ```
+            """,
+        Do: $"""
+            This is a prose decision card pending W54. Moving or running this card does not approve it.
+            Submit POST /api/projects/{Uri.EscapeDataString(project)}/tag-maintenance/decisions/{decision.Id}
+            with JSON {Encode(new { option = "apply" })} or {Encode(new { option = "keep" })} and the operator's X-Client-Id.
+            Only submit apply after an explicit operator choice. The response and maintenance report contain the audit.
+            """,
+        NotInThisCard: "Any change beyond the exact changes listed under Why, and updates to saved filters that use a removed id.",
+        Acceptance: "- The decision endpoint returned the operator's choice and the maintenance report records it.");
 }

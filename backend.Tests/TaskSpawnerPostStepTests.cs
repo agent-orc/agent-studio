@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using AgentStudio.Runner;
 
 using Xunit;
 
@@ -203,6 +204,84 @@ public class TaskSpawnerPostStepTests : IDisposable
         var ledger = SpawnedTaskLedger.Read(source.FolderPath);
         Assert.Single(ledger);
         Assert.Equal(result.TargetKey, ledger[0].TargetKey);
+    }
+
+    [Fact]
+    public async Task Run_Relevant_ReceivesTheCardWritingGuide_AndSpawnsASummarizedSectionedCard()
+    {
+        var (scanner, mutations) = Build();
+        var source = CreateSource(scanner, mutations, "web-guide");
+        var prompts = new RuntimePromptService(BuildConfig(), NullLogger<RuntimePromptService>.Instance);
+        var runner = new TaskSpawnerPostStepRunner(mutations, scanner, prompts,
+            NullLogger<TaskSpawnerPostStepRunner>.Instance, cardGuide: new CardWritingGuide());
+        string? evaluated = null;
+        runner.OneShotOverride = (request, _) =>
+        {
+            evaluated = request.Prompt;
+            return Task.FromResult(Ok("""
+                [[TASK_SPAWN: relevant=yes; reason=new public export endpoint]]
+
+                ### SPAWN_TITLE
+                Document the new export endpoint on the website
+
+                ### SPAWN_SUMMARY
+                The website documents the new POST /export endpoint. The backend added it in the source card.
+
+                ### SPAWN_PROMPT
+                ## Goal
+
+                Document POST /export.
+
+                ## Why
+
+                The backend added it.
+
+                ## Do
+
+                1. Add the endpoint to the API docs.
+
+                ## Not in this card
+
+                Other endpoints.
+
+                ## Acceptance
+
+                - The docs page lists the endpoint with an example.
+                """));
+        };
+
+        var result = await runner.RunAsync(Context(source, _webPath, TaskStates.Backlog), CancellationToken.None);
+
+        Assert.Equal(TaskSpawnerVerdict.Spawned, result.Verdict);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(evaluated!, "### Writing a card"));
+        Assert.Contains("### SPAWN_SUMMARY", evaluated);
+        var spawned = scanner.FindJob(result.TargetJobId!, _webPath)!;
+        Assert.Equal("The website documents the new POST /export endpoint. The backend added it in the source card.",
+            spawned.Summary);
+        CardBriefAssert.HasSummaryAndSections(spawned);
+    }
+
+    [Fact]
+    public void Parser_KeepsASummaryWrittenAfterThePromptOutOfTheBrief()
+    {
+        var decision = TaskSpawnerDecisionParser.Parse("""
+            [[TASK_SPAWN: relevant=yes; reason=new endpoint]]
+
+            ### SPAWN_TITLE
+            Document the endpoint
+
+            ### SPAWN_PROMPT
+            ## Goal
+
+            Document POST /export.
+
+            ### SPAWN_SUMMARY
+            The website documents POST /export.
+            """);
+
+        Assert.Equal("Document the endpoint", decision.Title);
+        Assert.Equal("## Goal\n\nDocument POST /export.", decision.Prompt!.ReplaceLineEndings("\n"));
+        Assert.Equal("The website documents POST /export.", decision.Summary);
     }
 
     [Fact]

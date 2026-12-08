@@ -511,7 +511,16 @@ public sealed partial class PostMergeIncidentService
             var principal = AgentStudio.Personas.LineGuardianStore.Principal(project.Id);
             var repair = current.Repair ?? _scanner.FindJob(draftId, project.StorageLocation)?.Id
                 ?? CreateTestRepair(project, draftId, current.Test, principal, MonolithTransitionAdapter.RedRepairDraftLane,
-                    $"Reproduce and repair {current.Test} using the recorded command and baseline. Keep changes scoped to the named failure.\n\n{evidence}");
+                    new CardBrief(
+                        Summary: $"The line guardian found test {current.Test} red on develop at {current.Run.TipSha} and drafted this repair. "
+                            + "Reproduce the failure with the recorded command and baseline, then repair it. "
+                            + "Changes stay scoped to the named failure.",
+                        Goal: $"Bring test {current.Test} back to green on develop.",
+                        Why: evidence,
+                        Do: $"Reproduce and repair {current.Test} using the recorded command and baseline. Keep changes scoped to the named failure.",
+                        NotInThisCard: "Other failing tests; each keeps its own repair card.",
+                        Acceptance: $"- Test {current.Test} passes on develop with the recorded command.\n"
+                            + "- The change is delivered through the normal review and integration pipeline."));
             return _guardian.RecordRecovery(project.Id, new(key, repair, current.Run.Id, dependency,
                 "linked", _clock.GetUtcNow(), Draft: repair == draftId));
         }
@@ -587,25 +596,23 @@ public sealed partial class PostMergeIncidentService
             return prior.Id;
         }
         var cardId = CreateTestRepair(project, repairId, test.Test, principal, MonolithTransitionAdapter.RedRepairCreationLane,
-            Prompt(project, run, _store.Read(project.Id).LastGreenSha, run.Failure,
-                proposeRevert ? RedDevelopRepairAction.Revert : RedDevelopRepairAction.FixForward, fingerprint)
-            + $"\nTest: {test.Test}\nInitial reasoning: medium\n");
+            Brief(project, run, _store.Read(project.Id).LastGreenSha, run.Failure,
+                proposeRevert ? RedDevelopRepairAction.Revert : RedDevelopRepairAction.FixForward, fingerprint, test.Test));
         _states.SetOrderInLane(cardId, project.StorageLocation, 0);
         return cardId;
     }
 
     private string CreateTestRepair(ProjectRecord project, string id, string test, string principal,
-        string lane, string prompt)
+        string lane, CardBrief brief)
     {
         var route = RepairRoute(project, RedTestModelRung.Medium);
-        return _mutations.CreatePostMergeTestRepair(project.Id, new AgentStudio.Shared.CreateTaskRequest
+        return _mutations.CreatePostMergeTestRepair(project.Id, brief.Apply(new AgentStudio.Shared.CreateTaskRequest
         {
             Id = id, Title = "Repair red test: " + test, TargetState = lane, TaskType = TaskTypes.Bug,
             Order = 0, CreatedBy = principal,
             CliType = route.Cli, Agent = route.Cli, Model = route.Model, ThinkingLevel = route.Thinking,
             ModelExplicit = true, ThinkingLevelExplicit = true,
-            PromptMarkdown = prompt,
-        }) ?? throw new InvalidOperationException("The red-test repair card could not be created.");
+        })) ?? throw new InvalidOperationException("The red-test repair card could not be created.");
     }
 
     private ModelRoutingTier RepairTier(RedTestModelRung rung)
