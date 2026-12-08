@@ -774,6 +774,14 @@ public static class MonolithTransitionAdapter
     public static bool ReviewCheckoutRetryExcludesHost(DateTime? lastFailureOnHostAt, DateTime? checkoutReadProbeIssuedAt)
         => ReviewCheckoutRetryPolicy.ExcludesHost(lastFailureOnHostAt, checkoutReadProbeIssuedAt);
 
+    public static ReviewDiagnosisGrade CaptureInvalidReviewDiagnosis(string attemptId,
+        Contract.ReviewReportRequest report, Contract.ReviewPlanDto? plan)
+        => ReviewDiagnosisRepeatPolicy.Capture(attemptId, report, plan);
+
+    public static ReviewDiagnosisRepeatDecision? RepeatedReviewDiagnosis(
+        ReviewDiagnosisGrade current, IEnumerable<ReviewDiagnosisGrade> previous)
+        => ReviewDiagnosisRepeatPolicy.Decide(current, previous);
+
     public static ReviewInfrastructureRepeatDiagnosis? ReviewInfrastructureRepeatPolicyDiagnose(IReadOnlyList<ReviewInfrastructureAttemptFact> chainOldestFirst, string? plannedIntegrationRef)
         => ReviewInfrastructureRepeatPolicy.Diagnose(chainOldestFirst, plannedIntegrationRef);
 

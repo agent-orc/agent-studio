@@ -1923,8 +1923,8 @@ public sealed partial class AttemptAuthorityService
         {
             var review = FindReview(attemptId);
             return review is not null && review.LeaseExpiryRecovery is not { Held: true }
-                && (string.Equals(review.FailureClassification, "DiskFull", StringComparison.OrdinalIgnoreCase)
-                || ReviewInfrastructureRetryCountLocked(review) < ReviewInfrastructureRetryBudget);
+                && (review.DiagnosisRetryAllowed ?? (Same(review.FailureClassification, "DiskFull")
+                    || ReviewInfrastructureRetryCountLocked(review) < ReviewInfrastructureRetryBudget));
         }
     }
 
@@ -2070,7 +2070,7 @@ public sealed partial class AttemptAuthorityService
     }
 
     private static bool ChargesReviewInfrastructureRetry(ReviewAttemptRecord failed)
-        => !Same(failed.FailureClassification, "DiskFull");
+        => failed.DiagnosisRetryAllowed is null && !Same(failed.FailureClassification, "DiskFull");
 
     /// <summary>
     /// Schedules the next linked infrastructure retry for the terminal,
@@ -2096,9 +2096,9 @@ public sealed partial class AttemptAuthorityService
                 return new ReviewInfrastructureRetryScheduleResult(
                     AttemptWriteStatus.InvalidState, attemptId, ReviewAttempt: ToDto(review));
 
-            var retryCount = string.Equals(review.FailureClassification, "DiskFull", StringComparison.OrdinalIgnoreCase)
+            var retryCount = review.DiagnosisRetryAllowed == true || Same(review.FailureClassification, "DiskFull")
                 ? 0 : ReviewInfrastructureRetryCountLocked(review);
-            if (retryCount >= ReviewInfrastructureRetryBudget)
+            if (!(review.DiagnosisRetryAllowed ?? retryCount < ReviewInfrastructureRetryBudget))
                 return new ReviewInfrastructureRetryScheduleResult(
                     AttemptWriteStatus.InvalidState, attemptId,
                     "Review infrastructure retry budget is exhausted.", ToDto(review));
@@ -2481,6 +2481,7 @@ public sealed partial class AttemptAuthorityService
             review.Outcome = request.Outcome;
             review.FailureClassification = NormalizeNull(request.FailureClassification);
             review.TerminalReason = NormalizeNull(request.Reason);
+            review.DiagnosisRetryAllowed = request.DiagnosisRetryAllowed;
             review.State = request.Outcome switch
             {
                 ReviewTerminalOutcome.Pass => AttemptLifecycleState.Completed,
@@ -5173,6 +5174,8 @@ public sealed partial class AttemptAuthorityService
         public DateTime? TerminalAt { get; set; }
         public ReviewTerminalOutcome? Outcome { get; set; }
         public string? FailureClassification { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? DiagnosisRetryAllowed { get; set; }
         public string? TestedResultSha { get; set; }
         public string? TerminalReason { get; set; }
         public DateTime? ClaimDeferredUntil { get; set; }
