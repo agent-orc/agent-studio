@@ -4263,6 +4263,20 @@ operator changes cause the step to fail before its writer runs.
   `integration-history-attribution-v3.json`, 14-day window) applies the same
   rule to escalated passing reviews, so AGT-3820, AGT-3905 and AGT-3914 return
   to Auto Review without a coding run.
+- AGT-4812: an integration repair card (`creationSource`
+  `integration-conflict-repair:`, linked by `integration-conflict-ownership.original.json`)
+  starts from the repaired card's result. A repair round that adds nothing
+  delivers the repaired card's commits plus the runner's develop merge. Under
+  the continuation rule a non-merge commit may then name the repair card or
+  the one linked repaired card; any other key is still rejected, and each
+  merge parent must still be on the integration branch. Completion, the
+  integration-history repair sweep and `merge-into-develop` apply this rule.
+  When the repair integrates, `merge-into-develop` also adds those commits
+  (the ancestors of the repaired card's reviewed result) to the repaired
+  card's `commits[]` if they are missing there, so that card reads integrated
+  once the repair is published. Before AGT-4812 the delivery was refused with
+  `reviewed-attribution-pending` (AGT-4810 for AGT-4746 and AGT-4811 for
+  AGT-4797 on 8 December 2026).
 - `post-orchestrator-review` is an early completeness gate. It must never render
   as a final verdict.
 - `post-orchestrator-decision` is the single final orchestrator verdict.
