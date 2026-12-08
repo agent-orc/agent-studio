@@ -17,7 +17,7 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   ]));
   const commands = [['snap'], ['card', 'DEMO-1', 'DEMO-3'], ['ready'], ['deps', 'ready'],
     ['continue', 'DEMO-4', f.prompt, 'high', 'codex', 'demo-model'], ['move', 'humanReview', 'DEMO-1', 'DEMO-2'],
-    ['top', 'DEMO-1', 'DEMO-2'], ['route', 'codex', 'new-model', 'low', 'DEMO-1', '--project', 'Demo', '--host', 'coding-runner'],
+    ['top', 'DEMO-1', 'DEMO-2'], ['route', 'codex', 'new-model', 'low', 'DEMO-1', '--project', 'Demo', '--host', 'coding-runner', '--dry-run'],
     ['depends', 'DEMO-1', 'DEMO-3'], ['accept', 'DEMO-3'], ['accept-with-reason', 'DEMO-4', 'A code-free delivery accepted by the authorized owner.'],
     ['create', file], ['quota'], ['why', 'DEMO-1'], ['get', '/api/echo'], ['post', '/api/echo', '{"value":1}'],
     ['put', '/api/echo', '{"value":2}'], ['put', '/api/tasks/DEMO-1/model?project=Demo', '{"model":"raw-model"}'],
@@ -30,8 +30,9 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   }
   assert.ok(f.requests.every(req => req.auth === `Bearer ${f.token}`));
   const scopedRoute = f.requests.find(req => req.route.endsWith('/route-change/requests'));
+  // AGT-4746: --dry-run --host keeps the scoped route request preview; its pin is the operator's hard pin.
   assert.deepEqual(scopedRoute.body, { kind: 'card', target: 'DEMO-1', cli: 'codex', model: 'new-model',
-    thinking: 'low', pin: 'preference', host: 'coding-runner' });
+    thinking: 'low', pin: 'hard', host: 'coding-runner' });
   assert.equal(f.cards.get('DEMO-1').thinkingLevel, 'high', 'preview does not edit the current route');
   const continued = f.requests.find(req => req.route.endsWith('/continue'));
   assert.deepEqual(continued.body, { prompt: 'Fix the parser.\n', mode: 'continue', model: 'demo-model', cliType: 'codex', thinkingLevel: 'high' });
@@ -53,10 +54,11 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   for (const write of writes) assert.match(write.ifMatch, /^"\d+"$/, `${write.route} has the attention revision`);
 });
 
-test('a review route previews one step and redeems the same exact approval request', async t => {
+// AGT-4746: routing set-step applies directly; a scoped card route request is still previewed
+// with route --dry-run --host and redeemed with routing apply.
+test('a scoped route request previews one card and redeems the same exact approval request', async t => {
   const f = await fixture(t);
-  const preview = await f.run(['routing', 'set-step', '--step', 'aspect-code-quality', '--cli', 'codex',
-    '--model', 'gpt-6-sol', '--thinking', 'medium', '--project', 'Demo', '--host', 'review-runner']);
+  const preview = await f.run(['route', 'codex', 'gpt-6-sol', 'medium', 'DEMO-1', '--dry-run', '--host', 'coding-runner', '--project', 'Demo']);
   assert.equal(preview.code, 0, preview.stderr);
   const apply = ['routing', 'apply', 'preview-1', '--project', 'Demo'];
   assert.equal((await f.run([...apply, '--force'])).code, 2);
@@ -65,10 +67,10 @@ test('a review route previews one step and redeems the same exact approval reque
   const writes = f.requests.filter(req => req.method === 'POST' && req.route.endsWith('/apply'));
   assert.equal(writes.length, 2);
   assert.deepEqual(writes[0].body, writes[1].body);
-  assert.deepEqual(writes[1].body, { digest: 'frozen-request-digest', target: 'aspect-code-quality',
-    route: { cli: 'codex', model: 'gpt-6-sol', thinking: 'medium', pin: 'preference' }, reviewAttemptId: null });
+  assert.deepEqual(writes[1].body, { digest: 'frozen-request-digest', target: 'DEMO-1',
+    route: { cli: 'codex', model: 'gpt-6-sol', thinking: 'medium', pin: 'hard' }, reviewAttemptId: null });
   assert.equal(writes[1].approval, 'approval-1');
-  assert.ok(!f.requests.some(req => req.method === 'PUT' && req.route.endsWith('/pipeline-step')));
+  assert.ok(!f.requests.some(req => req.method === 'PUT' && req.route.endsWith('/route')), 'the preview writes no card route');
 });
 
 test('snap renders lane counts, running CLI, dated escalation first line, accept verdict, slots, pending work and batches', async t => {
@@ -282,7 +284,7 @@ test('reroute changes CLI, model and level of a Ready card; a refused route prev
   assert.equal((await f.run(['reroute', 'gpt', 'm', 'high', 'DEMO-5'])).code, 2);
 
   f.state.refuseRoute = true;
-  const refused = await f.run(['route', 'claude', 'claude-opus-5-5', 'high', 'DEMO-5', '--project', 'Demo', '--host', 'runner-01'], { json: false });
+  const refused = await f.run(['route', 'claude', 'claude-opus-5-5', 'high', 'DEMO-5', '--dry-run', '--project', 'Demo', '--host', 'runner-01'], { json: false });
   assert.equal(refused.code, 6, 'a 409 refusal exits with the conflict code');
   assert.match(refused.stderr, /host-route-unsupported/);
   assert.match(refused.stderr, /studio-op reroute claude claude-opus-5-5 high DEMO-5 --project "Demo"/);

@@ -1,7 +1,7 @@
 // The board-oriented operator commands share the existing client and write fence.
 import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CLI_TYPES, cardWrite, checkedText, createdKey, previewRoute, readCard, readText, watchPathFor } from './commands.mjs';
+import { CLI_TYPES, cardWrite, checkedText, createdKey, readCard, readText, watchPathFor } from './commands.mjs';
 import { usage, positiveInteger, required } from './args.mjs';
 import { OperationError, apiPath, failure, restoredPathNote } from './studio.mjs';
 import { EXIT } from './exit-codes.mjs';
@@ -618,21 +618,6 @@ export function workingSetCommands(existing) {
         return batch(keys, key => existing.move.run(ctx, [key, lane], options).then(answer => answer.data));
       } },
     top: command('top KEY...: put cards first in their project\'s Ready queue in the given order and read it back.', (ctx, keys, options) => top(ctx, keys, options.project), { project: 'string' }),
-    route: command('route CLI MODEL LEVEL KEY: preview an Owner-confirmed card route pinned to one host.', async (ctx, args, options) => {
-      const [cli, model, thinking, target] = args;
-      if (args.length !== 4 || !options.project || !options.host)
-        throw usage('missing-argument', 'route CLI MODEL LEVEL KEY --project PROJECT --host HOST');
-      try {
-        return await previewRoute(ctx, options.project, {
-          kind: 'card', target, cli, model, thinking, pin: options.pinMode ?? 'preference', host: options.host,
-        });
-      } catch (error) {
-        // The preview needs a host that reports this CLI and model as ready; it is not the plain route edit.
-        if (error instanceof OperationError && error.code === 'host-route-unsupported')
-          error.message += `. route previews an Owner-confirmed route on host ${options.host}, which must report ${cli}/${model} as ready for coding in ${options.project}. To change the route of an unclaimed card, run studio-op reroute ${cli} ${model} ${thinking} ${target} --project "${options.project}".`;
-        throw error;
-      }
-    }, { project: 'string', host: 'string', pinMode: 'string' }),
     reroute: command('reroute CLI MODEL LEVEL KEY...: change the CLI, model and level of unclaimed cards.', async (ctx, args, options) => {
       const [cli, model, thinking, ...keys] = args;
       if (args.length < 4) throw usage('missing-argument', 'reroute CLI MODEL LEVEL KEY...');

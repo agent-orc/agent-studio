@@ -283,6 +283,13 @@
       "bytes": 37421
     },
     {
+      "path": "docs/operations/setup/studio-op.md",
+      "status": "measured-backlog",
+      "strategy": "Move each command reference section under Commands (working set, hosts, login, watcher, accept, archive, overrides, magazine, routing, provider preference) into its own page under docs/operations/setup/studio-op/. Keep install, token setup, confirmation levels, exit codes and the command table in this page and preserve existing anchor targets.",
+      "lines": 994,
+      "bytes": 69220
+    },
+    {
       "path": "docs/operator-elevated-session/index.html",
       "status": "measured-backlog",
       "strategy": "Assemble feature fragments at publication; narrative edits require ordinary merging.",
