@@ -1,6 +1,6 @@
 using Contract = AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// AGT-3077: what the claim endpoint knows about a task's repository before

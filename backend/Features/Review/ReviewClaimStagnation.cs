@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using Contract = AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>The latest empty claim answer for a registered executor instance.</summary>
 public sealed record ReviewClaimEmptyObservation(

@@ -1,6 +1,6 @@
 using Contract = AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 internal sealed record ReviewCapabilityRefusal(
     string AttemptId, string ExecutorId, string InstanceId, string HostId, string Reason,

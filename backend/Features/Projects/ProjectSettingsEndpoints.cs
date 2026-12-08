@@ -131,7 +131,7 @@ public static class ProjectSettingsEndpoints
         app.MapPost("/api/projects/{projectName}/execution-readiness-probe", async Task<IResult> (
             string projectName, ProjectExecutionProbeRequest request,
             ProjectSettingsService settings, TaskScannerService scanner, ProjectRegistry projects,
-            ClientIdentityStore clients, AgentStudio.Runner.V1ReviewExecutorRegistry hosts,
+            ClientIdentityStore clients, AgentStudio.Review.V1ReviewExecutorRegistry hosts,
             IConfiguration configuration, IHttpClientFactory httpClients, CancellationToken ct) =>
         {
             var entry = scanner.GetWatchPaths().FirstOrDefault(item =>

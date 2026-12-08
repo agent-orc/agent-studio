@@ -403,18 +403,18 @@ public static class ClientEndpoints
         clients.MapPost("/{id}/capabilities/reprobe", (
             string id,
             AgentStudio.TaskServer.Contracts.CapabilityReprobeRequest? request,
-            AgentStudio.Runner.V1ReviewExecutorRegistry registry) =>
+            AgentStudio.Review.V1ReviewExecutorRegistry registry) =>
         {
             var capability = request?.Capability?.Trim();
             if (string.IsNullOrEmpty(capability) || capability.Length > 200 || capability.Any(char.IsWhiteSpace))
                 return Results.BadRequest(new { error = "invalid-capability", message = "Name one capability key." });
             return registry.RequestReprobe(id, capability) switch
             {
-                AgentStudio.Runner.V1ReviewExecutorRegistry.ReprobeRequestResult.Queued =>
+                AgentStudio.Review.V1ReviewExecutorRegistry.ReprobeRequestResult.Queued =>
                     Results.Accepted(value: new { runnerId = id, capability, requested = true }),
-                AgentStudio.Runner.V1ReviewExecutorRegistry.ReprobeRequestResult.RunnerNotRegistered =>
+                AgentStudio.Review.V1ReviewExecutorRegistry.ReprobeRequestResult.RunnerNotRegistered =>
                     Results.NotFound(new { error = "runner-not-registered" }),
-                AgentStudio.Runner.V1ReviewExecutorRegistry.ReprobeRequestResult.QueueFull =>
+                AgentStudio.Review.V1ReviewExecutorRegistry.ReprobeRequestResult.QueueFull =>
                     Results.Json(new { error = "reprobe-queue-full" }, statusCode: 429),
                 _ => Results.BadRequest(new { error = "unknown-capability",
                     message = $"{id} does not advertise or hold {capability}." }),

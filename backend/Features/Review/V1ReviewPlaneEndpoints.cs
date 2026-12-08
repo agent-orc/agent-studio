@@ -13,7 +13,7 @@ using AgentStudio.Tasks;
 using Microsoft.Extensions.Hosting;
 using Contract = AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 internal static class ReviewRestartOutcomePolicy
 {

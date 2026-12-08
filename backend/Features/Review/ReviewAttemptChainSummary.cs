@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// One graded ReviewAttempt reduced to the facts an operator summary needs.

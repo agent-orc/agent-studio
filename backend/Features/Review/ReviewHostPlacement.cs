@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using AgentStudio.Shared;
 using Contract = AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>One runner identity's latest load facts on a host, with that identity's central load target.</summary>
 public sealed record ReviewHostLoadReading(

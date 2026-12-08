@@ -3,7 +3,7 @@ using System.Text;
 using AgentStudio.Security;
 using Contract = AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Passes a Remote Review report through <see cref="CredentialRedactor"/>

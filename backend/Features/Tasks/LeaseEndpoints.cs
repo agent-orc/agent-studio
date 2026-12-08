@@ -196,7 +196,7 @@ public static class LeaseEndpoints
             ProjectSettingsService settings,
             AgentStudio.Registry.ProjectRegistry projects,
             RunLeaseService leases,
-            AgentStudio.Runner.V1ReviewExecutorRegistry capabilityRegistry,
+            AgentStudio.Review.V1ReviewExecutorRegistry capabilityRegistry,
             RemoteRunStopRequestStore stops,
             RunnerIdentity identity,
             CancellationToken ct) =>
@@ -572,7 +572,7 @@ public static class LeaseEndpoints
             AgentStudio.Clients.ApiHostDiskService apiHostDisk,
             AccessSecurityStore accessSecurity,
             HumanReviewEscalation humanReviewEscalation,
-            AgentStudio.Runner.V1ReviewExecutorRegistry capabilityRegistry,
+            AgentStudio.Review.V1ReviewExecutorRegistry capabilityRegistry,
             AgentStudio.Prompts.RuntimePromptService prompts,
             IConfiguration configuration,
             ILoggerFactory loggerFactory,
