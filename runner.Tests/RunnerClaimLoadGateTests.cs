@@ -94,12 +94,12 @@ public sealed class RunnerClaimLoadGateTests
             1, options.BackendName, AvailableSlots: 0, IdempotencyKey: "prime"), stop.Token);
         Assert.Equal(24, client.HostMaxParallelism);
 
-        var daemon = new RemoteRunnerDaemon(options, client, _ => { })
+        var daemon = new RemoteRunnerDaemon(options, client, _ => { },
+            telemetryProbe: (active, _) => offers.Count > 0 && changedFact == "missing"
+                ? null
+                : Sample(now, offers.Count > 0 && changedFact == "load" ? 120 : 0, active))
         {
             AdmissionClock = clock,
-            AdmissionTelemetryProbe = (active, _) => offers.Count > 0 && changedFact == "missing"
-                ? null
-                : Sample(now, offers.Count > 0 && changedFact == "load" ? 120 : 0, active),
             AdmissionRoleQuotaProbe = () => offers.Count > 0 && changedFact == "quota" ? 1 : 2,
             AdmissionDiskProbe = () => Disk(offers.Count > 0 && changedFact == "disk"),
         };
@@ -183,10 +183,10 @@ public sealed class RunnerClaimLoadGateTests
         using var http = new HttpClient(handler) { BaseAddress = new Uri(options.ServerUrl) };
         using var client = new TaskServerClient(http, options.RunnerId, options: options,
             usesDurableTaskServer: true, runnerInstanceId: lease.InstanceId, supportsHostOrchestrator: true);
-        var daemon = new RemoteRunnerDaemon(options, client, _ => { })
+        var daemon = new RemoteRunnerDaemon(options, client, _ => { },
+            telemetryProbe: (active, _) => Sample(now, 0, active))
         {
             AdmissionClock = clock,
-            AdmissionTelemetryProbe = (active, _) => Sample(now, 0, active),
             AdmissionRoleQuotaProbe = () => 2,
             AdmissionDiskProbe = () => Disk(closed),
         };

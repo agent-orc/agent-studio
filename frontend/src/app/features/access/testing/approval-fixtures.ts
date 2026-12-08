@@ -1,7 +1,7 @@
 import { signal } from '@angular/core';
 import { vi } from 'vitest';
 import type { OperatorApproval } from '../models/operator-approval.model';
-import type { ApprovalDecision } from '../services/operator-approvals.service';
+import type { ActiveApprovalDecision } from '../services/operator-approvals.service';
 
 export function operatorApproval(overrides: Partial<OperatorApproval> = {}): OperatorApproval {
   return {
@@ -42,11 +42,13 @@ export function fakeOperatorApprovalsService(approvals: OperatorApproval[] = [op
   return {
     approvals: signal<readonly OperatorApproval[]>(approvals),
     state: signal<'idle' | 'loading' | 'ready' | 'denied' | 'error'>('ready'),
-    pendingDecision: signal<{ id: string; decision: ApprovalDecision } | null>(null),
+    pendingDecision: signal<ActiveApprovalDecision | null>(null),
     canDecide: signal(true),
     readError: signal<string | null>(null),
     decisionErrors: signal<Readonly<Record<string, string>>>({}),
     load: vi.fn(() => Promise.resolve()),
     decide: vi.fn(() => Promise.resolve(operatorApproval({ state: 'approved' }))),
+    decideMany: vi.fn((items: readonly { id: string; note: string }[]) =>
+      Promise.resolve(items.map(item => operatorApproval({ id: item.id, state: 'approved' })))),
   };
 }

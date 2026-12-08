@@ -56,5 +56,11 @@
       "reviewedBy": "AGT-4757",
       "note": "The 26.07. decision for a local Docker container default is replaced by the k3s execution platform decision of 06.12.2026 (AGT-4731): server work runs as k3s Jobs with gVisor or Kata, and the product must work Codex-only on every host (AGT-4729). Kept readable as history."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "decision",
+    "migration"
+  ],
+  "taggingStatus": "tagged"
 }

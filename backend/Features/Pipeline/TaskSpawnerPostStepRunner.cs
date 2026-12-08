@@ -1,5 +1,6 @@
 using System.Text;
 using AgentStudio.Prompts;
+using AgentStudio.Runner;
 
 namespace AgentStudio.Pipeline;
 
@@ -86,6 +87,7 @@ public sealed class TaskSpawnerPostStepRunner
     private readonly RuntimePromptService _prompts;
     private readonly ILogger<TaskSpawnerPostStepRunner> _logger;
     private readonly CliOneShotRegistry? _oneShots;
+    private readonly CardWritingGuide? _cardGuide;
 
     /// <summary>
     /// Evaluation-call seam. Production routes through
@@ -99,13 +101,15 @@ public sealed class TaskSpawnerPostStepRunner
         TaskScannerService scanner,
         RuntimePromptService prompts,
         ILogger<TaskSpawnerPostStepRunner> logger,
-        CliOneShotRegistry? oneShots = null)
+        CliOneShotRegistry? oneShots = null,
+        CardWritingGuide? cardGuide = null)
     {
         _mutations = mutations;
         _scanner = scanner;
         _prompts = prompts;
         _logger = logger;
         _oneShots = oneShots;
+        _cardGuide = cardGuide;
     }
 
     public async Task<TaskSpawnerResult> RunAsync(TaskSpawnerRunContext ctx, CancellationToken ct)
@@ -192,6 +196,7 @@ public sealed class TaskSpawnerPostStepRunner
             {
                 Title = title,
                 WatchPath = ctx.TargetProject,
+                Summary = Summary(decision.Summary),
                 PromptMarkdown = body,
                 TargetState = lane,
             });
@@ -264,7 +269,22 @@ public sealed class TaskSpawnerPostStepRunner
         return await oneShot.RunAsync(request, ct);
     }
 
+    // The card-writing guide of the target project follows the rendered
+    // template, so an operator override of the template keeps it too.
     private string BuildPrompt(TaskSpawnerRunContext ctx)
+    {
+        var prompt = BuildEvaluationPrompt(ctx);
+        var guide = _cardGuide?.RenderForAuthor(ctx.TargetProject) ?? "";
+        return guide.Length == 0 ? prompt : prompt.TrimEnd() + "\n\n" + guide + "\n";
+    }
+
+    // A model summary over the card field limit is dropped rather than failing the create.
+    private static string? Summary(string? summary) =>
+        AgentStudio.TaskServer.Contracts.TaskSummaryText.IsTooLong(summary)
+            ? null
+            : AgentStudio.TaskServer.Contracts.TaskSummaryText.Normalize(summary);
+
+    private string BuildEvaluationPrompt(TaskSpawnerRunContext ctx)
     {
         var values = new Dictionary<string, string?>
         {
@@ -330,8 +350,10 @@ public sealed class TaskSpawnerPostStepRunner
         sb.AppendLf("If relevant=yes, also add:");
         sb.AppendLf("### SPAWN_TITLE");
         sb.AppendLf("<one-line title for the follow-up task>");
+        sb.AppendLf("### SPAWN_SUMMARY");
+        sb.AppendLf("<three to five sentences for people, by the card-writing guide below>");
         sb.AppendLf("### SPAWN_PROMPT");
-        sb.AppendLf("<a complete, self-contained task prompt for the target project's agent>");
+        sb.AppendLf("<a complete, self-contained agent brief with the sections of the card-writing guide below>");
         return sb.ToString();
     }
 

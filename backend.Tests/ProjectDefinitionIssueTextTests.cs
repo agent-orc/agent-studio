@@ -131,6 +131,17 @@ public sealed class ProjectDefinitionIssueTextTests : IDisposable
     }
 
     [Fact]
+    public void ReviewCheck_UnknownTopLevelField_ParksImmediately()
+    {
+        var decision = ProjectDefinitionGate.Evaluate(Minimal + "\nfutureStageResources: []\n", _ => true, 0, 3);
+
+        Assert.Equal(CompletionGate.CompletionGateAction.Escalate, decision.Action);
+        Assert.StartsWith(ProjectDefinitionIssueText.Incompatibility, decision.Reason);
+        Assert.Contains(ProjectDefinitionIssueText.CompatibilityRecovery, decision.Reason);
+        Assert.Contains("[unknown-field]", Assert.Single(decision.Findings));
+    }
+
+    [Fact]
     public void ReviewFollowUp_SuiteIssue_QuotesCodeWithoutPrepareAdvice()
     {
         var finding = ProjectDefinitionIssueText.Describe(

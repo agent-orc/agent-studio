@@ -4,12 +4,12 @@
   "title": "Orchestrator improvement scout",
   "summary": "A periodic Watcher analysis profile detects repeated delivery, review, capacity and operations friction, then writes attributed proposals into Dossiers with visible per-operator updates.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "documented",
   "phase": "decision-ready",
   "pattern": "concept",
   "kind": "improvement",
   "origin": "AGT-3020 concept task",
-  "updatedAt": "2026-12-06T12:00:00Z",
+  "updatedAt": "2026-12-07T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3020"
   ],
@@ -97,7 +97,7 @@
     }
   ],
   "key": "AGT-W76",
-  "statusReason": "Answered by the persona team decisions PT-D1 to PT-D12 (AGT-W3459, Owner, 9 November 2026): the scout ships as the improvement-scout catalogue persona with its cadence, budget and proposal lifecycle (AGT-3605, AGT-3599) (2026-12-06, AGT-4757)",
+  "statusReason": "D1 to D6 are answered by the persona team decisions (AGT-W3459) and built as the improvement-scout persona (AGT-3605); every referenced card is terminal (2026-12-07, AGT-4762)",
   "review": {
     "verdict": "current",
     "supersededBy": [],
@@ -113,5 +113,18 @@
       "reviewedBy": "AGT-4757",
       "note": "The scout lives on as the improvement-scout persona in backend/Policies/personas (AGT-3605); persona proposals reuse its lifecycle (AGT-3599). The separate Watcher-profile slices of this Dossier were not built as such; their content is carried by the persona team."
     }
-  ]
+  ],
+  "editedBy": "operator-cleanup-2026-12-07",
+  "lifecycleHistory": [
+    {
+      "state": "documented",
+      "editedBy": "operator-cleanup-2026-12-07",
+      "editedAt": "2026-12-07T12:00:00Z",
+      "note": "all implementation cards terminal"
+    }
+  ],
+  "tags": [
+    "observation"
+  ],
+  "taggingStatus": "tagged"
 }

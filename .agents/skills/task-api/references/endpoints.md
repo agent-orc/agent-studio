@@ -118,6 +118,11 @@ Create a job. Body:
 }
 ```
 
+Write `summary` and `promptMarkdown` by the project's card-writing guide:
+`GET /api/projects/{projectName}/card-writing-guide` returns its effective
+`markdown`, `version` and `hash` (see the
+[card-writing guide contract](../../../../docs/system/contracts/card-writing-guide.md)).
+
 `agent` and `cliType` must be supported CLI values (`claude`, `codex`,
 `copilot`, or `gemini`) and should match. Do not use `agent: "human"` as a
 parking mechanism; choose a non-running lane instead.
@@ -270,6 +275,15 @@ appends one `task_released` timeline event attributed to the request's
 `X-Client-Id`, together with the release-gated dependents it moves.
 
 `404` when the job id / watchPath pair does not resolve.
+
+### `POST /api/tasks/{jobId}/brief-check/run-anyway?watchPath=...` and `.../brief-check/skip`
+
+Owner or operator only. `run-anyway` releases a card whose brief check found
+problems and moves it from Preparation to Ready; `skip` exempts a card from the
+brief check. Body `{ "reason": "..." }` (optional, recorded with the actor).
+`POST /api/projects/{projectName}/brief-check/evaluate` checks a summary and
+brief without a card. See the
+[brief check contract](../../../../docs/system/contracts/brief-check.md).
 
 ### `POST /api/tasks/{jobId}/intake`
 

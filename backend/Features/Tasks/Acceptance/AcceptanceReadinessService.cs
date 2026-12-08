@@ -201,6 +201,7 @@ public sealed class AcceptanceReadinessService(
         var options = configuration is null ? null : AcceptanceRailOptions.FromConfiguration(configuration);
         return card.State == TaskStates.HumanReview && verified && options?.Enabled != false
             && (options is null || !AcceptanceRailFacts.IsExplicitlyHeld(card, options.HoldList))
+            && !MonolithTransitionAdapter.IsSteeringCard(card.CreationSource)
             && MonolithTransitionAdapter.AutomaticAcceptancePermits(autonomy)
             ? TaskIntegrationRecoveryService.AcceptanceRailSource : "human-operator";
     }

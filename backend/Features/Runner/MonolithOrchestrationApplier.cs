@@ -394,25 +394,24 @@ public sealed class MonolithOrchestrationApplier(
             // The gate payload already carries the typed park reason. Preserve
             // it when the engine applies the escalation, even if the batch
             // member receipt was cleared before this decision arrived.
-            var batchInfrastructurePark = target == TaskStates.Escalated
-                && GateReason(occurrence.Run.PayloadJson).StartsWith(
-                    HumanReviewEscalation.FormatReason(
-                        HumanReviewEscalationCategories.GateInfrastructure, ""),
-                    StringComparison.Ordinal);
+            var gateReason = target == TaskStates.Escalated ? GateReason(occurrence.Run.PayloadJson) : "";
+            var batchParkCategory = target == TaskStates.Escalated
+                ? new[] { HumanReviewEscalationCategories.GateInfrastructure, ProjectDefinitionIssueText.Incompatibility }
+                    .FirstOrDefault(category => gateReason.StartsWith(
+                        HumanReviewEscalation.FormatReason(category, ""), StringComparison.Ordinal))
+                : null;
             var move = await transitions.MoveAsync(task.Id, target, task.WatchPath, ct,
                 cause: "engine-decision",
-                reason: batchInfrastructurePark ? GateReason(occurrence.Run.PayloadJson)
+                reason: batchParkCategory is not null ? gateReason
                     : decision?.Reason ?? "Engine stage completed.",
                 authorityWrite: new AttemptWriteReference(occurrence.AuthorityAttemptId,
                     occurrence.AuthorityFence, occurrence.AuthorityEpoch, key),
                 suppressProductExecution: true,
                 expectedSourceState: occurrence.ExpectedSourceState,
-                transitionCause: batchInfrastructurePark ? LaneChangeCauses.Escalated
+                transitionCause: batchParkCategory is not null ? LaneChangeCauses.Escalated
                     : decision?.Action is TransitionAction.FindingRound or TransitionAction.ConcernRound
                         ? LaneChangeCauses.QualityLoop : LaneChangeCauses.Delivered,
-                transitionDetail: batchInfrastructurePark
-                    ? HumanReviewEscalationCategories.GateInfrastructure
-                    : decision?.Action.ToString() ?? completion.Action.ToString(),
+                transitionDetail: batchParkCategory ?? decision?.Action.ToString() ?? completion.Action.ToString(),
                 engineDecisionRequeue: activeChoice is { Action: DecisionActionKinds.Retry,
                     Target: "card:ready" } or { Action: DecisionActionKinds.Adapt,
                     Target: "salvage-handoff" },

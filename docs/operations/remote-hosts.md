@@ -316,17 +316,22 @@ declarations, share memory and stage slot leases on their host. Memory capacity 
 the host's `MemTotal`, with 10% reserved for other memory use. Admission
 checks `memory.current` for constrained cgroups and allows for reclaimable
 inactive file cache. An explicit effective reservation above the admissible
-capacity returns a typed refusal before stage launch. Central reservations
-retain their capacity clamp. The [build-profile contract](setup/onboard-a-project.md#declare-gate-stage-resources)
+capacity returns a typed refusal before stage launch. The 1 GiB shared
+default retains its capacity clamp. The [build-profile contract](setup/onboard-a-project.md#declare-gate-stage-resources)
 describes the fallback and when an uncovered verification stage uses an
 exclusive lease.
 
 The gate resolves command bindings and stage declarations from the tested
-commit. The AGT-4698 central defaults continue to supply the Studio's frontend
-and .NET test settings until the repository opts in. For declared measurements
+commit. The Studio's frontend build and .NET test reservations, and the
+frontend `GOMEMLIMIT`, come from its `.agent-studio/project.yml` (AGT-4721);
+the platform no longer carries them. Its 16 GiB stages need an admissible
+capacity of at least 16 GiB (a memory limit of about 18 GiB): a smaller
+host refuses them with `stage-capacity` where the former central reservation
+clamped. For declared measurements
 the host stores the highest process-tree RSS from successful stages by
 project, stage or measurement group, declaration fingerprint and host
-capacity class. A new source commit with the same declaration uses the
+capacity class. A narrowed invocation, such as a filtered run or guard step,
+keeps a separate sample. A new source commit with the same declaration uses the
 existing sample. A declared `maxPerHost` limits concurrent processes for the
 project and stage across workers.
 
@@ -405,8 +410,27 @@ and the legacy `POST /api/runner/lease/release` (`RunLeaseReleaseRequest`).
 | `runner-salvage-failed` | The prelaunch worktree salvage failed before an agent process started. |
 | `runner-results-handling-failed` | Preparing or repairing the task results directory failed before launch. |
 
-Any other `Outcome` keeps its previous meaning; on the durable Task Server it
-also clears the card's recorded infrastructure failure. `Detail` is an optional single-line diagnostic: the
+When the project reader refuses an unsupported field, schema version, or required
+capability during preparation, the runner sends
+`outcome: "project-definition-incompatible"` and includes the parser finding in
+the optional `detail` field. On the v1 route the request carries the current
+`runnerId`, `instanceId`, `leaseId`, and `fence` and requires `runs:write`.
+The Task Server releases the lease and moves a card still in `3-progress`
+directly to `5e-escalated` in the same transaction. The response has
+`status: "released"` and the released lease. Repeating the same fenced release
+returns the released lease without another transition.
+The `runner.project-definition.incompatible` event carries the cause, diagnostic,
+and recovery instruction to integrate and deploy platform support first, then
+deliver the project definition. The Task Server flattens the diagnostic to one
+line and keeps its first 1000 characters. This outcome spends no runner
+infrastructure budget and clears the previous failure count on the durable Task
+Server. The legacy runner API likewise escalates a matching in-progress card
+under this cause. Deploy the receiving API before the runner so the new outcome
+parks the card on its first refusal. Existing runners can keep sending their
+current outcomes.
+
+Other release outcomes retain their existing handling. For infrastructure
+failures, `Detail` is an optional single-line diagnostic. The
 runner sends the error message plus `worktree=<path>` and `host=<runner host>`
 where known. The server replaces line breaks with spaces, trims it, and keeps
 the first 1000 characters. That text is the stored `lastError`, and the failure

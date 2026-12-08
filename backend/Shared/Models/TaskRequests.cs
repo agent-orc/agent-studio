@@ -891,6 +891,8 @@ public record SetJobCliTypeRequest
 }
 
 public sealed record SetJobSummaryRequest(string? Summary);
+/// <summary>AGT-4782: why an operator takes a card out of dispatch; one line.</summary>
+public sealed record OperatorParkRequest(string? Reason);
 
 public record SetJobTitleRequest
 {

@@ -55,6 +55,11 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
   [TIMELINE_KIND.completionContentRefused]: 'Acceptance refused',
   [TIMELINE_KIND.completionContentOverridden]: 'Accepted with a reason',
   [TIMELINE_KIND.contentReviewRequested]: 'Content review requested',
+  [TIMELINE_KIND.briefCheckPassed]: 'Brief check passed',
+  [TIMELINE_KIND.briefCheckFindings]: 'Brief check findings',
+  [TIMELINE_KIND.briefCheckUnavailable]: 'Brief check unavailable',
+  [TIMELINE_KIND.briefCheckReleased]: 'Run anyway',
+  [TIMELINE_KIND.briefCheckSkipped]: 'Brief check skipped',
 };
 
 /** Where a round's run base came from (AGT-3483), keyed by the event's `base` or `reason` detail. */
@@ -91,7 +96,18 @@ const ALWAYS_SHOWN_BY_KIND: Readonly<Record<string, ReadonlySet<string>>> = {
   [TIMELINE_KIND.continuationBaseRecorded]: new Set(['sha']),
 };
 
+const BRIEF_CHECK_DETAIL_LABELS: Readonly<Record<string, string>> = {
+  model: 'Model', cost: 'Cost', guideVersion: 'Guide version', durationMs: 'Duration (ms)',
+  items: 'Checklist items', cause: 'Cause', detail: 'Detail', findingCount: 'Findings',
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`finding${index + 1}`, `Finding ${index + 1}`])),
+};
+
 const DETAIL_LABELS_BY_KIND: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  [TIMELINE_KIND.briefCheckPassed]: BRIEF_CHECK_DETAIL_LABELS,
+  [TIMELINE_KIND.briefCheckFindings]: BRIEF_CHECK_DETAIL_LABELS,
+  [TIMELINE_KIND.briefCheckUnavailable]: BRIEF_CHECK_DETAIL_LABELS,
+  [TIMELINE_KIND.briefCheckReleased]: BRIEF_CHECK_DETAIL_LABELS,
+  [TIMELINE_KIND.briefCheckSkipped]: BRIEF_CHECK_DETAIL_LABELS,
   [TIMELINE_KIND.completionContentRefused]: {
     code: 'Refusal code',
     currentBriefVersion: 'Current brief',

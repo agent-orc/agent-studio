@@ -1,13 +1,20 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
-import type { ApiMemorySnapshot } from '../../../../models/api-memory.model';
+import type { ApiMemoryBoundedCache, ApiMemorySnapshot } from '../../../../models/api-memory.model';
 import type { ApiStallSnapshot } from '../../../../models/api-stall.model';
 import { ApiMemoryService } from '../../../../services/api-memory.service';
 import { ApiStallService } from '../../../../services/api-stall.service';
 
 const POLL_MS = 60_000;
 const SHOWN_STALLS = 5;
+const SHOWN_CACHES = 8;
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
+const CACHE_LABELS: Record<string, string> = {
+  'git-sha-range': 'Git SHA-range answers',
+  'git-head-keyed': 'Git answers by HEAD',
+  'board-bodies': 'Board bodies',
+  'search-task-text': 'Search card text',
+};
 
 /**
  * Operations: responsiveness of the Studio API itself (AGT-3369). The API's
@@ -16,6 +23,8 @@ const MIB = 1024 ** 2;
  * no stall is recorded and hides itself when the route is not readable.
  * AGT-4744: it also shows the API's memory against its limit and, once the
  * API passed its warning share, when that was and the largest owners.
+ * AGT-4798: it lists the byte-budgeted caches with their entries, estimated
+ * size and budget.
  */
 @Component({
   selector: 'app-api-stall-panel',
@@ -36,7 +45,15 @@ export class ApiStallPanelComponent {
       default: return 'Memory normal';
     }
   });
+  readonly caches = computed(() => {
+    const caches = this.memory()?.caches;
+    return caches && Array.isArray(caches.items) && caches.items.length > 0 ? caches : null;
+  });
   readonly shown = computed(() => this.snapshot()?.recent.slice(0, SHOWN_STALLS) ?? []);
+  /** AGT-4799: the largest bounded caches by estimated bytes. */
+  readonly boundedCaches = computed(() => [...(this.memory()?.boundedCaches ?? [])]
+    .sort((a, b) => b.estimatedBytes - a.estimatedBytes)
+    .slice(0, SHOWN_CACHES));
   readonly statusLabel = computed(() => {
     switch (this.snapshot()?.status) {
       case 'alarm': return 'Stalled';
@@ -69,6 +86,29 @@ export class ApiStallPanelComponent {
 
   mib(bytes: number): string {
     return Math.round(bytes / MIB).toString();
+  }
+
+  /** One decimal, so a small cache does not read as empty. */
+  mibExact(bytes: number): string {
+    return (bytes / MIB).toFixed(1);
+  }
+
+  cacheLabel(name: string): string {
+    return CACHE_LABELS[name] ?? name;
+  }
+
+  size(bytes: number): string {
+    return (bytes / MIB).toFixed(1);
+  }
+
+  count(value: number): string {
+    return value.toLocaleString('en-GB');
+  }
+
+  limit(cache: ApiMemoryBoundedCache): string {
+    if (cache.limitBytes !== null) return `${this.size(cache.limitBytes)} MiB`;
+    if (cache.limitEntries !== null) return `${this.count(cache.limitEntries)} entries`;
+    return 'none';
   }
 
   seconds(ms: number): string {

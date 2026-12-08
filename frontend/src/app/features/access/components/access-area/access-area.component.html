@@ -39,7 +39,8 @@
           </app-page-section>
 
           <app-page-section anchor="access-api-tokens" title="API tokens" [count]="counts().apiTokens"
-                            purpose="A token a person created for a tool: one token, one role, bound to its creator. It is created where the tool is set up, not here.">
+                            purpose="A token for a tool such as studio-op: one token, one role, bound to the person who created it.">
+            <button sectionAction type="button" class="btn btn--primary" data-testid="access-api-token-open" (click)="selection.create('api-token')">New API token</button>
             <app-access-service-accounts kind="api-token" />
           </app-page-section>
 
@@ -55,6 +56,20 @@
             <app-access-bindings />
           </app-page-section>
 
+          @if (showLevels()) {
+            <app-page-section anchor="access-confirmation-levels" title="Confirmation levels"
+                              purpose="What each operation of an operator token or session asks of you before it runs: nothing, a click, or your second factor. Your role choice decides what a token can do; the level decides what waits for you.">
+              @defer (on immediate) { <app-access-confirmation-levels /> }
+            </app-page-section>
+          }
+
+          @if (showApprovals()) {
+            <app-page-section anchor="access-approvals" title="Waiting requests" [count]="waitingCount()"
+                              purpose="Operator requests that wait for your click or second factor. Select several to decide them together. Typed batches lapse after 30 minutes; single requests after 15 minutes. Each confirmation is used once.">
+              @defer (on immediate) { <app-access-operator-approvals /><app-operator-batch-sheet /> }
+            </app-page-section>
+          }
+
           @if (operators.available()) {
             <app-page-section anchor="access-session-limits" title="Session limits" purpose="Choose defaults and limits with a fresh second factor. Changes are audited.">
               @defer (on immediate) { <app-access-session-limits /> }
@@ -66,13 +81,6 @@
                               purpose="Automations that act for the Owner through device-bound sessions with a chosen lifetime. Each call is audited with the agent, the session, and the Owner who delegated it.">
               @defer (on immediate) { <app-access-operator-agents /> }
             </app-page-section>
-
-            @if (showApprovals()) {
-              <app-page-section anchor="access-approvals" title="Approval requests"
-                                purpose="Operator sessions ask for your approval here. Typed batches lapse after 30 minutes; single requests after 15 minutes. Each confirmation is used once.">
-                @defer (on immediate) { <app-access-operator-approvals /><app-operator-batch-sheet /> }
-              </app-page-section>
-            }
 
             @if (standingGrants.state() !== 'denied') {
               <app-page-section anchor="access-grants" title="Standing grants"
@@ -123,6 +131,7 @@
             @case ('invite') { <app-access-invite-form /> }
             @case ('group') { <app-access-group-form /> }
             @case ('service-account') { <app-access-account-form /> }
+            @case ('api-token') { <app-access-api-token-form /> }
             @case ('enrollment') { <app-access-enrollment-form /> }
             @case ('binding') { <app-access-binding-form /> }
           }

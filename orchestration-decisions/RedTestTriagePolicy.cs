@@ -42,8 +42,15 @@ public static class RedTestTriagePolicy
             FingerprintMatchesReference = facts.FingerprintMatchesReference ?? true,
         });
 
+    private static RedTestTriageDecision MissingEnvelope()
+        => new(RedTestClassification.Environment, null,
+            [new(RedTestAction.MarkInconclusive, AgentStudio.TaskServer.Contracts.PostMergeRunRecord.MissingEnvelopeReason)]);
+
     public static RedTestTriageDecision Decide(RedTestTriageFacts facts)
     {
+        if (facts.EnvelopeCanary == RedTestResult.Fail)
+            return MissingEnvelope();
+
         var classification = Classify(facts);
         if (classification == RedTestClassification.Ambiguous && facts.AmbiguousClassificationAttempted
             && facts.ModelClassification is { } modelClass) classification = modelClass;

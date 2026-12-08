@@ -159,6 +159,7 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof operato
   await page.route(url => url.pathname === '/api/auth/audit/factors', route => json(route, []));
   await stubGrantRoutes(page);
   await page.route(url => url.pathname.startsWith('/api/auth/iam/operator-approvals'), route => json(route, []));
+  await page.route(url => url.pathname === '/api/auth/iam/operator-confirmation-levels', route => json(route, []));
   await page.route(url => url.pathname.startsWith('/api/auth/iam/break-glass'), route => json(route, []));
   return stubOperatorRoutes(page, operatorState());
 }
@@ -667,7 +668,7 @@ for (const refreshed of ['pending', 'read failed', 'read denied', 'expired', 're
     await approve.click();
     try {
       await expect(approve).toHaveAttribute('aria-busy', 'true');
-      await expect(approve).toHaveAttribute('data-pending-label', 'Approving…');
+      await expect(approve).toHaveAttribute('data-pending-label', 'Confirming…');
       await expect(approve).toBeDisabled();
       await expect(reject).toBeDisabled();
       await expect(section.getByTestId('access-approval-approve-apr_web')).not.toHaveAttribute('aria-busy', 'true');
@@ -741,7 +742,7 @@ test('owner reviews a T2 request with its digest and source, and approves or rej
   // The push notification's link opens Settings > Access with the request in focus.
   await page.goto('/#/workspace/settings/access?approval=apr_web', { waitUntil: 'domcontentloaded', timeout: 30_000 });
   const access = page.getByTestId('access-area');
-  await expect(access.getByRole('heading', { name: 'Approval requests' })).toBeVisible({ timeout: 30_000 });
+  await expect(access.getByRole('heading', { name: 'Waiting requests' })).toBeVisible({ timeout: 30_000 });
   const section = page.getByTestId('operator-single-sheet').getByTestId('access-operator-approvals');
 
   const waiting = section.getByTestId('access-approval-apr_wait');
@@ -787,6 +788,29 @@ test('owner reviews a T2 request with its digest and source, and approves or rej
   await expect(section.getByTestId('access-approval-linked')).toContainText('rejected: Change secrets');
   expect(approvals.stepUps).toHaveLength(2);
   await shoot(page, '[data-testid="operator-single-sheet"]', 'operator-approvals-decided');
+});
+
+/** AGT-4747: each waiting request names its confirmation level; a click request is approved without a step-up. */
+test('owner approves a click-level request with a click and sees the level of each request', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 1600 });
+  await stubNetworkedOwner(page);
+  const approvals = await stubApprovalRoutes(page);
+  Object.assign(approvals.approvals[0], { level: 'click', actor: 'service-account:sa_ops_token' });
+  Object.assign(approvals.approvals[1], { level: 'second-factor' });
+
+  await page.goto('/#/workspace/settings/access?approval=apr_wait', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  const section = page.getByTestId('operator-single-sheet').getByTestId('access-operator-approvals');
+  await expect(section.getByTestId('access-approval-level-apr_wait')).toHaveText('Click', { timeout: 30_000 });
+  await expect(section.getByTestId('access-approval-level-apr_web')).toHaveText('Second factor');
+  await expect(section.getByTestId('access-approval-apr_wait')).toContainText('service-account:sa_ops_token');
+  await expect(section.getByText('A Click request is decided with a click.', { exact: false })).toBeVisible();
+  await shoot(page, '[data-testid="operator-single-sheet"]', 'operator-approvals-levels');
+
+  await section.getByTestId('access-approval-approve-apr_wait').click();
+  await expect(section.getByTestId('access-approval-apr_wait')).toHaveAttribute('data-state', 'approved');
+  expect(approvals.stepUps).toEqual([]);
+  expect(approvals.decisions.map(item => [item.id, item.decision])).toEqual([['apr_wait', 'approve']]);
 });
 
 test('owner opens and closes a break-glass window with two fresh factor checks', async ({ page }) => {
@@ -919,4 +943,160 @@ test('terminal sign-in without an operator agent explains why and links to Opera
   await panel.getByTestId('terminal-sign-in-code-match').check();
   await expect(panel.getByTestId('terminal-sign-in-confirm')).toBeEnabled();
   await expect(panel.getByTestId('terminal-sign-in-confirm-reason')).toHaveCount(0);
+});
+
+/** AGT-4748: one catalogued operation of the levels page as the server lists it. */
+function levelEntry(operation: string, title: string, level: string, overrides: Record<string, unknown> = {}) {
+  return {
+    operation, title, tier: 'T1', level, defaultLevel: level, changeable: true, floor: 'free', refusedToOperatorSessions: false,
+    changedAt: null as string | null, changedBy: null as string | null, ...overrides,
+  };
+}
+
+test('owner flips confirmation levels on one page and saves them with one second factor', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 1600 });
+  await stubNetworkedOwner(page);
+  const levels = [
+    levelEntry('observe', 'Read board', 'free', { tier: 'T0', changeable: false }),
+    levelEntry('card.archive', 'Archive a card', 'free'),
+    levelEntry('card.accept-override', 'Accept a card with an override', 'click', { tier: 'T2', floor: 'click' }),
+    levelEntry('stage.deploy', 'Deploy a gate-verified commit to stage', 'free'),
+    levelEntry('production.promote', 'Promote a commit', 'click', { changedAt: '2026-12-06T10:00:00Z', changedBy: 'usr_owner' }),
+    levelEntry('gate.rerun', 'Re-run a gate', 'free'),
+    levelEntry('project.route-request.apply', 'Confirm one scoped route operation', 'free', { tier: 'T2' }),
+    levelEntry('secrets.change', 'Change secrets', 'second-factor', { tier: 'T2' }),
+    levelEntry('access.change', 'Change access', 'second-factor', { tier: 'T2', changeable: false }),
+  ];
+  const saves: unknown[] = [];
+  const stepUps: unknown[] = [];
+  await page.route(url => url.pathname === '/api/auth/step-up', route => { stepUps.push(route.request().postDataJSON()); return json(route, {}); });
+  await page.route(url => url.pathname === '/api/auth/iam/operator-confirmation-levels', route => {
+    if (route.request().method() === 'GET') return json(route, levels);
+    const body = route.request().postDataJSON() as { changes: { operation: string; level: string }[] };
+    saves.push(body);
+    const saved = body.changes.map(change => Object.assign(levels.find(entry => entry.operation === change.operation)!,
+      { level: change.level, changedAt: '2026-12-07T09:00:00Z', changedBy: 'usr_owner' }));
+    return json(route, saved);
+  });
+  const code = String(100_000 + Math.floor(Math.random() * 899_999));
+
+  // The switch every level refusal names opens the page at this section.
+  await page.goto('/#/workspace/settings/access?section=confirmation-levels', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  const section = page.getByTestId('access-confirmation-levels');
+  await expect(section).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('access-area').getByRole('heading', { name: 'Confirmation levels' })).toBeInViewport();
+  await expect(section.getByTestId('access-levels-group-cards')).toContainText('Archive a card');
+  await expect(section.getByTestId('access-levels-group-deploy-hosts')).toContainText('Promote to production');
+  await expect(section.getByTestId('access-level-meta-production.promote')).toContainText('Changed by Owner');
+  await expect(section.getByTestId('access-level-reason-observe')).toHaveText('Fixed at Free: reading is never asked.');
+  await expect(section.getByTestId('access-level-card.accept-override-free')).toBeDisabled();
+  await expect(section.getByTestId('access-level-reason-card.accept-override')).toContainText('At least Click');
+  await expect(section.getByTestId('access-levels-idle')).toBeVisible();
+  await shoot(page, '[data-testid="access-confirmation-levels"]', 'confirmation-levels');
+
+  await section.getByTestId('access-level-card.archive-click').click();
+  await section.getByTestId('access-level-stage.deploy-second-factor').click();
+  await expect(section.getByTestId('access-levels-pending')).toHaveText('2 unsaved changes');
+  await section.getByTestId('access-levels-note').fill('Archive and stage need a look this week');
+  await section.getByTestId('access-levels-save').click();
+  await expect(section.getByTestId('access-levels-confirm')).toContainText('One verification saves them all.');
+  await shoot(page, '[data-testid="access-levels-save-bar"]', 'confirmation-levels-save');
+  expect(saves).toEqual([]);
+
+  await section.getByTestId('access-levels-code').fill(code);
+  await section.getByRole('button', { name: 'Verify and save' }).click();
+  await expect(section.getByTestId('access-levels-saved')).toContainText('Saved 2 changes.');
+  expect(stepUps).toEqual([{ code }]);
+  expect(saves).toEqual([{
+    changes: [{ operation: 'card.archive', level: 'click' }, { operation: 'stage.deploy', level: 'second-factor' }],
+    note: 'Archive and stage need a look this week',
+  }]);
+  await expect(section.getByTestId('access-level-card.archive-click')).toHaveAttribute('aria-pressed', 'true');
+  await expect(section.getByTestId('access-levels-history')).toContainText('Owner set Archive a card to Click');
+});
+
+test('owner confirms several waiting requests at once with one second factor', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 1600 });
+  await stubNetworkedOwner(page);
+  const approvals = await stubApprovalRoutes(page);
+  Object.assign(approvals.approvals[0], { level: 'second-factor' });
+  Object.assign(approvals.approvals[1], { level: 'click' });
+  const bulk: unknown[] = [];
+  await page.route(url => url.pathname === '/api/auth/iam/operator-approvals/decide', route => {
+    const body = route.request().postDataJSON() as { approve: boolean; items: { id: string; note?: string }[] };
+    bulk.push(body);
+    return json(route, body.items.map(item => {
+      const target = approvals.approvals.find(candidate => candidate.id === item.id)!;
+      Object.assign(target, { state: body.approve ? 'approved' : 'rejected', decidedBy: 'usr_owner', decidedAt: '2026-11-04T09:06:00Z',
+        decisionNote: item.note ?? null, approvalExpiresAt: body.approve ? '2026-11-04T09:21:00Z' : null });
+      return { id: item.id, approval: target, error: null, message: null };
+    }));
+  });
+  const code = String(100_000 + Math.floor(Math.random() * 899_999));
+
+  const access = await openAccess(page);
+  const section = access.getByTestId('access-operator-approvals');
+  await expect(access.getByRole('heading', { name: 'Waiting requests' })).toBeVisible();
+  await expect(section.getByTestId('access-approvals-confirm-selected')).toBeDisabled();
+  await expect(section.getByTestId('access-approvals-bar-hint')).toHaveText('Select requests to confirm or deny several at once.');
+  await section.getByTestId('access-approvals-select-all').check();
+  await expect(section.getByTestId('access-approvals-bar-hint')).toHaveText('2 selected. One second factor confirms or denies all of them.');
+  await section.getByTestId('access-approval-note-apr_web').fill('Rotation agreed');
+  await section.getByTestId('access-approvals-confirm-selected').click();
+  await expect(section.getByTestId('access-approvals-awaiting')).toContainText('Enter your second factor below to confirm 2 requests.');
+  await expect(section.getByTestId('access-approval-code')).toBeFocused();
+  await shoot(page, '[data-testid="access-operator-approvals"]', 'waiting-requests-bulk');
+  expect(bulk).toEqual([]);
+
+  await section.getByTestId('access-approval-code').fill(code);
+  await section.getByRole('button', { name: 'Verify code', exact: true }).click();
+  await expect(section.getByTestId('access-approval-apr_wait')).toHaveAttribute('data-state', 'approved');
+  await expect(section.getByTestId('access-approval-apr_web')).toHaveAttribute('data-state', 'approved');
+  await expect(section.getByTestId('access-approvals-empty')).toContainText('raise its level under Confirmation levels');
+  expect(approvals.stepUps).toEqual([{ code }]);
+  expect(approvals.decisions).toEqual([]);
+  expect(bulk).toEqual([{ approve: true, items: [{ id: 'apr_wait' }, { id: 'apr_web', note: 'Rotation agreed' }] }]);
+});
+
+test('owner creates an operator API token and gets a setup line without the token in it', async ({ page, context }) => {
+  test.setTimeout(90_000);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.setViewportSize({ width: 1440, height: 1400 });
+  await stubNetworkedOwner(page);
+  const secret = ['api', 'tok_ops', Math.random().toString(36).slice(2)].join('.');
+  const created: unknown[] = [];
+  await page.route(url => url.pathname === '/api/auth/api-tokens', route => {
+    const body = route.request().postDataJSON() as { name: string; role: string; projects: string[]; expiresAt: string };
+    created.push(body);
+    return json(route, {
+      token: { id: 'tok_ops', name: body.name, role: body.role, projects: body.projects, createdBy: 'usr_owner', createdAt: '2026-12-07T09:00:00Z',
+        expiresAt: body.expiresAt, lastUsedAt: null, revokedAt: null },
+      secret,
+    });
+  });
+
+  const access = await openAccess(page);
+  await access.getByTestId('access-api-token-open').click();
+  const form = page.getByTestId('access-api-token-form');
+  await expect(form.getByTestId('access-api-token-role-help-operator')).toContainText('Runs the board through studio-op');
+  await expect(form.getByTestId('access-api-token-role-help-viewer')).toHaveText('Reads boards, cards, runs and logs. It cannot change anything.');
+  await expect(form.getByTestId('access-api-token-create')).toBeDisabled();
+  await expect(form.getByTestId('access-api-token-missing')).toHaveText('Name the token after the tool or host that uses it.');
+  await form.getByTestId('access-api-token-name').fill('studio-op on build host');
+  await shoot(page, '[data-testid="access-detail-panel"]', 'api-token-form');
+  await form.getByTestId('access-api-token-create').click();
+
+  const issued = page.getByTestId('access-api-token-issued');
+  await expect(issued.getByTestId('access-api-token-issued-value')).toHaveText(secret);
+  const line = issued.getByTestId('access-api-token-setup-line');
+  await expect(line).toContainText('cat > ~/.config/agent-studio/operator-token');
+  await expect(line).toContainText('~/.config/agent-studio/studio-op.json');
+  await expect(line).not.toContainText(secret);
+  await issued.getByTestId('access-api-token-setup-copy').click();
+  await expect(issued.getByTestId('access-api-token-setup-copy')).toHaveText('Copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).not.toContain(secret);
+  expect(created).toEqual([expect.objectContaining({ name: 'studio-op on build host', role: 'operator', projects: ['*'] })]);
+  await shoot(page, '[data-testid="access-detail-panel"]', 'api-token-issued');
 });

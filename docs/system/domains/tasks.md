@@ -205,6 +205,39 @@ The runner prepends `## Summary` and the summary to the launch prompt. If the
 authored brief already opens with that heading, its section is reused. The
 stored brief stays in `prompt.md`.
 
+### Brief check
+
+A card that enters `2-ready` waits for its brief check before pickup (AGT-4727).
+Board cards carry `briefCheck.status` and `briefCheck.findingCount`; the full
+record with its findings is on `GET /api/tasks/{id}/details/overview`. A Ready
+card held by the check names the pickup-hold mechanism `brief-check`. See the
+[brief check contract](../contracts/brief-check.md).
+
+### Operator park
+
+An operator park takes a card out of dispatch without moving it (AGT-4782).
+`POST /api/tasks/{id}/park?project=<project>` accepts `{ "reason": "…" }`, one
+line of 1 to 500 characters, and stores `task.json.operatorPark` with `reason`,
+`parkedAt` and `parkedBy`. The card keeps its lane and its Ready position. The
+remote claim scan (`RemoteDispatchEligibility`, re-checked under the card's
+admission mark), the local pickup, the dispatcher plan and the starvation
+watchdog skip a parked card. `GET /api/tasks/{id}` returns `info.operatorPark`,
+the Ready card carries the `operator-park` pickup hold, and
+`/api/operator/coding-capacity` names it as a `parked` block with the reason.
+The park stays across lane moves until `POST /api/tasks/{id}/unpark`, which
+removes it and answers `wasParked`. Each change appends one `operator_parked`
+timeline row.
+
+The park answers `{ key, state, operatorPark }`. It refuses with HTTP 409:
+`run-live` while a local CLI run or an unexpired run lease (under the card's key,
+task key or id) exists, `card-terminal` in Completed or Archive, and
+`card-park-busy` while a claim, lease acquire or deletion holds the card's
+admission. A missing or multi-line reason is HTTP 400 `park-reason-required`.
+Parking never touches an attempt; stop the run first (`studio-op park --stop`).
+Both routes need `project.cards.write`; an operator session uses them as
+`card.requeue`, the authority of the Backlog move they replace. The standalone
+Task Server plane (`/api/v1`) does not read the field.
+
 ### Moving a batch member out of Auto Review
 
 The board move (`POST /api/tasks/{id}/move`) and state update
@@ -392,7 +425,10 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   `TaskInfo.ConceptDossier` projects that same primary `task.json.dossier` path
   for the detail notice. The result-document path is a backfill input for older
   cards, not a separate visible link. The correction action writes the primary
-  association; a no-dossier decision clears it. A concept in `5-human-review` or
+  association; a no-dossier decision clears it. A small-story concept records
+  the no-dossier reason `small story` itself and projects its attached
+  `results/...html` page as `attachedPage`, which the notice renders on the
+  card detail. A concept in `5-human-review` or
   `6-completed` with neither a link nor a deliberate no-dossier explanation
   gets one compact `No dossier linked` notice with the two correction actions.
   The catalogue projects `linkedTaskKeys` from those primary associations for
@@ -2355,8 +2391,11 @@ scheduling (PT-3) read these records.
   policy revisions and evidence coverage, or an `unavailableReason` with
   no scope or confirmation. Coverage counts revision-tagged stages from the
   latest seven UTC dates in the local gate ledger and retained green
-  verification receipts. Fleet operator case and Reliability engineer report
-  linkage remain pending in this slice.
+  verification receipts. It also counts `fleet.gates` and `fleet.guardian`
+  Fleet operator cases from the local case store (`retained-cases`) and
+  completed Reliability engineer reports that cite a watcher case of the
+  project (`retained-reports`). A Task Server case store reports
+  `linked-after-activation`; the Steering principal reads it.
   **Confirm Steering activation** sends the returned `confirmation` as
   `steeringConfirmation` to the existing `POST .../personas/steering/activate`.
   The server recalculates the binding before consuming the Owner's fresh,
@@ -2371,9 +2410,138 @@ scheduling (PT-3) read these records.
   Scoped observation and redacted findings require the live standing grant.
   Drafts and feedback require active status, current revisions, available
   allowance and approved build-data paths. The authorization is for ordinary
-  task APIs, with no T2 grant or generic operator session. Case-driven effects
-  and the reviewed diff boundary follow in the card slice.
+  task APIs, with no T2 grant or generic operator session.
   [Steering safety and activation](../../global-personas/index.html#steering-safety).
+- **Steering case-to-card path (AGT-4716, GP-D8 B).** `SteeringCaseSubscriber`
+  reconciles every workspace on start and every five minutes. Each evidence
+  read needs the Steering read grant for that source. A Fleet operator case
+  joins failing gate stages in a window from seven days before its
+  observation to one hour after it. The stage run must name the case subject
+  (card, batch or run) or the case host. A Reliability engineer report joins
+  failing stages of cards affected by the watcher cases it cites, in the seven
+  days before publication. Sources with the same project, area, stage and
+  failure class coalesce into one condition. A condition records the project,
+  stage, gate attempts (gate run IDs) and revision. It names each unknown
+  part: `stage`, `attempt`, `revision`, `peak-rss` or `stage-receipts`.
+  `SteeringCardPolicy` decides through `MonolithTransitionAdapter`:
+  - **Create.** The identity is complete, a retained green verification
+    receipt names the revert target, no other card of the project area is
+    open, the weekly draft-card allowance has room, and the live grant
+    admits the request at the current integration revision. The card is a
+    Ready coding card with the persona as author. It cites the case and
+    report IDs and states the hypothesis, allowed paths, seven-day baseline,
+    canary, GP-D9 B comparison window, stop criteria and revert target.
+  - **Steer.** New attempt evidence goes to a linked card through the
+    ordinary continuation, once per evidence digest. The card must be in
+    Backlog, Preparation, Ready, Progress, Failed pickup or Code not
+    complete, and the weekly update allowance must have room.
+  - **Coalesce.** A repeat already reached the card.
+  - **Hold.** Anything else is held and its reason recorded:
+    `identity-incomplete`, `revert-target-unknown`, `experiment-active`,
+    `experiment-closed`, `card-in-delivery`, an exhausted allowance or
+    `not-admitted`.
+
+  The Dispatcher sequences the card, and review, gates and integration keep
+  every per-run decision. The intent of each card or update is written to
+  `TaskRepository/.metadata/steering-cases/<workspaceId>.json` before its
+  effect. A restart or duplicate delivery then settles it by condition key
+  and operation ID, and the grant is checked again before any retry. A
+  revoked or paused grant stops reads and effects. The card's deterministic
+  ID and `steering-case:<workspaceId>/<conditionKey>` creation source are
+  reserved for the server path; an ordinary create with that source is
+  refused. The Owner-only
+  `GET /api/workspaces/{id}/personas/steering/cases` returns the ledger:
+  cards, updates and the latest decision per condition with sources and
+  unknowns.
+
+  `SteeringDiffPolicy` checks the rename-aware diff (`git diff -M`) of a
+  Steering delivery against its merge base. Remote run completion runs the
+  check before a review subject is minted. A refusal escalates the card with
+  `Steering scope refused: …` and the `steering:scope-refused` tag. The
+  merge runner checks again before every task-branch merge. A refusal there
+  records `steering-scope-refused` with nothing merged. Every changed and
+  deleted path, and both sides of a rename or copy, must be in both the
+  card's recorded paths and the live grant. An unreadable diff or a grant
+  that is no longer current also refuses. Script changes, deletions,
+  renames, type changes, binary files and removed declaration lines are
+  admitted as indirect effects and listed on the card timeline. The
+  acceptance rail holds every Steering card for a person, and the existing
+  isolated worktrees and mandatory verifications apply unchanged.
+- **Steering outcome window and revert (AGT-4717, GP-D9 B).** The same
+  `SteeringCaseSubscriber` pass measures integrated Steering cards before it
+  maps new cases. It reads gate-stage receipts only while the Steering read
+  grant admits them. A revoked, paused or lapsed grant stops measurement and
+  every revert effect until the Owner restores it. Standing grants last seven
+  days, so a trial window that outlives the grant needs the Owner's renewal
+  (`POST .../personas/renew-grants`).
+  - **Experiment receipt.** When a Steering card completes with an
+    `integrated-delivery` completion claim, the case record gets an
+    `experiment` that pins the trial revision (the claim's commit), the
+    revert target (the newest green verification receipt whose tree is an
+    ancestor of the trial revision, otherwise the card's recorded revert
+    target), the stage cohort (the condition's stage), the tested paths (the
+    allowed paths the integration commit changed), the rule revision
+    `gp-d9-b.1`, the metric denominators and the stop rules.
+  - **Window.** The window opens on the first gate-stage receipt of a cohort
+    stage whose plan source is `project.yml` and whose revision contains the
+    trial revision. That receipt pins the deployment evidence, the host
+    cohort (hosts of the baseline arm) and the adjacent seven-day baseline
+    and trial windows. Eligible attempts are cohort-stage receipts on cohort
+    hosts without cancelled stages. A baseline attempt's revision lacks the
+    trial revision; a trial attempt's revision contains it. An unknown
+    revision relation counts against coverage, and a host outside the cohort
+    is excluded and counted.
+  - **Rule.** `SteeringOutcomePolicy` decides through
+    `MonolithTransitionAdapter`. Each arm records attempts, failures,
+    timeouts, admission refusals, OOM kills, hangs, stage reds, red
+    verifications, passed attempts per day, and p95 peak RSS, duration and
+    admission wait. It also records coverage and the gate run IDs it counted,
+    plus an evidence digest. A trial OOM kill or execution timeout of a kind the baseline
+    never had, a stage red the baseline never had, or more failures than the
+    baseline rate plus five points allows over 30 attempts stops the trial at
+    once (`stop`). After the window, receipts must reach its end within 24
+    hours (`evidence-pending`, then `evidence-stale`). Fewer than 30
+    eligible attempts per arm, coverage or RSS coverage below 90 percent, or
+    more than 10 percent of trial attempts on excluded hosts is
+    `inconclusive`. Otherwise a rise above five points in the failure,
+    timeout or red-verification rate, above 20 percent plus five seconds in
+    p95 duration or admission wait, above 10 percent plus 64 MiB in p95 peak
+    RSS, or a throughput drop above 25 percent is `revert`. Anything else is
+    `retain` (`improved` or `within-tolerance`). No deployment receipt
+    within seven days of integration is `inconclusive`
+    (`deployment-unproven`).
+  - **Revert.** A stop or regression sets the experiment to `reverting`.
+    `SteeringRevertPolicy` requests one revert card per experiment through
+    the same scoped card path. The record key is `revert-<conditionKey>` and
+    its allowed paths are the tested paths. It is admitted as
+    `steering.card.create`, bounded by one request per experiment instead of
+    the weekly draft allowance. The authorized-diff check, review, gates
+    and acceptance rail apply unchanged. The brief names the outcome, both
+    arms' attempts, the trial revision, the deployment receipt and the
+    revert target. A red integration tip holds the request as
+    `red-tip-recovery-owns` and names the open post-merge repair card. A
+    commit other than the tested change that edited a tested path since the
+    revert target holds it as `intervening-edit`. The experiment closes as
+    `reverted` only when the revert card's integrated commit declares the
+    tested paths as the revert target does and a green verification receipt
+    covers that commit or a later tree with the same tested paths. A
+    restoration that someone else integrated and verified closes it as
+    `restored-elsewhere`.
+  - **Owner reconciliation.** The Owner-only
+    `POST /api/workspaces/{id}/personas/steering/experiments/{experimentId}/reconcile`
+    takes `{ "resolution": "revert" | "keep", "head": "<current integration sha>" }`
+    for a revert held by `intervening-edit`. `keep` closes the experiment as
+    `superseded` with the human revision in place. `revert` lets the next
+    pass request the revert at that head, and the brief lists the reconciled
+    commits. A head that is no longer current returns
+    `409 steering-head-moved`, and an experiment without such a hold returns
+    `409 steering-no-intervening-edit`. An invalid resolution returns
+    `400 steering-resolution-invalid` and an unknown experiment returns
+    `404 steering-experiment-not-found`. A repeat of an applied resolution
+    returns the experiment unchanged. Each call appends
+    `persona.steering.reconcile` to the IAM audit.
+    `GET .../personas/steering/cases` returns each `experiment` with its
+    outcome and revert.
 - **One-off research cards.** In Team’s Persona catalogue, select **Run as
   research card** for an inactive built-in persona. The project picker
   (`GET .../personas/research-card-projects`) lists writable projects in the
@@ -2699,10 +2867,15 @@ code, and `warming`, `ready`, `stale`, or `unavailable` state. An incompatible
 task generation has no Git facts. Acceptance and integration mutations keep
 their authoritative checks; display state never grants permission to mutate.
 
-- **Change-driven, not request-driven.** Each repository is watched with a
-  `FileSystemWatcher` on `.git/HEAD`, `refs/`, `packed-refs`, config, worktree
-  Git files and the common Git directory, plus task metadata and review-subject
-  events. The sweep also compares the task input signature, including the
+- **Change-driven, not request-driven.** Each repository's Git directory and
+  common Git directory are watched for their own files (`HEAD`, `packed-refs`,
+  `index`, `FETCH_HEAD`, config, worktree Git files) and their `refs/` and
+  `reftable/` trees, plus task metadata and review-subject events. Since
+  AGT-4800 `objects/`, `logs/`, `hooks/`, other worktrees' Git directories and
+  the per-attempt remote-tracking namespaces (`refs/remotes/*/task`, `runner`,
+  `delivery`, `agent-studio/results`, `salvage`, `quarantine`) are not watched:
+  no index input reads them. See
+  [api-memory.md](../../operations/api-memory.md#file-watchers-agt-4800). The sweep also compares the task input signature, including the
   review-subject content hash, so a missed event or a same-size rewrite with a
   preserved timestamp converges, while a same-content touch does not reindex. A
   debounce (default 400 ms) coalesces a burst of events into one run per
@@ -3071,6 +3244,14 @@ every byte of it is a byte the client already holds.
   stored fact, so a 15 s tick is folded in while any card sits in the Progress
   lane - the only lane those branches apply to. An idle board has no Progress
   card and does not pay that tick at all.
+- **Archived card folders are not watched (AGT-4800).** The task watcher
+  covers each project folder except card folders under the legacy `7-archive`
+  lane and flat card folders whose `task.json` state is `7-archive`; archived
+  cards are read on demand. A card archived in place raises its last event and
+  then loses its watches. A restored card is watched again when the API
+  announces the move out of the archive, and a pass every 60 s
+  (`TaskWatcher:ArchiveReconcileSeconds`) re-reads only archived cards whose
+  `task.json` stamp changed.
 - **Folder-index publication follows task changes.** The first publication
   scans every configured watch path. Later watcher events name one card folder,
   including for `jobs/<bucket>/<key>/task.json` changes;

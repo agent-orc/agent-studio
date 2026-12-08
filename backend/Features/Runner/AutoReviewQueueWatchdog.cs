@@ -72,6 +72,13 @@ public sealed record AutoReviewQueueSnapshot
 
     public IReadOnlyList<ReviewClaimEmptyObservation> LastEmptyReviewClaims { get; init; } = [];
 
+    /// <summary>
+    /// AGT-4803: the latest host placement verdict of each pending or running
+    /// review attempt whose executor shares the coding host: why it is held for
+    /// another host, or why its coding host took it. <c>studio-op why</c> reads it.
+    /// </summary>
+    public IReadOnlyList<ReviewHostPlacementObservation> ReviewPlacements { get; init; } = [];
+
     internal string DescribeEmptyReviewClaims() => string.Join(", ", LastEmptyReviewClaims
         .OrderBy(answer => answer.ExecutorId, StringComparer.Ordinal)
         .Select(answer => answer.AdmissionReason is { } detail
@@ -130,6 +137,7 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
     private readonly V1ReviewExecutorRegistry? _executors;
     private readonly ReviewClaimStallRecovery? _recovery;
     private readonly ReviewQueueEvidence? _evidence;
+    private readonly ReviewHostPlacementLog? _placements;
     private readonly object _gate = new();
 
     private AutoReviewQueueSnapshot _current = new() { ObservedAt = DateTime.UtcNow };
@@ -147,8 +155,10 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
         ILogger<AutoReviewQueueStagnationWatchdog> logger,
         V1ReviewExecutorRegistry? executors = null,
         ReviewClaimStallRecovery? recovery = null,
-        ReviewQueueEvidence? evidence = null)
+        ReviewQueueEvidence? evidence = null,
+        ReviewHostPlacementLog? placements = null)
     {
+        _placements = placements;
         _executors = executors;
         _recovery = recovery;
         _evidence = evidence;
@@ -197,6 +207,11 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
             ?? DefaultThroughputWindowMinutes,
             1, 24 * 60);
         var throughput = _queue.Telemetry.Summarize(now, TimeSpan.FromMinutes(throughputWindowMinutes));
+        var placements = _placements is null
+            ? []
+            : _placements.ForAttempts(_authority.ListPendingReviewAttempts()
+                .Concat(_authority.ListActiveReviewAttempts())
+                .Select(attempt => attempt.AttemptId));
         var latches = pendingReviewAttempts == 0 || _executors is null
             ? []
             : ProviderAuthLatchPolicy.Detect(_executors.ListCapabilitySnapshots(), now)
@@ -254,6 +269,7 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
                 UnclaimableReason = unclaimable?.Reason,
                 UnclaimableMissingCapabilities = unclaimable?.MissingCapabilities,
                 LastEmptyReviewClaims = emptyClaims,
+                ReviewPlacements = placements,
                 StagnationCause = latches.Length > 0 ? ProviderAuthLatchPolicy.Cause
                     : emptyClaims.FirstOrDefault()?.Reason,
                 OperatorAction = ProviderAuthLatchPolicy.OperatorActions(latches),

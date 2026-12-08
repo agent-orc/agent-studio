@@ -15,6 +15,7 @@ public sealed class RemoteReviewDaemon
     private readonly TaskServerClient _client;
     private readonly Action<string> _log;
     private readonly OneShotClaimRouteObservation _oneShotClaimRoute = new();
+    private readonly ReviewLoadGateObservation _loadGate = new();
     private readonly Func<int, TaskServerConnectivitySnapshot?, HostTelemetrySample?>? _telemetryProbe;
     private readonly ReviewPlaneBudgetProbe? _planeBudgetProbe;
     internal TimeProvider AdmissionClock { get; init; } = TimeProvider.System;
@@ -378,6 +379,8 @@ public sealed class RemoteReviewDaemon
                         RunnerCapabilityProbe.Telemetry(
                             TakeTelemetry(force: true),
                             planeBudget,
+                            claimLoadGate: _loadGate.Snapshot(_client.ClaimMaxLoadPerCore,
+                                _client.ClaimMaxLoadPerCoreSource, DateTime.UtcNow),
                             oneShotClaimRoute: _oneShotClaimRoute.Current),
                         generation,
                         operationToken,
@@ -484,6 +487,9 @@ public sealed class RemoteReviewDaemon
             var admissionClosed = false;
             var emptyClaimWarning = new ReviewClaimEmptyWarning();
             int? announcedSlotCeiling = null;
+            var announcedLoadThreshold = _client.ClaimMaxLoadPerCore;
+            var announcedLoadThresholdSource = _client.ClaimMaxLoadPerCoreSource;
+            _log($"claim-load-gate threshold={announcedLoadThreshold:0.00} source={announcedLoadThresholdSource}");
             var nextRetentionSweep = DateTime.MinValue;
             var diskAdmission = new RunnerDiskAdmission(_options);
             var consecutiveFaults = 0;
@@ -666,6 +672,17 @@ public sealed class RemoteReviewDaemon
                         announcedSlotCeiling = slotCeiling;
                     }
 
+                    // AGT-4781: the runner record's threshold applies from the next admission decision.
+                    var loadThreshold = _client.ClaimMaxLoadPerCore;
+                    var loadThresholdSource = _client.ClaimMaxLoadPerCoreSource;
+                    if (loadThreshold != announcedLoadThreshold || loadThresholdSource != announcedLoadThresholdSource)
+                    {
+                        _log($"claim-load-gate threshold={loadThreshold:0.00} previous={announcedLoadThreshold:0.00} " +
+                             $"source={loadThresholdSource}; applied without a restart");
+                        announcedLoadThreshold = loadThreshold;
+                        announcedLoadThresholdSource = loadThresholdSource;
+                    }
+
                     var supersededRunning = _options.ReviewReleaseDrain
                         ? ReviewReleaseDrainPolicy.RunningReleases(
                             supersededWorkers,
@@ -676,14 +693,17 @@ public sealed class RemoteReviewDaemon
                         : CheckReviewCapacity();
                     ReviewSlotAdmissionDecision CheckReviewCapacity()
                     {
-                        // Only the capability advertisement samples throttle counters.
+                        // AGT-2866: admission reads the same slot budget the per-worker
+                        // cgroup is derived from. Admission polls read only cpu.max; the
+                        // stateful throttling delta belongs to the capability advertisement.
                         var roleQuota = planeBudgetProbe.ReadRoleQuotaCores();
                         var diskPressure = diskAdmission.Observe();
                         return ReviewSlotAdmissionPolicy.Decide(
                             TakeTelemetry(force: true), active.Count, slotCeiling,
-                            _options.ClaimMaxLoadPerCore, WorkerResourceEnvelope.FromOptions(_options),
+                            loadThreshold, WorkerResourceEnvelope.FromOptions(_options),
                             roleQuota, diskPressure, AdmissionClock.GetUtcNow().UtcDateTime);
                     }
+                    _loadGate.Observe(admission, active.Count, DateTime.UtcNow);
                     if (!admission.Admitted)
                     {
                         if (!admissionClosed)

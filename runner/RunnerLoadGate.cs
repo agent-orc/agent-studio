@@ -6,7 +6,7 @@ namespace AgentRunner;
 /// </summary>
 public sealed class RunnerLoadGate
 {
-    private readonly double _threshold;
+    private double _threshold;
     private readonly TimeSpan _sustainedFor;
     private DateTime? _highSince;
     private DateTime? _closedSince;
@@ -18,6 +18,21 @@ public sealed class RunnerLoadGate
     {
         _threshold = threshold;
         _sustainedFor = sustainedFor ?? TimeSpan.FromMinutes(2);
+    }
+
+    public double Threshold => _threshold;
+
+    /// <summary>
+    /// AGT-4781: adopt a changed threshold without a restart. The next
+    /// observation compares against it: a closed gate opens once load is at or
+    /// below the new value, and an open gate closes after the sustained
+    /// interval above it. Returns whether the threshold changed.
+    /// </summary>
+    public bool SetThreshold(double threshold)
+    {
+        if (!double.IsFinite(threshold) || threshold <= 0 || threshold == _threshold) return false;
+        _threshold = threshold;
+        return true;
     }
 
     public RunnerLoadGateDecision Observe(HostTelemetrySample? sample, DateTime now)

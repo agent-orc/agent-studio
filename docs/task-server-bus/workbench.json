@@ -294,5 +294,11 @@
       "reviewedBy": "AGT-4757",
       "note": "D5 to D21 stay decided and the engine-decides, Task-Server-as-bus direction matches the current Owner line; the programme cards AGT-2933 to AGT-2941 and AGT-3054 to AGT-3071 were merged in September and October 2026. D11 host classes and project host pins are superseded by the k3s platform (AGT-W3479) and the any-host decision of 28.11.2026."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "architecture",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

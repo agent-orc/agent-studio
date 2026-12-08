@@ -234,7 +234,8 @@ public sealed class RemoteConceptReviewTests : IDisposable
 
         Assert.Equal(AttemptAuthorityService.Hash(brief), plan.BriefSha256);
         Assert.Contains("Follow the final operator direction.", prompt);
-        Assert.DoesNotContain(new string('x', 70_000), prompt);
+        // This literal ASCII payload needs an ordinal search, not linguistic collation.
+        Assert.DoesNotContain(new string('x', 70_000), prompt, StringComparison.Ordinal);
     }
 
     [Fact]

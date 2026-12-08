@@ -30,18 +30,26 @@ public sealed class RemoteRunnerDaemon
     private readonly TaskServerClient _client;
     private readonly Action<string> _log;
     private readonly OneShotClaimRouteObservation _oneShotClaimRoute = new();
+    private readonly Func<int, TaskServerConnectivitySnapshot?, HostTelemetrySample?>? _telemetryProbe;
 
+    // Test seams for the host-local admission facts. Production leaves them unset
+    // and reads the host; telemetry uses the constructor's telemetryProbe.
     internal TimeProvider AdmissionClock { get; init; } = TimeProvider.System;
-    internal Func<int, TaskServerConnectivitySnapshot, HostTelemetrySample?>? AdmissionTelemetryProbe { get; init; }
     internal Func<double>? AdmissionRoleQuotaProbe { get; init; }
     internal Func<HostDiskPressureDecision>? AdmissionDiskProbe { get; init; }
     internal Func<WorkerResourceEnvelope>? AdmissionEnvelopeProbe { get; init; }
 
-    public RemoteRunnerDaemon(RunnerOptions options, TaskServerClient client, Action<string> log)
+    /// <param name="telemetryProbe">
+    /// Test seam: replaces the host sampler so load-gate behaviour is
+    /// deterministic. Production passes null and samples the host.
+    /// </param>
+    public RemoteRunnerDaemon(RunnerOptions options, TaskServerClient client, Action<string> log,
+        Func<int, TaskServerConnectivitySnapshot?, HostTelemetrySample?>? telemetryProbe = null)
     {
         _options = options;
         _client = client;
         _log = log;
+        _telemetryProbe = telemetryProbe;
     }
 
     /// <summary>
@@ -147,6 +155,14 @@ public sealed class RemoteRunnerDaemon
                 _log, containerAuthorityWatch.Token, () => _client.CreatePersistedGitCredentialSource(slot)))
             .ToArray();
 
+        var envelopeAvailable = WorkerCgroup.AnnounceEnvelope(
+            _options,
+            persistedAtStartup.Select(slot => slot.WorkerDirectory),
+            StraySweepContextFor(persistedAtStartup),
+            "detached workers",
+            _log);
+        if (!envelopeAvailable)
+            _client.PostMergeEnvelopeRefusal = AgentStudio.TaskServer.Contracts.PostMergeClaimProtocol.EnvelopeUnavailable;
         string clientId;
         try
         {
@@ -166,12 +182,6 @@ public sealed class RemoteRunnerDaemon
             $"authenticated daemon '{_options.RunnerName}' with attribution '{clientId}'; " +
             $"slots={_client.HostMaxParallelism} " +
             $"admission={(_client.UsesHostOrchestrator ? "host-permits" : "claims")}");
-        WorkerCgroup.AnnounceEnvelope(
-            _options,
-            persistedAtStartup.Select(slot => slot.WorkerDirectory),
-            StraySweepContextFor(persistedAtStartup),
-            "detached workers",
-            _log);
         var handoffRecovery = new DurableHandoffRecovery(_options, _client, _log);
         var resultPushOutbox = new MonolithResultPushOutbox(_options, _client, _log);
 
@@ -417,15 +427,19 @@ public sealed class RemoteRunnerDaemon
         var preparationSweep = preparationCopies.MonitorAsync(cleanContexts, auxiliaryStop.Token);
         var salvageSweep = salvage?.RunAsync(auxiliaryStop.Token) ?? Task.CompletedTask;
         HostTelemetrySample? latestTelemetry = null;
+        // A forced sample feeds an admission decision: it is the probe's answer or
+        // nothing, never an earlier sample. Unforced reads keep the last sample.
         HostTelemetrySample? TakeTelemetry(bool force = false)
         {
             try
             {
                 latestTelemetry = force
-                    ? AdmissionTelemetryProbe is { } probe
+                    ? _telemetryProbe is { } probe
                         ? probe(active.Count, connectivity.Snapshot)
                         : telemetry.SampleNow(active.Count, connectivity.Snapshot)
-                    : telemetry.SampleIfDue(active.Count, connectivity.Snapshot) ?? latestTelemetry;
+                    : (_telemetryProbe is { } dueProbe
+                        ? dueProbe(active.Count, connectivity.Snapshot)
+                        : telemetry.SampleIfDue(active.Count, connectivity.Snapshot)) ?? latestTelemetry;
                 return latestTelemetry;
             }
             catch (Exception ex)
@@ -436,19 +450,35 @@ public sealed class RemoteRunnerDaemon
         }
 
         TakeTelemetry();
+        // AGT-4781: the gate starts on the threshold the client knows now (the
+        // bootstrap value until Studio states the runner record's value) and
+        // follows every later change before each admission decision.
         var loadGate = new RunnerLoadGate(
-            _options.ClaimMaxLoadPerCore,
+            _client.ClaimMaxLoadPerCore,
             TimeSpan.FromSeconds(_options.LoadGateSustainedSeconds));
-        RunnerLoadGateDecision? lastLoadDecision = loadGate.Observe(latestTelemetry, DateTime.UtcNow);
+        var loadGateThresholdSource = _client.ClaimMaxLoadPerCoreSource;
+        _log($"claim-load-gate threshold={loadGate.Threshold:0.00} source={loadGateThresholdSource}");
+        void ApplyClaimLoadThreshold()
+        {
+            var previous = loadGate.Threshold;
+            var source = _client.ClaimMaxLoadPerCoreSource;
+            if (!loadGate.SetThreshold(_client.ClaimMaxLoadPerCore) && source == loadGateThresholdSource) return;
+            loadGateThresholdSource = source;
+            _log($"claim-load-gate threshold={loadGate.Threshold:0.00} previous={previous:0.00} " +
+                 $"source={source}; applied without a restart");
+        }
+        RunnerLoadGateDecision? lastLoadDecision = loadGate.Observe(
+            latestTelemetry, AdmissionClock.GetUtcNow().UtcDateTime);
         AgentStudio.TaskServer.Contracts.ClaimLoadGateDto? ClaimLoadGateSnapshot()
             => lastLoadDecision is { } decision
                 ? new AgentStudio.TaskServer.Contracts.ClaimLoadGateDto(
                     decision.Throttle ? "closed" : "open",
                     decision.LoadPerCore,
-                    _options.ClaimMaxLoadPerCore,
+                    loadGate.Threshold,
                     decision.Throttle ? (long)decision.SustainedFor.TotalSeconds : 0,
                     decision.Since,
-                    active.Count)
+                    active.Count,
+                    loadGateThresholdSource)
                 : null;
         await CapabilityAdvertisementRecovery.ExecuteAsync(
             "capability advertisement",
@@ -461,7 +491,9 @@ public sealed class RemoteRunnerDaemon
                         gitCapability.CanPushWorkflows,
                         gitCapability.Detail,
                         connectivity: connectivity.Snapshot,
-                        repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
+                        repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal,
+                        postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
+                        postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
                     RunnerCapabilityProbe.Telemetry(latestTelemetry, salvageStore: salvage?.Current,
                         claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
                     capabilityGeneration,
@@ -530,7 +562,7 @@ public sealed class RemoteRunnerDaemon
             var envelope = AdmissionEnvelopeProbe?.Invoke() ?? WorkerResourceEnvelope.FromOptions(_options);
             var decision = HostAdmissionPolicy.DecideResources(
                 sample, occupied + interactiveChat.HeavyCount, _client.HostMaxParallelism,
-                _options.ClaimMaxLoadPerCore, envelope,
+                loadGate.Threshold, envelope,
                 quota, disk, isReview: false, AdmissionClock.GetUtcNow().UtcDateTime);
             if (logTransition && admissionOpen != decision.Admitted)
             {
@@ -543,7 +575,7 @@ public sealed class RemoteRunnerDaemon
 
         var interactivePoll = interactiveChat.PollAsync(auxiliaryStop.Token);
         using var postMergeStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
-        var postMergePoll = _options.Role == "coding" && _options.PostMergeEnabled
+        var postMergePoll = _options.Role == "coding" && _options.PostMergeEnabled && envelopeAvailable
             ? PostMergeHostScheduler.RunForHostAsync(_options, _client,
                 () => Volatile.Read(ref codingOccupancy) + interactiveChat.HeavyCount, _log, postMergeStop.Token)
             : Task.CompletedTask;
@@ -715,7 +747,9 @@ public sealed class RemoteRunnerDaemon
                                 gitCapability.CanPushWorkflows,
                                 gitCapability.Detail,
                                 connectivity: connectivity.Snapshot,
-                                repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
+                                repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal,
+                                postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
+                                postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
                             RunnerCapabilityProbe.Telemetry(capabilityTelemetry, salvageStore: salvage?.Current,
                                 claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
                             generation,
@@ -739,9 +773,10 @@ public sealed class RemoteRunnerDaemon
                 idleWatchdog.RecordPollStarted();
                 var claimedAny = false;
                 SweepBuildNodesIfDue();
+                ApplyClaimLoadThreshold();
                 var loadDecision = loadGate.Observe(
                     TakeTelemetry(),
-                    DateTime.UtcNow);
+                    AdmissionClock.GetUtcNow().UtcDateTime);
                 lastLoadDecision = loadDecision;
                 if (loadDecision.EmitEvent || loadDecision.EmitOpenEvent)
                 {
@@ -752,7 +787,9 @@ public sealed class RemoteRunnerDaemon
                             RunnerCapabilityProbe.Advertise(
                                 _options, gitCapability.CanPush, gitCapability.CanPushWorkflows,
                                 gitCapability.Detail, connectivity: connectivity.Snapshot,
-                                repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
+                                repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal,
+                                postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
+                                postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
                             RunnerCapabilityProbe.Telemetry(latestTelemetry, salvageStore: salvage?.Current,
                                 claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
                             generation, ct),
@@ -777,7 +814,7 @@ public sealed class RemoteRunnerDaemon
                         "load-invariant",
                         DateTime.UtcNow,
                         "claim-resumed",
-                        $"Sustained load gate reopened after {loadDecision.SustainedFor.TotalSeconds:0}s closed; load/core {loadDecision.LoadPerCore:0.00} is below {_options.ClaimMaxLoadPerCore:0.00}."));
+                        $"Sustained load gate reopened after {loadDecision.SustainedFor.TotalSeconds:0}s closed; load/core {loadDecision.LoadPerCore:0.00} is below {loadGate.Threshold:0.00}."));
                 }
                 if (_client.UsesHostOrchestrator)
                 {
@@ -875,6 +912,38 @@ public sealed class RemoteRunnerDaemon
                             }
                         }
                     }
+                }
+                // The configured sustained gate keeps its claim stop; every claim,
+                // permit acceptance and queued start below also needs a fresh
+                // host-local admission decision.
+                if (loadDecision.Throttle && !(draining && hostJournal.QueuedCount > 0))
+                {
+                    _log(
+                        $"claim-load-gate closed loadPerCore={loadDecision.LoadPerCore:0.00} " +
+                        $"threshold={loadGate.Threshold:0.00} source={loadGateThresholdSource} " +
+                        $"sustainedSeconds={loadDecision.SustainedFor.TotalSeconds:0} activeSlots={active.Count}");
+                    if (!_client.UsesHostOrchestrator)
+                    {
+                        var inventorySnapshot = inventory.Snapshot();
+                        var response = await _client.ClaimAsync(new RunnerClaimRequest(
+                            _options.RunnerId, _options.RunnerName, _options.Hostname,
+                            Environment.ProcessId, _options.BackendName, _options.TtlSeconds,
+                            latestTelemetry,
+                            AvailableSlots: 0,
+                            ActiveSlots: active.Count,
+                            IdempotencyKey: $"load-gate:{_options.RunnerId}:{Guid.NewGuid():N}",
+                            ActiveTaskKeys: ActiveTaskKeys(inventorySnapshot, state),
+                            Inventory: inventorySnapshot), shutdown);
+                        AcknowledgeInventory(inventory, inventorySnapshot, response);
+                    }
+                    await Task.Delay(TimeSpan.FromSeconds(_options.PollSeconds), shutdown);
+                    consecutiveFaults = 0;
+                    if (connectivity.RecordSuccess(DateTime.UtcNow, "claim poll"))
+                    {
+                        TakeTelemetry(force: true);
+                        nextCapabilityAdvertisement = DateTime.MinValue;
+                    }
+                    continue;
                 }
                 while ((!draining || _client.UsesHostOrchestrator) && !shutdown.IsCancellationRequested)
                 {

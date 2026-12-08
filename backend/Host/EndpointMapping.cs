@@ -1,3 +1,4 @@
+using AgentStudio.Diagnostics;
 using AgentStudio.Dispatch;
 using AgentStudio.Operator;
 using AgentStudio.Magazine;
@@ -30,6 +31,7 @@ public static class EndpointMapping
         if (!mapsLocalV1) app.MapTaskServerPlaneProxy();
         else app.MapModelCallLedgerProxy();
         app.MapAccessSecurityEndpoints();
+        app.MapRouteUsageEndpoints();
         app.MapSecurityPostureEndpoints();
         app.MapHostCertificateEndpoints();
         app.MapHostOperationEndpoints();
@@ -44,6 +46,7 @@ public static class EndpointMapping
         tasks.MapTaskAttentionEndpoints();
         tasks.MapTaskCoreEndpoint();
         tasks.MapTaskDetailResources();
+        tasks.MapBriefCheckTaskEndpoints();
         tasks.MapBatchMoveEndpoints();
         tasks.MapAcceptanceReadinessEndpoints();
         tasks.MapTaskFilesEndpoints();
@@ -84,6 +87,7 @@ public static class EndpointMapping
         app.MapOperatorCapacityEndpoints();
         app.MapCodingCapacityEndpoints();
         app.MapClaimDecisionEndpoints();
+        app.MapOperatorHostsEndpoints();
         app.MapOperatorBackupEndpoints();
         app.MapOperatorLogEndpoints();
         app.MapOperatorAdmission();
@@ -99,6 +103,7 @@ public static class EndpointMapping
         if (mapsLocalV1)
         {
             app.MapV1ReviewPlaneEndpoints();
+            app.MapReviewVerifyReceiptEndpoints();
             app.MapCombinedOneShotJobEndpoints();
             app.MapReviewPackagePlaneEndpoints();
             app.MapMonolithOrchestrationEndpoints();
@@ -137,6 +142,7 @@ public static class EndpointMapping
         app.MapCrashRecoveryEndpoints();
         app.MapProjectRegressionRadarEndpoints();
         app.MapProjectDocsEndpoints();
+        app.MapBriefCheckProjectEndpoints();
         app.MapProjectProposalEndpoints();
         app.MapWikiGradingEndpoints();
         app.MapWikiPublicationEndpoints();

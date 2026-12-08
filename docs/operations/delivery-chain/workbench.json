@@ -211,5 +211,11 @@
     "confirmedBy": "Operator",
     "spawnedTaskKeys": []
   },
-  "statusReason": "The slices are built (cause breaker, flaky quarantine, integrated-only review, bounded session resume) and the Dossier stays the delivery-chain reference; conflict-round decisions are now fallbacks under the 20.11. chaining decision (2026-12-06, AGT-4757)"
+  "statusReason": "The slices are built (cause breaker, flaky quarantine, integrated-only review, bounded session resume) and the Dossier stays the delivery-chain reference; conflict-round decisions are now fallbacks under the 20.11. chaining decision (2026-12-06, AGT-4757)",
+  "tags": [
+    "delivery-chain",
+    "reliability",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -48,12 +48,12 @@ function job(
 
 async function mount(info: TaskInfo, setConceptDossier = vi.fn(), docs: object = {
   getWorkbenchOverview: () => of({ items: [] }),
-}) {
+}, readTaskFile = vi.fn(() => of(null as string | null))) {
   await TestBed.configureTestingModule({
     imports: [ConceptDossierNoticeComponent],
     providers: [
       provideZonelessChangeDetection(),
-      { provide: TaskService, useValue: { setConceptDossier } },
+      { provide: TaskService, useValue: { setConceptDossier, readTaskFile } },
       { provide: NotificationService, useValue: { success: vi.fn(), warning: vi.fn() } },
       { provide: ProjectDocsService, useValue: docs },
     ],
@@ -161,6 +161,30 @@ describe('ConceptDossierNoticeComponent', () => {
     expect(host.querySelector('[data-testid="concept-dossier-link"]')?.getAttribute('href'))
       .toBe('#/projects/proj-002/workbenches/DEMO-W2');
     expect(host.querySelector('[data-testid="concept-dossier-decision-receipt"]')).toBeNull();
+  });
+
+  it('shows the small story page attached to the card instead of a Dossier', async () => {
+    const readTaskFile = vi.fn(() => of('<!DOCTYPE html><html><body><h1>Deck icon mockup</h1></body></html>'));
+    const smallStory = job('concept', TaskState.HumanReview, dossier({
+      noDossierNeeded: true,
+      noDossierReason: 'small story',
+      attachedPage: 'results/small-story.html',
+      contractSatisfied: true,
+    }));
+    const { fixture } = await mount(smallStory, vi.fn(), undefined, readTaskFile);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+
+    expect(readTaskFile).toHaveBeenCalledWith(
+      'concept-card', 'results/small-story.html', '/workspace/tasks', 'workspace');
+    expect(host.querySelector('[data-testid="concept-dossier-no-need-reason"]')?.textContent)
+      .toContain('small story');
+    expect(host.querySelector('[data-testid="concept-attached-page-link"]')?.getAttribute('href'))
+      .toBe('/api/tasks/concept-card/results/small-story.html?watchPath=%2Fworkspace%2Ftasks');
+    const frame = host.querySelector<HTMLIFrameElement>('[data-testid="concept-attached-page-frame"]');
+    expect(frame?.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame?.srcdoc).toContain('Deck icon mockup');
   });
 
   it('records a conscious no-dossier explanation', async () => {

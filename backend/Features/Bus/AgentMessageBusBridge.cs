@@ -1011,6 +1011,42 @@ public sealed class AgentMessageBusBridge
         return _store.AppendAsync(workspace, msg, ct);
     }
 
+    /// <summary>
+    /// AGT-4790: emits one operator-feed alarm for a run attempt whose
+    /// completion has stayed pending longer than the threshold. The card's
+    /// next claim is refused until the server acknowledges that completion.
+    /// The caller de-duplicates per attempt and retries a failed append.
+    /// </summary>
+    public Task EmitCompletionPendingOverdueAsync(
+        string project,
+        string jobId,
+        string taskKey,
+        string attemptId,
+        string? executorId,
+        DateTime pendingSince,
+        string summary,
+        string recovery,
+        CancellationToken ct = default)
+    {
+        var msg = NewMessage(
+            participantId: ParticipantRuntime,
+            role: "system",
+            kind: "error",
+            severity: "Warn",
+            project: project,
+            jobId: jobId,
+            runId: attemptId,
+            topic: "completion_pending_overdue",
+            summary: TruncateSummary(summary),
+            body: recovery,
+            payload: new { taskKey, attemptId, executorId, pendingSince },
+            tags: new[] { "completion-pending", $"task:{taskKey}", $"attempt:{attemptId}" });
+        var workspace = Workspace();
+        if (string.IsNullOrWhiteSpace(workspace))
+            throw new InvalidOperationException("Completion pending alarm requires TaskRepository.");
+        return _store.AppendAsync(workspace, msg, ct);
+    }
+
     /// <summary>Emits one typed runner-link transition for the operator feed.</summary>
     public Task EmitRunnerLinkTransitionAsync(
         string transition,

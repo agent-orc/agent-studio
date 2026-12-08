@@ -847,8 +847,9 @@
     <h2><span class="number">17</span> Open decisions</h2>
     <p>Each decision names a recommended working option. The operator decides; until a decision is recorded, promoted cards use the recommendation. D2 and D4 depend on D7, and D8 applies only when D7 resolves to b or c.</p>
 
-    <div class="decision" data-decision-id="central-diffs" data-decision-kind="single" data-decision-label="D1 Central diffs for commits and runs">
+    <div class="decision" data-decision-id="central-diffs" data-decision-kind="single" data-decision-label="D1 Central diffs for commits and runs" data-decision-status="decided" data-selected-option-id="central">
       <h3>D1 · Central diffs for commits and runs</h3>
+      <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (central), built by AGT-3321 to AGT-3324, AGT-W78; decided by delivery, working assumption confirmed 2026-12-07.</p>
       <p>Should committed diffs (single commit, attributed commits, reviewed delivery, integration) and in-flight run and intervention diffs come from immutable, SHA-keyed diff objects on the central plane?</p>
       <label data-option-id="central" data-option-label="A · Yes, named SHA-keyed diff objects with manifest paging (recommendation)"><input type="radio" name="central-diffs" value="central"><span><b>A · Yes, named SHA-keyed diff objects with manifest paging (recommendation)</b><span class="d">One answer per SHA pair for every reader. The Studio shows exactly which object it renders, and reads never start Git. Intervention checkpoints reuse the run-checkpoint kind. Costs: a new object kind, publication at run, review and integration events, and a <code>warming</code> state for cold reads.</span></span></label>
       <label data-option-id="artifacts-only" data-option-label="B · Runner uploads a patch artifact per run only"><input type="radio" name="central-diffs" value="artifacts-only"><span><b>B · Runner uploads a patch artifact per run only</b><span class="d">This fills the existing Task Server <code>runs/{runIndex}/diff</code> route with little work. There are no per-commit, reviewed-delivery or integration views, no per-file paging, and the 8 MiB artifact limit truncates large deliveries.</span></span></label>
@@ -856,8 +857,9 @@
       <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
     </div>
 
-    <div class="decision" data-decision-id="local-worktree-diffs" data-decision-kind="single" data-decision-label="D2 Local worktree diffs">
+    <div class="decision" data-decision-id="local-worktree-diffs" data-decision-kind="single" data-decision-label="D2 Local worktree diffs" data-decision-status="decided" data-selected-option-id="drop">
       <h3>D2 · Local worktree diffs</h3>
+      <p class="superseded-note"><strong>Decided.</strong> Option A (drop): decided by the Owner line of 2026-12-06 that integration authority lives on the execution hosts and the Studio observes; marked decided 2026-12-07 (operator log 2026-12-06).</p>
       <p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Owner line that integration authority lives on the execution hosts and the Studio observes: option A, the dev seat keeps no local Git route.</p>
       <p>Should the dev seat keep <code>git/status</code>, <code>git/diff</code> and <code>git/file</code> for a local working copy? This follows D7: a central intervention workspace removes the last need for them.</p>
       <label data-option-id="drop" data-option-label="A · Drop them after the central run-checkpoint view and the intervention workspace land (recommendation, follows D7 b or c)"><input type="radio" name="local-worktree-diffs" value="drop"><span><b>A · Drop them after the central run-checkpoint view and the intervention workspace land (recommendation, follows D7 b or c)</b><span class="d">The dev seat has no Git route left. Run and intervention changes come from runner checkpoints, and the operator sees the live diff in VS Code. The Windows exception publishes the same checkpoints through the workstation runner.</span></span></label>
@@ -865,8 +867,9 @@
       <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
     </div>
 
-    <div class="decision" data-decision-id="git-write-routes" data-decision-kind="single" data-decision-label="D3 Writing Git routes">
+    <div class="decision" data-decision-id="git-write-routes" data-decision-kind="single" data-decision-label="D3 Writing Git routes" data-decision-status="decided" data-selected-option-id="retire-and-request">
       <h3>D3 · Writing Git routes</h3>
+      <p class="superseded-note"><strong>Decided.</strong> Option A (retire-and-request): decided by the Owner line of 2026-12-06 that integration authority lives on the execution hosts and the Studio observes; marked decided 2026-12-07 (operator log 2026-12-06).</p>
       <p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Owner line that integration authority lives on the execution hosts and the Studio observes: option A, the Studio commit routes retire and maintenance runs as an execution-host request.</p>
       <p>What happens to <code>git/commit</code>, <code>commit-accepted-evidence</code>, <code>generate-message</code> and <code>cleanup/execute</code>, and to the branch-sweep writes found by the trace?</p>
       <label data-option-id="retire-and-request" data-option-label="A · Retire the three commit routes; cleanup and branch sweep become one runner-host maintenance request (recommendation)"><input type="radio" name="git-write-routes" value="retire-and-request"><span><b>A · Retire the three commit routes; cleanup and branch sweep become one runner-host maintenance request (recommendation)</b><span class="d">The commit routes are blocked by the commit gate today, so no working feature is lost. A human commit is made in the intervention workspace under its lease. Ref deletion runs under the AGT-W18 ref-mutation lease with a plan and a receipt.</span></span></label>
@@ -875,8 +878,9 @@
       <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
     </div>
 
-    <div class="decision" data-decision-id="windows-checkout" data-decision-kind="single" data-decision-label="D4 Windows checkout as a supported use case">
+    <div class="decision" data-decision-id="windows-checkout" data-decision-kind="single" data-decision-label="D4 Windows checkout as a supported use case" data-decision-status="decided" data-selected-option-id="not-a-source">
       <h3>D4 · Windows checkout as a supported use case</h3>
+      <p class="superseded-note"><strong>Decided.</strong> Option A (not-a-source): decided by the Owner line of 2026-12-06 that integration authority lives on the execution hosts and the Studio observes; marked decided 2026-12-07 (operator log 2026-12-06, any-host 2026-11-28).</p>
       <p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Owner lines that the Studio observes and that any work runs on any host (28 November 2026): option A, the Windows checkout is not a Studio data source.</p>
       <p>Does the Studio still read a Windows checkout, and is it still where humans change card code? This follows D7.</p>
       <label data-option-id="not-a-source" data-option-label="A · Not a Studio data source and not the intervention path; Windows-only work as an explicit exception (recommendation, follows D7 b or c)"><input type="radio" name="windows-checkout" value="not-a-source"><span><b>A · Not a Studio data source and not the intervention path; Windows-only work as an explicit exception (recommendation, follows D7 b or c)</b><span class="d">This matches the 12 and 18 September decisions. Summary, local status and diff, and open-in-vscode retire, and the dev seat keeps 0 of 35 Git routes. Windows-only interventions run under the same lease through the workstation runner profile until the D10 Windows host exists. Wiki and Dossier routes still use the checkout until the repository-write follow-up is decided. A human may keep a private clone, but the product does not read it.</span></span></label>
@@ -885,15 +889,16 @@
       <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
     </div>
 
-    <div class="decision" data-decision-id="git-facts-plane" data-decision-kind="single" data-decision-label="D5 Computing plane and storage for Git facts and diffs">
+    <div class="decision" data-decision-id="git-facts-plane" data-decision-kind="single" data-decision-label="D5 Computing plane and storage for Git facts and diffs" data-decision-status="decided" data-selected-option-id="runner-computes">
       <h3>D5 · Computing plane and storage for Git facts and diffs</h3>
+      <p class="superseded-note"><strong>Decided.</strong> Option A (runner-computes): decided by the Owner line of 2026-12-06 that integration authority lives on the execution hosts and the Studio observes; marked decided 2026-12-07 (operator log 2026-12-06, AGT-3321 to AGT-3324, AGT-W78).</p>
       <label data-option-id="runner-computes" data-option-label="A · Runner host computes; Task Server stores the index in SQLite and the objects in its artifact store (recommendation)"><input type="radio" name="git-facts-plane" value="runner-computes"><span><b>A · Runner host computes; Task Server stores the index in SQLite and the objects in its artifact store (recommendation)</b><span class="d">The Task Server keeps its no-Git boundary. The design reuses the canonical checkout, the outbox and the fenced runner operations, and the same host already holds run and intervention worktrees. Cold reads wait for a runner operation.</span></span></label>
       <label data-option-id="task-server-mirror" data-option-label="B · Task Server holds a Git mirror and computes on demand"><input type="radio" name="git-facts-plane" value="task-server-mirror"><span><b>B · Task Server holds a Git mirror and computes on demand</b><span class="d">The read path is simplest, but it breaks the recorded Task Server boundary and puts request-driven Git load on the authority process. It cannot see run or intervention worktrees.</span></span></label>
       <label data-option-id="dedicated-service" data-option-label="C · Dedicated Git facts service with its own store"><input type="radio" name="git-facts-plane" value="dedicated-service"><span><b>C · Dedicated Git facts service with its own store</b><span class="d">Isolation is clean, but it adds another process, credential, health check and API version, plus a second checkout. This is the evolution path if A's runner load becomes measurable.</span></span></label>
       <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
     </div>
 
-    <div class="decision" data-decision-id="cutover-order" data-decision-kind="single" data-decision-label="D6 Ordering relative to AGT-2949 and the cutover">
+    <div class="decision" data-decision-id="cutover-order" data-decision-kind="single" data-decision-label="D6 Ordering relative to AGT-2949 and the cutover" data-decision-status="decided" data-decision-outcome="superseded">
       <h3>D6 · Ordering relative to AGT-2949 and the cutover</h3>
       <p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): the clean-slate cluster replaces the AGT-2737 Docker cutover, so ordering follows the cluster rollout instead.</p>
       <p>Must the central Git views or the intervention workspace exist before AGT-2737 or AGT-2949?</p>

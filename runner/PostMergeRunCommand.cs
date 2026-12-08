@@ -161,7 +161,7 @@ public sealed class PostMergeRunCommand
         }
         if (recoveryOnly) return 0;
         using (var escalation = await _http.PostAsync(StateUrl() + "/escalation-check", null, ct))
-            escalation.EnsureSuccessStatusCode();
+            PostMergeHostScheduler.EnsureAccepted(escalation, "escalation check");
         var host = _probeHost();
         var admissionReason = host.ActiveSlots >= _options.MaxSlots
             || host.LoadPerCore is { } load && load > CoverageRunOptions.DefaultMaxLoadPerCore
@@ -201,7 +201,7 @@ public sealed class PostMergeRunCommand
                 if (!reset.Success) throw new IOException(reset.StdErr);
             }
         }
-        var state = await _http.GetFromJsonAsync<PostMergeProjectState>(StateUrl(), Json, ct)
+        var state = await PostMergeHostScheduler.ReadStateAsync(_http, StateUrl(), ct)
             ?? throw new IOException("Post-merge state was unavailable.");
         // An active suite owns the checkout and FETCH_HEAD. Observers only
         // update this separate ref and Git's object database.
@@ -281,7 +281,7 @@ public sealed class PostMergeRunCommand
         {
             using var placement = await _http.PostAsJsonAsync(StateUrl() + "/placement?kind=" + _options.Mode,
                 new PostMergeWindowObservation(tip, windowOpened, now, windowMinutes, admissionReason), Json, ct);
-            placement.EnsureSuccessStatusCode();
+            PostMergeHostScheduler.EnsureAccepted(placement, "placement");
             var destination = await placement.Content.ReadFromJsonAsync<PostMergePlacement>(Json, ct);
             if (destination?.Executor == "gate")
             {
@@ -307,7 +307,7 @@ public sealed class PostMergeRunCommand
         {
             using var closed = await _http.PostAsJsonAsync(StateUrl() + "/close-window",
                 new PostMergeWindowClosure(tip, now, NoTestDefinition), Json, ct);
-            closed.EnsureSuccessStatusCode();
+            PostMergeHostScheduler.EnsureAccepted(closed, "window closure");
             return 0;
         }
         var changed = new List<string>();
@@ -850,7 +850,7 @@ public sealed class PostMergeRunCommand
         request.Headers.Add("X-Post-Merge-Operation", recover ? "recover" : "renew");
         if (journal.RecoveryId is not null) request.Headers.Add("X-Post-Merge-Recovery-Id", journal.RecoveryId);
         using var response = await _http.SendAsync(request, deadline.Token);
-        response.EnsureSuccessStatusCode();
+        PostMergeHostScheduler.EnsureAccepted(response, recover ? "run custody recovery" : "run custody renewal");
         var custody = await response.Content.ReadFromJsonAsync<HostCustody>(Json, ct)
             ?? throw new IOException("Post-merge custody response was empty.");
         journal.Fence = custody.Fence;
@@ -878,7 +878,7 @@ public sealed class PostMergeRunCommand
 
     private async Task<bool> WasSupersededAsync(CancellationToken ct)
     {
-        var state = await _http.GetFromJsonAsync<PostMergeProjectState>(StateUrl(), Json, ct)
+        var state = await PostMergeHostScheduler.ReadStateAsync(_http, StateUrl(), ct)
             ?? throw new IOException("Post-merge state was unavailable during recovery.");
         var journal = _journal!;
         if (state.ActiveRun?.Id == journal.Started.Id) return false;
@@ -1380,7 +1380,7 @@ public sealed class PostMergeRunCommand
     {
         using var response = await _http.PostAsJsonAsync(StateUrl() + "/window",
             new PostMergeWindowObservation(tip, opened, now, minutes, admissionReason), Json, ct);
-        response.EnsureSuccessStatusCode();
+        PostMergeHostScheduler.EnsureAccepted(response, "window observation");
     }
 
     internal Func<TimeSpan, CancellationToken, Task> ReceiptDelay { get; init; } = Task.Delay;
@@ -1407,7 +1407,7 @@ public sealed class PostMergeRunCommand
                     return;
                 }
                 if ((int)response.StatusCode < 500 || attempt == 2)
-                    response.EnsureSuccessStatusCode();
+                    PostMergeHostScheduler.EnsureAccepted(response, "run receipt");
             }
             catch (HttpRequestException exception) when (attempt < 2 && !ct.IsCancellationRequested
                 && (exception.StatusCode is null || (int)exception.StatusCode >= 500))

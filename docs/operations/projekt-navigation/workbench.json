@@ -28,5 +28,11 @@
     }
   ],
   "key": "AGT-W83",
-  "statusReason": "Finished: NV-1 Deploy and Operations as main items (2026-10-19), NV-2 board grouping by Dossier and NV-3 epic removal (2026-10-20/22) are on develop (2026-12-06, AGT-4757)"
+  "statusReason": "Finished: NV-1 Deploy and Operations as main items (2026-10-19), NV-2 board grouping by Dossier and NV-3 epic removal (2026-10-20/22) are on develop (2026-12-06, AGT-4757)",
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

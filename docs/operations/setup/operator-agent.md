@@ -9,6 +9,17 @@ reach your SSH agent, keys, or credential files (security model SM-1,
 decision D11 option A; see the
 [security model Dossier](../../security-model/index.html)).
 
+> **Owner decision 06.12.2026 (AGT-4747).** An operator now gets into Studio
+> with an API token, a role and its rights, nothing more. The token is the
+> default path ([studio-op token setup](studio-op.md#set-up-the-token-owner));
+> the operator agent and its terminal session below are an optional,
+> device-bound alternative. For both, your role bindings decide what is
+> possible and your **confirmation level** per operation decides what is
+> asked: `free` runs at once, `click` waits for your click, `second-factor`
+> waits for your second factor. Standing grants no longer gate routine
+> operations, and elevated classes are no longer needed. See
+> [Operator access by token, role, and confirmation level](../security/overview.md#operator-access-by-token-role-and-confirmation-level-owner-decision-06122026).
+
 ## What you get
 
 | Who | What it holds | Lifetime |
@@ -16,8 +27,9 @@ decision D11 option A; see the
 | Operator agent principal (`opa_*`) | Role bindings you choose, no token of its own | Until you disable it |
 | Operator session | One `oas.*` bearer in the agent user's protected file, bound to its resident key | Chosen at confirmation, limited by role, agent and binding; hourly key renewal by the device. Unbound Settings sessions remain 1 to 8 hours |
 | Known device | The key thumbprint of a terminal whose sign-in you confirmed | Until you forget the device |
-| Standing grant | The routine (T1) operations the agent may run, by scope, rate, and window | 7 days by default, at most 30, renewed only by you |
-| Approval | One exact high-risk (T2) request you approved after a second factor | Used once, within 15 minutes of your decision |
+| Confirmation level | For each catalogued operation: `free`, `click`, or `second-factor`; the same for tokens and sessions | Until you change it with a second factor |
+| Standing grant | Kept until removed; no longer needed for an operation at `free` (persona principals still use them) | 7 days by default, at most 30, renewed only by you |
+| Approval | One exact request at `click` (approved with a click) or `second-factor` (approved after a second factor) | Used once, within 15 minutes of your decision |
 | You, the Owner | Creating the agent, confirming terminal sign-ins with your second factor, starting and ending sessions, managing grants and session limits; the kill switch | |
 
 Every request the session makes, every audit entry, and every card timeline
@@ -26,15 +38,17 @@ event it causes names `operator-agent:<id>/session:<sid>` as actor and
 administration, read or verify the audit trail, create role bindings, resolve
 secret values, or use the Task Server plane; Studio answers 403.
 
-Every request also passes the policy step (security model SM-4). Reads (T0)
-are always allowed to an active session. Routine operations (T1), such as
-requeueing or steering a card, draining or resuming a host, re-running a gate,
-or deploying a gate-verified commit, run only under a standing grant you
-issued. High-risk operations (T2), such as changing secrets, deleting data, or
-bypassing a gate, wait for your approval of that exact request in Studio
-(security model SM-5). Anything outside the operation catalogue is refused
-with `operation-not-catalogued`. A chat message or the agent's memory never
-grants anything; only grant and approval records do.
+Every request also passes the policy step (security model SM-4, revised
+06.12.2026). Reads are always allowed to an active session. An operation at
+level `free`, by default card work, routing, green acceptance, archives, gate
+reruns, host drain and resume, service restarts and gate-verified stage
+deploys, runs at once. An operation at `click` or `second-factor`, by default
+overrides, production promotion, secrets, deletion, gate bypass and the like,
+waits for your approval of that exact request in Studio (security model
+SM-5): a click, or your second factor. Anything outside the operation
+catalogue is refused to a session with `operation-not-catalogued`. A chat
+message or the agent's memory never grants anything; only your levels and
+approval records do.
 
 ## 1. Create the operator agent in Studio
 
@@ -229,6 +243,12 @@ The session row explicitly says **Unbound**. Treat these files as bearer secrets
 
 ## 4. Grant routine operations
 
+> Since 06.12.2026 (AGT-4747) an operation at level `free` needs no standing
+> grant, for a session or a token. Grants keep working until they are removed
+> and still serve persona principals; the steps below stay for them. To make a
+> routine operation wait for you, raise its confirmation level instead in
+> **Settings > Access > Confirmation levels** (one second factor per save).
+
 1. Open **Settings > Access > Standing grants**. The operation catalogue at
    the top lists every operation by tier.
 2. Under **Issue standing grant**, choose the agent, the scope (workspace,
@@ -249,10 +269,13 @@ revokes its grants too. The methods, routes, bodies, and refusal codes behind
 this page are listed in the
 [security overview](../security/overview.md#operator-operation-catalogue-tiers-and-standing-grants-sm-4).
 
-## 5. Approve high-risk requests
+## 5. Approve requests that wait for you
 
-A high-risk (T2) request of the agent opens an approval request instead of
-running. The agent gets 403 `approval-required` with an `approvalId`.
+A request at level `click` or `second-factor`, from a token or a session,
+opens an approval request instead of running. The agent gets 403
+`approval-required` with an `approvalId`, the `level`, the switch
+(`levelSwitch`), and the confirmation `link`; `studio-op` prints the link at
+once and, with `--wait`, waits for your decision and repeats the request.
 
 1. Let the agent say where the instruction came from and why, on the T2
    request itself:
@@ -274,9 +297,11 @@ running. The agent gets 403 `approval-required` with an `approvalId`.
    masked, the parameter digest, the target, the session, the instruction
    source, and the agent's reason. A source other than your own chat is
    marked as untrusted content: it can propose, never authorize.
-3. Enter an authenticator or recovery code, or leave the field empty to use a
-   passkey, and choose **Approve** or **Reject**. Each decision asks for a
-   fresh second factor. You have 15 minutes from the request.
+3. For a `click` request choose **Approve** or **Reject**; no second factor
+   is needed. For a `second-factor` request first enter an authenticator or
+   recovery code, or leave the field empty to use a passkey. A request whose
+   operation you raised to `second-factor` after it was opened needs the
+   second factor too. You have 15 minutes from the request.
 4. The agent repeats the exact request with `X-Operator-Approval: <approvalId>`
    within 15 minutes of your approval. It runs once; the result is recorded
    against the approval. A replay answers `approval-used`, a changed card,
@@ -421,13 +446,15 @@ refusal codes are listed in the
 ## 7. Kill switch
 
 **Settings > Access > Kill switch > End all operator access** disables every
-operator agent, ends every session, revokes every standing grant, cancels
-every open approval request, revokes their Operations Server principals, and
-cancels their queued host operations (security model SM-2). **End session** on
+operator agent, ends every session, revokes every operator API token (a token
+bound to the Operator agent role, AGT-4747), revokes every standing grant,
+cancels every open approval request, revokes their Operations Server
+principals, and cancels their queued host operations (security model SM-2). **End session** on
 one session row ends that session and cancels its open approval requests.
 Every operator call is refused within 60 seconds; in practice the next Studio
-request already gets `401`. To resume, create a new operator agent and start a
-session. Each use appears in the audit trail with its own event type
+request already gets `401`. To resume, create a new operator token (or a new
+operator agent and session); both are access administration and need your
+second factor. Each use appears in the audit trail with its own event type
 (`operator-kill.all`, `operator-kill.session`, `operator-kill.drill`) and as
 an operator feed event. The Kill switch panel lists each use with the agents,
 sessions, standing grants and approval requests it ended.
@@ -752,7 +779,14 @@ remain hard refusals for the agent regardless of class or approval.
 
 ## Confirm a batch in Needs you (ES-8)
 
-Request `cards.accept-override` or `cards.archive-override` at terminal sign-in.
+Since 06.12.2026 (AGT-4747) an operator API token submits batches too, and
+neither a token nor a session needs the `cards.accept-override` or
+`cards.archive-override` class: the batch waits at the confirmation level of
+`card.accept-override` or `card.archive-override` (`click` by default; the
+batch answer names it as `level`). At `click` you confirm the selection with
+a click; at `second-factor` with a passkey or authenticator code. A class a
+session armed still limits its hourly items.
+
 Prepare a JSON array with up to 25 items. Each item has `card`, `project` and
 `reason`; acceptances also have `reservation`, the review's concern in one line.
 For example:
@@ -768,16 +802,17 @@ Run `studio-op accept --batch items.json --source owner-chat` or
 confirmation link and waits for Studio's per-item results. It never replays
 moves. The low-level routes are `POST /api/auth/operator-session/batches` and
 `GET /api/auth/operator-session/batches/{id}`; both require a live operator
-session and, for a bound session, its device proof.
+token or operator session and, for a bound session, its device proof.
 
 Open Needs you, then the operator approval row. The phone-sized sheet shows the
 card key and title, recorded reservation, agent's reason and card link. Card links open in another tab and preserve the selected set. Items
 that fail qualification are disabled with their reason. Qualifying items start selected. Deselect any others,
-then confirm once with a passkey or authenticator code. Acceptances must still
+then confirm once: with a click at level `click`, with a passkey or
+authenticator code at `second-factor`. Acceptances must still
 be in Human review with an integrated delivery and a review that ran; an archive
 override requires a completed card with no delivery on a protected integration or release branch. Existing
 completion and archive guards also apply. Studio runs selected items in order
-as the operator session, recording the Owner approver and batch id on each
+as the operator token or session, recording the Owner approver and batch id on each
 card's timeline. Operator activity also lists each item under elevated actions
 with its class, batch id, device, reason and result. Changed cards and refused
 items are skipped with a result.

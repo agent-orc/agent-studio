@@ -26,7 +26,7 @@ For example, a major 2 review document can contain the following fields.
 
 ## Rollout and rollback
 
-Deploy dual readers first. Continue publishing the existing array and project versions while older readers are in service. Introduce an envelope, extension field or required capability only after every affected reader supports it. During rollback, finish or park work with outstanding proof obligations, then restore the last compatible asset bytes before reverting binaries. In particular, a reader predating `requiredClasses` needs the earlier array bytes. Removing requirements from an in-flight plan would discard its proof obligations.
+Deploy dual readers first. Continue publishing the existing array and project versions while older readers are in service. A project field that requires a new schema must be introduced under a supported new `schemaVersion`. An earlier reader refuses that version with `requires-platform` and names the requested schema. Integrate and deploy platform support to the runner and gate hosts before delivering the new project definition. During rollback, finish or park work with outstanding proof obligations, then restore the last compatible asset bytes before reverting binaries. In particular, a reader predating `requiredClasses` needs the earlier array bytes. Removing requirements from an in-flight plan would discard its proof obligations.
 
 The [historical fixture runner](../../../scripts/test-historical-runtime-assets.sh) builds the pre-AGT-4483 reader from its pinned Git revision. It uses the same matrix as the current reader, including the actual policy blobs on both sides of that change. The [architecture guard](../../../backend.Tests/Architecture/RuntimeAssetReadGuardTests.cs) inventories raw C# read sites in the asset owners and identifiable policy paths in consuming hosts. Register a new read with its source and path pattern in the [read-site manifest](../../../backend.Tests/Architecture/Fixtures/runtime-asset-reads.tsv).
 
@@ -46,6 +46,18 @@ from claim through cleanup. For SSH gate hosts without registration, record the
 installed release under `RuntimeCompatibility:SshReleases:<host>` with `Release`,
 `Revision` and `Integrity` where available. Update this record with the installation
 while the host is drained. An unknown applicable reader holds publication.
+
+A review worker handed off at a planned restart of the review service keeps its
+lease under the old instance (AGT-4805). The replacement instance reports the
+attempt in `ActiveAttempts` at registration, together with `workerRelease`: the
+release identity of the detached worker process it adopted. Studio records the
+adopting instance (`adoptedByInstanceId`) and that release (`workerRelease`) on
+the lease. A worker that runs the adopter's release is covered by the adopter's
+reader. A worker that runs another release, for example an older one left
+running across a promotion, is a `runner` reader of its own release with the
+capability `review-worker`, and resolves to that release's catalog row. A lease
+of a gone instance without a recorded worker release stays an unknown reader and
+still holds publication.
 
 Provision an operator-owned, absolute artifact directory using
 `RuntimeCompatibility:ArtifactRoot` in Studio and
@@ -73,9 +85,20 @@ advisory when `RuntimeCompatibility:ArtifactRoot` is missing or not absolute, or
 has no readable `catalog.json`. Publication still holds in that state.
 
 The probe uses candidate Git bytes in a private fixture. The released project
-reader parses the definition, and the Studio reader exercises review planning and
-quality selection when affected. For required review classes, the resulting plan
-must carry test receipt obligations. Probes do not run project commands.
+reader validates the definition with its strict parser, and the Studio reader
+exercises review planning and quality selection when affected. For required
+review classes, the resulting plan must carry test receipt obligations.
+Probes run only readers. They execute no project commands. Executable probe
+results must attest strict validation when project files change. If an older
+executable cannot provide that evidence, use its trusted managed assembly
+with the isolated assembly probe.
+
+A deployed reader's refusal of an unsupported project field, schema or reader
+capability returns `project-definition-incompatible` with its issue and release
+identity. Single and standalone integration report the finding on the card.
+A batch refusal sends members through per-task fallback to attribute the
+finding to the responsible delivery. Unavailable compatibility evidence continues
+to hold publication.
 
 ### Reader-cohort API
 
@@ -128,3 +151,14 @@ for each exercised boundary. The historical Studio parser runs from the pinned
 source build. The endpoint test models the older planner capability on the
 current host, and the completion test reopens the current store with a retained
 legacy wire payload.
+
+## Prompt rule blocks
+
+The [prompt enrichment step](../domains/pipeline.md#mandatory-prompt-rules)
+loads platform defaults from the installed backend assembly and project blocks
+from the configured project repository. The backend validates every required
+default before accepting work. A project rule read or validation failure is
+scoped to that file and appears as a typed warning in the enrichment report.
+The project file `card-writing-guide.md` is an addition to the platform
+default of the same id; `GET /api/projects/{projectName}/card-writing-guide`
+returns the effective text ([card-writing guide](card-writing-guide.md)).

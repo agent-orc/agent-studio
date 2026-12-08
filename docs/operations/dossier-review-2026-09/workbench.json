@@ -33,5 +33,10 @@
       "reviewedBy": "AGT-2898",
       "note": "The 13 September matrix is a dated review snapshot: AGT-2785 applied it and AGT-W55 plus AGT-2798 through AGT-2802 subsequently consolidated the catalogue it described."
     }
-  ]
+  ],
+  "tags": [
+    "dossiers-and-documentation",
+    "docs"
+  ],
+  "taggingStatus": "tagged"
 }

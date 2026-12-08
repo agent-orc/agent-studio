@@ -40,6 +40,12 @@ public static class OperatorOperationIds
     public const string CardAttention = "card.attention";
     /// <summary>AGT-4743: archive a card whose archive discards no work, with a written reason.</summary>
     public const string CardArchive = "card.archive";
+    /// <summary>
+    /// AGT-4747: accept a card in Human Review by a plain move into Completed.
+    /// The move's completion check admits it only with green evidence: the
+    /// review content verdict and, where required, the integration.
+    /// </summary>
+    public const string CardAccept = "card.accept";
     public const string AttentionDismiss = "attention.dismiss";
     public const string OperatorArtifactRetry = "operator-artifact.retry";
     public const string OperatorLogAppend = "operator-log.append";
@@ -107,12 +113,14 @@ public enum OperatorRouteRefinement
 {
     None,
     /// <summary>
-    /// The target lane decides: a queue lane is a requeue, a delivered lane
-    /// skips the gate. With <c>operatorOverride</c> a move into Completed is an
-    /// override acceptance, and with <c>archiveOverride</c> a move into Archive
-    /// is an archive override (ES-2); a plain move into Archive is the routine
-    /// archive (AGT-4743), which the move route refuses for a card with
-    /// unintegrated delivery.
+    /// The target lane decides: a queue lane is a requeue, a move into Human
+    /// Review skips the gate. With <c>operatorOverride</c> a move into
+    /// Completed is an override acceptance, and with <c>archiveOverride</c> a
+    /// move into Archive is an archive override (ES-2); a plain move into
+    /// Archive is the routine archive (AGT-4743), which the move route refuses
+    /// for a card with unintegrated delivery, and a plain move into Completed
+    /// is the acceptance the completion check admits only with green evidence
+    /// (AGT-4747).
     /// </summary>
     CardMove,
     /// <summary>The operation stays routine only for a commit with full gate evidence (D2); otherwise it bypasses the gate.</summary>
@@ -130,12 +138,14 @@ public sealed record OperatorRequestFacts(string? TargetLane = null, string? Env
 /// <summary>
 /// The operator agent's operation catalogue (security model SM-4, decisions
 /// D2 and D3). Each catalogued operation has one tier and one scope kind.
-/// Every request of an operator session resolves through it: a read is T0
-/// observe; a write is catalogued only by a rule below and is refused
-/// otherwise. Direct pushes to protected branches have no operation (D3): a
-/// change reaches them as a card through the gate. Adding an operation or
-/// moving it between tiers changes this file, which is itself T2
-/// (<see cref="OperatorOperationIds.CatalogueChange"/>).
+/// Every request of an operator session or operator API token resolves
+/// through it: a read is T0 observe; a write is catalogued only by a rule
+/// below, and an uncatalogued write is refused to an operator session and
+/// left to the role of a token. Direct pushes to protected branches have no
+/// operation (D3): a change reaches them as a card through the gate. The
+/// operation list stays code; what each operation asks of the Owner is the
+/// installation's confirmation level (<see cref="OperatorConfirmationLevels"/>,
+/// Owner decision 06.12.2026).
 /// <para>
 /// Route patterns use the syntax of <see cref="RoutePermissionCatalog"/>:
 /// a literal segment, <c>{}</c> for a route parameter, <c>*</c> for any one
@@ -169,6 +179,8 @@ public static class OperatorOperationCatalog
         new(OperatorOperationIds.CardAttention, OperatorTier.T1, OperatorScopeKinds.Project, "Take card attention"),
         new(OperatorOperationIds.CardArchive, OperatorTier.T1, OperatorScopeKinds.Project,
             "Archive a card without unintegrated delivery, with a written reason"),
+        new(OperatorOperationIds.CardAccept, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Accept a card in Human Review whose evidence the completion check admits"),
         new(OperatorOperationIds.AttentionDismiss, OperatorTier.T1, OperatorScopeKinds.Workspace, "Dismiss open operator attention items"),
         new(OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1, OperatorScopeKinds.Host, "Request one exact artifact retry"),
         new(OperatorOperationIds.OperatorLogAppend, OperatorTier.T1, OperatorScopeKinds.Project, "Append an operator log entry"),
@@ -245,12 +257,19 @@ public static class OperatorOperationCatalog
         new("POST", "/api/projects/{}/operator-admission/route-change/requests", OperatorOperationIds.RouteRequestPreview),
         new("POST", "/api/tasks/{}/move", OperatorOperationIds.CardRequeue, OperatorRouteRefinement.CardMove),
         new("POST", "/api/tasks/{}/restore-from-failed-pickup", OperatorOperationIds.CardRequeue),
+        // AGT-4782: parking holds a card out of dispatch in its lane, the authority of a requeue to Backlog.
+        new("POST", "/api/tasks/{}/park", OperatorOperationIds.CardRequeue),
+        new("POST", "/api/tasks/{}/unpark", OperatorOperationIds.CardRequeue),
         new("POST", "/api/tasks/{}/continue", OperatorOperationIds.CardSteer),
         new("POST", "/api/tasks/{}/attention", OperatorOperationIds.CardAttention),
         new("POST", "/api/operator/attention/dismiss", OperatorOperationIds.AttentionDismiss),
-        new("POST", "/api/operator/attention/{}/cards/{}/accept", OperatorOperationIds.GateBypass),
+        // AGT-4747: the desk's plain accept applies only a delivery its completion check admits: green acceptance.
+        new("POST", "/api/operator/attention/{}/cards/{}/accept", OperatorOperationIds.CardAccept),
         new("POST", "/api/operator/attention/{}/cards/{}/accept-with-reason", OperatorOperationIds.CardAcceptOverride),
         new("POST", "/api/operator/attention/{}/cards/{}/accept-and-move-gap", OperatorOperationIds.GateBypass),
+        // AGT-4727: releasing a card despite brief check findings, or exempting it, bypasses the check.
+        new("POST", "/api/tasks/{}/brief-check/run-anyway", OperatorOperationIds.GateBypass),
+        new("POST", "/api/tasks/{}/brief-check/skip", OperatorOperationIds.GateBypass),
         new("POST", "/api/operator/attention/{}/cards/{}/accept-and-move-gap-with-override", OperatorOperationIds.CardAcceptOverride),
         new("POST", "/api/operator/attention/{}/cards/{}/send-back", OperatorOperationIds.CardSteer),
         new("POST", "/api/projects/{}/operator-admission/{}/preview", OperatorOperationIds.PersonaReportPublish),
@@ -267,6 +286,8 @@ public static class OperatorOperationCatalog
         new("POST", "/api/clients/{}/resume", OperatorOperationIds.HostResume),
         new("POST", "/api/clients/{}/deploy-switch", OperatorOperationIds.HostDrain),
         new("POST", "/api/clients/{}/deploy-cancel", OperatorOperationIds.HostResume),
+        // AGT-4781: re-probing one capability of a runner identity inspects the host.
+        new("POST", "/api/clients/{}/capabilities/reprobe", OperatorOperationIds.HostInspect),
         new("POST", "/api/hosts/{}/logs", OperatorOperationIds.HostLogsCollect),
         new("POST", "/api/hosts/{}/configuration", OperatorOperationIds.HostConfigurationApply),
         new("POST", "/api/tasks/{}/integration/retry", OperatorOperationIds.GateRerun),
@@ -317,6 +338,7 @@ public static class OperatorOperationCatalog
         new("PUT", "/api/auth/runners/{}/renewal", OperatorOperationIds.AccessChange),
         new("W", "/api/auth/iam/standing-grants/**", OperatorOperationIds.GrantChange),
         new("W", "/api/auth/iam/operator-approvals/**", OperatorOperationIds.GrantChange),
+        new("W", "/api/auth/iam/operator-confirmation-levels/**", OperatorOperationIds.CatalogueChange),
         new("W", "/api/auth/users/**", OperatorOperationIds.AccessChange),
         new("POST", "/api/auth/invitations", OperatorOperationIds.AccessChange),
         new("W", "/api/auth/api-tokens/**", OperatorOperationIds.AccessChange),
@@ -366,6 +388,9 @@ public static class OperatorOperationCatalog
                 ? QueueLanes.Contains(lane) ? OperatorOperationIds.CardRequeue
                 : facts.OperatorOverride && string.Equals(lane, TaskStates.Completed, StringComparison.OrdinalIgnoreCase)
                     ? OperatorOperationIds.CardAcceptOverride
+                : !facts.OperatorOverride && !facts.ArchiveOverride
+                  && string.Equals(lane, TaskStates.Completed, StringComparison.OrdinalIgnoreCase)
+                    ? OperatorOperationIds.CardAccept
                 : facts.ArchiveOverride && string.Equals(lane, TaskStates.Archive, StringComparison.OrdinalIgnoreCase)
                     ? OperatorOperationIds.CardArchiveOverride
                 : !facts.OperatorOverride && string.Equals(lane, TaskStates.Archive, StringComparison.OrdinalIgnoreCase)
@@ -392,7 +417,8 @@ public static class OperatorOperationCatalog
     public static IReadOnlyList<string> PossibleOperations(RouteRule rule) => rule.Refinement switch
     {
         OperatorRouteRefinement.CardMove => [OperatorOperationIds.CardRequeue, OperatorOperationIds.GateBypass,
-            OperatorOperationIds.CardAcceptOverride, OperatorOperationIds.CardArchiveOverride, OperatorOperationIds.CardArchive],
+            OperatorOperationIds.CardAcceptOverride, OperatorOperationIds.CardArchiveOverride, OperatorOperationIds.CardArchive,
+            OperatorOperationIds.CardAccept],
         OperatorRouteRefinement.GateEvidence => [rule.OperationId, OperatorOperationIds.GateBypass],
         OperatorRouteRefinement.ReleaseDeployment =>
             [OperatorOperationIds.StageDeploy, OperatorOperationIds.ProductionPromote, OperatorOperationIds.GateBypass],

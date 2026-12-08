@@ -57,7 +57,8 @@ export interface SteeringActivationPreview {
   } | null;
   evidence: {
     source: string;
-    status: 'retained-green-receipts' | 'retained-stage-receipts' | 'missing' | 'unavailable' | 'source-join-pending';
+    status: 'retained-green-receipts' | 'retained-stage-receipts' | 'retained-cases' | 'retained-reports'
+      | 'linked-after-activation' | 'missing' | 'unavailable';
     retainedCount: number | null;
     latestAtUtc: string | null;
   }[];

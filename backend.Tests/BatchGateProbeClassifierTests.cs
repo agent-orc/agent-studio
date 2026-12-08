@@ -38,6 +38,14 @@ public sealed class BatchGateProbeClassifierTests
             Red(null, BuildTestGateFailureKind.Code, Run("OperatorPolicyStepTests.A")), Sha));
 
     [Fact]
+    public void Definition_incompatibility_is_a_code_red_without_a_test_process()
+        => Assert.Equal(BatchGateFailureClass.DeterministicSuiteRed, BatchGateProbeClassifier.Classify(
+            Red(null, BuildTestGateFailureKind.Code) with
+            {
+                ProjectDefinitionIssues = [new("futureStageResources", "unknown-field", "Unsupported field.", 5)],
+            }, Sha));
+
+    [Fact]
     public void A_run_without_a_parsed_report_and_without_an_exit_code_stays_infrastructure()
         => Assert.Equal(BatchGateFailureClass.InfrastructureRed, BatchGateProbeClassifier.Classify(
             Red(null, BuildTestGateFailureKind.Code, Run()), Sha));

@@ -66,6 +66,28 @@ Before the first schema-7 write, startup also preserves a complete, immutable
 live snapshot and archive shards for a rollback to a schema-6 build. It writes
 the complete schema-6 primary and `.bak` before moving either journal aside.
 
+Archived attempt reads (AGT-4793) are served from an in-memory cache of the
+archived run and review DTOs of one card, bounded by estimated bytes
+(`AttemptAuthority:ArchiveCardCacheBytes`, default 64 MiB). A second cache
+keeps whole parsed shards for cold card reads
+(`AttemptAuthority:ArchiveShardCacheBytes`, default 256 MiB, estimated as twice
+the shard text length); a shard unused for 10 minutes is dropped. `0` disables
+a cache. A cached card entry is used only
+while the index entry, length, and write time of every shard it was built from
+are unchanged; an archive write or a quarantine of a shard drops the entries
+built from it at once. Neither cache changes the shard files.
+
+Timeline ledger (`logs/timeline.jsonl`) and orchestrator journal reads
+(AGT-4796) keep the parsed rows and the byte position read so far in one
+in-memory cache for all logs, bounded by estimated bytes
+(`AppendOnlyLogCache:BudgetBytes`, default 32 MiB, estimated as twice the
+retained text plus a per-row overhead); least recently used logs are evicted
+and `0` disables the cache. A log whose files keep their length and write time
+is not read again. A log that only grew reads the appended bytes, after the
+last 64 bytes before the old position are compared. A shrunk, replaced, or
+same-length rewritten log is read again. The `BoundedFileRead.LedgerBytes`
+window and its warning are unchanged. The cache never writes the logs.
+
 ### Integration worktree (AGT-2832)
 
 Delivery merges do not run in the registered checkout. Studio derives one
@@ -254,6 +276,7 @@ excludes that rotation path, including when a legacy rotation was once tracked.
 - `taskType` - structural classification, one of `bug`, `feature`, or `chore` (default for legacy and technical work). Drives the small chip rendered on the kanban card and the type filter pill in the header. Legacy `user-story` values on disk are silently normalised to `feature` on read; no bulk re-write is performed.
 - `tags` - string array of workspace tag ids. The label and colour for each id come from `<workspace>/tags.json` served by `GET /api/tags`. The registry seeds seven default tags on first read (`ui-ux`, `performance`, `quality`, `architecture`, `security`, `docs`, `observability`), each carrying a `description` field that surfaces in tooltips and the filter dropdown. On boot, missing seed ids are merged into an existing registry by id; user-customised rows are never overwritten. Unknown ids on a job (registry entries that were soft-deleted) render as a faint ghost chip on the card.
 - `references` stores structured cross-references by stable key, for example `{ "dependsOn": ["CAR-3"] }`, written through `PUT /api/tasks/{id}/references`. **`dependsOn` is the scheduler-bearing waits-on relation.** A Ready card waits until each predecessor completes or its current delivery is contained in the successor's target branch. A newer pending delivery closes the edge again. Concept and research predecessors require completion by default; `{ "key": "CAR-3", "requiresCompletion": true }` selects that rule for another edge. `{ "key": "CAR-3", "releaseGate": true }` additionally requires a terminal predecessor with `"released": true`. Legacy string entries remain valid. Resolution is cross-project and archive-inclusive. Unknown task keys are allowed with a warning and hold the card; cycles are reported and hold the card. The derived `waitsOn.items` response names each edge's `fulfilled`, `requiresCompletion`, and `fulfillmentRule` alongside its target and release status, so the board can explain the active rule. Only `references` is persisted.
+- `operatorPark` - an operator park (AGT-4782): `{ "reason", "parkedAt", "parkedBy" }`, written by `POST /api/tasks/{id}/park` and removed by `POST /api/tasks/{id}/unpark`. While present, the remote claim scan and the local pickup skip the card in its lane; absent means not parked. An unreadable value holds the card until it is unparked. See [Operator park](../domains/tasks.md#operator-park).
 - `released` - explicit content approval for release-gated dependents. It defaults to `false` when absent and is written through `PUT /api/tasks/{id}/release` with `{ "released": true|false }`. Terminal lane movement never sets it implicitly; an operator or a dedicated release step must do so. The operator path is the detail-view References section, which offers the decision on the target card and inline on each waiting dependent (AGT-2709); every write appends one `task_released` timeline event carrying the deciding actor and the release-gated dependents it moves.
 - `commits[].supersededBySha` - exact replacement object created by a conflict-free platform rebase. The original commit remains as readable history but is excluded from integration completeness, while a new `commits[]` entry carries the replacement SHA and inherits the original producer attribution. This is independent from `supersededByAttempt`, which records a later authored delivery generation.
 - `integrationRecords` - append-only application bookkeeping for historical

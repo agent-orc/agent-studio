@@ -24,16 +24,7 @@
     "AGT-3715"
   ],
   "tags": [
-    "personas",
-    "orchestrator",
-    "operations",
-    "backups",
-    "security",
-    "magazine",
-    "importance",
-    "budgets",
-    "capabilities",
-    "grants"
+    "observation"
   ],
   "openDecisions": [
     {
@@ -162,18 +153,32 @@
       "question": "Is a persona the role descriptor itself, or an instance of a role?",
       "recommendation": "Role template plus persona instances; one role, many personas, each its own principal.",
       "rejectedOption": "One persona per descriptor; free personas without roles.",
-      "state": "pending",
+      "state": "decided",
       "ownerDecision": "Pending. Added by the Persona capabilities addendum on 10 November 2026.",
-      "resolved": "Answered on 2026-11-28 by the global personas concept accepted by the Owner (AGT-4377, AGT-W3473): a role has instances at installation, workspace or project scope, each with its own identity, charter revision, budget and grant."
+      "resolved": "Answered on 2026-11-28 by the global personas concept accepted by the Owner (AGT-4377, AGT-W3473): a role has instances at installation, workspace or project scope, each with its own identity, charter revision, budget and grant.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4377",
+        "AGT-W3473"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of the global personas concept (AGT-4377, AGT-W3473) on 2026-11-28; marked decided 2026-12-07"
     },
     {
       "id": "PT-D14",
       "question": "Where can a persona be assigned, and how does that map onto IAM scopes?",
       "recommendation": "Installation, workspace or project assignment; new IAM scope kind registry-workspace.",
       "rejectedOption": "Workspace only; project only with listed projects.",
-      "state": "pending",
+      "state": "decided",
       "ownerDecision": "Pending. Added by the Persona capabilities addendum on 10 November 2026.",
-      "resolved": "Answered in part on 2026-11-28 by the global personas concept (AGT-4377, AGT-W3473): personas are assigned at installation, workspace or project scope. How the scope maps onto access rights now follows the API token role and rights model (AGT-4747, AGT-4748)."
+      "resolved": "Answered in part on 2026-11-28 by the global personas concept (AGT-4377, AGT-W3473): personas are assigned at installation, workspace or project scope. How the scope maps onto access rights now follows the API token role and rights model (AGT-4747, AGT-4748).",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4377",
+        "AGT-W3473",
+        "AGT-4747",
+        "AGT-4748"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of the global personas concept (AGT-4377, AGT-W3473) on 2026-11-28; the mapping onto access rights follows the API token role and rights model (AGT-4747, AGT-4748); marked decided 2026-12-07"
     },
     {
       "id": "PT-D15",
@@ -582,5 +587,6 @@
       "reviewedBy": "AGT-4757",
       "note": "PT-1 to PT-12 are on develop (AGT-3594 to AGT-3605). PT-D13 and PT-D14 are answered by the global personas concept (AGT-W3473). PT-D15 to PT-D20 (capability catalogue, grants, bypass grants, triggers, persona log, enforcement) stay open and should be framed on the API token role and rights model of AGT-4747 and AGT-4748; step-up in PT-D1 is now an Owner-set level per operation."
     }
-  ]
+  ],
+  "taggingStatus": "tagged"
 }

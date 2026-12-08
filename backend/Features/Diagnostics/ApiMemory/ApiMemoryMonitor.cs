@@ -12,7 +12,8 @@ namespace AgentStudio.Diagnostics;
 /// <c>api-memory-pressure</c> warning with the largest long-lived owners from
 /// <see cref="MemoryFootprintCensus"/> and posts one installation-wide event
 /// to the operator feed. <c>GET /api/diagnostics/api-memory</c> serves the
-/// current reading, the peaks and the last crossing to Operations.
+/// current reading, the peaks, the last crossing and the directories the file
+/// watchers cover (AGT-4800) to Operations.
 /// </summary>
 public sealed class ApiMemoryMonitor : BackgroundService
 {
@@ -24,6 +25,9 @@ public sealed class ApiMemoryMonitor : BackgroundService
     private readonly Func<ApiMemorySample> _sample;
     private readonly Func<IReadOnlyList<ApiMemoryConsumer>> _consumers;
     private readonly Func<ApiMemoryCrossing, CancellationToken, Task<bool>> _notify;
+    private readonly Func<IReadOnlyList<ApiCacheReading>> _caches;
+    private readonly Func<IReadOnlyList<BoundedCacheReading>> _boundedCaches;
+    private readonly Func<IReadOnlyList<FileWatchOwnerCount>> _fileWatches;
     private readonly DateTimeOffset _startedAt;
     private readonly Lock _gate = new();
     private ApiMemorySample? _latest;
@@ -39,12 +43,17 @@ public sealed class ApiMemoryMonitor : BackgroundService
         ILogger<ApiMemoryMonitor> logger,
         MemoryFootprintCensus census,
         AgentMessageBusBridge bus,
+        IServiceProvider services,
         TimeProvider? time = null)
         : this(logger, time, null, ReadSample,
             () => census.Take(TopConsumers).Largest
                 .Select(entry => new ApiMemoryConsumer(entry.Owner, entry.Field, entry.Items, entry.EstimatedBytes))
                 .ToList(),
-            bus.EmitApiMemoryPressureAsync)
+            bus.EmitApiMemoryPressureAsync,
+            // Resolved when a snapshot is read, not at construction, so the
+            // monitor's start with the host does not create the cache owners.
+            () => services.GetServices<IApiBudgetedCache>().SelectMany(cache => cache.CacheReadings()).ToList(),
+            census.BoundedCaches)
     {
     }
 
@@ -54,14 +63,20 @@ public sealed class ApiMemoryMonitor : BackgroundService
         ApiMemoryThresholds? thresholds,
         Func<ApiMemorySample> sample,
         Func<IReadOnlyList<ApiMemoryConsumer>> consumers,
-        Func<ApiMemoryCrossing, CancellationToken, Task<bool>> notify)
+        Func<ApiMemoryCrossing, CancellationToken, Task<bool>> notify,
+        Func<IReadOnlyList<ApiCacheReading>>? caches = null,
+        Func<IReadOnlyList<BoundedCacheReading>>? boundedCaches = null,
+        Func<IReadOnlyList<FileWatchOwnerCount>>? fileWatches = null)
     {
         _logger = logger;
+        _fileWatches = fileWatches ?? FileWatchCensus.Snapshot;
         _time = time ?? TimeProvider.System;
         _thresholds = thresholds ?? ApiMemoryThresholds.Default;
         _sample = sample;
         _consumers = consumers;
         _notify = notify;
+        _caches = caches ?? (() => []);
+        _boundedCaches = boundedCaches ?? (() => []);
         _startedAt = _time.GetUtcNow();
         _checkedAt = _startedAt;
     }
@@ -142,10 +157,12 @@ public sealed class ApiMemoryMonitor : BackgroundService
                 sample.LimitBytes, percent, sample.GcHeapBytes, top);
             _logger.LogWarning(
                 "api-memory-pressure level={Level} percent={Percent} usedMiB={UsedMiB} limitMiB={LimitMiB} limitSource={LimitSource} "
-                    + "gcHeapMiB={GcHeapMiB} gcCommittedMiB={GcCommittedMiB} containerMiB={ContainerMiB} top={Top}",
+                    + "gcHeapMiB={GcHeapMiB} gcCommittedMiB={GcCommittedMiB} containerMiB={ContainerMiB} "
+                    + "watchedDirectories={WatchedDirectories} top={Top}",
                 crossing.Level, percent, sample.UsedBytes / 1048576, sample.LimitBytes / 1048576, sample.LimitSource,
                 sample.GcHeapBytes / 1048576, sample.GcCommittedBytes / 1048576,
                 sample.ContainerUsedBytes is { } container ? (container / 1048576).ToString(CultureInfo.InvariantCulture) : "n/a",
+                ReadFileWatches().WatchedDirectories,
                 string.Join("; ", top.Select(entry => string.Create(CultureInfo.InvariantCulture,
                     $"{entry.Owner}.{entry.Field} items={entry.Items} est={entry.EstimatedBytes / 1048576.0:F1}MiB"))));
             lock (_gate)
@@ -169,6 +186,22 @@ public sealed class ApiMemoryMonitor : BackgroundService
 
     public ApiMemorySnapshot Snapshot()
     {
+        var fileWatches = ReadFileWatches();
+        // Read outside the gate: each cache takes its own lock.
+        ApiMemoryCaches caches;
+        try { caches = ApiMemoryCaches.Of(_caches()); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "api-memory cache reading failed");
+            caches = ApiMemoryCaches.Empty;
+        }
+        IReadOnlyList<BoundedCacheReading> boundedCaches;
+        try { boundedCaches = _boundedCaches(); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "api-memory bounded cache reading failed");
+            boundedCaches = [];
+        }
         lock (_gate)
         {
             var sample = _latest ?? new ApiMemorySample(0, 0, "unread", 0, 0, null);
@@ -191,7 +224,20 @@ public sealed class ApiMemoryMonitor : BackgroundService
                 _peakAt,
                 _startupPeakBytes,
                 (int)_thresholds.StartupWindow.TotalMinutes,
-                _lastCrossing);
+                _lastCrossing,
+                caches,
+                boundedCaches,
+                fileWatches);
+        }
+    }
+
+    private ApiFileWatchSummary ReadFileWatches()
+    {
+        try { return ApiFileWatchSummary.From(_fileWatches()); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "api-memory file watch census failed");
+            return ApiFileWatchSummary.From([]);
         }
     }
 

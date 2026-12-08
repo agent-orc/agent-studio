@@ -62,7 +62,13 @@
       "id": "D1",
       "question": "Wie heissen Werkzeug und Plattform, und wie heisst das Repo?",
       "recommendation": "Agent Studio = Werkzeug, Agent Orchestrator = Plattform; Repo bleibt.",
-      "rejectedOption": "Eigener Plattformname neben Agent Orchestrator."
+      "rejectedOption": "Eigener Plattformname neben Agent Orchestrator.",
+      "status": "superseded",
+      "superseded": "Superseded by the Owner line of one application: Agent Studio is the one product with areas for deploy and operations, there is no separate platform name, and the repository agent-orc/agent-studio stays.",
+      "supersededBy": [
+        "AGT-4757"
+      ],
+      "decisionNote": "superseded; marked 2026-12-07"
     },
     {
       "id": "D3",
@@ -82,7 +88,14 @@
       "id": "D5",
       "question": "Welche Vanilla-Plattformen zuerst?",
       "recommendation": "V1 und V2.",
-      "rejectedOption": "Alle vier gleichzeitig."
+      "rejectedOption": "Alle vier gleichzeitig.",
+      "status": "superseded",
+      "superseded": "Superseded by the k3s execution platform decision of 2026-12-06 (AGT-W3479, AGT-4731): the vanilla platforms V1 to V4 were hosts on KORI and cloud VMs; hosted applications now run in the k3s cluster.",
+      "supersededBy": [
+        "AGT-W3479",
+        "AGT-4731"
+      ],
+      "decisionNote": "superseded; marked 2026-12-07"
     },
     {
       "id": "D6",
@@ -178,5 +191,9 @@
       "reviewedBy": "AGT-4757",
       "note": "Historical lifecycle concept of 16.10.2026. Project start, environments, releases, quotas, preview and product role are built; the platform view continues in AGT-W81 and AGT-W82. D3, D4, D6 and D15 (V1 VM on KORI, order versus dynamic placement, kori-docker memory, own Studio VM) are replaced by the k3s decision of 06.12.2026 (AGT-W3479, AGT-4731). The scenario run AGT-3178 and the vanilla platforms V1 to V4 were not found on develop."
     }
-  ]
+  ],
+  "tags": [
+    "delivery-chain"
+  ],
+  "taggingStatus": "tagged"
 }

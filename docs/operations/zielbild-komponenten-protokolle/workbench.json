@@ -50,5 +50,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Absorbed into the North star history (AGT-2798). The OrchestratorApi-as-Task-Server and agent-host role cut is replaced by the five roles of AGT-W14 and the any-host decision of 28.11.2026; deploy of Task Server, agent-host and Studio is replaced by the k3s platform (AGT-W3479, AGT-4731) where deploy, operations and access are areas of the one application."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "architecture"
+  ],
+  "taggingStatus": "tagged"
 }

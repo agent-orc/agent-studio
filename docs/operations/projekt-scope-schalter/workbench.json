@@ -55,5 +55,10 @@
       "reviewedBy": "AGT-2897",
       "note": "AGT-W60 owns D5a-D5c; develop retains the project picker and the tab-driven activeProjects effect, so the scope decision remains open."
     }
-  ]
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -81,6 +81,12 @@ public sealed class MemoryFootprintCensus
             }
         }
 
+        // AGT-4799: a bounded cache reports its own entries and bytes; the
+        // reflection walk cannot count a cache that is not a collection.
+        foreach (var reading in BoundedCaches(singletons))
+            entries.Add(new MemoryFootprintEntry(reading.Owner, reading.Cache, BoundedCacheType,
+                reading.Entries, reading.EstimatedBytes));
+
         var info = GC.GetGCMemoryInfo();
         var gen2 = info.GenerationInfo.Length > 2 ? info.GenerationInfo[2].SizeAfterBytes : 0;
         return new MemoryFootprintReport(
@@ -96,6 +102,33 @@ public sealed class MemoryFootprintCensus
                 .ThenByDescending(e => e.Items)
                 .Take(Math.Max(1, top))
                 .ToList());
+    }
+
+    /// <summary>Collection type of census entries that a bounded cache reported itself.</summary>
+    public const string BoundedCacheType = "bounded-cache";
+
+    /// <summary>
+    /// The readings of every bounded cache held by a singleton the container
+    /// already created (AGT-4799). Never creates a service; an owner whose
+    /// reading throws is skipped.
+    /// </summary>
+    public IReadOnlyList<BoundedCacheReading> BoundedCaches() => BoundedCaches(ResolvedSingletons(_services));
+
+    private static List<BoundedCacheReading> BoundedCaches(IReadOnlyList<object?>? singletons)
+    {
+        var readings = new List<BoundedCacheReading>();
+        if (singletons is null) return readings;
+        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        foreach (var owner in singletons)
+        {
+            if (owner is not IBoundedCacheOwner caches || !seen.Add(owner)) continue;
+            try { readings.AddRange(caches.BoundedCaches()); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                SilentCatch.Note(ex, "MemoryFootprintCensus: bounded cache reading failed");
+            }
+        }
+        return readings;
     }
 
     private static void Add(

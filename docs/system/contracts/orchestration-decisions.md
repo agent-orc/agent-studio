@@ -119,11 +119,12 @@ decision of 15.10.2026 keeps the per-transition switch as the single selector
 of who decides: every profile defaults to `Monolith`, and with `Monolith`
 selected the monolith decides in process through this library; no host forces
 a mode. The run-liveness, stale-progress, steer-timeout, timeout-salvage,
-gate-environment-retry, delivery-chain, cause-breaker, intake-routing and
-acceptance-rail rules live here (`RunLivenessPolicy`, `StaleProgressPolicy`,
+gate-environment-retry, delivery-chain, cause-breaker, intake-routing,
+acceptance-rail and brief-check-routing rules live here (`RunLivenessPolicy`, `StaleProgressPolicy`,
 `SteerTimeoutPolicy`, `RunTimeoutSalvageContinuationPolicy`,
 `GateEnvironmentRetryPolicy`, `GateCancellationPolicy`, `DeliveryChainPolicy`, `CauseBreakerClosePolicy`,
-`IntakeRoutingPolicy`, `AcceptanceRailDecisionPolicy`). `AiOperatorDecisionPolicy`
+`IntakeRoutingPolicy`, `AcceptanceRailDecisionPolicy`, `BriefCheckRoutingPolicy`; see
+[Brief check before Ready](brief-check.md)). `AiOperatorDecisionPolicy`
 is the AI Operator role of AGT-W73 O1 A: it selects the decider's policy,
 classifies the effect with an autonomy class, and limits it (A0 and A1 act, A2
 becomes a proposal, A3 is asked of a person). The monolith submits frozen facts
@@ -494,6 +495,9 @@ receipt only after the move succeeded; a failed move withdraws it. Each
 comparison counts an occurrence once; a receipt replay and the recovery service
 compare every shadow occurrence that holds both receipts, so a comparison lost
 between saving a receipt and comparing it still resets the matching streak.
+A recovery or switch pass applies its comparisons with one read and at most
+one atomic write of the journal, and reads nothing when every comparison is
+already recorded in the unchanged journal file (AGT-4794).
 The recovery service also resolves a shadow occurrence without a monolith
 receipt from the card's current lane: a card in its source lane is still
 deciding, a saved intent whose target lane the card reached is compared, and

@@ -59,6 +59,14 @@ describe('AccessOperatorApprovalsComponent', () => {
     expect(byTestId('access-approval-reason-apr_web')?.textContent).toBe('Not stated');
   });
 
+  it('names the confirmation level of each waiting request; a request without one reads as second factor', () => {
+    approvals.approvals.update(list => list.map(item => item.id === 'apr_wait' ? { ...item, level: 'click' as const } : item));
+    fixture.detectChanges();
+    expect(byTestId('access-approval-level-apr_wait')?.textContent).toBe('Click');
+    expect(byTestId('access-approval-level-apr_wait')?.getAttribute('data-level')).toBe('click');
+    expect(byTestId('access-approval-level-apr_web')?.textContent).toBe('Second factor');
+  });
+
   it('marks content sources as untrusted and the owner chat as trusted', () => {
     expect(byTestId('access-approval-source-apr_web')?.getAttribute('data-tone')).toBe('untrusted');
     expect(byTestId('access-approval-source-apr_web')?.textContent).toBe('Web page');
@@ -72,22 +80,88 @@ describe('AccessOperatorApprovalsComponent', () => {
     expect(byTestId('access-approval-apr_wait')?.getAttribute('data-focused')).toBeNull();
   });
 
-  it('approves the selected request with the entered note', async () => {
+  it('confirms a click request with the entered note and no second factor', async () => {
+    approvals.approvals.update(list => list.map(item => item.id === 'apr_wait' ? { ...item, level: 'click' as const } : item));
+    fixture.detectChanges();
     const note = byTestId<HTMLInputElement>('access-approval-note-apr_wait')!;
     note.value = 'Duplicate confirmed';
     note.dispatchEvent(new Event('input'));
     fixture.detectChanges();
-    byTestId<HTMLButtonElement>('access-approval-approve-apr_wait')!.click();
+    const confirm = byTestId<HTMLButtonElement>('access-approval-approve-apr_wait')!;
+    expect(confirm.textContent!.trim()).toBe('Confirm');
+    confirm.click();
     await fixture.whenStable();
     fixture.detectChanges();
     expect(approvals.decide).toHaveBeenCalledWith('apr_wait', 'approve', 'Duplicate confirmed');
-    expect(byTestId<HTMLInputElement>('access-approval-code')?.value).toBe('');
+    expect(byTestId('access-approvals-awaiting')).toBeNull();
   });
 
-  it('submits rejection without opening a passkey prompt', async () => {
-    byTestId<HTMLButtonElement>('access-approval-reject-apr_web')!.click();
+  it('asks for the second factor when a second-factor request is denied, and denies it once verified', async () => {
+    const deny = byTestId<HTMLButtonElement>('access-approval-reject-apr_web')!;
+    expect(deny.textContent!.trim()).toBe('Deny');
+    deny.click();
     await fixture.whenStable();
-    expect(approvals.decide).toHaveBeenCalledWith('apr_web', 'reject', '');
+    fixture.detectChanges();
+    expect(approvals.decide).not.toHaveBeenCalled();
+    expect(byTestId('access-approvals-awaiting')?.textContent).toContain('Enter your second factor below to deny Change secrets.');
+
+    fixture.componentInstance.onVerified();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(approvals.decide).toHaveBeenCalledExactlyOnceWith('apr_web', 'reject', '');
+    expect(byTestId('access-approvals-awaiting')).toBeNull();
+  });
+
+  it('confirms several selected requests with one second factor and one decision', async () => {
+    const confirmSelected = byTestId<HTMLButtonElement>('access-approvals-confirm-selected')!;
+    expect(confirmSelected.disabled).toBe(true);
+    expect(byTestId('access-approvals-bar-hint')?.textContent).toBe('Select requests to confirm or deny several at once.');
+
+    byTestId<HTMLInputElement>('access-approvals-select-all')!.click();
+    fixture.detectChanges();
+    expect(byTestId<HTMLInputElement>('access-approval-select-apr_wait')!.checked).toBe(true);
+    expect(byTestId<HTMLInputElement>('access-approval-select-apr_web')!.checked).toBe(true);
+    expect(confirmSelected.disabled).toBe(false);
+    expect(confirmSelected.textContent!.trim()).toBe('Confirm 2 selected');
+    expect(byTestId('access-approvals-bar-hint')?.textContent).toBe('2 selected. One second factor confirms or denies all of them.');
+    const note = byTestId<HTMLInputElement>('access-approval-note-apr_web')!;
+    note.value = 'Rotation agreed';
+    note.dispatchEvent(new Event('input'));
+
+    confirmSelected.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(approvals.decideMany).not.toHaveBeenCalled();
+    expect(byTestId('access-approvals-awaiting')?.textContent).toContain('to confirm 2 requests');
+
+    fixture.componentInstance.onVerified();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(approvals.decideMany).toHaveBeenCalledExactlyOnceWith(
+      [{ id: 'apr_wait', note: '' }, { id: 'apr_web', note: 'Rotation agreed' }], 'approve');
+    expect(approvals.decide).not.toHaveBeenCalled();
+    // The step-up was spent: the next second-factor decision asks again.
+    expect(fixture.componentInstance.factorFresh()).toBe(false);
+    expect(fixture.componentInstance.selected().size).toBe(0);
+  });
+
+  it('confirms selected click requests at once and names why the buttons wait', async () => {
+    approvals.approvals.update(list => list.map(item => item.state === 'pending' ? { ...item, level: 'click' as const } : item));
+    fixture.detectChanges();
+    byTestId<HTMLInputElement>('access-approval-select-apr_wait')!.click();
+    byTestId<HTMLInputElement>('access-approval-select-apr_web')!.click();
+    fixture.detectChanges();
+    expect(byTestId('access-approvals-bar-hint')?.textContent).toBe('2 selected, all at level Click: no second factor is needed.');
+    byTestId<HTMLButtonElement>('access-approvals-deny-selected')!.click();
+    await fixture.whenStable();
+    expect(approvals.decideMany).toHaveBeenCalledExactlyOnceWith([{ id: 'apr_wait', note: '' }, { id: 'apr_web', note: '' }], 'reject');
+
+    approvals.state.set('loading');
+    approvals.canDecide.set(false);
+    fixture.detectChanges();
+    expect(byTestId<HTMLButtonElement>('access-approval-approve-apr_wait')!.disabled).toBe(true);
+    expect(byTestId('access-approval-apr_wait')!.textContent).toContain('Checking the current request state…');
+    expect(byTestId('access-approvals-bar-hint')?.textContent).toBe('Checking the current request state…');
   });
 
   it('keeps decided requests in a quiet history with their result', () => {
@@ -104,7 +178,7 @@ describe('AccessOperatorApprovalsComponent', () => {
     window.location.hash = '#/workspace/settings/access?approval=apr_done';
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     fixture.detectChanges();
-    expect(byTestId('access-approvals-empty')).not.toBeNull();
+    expect(byTestId('access-approvals-empty')?.textContent).toContain('raise its level under Confirmation levels');
     expect(byTestId('access-approval-code')).toBeNull();
     expect(byTestId('access-approval-linked')?.textContent).toContain('rejected: Delete data, Not needed');
   });

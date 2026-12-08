@@ -58,7 +58,8 @@ public sealed class OperatorKillSwitch(
         {
             Id = "kill_" + Guid.NewGuid().ToString("N"), Kind = OperatorKillKinds.All, Trigger = trigger, Actor = actor.Actor,
             Reason = reason, At = ended.At, OperatorAgentIds = ended.OperatorAgentIds, SessionIds = ended.SessionIds,
-            StandingGrantIds = ended.StandingGrantIds, ApprovalIds = ended.ApprovalIds, AllOperators = true, RequestId = requestId,
+            StandingGrantIds = ended.StandingGrantIds, ApprovalIds = ended.ApprovalIds, ApiTokenIds = ended.ApiTokenIds,
+            AllOperators = true, RequestId = requestId,
             OperationsServer = new OperatorKillPropagation(revocation.Configured
                 ? OperatorKillPropagationStates.Pending : OperatorKillPropagationStates.NotConfigured),
         };
@@ -172,12 +173,13 @@ public sealed class OperatorKillSwitch(
         else
         {
             var enforced = store.EnforceOperatorKill(request.RequestedAt);
-            if (enforced.OperatorAgentIds.Count > 0)
+            if (enforced.OperatorAgentIds.Count > 0 || enforced.ApiTokenIds.Count > 0)
                 store.AppendOperatorKillAudit(OperatorKillActors.OutOfBand, OperatorKillEvents.Enforced, "ok", "operator-agents:all",
                     new
                     {
                         killId = record.Id, requestId = request.Id, operatorAgentIds = enforced.OperatorAgentIds,
                         sessionIds = enforced.SessionIds, standingGrantIds = enforced.StandingGrantIds, approvalIds = enforced.ApprovalIds,
+                        apiTokenIds = enforced.ApiTokenIds,
                     });
         }
         if (removeLatch) File.Delete(store.OperatorKillRequestPath);
@@ -268,7 +270,8 @@ public sealed class OperatorKillSwitch(
     private static object AuditDetails(OperatorKillRecord record) => new
     {
         killId = record.Id, record.Kind, record.Trigger, record.Reason, record.OperatorAgentIds, record.SessionIds,
-        record.StandingGrantIds, record.ApprovalIds, record.AllOperators, record.RequestId, operationsServer = record.OperationsServer.State,
+        record.StandingGrantIds, record.ApprovalIds, record.ApiTokenIds, record.AllOperators, record.RequestId,
+        operationsServer = record.OperationsServer.State,
     };
 
     private static string? NormalizeReason(string? reason)

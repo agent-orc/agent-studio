@@ -471,6 +471,12 @@ When placement sends a due window back to coding capacity, an active local
 nightly yields its slot. The next poll handles windows before recovering the
 nightly from its journal. Placement on a connected gate lets the nightly
 continue.
+A failed envelope canary or a host report of an unavailable worker envelope
+makes the entire receipt inconclusive. Triage records the reason without
+starting a repair or stopping integration. Planning rechecks historical
+line stops against their retained receipt evidence and withdraws stops based
+only on runs without the reference envelope.
+
 See the [after-merge API contract](../contracts/post-merge-api.md).
 The window still closes on its merge-count
 or age threshold. The fallback runs sequentially inside the existing worker
@@ -1592,7 +1598,11 @@ A merge that meets another delivery's handoff on its ref is refused with
 `gate-interrupted` and a reason that starts with `Integration handoff hold:` and
 names the handoff owner, fence and evidence file. Nothing is merged and no
 failure intervention is raised. The gate-environment ladder replays the same
-reviewed delivery, and Retry integration offers the same replay.
+reviewed delivery, and Retry integration offers the same replay. Such a refused
+merge waits like a queued delivery (AGT-4805): the ladder replays it on the
+first rung's timing with the receipt source `handoff-hold`, spends no rung and
+no gate host budget, and never parks it. A card is therefore never escalated
+because another card's publication holds the ref.
 
 ## Exact-SHA gate verdict cache
 
@@ -2743,7 +2753,9 @@ See [auto-tag apply recovery](areas-and-tags.md#auto-tag-apply-recovery).
   The report records `rejected-source-missing`
   with the missing path, and each appended block records its project,
   repository, and source verification mode. The step is default-on and can be
-  disabled through the normal per-project `PipelineSteps` convention.
+  disabled through the normal per-project `PipelineSteps` convention. See
+  [mandatory prompt rules](#mandatory-prompt-rules) for the versioned launch
+  instructions that have a separate allowance.
 - `backend/Features/Pipeline/PipelineStepEconomyAdvisor.cs`: opt-in automated
   recommendation layer for cheap pipeline work. It passes only live-discovered
   Spark candidates to `IModelEconomyAdvisor`, preserves explicit step pins, and
@@ -3226,7 +3238,12 @@ comparison before Quality Studio's verdict contract can decide a review.
   pinned commit. Command lists retain command order and verification coverage.
   [Stage fields and precedence](../../operations/setup/onboard-a-project.md#declare-gate-stage-resources)
   and [host admission and receipts](../../operations/remote-hosts.md#gate-stage-memory-agt-4698)
-  describe the contract and the central fallback retained during rollout.
+  describe the contract.
+- AGT-4721: the Studio declares its gate stage resources in
+  `.agent-studio/project.yml`. `GateHostMemory` and `BuildTestGateRunner` no
+  longer classify frontend builds or .NET tests and no longer inject
+  `GOMEMLIMIT`; narrowed invocations inherit the stage of the command they
+  narrow, and undeclared commands take the 1 GiB shared default.
 - AGT-2827: a project's build profile or a review pipeline-step edit only
   reaches a ReviewAttempt that is still queued (`Pending`, unclaimed) for that
   project - `AttemptAuthorityService.ReplanPendingReview`, driven by
@@ -3350,6 +3367,8 @@ comparison before Quality Studio's verdict contract can decide a review.
   website-hardwired): target project, relevance question, and spawn lane come from
   `ProjectSettings.TaskSpawner`. Driven from `ReviewDecisionOrchestrator`
   (`RunTaskSpawnerPostStepAsync`); template `prompts/runtime/task-spawner-relevance.md`.
+  The prompt ends with the target project's [card-writing guide](../contracts/card-writing-guide.md),
+  and an optional `### SPAWN_SUMMARY` reply section becomes the card summary.
 - `backend/Features/Pipeline/AgentsWikiSyncPostStepRunner.cs`: the opt-in
   `post-agents-wiki-sync` step (AGT-1782). Deterministic (no LLM): it keeps the
   AGENTS.md -> wiki pointers for a set of designated topics consistent (no dead /
@@ -4244,6 +4263,20 @@ operator changes cause the step to fail before its writer runs.
   `integration-history-attribution-v3.json`, 14-day window) applies the same
   rule to escalated passing reviews, so AGT-3820, AGT-3905 and AGT-3914 return
   to Auto Review without a coding run.
+- AGT-4812: an integration repair card (`creationSource`
+  `integration-conflict-repair:`, linked by `integration-conflict-ownership.original.json`)
+  starts from the repaired card's result. A repair round that adds nothing
+  delivers the repaired card's commits plus the runner's develop merge. Under
+  the continuation rule a non-merge commit may then name the repair card or
+  the one linked repaired card; any other key is still rejected, and each
+  merge parent must still be on the integration branch. Completion, the
+  integration-history repair sweep and `merge-into-develop` apply this rule.
+  When the repair integrates, `merge-into-develop` also adds those commits
+  (the ancestors of the repaired card's reviewed result) to the repaired
+  card's `commits[]` if they are missing there, so that card reads integrated
+  once the repair is published. Before AGT-4812 the delivery was refused with
+  `reviewed-attribution-pending` (AGT-4810 for AGT-4746 and AGT-4811 for
+  AGT-4797 on 8 December 2026).
 - `post-orchestrator-review` is an early completeness gate. It must never render
   as a final verdict.
 - `post-orchestrator-decision` is the single final orchestrator verdict.
@@ -4502,6 +4535,31 @@ operator changes cause the step to fail before its writer runs.
     the integrated Dossier, promotion records the accepted state on that
     placed copy; a complete checkout Dossier uses the managed repository
     mutation path (AGT-3670).
+  - Small story (Owner decision E7, 2026-12-07): a concept whose result is a
+    single UI wish with at most five cards and no open decision is a card
+    with an attached page, not a Dossier. The run changes no repository file
+    and writes `results/small-story.json` (`title`, `summary`, `page`, and
+    one to five `cards` in the `implementationTasks` item shape) plus the
+    self-contained page it names under `results/`. The rule and its
+    threshold live in one section of `prompts/runtime/mode-framing-concept.md`;
+    `ConceptSmallStoryContract.MaxCards` holds the same number. Placement
+    takes this path only when the delivery's diff against the integration
+    line is empty and the declaration exists; a delivery that changes the
+    repository is always a Dossier delivery. An invalid declaration (no
+    page, no card, more than five cards, or a decision card) is refused as
+    `concept-dossier-rejected` before the merge. After the no-op merge,
+    placement writes the no-dossier record with reason `small story` and the
+    attached page (`.metadata/concept-dossier-closure.json`), records the
+    placement row as `small-story-attached`, and creates the cards through
+    `ConceptPromotionService.PromoteSmallStory`: coding cards in Preparation,
+    related to the concept card, with `dependsOn` edges from the card ids,
+    recorded in the same promotion ledger, so Retry integration creates no
+    second set. The card then waits for sight review with the
+    `concept-sight-review` marker. `TaskInfo.ConceptDossier.attachedPage`
+    carries the page, and the card detail's concept notice shows it in a
+    sandboxed frame. The concept-fit review receives the declaration and the
+    page as its material instead of a Dossier. Existing story Dossiers stay
+    as they are.
   - A concept delivery never joins a batch, so it always takes this
     per-delivery merge.
   - A new `workbench.json` without a document key gets one in the integration
@@ -5045,10 +5103,13 @@ every gate path:
 - Review checks the file first. Right after the completion gate,
   `ProjectDefinitionGate` reads `project.yml` at the exact subject SHA through
   git and validates it, including the existence of every referenced file. An
-  invalid file reissues the card to its agent with one finding per issue,
-  within the shared reissue budget, before the build gate or any review aspect
-  runs. A delivery without the file, or a subject git cannot read, passes this
-  check; the build gate stays the backstop.
+  invalid file reissues the card within the shared budget, with one finding per
+  issue. Unsupported fields, schema versions and required reader capabilities
+  immediately park the card as `project-definition-incompatible`. The finding
+  directs the operator to integrate and deploy platform support before delivering
+  the definition. The build gate checks compatibility before planning commands
+  or reusing verdicts. Publication checks changed definitions against the
+  [deployed runner and gate readers](../contracts/runtime-assets.md#integration-publication).
 
 ## Project deployment definition (P1)
 
@@ -5794,3 +5855,79 @@ train compile) is not a gate run. A delivery that reached a stage whose events
 carry no duration, as rows written before these fields existed do, is listed
 under that stage's `unknown` and stays out of its percentiles. Batch
 publications write no `push-finished` per member, so their push is unknown.
+
+## Mandatory prompt rules
+
+The local task runner and the backend remote-claim endpoint pass the resolved
+launch CLI and card mode to `pre-prompt-enrichment`. The step uses the existing
+mode framing after the authored brief and its summary. The selected rules are
+mandatory project policy. They remain active when project enrichment is
+disabled or legacy context selection fails. Existing task instructions and
+repository guardrails retain their authority.
+
+- Platform defaults ship as embedded resources under
+  [backend/Policies/prompt-rules](../../../backend/Policies/prompt-rules). The
+  backend validates its required default catalogue at startup.
+- Projects publish one UTF-8 Markdown file per block directly under
+  `.agent-studio/prompt-rules/` in their configured repository. This directory
+  is independent of `.agent-studio/project.yml`. Repository paths containing
+  symbolic links are excluded. The standalone v1 Task Server claim plane
+  does not invoke this backend enrichment step.
+- Platform ids are reserved. Platform rules are considered first in catalogue
+  order, followed by project files in ordinal filename order. A heading
+  already present in the brief, including its legacy parenthetical attribution,
+  skips that rule with `already-in-brief`. An optional `legacyHeading` also
+  matches a prior inline section that supplied the same instructions.
+- The rule set has a separate allowance of 12,000 rendered characters. The
+  optional context keeps its 6,000-character and two-block limits. A project
+  block that exceeds the remaining rule allowance is skipped with
+  `rule-character-limit`. A malformed block produces
+  `invalid-project-rule`; an id reserved by the platform produces
+  `duplicate-id`. Both decisions appear with a typed warning and allow launch.
+
+Between two `---` lines, write a JSON metadata object with `schemaVersion` set
+to `1`. Then write the instruction body in Markdown. The `id` must match the
+filename without `.md` and use lowercase letters, digits and hyphens. Use a
+`MAJOR.MINOR.PATCH` version. The `appliesTo.cli` and `appliesTo.mode` arrays
+both have to match. Use `["*"]` for all values, or list the lowercase CLI or
+mode ids. An optional `appliesTo.role` array (value `card-author`) selects the
+rule for prompts outside a task launch, such as persona runs and the task
+spawner; task launches ignore it. The file limit is 16,384 UTF-8 bytes.
+
+A platform rule with `"projectAddition": true` accepts a project file with
+its own id as an addition instead of rejecting it as `duplicate-id`. The
+addition carries only `schemaVersion`, `id` and `version`; its body follows
+the default body, and its receipt has source `project` and reason
+`project-addition`. The [card-writing guide](../contracts/card-writing-guide.md)
+is the only such rule today.
+
+For example, `.agent-studio/prompt-rules/check-fixtures.md` could contain:
+
+```markdown
+---
+{
+  "schemaVersion": 1,
+  "id": "check-fixtures",
+  "version": "1.0.0",
+  "heading": "Check the fixtures",
+  "appliesTo": { "cli": ["*"], "mode": ["coding"] }
+}
+---
+Check the fixture inventory before publishing a delivery.
+```
+
+Update a project block through an ordinary project card. Keep its id and
+filename and bump its version with every content or selector change. Use a
+patch for clarifications, a minor for compatible additions, and a major for
+changes to required workflow or applicability. The same convention applies to
+shipped defaults. Adding a platform default also registers its id in the
+required catalogue.
+
+The Task tab shows the latest `enrichment-report.json`. Its `ruleBlocks`
+entries carry the id, version, source (`platform-default` or `project`),
+source path, SHA-256 of the file bytes, decision (`included` or `skipped`) and
+reason. For an invalid file, metadata or its digest can be unavailable.
+`ruleWarnings` carries a code, source path and message. A pre-step execution
+links to its own report in `intake/enrichment-reports/` so prior runs retain
+their recorded versions in pipeline history. Older reports load with empty
+rule lists.

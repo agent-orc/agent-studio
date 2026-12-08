@@ -171,12 +171,10 @@ public sealed record ReviewPlanDto(
     string? TestLevel = null,
     string? TestSelectionDigest = null,
     /// <summary>
-    /// Terminal ReviewInfra attempts of the same ReviewSubject whose passed
-    /// deterministic verify results this attempt may reuse instead of
-    /// re-executing (AGT-2841). Only the executor can tell whether a stored
-    /// result still matches the command line and its own toolchain, so this
-    /// names the eligible source attempts and never a result. Null or empty
-    /// means every command runs.
+    /// Terminal ReviewInfra attempts of the same ReviewSubject (AGT-2841). Kept
+    /// for wire compatibility: since AGT-4099 no result of that chain is
+    /// reused through this list, and since AGT-4753 candidate results are
+    /// reused only from Task Server verification receipts keyed by tree.
     /// </summary>
     IReadOnlyList<string>? VerifyReuseFromAttemptIds = null,
     // AGT-3077: sealed from the project's repository visibility. A private
@@ -344,7 +342,36 @@ public sealed record ReviewClaimResponse(
     // AGT-3840: capability keys the operator asked this executor to re-probe.
     IReadOnlyList<string>? ReprobeCapabilities = null,
     PhysicalHostGrant? PhysicalGrant = null,
-    RuntimeCapacitySettingsDto? RuntimeCapacity = null);
+    RuntimeCapacitySettingsDto? RuntimeCapacity = null,
+    // AGT-4803: why a review was given to, or held from, its own coding host.
+    ReviewHostPlacementDto? Placement = null);
+
+/// <summary>
+/// AGT-4803: the host placement verdict for one review on its coding host.
+/// <see cref="Reason"/> is one of <see cref="ReviewHostPlacementReasons"/>;
+/// <see cref="Detail"/> names the other hosts and the load facts behind it.
+/// </summary>
+public sealed record ReviewHostPlacementDto(
+    string Decision,
+    string Reason,
+    string Detail,
+    string CodingHostId,
+    DateTime? YieldingSince = null);
+
+/// <summary>AGT-4803: reason codes of a review host placement.</summary>
+public static class ReviewHostPlacementReasons
+{
+    /// <summary>The project requires another host; the coding host never reviews it.</summary>
+    public const string DifferentHostRequired = ReviewClaimEmptyReasons.DifferentHostRequired;
+    /// <summary>Another host can start it now: free slot, open admission, load below target.</summary>
+    public const string DifferentHostPreferred = ReviewClaimEmptyReasons.DifferentHostPreferred;
+    /// <summary>No other review host is fresh, open and has a free slot.</summary>
+    public const string NoOtherHost = "review-host-no-other-host";
+    /// <summary>Other hosts have a free slot, but every one is above its load target.</summary>
+    public const string OtherHostsLoaded = "review-host-other-hosts-loaded";
+    /// <summary>An idle other host did not claim the review within the preference wait.</summary>
+    public const string PreferenceExpired = "review-host-preference-expired";
+}
 
 /// <summary>Typed cause of an empty review claim (AGT-2987).</summary>
 public static class ReviewClaimEmptyReasons
@@ -377,20 +404,43 @@ public enum ReviewHostPlacementDecision
 
 public static class ReviewHostPlacementPolicy
 {
+    /// <summary>
+    /// AGT-4803: how long a preferred review waits for an idle other host
+    /// before its coding host takes it. An idle host claims on its next poll,
+    /// seconds after the review is queued, and a host that stops polling
+    /// leaves the alternatives after the two-minute heartbeat window. Five
+    /// minutes covers both with margin and bounds the cost of a wrong guess;
+    /// on 7 December 2026 the preference held reviews for three hours.
+    /// </summary>
+    public static readonly TimeSpan PreferenceWait = TimeSpan.FromMinutes(5);
+
+    /// <param name="hasIdleEligibleDifferentHost">
+    /// Another host can start the review now. AGT-4803: a host above its load
+    /// target does not count, even with a free slot.
+    /// </param>
+    /// <param name="preferenceExpired">
+    /// The review has yielded for longer than <see cref="PreferenceWait"/>
+    /// without the other host claiming it. Never lifts a required separation.
+    /// </param>
     public static ReviewHostPlacementDecision Decide(
         string? codingHostId,
         string reviewHostId,
         bool requireDifferentHost,
-        bool hasIdleEligibleDifferentHost)
+        bool hasIdleEligibleDifferentHost,
+        bool preferenceExpired = false)
     {
         if (string.IsNullOrWhiteSpace(codingHostId)
             || !string.Equals(codingHostId, reviewHostId, StringComparison.Ordinal))
             return ReviewHostPlacementDecision.Admit;
         if (requireDifferentHost) return ReviewHostPlacementDecision.WaitForRequiredHost;
-        return hasIdleEligibleDifferentHost
+        return hasIdleEligibleDifferentHost && !preferenceExpired
             ? ReviewHostPlacementDecision.YieldToOtherHost
             : ReviewHostPlacementDecision.Admit;
     }
+
+    /// <summary>Whether a review that first yielded at <paramref name="yieldingSince"/> may now stay on its coding host.</summary>
+    public static bool PreferenceExpired(DateTime? yieldingSince, DateTime nowUtc)
+        => yieldingSince is { } since && nowUtc - since >= PreferenceWait;
 }
 
 /// <summary>A pending attempt the claiming executor cannot take, and the keys it lacks.</summary>
@@ -545,8 +595,8 @@ public sealed record ReviewCommandEvidenceDto(
     IReadOnlyList<string>? InitialFailures = null,
     /// <summary>
     /// The earlier attempt whose passed result this candidate verify command
-    /// carries instead of executing again (AGT-2841). Null means the command
-    /// ran in this attempt.
+    /// carries instead of executing again (AGT-2841; since AGT-4753 from a
+    /// verification receipt). Null means the command ran in this attempt.
     /// </summary>
     string? VerifyReusedFromAttemptId = null,
     long VerifyReusedAgeSeconds = 0,
@@ -587,6 +637,13 @@ public sealed record ReviewCommandEvidenceDto(
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewMergedTestRunDto? MergedTestRun { get; init; }
+    /// <summary>
+    /// AGT-4753: the verification receipt key of a candidate tool command, and
+    /// for a command taken from a receipt, its source and original duration.
+    /// Null for commands outside receipt reuse.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewCommandVerifyReceiptDto? VerifyReceipt { get; init; }
 }
 
 /// <summary>The planned steps one combined test run covered, and the filter it ran with.</summary>
@@ -671,11 +728,11 @@ public static class ReviewBaselineReuse
 }
 
 /// <summary>
-/// One sentence for a passed candidate verify result that a ReviewInfra
-/// successor carried over from the failed attempt instead of executing again
-/// (AGT-2841). The executor's verdict summary, the Markdown grade, and the card
-/// review projection all read this, as they do for
-/// <see cref="ReviewBaselineReuse"/>.
+/// One sentence for a passed candidate verify result that a review took from
+/// a verification receipt of an earlier review attempt of the same tree
+/// instead of executing it again (AGT-2841, AGT-4753). The executor's verdict
+/// summary, the Markdown grade, and the card review projection all read this,
+/// as they do for <see cref="ReviewBaselineReuse"/>.
 /// </summary>
 public static class ReviewVerifyReuse
 {
@@ -984,6 +1041,9 @@ public sealed record ReviewReportRequest(
     public ReviewTargetMergeConflictDto? TargetMergeConflict { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewCostDto? Cost { get; init; }
+    /// <summary>AGT-4753: commands taken from verification receipts, minutes saved, and receipt conflicts.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewVerifyReuseSummaryDto? VerifyReuse { get; init; }
 }
 
 public sealed record ReviewTargetMergeConflictDto(string IntegrationTipSha, IReadOnlyList<string> Files)
