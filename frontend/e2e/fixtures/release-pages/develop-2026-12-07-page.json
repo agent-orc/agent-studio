@@ -1,0 +1,1506 @@
+{
+  "release": {
+    "releaseId": "rel-900dcff2ab3a",
+    "version": "develop 2026-12-07",
+    "commitSha": "900dcff2ab3a4b6668406661cc346f71c8d39877",
+    "channel": "develop",
+    "createdAtUtc": "2026-12-07T23:45:07Z"
+  },
+  "previous": {
+    "releaseId": "prev-2bc014b29da9",
+    "version": "develop 2026-12-06",
+    "commitSha": "2bc014b29da926e4125a6bbabd41f2aff954638a",
+    "channel": "develop",
+    "createdAtUtc": "2026-12-06T19:57:18Z"
+  },
+  "preview": true,
+  "liveIn": [],
+  "plans": [
+    {
+      "dossierPath": null,
+      "dossierId": null,
+      "title": "Without a plan",
+      "cards": [
+        {
+          "key": "AGT-4683",
+          "title": "Persona project-bus replay restores an occurrence\u0027s importance but not its scoring floor, so it can publish a score below the declared floor (follow-up of AGT-4592)",
+          "note": "Persona project-bus replay restores an occurrence\u0027s importance but not its scoring floor, so it can publish a score below the declared floor (follow-up of AGT-4592)",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4715",
+          "title": "Register the Steering persona and scoped grants",
+          "note": "Register the Steering persona and scoped grants",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4732",
+          "title": "studio-op on Windows: token file ACL check, robust signer pipe, no Windows-invalid paths in the repository",
+          "note": "studio-op on Windows: token file ACL check, robust signer pipe, no Windows-invalid paths in the repository",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4733",
+          "title": "studio-op: bind a credential to its Studio origin and make the loopback check exact",
+          "note": "studio-op: bind a credential to its Studio origin and make the loopback check exact",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4734",
+          "title": "studio-op: reliable exit codes, argument parsing, login config and watchers; docs and skill in line with the code",
+          "note": "studio-op: reliable exit codes, argument parsing, login config and watchers; docs and skill in line with the code",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4737",
+          "title": "Repair red develop: 962d4bf10feb910b",
+          "note": "Repair red develop: 962d4bf10feb910b",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4740",
+          "title": "Run time report: where coding, review and check time goes, with check timeouts, CPU seconds and host load",
+          "note": "Run time report: where coding, review and check time goes, with check timeouts, CPU seconds and host load",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4741",
+          "title": "Terminal sign-in confirmation: say that no operator agent exists, and why Confirm is disabled",
+          "note": "Terminal sign-in confirmation: say that no operator agent exists, and why Confirm is disabled",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4754",
+          "title": "Replace ESLint with Oxlint completely, with own plugins and an Angular template checker, proven by rule parity",
+          "note": "Replace ESLint with Oxlint completely, with own plugins and an Angular template checker, proven by rule parity",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4757",
+          "title": "Clean up the 111 Dossiers: status matches reality, superseded decisions marked, finished ones archived, one page with at most 15 open Owner questions",
+          "note": "Clean up the 111 Dossiers: status matches reality, superseded decisions marked, finished ones archived, one page with at most 15 open Owner questions",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4758",
+          "title": "Provision the runtime compatibility artifact directory in the networked deploy, so deliveries that change runtime assets can publish",
+          "note": "Provision the runtime compatibility artifact directory in the networked deploy, so deliveries that change runtime assets can publish",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4759",
+          "title": "Platform-owned commits on a stale local develop are never pushed: land them on the GitHub tip and repair existing ones",
+          "note": "Platform-owned commits on a stale local develop are never pushed: land them on the GitHub tip and repair existing ones",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4760",
+          "title": "Develop stop from an environment fault: owner lift, fresh run on the same tip, owner question despite old incidents, no post-merge claim without the reference envelope",
+          "note": "Develop stop from an environment fault: owner lift, fresh run on the same tip, owner question despite old incidents, no post-merge claim without the reference envelope",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4765",
+          "title": "Re-check the 7 findings of the August 2026 security audit against today\u2019s code",
+          "note": "Re-check the 7 findings of the August 2026 security audit against today\u2019s code",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4780",
+          "title": "studio-op queue, claims and why without a key: the Ready queue in dispatch order with one reason per card, and recent claim decisions per runner",
+          "note": "studio-op queue, claims and why without a key: the Ready queue in dispatch order with one reason per card, and recent claim decisions per runner",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4781",
+          "title": "studio-op hosts: runner identities by name with slots, load gate and model acceptance; claim load threshold as a central runner setting",
+          "note": "studio-op hosts: runner identities by name with slots, load gate and model acceptance; claim load threshold as a central runner setting",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4784",
+          "title": "Human co-author setting: every commit Studio or a runner writes for a project carries a Co-authored-by trailer, so the owner sees the work on the GitHub profile",
+          "note": "Human co-author setting: every commit Studio or a runner writes for a project carries a Co-authored-by trailer, so the owner sees the work on the GitHub profile",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4792",
+          "title": "Memory: overlap check without reading every task.json, and coding-capacity builds the comparison set once per project",
+          "note": "Memory: overlap check without reading every task.json, and coding-capacity builds the comparison set once per project",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4793",
+          "title": "Memory: attempt history from a byte-bounded per-card cache instead of re-parsing archive shards",
+          "note": "Memory: attempt history from a byte-bounded per-card cache instead of re-parsing archive shards",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4795",
+          "title": "Memory: host telemetry append-only instead of read and rewrite per heartbeat",
+          "note": "Memory: host telemetry append-only instead of read and rewrite per heartbeat",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4796",
+          "title": "Memory: timeline and orchestrator logs read only what is new",
+          "note": "Memory: timeline and orchestrator logs read only what is new",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4801",
+          "title": "Accept path: review projection without attempts for AGT-4744, accept --batch without a card key, and the override batch in studio-op.md",
+          "note": "Accept path: review projection without attempts for AGT-4744, accept --batch without a card key, and the override batch in studio-op.md",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4802",
+          "title": "Integration: rebase-attribution-failed rolls back a passing delivery without a logged cause and without an operator retry",
+          "note": "Integration: rebase-attribution-failed rolls back a passing delivery without a logged cause and without an operator retry",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4804",
+          "title": "Startup regression from AGT-4743: ArchiveRequestFactSource forces a blocking task index refresh before the first scan",
+          "note": "Startup regression from AGT-4743: ArchiveRequestFactSource forces a blocking task index refresh before the first scan",
+          "maintenance": false,
+          "edited": false
+        },
+        {
+          "key": "AGT-4805",
+          "title": "Runtime readers: adopted reviews keep the old host instance without release identity, and the held push stops the whole integration lane",
+          "note": "Runtime readers: adopted reviews keep the old host instance without release identity, and the held push stops the whole integration lane",
+          "maintenance": false,
+          "edited": false
+        }
+      ]
+    }
+  ],
+  "changes": {
+    "state": "ready",
+    "reason": null,
+    "documents": [
+      {
+        "group": "document",
+        "kind": "document",
+        "path": "docs/app/templates/article-document-v3-example.html",
+        "status": "added",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "app/templates/article-document-v3-example.html"
+      },
+      {
+        "group": "document",
+        "kind": "document",
+        "path": "docs/app/templates/article-document-v3.html",
+        "status": "added",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "app/templates/article-document-v3.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/codex-only-installation/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "codex-only-installation/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "document",
+        "path": "docs/concepts/cycle-time-stage-model.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "concepts/cycle-time-stage-model.md"
+      },
+      {
+        "group": "document",
+        "kind": "document",
+        "path": "docs/concepts/orchestrator-drive-to-conclusion.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "concepts/orchestrator-drive-to-conclusion.html"
+      },
+      {
+        "group": "document",
+        "kind": "document",
+        "path": "docs/concepts/platform-architecture/fencing-leases-and-authority.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "concepts/platform-architecture/fencing-leases-and-authority.md"
+      },
+      {
+        "group": "document",
+        "kind": "document",
+        "path": "docs/concepts/platform-architecture/rebase-merge-and-integration-invariants.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "concepts/platform-architecture/rebase-merge-and-integration-invariants.md"
+      },
+      {
+        "group": "document",
+        "kind": "document",
+        "path": "docs/concepts/task-integration-and-merge-workflow.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "concepts/task-integration-and-merge-workflow.md"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/credentials-and-logins/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "credentials-and-logins/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/deployment-dashboard-charts/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "deployment-dashboard-charts/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/deployment-structure-view/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "deployment-structure-view/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/deployment-structure-view/src/index.template.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "deployment-structure-view/src/index.template.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/dispatcher-personas/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "dispatcher-personas/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/docs-drift-audit-2026-09-29/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "docs-drift-audit-2026-09-29/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/dossier-review-round-2-2026-09/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "dossier-review-round-2-2026-09/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/dynamic-placement/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "dynamic-placement/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/economy-dial/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "economy-dial/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/execution-patterns/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "execution-patterns/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/execution-platform/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "execution-platform/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/fluid-capacity/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "fluid-capacity/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/git-facts-architecture/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "git-facts-architecture/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/global-personas/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "global-personas/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/header-usage-cockpit/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "header-usage-cockpit/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/integration-lane-throughput/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "integration-lane-throughput/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/live-structure-canvas/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "live-structure-canvas/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/merge-gate-economics/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "merge-gate-economics/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/model-call-ledger/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "model-call-ledger/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/model-routing-by-complexity/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "model-routing-by-complexity/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/model-selection-and-fallback/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "model-selection-and-fallback/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/README.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/README.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/api-memory.md",
+        "status": "added",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/api-memory.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/api-stalls.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/api-stalls.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/application-lifecycle/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/application-lifecycle/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/article-document-authoring.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/article-document-authoring.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/async-validation-staging-lane/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/async-validation-staging-lane/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/bereitstellung/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/bereitstellung/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/board-statusmodell-ist-soll/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/board-statusmodell-ist-soll/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/concept-pipeline/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/concept-pipeline/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/decision-cards/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/decision-cards/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/deck-icon-exploration/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/deck-icon-exploration/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/delivery-chain/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/delivery-chain/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/deploy-drain-procedure.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/deploy-drain-procedure.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/deployment-story/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/deployment-story/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/develop-stop-environment-fault.md",
+        "status": "added",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/develop-stop-environment-fault.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/docker-ausfuehrungswelt-migration/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/docker-ausfuehrungswelt-migration/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/dossier-cleanup-2026-12/index.html",
+        "status": "added",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/dossier-cleanup-2026-12/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/dossier-consolidation-and-area-tags/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/dossier-consolidation-and-area-tags/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/execution-model-shift/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/execution-model-shift/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/gates/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/gates/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/git/commit-co-author.md",
+        "status": "added",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/git/commit-co-author.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/git/commit-push-doctrine.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/git/commit-push-doctrine.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/installer-story/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/installer-story/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/integrierte-plattform/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/integrierte-plattform/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/kontext-orchestrator-chats/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/kontext-orchestrator-chats/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/lagebild-2026-08/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/lagebild-2026-08/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/lieferkette-robustheit/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/lieferkette-robustheit/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/live-improvement-log/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/live-improvement-log/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/living-document-naming/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/living-document-naming/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/model-routing-policy/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/model-routing-policy/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/modell-badge-kontrast/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/modell-badge-kontrast/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/nordstern/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/nordstern/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/observation/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/observation/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/operational-resilience/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/operational-resilience/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/operations-server-backchannel/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/operations-server-backchannel/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/operator-api.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/operator-api.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/org-security-audit-2026-08/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/org-security-audit-2026-08/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/performance/docs-only-delivery-timing.md",
+        "status": "added",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/performance/docs-only-delivery-timing.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/pipeline-delivery-target/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/pipeline-delivery-target/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/projekt-navigation/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/projekt-navigation/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/projekt-scope-schalter/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/projekt-scope-schalter/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/rebase-merge-and-steering/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/rebase-merge-and-steering/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/remote-gate-zielbild/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/remote-gate-zielbild/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/remote-hosts.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/remote-hosts.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/runner-link/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/runner-link/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/security-audit-2026-08-recheck/index.html",
+        "status": "added",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/security-audit-2026-08-recheck/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/security/overview.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/security/overview.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/setup/linux-runner-host.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/setup/linux-runner-host.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/setup/networked-deploy.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/setup/networked-deploy.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/setup/operator-agent.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/setup/operator-agent.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/setup/studio-op.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/setup/studio-op.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/setup/website-onboarding-template.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/setup/website-onboarding-template.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/statusmd-konzept-karten/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/statusmd-konzept-karten/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/task-and-board-ui/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/task-and-board-ui/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/task-detail-usage-panel/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/task-detail-usage-panel/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/test-acceleration/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/test-acceleration/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/testing/backend-test-projects.md",
+        "status": "added",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/testing/backend-test-projects.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/token-retry-tax-analysis/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/token-retry-tax-analysis/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/umsetzungsplan-zielbild/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/umsetzungsplan-zielbild/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/unverifizierte-lieferungen/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/unverifizierte-lieferungen/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/workbench-konzept/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/workbench-konzept/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/zielbild-komponenten-protokolle/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/zielbild-komponenten-protokolle/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/operator-agent-level/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operator-agent-level/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/operator-elevated-session/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operator-elevated-session/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/operator-persona/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operator-persona/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/orchestrator-improvement-scout/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "orchestrator-improvement-scout/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/persona-team/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "persona-team/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/portable-skill-library/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "portable-skill-library/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/quality-studio-integration/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "quality-studio-integration/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/quality/angular-components.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "quality/angular-components.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/quality/frontend/style-guide/migration-status.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "quality/frontend/style-guide/migration-status.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/quality/pipeline-time-economy/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "quality/pipeline-time-economy/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/quality/reissue-prompt-convergence/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "quality/reissue-prompt-convergence/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/quality/remote-run-testsuite-report/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "quality/remote-run-testsuite-report/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/quality/token-economy-task-data/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "quality/token-economy-task-data/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/quality/visual-styleguide-workbench-wiki/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "quality/visual-styleguide-workbench-wiki/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/red-test-isolation/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "red-test-isolation/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/remote-author-checks/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "remote-author-checks/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/review-gate-packages/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "review-gate-packages/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/run-budget-per-card/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "run-budget-per-card/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/security-model/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "security-model/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/start/README.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "start/README.md"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/studio-chat-claude-code-parity/index.html",
+        "status": "added",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "studio-chat-claude-code-parity/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/studio-route-ownership/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "studio-route-ownership/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/style-rule-delivery/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "style-rule-delivery/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "reference",
+        "path": "docs/system/architecture/monolith-hosted-services.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "system/architecture/monolith-hosted-services.md"
+      },
+      {
+        "group": "document",
+        "kind": "reference",
+        "path": "docs/system/contracts/filesystem.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "system/contracts/filesystem.md"
+      },
+      {
+        "group": "document",
+        "kind": "reference",
+        "path": "docs/system/contracts/orchestration-decisions.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "system/contracts/orchestration-decisions.md"
+      },
+      {
+        "group": "document",
+        "kind": "reference",
+        "path": "docs/system/contracts/review-plane.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "system/contracts/review-plane.md"
+      },
+      {
+        "group": "document",
+        "kind": "reference",
+        "path": "docs/system/contracts/runtime-assets.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "system/contracts/runtime-assets.md"
+      },
+      {
+        "group": "document",
+        "kind": "reference",
+        "path": "docs/system/contracts/wiki-tree.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "system/contracts/wiki-tree.md"
+      },
+      {
+        "group": "document",
+        "kind": "reference",
+        "path": "docs/system/domains/frontend.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "system/domains/frontend.md"
+      },
+      {
+        "group": "document",
+        "kind": "reference",
+        "path": "docs/system/domains/pipeline.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "system/domains/pipeline.md"
+      },
+      {
+        "group": "document",
+        "kind": "reference",
+        "path": "docs/system/domains/review.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "system/domains/review.md"
+      },
+      {
+        "group": "document",
+        "kind": "reference",
+        "path": "docs/system/domains/runner.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "system/domains/runner.md"
+      },
+      {
+        "group": "document",
+        "kind": "reference",
+        "path": "docs/system/domains/tasks.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "system/domains/tasks.md"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/task-server-bus/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "task-server-bus/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/task-switch-performance/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "task-switch-performance/index.html"
+      },
+      {
+        "group": "document",
+        "kind": "dossier",
+        "path": "docs/workload-identitaet/index.html",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "workload-identitaet/index.html"
+      }
+    ],
+    "instructions": [
+      {
+        "group": "instruction",
+        "kind": "prompt",
+        "path": ".agent-studio/prompt-rules/self-check-dotnet-guards.md",
+        "status": "added",
+        "oldPath": null,
+        "link": "prompts",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "skill",
+        "path": ".agents/skills/README.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "none",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "skill",
+        "path": ".agents/skills/operator/SKILL.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "none",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "skill",
+        "path": ".agents/skills/task-api/SKILL.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "none",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "skill",
+        "path": ".agents/skills/visual-design/SKILL.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "none",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "skill",
+        "path": ".agents/skills/visual-design/references/landing-pages.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "none",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "agent-doc",
+        "path": "AGENTS.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "steering",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "charter",
+        "path": "backend/Policies/personas/steering.role.v1.json",
+        "status": "added",
+        "oldPath": null,
+        "link": "none",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "prompt",
+        "path": "backend/Policies/prompt-rules/codex-wait-loop.md",
+        "status": "added",
+        "oldPath": null,
+        "link": "prompts",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "prompt",
+        "path": "backend/Policies/prompt-rules/self-check-before-delivery.md",
+        "status": "added",
+        "oldPath": null,
+        "link": "prompts",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "prompt",
+        "path": "backend/Policies/prompt-rules/wait-for-builds.md",
+        "status": "added",
+        "oldPath": null,
+        "link": "prompts",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "agent-doc",
+        "path": "frontend/AGENTS.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "steering",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "prompt",
+        "path": "prompts/runtime/mode-framing-concept.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "prompts",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "prompt",
+        "path": "prompts/runtime/mode-framing-dossier-maintenance.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "prompts",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "prompt",
+        "path": "prompts/runtime/review-aspect-documentation-fit.md",
+        "status": "added",
+        "oldPath": null,
+        "link": "prompts",
+        "linkTarget": null
+      }
+    ],
+    "personas": [
+      {
+        "id": "steering",
+        "title": "Steering",
+        "fromRevision": null,
+        "toRevision": "2026.12.1",
+        "status": "added"
+      }
+    ]
+  }
+}

@@ -39,6 +39,7 @@ public sealed class WorkbenchCatalogueService
     private static readonly ConcurrentDictionary<string, object> KeyAssignmentGates =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
+    // AGT-4761: a draft is a current Dossier that has not been proposed yet.
     private static readonly HashSet<string> CurrentStatuses = new(StringComparer.Ordinal)
         { "draft", "active", "decision-pending", "decided" };
     private static readonly HashSet<string> AllowedStatuses = new(StringComparer.Ordinal)
@@ -583,9 +584,10 @@ public sealed class WorkbenchCatalogueService
                 else if (additions.TryGetValue(descriptorRel, out var firstAdded))
                     created = firstAdded;
                 var editedBy = schema >= 2 ? RequiredString(obj, "editedBy") : OptionalString(obj, "editedBy");
+                // Schema v1 records its status moves in an optional history (AGT-4761); it is read leniently.
                 var lifecycleHistory = schema >= 2
                     ? RequiredLifecycleHistory(obj, lifecycleState!, editedBy!, updatedText)
-                    : [];
+                    : OptionalLifecycleHistory(obj);
                 if (schema >= 2 && RequiredString(obj, "pageKind") != "workbench")
                     throw new InvalidDataException("pageKind must be workbench.");
                 if (schema >= 2 && (obj.TryGetProperty("status", out _) || obj.TryGetProperty("updatedAt", out _)))
@@ -598,8 +600,9 @@ public sealed class WorkbenchCatalogueService
                     ? StatusFromDecision(lifecycleState!, decision)
                     : RequiredString(obj, "status");
                 var phase = OptionalString(obj, "phase");
-                var kind = OptionalString(obj, "kind");
-                if (!DocumentLifecycleMap.IsKind(kind)) kind = null;
+                // AGT-4761: a kind outside the shared map reads as absent instead
+                // of invalidating the Dossier. The board column is derived, never stored.
+                var kind = OptionalString(obj, "kind") is { } storedKind && DossierKinds.IsKind(storedKind) ? storedKind : null;
                 var owner = OptionalString(obj, "owner");
                 var contributors = StringArray(obj, "contributors");
                 if (!SafeId(id) || id != folder) throw new InvalidDataException("id must match the containing folder.");
@@ -612,10 +615,8 @@ public sealed class WorkbenchCatalogueService
                 if (phase != null && !AllowedPhases.Contains(phase)) throw new InvalidDataException($"Unsupported phase '{phase}'.");
                 if (!IsUtcLifecycleTimestamp(updatedText, out var updated))
                     throw new InvalidDataException($"{(schema >= 2 ? "editedAt" : "updatedAt")} must be an ISO UTC timestamp ending in Z.");
-                var extension = Path.GetExtension(entrypoint);
-                if (!extension.Equals(".html", StringComparison.OrdinalIgnoreCase)
-                    && !extension.Equals(".htm", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("entrypoint must be HTML.");
+                var entryFormat = EntryFormatOf(entrypoint)
+                    ?? throw new InvalidDataException("entrypoint must be HTML or Markdown.");
                 var full = ContainedPath(safeDir, entrypoint);
                 if (full == null || !File.Exists(full)) throw new InvalidDataException("entrypoint is missing or escapes its Dossier folder.");
                 if (!IsHtmlWithinLimit(full))
@@ -625,6 +626,7 @@ public sealed class WorkbenchCatalogueService
                     updated.UtcDateTime, repoRel, true, null, DescriptorTaskKeys(obj))
                 {
                     Key = key,
+                    EntryFormat = entryFormat,
                     CreatedAtUtc = created,
                     Pattern = ArticlePatterns.Normalize(OptionalString(obj, "pattern")),
                     Tags = ReadTags(obj),
@@ -651,7 +653,7 @@ public sealed class WorkbenchCatalogueService
                         : [],
                     LifecycleState = lifecycleState ?? LifecycleFromStatus(status, phase),
                     EditedBy = editedBy,
-                    LifecycleHistory = schema >= 2 ? lifecycleHistory : StateHistory(obj),
+                    LifecycleHistory = lifecycleHistory,
                     Kind = kind,
                     State = DocumentLifecycleMap.Resolve(kind, OptionalString(obj, "state"), status)?.State,
                     Owner = owner,
@@ -751,23 +753,8 @@ public sealed class WorkbenchCatalogueService
             var descriptors = EnumerateWorkbenchDescriptors(docsRoot)
                 .OrderBy(path => path, PathComparer)
                 .ToList();
-            var highest = 0;
             var assignments = new List<(string Path, string RelativePath, JsonObject Descriptor)>();
-            foreach (var descriptorPath in descriptors)
-            {
-                try
-                {
-                    using var json = JsonDocument.Parse(File.ReadAllText(descriptorPath));
-                    var key = OptionalString(json.RootElement, "key");
-                    if (key != null && TryWorkbenchKeyNumber(key, null, out var number))
-                        highest = Math.Max(highest, number);
-                }
-                catch (Exception ex) when (ex is IOException or JsonException)
-                {
-                    SilentCatch.Note(ex, "Document key floor skipped an unreadable descriptor.");
-                }
-            }
-            _registry.EnsureWorkbenchKeyFloor(project.Id, highest + 1);
+            _registry.EnsureWorkbenchKeyFloor(project.Id, HighestKeyNumber(descriptors) + 1);
 
             foreach (var descriptorPath in descriptors)
             {
@@ -818,6 +805,73 @@ public sealed class WorkbenchCatalogueService
             }
         }
     }
+
+    private static int HighestKeyNumber(IEnumerable<string> descriptors)
+    {
+        var highest = 0;
+        foreach (var descriptorPath in descriptors)
+        {
+            try
+            {
+                using var json = JsonDocument.Parse(File.ReadAllText(descriptorPath));
+                var key = OptionalString(json.RootElement, "key");
+                if (key != null && TryWorkbenchKeyNumber(key, null, out var number))
+                    highest = Math.Max(highest, number);
+            }
+            catch (Exception ex) when (ex is IOException or JsonException)
+            {
+                SilentCatch.Note(ex, "Document key floor skipped an unreadable descriptor.");
+            }
+        }
+        return highest;
+    }
+
+    /// <summary>
+    /// The writable checkout root and project record a new Dossier folder is
+    /// created in (AGT-4761); null when the project's Wiki source is a
+    /// read-only snapshot or the project is unknown.
+    /// </summary>
+    internal (string Root, ProjectRecord Project)? ResolveWritableProject(string projectName)
+    {
+        var root = ResolveWritableRoot(projectName);
+        var project = ResolveProject(projectName);
+        return root == null || project == null ? null : (root, project);
+    }
+
+    /// <summary>
+    /// Issues the next <c>PROJECT-W&lt;n&gt;</c> key for a new descriptor under the
+    /// same per-project gate and floor as the key backfill, so a created
+    /// Dossier is born with its key (AGT-4761).
+    /// </summary>
+    internal string IssueDocumentKey(string root, ProjectRecord project)
+    {
+        var docsRoot = ContainedPath(root, "docs");
+        lock (KeyAssignmentGates.GetOrAdd($"{project.Id}:{Path.GetFullPath(root)}", _ => new object()))
+        {
+            var descriptors = docsRoot != null && Directory.Exists(docsRoot)
+                ? EnumerateWorkbenchDescriptors(docsRoot).ToList() : [];
+            _registry.EnsureWorkbenchKeyFloor(project.Id, HighestKeyNumber(descriptors) + 1);
+            return $"{project.ShortCode}-W{_registry.IssueNextWorkbenchKey(project.Id)}";
+        }
+    }
+
+    /// <summary>
+    /// True when <c>docs/&lt;id&gt;</c> exists or any Dossier folder under docs/
+    /// already carries this id: a new Dossier never reuses an id.
+    /// </summary>
+    internal static bool IdTaken(string root, string id)
+    {
+        var docsRoot = ContainedPath(root, "docs");
+        if (docsRoot == null) return true;
+        var folder = ContainedPath(root, $"docs/{id}");
+        if (folder == null || Directory.Exists(folder) || File.Exists(folder)) return true;
+        return Directory.Exists(docsRoot) && EnumerateWorkbenchDescriptors(docsRoot).Any(path =>
+            string.Equals(Path.GetFileName(Path.GetDirectoryName(path)), id, PathComparison));
+    }
+
+    internal static string? ContainedRepositoryPath(string root, string rel) => ContainedPath(root, rel);
+
+    internal static bool IsSafeId(string value) => SafeId(value);
 
     /// <summary>
     /// Recursively yields every <c>workbench.json</c> descriptor under docs/,
@@ -895,6 +949,27 @@ public sealed class WorkbenchCatalogueService
         if (!item.Valid) return null;
         var full = ContainedPath(source.BaseDir, item.EntryPath);
         return full != null && File.Exists(full) ? ReadHtmlWithinLimit(full) : null;
+    }
+
+    /// <summary>
+    /// The revision of a catalogued Dossier read from a Wiki source without
+    /// Git: the fingerprint of its descriptor and entrypoint, the value the
+    /// authoring writes compare (AGT-4761). Null when either file is missing.
+    /// </summary>
+    internal static string? RevisionOf(WikiSourceContext source, WorkbenchListItem item)
+    {
+        if (!item.Valid) return null;
+        var entry = ContainedPath(source.BaseDir, item.EntryPath);
+        if (entry == null || !File.Exists(entry)) return null;
+        // The descriptor sits in the Dossier folder, which the entrypoint is in or below.
+        for (var folder = Path.GetDirectoryName(entry); folder != null && folder.Length > source.BaseDir.Length;
+             folder = Path.GetDirectoryName(folder))
+        {
+            if (!string.Equals(Path.GetFileName(folder), item.Id, StringComparison.Ordinal)) continue;
+            var descriptor = Path.Combine(folder, "workbench.json");
+            return File.Exists(descriptor) ? ComputeWorkbenchFingerprint(descriptor, entry) : null;
+        }
+        return null;
     }
 
     private static string? ContainedPath(string root, string rel)
@@ -1381,6 +1456,30 @@ public sealed class WorkbenchCatalogueService
         _ when phase == "decision-ready" => "review-requested",
         _ => "in-progress",
     };
+    /// <summary>The entry format of a Dossier entrypoint, or null for one the catalogue does not render.</summary>
+    internal static string? EntryFormatOf(string entrypoint) => Path.GetExtension(entrypoint).ToLowerInvariant() switch
+    {
+        ".html" or ".htm" => DossierEntryFormats.Html,
+        ".md" or ".markdown" => DossierEntryFormats.Markdown,
+        _ => null,
+    };
+
+    /// <summary>The schema v1 status history: entries with a state, an editor and a UTC time; others are skipped.</summary>
+    private static List<WikiLifecycleHistoryEntry> OptionalLifecycleHistory(JsonElement obj)
+    {
+        if (!obj.TryGetProperty("lifecycleHistory", out var value) || value.ValueKind != JsonValueKind.Array) return [];
+        var result = new List<WikiLifecycleHistoryEntry>();
+        foreach (var entry in value.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object) continue;
+            var state = OptionalString(entry, "state");
+            var editedAt = OptionalString(entry, "editedAt");
+            if (string.IsNullOrWhiteSpace(state) || editedAt == null || !IsUtcLifecycleTimestamp(editedAt, out _)) continue;
+            result.Add(new(state, OptionalString(entry, "editedBy"), editedAt, OptionalString(entry, "note")));
+        }
+        return result;
+    }
+
     private static List<WikiLifecycleHistoryEntry> RequiredLifecycleHistory(
         JsonElement obj, string currentState, string currentEditor, string currentEditedAt)
     {
@@ -1472,29 +1571,6 @@ public sealed class WorkbenchCatalogueService
         };
     }
 
-    /// <summary>
-    /// The state history a schema v1 descriptor carries. Entries name a state
-    /// of the kind's vocabulary or an older status; malformed entries are
-    /// skipped so a history line never invalidates the document.
-    /// </summary>
-    private static List<WikiLifecycleHistoryEntry> StateHistory(JsonElement obj)
-    {
-        if (!obj.TryGetProperty("lifecycleHistory", out var value) || value.ValueKind != JsonValueKind.Array)
-            return [];
-        return value.EnumerateArray()
-            .Where(entry => entry.ValueKind == JsonValueKind.Object)
-            .Select(entry => (
-                State: OptionalString(entry, "state"),
-                EditedBy: OptionalString(entry, "editedBy"),
-                EditedAt: OptionalString(entry, "editedAt"),
-                Note: OptionalString(entry, "note")))
-            .Where(entry => !string.IsNullOrWhiteSpace(entry.State)
-                && !string.IsNullOrWhiteSpace(entry.EditedBy)
-                && entry.EditedAt != null && IsUtcLifecycleTimestamp(entry.EditedAt, out _))
-            .Select(entry => new WikiLifecycleHistoryEntry(entry.State!, entry.EditedBy!, entry.EditedAt!, entry.Note))
-            .ToList();
-    }
-
     /// <summary>The persona's title; the id when the persona is not in the catalogue.</summary>
     private string PersonaTitle(string id) => _personas?.Find(id)?.Descriptor.Title ?? id;
 
@@ -1531,6 +1607,8 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
 {
     public DateTime? CreatedAtUtc { get; init; }
     public string? Key { get; init; }
+    /// <summary><c>html</c> or <c>markdown</c>: how the Studio renders the entrypoint.</summary>
+    public string EntryFormat { get; init; } = DossierEntryFormats.Html;
     public string Pattern { get; init; } = ArticlePatterns.Concept;
     /// <summary>
     /// AGT-2803: the descriptor's <c>tags[]</c>, area and facet ids from the
@@ -1564,7 +1642,7 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     public WorkbenchDocumentationProjection? Documentation { get; init; }
     public WorkbenchReviewProjection? Review { get; init; }
     public bool ReviewDue { get; init; }
-    /// <summary>Document kind (plan, decision, research, guide, story); null when unset or unknown.</summary>
+    /// <summary>Document kind (plan, decision, research, guide, story) from <see cref="DossierKinds"/>; null when unset or unknown.</summary>
     public string? Kind { get; init; }
     public string? KindLabel => DocumentLifecycleMap.KindLabel(Kind);
     /// <summary>The stored state in the kind's vocabulary; null for an invalid descriptor.</summary>

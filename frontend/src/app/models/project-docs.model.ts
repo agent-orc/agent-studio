@@ -437,6 +437,8 @@ export interface WorkbenchListItem {
   title: string;
   summary: string;
   status: WorkbenchStatus;
+  /** How the entrypoint renders: an HTML page in the sandboxed frame, or Markdown through the wiki renderer. */
+  entryFormat?: 'html' | 'markdown';
   phase: 'shaping' | 'testing' | 'decision-ready' | null;
   updatedAtUtc: string;
   createdAtUtc?: string | null;
@@ -468,7 +470,7 @@ export interface WorkbenchListItem {
   review?: WorkbenchReview | null;
   /** Server-derived from the configured age threshold and related-card completion. */
   reviewDue?: boolean;
-  /** Document kind (plan, decision, research, guide, story) and its label; null when unset. */
+  /** Document kind (plan, decision, research, guide, story, backend/Policies/dossier-kinds.v1.json) and its label; null when unset. */
   kind?: string | null;
   kindLabel?: string | null;
   /** The stored state in the kind's vocabulary, its product label, and its board column. */

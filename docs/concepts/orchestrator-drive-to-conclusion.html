@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4827-superseded-review-worker">
+          <td>2026-12-08</td>
+          <td><code>AGT-4827</code><br><span class="small">superseded-review-worker</span></td>
+          <td>No CLI crashed. A continue round superseded AGT-4216 at 14:33 UTC. Its detached review worker kept running tests on <code>kori-review-2</code> for 30 minutes and delayed Deploy 76. The daemon relaunched it after the operator stopped it.</td>
+          <td>Lease recovery stopped the heartbeat and left the worker and slot intact. Adoption ignored the terminal refusal and could relaunch the same slot.</td>
+          <td>The incident reached terminal cleanup after the operator moved the slot record aside and the server rejected the report with <code>LeaseExpired</code>. The host now stops the worker and follows terminal cleanup as soon as lease recovery confirms authority loss, including during adoption.</td>
+        </tr>
         <tr id="case-agt-4790-pending-completion-recovery">
           <td>2026-12-07</td>
           <td><code>AGT-4790</code><br><span class="small">pending-completion-recovery</span></td>
@@ -4431,6 +4438,13 @@
           <td>Result 495a07522f merged develop's gate <code>stages:</code> into the split <code>project.yml</code> of AGT-4751. <code>stages[4]</code> then bound a command missing from the declared list (<code>[stage-invalid]</code>). Every later claim stopped in preparation with <code>definition:invalid</code> before the agent started. After 3 attempts the card reached Escalated at 02:11Z as <code>runner-environment-broken</code>, with a host repair hint, although the host was fine.</td>
           <td>Strict preparation read the card checkout's own definition and refused it. The remote claim path counted every prelaunch preparation failure against the runner-environment budget, so a card-content defect looked like a broken host. No agent round could repair the file.</td>
           <td>A coding claim now prepares with the integration target's definition when it is valid at its own commit. The round prompt opens with the repair and names the issue text, and the run log names both SHAs. If the target is invalid too, the runner releases <code>card-definition-invalid</code>. Both planes park the card on the first release with a continue-round recovery and spend no environment budget. Gates keep refusing. Terminal: Escalated; the operator moves AGT-4809 to Ready after deployment.</td>
+        </tr>
+        <tr id="case-agt-4826-review-report-oversize">
+          <td>2026-12-08</td>
+          <td><code>AGT-4785</code><br><span class="small">review-report-oversize (fix <code>AGT-4826</code>)</span></td>
+          <td>No CLI crashed. Review <code>review_46077220</code> finished at 12:28 UTC on kori-review-2 with ProductFailure for three frontend specs. The server refused the report 274 times in 2.5 hours. The attempt had no authority outcome, the card stayed in Auto Review, and the occupied host slot delayed the Deploy 76 host update.</td>
+          <td>The report exceeded the 512 KiB settlement journal limit after stream truncation because the command arguments, diagnosis evidence and blocking verdict summary remained large.</td>
+          <td>The journal now shortens those fields and failure messages while preserving the failure identities and outcome. When the evidence still exceeds the limit, the attempt settles as <code>ReviewInfra / ReviewReportOversize</code> and the host can clean up its slot.</td>
         </tr>
       </tbody>
     </table>

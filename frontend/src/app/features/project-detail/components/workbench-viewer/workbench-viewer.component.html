@@ -92,17 +92,29 @@
       >
         <app-studio-icon [name]="maximized() ? 'collapse' : 'expand'" [size]="12" />
       </button>
-      <iframe
-        class="workbench-viewer__frame"
-        #workbenchFrame
-        data-testid="workbench-viewer-frame"
-        [appDossierFrameAnchors]="projectName()"
-        [dossierFrameAnchorsId]="workbenchId()"
-        title="Dossier artifact: {{ doc.workbench.title }}"
-        sandbox="allow-scripts"
-        referrerpolicy="no-referrer"
-        (load)="onFrameLoaded()"
-      ></iframe>
+      @if (markdownEntry()) {
+        <cac-markdown
+          class="workbench-viewer__markdown"
+          data-testid="workbench-viewer-markdown"
+          [attr.data-dossier-reference-scope]="projectName()"
+          [source]="doc.html"
+          [resolveImageSrc]="assetResolver()"
+          (click)="onMarkdownLink($event)"
+          (auxclick)="onMarkdownLink($event)"
+        />
+      } @else {
+        <iframe
+          class="workbench-viewer__frame"
+          #workbenchFrame
+          data-testid="workbench-viewer-frame"
+          [appDossierFrameAnchors]="projectName()"
+          [dossierFrameAnchorsId]="workbenchId()"
+          title="Dossier artifact: {{ doc.workbench.title }}"
+          sandbox="allow-scripts"
+          referrerpolicy="no-referrer"
+          (load)="onFrameLoaded()"
+        ></iframe>
+      }
       @if (decisionMarkup().points.length > 0) {
         <div
           #inlineActionHost

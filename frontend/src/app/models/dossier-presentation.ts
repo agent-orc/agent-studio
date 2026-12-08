@@ -86,6 +86,12 @@ function humanize(value: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** The kind label of the Dossier list (AGT-4761): the kind id in sentence case, or null when unset. */
+export function dossierKindLabel(kind: string | null | undefined): string | null {
+  const value = kind?.trim();
+  return value ? value.charAt(0).toUpperCase() + value.slice(1) : null;
+}
+
 /** Presentation-variant glyph: UI dossiers read as a surface, concepts as a document. */
 export function dossierPatternIcon(pattern: ArticlePattern | null | undefined): StudioIconName {
   return pattern === 'ui' ? 'grid' : 'book';
