@@ -663,6 +663,31 @@ public sealed partial class GitWorkspace
         return failure;
     }
 
+    /// <summary>
+    /// AGT-4822: the definition at the tip of this card's integration branch,
+    /// read from git objects with the target commit's own file list, so a card
+    /// checkout whose definition is invalid can be prepared with it. Null when
+    /// the target has no definition or its objects cannot be read.
+    /// </summary>
+    internal async Task<ProjectDefinitionTarget?> ReadIntegrationTargetDefinitionAsync(CancellationToken ct)
+    {
+        var trackingRef = $"refs/remotes/origin/{ToBranchName(IntegrationBranchRef)}";
+        var resolved = await ProjectGitAsync(["rev-parse", "--verify", trackingRef + "^{commit}"], RepoPath, ct);
+        if (!resolved.Success) return null;
+        var sha = resolved.StdOut.Trim();
+        var blob = await ProjectGitAsync(["show", $"{sha}:{ProjectPreparationPaths.Definition}"], RepoPath, ct);
+        if (!blob.Success || string.IsNullOrWhiteSpace(blob.StdOut)) return null;
+        var listing = await ProjectGitAsync(["ls-tree", "-r", "--name-only", "-z", sha], RepoPath, ct);
+        // A listing at the capture bound may be truncated; it cannot prove a
+        // referenced file absent, so only the definition's shape is checked.
+        const int captureLimit = 2 * 1024 * 1024;
+        Func<string, bool>? files = listing.Success && listing.StdOut.Length < captureLimit
+            ? listing.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .ToHashSet(StringComparer.Ordinal).Contains
+            : null;
+        return new ProjectDefinitionTarget(IntegrationBranchRef, sha, blob.StdOut, files);
+    }
+
     private static string ToBranchName(string value)
     {
         var branch = value.Trim();

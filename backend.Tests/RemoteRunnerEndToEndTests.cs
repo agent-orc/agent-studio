@@ -2384,6 +2384,49 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
     }
 
     /// <summary>
+    /// AGT-4822: an invalid definition on the card's own branch is a delivery
+    /// defect of the card. The first release parks it with its own cause and a
+    /// continue-round recovery, and the host's environment budget stays empty.
+    /// </summary>
+    [Fact]
+    public async Task Card_definition_invalid_release_escalates_once_as_a_card_fault_not_a_runner_environment()
+    {
+        SeedTask(TaskStates.Ready, TaskKey, "Invalid definition", "Prompt.");
+        using var factory = BuildFactory(remoteRequeueGraceSeconds: 900);
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://github.com/agent-orc/agent-studio.git");
+
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, new RClaim(
+            RunnerId, ProjectName, "host", 1, "remote-runner", ActiveTaskKeys: []));
+        Assert.Equal(RClaimStatus.Claimed, claim.Status);
+        const string detail = "Card branch at 495a07522f: Repository execution definition is invalid "
+            + "(.agent-studio/project.yml): stages[4] (line 254) [stage-invalid] Each stage must bind a distinct command "
+            + "from its declared command list. The integration target refs/heads/develop at abc123 is invalid too.";
+        await client.ReleaseLeaseAsync(new RRelease(
+            claim.TaskKey!, claim.Lease!.LeaseId, claim.Lease.FencingToken, RunnerId,
+            claim.Lease.AttemptId, claim.Lease.AuthorityEpoch,
+            "release:card-definition-invalid:1",
+            Outcome: Contract.ProjectDefinitionIssueText.CardDefinitionInvalid,
+            Detail: detail), CancellationToken.None);
+
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Escalated, TaskKey)));
+        var status = File.ReadAllText(Path.Combine(_watchPath, TaskStates.Escalated, TaskKey, "status.md"));
+        Assert.Contains("card-definition-invalid", status);
+        Assert.Contains("[stage-invalid]", status);
+        Assert.Contains("send a continue round", status);
+        Assert.DoesNotContain("runner-environment-broken", status);
+        Assert.DoesNotContain("repair the runner environment", status);
+        using var management = factory.CreateClient();
+        management.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var visible = await management.GetFromJsonAsync<Contract.RunnerInfrastructureFailureDto[]>(
+            "/api/v1/management/runner-infrastructure-failures", ApiJson);
+        Assert.Empty(visible!);
+    }
+
+    /// <summary>
     /// AGT-2932 review finding: Execution Hosts lists a card escalated under a
     /// configured failure budget below the default of three.
     /// </summary>

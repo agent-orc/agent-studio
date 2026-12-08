@@ -1052,6 +1052,17 @@ public sealed class RemoteTaskRunner
             _log(ex.Message);
             return 1;
         }
+        catch (CardDefinitionInvalidException ex)
+        {
+            releaseOnly = true;
+            handedBack = true;
+            teardownAttempted = true;
+            infrastructureFailureCode = ProjectDefinitionIssueText.CardDefinitionInvalid;
+            infrastructureFailureDetail = ex.Message;
+            shipper.Add("system", $"[runner] {ProjectDefinitionIssueText.CardDefinitionInvalid}: {ex.Message}");
+            _log($"{ProjectDefinitionIssueText.CardDefinitionInvalid} task={taskKey} {ex.Message}");
+            return 1;
+        }
         catch (RemoteClaimPreparationException ex)
         {
             if (ex.InnerException is PhysicalLaunchException launchFailure)
@@ -1576,7 +1587,8 @@ public sealed class RemoteTaskRunner
             }
             projectPreparation = await RunProjectPreparationAsync(
                 workspace, conflictPreparation, hasSavedResolution, resultsDir, slot.PreparationCopyId,
-                message => shipper.Add("system", "[runner] " + message), stopRun.Token, preparationLaunch);
+                message => shipper.Add("system", "[runner] " + message), stopRun.Token, preparationLaunch,
+                workspace.ReadIntegrationTargetDefinitionAsync);
         }
         catch (PhysicalLaunchException exception)
         {
@@ -1586,6 +1598,10 @@ public sealed class RemoteTaskRunner
         if (projectPreparation is { Configured: true, Succeeded: false })
         {
             RefuseIncompatibleProjectDefinition(projectPreparation.DefinitionIssues);
+            // AGT-4822: an invalid definition on the card's own branch is a
+            // delivery defect of the card, never a runner environment fault.
+            if (IsCardDefinitionRefusal(projectPreparation))
+                throw new CardDefinitionInvalidException(CardDefinitionRefusalDetail(projectPreparation, workspace.BaseSha));
             throw new RemoteClaimPreparationException(
                 $"Repository preparation failed ({projectPreparation.FailureSignature ?? "unknown"}): " +
                 (projectPreparation.FailureReason ?? "prepare command failed"),
@@ -1597,6 +1613,14 @@ public sealed class RemoteTaskRunner
             { Configured: true } => $"[runner] project preparation ready; manifest={ProjectPreparationPaths.ManifestFileName}; cacheHit={projectPreparation.CacheHit}",
             _ => "[runner] repository has no .agent-studio/project.yml; compatibility preparation remains active",
         });
+        var definitionFallback = projectPreparation?.DefinitionFallback is { Applied: true } applied ? applied : null;
+        if (definitionFallback is not null)
+        {
+            var substitution = RemoteRunPrompt.CardDefinitionSubstitutionEvent(definitionFallback, workspace.BaseSha);
+            shipper.Add("system", "[runner] " + substitution);
+            await _client.RecordRunnerDiagnosticAsync(
+                taskKey, lease, "card-definition-substituted", substitution, _log, shutdown);
+        }
         if (outbox is not null)
         {
             outbox.Enqueue(
@@ -1743,6 +1767,13 @@ public sealed class RemoteTaskRunner
             if (mechanicalPrompt is not null) mechanicalPrompt += recoveryPrompt;
             shipper.Add("system", $"[runner] retained worktree recovery: {pushProtection.Summary}");
         }
+        if (definitionFallback is not null)
+        {
+            // AGT-4822: the repair comes first, ahead of the authored task.
+            var preface = RemoteRunPrompt.CardDefinitionRepairPreface(definitionFallback, workspace.BaseSha);
+            prompt = preface + prompt;
+            if (mechanicalPrompt is not null) mechanicalPrompt = preface + mechanicalPrompt;
+        }
         var specLine =
             $"[runner] spec cli={invocation.CliType} model={invocation.Model ?? "<cli-default>"} " +
             $"thinking={invocation.ThinkingLevel ?? "<cli-default>"} " +
@@ -1874,16 +1905,41 @@ public sealed class RemoteTaskRunner
     internal static async Task<ProjectPreparationResult?> RunProjectPreparationAsync(
         GitWorkspace workspace, ContinuationMergePreparation? conflictPreparation, bool hasSavedResolution,
         string resultsDir, Guid? copyId, Action<string> log, CancellationToken ct,
-        (WorkerCgroup Cgroup, PhysicalHostGrant Grant)? physicalLaunch = null)
+        (WorkerCgroup Cgroup, PhysicalHostGrant Grant)? physicalLaunch = null,
+        Func<CancellationToken, Task<ProjectDefinitionTarget?>>? readIntegrationTarget = null)
     {
         if (conflictPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted || hasSavedResolution)
             return null;
 
-        Task<ProjectPreparationResult> RunAsync(Action<ProcessStartInfo>? configureLaunch = null)
+        Task<ProjectPreparationResult> RunOnceAsync(
+            Action<ProcessStartInfo>? configureLaunch, ProjectDefinitionTarget? integrationTarget)
             => ProjectPreparationExecutor.RunAsync(
                 workspace.RepoPath, workspace.PreparationCachePath,
                 Path.Combine(resultsDir, ProjectPreparationPaths.ManifestFileName),
-                workspace.BaseSha, log, TimeSpan.FromMinutes(20), ct, copyId, configureLaunch);
+                workspace.BaseSha, log, TimeSpan.FromMinutes(20), ct, copyId, configureLaunch, integrationTarget);
+
+        // AGT-4822: the integration target is read only after the card
+        // checkout's own definition was refused. That refusal returns before
+        // any cache or process work, so the second attempt starts clean.
+        async Task<ProjectPreparationResult> RunAsync(Action<ProcessStartInfo>? configureLaunch = null)
+        {
+            var result = await RunOnceAsync(configureLaunch, integrationTarget: null);
+            if (readIntegrationTarget is null || !IsCardDefinitionRefusal(result)) return result;
+            ProjectDefinitionTarget? target;
+            try { target = await readIntegrationTarget(ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // The refusal stays a card fault; a failed read must not turn it into a host failure.
+                log($"project-definition-fallback unavailable: {OneLine(ex.Message)}");
+                return result;
+            }
+            if (target is null)
+            {
+                log("project-definition-fallback unavailable: the integration target has no readable definition");
+                return result;
+            }
+            return await RunOnceAsync(configureLaunch, target);
+        }
 
         if (physicalLaunch is not { } launch) return await RunAsync();
 
@@ -3431,6 +3487,30 @@ public sealed class RemoteTaskRunner
     }
 
     private sealed class ProjectDefinitionIncompatibleException(string reason) : Exception(reason);
+
+    /// <summary>A refusal of the card checkout's own definition that is not a platform compatibility issue.</summary>
+    internal static bool IsCardDefinitionRefusal(ProjectPreparationResult result)
+        => result is { Configured: true, Succeeded: false, FailureKind: PreparationFailureKind.Definition }
+           && !result.DefinitionIssues.Any(ProjectDefinitionIssueText.IsCompatibilityIssue);
+
+    /// <summary>
+    /// AGT-4822: release detail of a <c>card-definition-invalid</c> refusal: the
+    /// card's issue text and why the integration target could not stand in.
+    /// </summary>
+    internal static string CardDefinitionRefusalDetail(ProjectPreparationResult result, string? cardSha)
+    {
+        // The Task Server keeps 1000 characters of a release detail; both parts must fit.
+        var card = (result.DefinitionIssues.Count > 0
+            ? ProjectDefinitionIssueText.InvalidReason(result.DefinitionIssues, maxLength: 500)
+            : result.FailureReason ?? ProjectDefinitionIssueText.InvalidPrefix).TrimEnd('.');
+        var target = result.DefinitionFallback is { Applied: false } fallback
+            ? $"The integration target {fallback.TargetRef} at {fallback.TargetSha} is invalid too: "
+              + ProjectDefinitionIssueText.InvalidReason(fallback.TargetIssues, maxLength: 300)
+            : "No integration target definition was available to stand in.";
+        return $"Card branch{(string.IsNullOrWhiteSpace(cardSha) ? string.Empty : $" at {cardSha}")}: {card}. {target}";
+    }
+
+    private sealed class CardDefinitionInvalidException(string detail) : Exception(detail);
 
     internal static ExecutionOutcomeDecision WithDurableOutput(
         ExecutionOutcomeDecision decision,

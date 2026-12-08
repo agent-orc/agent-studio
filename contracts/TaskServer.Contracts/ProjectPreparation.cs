@@ -1213,6 +1213,31 @@ public sealed record ProjectPreparationManifest(
     string? FailureReason,
     string? FailureOutputTail);
 
+/// <summary>
+/// The integration target's definition, read from the tip of the card's
+/// integration branch. <paramref name="RepositoryFileExists"/> answers for the
+/// target commit's tree, so the target is judged valid at its own commit.
+/// </summary>
+public sealed record ProjectDefinitionTarget(
+    string Ref, string Sha, string Yaml, Func<string, bool>? RepositoryFileExists);
+
+/// <summary>
+/// The card checkout's definition was invalid; <see cref="TargetSha"/> names
+/// the integration target whose definition was offered in its place.
+/// </summary>
+public sealed record ProjectDefinitionFallback(
+    string TargetRef,
+    string TargetSha,
+    IReadOnlyList<ProjectDefinitionIssue> CardIssues,
+    IReadOnlyList<ProjectDefinitionIssue> TargetIssues)
+{
+    /// <summary>True when the run was prepared with the target's definition.</summary>
+    public bool Applied => TargetIssues.Count == 0;
+
+    /// <summary>The card checkout's issues as one line (<see cref="ProjectDefinitionIssueText.RefusalReason"/>).</summary>
+    public string CardIssueText => ProjectDefinitionIssueText.RefusalReason(CardIssues);
+}
+
 public sealed record ProjectPreparationResult(
     bool Configured,
     bool Succeeded,
@@ -1244,6 +1269,14 @@ public sealed record ProjectPreparationResult(
     /// is nothing to release.
     /// </summary>
     public string? RunRoot { get; init; }
+
+    /// <summary>
+    /// Set when the card checkout's own definition was invalid and an
+    /// integration target definition was offered (AGT-4822). Applied: this run
+    /// was prepared with the target's definition. Not applied: the target is
+    /// invalid too and the run is refused as before.
+    /// </summary>
+    public ProjectDefinitionFallback? DefinitionFallback { get; init; }
 
     public bool CacheHit => Manifest?.Caches.Count > 0
                             && Manifest.Caches.All(cache => cache.State == "hit");
@@ -1345,18 +1378,27 @@ public static partial class ProjectPreparationExecutor
         Json.Converters.Add(new JsonStringEnumConverter());
     }
 
+    /// <param name="integrationTarget">
+    /// The integration target's definition, given only for a coding run on a
+    /// card checkout (AGT-4822). When the checkout's own definition is invalid
+    /// and this one is valid, the run is prepared with it and the result names
+    /// the substitution in <see cref="ProjectPreparationResult.DefinitionFallback"/>.
+    /// Gates never pass it: they keep refusing an invalid definition.
+    /// </param>
     public static Task<ProjectPreparationResult> RunAsync(
         string workspace, string productCacheRoot, string manifestPath, string? subjectSha,
         Action<string>? log, TimeSpan timeout, CancellationToken cancellationToken, Guid? attemptCopyId = null,
-        Action<ProcessStartInfo>? configureLaunch = null) =>
+        Action<ProcessStartInfo>? configureLaunch = null, ProjectDefinitionTarget? integrationTarget = null) =>
         RunCoreAsync(workspace, productCacheRoot, manifestPath, subjectSha, log, timeout, cancellationToken,
-            attemptCopyId, privateContainerCacheRoot: null, configureLaunch: configureLaunch);
+            attemptCopyId, privateContainerCacheRoot: null, configureLaunch: configureLaunch,
+            integrationTarget: integrationTarget);
 
     public static Task<ProjectPreparationResult> RunInContainerAsync(
         string workspace, string privateCacheRoot, string manifestPath, string? subjectSha,
         Action<string>? log, TimeSpan timeout, CancellationToken cancellationToken) =>
         RunCoreAsync(workspace, privateCacheRoot, manifestPath, subjectSha, log, timeout, cancellationToken,
-            attemptCopyId: null, privateContainerCacheRoot: privateCacheRoot, configureLaunch: null);
+            attemptCopyId: null, privateContainerCacheRoot: privateCacheRoot, configureLaunch: null,
+            integrationTarget: null);
 
     private static async Task<ProjectPreparationResult> RunCoreAsync(
         string workspace,
@@ -1368,16 +1410,51 @@ public static partial class ProjectPreparationExecutor
         CancellationToken cancellationToken,
         Guid? attemptCopyId,
         string? privateContainerCacheRoot,
-        Action<ProcessStartInfo>? configureLaunch)
+        Action<ProcessStartInfo>? configureLaunch,
+        ProjectDefinitionTarget? integrationTarget)
     {
         var definitionPath = Path.Combine(workspace, ProjectPreparationPaths.Definition.Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(definitionPath)) return ProjectPreparationResult.NotConfigured();
 
         var read = ProjectDefinitionReader.ReadWorkspace(workspace, strict: true);
-        if (!read.IsValid || read.Definition is null || read.DefinitionSha256 is null)
-            return new(true, false, null, read.Issues, string.Empty, null,
-                PreparationFailureKind.Definition, "definition:invalid", ProjectDefinitionIssueText.RefusalReason(read.Issues));
+        if (read.IsValid && read.Definition is not null && read.DefinitionSha256 is not null)
+            return await PrepareWithDefinitionAsync(read, workspace, productCacheRoot, manifestPath, subjectSha, log,
+                timeout, cancellationToken, attemptCopyId, privateContainerCacheRoot, configureLaunch).ConfigureAwait(false);
 
+        var refusal = new ProjectPreparationResult(true, false, null, read.Issues, string.Empty, null,
+            PreparationFailureKind.Definition, "definition:invalid", ProjectDefinitionIssueText.RefusalReason(read.Issues));
+        // A compatibility issue keeps its own platform-first refusal: the
+        // target's older definition cannot stand in for a newer schema.
+        if (integrationTarget is null || read.Issues.Any(ProjectDefinitionIssueText.IsCompatibilityIssue))
+            return refusal;
+        var target = ProjectDefinitionReader.Parse(integrationTarget.Yaml, integrationTarget.RepositoryFileExists);
+        var fallback = new ProjectDefinitionFallback(
+            integrationTarget.Ref, integrationTarget.Sha, read.Issues,
+            target.IsValid && target.Definition is not null && target.DefinitionSha256 is not null
+                ? [] : target.Issues.Count > 0 ? target.Issues
+                    : [new(ProjectPreparationPaths.Definition, "definition-invalid", "Target definition is invalid.")]);
+        if (!fallback.Applied) return refusal with { DefinitionFallback = fallback };
+        log?.Invoke($"project-definition-fallback card-definition-invalid target={integrationTarget.Ref}@{integrationTarget.Sha} "
+            + $"issues={string.Join(",", ProjectDefinitionIssueText.IssueKeys(fallback.CardIssueText))}");
+        var prepared = await PrepareWithDefinitionAsync(target, workspace, productCacheRoot, manifestPath, subjectSha, log,
+            timeout, cancellationToken, attemptCopyId, privateContainerCacheRoot, configureLaunch).ConfigureAwait(false);
+        return prepared with { DefinitionFallback = fallback };
+    }
+
+    private static async Task<ProjectPreparationResult> PrepareWithDefinitionAsync(
+        ProjectDefinitionReadResult read,
+        string workspace,
+        string productCacheRoot,
+        string manifestPath,
+        string? subjectSha,
+        Action<string>? log,
+        TimeSpan timeout,
+        CancellationToken cancellationToken,
+        Guid? attemptCopyId,
+        string? privateContainerCacheRoot,
+        Action<ProcessStartInfo>? configureLaunch)
+    {
+        if (read.Definition is null) throw new ArgumentException("A prepared definition must be valid.", nameof(read));
         var started = DateTimeOffset.UtcNow;
         var stopwatch = Stopwatch.StartNew();
         var previousManifest = ReadManifest(manifestPath);
