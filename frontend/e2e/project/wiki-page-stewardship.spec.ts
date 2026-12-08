@@ -8,8 +8,9 @@ import { setTheme } from '../helpers/theme';
  * AGT-4786: kind, owner and product state of Wiki pages. Kinds and owners come
  * from the real backend over this repository's docs/ (sidecars, Dossier
  * descriptors and docs/app/wiki-page-rules.json). The product-state answer is
- * mocked so the badges are deterministic; the real read path is covered by
- * product-state-badge.spec.ts. Screenshots with a mocked product state carry
+ * mocked so the badges are deterministic; the mock refuses a request line
+ * longer than the server's 8 KB limit, and one test lets the Wiki's requests
+ * reach the real endpoint. Screenshots with a mocked product state carry
  * `--mocked-state` in their file name.
  *
  * The isolated stack serves the Wiki from a worktree of HEAD. When that
@@ -23,6 +24,8 @@ interface Stewardship {
   kind: string | null;
   owner: string | null;
   ownerTitle?: string | null;
+  kindSource?: string | null;
+  ownerSource?: string | null;
 }
 interface TreeNode {
   type: string;
@@ -36,6 +39,8 @@ interface WatchPath { name: string }
 const RULES = 'docs/app/wiki-page-rules.json';
 const GUIDE = 'operations/setup/getting-started.md';
 const CHANGED = 'operations/setup/install.md';
+/** Kestrel's default request-line limit. */
+const REQUEST_LINE_LIMIT = 8 * 1024;
 const RELEASE = {
   id: 'release-e2e', version: '2026.12.07.3', commitSha: 'a'.repeat(40), createdAtUtc: '2026-12-07T10:00:00Z',
   productVersion: '0.9.5', productTag: 'v0.9.5', commitsAfterTag: 0,
@@ -79,6 +84,10 @@ function census(tree: Tree) {
 
 async function mockProductState(page: Page): Promise<void> {
   await page.route(/\/api\/product-state\?/, async route => {
+    if (`GET ${route.request().url()} HTTP/1.1`.length > REQUEST_LINE_LIMIT) {
+      await route.fulfill({ status: 414, body: 'URI Too Long' });
+      return;
+    }
     const url = new URL(route.request().url());
     const paths = (url.searchParams.get('paths') ?? '').split(',').filter(Boolean);
     const production = { environmentId: 'prod', name: 'Production', kind: 'production', planned: false };
@@ -145,6 +154,23 @@ test.describe('Wiki kind, owner and product state (AGT-4786)', () => {
       .toBe('decision');
     expect(all.every(node => !!node.stewardship?.owner)).toBe(true);
     fs.writeFileSync(path.join(output(), 'wiki-stewardship-census.json'), JSON.stringify(census(tree!), null, 2));
+  });
+
+  test('the Wiki reads the product state of every page from the real endpoint', async ({ page }) => {
+    const asked = new Set<string>();
+    const statuses: number[] = [];
+    page.on('response', response => {
+      const url = new URL(response.url());
+      if (url.pathname !== '/api/product-state') return;
+      statuses.push(response.status());
+      for (const subject of (url.searchParams.get('paths') ?? '').split(',').filter(Boolean)) asked.add(subject);
+    });
+    await page.goto(`/#/projects/${slugFor(projectName)}/wiki?page=${encodeURIComponent(GUIDE)}`);
+    await expect(page.getByTestId('project-wiki-section')).toBeVisible({ timeout: 30_000 });
+    const expected = pages(tree!.root).map(node => `docs/${node.relPath}`);
+    await expect.poll(() => expected.filter(subject => !asked.has(subject)).length, { timeout: 60_000 }).toBe(0);
+    expect(statuses.length, 'a long Wiki is read in several bounded requests').toBeGreaterThan(1);
+    expect(statuses.every(status => status === 200), `statuses ${statuses.join(',')}`).toBe(true);
   });
 
   test('tree, Guide header and a page changed after the live release', async ({ page }) => {

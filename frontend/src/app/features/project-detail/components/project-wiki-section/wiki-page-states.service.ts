@@ -7,7 +7,8 @@ import { wikiRepoPath } from './wiki-stewardship';
 /**
  * Product state of every Wiki page (AGT-4786), read with one
  * `ProductStateService.read` per set of pages and keyed by repository path
- * (`docs/<page>`). A soft tree refresh or a reorder with the same pages keeps the states;
+ * (`docs/<page>`). The service splits a Wiki of about a thousand pages into
+ * requests below the server's request-line and subject limits. A soft tree refresh or a reorder with the same pages keeps the states;
  * a warming or failed answer is read again with the next tree.
  */
 @Injectable()
