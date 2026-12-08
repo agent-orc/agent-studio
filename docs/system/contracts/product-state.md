@@ -77,7 +77,9 @@ version and falls back to the deploy version when the commit has no `VERSION`.
   subjects in total (`400` beyond). A document is named by its Dossier id, key
   or entry path; a path is repository-relative.
 - `releases=true` also lists every deploy release (newest first, at most 200)
-  with its product version, the mapping above.
+  with its product version, the mapping above. Card and file states read the
+  same newest 200 releases; an object first shipped in an older release names
+  the oldest of them as its release.
 - Permission: `project.read`; the handler checks access to the named project
   (`403`).
 

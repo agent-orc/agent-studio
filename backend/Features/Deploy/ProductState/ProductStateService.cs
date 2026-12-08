@@ -127,7 +127,11 @@ public sealed class ProductStateService(DeployService deploy, StudioReleasesServ
                 else slot.Paths.Reset(tip, commits);
             }
 
-            var releases = (deploy.Releases(project) ?? []).Take(ReleaseLimit).ToArray();
+            // The cap keeps the newest releases; the order is stated here, not inherited from the reader.
+            var releases = (deploy.Releases(project) ?? [])
+                .OrderByDescending(release => release.CreatedAtUtc)
+                .ThenByDescending(release => release.Id, StringComparer.Ordinal)
+                .Take(ReleaseLimit).ToArray();
             if (repo is not null && slot.Paths.Tip is not null)
             {
                 foreach (var commit in releases.Select(release => release.CommitSha)
