@@ -1137,6 +1137,15 @@ if the declaration changed since approval. The legacy `deploy-loop` never claims
 edge job. Studio writes a project's deploy state and the host's domain claims
 only when they changed.
 
+For a deployment with `runtimeIdentity: true`, desired state includes the
+flag and an empty `secretRefs` list. On startup and after half the token
+lifetime, the host calls `POST /api/runner/workload-identity/app` and opens
+the returned envelope with its ephemeral private key. The host writes the
+bearer to a read-only directory mount on tmpfs and atomically replaces the
+file. Runtime-identity containers use the Docker `none` logging driver
+because app-resolved values are unavailable to the host's crash-output
+masker. See the [host and app contracts](../../operations/security/overview.md#hosted-app-runtime-identity-wi-8).
+
 Only an explicit removal takes an app off the host. A project whose checkout,
 environments folder, declaration files, or deploy state Studio cannot read
 adds neither specs nor removals. When the project has a placement on the

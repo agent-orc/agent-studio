@@ -11,7 +11,7 @@ internal sealed record IdentityWorkloadRequest(string? Kind, string? TaskKey, st
 
 internal sealed record WorkloadIdentityFacts(string Path, string? Project = null, string? Environment = null,
     string? Release = null, string? Card = null, string? Run = null, string? Approval = null,
-    string? LeaseId = null, string? JobId = null);
+    string? LeaseId = null, string? JobId = null, string? Host = null, string? Artifact = null);
 
 internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, AttemptAuthorityService authority,
     TaskScannerService scanner, ProjectEnvironmentService environments, DeployStore deployments,
@@ -106,6 +106,9 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
 
     internal static string DeployPath(string project, string environment)
         => $"/deploy/{PathSegment(project)}/{PathSegment(environment)}";
+
+    internal static string AppPath(string project, string environment)
+        => $"/app/{PathSegment(project)}/{PathSegment(environment)}/app";
 
     private static string PathSegment(string value)
     {

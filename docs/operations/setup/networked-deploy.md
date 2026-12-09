@@ -743,6 +743,33 @@ trust domain stable when bringing up a replacement backend.
 See the [workload identity HTTP contract](../security/overview.md#workload-identity-issuer-wi-2)
 for the request fields, refusal codes and audit behavior.
 
+## Enable runtime identity for an edge app
+
+Upgrade Studio and the run-target host before enabling this opt-in. Enable the
+[workload identity issuer](#workload-identity-issuer) and publish its keys.
+The host and app must reach Studio over HTTPS. Public and Cloudflare edge
+configurations route the two hosted-app POST operations directly to Studio,
+where the host credential or JWT-SVID authenticates the request. Allow these
+paths if your installation uses a separate reverse proxy or access gateway.
+Restrict host enrollment to the projects it serves.
+
+Set `"runtimeIdentity": true` on the edge container declaration and deploy
+that revision through the usual approval flow. Check that the host's
+`RUN_TARGET_SECRET_RUNTIME_DIR` is mounted as tmpfs or ramfs. The host writes
+the identity there and exposes the read-only directory in the app at
+`/run/studio-identity`. `IDENTITY_TOKEN_FILE` points to its `token` file.
+Use app health to check the required runtime lookups before serving traffic.
+Studio omits the app's deploy-time secret references from desired state.
+
+The default audience is `studio:app-secrets`. To use the same token with a
+cloud database federation provider, set the exact required audience for that
+app using the canonical project ID and environment ID. With .NET environment
+variables, use `WorkloadIdentity__Apps__<project-id>__<environment>__Audience`.
+The audience applies to new tokens and to Studio's validation of existing
+tokens. Coordinate an audience change with the app deploy or token refresh.
+See [hosted application data](../hosted-data/README.md#cloud-database-iam) for
+provider trust and database sign-in.
+
 ## Publish workload identity metadata and configure target trust
 
 ### Public edge

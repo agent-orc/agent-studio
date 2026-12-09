@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner.RunTargets;
 
@@ -12,6 +13,8 @@ namespace AgentRunner.RunTargets;
 /// </summary>
 public static partial class RunTargetNames
 {
+    public const string IdentityMount = "/run/studio-identity";
+    public const string IdentityFile = "token";
     public const string EdgeContainer = "rt-edge";
     public const string EdgeNetwork = "rt-edge";
 
@@ -141,7 +144,7 @@ public static partial class RunTargetNames
     /// </summary>
     public static string Revision(RunTargetEnvironmentSpec spec)
     {
-        var canonical = JsonSerializer.Serialize(new object?[]
+        var configuration = new List<object?>
         {
             spec.Artifact, spec.ContainerPort, spec.HealthPath,
             spec.Variables.OrderBy(item => item.Key, StringComparer.Ordinal).Select(item => new[] { item.Key, item.Value }),
@@ -150,8 +153,10 @@ public static partial class RunTargetNames
             // Only how the app reaches a database changes the app container,
             // not the database's version or size.
             (spec.Databases ?? []).OrderBy(item => item.Name, StringComparer.Ordinal).Select(item => new[] { item.Name, item.Variable }),
-        });
-        return Hash(canonical, 12);
+        };
+        // Keep the content address of every deployed revision written before WI-8.
+        if (spec.RuntimeIdentity) configuration.Add(true);
+        return Hash(JsonSerializer.Serialize(configuration), 12);
     }
 
     /// <summary>Returns the first reason the spec cannot be hosted, or null.</summary>
@@ -167,6 +172,8 @@ public static partial class RunTargetNames
             || spec.Resources.PidsLimit is < 16 or > 32768) return "resources out of range";
         if (spec.Variables.Any(item => !VariableName().IsMatch(item.Key)
             || item.Value.IndexOfAny(['\r', '\n', '\0']) >= 0)) return "invalid variable";
+        if (spec.RuntimeIdentity && spec.Variables.ContainsKey(HostedAppIdentityProtocol.TokenVariable))
+            return "runtime identity variable is reserved";
         if (spec.SecretRefs.Any(item => !IsSecretRef(item))) return "invalid secret reference";
         if (SecretScope(spec.Project) is null) return "project has no secret root";
         var secretNames = spec.SecretRefs.Select(SecretFileVariable).ToArray();
@@ -180,11 +187,12 @@ public static partial class RunTargetNames
                 || item.Resources.Cpus is < 0.1 or > 64 || item.Resources.MemoryMb is < 64 or > 262144
                 || item.Resources.PidsLimit is < 64 or > 32768))
             return "invalid managed database";
-        var databaseFiles = databases.Select(item => item.Variable + "_FILE").ToArray();
+        var suffix = spec.RuntimeIdentity ? "_HOST" : "_FILE";
+        var databaseFiles = databases.Select(item => item.Variable + suffix).ToArray();
         if (databases.Select(item => item.Name).Distinct(StringComparer.Ordinal).Count() != databases.Count
             || databases.Any(item => !VariableName().IsMatch(item.Variable))
             || databaseFiles.Any(name => !VariableName().IsMatch(name) || spec.Variables.ContainsKey(name)
-                || spec.Variables.ContainsKey(name[..^"_FILE".Length]) || secretNames.Contains(name, StringComparer.Ordinal))
+                || spec.Variables.ContainsKey(name[..^suffix.Length]) || secretNames.Contains(name, StringComparer.Ordinal))
             || databaseFiles.Distinct(StringComparer.Ordinal).Count() != databaseFiles.Length)
             return "managed database variable is invalid, shadowed or repeated";
         return null;

@@ -691,6 +691,8 @@ public sealed partial class ProjectEnvironmentService
             : orderValue.ValueKind == JsonValueKind.Number && orderValue.TryGetInt32(out var parsedOrder)
                 && parsedOrder is >= 0 and <= 1000
                 ? parsedOrder : throw new JsonException("order must be a whole number from 0 to 1000.");
+        if (!edgeHosted && value.TryGetProperty("runtimeIdentity", out _))
+            throw new JsonException("runtimeIdentity applies only to environments hosted in the run zone (destination \"edge\").");
         var telemetry = !value.TryGetProperty("telemetry", out var telemetryValue) ? false
             : telemetryValue.ValueKind is JsonValueKind.True or JsonValueKind.False ? telemetryValue.GetBoolean()
             : throw new JsonException("telemetry must be a boolean.");

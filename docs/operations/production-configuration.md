@@ -651,6 +651,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>WikiSearch:Cli</code> | <code>"claude"</code> | Default | Default | Default | [WikiSearchService.cs](../../backend/Features/Docs/Wiki/WikiSearchService.cs) |
 | <code>WikiSearch:Model</code> | <code>ModelFamilyResolver.Resolve(ModelFamilies.ClaudeHaiku)</code> | Default | Default | Default | [WikiSearchService.cs](../../backend/Features/Docs/Wiki/WikiSearchService.cs) |
 | <code>Workbenches:ReviewDueDays</code> | <code>90</code> | Default | Default | Default | [appsettings.json](../../backend/appsettings.json) |
+| <code>WorkloadIdentity:Apps:{project}:{environment}:Audience</code> | <code>unset</code> | Default | Default | Default | [HostedAppIdentity.cs](../../backend/Features/Security/WorkloadIdentity/HostedAppIdentity.cs) |
 | <code>WorkloadIdentity:InstallationId</code> | <code>unset</code> | Default | Default | Default | [WorkloadIdentityOptions.cs](../../backend/Features/Security/WorkloadIdentity/WorkloadIdentityOptions.cs) |
 | <code>WorkloadIdentity:IssuerUrl</code> | <code>unset</code> | Default | Default | Default | [WorkloadIdentityOptions.cs](../../backend/Features/Security/WorkloadIdentity/WorkloadIdentityOptions.cs) |
 | <code>WorkloadIdentity:KeyFile</code> | <code>unset</code> | Default | Default | Default | [WorkloadIdentityOptions.cs](../../backend/Features/Security/WorkloadIdentity/WorkloadIdentityOptions.cs) |
