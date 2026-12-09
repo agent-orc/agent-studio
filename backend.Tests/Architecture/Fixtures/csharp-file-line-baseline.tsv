@@ -23,7 +23,7 @@ backend/Features/Tasks/TaskIntegrationStatusService.cs	2150
 backend/Features/Tasks/TaskMutationService.cs	4110
 backend/Features/Tasks/TaskScannerService.cs	2751
 backend/Features/Tasks/TaskTransitionService.cs	3440
-backend/Host/Program.cs	2970
+backend/Host/Program.cs	2966
 contracts/TaskServer.Contracts/ProjectPreparation.cs	2534
 runner.Tests/GitWorkspaceTests.cs	2126
 runner.Tests/RemoteReviewWorkspaceTests.cs	5302
