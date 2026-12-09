@@ -1,13 +1,15 @@
 using System.Collections.Concurrent;
-using System.Net;
+using System.Diagnostics;
+using System.Net.Http.Json;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
+using Xunit.Abstractions;
 using static AgentRunner.Tests.RunnerClaimLoadGateTests;
 
 namespace AgentRunner.Tests;
 
-public sealed class CodingDaemonShutdownTests
+public sealed class CodingDaemonShutdownTests(ITestOutputHelper output)
 {
     [Theory]
     [InlineData(false)]
@@ -16,11 +18,12 @@ public sealed class CodingDaemonShutdownTests
     {
         using var root = new AdmissionDirectory();
         var options = root.Options("coding");
+        const int hostCores = 12;
         var clock = new FakeTimeProvider();
         var now = clock.GetUtcNow().UtcDateTime;
         var lease = new RunLeaseInfoDto("AGT-SHUTDOWN", options.RunnerId, options.RunnerName,
             options.Hostname, Environment.ProcessId, options.BackendName, "shutdown-lease", 1, now, now.AddMinutes(2));
-        var claimEntered = Signal();
+        var claimEntered = new TaskCompletionSource<RunnerClaimRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
         var claimStopped = Signal();
         var decisionEntered = Signal();
         var decisionStopped = Signal();
@@ -33,7 +36,8 @@ public sealed class CodingDaemonShutdownTests
             switch (request.RequestUri!.AbsolutePath)
             {
                 case "/api/runner/claim":
-                    claimEntered.TrySetResult();
+                    var claim = await request.Content!.ReadFromJsonAsync<RunnerClaimRequest>(ct);
+                    claimEntered.TrySetResult(claim!);
                     if (claimReturnsAfterStop)
                     {
                         await acknowledgeClaim.Task.WaitAsync(ct);
@@ -69,17 +73,23 @@ public sealed class CodingDaemonShutdownTests
         using var stop = new CancellationTokenSource();
         var daemon = new RemoteRunnerDaemon(options, client, logs.Enqueue,
             (active, _) => new HostTelemetrySample(now, null, 0, null,
-                null, null, null, null, null, null, null, 12, active))
+                null, null, null, null, null, null, null, hostCores, active))
         {
             AdmissionClock = clock,
             AdmissionRoleQuotaProbe = () => 2,
             AdmissionDiskProbe = () => new(HostDiskPressureLevel.Healthy, "fixture disk", null),
+            AdmissionEnvelopeProbe = () => WorkerResourceEnvelope.Compute(hostCores,
+                options.HostCodingSlots, options.HostReviewSlots, options.WorkerCpuBurst),
         };
         var running = daemon.RunAsync(stop.Token);
         try
         {
             await Task.WhenAll(claimEntered.Task, decisionEntered.Task).WaitAsync(TimeSpan.FromSeconds(30));
+            var claim = await claimEntered.Task;
+            Assert.True(claim.AvailableSlots > 0);
+            Assert.Equal(0, claim.ActiveSlots);
             Assert.Empty(new RunnerStateStore(options.StateDir).LoadAll());
+            var shutdownStarted = Stopwatch.GetTimestamp();
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await stop.CancelAsync().WaitAsync(deadline.Token);
             acknowledgeClaim.TrySetResult();
@@ -87,6 +97,7 @@ public sealed class CodingDaemonShutdownTests
                 await releaseEntered.Task.WaitAsync(deadline.Token);
             await decisionStopped.Task.WaitAsync(deadline.Token);
             await running.WaitAsync(deadline.Token);
+            output.WriteLine($"Idle daemon stopped in {Stopwatch.GetElapsedTime(shutdownStarted).TotalMilliseconds:F0} ms.");
             if (claimReturnsAfterStop)
             {
                 var slot = Assert.Single(new RunnerStateStore(options.StateDir).LoadAll());
@@ -103,6 +114,8 @@ public sealed class CodingDaemonShutdownTests
         }
         finally
         {
+            foreach (var line in logs)
+                output.WriteLine(line);
             await stop.CancelAsync();
             acknowledgeClaim.TrySetResult();
             releaseRequests.TrySetResult();
