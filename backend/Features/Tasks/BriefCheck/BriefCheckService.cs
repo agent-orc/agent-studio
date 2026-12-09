@@ -274,14 +274,18 @@ public sealed class BriefCheckService(
         ILogger logger)
     {
         if (card.State != TaskStates.Ready
-            || card.BriefCheck is not { Status: BriefCheckStatuses.Findings } record || record.Hash != facts.BriefHash)
+            || !HasOpenFindings(card))
             return;
         var moved = states.MoveJob(card.Id, TaskStates.Preparation, card.WatchPath, cause: TimelineActors.System,
             expectedSourceState: TaskStates.Ready, reason: "The brief check found problems in the brief.",
-            transitionCause: LaneChangeCauses.SystemMove, transitionDetail: ReturnDetail);
-        if (moved.Status != MoveJobStatus.Success)
+            transitionCause: LaneChangeCauses.SystemMove, transitionDetail: ReturnDetail,
+            beforeMove: current => HasOpenFindings(current) ? null : new(MoveJobStatus.SourceStateMismatch));
+        if (moved.Status is not (MoveJobStatus.Success or MoveJobStatus.SourceStateMismatch))
             logger.LogWarning("Brief check could not return {Card} to Preparation: {Status} {Message}",
                 card.Key ?? card.Id, moved.Status, moved.Message);
+
+        bool HasOpenFindings(TaskInfo current) =>
+            current.BriefCheck is { Status: BriefCheckStatuses.Findings } record && record.Hash == facts.BriefHash;
     }
 
     /// <summary>
