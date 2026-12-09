@@ -191,36 +191,51 @@ process with the same role on one state directory refuses to start; give it its 
 The generated Git config selects a repository-specific credential helper that
 only answers `get`, so Git cannot copy the App token into an ambient credential store.
 
-Enrolled coding and integration use the role's current App store for GitHub HTTPS
-clone, fetch and push. Managed checkouts repair cached fetch and push URLs, and
-legacy GitHub SSH spellings are converted to HTTPS. For a separate publication URL,
-bind that repository separately. Public repositories can be read anonymously when
-there is no matching App token. A private read or write with no token fails through
-the normal Git operation. First-run repository proofs use the same enrolled route.
-The proof reports the GitHub HTTPS transport URL. Studio and Task Server accept it
-when it identifies the registered repository. Existing registrations and result
-repository identities stay in their original format.
-
-Enrolled review probes and detached workers load the current review role store.
-An exact result checkout fetches from its scoped HTTPS remote or an eligible
-verified bundle. A private integration-base refresh uses the same repository's
-read token in a fresh runner-owned repository and imports the objects locally.
-Project command environments omit Git credentials. A pinned gate obtains the verified
-bundle with its gate identity and reads the materialized objects locally.
-
-A standalone coverage or post-merge command requires the enrolled coding service's
-absolute `RUNNER_STATE_DIR`. Run the unit as the service user. It reads the coding
-store, including when `RUNNER_ROLE` is unset, and rejects other roles. The coding
-daemon renews that store. Its built-in after-merge scheduler uses the same store
-directly. A post-work step can use Git on the files made available to that step.
-The post-work executor gives its Git process the local file transport only.
-
 A push the remote refuses for authorization asks the server for fresh tokens at once
 and pushes again, up to four times within two minutes, before the run escalates the
 retained worktree. The card's next round on the same host continues from that
 worktree. Every renewal that changes the files gives the host a new credential
 generation, and a failed project delivery preflight is run again as soon as the host
 reports one.
+
+### Enrolled Git transports
+
+Platform Git on enrolled workers allows `file`, `https`, `http`, and `git`.
+Git rejects SSH and other transports outside that allowlist. It ignores system
+and user Git configuration, clears inherited credential helpers, disables
+interactive prompts, and uses the role's current App store for matching GitHub
+HTTPS requests. The local profile retains `RUNNER_REPOSITORY_KEY_FILE`,
+`RUNNER_REVIEW_GIT_CREDENTIALS_FILE`, and first-run deploy-key and token setup.
+
+For GitHub clone, fetch, publish, and first-run repository proofs, the runner
+converts supported `github.com` HTTPS and SSH URLs to
+`https://github.com/<owner>/<repo>.git` in lowercase. This covers
+`git@github.com:<owner>/<repo>.git` and standard `ssh://` URLs on `github.com`.
+Managed coding checkouts repair both cached fetch and push URLs. When a probe or
+one-shot run uses a separate publication URL, that repository also needs its own
+project binding and App coverage. The proof reports the GitHub HTTPS URL, which
+Studio and Task Server accept for the same registered repository. Existing project
+registrations and result repository identities keep their original spelling.
+
+Replace SSH aliases, SSH endpoints on other hosts, and other unsupported
+transports with a supported remote before switching a service over. If Git reports
+`transport 'ssh' not allowed`, check the configured fetch and push URLs separately,
+including the selected remote in timer checkouts. Public repositories can be read
+anonymously. A private read or write without a matching token fails at Git.
+
+Enrolled review probes and detached workers load the current review role store.
+They use only HTTPS for credentialed GitHub fetches. An exact-result checkout can
+also use an eligible verified bundle. A private integration-base refresh uses the
+same repository's read token in a fresh runner-owned repository and imports the
+objects locally. Project command environments omit Git credentials. A pinned gate
+obtains the verified bundle with its gate identity and reads the objects locally.
+
+A standalone coverage or post-merge command requires the enrolled coding service's
+absolute `RUNNER_STATE_DIR`. Run the unit as the service user. It selects the
+coding store when `RUNNER_ROLE` is unset or `coding`, and rejects other roles.
+The coding daemon renews that store. Its built-in after-merge scheduler uses the
+same store directly. Git invoked by a declared post-work step is restricted to the
+local `file` transport and can use the files made available to that step.
 
 ## Moving away from personal tokens
 

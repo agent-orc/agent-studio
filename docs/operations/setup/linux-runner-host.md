@@ -2613,7 +2613,10 @@ Enrolled workers use the [GitHub App](github-app.md#give-a-host-access-in-a-netw
 Bind each fetch and publication repository to the coding identity. Project
 clones derive both URLs from the registration. The legacy one-shot and
 startup probe settings may name a separate HTTPS publication URL, which also
-needs coverage. Keep URLs free of embedded credentials.
+needs coverage. Keep URLs free of embedded credentials. Before replacing a
+service, check its remotes against the [enrolled Git transport rules](github-app.md#enrolled-git-transports).
+The runner converts standard `github.com` SSH URLs to HTTPS. Replace other SSH
+remotes in the service and its scheduled checkouts with a supported transport.
 
 When a private workspace repository is part of the installation, set
 `RUNNER_WORKSPACE_GIT_REMOTE` to its exact origin. The daemon checks that origin
