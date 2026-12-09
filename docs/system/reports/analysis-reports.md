@@ -167,16 +167,14 @@ The Task Access Layer (ADR-0024) is in phase 1 (contract only) at the time of wr
 | `DriftReport` | Per drift analysis | Manual / scheduled | Project-level drift score | `drift-report.schema.json` |
 | **`AnalysisReport`** | **Per inspection** | **Manual / scheduled / meta-cycle / supporting-agent / external-monitor** | **Generic inspection narrative** | **`analysis-report.schema.json`** |
 
-`DriftReport` is a specialised analysis report shape; the generic `AnalysisReport` covers everything else. A future cleanup may fold `DriftReport` under `AnalysisReport` with a typed `topic = "drift"`, but the two are kept separate today because the drift-score surface needs typed dimension fields the generic shape does not.
+Both report shapes use the shared backend report core. The core infers the kind from the storage directory or the typed report. Each kind retains its own version 1 JSON schema.
 
 ## 9. Implementation pointers
 
 - Schema: [`docs/app/schemas/analysis-report.schema.json`](../schemas/analysis-report.schema.json).
 - Schema index: [`docs/app/schemas/README.md`](../schemas/README.md).
 - Backend record: `AgentStudio.Analysis.AnalysisReport`.
-- Backend validator: `AgentStudio.Analysis.AnalysisReportValidator`.
-- Backend store: `AgentStudio.Analysis.AnalysisReportStore` (extends `InMemoryStore<AnalysisReportRecord>`).
-- Disk paths: `AgentStudio.Analysis.AnalysisReportPaths`.
+- Shared backend core: `AgentStudio.Reports.Report`, `ReportValidator`, `ReportStore<AnalysisReport>`, and `ReportPaths`.
 - Tests: `backend.Tests/AnalysisReportStoreTests.cs`, `backend.Tests/SchemaRoundTripTests.cs`.
 
 ## 10. Named producers
@@ -228,5 +226,5 @@ Answers "what did the built software actually do during this run?". Reads the st
 - Form: portable Skill at [`.agents/skills/runtime-log-analysis/SKILL.md`](../../../.agents/skills/runtime-log-analysis/SKILL.md). User-triggered only; never automatic. The skill is read-only, never moves jobs, never edits source.
 - Per-report contract: [`.agents/skills/runtime-log-analysis/references/report-contract.md`](../../../.agents/skills/runtime-log-analysis/references/report-contract.md). Pins the Markdown skeleton, the fenced JSON sidecar shape, the reference patterns, and the severity rubric for this topic.
 - Helper script: [`.agents/skills/runtime-log-analysis/scripts/aggregate-runtime-events.mjs`](../../../.agents/skills/runtime-log-analysis/scripts/aggregate-runtime-events.mjs). Reads one or more `ProductRuntimeEvent` JSONL files and prints a deterministic aggregate the skill turns into the report. Read-only; no network.
-- Storage: same as the generic contract (`<workspace>/logs/analysis/<project>/<reportId>.{md,json}`); the orchestrator persists via `AnalysisReportStore.AppendAsync`.
-- Tests: [`backend.Tests/RuntimeLogAnalysisSkillTests.cs`](../../../backend.Tests/RuntimeLogAnalysisSkillTests.cs) locks the SKILL.md frontmatter and section list, the report contract's stable headings, the aggregator's output shape against a fixture, malformed-line preservation, and a sample report's round-trip through `AnalysisReportStore`.
+- Storage: same as the generic contract (`<workspace>/logs/analysis/<project>/<reportId>.{md,json}`); the orchestrator persists via `ReportStore<AnalysisReport>.AppendAsync`.
+- Tests: [`backend.Tests/RuntimeLogAnalysisSkillTests.cs`](../../../backend.Tests/RuntimeLogAnalysisSkillTests.cs) locks the SKILL.md frontmatter and section list, the report contract's stable headings, the aggregator's output shape against a fixture, malformed-line preservation, and a sample report's round-trip through `ReportStore<AnalysisReport>`.

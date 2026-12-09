@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Text;
 
 using Xunit;
@@ -77,7 +78,7 @@ public class SoftwareArchitectureDriftAnalysisServiceTests : IDisposable
             ```
             """;
         var parse = svc.TryParseAgentResponse(raw);
-        Assert.Equal(SoftwareArchitectureDriftParseStatus.Structured, parse.Status);
+        Assert.Equal(ReportParseStatus.Structured, parse.Status);
 
         var report = svc.BuildReport(
             scope: scope,
@@ -85,11 +86,11 @@ public class SoftwareArchitectureDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000SAR1",
             createdAt: new DateTime(2026, 5, 5, 13, 0, 0, DateTimeKind.Utc));
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Single(report.Dimensions);
         var dim = report.Dimensions[0];
         Assert.Equal(DriftDimensionType.Architecture, dim.Type);
-        Assert.Equal(DriftSeverity.High, dim.Severity);
+        Assert.Equal(ReportSeverity.High, dim.Severity);
         Assert.Contains("not yet defined", dim.Summary, StringComparison.OrdinalIgnoreCase);
         Assert.Null(report.ArchitectureModel);
     }
@@ -141,7 +142,7 @@ public class SoftwareArchitectureDriftAnalysisServiceTests : IDisposable
         var svc = new SoftwareArchitectureDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(sb.ToString());
 
-        Assert.Equal(SoftwareArchitectureDriftParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
         Assert.Contains("at most 10", parse.ParseError, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -219,7 +220,7 @@ public class SoftwareArchitectureDriftAnalysisServiceTests : IDisposable
             ```
             """;
         var parse = svc.TryParseAgentResponse(raw);
-        Assert.Equal(SoftwareArchitectureDriftParseStatus.Structured, parse.Status);
+        Assert.Equal(ReportParseStatus.Structured, parse.Status);
 
         var report = svc.BuildReport(
             scope: scope,
@@ -227,14 +228,14 @@ public class SoftwareArchitectureDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000SAR2",
             createdAt: new DateTime(2026, 5, 5, 13, 30, 0, DateTimeKind.Utc));
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.NotNull(report.ArchitectureModel);
         Assert.Equal("agent-taskboard-test", report.ArchitectureModel!.ModelId);
         Assert.Equal(2, report.ArchitectureModel!.Elements.Count);
 
         var backend = report.ArchitectureModel!.Elements.Single(e => e.ElementId == "backend-api");
         Assert.Equal(55, backend.Score);
-        Assert.Equal(DriftSeverity.Warn, backend.Severity);
+        Assert.Equal(ReportSeverity.Warn, backend.Severity);
         Assert.Equal(0.7, backend.SourceCoverage);
         Assert.Equal(DriftFindingStatus.New, backend.Status);
         Assert.Contains("backend/Endpoints/TaskEndpoints.cs", backend.EvidenceRefs);
@@ -251,7 +252,7 @@ public class SoftwareArchitectureDriftAnalysisServiceTests : IDisposable
         Assert.NotNull(backend.SourceRefs);
         Assert.Contains("backend/AGENTS.md", backend.SourceRefs!);
         Assert.Single(report.FollowUpTaskSuggestions);
-        Assert.Equal(DriftFollowUpPriority.High, report.FollowUpTaskSuggestions[0].Priority);
+        Assert.Equal(ReportFollowUpPriority.High, report.FollowUpTaskSuggestions[0].Priority);
     }
 
     // ------------------------------------------------------------------
@@ -272,7 +273,7 @@ public class SoftwareArchitectureDriftAnalysisServiceTests : IDisposable
         var svc = new SoftwareArchitectureDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(SoftwareArchitectureDriftParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
         Assert.Null(parse.ParseError);
         Assert.Equal("Software / Architecture Drift", parse.Summary);
         Assert.Equal(DriftScoreBand.Unknown, parse.ScoreBand);
@@ -294,7 +295,7 @@ public class SoftwareArchitectureDriftAnalysisServiceTests : IDisposable
         var svc = new SoftwareArchitectureDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(SoftwareArchitectureDriftParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
         Assert.False(string.IsNullOrWhiteSpace(parse.ParseError));
         Assert.Contains("JSON sidecar failed", parse.ParseError, StringComparison.OrdinalIgnoreCase);
     }
@@ -312,7 +313,7 @@ public class SoftwareArchitectureDriftAnalysisServiceTests : IDisposable
 
         var parse = svc.TryParseAgentResponse(
             "# Drift\n\n```json\n{ \"verdict\": \"x\", \"scoreBand\": \"Watch\",\n```\n");
-        Assert.Equal(SoftwareArchitectureDriftParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
 
         var report = svc.BuildReport(
             scope: scope,
@@ -320,7 +321,7 @@ public class SoftwareArchitectureDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000SAR3",
             createdAt: DateTime.UtcNow);
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal(DriftScoreBand.Unknown, report.ScoreBand);
         Assert.NotNull(report.ArchitectureModel);
         Assert.Equal(2, report.ArchitectureModel!.Elements.Count);
@@ -360,7 +361,7 @@ public class SoftwareArchitectureDriftAnalysisServiceTests : IDisposable
             ```
             """;
         var parse = svc.TryParseAgentResponse(raw);
-        Assert.Equal(SoftwareArchitectureDriftParseStatus.Structured, parse.Status);
+        Assert.Equal(ReportParseStatus.Structured, parse.Status);
 
         var report = svc.BuildReport(
             scope: scope,
@@ -368,12 +369,12 @@ public class SoftwareArchitectureDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000SAR4",
             createdAt: DateTime.UtcNow);
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal(DriftScoreBand.Healthy, report.ScoreBand);
         Assert.Equal(92, report.OverallScore);
         Assert.Single(report.Dimensions);
         Assert.Equal(DriftDimensionType.Architecture, report.Dimensions[0].Type);
-        Assert.Equal(DriftSeverity.Info, report.Dimensions[0].Severity);
+        Assert.Equal(ReportSeverity.Info, report.Dimensions[0].Severity);
         Assert.NotNull(report.ArchitectureModel);
         Assert.All(report.ArchitectureModel!.Elements, e => Assert.True(e.Score >= 80));
         Assert.Empty(report.FollowUpTaskSuggestions);
