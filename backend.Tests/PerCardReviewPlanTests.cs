@@ -1183,6 +1183,93 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         Assert.Empty(full.CarriedVerdicts ?? []);
     }
 
+    [Theory]
+    [InlineData("empty", "echo backend-build", "echo backend-test")]
+    [InlineData("merge", "echo backend-build", "echo backend-test")]
+    [InlineData("own", "echo frontend-build", "echo frontend-test")]
+    public void RedeliveryPlansBuildAndTestsForTheCardChange(
+        string round, string expectedBuild, string expectedTest)
+    {
+        Write(".agent-studio/project.yml", """
+            schemaVersion: 1
+            stack: [custom]
+            commands:
+              prepare: .agent-studio/prepare
+              build: [echo backend-build, echo frontend-build]
+              test: [echo backend-test, echo frontend-test]
+            testSuites:
+              - id: backend
+                category: routine
+                expectedDurationSeconds: 1
+                command: echo backend-test
+              - id: frontend
+                category: routine
+                expectedDurationSeconds: 1
+                command: echo frontend-test
+            testSelection:
+              - paths: [backend/]
+                suites: [backend]
+                build: [0]
+              - paths: [frontend/]
+                suites: [frontend]
+                build: [1]
+            """);
+        Git("add", ".");
+        Git("commit", "-qm", "declare affected suites");
+
+        const string backendPath = "backend/FooService.cs";
+        const string frontendPath = "frontend/src/app.ts";
+        var previousSha = Commit(backendPath);
+        var previousBase = Git("rev-parse", "develop").Trim();
+        var settings = Settings(TestingStrategies.Strict);
+        var firstPlan = Build(settings, previousSha, backendPath);
+        Assert.Equal(["echo backend-build", "echo backend-test"], GateCommands(firstPlan));
+        RecordPassedReview(previousSha, previousBase);
+
+        if (round == "merge")
+        {
+            // Publish the card's content without making its original commit an ancestor.
+            Git("cherry-pick", "-x", previousSha);
+            Write(frontendPath, "export const app = 2;\n");
+            Git("add", ".");
+            Git("commit", "-qm", "advance integration independently");
+        }
+        else
+            Git("merge", "--ff-only", previousSha);
+
+        Git("switch", "-q", "agent-studio/results/task");
+        if (round == "merge")
+            Git("merge", "-q", "develop");
+        else if (round == "own")
+        {
+            Write(frontendPath, "export const app = 3;\n");
+            Git("add", ".");
+            Git("commit", "-qm", "change card code");
+        }
+        else
+            Git("commit", "--allow-empty", "-qm", "deliver again");
+        var resultSha = Git("rev-parse", "HEAD").Trim();
+        Git("switch", "-q", "develop");
+
+        if (round == "merge")
+            Assert.Empty(RemoteReviewPlanBuilder.ReadMergeOnlyRound(_repo, previousSha, resultSha, "develop")!
+                .ResolutionFiles);
+        Assert.Equal(round == "own" ? frontendPath : "", Git("diff", "--name-only", $"develop...{resultSha}").Trim());
+
+        var deliverySettings = round == "own" ? settings
+            : settings with { BatchGate = new(Enabled: true, Scope: "code") };
+        var plan = Build(deliverySettings, resultSha, round == "own" ? frontendPath : null);
+
+        Assert.Equal([expectedBuild, expectedTest], GateCommands(plan));
+        Assert.Contains("build-tests", plan.RequiredAspects);
+        Assert.False(plan.BuildTestDeferredToBatch);
+        Assert.DoesNotContain(plan.CarriedVerdicts ?? [], verdict => verdict.Aspect == "build-tests");
+
+        static string[] GateCommands(Contract.ReviewPlanDto plan)
+            => plan.Commands.Where(command => command.Aspect == "build-tests")
+                .SelectMany(command => command.Arguments.Skip(1)).ToArray();
+    }
+
     private void RecordPassedReview(string resultSha, string mergeBase)
     {
         var report = new Contract.ReviewReportRequest(
@@ -1192,7 +1279,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             new Contract.ReviewEnvironmentDto("host", "executor", "instance", "linux", "x64", "test",
                 new Dictionary<string, string>(), new Dictionary<string, string>()),
             [], [],
-            new[] { "requirement-fit", "code-quality", "documentation-impact", "tests-and-evidence" }
+            new[] { "build-tests", "requirement-fit", "code-quality", "documentation-impact", "tests-and-evidence" }
                 .Select(aspect => new Contract.ReviewVerdictDto(aspect, "pass", "clean", "Passed."))
                 .ToArray(),
             BriefSha256: BriefVersionStore.ReadOrCreate(_folder));
