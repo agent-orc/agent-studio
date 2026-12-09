@@ -2680,3 +2680,51 @@ continue to work for enrolled hosts during migration. The Owner's
 `GET /api/v1/management/principals` in Task Server includes the last
 accepted `authenticationMode` per runner (`bearer`, `certificate`, or null
 before an observation). See the [host setup and recovery procedure](../setup/networked-task-server.md#host-identity-with-mutual-tls-wi-7).
+
+### Hosted app runtime identity (WI-8)
+
+WI-D7 A keeps deploy-time delivery as the default. An edge container can
+opt in with `runtimeIdentity: true` in its approved hosting snapshot. Its
+desired state carries that flag and an empty `secretRefs` list, and its
+deploy lease grants no app secret values. The one app service in a project
+environment has subject `spiffe://<td>/app/<project-id>/<environment>/app`.
+The managed database host path remains restricted to generated database
+credentials for provisioning PostgreSQL.
+
+**Host issuance.** The enrolled run-target host sends
+`POST /api/runner/workload-identity/app` over HTTPS with its Runner bearer
+or enrolled host X.509-SVID and JSON `{project, environment, artifact, publicKey}`. The artifact is the
+exact deployed digest and `publicKey` is a base64-encoded RSA-2048
+SubjectPublicKeyInfo generated for this request. Studio checks the deploy
+scope, project binding, host placement and the opted-in, claimed or deployed
+snapshot. A retained previous revision can obtain an identity during a
+local crash rollback. A different host, an inactive placement or no eligible
+snapshot gives `403 app-deployment-denied`. Missing or invalid Runner credentials give
+`401 runner-authentication-required`. An invalid recipient key gives
+`400 app-recipient-invalid`. The app identity issuer is disabled in public demo.
+
+The success response is a JSON envelope with base64 fields `wrappedKey`,
+`nonce`, `ciphertext` and `tag`. The host decrypts the ephemeral key with
+RSA-OAEP-SHA256 and the JWT-SVID with AES-256-GCM using a 12-byte nonce and
+16-byte tag. The issuance audit stores the subject, audience, job, expiry,
+signing key ID and outcome. The response and audit omit the bearer value.
+WI-D5 A supplies a 24-hour lifetime. The host refreshes from the midpoint
+and keeps its last valid file if Studio is unavailable. The app receives the
+path through `IDENTITY_TOKEN_FILE` in a read-only directory mount on tmpfs
+or ramfs. Confirmed stop or removal deletes the token file. An already issued
+token can remain valid until expiry at a federated provider.
+
+**App resolution.** The app sends HTTPS
+`POST /api/workload-identity/app/secrets/resolve` with its JWT-SVID as the
+bearer and JSON `{name}`. Studio verifies the signing key, issuer, exact app
+audience and subject, lifetime, host and deployment. The request names a
+secret from the deployed environment. Studio supplies the matching approved
+reference to the secret provider, which applies the usual scope, version and
+revocation rules and audits metadata. A missing binding gives
+`403 reference-not-bound`, an invalid or no longer deployed identity gives
+`401 app-identity-denied`, and the authorized success response is
+`200 {value}`. Both operations use `Cache-Control: no-store` and return
+`426 https-required` for HTTP. The default audience is `studio:app-secrets`.
+App secrets are accessible during startup health checks, so a release can
+wait for them before traffic switches. See the [app setup](../setup/networked-deploy.md#enable-runtime-identity-for-an-edge-app)
+and [cloud database IAM flow](../hosted-data/README.md#cloud-database-iam).

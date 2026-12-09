@@ -1,6 +1,5 @@
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Deploy;
-using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Security;
 
@@ -11,7 +10,8 @@ internal sealed record IdentityWorkloadRequest(string? Kind, string? TaskKey, st
 
 internal sealed record WorkloadIdentityFacts(string Path, string? Project = null, string? Environment = null,
     string? Release = null, string? Card = null, string? Run = null, string? Approval = null,
-    string? LeaseId = null, string? JobId = null, FederatedDeployTarget? FederationTarget = null);
+    string? LeaseId = null, string? JobId = null, string? Host = null, string? Artifact = null,
+    FederatedDeployTarget? FederationTarget = null);
 
 internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, AttemptAuthorityService authority,
     TaskScannerService scanner, ProjectEnvironmentService environments, DeployStore deployments,
@@ -106,4 +106,7 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
 
     internal static string DeployPath(string project, string environment)
         => $"/deploy/{HostCertificateProtocol.PathSegment(project)}/{HostCertificateProtocol.PathSegment(environment)}";
+
+    internal static string AppPath(string project, string environment)
+        => $"/app/{HostCertificateProtocol.PathSegment(project)}/{HostCertificateProtocol.PathSegment(environment)}/app";
 }

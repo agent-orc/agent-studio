@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text.Json;
 using AgentStudio.Registry;
 using AgentStudio.TaskServer.Contracts;
@@ -34,6 +35,7 @@ internal static class WorkloadIdentityEndpoints
         services.AddSingleton<IWorkloadSigner>(sp => sp.GetRequiredService<FileWorkloadSigner>());
         services.AddSingleton<WorkloadIdentityBinding>();
         services.AddSingleton<WorkloadIdentityIssuer>();
+        services.AddSingleton<HostedAppIdentity>();
         services.AddSingleton<WorkloadProbeExchange>();
         services.AddHostedService<WorkloadKeyRotation>();
         services.AddHttpClient(WorkloadProbeExchange.ClientName, client =>
@@ -58,6 +60,12 @@ internal static class WorkloadIdentityEndpoints
             .WithMetadata(new OwnAccessBoundary());
         app.MapPost(ProbePath, ProbeAsync)
             .RequirePermission(IamPermissions.RunnerService)
+            .WithMetadata(new OwnAccessBoundary());
+        app.MapPost(HostedAppIdentityProtocol.IssuePath, IssueApp)
+            .RequirePermission(IamPermissions.RunnerService)
+            .WithMetadata(new OwnAccessBoundary());
+        app.MapPost(HostedAppIdentityProtocol.ResolvePath, ResolveAppAsync)
+            .RequirePermission(IamPermissions.Anonymous)
             .WithMetadata(new OwnAccessBoundary());
         app.MapGet("/api/projects/{projectName}/workload-identity/targets", TrustSetup)
             .RequirePermission(IamPermissions.ProjectSettingsWrite);
@@ -188,10 +196,68 @@ internal static class WorkloadIdentityEndpoints
         if (StudioHostIdentity.PresentedAuthority(context) is { } authority)
             return StudioHostIdentity.Authenticate(context, security, authority);
 
+        return security.AuthenticateRunner(Bearer(context));
+    }
+
+    private static string? Bearer(HttpContext context)
+    {
         var headers = context.Request.Headers.Authorization;
         return headers.Count == 1 && AuthenticationHeaderValue.TryParse(headers[0], out var header)
             && header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase)
-            ? security.AuthenticateRunner(header.Parameter) : null;
+            ? header.Parameter : null;
+    }
+
+    private static IResult IssueApp(HttpContext context, HostedAppIdentityRequest request,
+        AccessSecurityStore security, HostedAppIdentity identity, WorkloadIdentityIssuer issuer, IConfiguration configuration)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!context.Request.IsHttps)
+            return issuer.Refuse(null, "https-required", StatusCodes.Status426UpgradeRequired).RefusalResponse();
+        if (SecurityProfiles.IsPublicDemo(configuration))
+            return issuer.Refuse(null, "issuer-disabled", StatusCodes.Status503ServiceUnavailable).RefusalResponse();
+        var host = AuthenticateRunner(context, security);
+        if (host is null)
+            return issuer.Refuse(null, "runner-authentication-required", StatusCodes.Status401Unauthorized).RefusalResponse();
+        using var recipient = RSA.Create();
+        try
+        {
+            if (request.PublicKey is not { Length: > 0 and <= 512 }) throw new FormatException();
+            var bytes = Convert.FromBase64String(request.PublicKey);
+            recipient.ImportSubjectPublicKeyInfo(bytes, out var read);
+            if (read != bytes.Length || recipient.KeySize != 2048) throw new FormatException();
+        }
+        catch (Exception exception) when (exception is FormatException or CryptographicException)
+        {
+            return issuer.Refuse(host, "app-recipient-invalid", StatusCodes.Status400BadRequest).RefusalResponse();
+        }
+
+        var issuance = identity.Issue(host, request);
+        if (issuance.Signature is not { } signed) return issuance.RefusalResponse();
+        try { return Results.Ok(HostedAppIdentityEnvelope.Seal(recipient, signed.Token)); }
+        catch (CryptographicException)
+        {
+            return Results.Json(new { error = "app-recipient-invalid" }, statusCode: StatusCodes.Status400BadRequest);
+        }
+    }
+
+    internal sealed record HostedAppSecretRequest(string? Name);
+
+    private static Task<IResult> ResolveAppAsync(HttpContext context, HostedAppSecretRequest request,
+        HostedAppIdentity identity, ProjectSecretBindings bindings, ISecretProvider secrets, CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!context.Request.IsHttps)
+            return Task.FromResult(Results.Json(new { error = "https-required" }, statusCode: StatusCodes.Status426UpgradeRequired));
+        try
+        {
+            return identity.Authenticate(Bearer(context)) is { } app
+                ? SecretEndpoints.ResolveHostedAppAsync(request.Name, app.Subject, app.Job, bindings, secrets, ct)
+                : Task.FromResult(Results.Json(new { error = "app-identity-denied" }, statusCode: StatusCodes.Status401Unauthorized));
+        }
+        catch (Exception exception) when (WorkloadIdentityUnavailableException.IsExpected(exception))
+        {
+            return Task.FromResult(Results.Json(new { error = "issuer-unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable));
+        }
     }
 
     internal static bool RequiresHttps(HttpContext context, IConfiguration configuration)

@@ -172,7 +172,12 @@ saving.
 | Viewer | workspace and member projects | no | never |
 | Product role | no | no | never |
 | Deploy job (`runner.deploy`) | no | no | only the names its environment declares, in its project and environment |
+| Hosted app (JWT-SVID) | no | no | declared names with approved bindings in its deployed environment |
 | Task run (`runner.lease`) | no | no | the workspace and its project scope |
+
+For an edge app whose deployment enables runtime identity, the deploy lease
+has no app secret value grants. The app resolves by name using the separate
+[hosted app contract](overview.md#hosted-app-runtime-identity-wi-8).
 
 In the `local` profile, the local operator acts as owner and is recorded as
 `human:local-operator`.
