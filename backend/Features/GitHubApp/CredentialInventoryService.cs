@@ -3,6 +3,7 @@ using AgentStudio.Host;
 using AgentStudio.Secrets;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.RootKeys;
 using AgentStudio.TaskServer.Contracts.GitHubApp;
 
 namespace AgentStudio.GitHubApp;
@@ -11,6 +12,29 @@ namespace AgentStudio.GitHubApp;
 public sealed class CredentialInventoryService(IServiceProvider services, IConfiguration configuration,
     IHttpClientFactory clients, CredentialLifecycleMonitor monitor, TimeProvider clock)
 {
+    public async Task<bool> ConfirmEscrowAsync(string id, string? fingerprint, CancellationToken ct)
+    {
+        if (id is not (RootKeyStatusDto.Secrets or RootKeyStatusDto.Attempts or RootKeyStatusDto.Backup) ||
+            fingerprint is null || !RootKeyRotation.Matches(fingerprint, fingerprint)) return false;
+        RootKeyStatusDto? attempt = null;
+        if (id == RootKeyStatusDto.Attempts && TaskServerPlaneProxy.IsConfigured(configuration))
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(20));
+            attempt = (await ReadTaskServerInventoryAsync(deadline.Token)).AttemptWrappingKey;
+        }
+        var active = InstallationRootKeyInventory.Read(services, configuration, attempt)
+            .Select(item => item.RootKey!).Single(key => key.Id == id);
+        if (active.Fingerprint is not { } current || !RootKeyRotation.Matches(fingerprint, current)) return false;
+        InstallationRootKeyInventory.Metadata(configuration, id).Confirm(current, active.GenerationAt, clock.GetUtcNow());
+        return true;
+    }
+
+    private async Task<CredentialInventoryDto> ReadTaskServerInventoryAsync(CancellationToken ct)
+        => await clients.CreateClient(TaskServerPlaneProxy.ClientName).GetFromJsonAsync<CredentialInventoryDto>(
+            "/api/v1/management/credential-inventory", ct)
+            ?? throw new InvalidOperationException("Task Server returned no inventory.");
+
     public async Task<CredentialInventoryDto> ReadAsync(bool notify, CancellationToken ct)
     {
         var now = clock.GetUtcNow().UtcDateTime;
@@ -27,8 +51,7 @@ public sealed class CredentialInventoryService(IServiceProvider services, IConfi
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromSeconds(20));
             var client = clients.CreateClient(TaskServerPlaneProxy.ClientName);
-            inventory = await client.GetFromJsonAsync<CredentialInventoryDto>("/api/v1/management/credential-inventory", deadline.Token)
-                ?? throw new InvalidOperationException("Task Server returned no inventory.");
+            inventory = await ReadTaskServerInventoryAsync(deadline.Token);
             var app = await client.GetFromJsonAsync<GitHubAppStatus>("/api/v1/management/github-app", deadline.Token)
                 ?? throw new InvalidOperationException("Task Server returned no App metadata.");
             appCoverage.Add(GitHubOperationReceiptStore.Coverage("Task Server", app));
@@ -60,6 +83,11 @@ public sealed class CredentialInventoryService(IServiceProvider services, IConfi
             };
         }
         inventory = await monitor.CompleteAsync(inventory with { Items = items.Values.ToArray() }, notify, ct);
+        inventory = inventory with
+        {
+            Items = [.. inventory.Items, .. InstallationRootKeyInventory.Read(services, configuration, inventory.AttemptWrappingKey)],
+            AttemptWrappingKey = null,
+        };
         if (notify) return inventory;
         var receipts = await services.GetRequiredService<GitHubOperationReceiptStore>().ReadAsync(ct);
         var operations = inventory.GitHubOperations ?? new GitHubOperationManifest([], [], [], null, []);
@@ -94,8 +122,26 @@ public static class CredentialInventoryEndpoints
                     statusCode: StatusCodes.Status503ServiceUnavailable);
             }
         }).RequireStudioRole(StudioRoles.Owner);
+        app.MapPut("/api/v1/management/credential-inventory/root-keys/{id}/escrow", ConfirmRootKeyAsync)
+            .RequireStudioRole(StudioRoles.Owner);
         app.MapPut("/api/v1/management/credential-inventory/github-receipt", RecordGitHubReceiptAsync)
             .RequireStudioRole(StudioRoles.Owner);
+    }
+
+    private static async Task<IResult> ConfirmRootKeyAsync(string id, RootKeyEscrowConfirmation confirmation,
+        CredentialInventoryService inventory, CancellationToken ct)
+    {
+        try
+        {
+            if (await inventory.ConfirmEscrowAsync(id, confirmation.Fingerprint, ct)) return Results.NoContent();
+            return Results.BadRequest(new { error = "root-key-fingerprint-mismatch", message = "Enter the fingerprint of an off-host copy of the active key." });
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException
+            or System.Text.Json.JsonException or TaskCanceledException or InvalidOperationException)
+        {
+            return Results.Json(new { error = "root-key-escrow-unavailable", message = "The key or confirmation record is unavailable." },
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
     }
 
     private static async Task<IResult> RecordGitHubReceiptAsync(
