@@ -1,6 +1,7 @@
 using AgentStudio.OrchestrationDecisions;
 using ExecutionAttemptLease = AgentStudio.TaskServer.Contracts.ExecutionAttemptLease;
 using ExecutionLeaseObservation = AgentStudio.TaskServer.Contracts.ExecutionLeaseObservation;
+using RunnerProcessInventory = AgentStudio.TaskServer.Contracts.RunnerProcessInventory;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
@@ -530,7 +531,8 @@ public sealed partial class AttemptAuthorityService
         int processId = 0,
         string? clientId = null,
         string? leaseInstanceId = null,
-        string? briefVersion = null)
+        string? briefVersion = null,
+        RunnerProcessInventory? inventory = null)
     {
         if (Blank(taskKey) || Blank(repositoryId) || Blank(executorId) || Blank(hostId) || Blank(idempotencyKey))
             return InvalidRun("TaskKey, RepositoryId, ExecutorId, HostId, and IdempotencyKey are required.");
@@ -584,7 +586,7 @@ public sealed partial class AttemptAuthorityService
                 BriefVersion = NormalizeNull(briefVersion),
                 CreatedAt = now,
                 Lease = NewLease(executorId, hostId, fence, requestedTtlSeconds, now,
-                    executorDisplayName, backendName, processId, clientId, leaseInstanceId),
+                    executorDisplayName, backendName, processId, clientId, leaseInstanceId, inventory),
                 IdempotencyKeys = [deliveryKey],
             };
             _state.RunAttempts.Add(attempt);
@@ -657,7 +659,8 @@ public sealed partial class AttemptAuthorityService
         string? leaseId = null,
         Func<string?>? beforeRenew = null,
         string? expectedTaskKey = null,
-        bool finalizing = false)
+        bool finalizing = false,
+        RunnerProcessInventory? inventory = null)
     {
         lock (_gate)
         {
@@ -688,6 +691,7 @@ public sealed partial class AttemptAuthorityService
             var now = _utcNow();
             run.Lease!.ExpiresAt = now.Add(NormalizeTtl(requestedTtlSeconds));
             run.Lease.LastHeartbeat = now;
+            if (inventory is not null) run.Lease.Inventory = inventory;
             MarkCompletionPending(run, finalizing, now);
             run.IdempotencyKeys.Add(DeliveryKey("renew", write.IdempotencyKey));
             PersistLocked();
@@ -3495,7 +3499,8 @@ public sealed partial class AttemptAuthorityService
         string? backendName = null,
         int processId = 0,
         string? clientId = null,
-        string? leaseInstanceId = null) => new()
+        string? leaseInstanceId = null,
+        RunnerProcessInventory? inventory = null) => new()
     {
         LeaseId = Guid.NewGuid().ToString("N"),
         Fence = fence,
@@ -3505,6 +3510,7 @@ public sealed partial class AttemptAuthorityService
         AcquiredAt = now,
         ExpiresAt = now.Add(NormalizeTtl(ttlSeconds)),
         LastHeartbeat = now,
+        Inventory = inventory,
         ExecutorDisplayName = NormalizeNull(executorDisplayName),
         BackendName = NormalizeNull(backendName),
         ProcessId = processId,
@@ -5099,6 +5105,8 @@ public sealed partial class AttemptAuthorityService
         public DateTime AcquiredAt { get; set; }
         public DateTime ExpiresAt { get; set; }
         public DateTime LastHeartbeat { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public RunnerProcessInventory? Inventory { get; set; }
         public DateTime? LastSuccessfulReviewHeartbeatAt { get; set; }
         public string? ExecutorDisplayName { get; set; }
         public string? BackendName { get; set; }

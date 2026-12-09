@@ -5,6 +5,8 @@
   "summary": "Capture and price individual model responses, link them to their work, and make the evidence available in Studio and Magazine.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",

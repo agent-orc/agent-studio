@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TaskServer.Contracts.GitHubApp;
@@ -36,133 +35,43 @@ public sealed record ResultRefDeleteResult(bool Success, string? Error = null,
 public interface IResultRefDeleter
 {
     Task<ResultRefDeleteResult> DeleteAsync(
+        string projectId,
+        string repositoryId,
         string repositoryUrl,
         string immutableRemoteRef,
         CancellationToken ct);
 }
 
-/// <summary>
-/// Deletes one fully-qualified immutable result ref without invoking a shell.
-/// The repository URL is deliberately never included in errors because it may
-/// contain credentials.
-/// </summary>
+/// <summary>Deletes an immutable result ref using the project's current repository authorization.</summary>
 public sealed class GitResultRefDeleter(
-    IOptions<TaskServerOptions> options) : IResultRefDeleter
+    TaskServerStore store, IOptions<TaskServerOptions> options, GitHubRepositoryGit git) : IResultRefDeleter
 {
     public async Task<ResultRefDeleteResult> DeleteAsync(
-        string repositoryUrl,
-        string immutableRemoteRef,
-        CancellationToken ct)
+        string projectId, string repositoryId, string repositoryUrl, string immutableRemoteRef, CancellationToken ct)
     {
-        var configured = options.Value;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(
-            Math.Clamp(configured.ResultRefGcDeleteTimeoutSeconds, 5, 300)));
+        var registered = await store.GetProjectRepositoryAsync(projectId, ct);
+        if (registered is null || registered.RepositoryId != repositoryId
+            || GitHubRepositoryName.TryParse(registered.RepositoryUrl) is not { } repository
+            || GitHubRepositoryName.TryParse(repositoryUrl)?.Canonical != repository.Canonical)
+            return new(false, "result-repository-not-authorized");
 
-        var start = new ProcessStartInfo
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(options.Value.ResultRefGcDeleteTimeoutSeconds, 5, 300));
+        var deletion = await git.RunAsync(repository, RepositoryAccess.Write, null, timeout, ct,
+            url => ["push", "--porcelain", "--", url, $":{immutableRemoteRef}"]);
+        if (deletion.Code == 0)
         {
-            FileName = string.IsNullOrWhiteSpace(configured.GitCommand)
-                ? "git"
-                : configured.GitCommand.Trim(),
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        start.ArgumentList.Add("push");
-        start.ArgumentList.Add("--porcelain");
-        start.ArgumentList.Add("--");
-        start.ArgumentList.Add(repositoryUrl);
-        start.ArgumentList.Add($":{immutableRemoteRef}");
-
-        using var process = new Process { StartInfo = start };
-        Task<string>? stdoutTask = null;
-        Task<string>? stderrTask = null;
-        try
-        {
-            if (!process.Start())
-                return new ResultRefDeleteResult(false, "git process did not start");
-
-            stdoutTask = process.StandardOutput.ReadToEndAsync(timeout.Token);
-            stderrTask = process.StandardError.ReadToEndAsync(timeout.Token);
-            await process.WaitForExitAsync(timeout.Token);
-            var stdout = await stdoutTask;
-            var error = OneLine(await stderrTask);
-            if (process.ExitCode == 0)
-            {
-                GitHubPushPorcelain.TryFindUpdate(stdout, immutableRemoteRef, ['-'], out var targets);
-                return new ResultRefDeleteResult(true, UpdatedTargets: targets);
-            }
-
-            return new ResultRefDeleteResult(
-                false,
-                $"git exited {process.ExitCode}: {RedactRepositoryUrl(
-                    FirstNonBlank(error, OneLine(stdout), "no diagnostic output"),
-                    repositoryUrl)}");
+            var updated = GitHubPushPorcelain.TryFindUpdate(deletion.Output, immutableRemoteRef, ['-'], out _);
+            return new(true, UpdatedTargets: updated ? [new("https", repository.Canonical)] : []);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            await TerminateAndDrainAsync(process, stdoutTask, stderrTask);
-            return new ResultRefDeleteResult(false, "git deletion timed out");
-        }
-        catch (OperationCanceledException)
-        {
-            await TerminateAndDrainAsync(process, stdoutTask, stderrTask);
-            throw;
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            await TerminateAndDrainAsync(process, stdoutTask, stderrTask);
-            return new ResultRefDeleteResult(
-                false,
-                RedactRepositoryUrl(OneLine(exception.Message), repositoryUrl));
-        }
-    }
 
-    private static string FirstNonBlank(params string[] values)
-        => values.First(value => !string.IsNullOrWhiteSpace(value));
-
-    private static string OneLine(string value)
-        => string.Join(
-            " ",
-            value.Split(
-                ['\r', '\n'],
-                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            .Trim();
-
-    private static string RedactRepositoryUrl(string value, string repositoryUrl)
-        => value.Replace(
-            repositoryUrl,
-            "[repository]",
-            StringComparison.Ordinal);
-
-    private static void TryKill(Process process)
-    {
-        try
+        // A previous attempt can lose its acknowledgement after GitHub removes the ref.
+        if (deletion.Code > 0)
         {
-            if (process.StartInfo is not null && !process.HasExited)
-                process.Kill(entireProcessTree: true);
+            var probe = await git.RunAsync(repository, RepositoryAccess.Read, null, timeout, ct,
+                url => ["ls-remote", "--refs", "--exit-code", "--", url, immutableRemoteRef]);
+            if (probe.Code == 2) return new(true);
         }
-        catch
-        {
-            // Best effort only. The timeout is already the authoritative error.
-        }
-    }
-
-    private static async Task TerminateAndDrainAsync(
-        Process process,
-        Task<string>? stdout,
-        Task<string>? stderr)
-    {
-        TryKill(process);
-        var drains = new List<Task>(3);
-        try { drains.Add(process.WaitForExitAsync(CancellationToken.None)); }
-        catch { /* A start failure has no process to wait for. */ }
-        if (stdout is not null) drains.Add(stdout);
-        if (stderr is not null) drains.Add(stderr);
-        if (drains.Count == 0) return;
-        try { await Task.WhenAll(drains).WaitAsync(TimeSpan.FromSeconds(3)); }
-        catch { /* Bounded cleanup is best effort after the authoritative failure. */ }
+        return new(false, deletion.Error);
     }
 }
 
@@ -208,6 +117,8 @@ public sealed partial class TaskServerStore
         {
             ct.ThrowIfCancellationRequested();
             var deleted = await deleter.DeleteAsync(
+                item.ProjectId,
+                item.RepositoryId,
                 item.RepositoryUrl!,
                 item.ImmutableRemoteRef,
                 ct);
@@ -275,13 +186,14 @@ public sealed partial class TaskServerStore
                            ON attempt.subject_id = subject.id
                         WHERE subject.source_run_id = h.run_id
                           AND attempt.status IN ('queued', 'leased', 'process-unknown')
-                   ) AS has_active_review
+                   ) AS has_active_review,
+                   t.project_id
               FROM result_handoffs h
               JOIN tasks t ON t.id = h.task_id
               LEFT JOIN result_ref_gc gc ON gc.run_id = h.run_id
              WHERE h.immutable_remote_ref IS NOT NULL
                AND gc.deleted_at IS NULL
-             ORDER BY h.retain_until, h.run_id;
+             ORDER BY gc.attempted_at, h.retain_until, h.run_id;
             """);
         await using var reader = await command.ExecuteReaderAsync(ct);
         var result = new List<ResultRefGcInventoryRow>();
@@ -299,7 +211,8 @@ public sealed partial class TaskServerStore
                 reader.GetString(8),
                 reader.GetBoolean(9),
                 reader.GetBoolean(10),
-                reader.GetBoolean(11)));
+                reader.GetBoolean(11),
+                reader.GetString(12)));
         }
         return result;
     }
@@ -429,7 +342,8 @@ public sealed partial class TaskServerStore
         string State,
         bool IsCurrentAttempt,
         bool HasTerminalReview,
-        bool HasActiveReview);
+        bool HasActiveReview,
+        string ProjectId);
 }
 
 public sealed class ResultRefGcHostedService(

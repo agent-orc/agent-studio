@@ -1,3 +1,6 @@
+# Networked monolith packaging used by the production Studio. The Operations
+# Server and Agent are packaged here for rollout. See the production placement
+# and deploy entry point in docs/operations/runtime-inventory.md.
 name: agent-studio-website
 
 # Every container drops all capabilities and cannot gain privileges.

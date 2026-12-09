@@ -5,6 +5,8 @@
   "summary": "Gap analysis of the Studio chat against Claude Code, 20 measured turns, a target design with mockups, eleven slices ordered by value (streamed steps and stop first, then parallel contexts, mid-turn messages, confirmed actions, document Drafts, option questions, model choice, attachments), and seven open decisions with recommendations.",
   "entrypoint": "index.html",
   "status": "decision-pending",
+  "kind": "plan",
+  "state": "proposed",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-07T00:30:00Z",

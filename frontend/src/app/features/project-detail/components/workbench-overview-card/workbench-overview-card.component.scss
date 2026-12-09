@@ -71,10 +71,19 @@
       background: var(--workbench-project);
     }
   }
-  &__tagging,
-  &__kind {
+  &__tagging {
     color: var(--studio-fg-muted);
     font-weight: 560;
+  }
+  &__kind {
+    padding: 0 var(--studio-spacing-1);
+    border: 1px solid var(--studio-border-muted);
+    border-radius: var(--studio-radius-sm);
+    color: var(--studio-fg-muted);
+    font-weight: 620;
+  }
+  &__owner {
+    color: var(--studio-fg-muted);
   }
   &__open-count {
     color: var(--studio-fg-muted);

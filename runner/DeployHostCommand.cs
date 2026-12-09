@@ -6,7 +6,6 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using AgentRunner.DeployAdapters;
 using AgentStudio.Secrets;
 using AgentStudio.TaskServer.Contracts;
 
@@ -343,7 +342,7 @@ public static class DeployHostCommand
         try
         {
             if (job.Template == "container")
-                await Command("docker", ["--host", DeployTargetValidation.LocalDocker, "rm", "-f", ContainerName(job)], ct);
+                await Command("docker", ["--host", DeployImageDelivery.LocalDocker, "rm", "-f", ContainerName(job)], ct);
             else if (job.Template == "static")
             {
                 if (!Path.IsPathFullyQualified(job.Destination) || job.Destination.Contains("..", StringComparison.Ordinal))
@@ -513,7 +512,7 @@ public static class DeployHostCommand
     private static async Task DeployContainer(Job job, HttpClient client, string secretRoot, CancellationToken ct,
         Func<string, IReadOnlyList<string>, CancellationToken, bool, Task> runCommand)
     {
-        var image = DeployTargetValidation.DeliveryImage(job.Artifact,
+        var image = DeployImageDelivery.Resolve(job.Artifact,
             Environment.GetEnvironmentVariable("STUDIO_ARTIFACT_REGISTRY"));
         if (job.ContainerPort is < 1 or > 65535) throw new InvalidOperationException("Invalid container port.");
         if (!int.TryParse(job.Destination, out var port) || port is < 1 or > 65535)
@@ -583,8 +582,8 @@ public static class DeployHostCommand
                 await using var writer = new StreamWriter(file);
                 foreach (var line in lines) await writer.WriteLineAsync(line.AsMemory(), ct);
             }
-            await File.WriteAllTextAsync(Path.Combine(envDirectory, "config.json"), DeployTargetValidation.RegistryConfig, ct);
-            string[] docker = ["--config", envDirectory, "--host", DeployTargetValidation.LocalDocker];
+            await File.WriteAllTextAsync(Path.Combine(envDirectory, "config.json"), DeployImageDelivery.RegistryConfig, ct);
+            string[] docker = ["--config", envDirectory, "--host", DeployImageDelivery.LocalDocker];
             try
             {
                 await runCommand("docker", [.. docker, "pull", image], ct, false);

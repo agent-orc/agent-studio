@@ -4,7 +4,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using AgentRunner.DeployAdapters;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -80,7 +79,7 @@ public sealed class SshDeployExecutor
                     || IsReservedVariable(item.Key)
                     || item.Value.Contains('\n') || item.Value.Contains('\r')))
                     throw new InvalidOperationException("Invalid deploy variable.");
-                var image = DeployTargetValidation.DeliveryImage(artifact, _artifactRegistry);
+                var image = DeployImageDelivery.Resolve(artifact, _artifactRegistry);
                 // M5: Studio's telemetry variables reach the container even when the compose file does not map them.
                 var inject = DeployTelemetryVocabulary.Variables.Where(variables.ContainsKey).ToArray();
                 await Remote(host, new { action = "compose", file = step.ComposeFile, service = step.Service,

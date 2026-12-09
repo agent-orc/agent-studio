@@ -1687,7 +1687,7 @@ public static class LeaseEndpoints
                         ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
                         LeaseInstanceId = req.CapabilityInstanceId,
                         BriefVersion = briefVersion,
-                    }));
+                    }, req.Inventory));
                     if (!acquire.Granted || acquire.Lease is null)
                     {
                         logger.LogWarning(

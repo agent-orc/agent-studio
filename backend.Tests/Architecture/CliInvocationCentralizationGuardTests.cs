@@ -2,9 +2,12 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Xunit;
 
+#if RUNNER_TESTS
+namespace AgentRunner.Tests;
+#else
 namespace AgentStudio.Tests;
+#endif
 
-// >>> cli-invocation-guard: mirrored region begin (backend.Tests <-> runner.Tests; keep byte-identical)
 /// <summary>
 /// Architecture guard for the CAR migration chain (AGT-2370 -&gt; AGT-2373,
 /// <c>docs/operations/car-migration-plan.md</c> §3, tranche T3).
@@ -36,21 +39,11 @@ namespace AgentStudio.Tests;
 /// fixtures that prove the scanner still fires
 /// (<c>testdata/cli-fixtures/guard/</c>).</para>
 ///
-/// <para>The class exists twice, once per deployable test suite, so neither the
-/// backend nor the runner can ship without the check. The two copies are held
-/// byte-identical by <see cref="Both_guard_instances_stay_byte_identical"/>.</para>
+/// <para>Both the backend and runner test suites compile and run this source.</para>
 /// </summary>
+[Trait("Category", "Guard")]
 public class CliInvocationCentralizationGuardTests
 {
-    private const string BackendInstancePath =
-        "backend.Tests/Architecture/CliInvocationCentralizationGuardTests.cs";
-
-    private const string RunnerInstancePath =
-        "runner.Tests/CliInvocationCentralizationGuardTests.cs";
-
-    private const string MirrorBeginMarker = "cli-invocation-guard: mirrored region begin";
-    private const string MirrorEndMarker = "cli-invocation-guard: mirrored region end";
-
     /// <summary>Justification prefix every allowlist entry has to carry.</summary>
     private const string DocumentedException =
         "documented non-card exception - grows never. ";
@@ -321,21 +314,6 @@ public class CliInvocationCentralizationGuardTests
     }
 
     [Fact]
-    public void Both_guard_instances_stay_byte_identical()
-    {
-        var root = RepoRoot();
-        var backend = MirroredRegion(Path.Combine(root, BackendInstancePath.Replace('/', Path.DirectorySeparatorChar)));
-        var runner = MirroredRegion(Path.Combine(root, RunnerInstancePath.Replace('/', Path.DirectorySeparatorChar)));
-
-        Assert.True(
-            string.Equals(backend, runner, StringComparison.Ordinal),
-            "The rule, the allowlist and the scanner exist twice on purpose - once per deployable "
-            + "test suite. They have drifted apart. Copy the mirrored region from one instance to the "
-            + "other so a relaxation cannot hide in the suite that was not run:\n  "
-            + BackendInstancePath + "\n  " + RunnerInstancePath);
-    }
-
-    [Fact]
     public void Backend_and_runner_use_one_exact_CodingAgentRunner_package_pin()
     {
         var root = RepoRoot();
@@ -350,17 +328,6 @@ public class CliInvocationCentralizationGuardTests
         Assert.True(backendMatch.Success, "Backend must use an exact bracketed CodingAgentRunner package pin.");
         Assert.True(runnerMatch.Success, "Runner must use an exact bracketed CodingAgentRunner package pin.");
         Assert.Equal(backendMatch.Groups["version"].Value, runnerMatch.Groups["version"].Value);
-    }
-
-    private static string MirroredRegion(string file)
-    {
-        var text = File.ReadAllText(file).Replace("\r\n", "\n");
-        var begin = text.IndexOf(MirrorBeginMarker, StringComparison.Ordinal);
-        var end = text.LastIndexOf(MirrorEndMarker, StringComparison.Ordinal);
-        Assert.True(begin >= 0 && end > begin, $"Mirror markers missing or reversed in {file}.");
-        var from = text.IndexOf('\n', begin) + 1;
-        var to = text.LastIndexOf('\n', end - 1) + 1;
-        return text[from..to];
     }
 
     /// <summary>
@@ -488,4 +455,3 @@ public class CliInvocationCentralizationGuardTests
             "agent-taskboard.sln not found above the guard source file or the test base directory.");
     }
 }
-// <<< cli-invocation-guard: mirrored region end

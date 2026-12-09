@@ -58,10 +58,9 @@ so a new cycle can be reminded.
 
 Mutations carry `X-Client-Id`. The migration endpoint accepts only an ordinary
 task in Preparation or Escalated with a recognizable prose request, a matching
-prompt digest, and valid decision content. The one-off operator script
-`node scripts/migrate-decision-cards.mjs` inventories AGT-2792 and AGT-2736 to
-AGT-2738 in dry-run mode. Review its report before running with `--apply`.
-It skips settled cards and AGT-2795, which remains the concept card. The live
-inventory on 2026-10-07 found AGT-2792 archived with option A already recorded
-in prose, and the other three completed with operator answers; no live card was
-converted. A pre-decision copy of AGT-2792 is the migration acceptance fixture.
+prompt digest, and valid decision content.
+
+The one-off migration inventory on 2026-10-07 found AGT-2792 archived with
+option A already recorded in prose. AGT-2736 through AGT-2738 had completed
+with operator answers. No live card needed conversion. A pre-decision copy
+of AGT-2792 is the migration acceptance fixture.

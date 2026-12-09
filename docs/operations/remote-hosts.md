@@ -486,9 +486,14 @@ operator can repair it before moving the card to Ready.
 
 ## Add a host
 
-Open **Workspace Settings > Execution Hosts > Add execution host**. The wizard introduced in
-AGT-1922 asks for a stable runner name such as `agent-runner-01` and an SSH
-target such as `runner@host.example.com`.
+For a central or LAN standalone Task Server, use **Environment > Add host**
+to [attach a coding role to an observed Linux machine](./setup/linux-runner-host.md#attach-coding-to-an-observed-linux-machine).
+The wizard stages the Owner-approved join on the target. The execution host
+list changes when the daemon registers.
+
+The local-profile wizard asks for a stable runner name such as
+`agent-runner-01` and an SSH target such as `runner@host.example.com`.
+Finishing the checklist refreshes the registry.
 
 On Ubuntu, install the base tools and the agent host dependencies:
 
