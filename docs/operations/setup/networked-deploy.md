@@ -702,3 +702,38 @@ Run fake-host checks without contacting an installation:
 bash deploy/networked/tests/deploy.test.sh
 python3 -m unittest discover -s deploy/networked/tests -p 'test_*.py'
 ```
+
+## Workload identity issuer
+
+Configure the issuer on the Studio backend. The following settings apply to
+the W1 issuer in Studio. Public edge routing, external publication and
+target trust setup are covered by WI-3 in the [workload identity plan](../../workload-identitaet/index.html#recommendation).
+
+| Backend setting | Value |
+|---|---|
+| `WorkloadIdentity:IssuerUrl` | Canonical HTTPS issuer URL with an optional path such as `/oidc`. Leaving it unset disables the issuer. Studio serves discovery and the JWKS beneath this path. |
+| `WorkloadIdentity:PublicHostName` | The installation's public DNS name, when it has one. This becomes the SPIFFE trust domain. The issuer URL may use a different host. |
+| `WorkloadIdentity:InstallationId` | Optional installation ID for backends without a connectivity manifest. Whenever there is no public DNS name, Studio derives the trust domain from the manifest installation ID, this setting, or the generated ID in the key file, in that order. |
+| `WorkloadIdentity:KeyFile` | Absolute path to a durable, writable file outside the workspace and project checkouts. Use a canonical path in a private directory writable by the backend service account. |
+| `WorkloadIdentity:Targets:<target>:Audiences:<index>` | One exact audience allowed for this target. Indices start at zero. The token caller selects the configured target and one of its audiences. |
+| `WorkloadIdentity:RotationDays` | Default 90 days. The minimum is two days. |
+
+For a container, mount the private **directory** with write access so Studio
+can replace the key file atomically. Studio creates the file with owner-only
+access and encrypts it with a separate key derived from the configured
+[secret-store KEK](../security/secret-provider.md#key-encryption-key).
+Provision that KEK before enabling the issuer. Preserve the issuer file
+and the matching KEK through restarts and restores. Keep the two in separate
+protected custody from workspace backups.
+
+From the Studio backend's HTTPS listener, check
+`<issuer-path>/.well-known/openid-configuration`. Verify the advertised issuer
+and open the path from `jwks_uri` on the same listener to check the public key. An issuer path of `/oidc` serves
+`/oidc/.well-known/openid-configuration` and `/oidc/jwks.json`. The signing
+key rollover check runs every five minutes and on JWKS and signing requests.
+When Studio first reaches an overdue rotation without a staged key, the
+24-hour publication window starts at that time. Keep the issuer URL and
+trust domain stable when bringing up a replacement backend.
+
+See the [workload identity HTTP contract](../security/overview.md#workload-identity-issuer-wi-2)
+for the request fields, refusal codes and audit behavior.

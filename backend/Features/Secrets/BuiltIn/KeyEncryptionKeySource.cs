@@ -29,6 +29,10 @@ public sealed class KeyEncryptionKey
     internal byte[] DeriveWrapKey()
         => HKDF.DeriveKey(HashAlgorithmName.SHA256, _material, 32, info: Encoding.UTF8.GetBytes("agent-studio/secrets/data-key-wrap/v2"));
 
+    /// <summary>Protects the issuer's signing keys separately from secret values and metadata.</summary>
+    internal byte[] DeriveWorkloadSigningStoreKey()
+        => HKDF.DeriveKey(HashAlgorithmName.SHA256, _material, 32, info: "agent-studio/workload-signing-store/v1"u8.ToArray());
+
     /// <summary>Derived key that authenticates metadata files, separate from the wrapping key.</summary>
     internal byte[] DeriveMetadataKey()
         => HKDF.DeriveKey(HashAlgorithmName.SHA256, _material, 32, info: Encoding.UTF8.GetBytes("agent-studio/secrets/metadata-mac/v1"));

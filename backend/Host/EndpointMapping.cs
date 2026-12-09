@@ -36,6 +36,7 @@ public static class EndpointMapping
         app.MapHostCertificateEndpoints();
         app.MapHostOperationEndpoints();
         app.MapQualityStudioEndpoints();
+        app.MapWorkloadIdentityEndpoints();
         app.MapSecretEndpoints();
         app.MapPullGateEndpoints();
         app.MapGateCapacityEndpoints();

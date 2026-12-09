@@ -149,7 +149,7 @@ public sealed class AccessSecurityMiddleware
             }
             context.Items[AccessSecurityStore.ProofThumbprintItem] = thumbprint;
         }
-        if (IsHealth(path)) { await _next(context); return; }
+        if (IsHealth(path) || WorkloadIdentityEndpoints.OwnsAccess(context)) { await _next(context); return; }
         if (!context.Request.IsHttps)
         {
             await Reject(context, 426, "https-required", "HTTPS is required for the networked profile.");

@@ -480,7 +480,7 @@ if (!underTestHost)
 
 builder.Services.AddSingleton<ClientIdentityStore>();
 builder.Services.AddSingleton<AccessSecurityStore>();
-builder.Services.AddControlPlaneAudit();
+builder.Services.AddControlPlaneAudit().AddWorkloadIdentity();
 builder.Services.AddOperatorKillSwitch();
 builder.Services.AddSecurityPosture();
 builder.Services.AddBreakGlassWindows();

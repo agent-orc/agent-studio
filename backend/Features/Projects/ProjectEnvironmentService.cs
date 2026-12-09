@@ -1435,7 +1435,7 @@ public sealed partial class ProjectEnvironmentService
             var job = state.Jobs.FirstOrDefault(item => item.Id == jobId && item.Status == "claimed"
                 && item.LeaseToken is not null && CryptographicOperations.FixedTimeEquals(
                     System.Text.Encoding.UTF8.GetBytes(item.LeaseToken), System.Text.Encoding.UTF8.GetBytes(leaseToken)));
-            if (job is null || job.ClaimedAt < _clock.GetUtcNow().UtcDateTime - LeaseFor(job))
+            if (job?.ClaimedAt is not { } claimedAt || claimedAt <= _clock.GetUtcNow().UtcDateTime - LeaseFor(job))
                 return (null, false);
             var verification = job.IsStop || job.RunbookName is not null ? new ReleaseVerification(job)
                 : VerifyRelease(project, job, state, requireVerifiedRelease);
