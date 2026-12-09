@@ -1707,7 +1707,7 @@ export * from './components/info-button/help-loader';
 ## services/confirm-dialog.service.d.ts
 
 ```ts
-import { ConfirmDialogKind, ConfirmDialogOptions, ConfirmDialogState } from '../models/app-dialog.model';
+import { ConfirmDialogOptions, ConfirmDialogState } from '../models/app-dialog.model';
 /**
  * App-wide confirm dialog. Replaces `window.confirm` so every confirmation
  * shares the Catppuccin-inspired look, focus trap, Esc/Enter handling, and
@@ -1744,9 +1744,6 @@ export declare class ConfirmDialogService {
     cancel(): void;
     private settle;
 }
-/** Public constants so call sites can express intent without magic strings. */
-export declare const CONFIRM_KIND_DANGER: ConfirmDialogKind;
-export declare const CONFIRM_KIND_PRIMARY: ConfirmDialogKind;
 ```
 
 ## services/media-lightbox.service.d.ts

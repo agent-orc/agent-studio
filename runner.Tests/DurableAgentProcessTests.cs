@@ -52,8 +52,10 @@ public sealed class DurableAgentProcessTests
             var current = Path.Combine(root.FullName, "current");
             Directory.CreateSymbolicLink(current, old.FullName);
             var done = Path.Combine(root.FullName, "continue");
+            var temp = WorkerAttemptTemp.Ensure(root.FullName);
             var stub = CarStubCli.Write(root.FullName,
-                $"while [ ! -f '{done}' ]; do sleep 0.1; done; printf 'worker completed\\n'");
+                $"while [ ! -f '{done}' ]; do sleep 0.1; done\n"
+                + $"test \"$TMPDIR\" = '{temp}' && test \"$UseSharedCompilation\" = false");
             var spec = new DetachedJobSpec(stub, [], root.FullName, "fixture", root.FullName, 50, CliType: "claude");
             var specPath = Path.Combine(root.FullName, "spec.json");
             var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
@@ -64,6 +66,8 @@ public sealed class DurableAgentProcessTests
                 UseShellExecute = false,
             };
             start.Environment.Remove("RUNNER_RELEASE_ID");
+            start.Environment["CLAUDE_CODE_OAUTH_TOKEN"] = "fixture-" + Guid.NewGuid().ToString("N");
+            DurableAgentProcess.ApplyWorkerEnvironment(start.Environment, "claude", temp);
             start.ArgumentList.Add("--detached-worker");
             start.ArgumentList.Add(specPath);
             using var worker = Process.Start(start)!;
@@ -82,6 +86,7 @@ public sealed class DurableAgentProcessTests
                 await File.WriteAllTextAsync(done, "", deadline.Token);
                 await worker.WaitForExitAsync(deadline.Token);
                 Assert.Equal(0, worker.ExitCode);
+                Assert.False(Directory.Exists(temp));
             }
             finally
             {
@@ -92,7 +97,11 @@ public sealed class DurableAgentProcessTests
                 }
             }
         }
-        finally { root.Delete(recursive: true); }
+        finally
+        {
+            WorkerAttemptTemp.Remove(root.FullName);
+            root.Delete(recursive: true);
+        }
     }
 
     private static readonly string[] CredentialNames =
