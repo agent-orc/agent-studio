@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.Dispatch;
@@ -1201,11 +1202,11 @@ builder.Services.AddSingleton<AgentStudio.DemoReplay.DemoReplayEpochLedger>();
 builder.Services.AddSingleton<AgentStudio.Runtime.ProductRuntimeEventStore>();
 builder.Services.AddSingleton<AgentStudio.State.SupervisorAdvisoryStore>();
 builder.Services.AddSingleton<AgentStudio.State.SupervisorInterventionStore>();
-builder.Services.AddSingleton<AgentStudio.Analysis.AnalysisReportStore>();
+builder.Services.AddSingleton<ReportStore<AnalysisReport>>();
 builder.Services.AddSingleton<AgentStudio.Analysis.RoadmapAlignmentReviewService>();
 builder.Services.AddSingleton<AgentStudio.Analysis.SteeringDocsSummaryDriftService>();
 builder.Services.AddSingleton<AgentStudio.RegressionRadar.RegressionRadarService>();
-builder.Services.AddSingleton<AgentStudio.Drift.DriftReportStore>();
+builder.Services.AddSingleton<ReportStore<DriftReport>>();
 builder.Services.AddSingleton<AgentStudio.Drift.AdrCodeDriftAnalysisService>();
 builder.Services.AddSingleton<AgentStudio.Drift.DocsMarketingDriftAnalysisService>();
 builder.Services.AddSingleton<AgentStudio.Drift.SpecTaskDriftAnalysisService>();
