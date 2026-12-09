@@ -801,6 +801,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>RUNTIME_COMPATIBILITY_ARTIFACT_ROOT</code> | <code>""</code> | Default | Default | Default | Default | [RemoteIntegrationDaemon.cs](../../runner/RemoteIntegrationDaemon.cs) |
 | <code>SSL_CERT_DIR</code> | <code>unset</code> | Default | Default | Default | Default | [ReviewRepositoryReadProbe.cs](../../runner/ReviewRepositoryReadProbe.cs) |
 | <code>SSL_CERT_FILE</code> | <code>unset</code> | Default | Default | Default | Default | [ReviewRepositoryReadProbe.cs](../../runner/ReviewRepositoryReadProbe.cs) |
+| <code>STUDIO_ARTIFACT_REGISTRY</code> | <code>unset</code> | Default | Default | Default | Default | [DeployHostCommand.cs](../../runner/DeployHostCommand.cs), [SshDeployExecutor.cs](../../runner/SshDeployExecutor.cs) |
 | <code>XDG_CACHE_HOME</code> | <code>unset</code> | Default | Default | Default | Default | [HostSourceObjectCache.cs](../../runner/HostSourceObjectCache.cs) |
 | <code>XDG_RUNTIME_DIR</code> | <code>unset</code> | Default | Default | Default | Default | [AttemptContainmentPolicy.cs](../../runner/WorkContainers/AttemptContainmentPolicy.cs) |
 | <code>XDG_STATE_HOME</code> | <code>unset</code> | Default | Default | Default | Default | [TaskCleanContextStore.cs](../../cli-hosting/TaskCleanContextStore.cs) |

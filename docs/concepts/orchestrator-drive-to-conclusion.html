@@ -3980,6 +3980,13 @@
           <td>A stale claim could be granted alongside the successor's claim, or a stale approval could release a push.</td>
           <td>The conflict record lock fences claims and approvals against supersession. A refused claim releases its lease. The linked cards use the successor once its predecessor records the link.</td>
         </tr>
+        <tr id="case-agt-4835-settled-conflict-owner">
+          <td>2026-12-08</td>
+          <td><code>AGT-4835</code><br><span class="small">settled-conflict-owner</span></td>
+          <td>AGT-4811 reached Completed at 13:17Z after integration and acceptance. The Ready source AGT-4797 was still refused across both coding runners at 21:49Z.</td>
+          <td>The completed repair's fence remained in the conflict record. A second repair, AGT-4830, was queued while its source AGT-4766 was in its own integration recovery round.</td>
+          <td>Claims release and audit settled ownership from existing records. A queued or running source recovery defers repair creation and takes ownership after a repair's attempt retires. AGT-4797 was still Ready at the reported incident.</td>
+        </tr>
         <tr id="case-agt-4478-author-check-checkpoint">
           <td>2026-11-30</td>
           <td><code>AGT-4478</code><br><span class="small">author-check-checkpoint</span></td>
@@ -4458,6 +4465,13 @@
           <td>From 7 December, <code>runner.Tests</code> hung until the 10-minute blame limit on the review host, in both the baseline and candidate runs. The review read the result as "test host process crashed" and booked the round as review infrastructure. AGT-4745 reached Escalated after three rounds, and AGT-4216 kept failing.</td>
           <td>A hang dump showed <code>ReattachAsync</code> awaiting <code>DurableLeaseAuthority.WaitForConfirmedAsync</code>. The container lease heartbeat (AGT-4451) passed the time left until stop-before to <code>CancelAfter</code>, which throws beyond about 49 days. The test lease never expires, so every renewal threw before its request. The broad catch counted that as a transport failure and retried every interval, so authority was never confirmed. An earlier hang of <code>Result_push_recovery_...</code> (AGT-4192, AGT-4639, AGT-4640) came from the real 30 s to 15 min push-retry ladder. That stopped once the test hook named a protected branch (AGT-4622) and the cleanup budget capped salvage.</td>
           <td>The heartbeat caps the renewal deadline at one day. The container tests use a v1-shaped lease whose fence is its epoch. Both test classes bound every runner call with a 60 s token. Terminal: Escalated; the operator re-reviews AGT-4745 and AGT-4216 after integration.</td>
+        </tr>
+        <tr id="case-agt-4871-review-report-oversize">
+          <td>2026-12-09</td>
+          <td><code>AGT-4871</code><br><span class="small">oversize-review-report-slot</span></td>
+          <td>No CLI crashed. The live API build <code>18a104666</code> returned 503 on each submission of <code>review_0ccc7fd8fe8f4d53988c39f02627658d</code>. About 800 resubmissions occupied one of three review slots on kori-review-2.</td>
+          <td>The journal exceeded 512 KiB. The submitted payload was unavailable to identify the exact fields. Develop already included AGT-4826 and still allowed nested command tails to bypass compaction and invalid workspace hashes to inflate the fallback receipt.</td>
+          <td>Regression fixtures settle with a compacted journal or reach terminal <code>ReviewInfra / ReviewReportOversize</code> and accept cleanup. The runner fixture removes the slot after one acknowledged report. The live attempt awaits deployment.</td>
         </tr>
       </tbody>
     </table>

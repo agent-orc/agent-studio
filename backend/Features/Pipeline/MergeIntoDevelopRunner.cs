@@ -518,7 +518,7 @@ public sealed partial class MergeIntoDevelopRunner
             var replayConflict = sharedConflict ?? (repairReceipt is not null
                 && PublicationContainsRepairResult(developerRoot, delivery.ExpectedResultSha!, repairReceipt.Sha)
                     ? repairConflict : null);
-            if (resumed is null && replayConflict?.Owner is not null
+            if (resumed is null && replayConflict?.EvidenceOwner is not null
                 && ReconcileConflictPublication(conflictOwnership!, conflictCard!, replayConflict,
                     developerRoot, publicationFence, ct, isRepairResult: sharedConflict is null)
                     is { } conflictReplay)

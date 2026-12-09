@@ -38,13 +38,16 @@ internal static class WorkerEdgeCredentialBoundary
     /// Build the coding environment from runtime names and exactly one selected
     /// provider auth input. This narrows environment exposure, not shared-UID file access.
     /// </summary>
-    internal static void ApplyCodingEnvironment(IDictionary<string, string?> environment, string? cliType)
+    internal static void ApplyCodingEnvironment(
+        IDictionary<string, string?> environment, string? cliType, bool unattendedCoding)
     {
         var auth = ProviderAuthEnvironment.SelectForWorker(environment, cliType);
         foreach (var key in environment.Keys.ToArray())
             if (!IsCodingRuntimeName(key, cliType)) environment.Remove(key);
         if (auth is { } selected) environment[selected.Key] = selected.Value;
         WorkerBuildServerHygiene.ApplyTo(environment);
+        if (unattendedCoding)
+            environment[ReviewBuildServerIsolation.DisableSharedCompilation] = "false";
     }
 
     private static readonly string[] ExactNames =

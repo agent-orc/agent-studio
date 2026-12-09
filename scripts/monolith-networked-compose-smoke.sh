@@ -56,7 +56,7 @@ export STUDIO_OPERATIONS_SERVER_DIGEST="$(openssl rand -hex 32)"
 export STUDIO_OPERATIONS_AGENT_DIGEST="$(openssl rand -hex 32)"
 export STUDIO_ACCESS_AUTH_URL=https://access.example.test
 export STUDIO_ACCESS_MFA_ENFORCED=true
-STUDIO_SECRETS_KEY_FILE="$smoke_root/keys/secrets.kek" bash setup.sh --private "$version" studio.test "$smoke_root/data" >/dev/null
+STUDIO_SECRETS_KEY_FILE="$smoke_root/keys/secrets.kek" bash setup.sh --preloaded --private "$version" studio.test "$smoke_root/data" >/dev/null
 cat > "$smoke_root/local-images.yaml" <<EOF
 services:
   api:
