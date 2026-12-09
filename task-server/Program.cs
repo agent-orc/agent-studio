@@ -51,6 +51,7 @@ builder.WebHost.ConfigureKestrel(options =>
 builder.Services.AddSingleton(serviceProvider =>
     TaskServerBootstrapOptions.Load(
         serviceProvider.GetRequiredService<IConfiguration>()));
+builder.Services.AddTaskServerHostIdentity();
 builder.Services.AddSingleton<TaskServerStartupExecutionAdmission>();
 builder.Services
     .AddOptions<TaskServerOptions>()
@@ -401,6 +402,7 @@ app.UseMiddleware<StudioContributorMiddleware>();
 app.UseMiddleware<TaskServerProtocolMiddleware>();
 app.UseMiddleware<ArtifactRequestLimitMiddleware>();
 app.MapTaskServerEndpoints();
+app.MapTaskServerHostIdentity();
 app.MapCpuSampleEndpoints();
 TaskServerModelRoutingClient.MapServiceVerification(app);
 app.MapSourceFactsEndpoints();

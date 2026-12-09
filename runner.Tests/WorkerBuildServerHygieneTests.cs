@@ -58,6 +58,7 @@ public sealed class WorkerBuildServerHygieneTests
         {
             ["RUNNER_AUTH_TOKEN"] = "runner-secret",
             ["RUNNER_AUTH_TOKEN_FILE"] = "runner-secret-path",
+            ["RUNNER_HOST_CERTIFICATE_FILE"] = "runner-certificate-path",
             ["RUNNER_STATE_DIR"] = "service-state",
             ["AGENT_HOST_STATE_DIR"] = "service-state-alias",
             ["STUDIO_COOKIE"] = "browser-cookie",
@@ -71,7 +72,7 @@ public sealed class WorkerBuildServerHygieneTests
 
         Assert.Equal("tool-path", environment["PATH"]);
         Assert.DoesNotContain(environment.Keys, key => key is "RUNNER_AUTH_TOKEN"
-            or "RUNNER_AUTH_TOKEN_FILE" or "RUNNER_STATE_DIR" or "AGENT_HOST_STATE_DIR"
+            or "RUNNER_AUTH_TOKEN_FILE" or "RUNNER_HOST_CERTIFICATE_FILE" or "RUNNER_STATE_DIR" or "AGENT_HOST_STATE_DIR"
             or "STUDIO_COOKIE" or "STUDIO_CSRF"
             or "CONNECTOR_SESSION_SECRET");
     }

@@ -11,6 +11,38 @@ namespace AgentStudio.Projects.Environments;
 // confirms the pending removal or the repository holds a tombstone for it.
 public sealed partial class ProjectEnvironmentService
 {
+    internal DeployJob? HostedAppDeployment(string project, string environment, string artifact, string host)
+    {
+        lock (_gate)
+        {
+            var (declarations, _, _) = ReadRunTargetDeclarations(project);
+            if (declarations?.Any(item => item.Id == environment && item.TargetHostId == host
+                    && item.Hosting?.RuntimeIdentity == true) != true
+                || TryLoad(project) is not { } state
+                || !state.Placements.Any(item => item.EnvironmentId == environment && item.HostId == host
+                    && item.MissingSince is null))
+                return null;
+
+            var matching = state.Jobs.Where(job => job.EnvironmentId == environment && job.Artifact == artifact
+                && !job.IsStop && job.Tenant is null);
+            var now = _clock.GetUtcNow().UtcDateTime;
+            var candidate = matching.LastOrDefault(job => job.Status == "claimed" && job.HostId == host
+                && RunTargetDesiredStatePolicy.Lease(job, now) == RunTargetLeaseAction.Renew);
+            if (candidate is not null)
+                return VerifyRelease(project, candidate, state, requireRelease: false).Job is { Hosting.RuntimeIdentity: true } verified
+                    ? verified with { EnvironmentKind = SnapshotKind(verified, state) } : null;
+
+            var settled = state.History.LastOrDefault(item => item.EnvironmentId == environment
+                && item.Item.Status is "healthy" or "rolled-back" or "stopped")?.Item;
+            // The kept previous revision can start during a local crash rollback, before Studio receives the report.
+            if (settled is null || settled.Status == "stopped"
+                || settled.Artifact != artifact && settled.PreviousArtifact != artifact) return null;
+            var deployed = matching.LastOrDefault(job => job.Status == "healthy");
+            if (deployed?.Hosting?.RuntimeIdentity != true || deployed.HostId != host) return null;
+            return deployed with { EnvironmentKind = SnapshotKind(deployed, state) };
+        }
+    }
+
     /// <summary>Runtime incidents without a second declaration read, which may fail for an unrelated broken file.</summary>
     public IReadOnlyDictionary<string, RuntimeIncident> RuntimeIncidents(string project)
     {
@@ -40,7 +72,7 @@ public sealed partial class ProjectEnvironmentService
                 foreach (var job in state.Jobs.Where(job => job.EnvironmentId == environment.Id && job.HostId == hostId
                              && job.Template == "container" && job.Status == "healthy" && !job.IsStop)
                              .GroupBy(job => job.Tenant, StringComparer.Ordinal)
-                             .Select(group => group.Last()))
+                             .Select(group => group.Last()).Where(job => job.FederationTarget is null))
                     targets.Add(new(watch.Name, environment.Id, ContainerName(job), job.Artifact));
             }
             return targets;
@@ -212,7 +244,9 @@ public sealed partial class ProjectEnvironmentService
                     if (sanitized is null) continue;
                     accepted++;
                     var stored = state.Observed.LastOrDefault(row => row.EnvironmentId == declaration.Id)?.Observation;
-                    if (sanitized.CrashOutput is { Count: 0 } && stored?.CrashOutput is { Count: > 0 }
+                    if (declaration.Hosting?.RuntimeIdentity == true)
+                        sanitized = sanitized with { CrashOutput = [] };
+                    else if (sanitized.CrashOutput is { Count: 0 } && stored?.CrashOutput is { Count: > 0 }
                         && sanitized.RunningArtifact == stored.RunningArtifact)
                         sanitized = sanitized with { CrashOutput = stored.CrashOutput };
                     var newRollback = sanitized.Events.Any(item => item.Kind == "crash-rollback"

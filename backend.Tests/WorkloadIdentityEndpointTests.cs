@@ -1,10 +1,13 @@
 extern alias Runner;
 
 using AgentStudio.Secrets;
+using System.Buffers.Text;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using AgentStudio.Deploy;
 using AgentStudio.Projects;
@@ -80,6 +83,176 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
         var released = leases.Release(new RunLeaseReleaseRequest(Card, lease.LeaseId, lease.FencingToken, runner));
         Assert.Equal("Released", released.Outcome);
         await ExpectRefusal(client, bearer, workload, "workload-lease-invalid");
+    }
+
+    [Fact]
+    public async Task Hosted_app_only_resolves_its_own_environment_bindings_and_issuance_follows_placement()
+    {
+        var declarationsPath = Path.Combine(ProjectPath, "docs", "deployments", "environments");
+        Directory.CreateDirectory(declarationsPath);
+        using var factory = Factory(publicHost: "studio.example");
+        using var client = Client(factory);
+        var (host, bearer) = Enroll(factory, "app-host", [RunnerScopes.Deploy]);
+        var (_, otherHost) = Enroll(factory, "other-host", [RunnerScopes.Deploy]);
+        var environments = factory.Services.GetRequiredService<ProjectEnvironmentService>();
+        var bindings = factory.Services.GetRequiredService<ProjectSecretBindings>();
+        var provider = factory.Services.GetRequiredService<ISecretProvider>();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var artifact = "registry.example/app@sha256:" + new string('a', 64);
+        var statePath = Path.Combine(Workspace, "deployments", Project + ".json");
+        Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
+        var state = new ProjectEnvironmentService.State();
+        void WriteDeclaration(string environment, string name, bool enabled)
+            => File.WriteAllText(Path.Combine(declarationsPath, environment + ".json"), JsonSerializer.Serialize(new
+            {
+                id = environment, name = environment, kind = "other", targetHostId = host, address = "https://app.example",
+                template = "container", destination = "edge", secretRefs = new[] { name }, runtimeIdentity = enabled
+            }));
+        WriteDeclaration("one", "FIRST_SECRET", true);
+        WriteDeclaration("two", "SECOND_SECRET", true);
+        WriteDeclaration("legacy", "OLD_SECRET", false);
+        foreach (var declaration in environments.Declarations(Project)!)
+        {
+            state.Jobs.Add(new DeployJob(Guid.NewGuid().ToString("N"), Project, declaration.Id, host, artifact,
+                "container", "edge", null, declaration.SecretRefs, declaration.ContainerPort, null, "queued", now,
+                Hosting: declaration.Hosting, EnvironmentKind: declaration.Kind));
+        }
+        File.WriteAllText(statePath, JsonSerializer.Serialize(state, JsonSerializerOptions.Web));
+
+        var firstValue = Guid.NewGuid().ToString("N");
+        var scope = bindings.Scope(Project, "one");
+        var reference = new SecretReference(scope, "FIRST_SECRET");
+        await provider.PutAsync(scope, reference.Name, firstValue, SecretActor.Human("fixture-owner"));
+        bindings.Bind(Project, "one", reference.Name, reference.ToString(), "fixture-owner", null);
+
+        using var recipient = RSA.Create(2048);
+        var issue = new HostedAppIdentityRequest(Project, "one", artifact,
+            Convert.ToBase64String(recipient.ExportSubjectPublicKeyInfo()));
+        using var beforePlacement = await PostApp(client, HostedAppIdentityProtocol.IssuePath, bearer, issue);
+        Assert.Equal(HttpStatusCode.Forbidden, beforePlacement.StatusCode);
+
+        var specs = environments.DesiredState(host).Environments;
+        var first = Assert.Single(specs, spec => spec.EnvironmentId == "one");
+        Assert.True(first.RuntimeIdentity);
+        Assert.Empty(first.SecretRefs);
+        Assert.Equal(["OLD_SECRET"], Assert.Single(specs, spec => spec.EnvironmentId == "legacy").SecretRefs);
+        using var foreignIssue = await PostApp(client, HostedAppIdentityProtocol.IssuePath, otherHost, issue);
+        Assert.Equal(HttpStatusCode.Forbidden, foreignIssue.StatusCode);
+        using var legacyIssue = await PostApp(client, HostedAppIdentityProtocol.IssuePath, bearer, issue with { Environment = "legacy" });
+        Assert.Equal(HttpStatusCode.Forbidden, legacyIssue.StatusCode);
+
+        using var firstIssue = await PostApp(client, HostedAppIdentityProtocol.IssuePath, bearer, issue);
+        Assert.Equal(HttpStatusCode.OK, firstIssue.StatusCode);
+        Assert.True(firstIssue.Headers.CacheControl?.NoStore);
+        var envelope = (await firstIssue.Content.ReadFromJsonAsync<HostedAppIdentityEnvelope>())!;
+        var token = envelope.Open(recipient);
+        Assert.False((await firstIssue.Content.ReadAsStringAsync()).Contains(token, StringComparison.Ordinal));
+        using var wrongRecipient = RSA.Create(2048);
+        Assert.ThrowsAny<CryptographicException>(() => envelope.Open(wrongRecipient));
+        var jwks = await client.GetStringAsync(JwksPath);
+        var jwt = Verify(token, jwks, "studio:app-secrets");
+        Assert.Equal($"spiffe://studio.example/app/{IssuerProject(factory)}/one/app", jwt.Subject);
+        Assert.Equal(_clock.GetUtcNow().AddHours(24).UtcDateTime, jwt.ValidTo);
+        Assert.Equal(["studio:app-secrets"], jwt.Audiences);
+
+        var read = new { name = reference.Name };
+        using var resolved = await PostApp(client, HostedAppIdentityProtocol.ResolvePath, token, read);
+        Assert.Equal(HttpStatusCode.OK, resolved.StatusCode);
+        Assert.True(resolved.Headers.CacheControl?.NoStore);
+        using var value = await resolved.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.True(firstValue == value!.RootElement.GetProperty("value").GetString());
+        const string databaseAudience = "urn:fixture:database";
+        factory.Services.GetRequiredService<IConfiguration>()[$"WorkloadIdentity:Apps:{IssuerProject(factory)}:two:Audience"] =
+            databaseAudience;
+        var secondScope = bindings.Scope(Project, "two");
+        var secondReference = new SecretReference(secondScope, "SECOND_SECRET");
+        await provider.PutAsync(secondScope, secondReference.Name, Guid.NewGuid().ToString("N"), SecretActor.Human("fixture-owner"));
+        bindings.Bind(Project, "two", secondReference.Name, secondReference.ToString(), "fixture-owner", null);
+        using var secondIssue = await PostApp(client, HostedAppIdentityProtocol.IssuePath, bearer, issue with { Environment = "two" });
+        var secondToken = (await secondIssue.Content.ReadFromJsonAsync<HostedAppIdentityEnvelope>())!.Open(recipient);
+        Assert.Equal([databaseAudience], Verify(secondToken, jwks, databaseAudience).Audiences);
+        using var federatedRead = await PostApp(client, HostedAppIdentityProtocol.ResolvePath, secondToken, new { name = secondReference.Name });
+        Assert.Equal(HttpStatusCode.OK, federatedRead.StatusCode);
+        using var foreignRead = await PostApp(client, HostedAppIdentityProtocol.ResolvePath, secondToken, read);
+        Assert.Equal(HttpStatusCode.Forbidden, foreignRead.StatusCode);
+        using var runnerRead = await PostApp(client, HostedAppIdentityProtocol.ResolvePath, bearer, read);
+        Assert.Equal(HttpStatusCode.Unauthorized, runnerRead.StatusCode);
+        var tampered = token[..(token.LastIndexOf('.') + 1)] + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(256));
+        using var tamperedRead = await PostApp(client, HostedAppIdentityProtocol.ResolvePath, tampered, read);
+        Assert.Equal(HttpStatusCode.Unauthorized, tamperedRead.StatusCode);
+        using var deployRead = await PostApp(client, SecretEndpoints.ResolvePath, bearer, new
+        {
+            reference = reference.ToString(), purpose = "deploy:one",
+            workload = new { kind = "deploy-job", project = Project, first.JobId, first.LeaseToken }
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, deployRead.StatusCode);
+
+        Assert.True(environments.Report(Project, first.JobId!, new(first.LeaseToken!, true, "health-ok")));
+        _clock.Advance(TimeSpan.FromHours(12));
+        using var runnerClient = Client(factory);
+        runnerClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        var renewedToken = await new Runner::AgentRunner.RunTargets.RunTargetClient(runnerClient, host)
+            .IssueAsync(Project, "one", artifact, CancellationToken.None);
+        Assert.NotNull(renewedToken);
+        _clock.Advance(TimeSpan.FromHours(12));
+        using var expired = await PostApp(client, HostedAppIdentityProtocol.ResolvePath, token, read);
+        Assert.Equal(HttpStatusCode.Unauthorized, expired.StatusCode);
+        using var stillCurrent = await PostApp(client, HostedAppIdentityProtocol.ResolvePath, renewedToken, read);
+        Assert.Equal(HttpStatusCode.OK, stillCurrent.StatusCode);
+
+        WriteDeclaration("one", "FIRST_SECRET", false);
+        using var removed = await PostApp(client, HostedAppIdentityProtocol.ResolvePath, renewedToken, read);
+        Assert.Equal(HttpStatusCode.Unauthorized, removed.StatusCode);
+        using var removedIssue = await PostApp(client, HostedAppIdentityProtocol.IssuePath, bearer, issue);
+        Assert.Equal(HttpStatusCode.Forbidden, removedIssue.StatusCode);
+        Assert.DoesNotContain(factory.Services.GetRequiredService<ControlPlaneAuditLog>().Read(1, 100),
+            entry => entry.Raw.Contains(token, StringComparison.Ordinal) || entry.Raw.Contains(firstValue, StringComparison.Ordinal));
+        var secretAudit = JsonSerializer.Serialize(factory.Services.GetRequiredService<SecretAuditLog>().Read(null, 100));
+        Assert.False(secretAudit.Contains(token, StringComparison.Ordinal) || secretAudit.Contains(firstValue, StringComparison.Ordinal));
+    }
+
+    private static async Task<HttpResponseMessage> PostApp(HttpClient client, string path, string bearer, object body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        return await client.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task Host_certificate_can_authenticate_to_the_workload_issuer_and_is_revoked_with_its_runner()
+    {
+        using var factory = Factory(publicHost: "studio.example");
+        using var client = Client(factory);
+        var (runner, bearer) = Enroll(factory, "coding-host");
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=fixture", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/runner/host-certificate")
+        {
+            Content = JsonContent.Create(new { signingRequest = csr }),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        using var issued = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, issued.StatusCode);
+        using var json = await issued.Content.ReadFromJsonAsync<JsonDocument>();
+        using var leaf = X509Certificate2.CreateFromPem(json!.RootElement.GetProperty("certificate").GetString()!);
+        Assert.Contains($"spiffe://studio.example/host/{runner}", leaf.Extensions["2.5.29.17"]!.Format(false));
+        Assert.False(leaf.HasPrivateKey);
+
+        using var authenticated = new HttpClient(factory.Server.CreateHandler(context =>
+            context.Connection.ClientCertificate = leaf)) { BaseAddress = client.BaseAddress };
+        using var identity = await authenticated.GetAsync("/api/auth/runner");
+        identity.EnsureSuccessStatusCode();
+        using var result = await identity.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.Equal(runner, result!.RootElement.GetProperty("id").GetString());
+
+        var workload = new { target = Target, audience = Audience, workload = new { kind = "host" } };
+        using var accepted = await authenticated.PostAsJsonAsync(IssuePath, workload);
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        Assert.Equal("certificate", security.ListRunners().Single().AuthenticationMode);
+        security.RevokeRunner(runner);
+        using var revoked = await authenticated.PostAsJsonAsync(IssuePath, workload);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
     }
 
     [Fact]
@@ -161,16 +334,37 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
         await ExpectRefusal(client, bearer, workload, "workload-lease-invalid");
     }
 
-    [Fact]
-    public async Task Production_needs_a_matching_persisted_approval_and_deploy_host()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Production_needs_a_matching_persisted_approval_and_deploy_host(bool federated)
     {
-        using var factory = Factory();
+        const string prefix = "WorkloadIdentity:Targets:" + Target + ":";
+        var config = federated ? new Dictionary<string, string?>
+        {
+            [prefix + "CredentialMode"] = "federated",
+            [prefix + "Kind"] = "kubernetes",
+            [prefix + "Project"] = Project,
+            [prefix + "Environment"] = "prod",
+            [prefix + "ClusterUrl"] = "https://cluster.test",
+            [prefix + "Namespace"] = "apps",
+            [prefix + "Deployment"] = "workload",
+            [prefix + "Container"] = "web",
+            [prefix + "DeployAudience"] = Audience,
+            [prefix + "Audiences:1"] = "urn:fixture:alternate",
+            ["WorkloadIdentity:Targets:other:Audiences:1"] = Audience
+        } : null;
+        using var factory = Factory(extra: config);
         using var client = Client(factory);
         var (host, bearer) = Enroll(factory, "deploy-host", [RunnerScopes.Deploy]);
         var (_, other) = Enroll(factory, "different-host", [RunnerScopes.Deploy]);
         var now = _clock.GetUtcNow().UtcDateTime;
-        var job = new DeployJob("job-fixture", Project, "prod", host, "artifact", "static", "fixture", null,
-            [], 0, null, "claimed", now, now, Guid.NewGuid().ToString("N"), Claims: 1, EnvironmentKind: "production");
+        var job = new DeployJob("job-fixture", Project, "prod", host, "artifact", "container", "fixture", null,
+            [], 0, null, "claimed", now, now, Guid.NewGuid().ToString("N"), Claims: 1, EnvironmentKind: "production")
+        {
+            FederationTarget = federated ? DeployFederationSettings.Read(factory.Services
+                .GetRequiredService<IConfiguration>().GetSection(prefix.TrimEnd(':'))) : null
+        };
         var directory = Directory.CreateDirectory(Path.Combine(Workspace, "deployments"));
         File.WriteAllText(Path.Combine(directory.FullName, $"{Project}.json"),
             JsonSerializer.Serialize(new { jobs = new[] { job } }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
@@ -189,6 +383,12 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
         await ExpectRefusal(client, bearer, workload, "production-approval-required");
         deploy.SaveDeployments(Project, [approval]);
         await ExpectRefusal(client, other, workload, "workload-identity-denied");
+        if (federated)
+        {
+            await ExpectRefusal(client, bearer, workload, "target-workload-mismatch", audience: "urn:fixture:alternate");
+            await ExpectRefusal(client, bearer, workload, "target-workload-mismatch", target: "other");
+            await ExpectRefusal(client, bearer, new { kind = "host" }, "target-workload-mismatch");
+        }
         var token = await Issue(client, bearer, workload);
         var jwt = Verify(token, await client.GetStringAsync(JwksPath));
         Assert.Equal($"spiffe://inst-fixture.agent-studio.internal/deploy/{Project}/prod", jwt.Subject);
@@ -420,7 +620,13 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
     {
         SeedCard();
         using var remote = new ProbeTarget();
-        using var factory = Factory(publicHost: "studio.example", probe: remote, local: true);
+        using var factory = Factory(publicHost: "studio.example", probe: remote, local: true, extra: new()
+        {
+            ["WorkloadIdentity:Targets:stored:Project"] = Project,
+            ["WorkloadIdentity:Targets:stored:Environment"] = "stage",
+            ["WorkloadIdentity:Targets:stored:Kind"] = "aws",
+            ["WorkloadIdentity:Targets:stored:Audiences:0"] = Audience
+        });
         using var client = Client(factory);
         _ = Enroll(factory, "fixture-host");
         var project = IssuerProject(factory);
@@ -434,6 +640,9 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
         Assert.Equal("prod", row.GetProperty("environment").GetString());
         Assert.Equal($"spiffe://studio.example/deploy/{project}/prod", row.GetProperty("subject").GetString());
         Assert.True(row.GetProperty("probeConfigured").GetBoolean());
+        var fallback = Assert.Single(body.RootElement.EnumerateArray(), entry => entry.GetProperty("id").GetString() == "stored");
+        Assert.Equal("stored-secret", fallback.GetProperty("credentialMode").GetString());
+        Assert.Equal("long-lived", fallback.GetProperty("credentialLifetime").GetString());
         var inline = Assert.Single(row.GetProperty("setup").EnumerateArray(),
             block => block.GetProperty("label").GetString() == "Inline JWKS");
         Assert.Equal(await client.GetStringAsync(JwksPath), inline.GetProperty("text").GetString());
@@ -571,7 +780,8 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
 
     private WebApplicationFactory<Program> Factory(string? publicHost = null, string? keyFile = null,
         string? installationId = "fixture", string? auditPath = null, string? publicationDirectory = null,
-        ProbeTarget? probe = null, bool local = false, Dictionary<string, string?>? ssh = null)
+        ProbeTarget? probe = null, bool local = false, Dictionary<string, string?>? ssh = null,
+        Dictionary<string, string?>? extra = null)
         => new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
@@ -587,6 +797,7 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
                 ["WorkloadIdentity:PublicHostName"] = publicHost,
                 ["WorkloadIdentity:InstallationId"] = installationId,
                 ["WorkloadIdentity:KeyFile"] = keyFile ?? KeyFile,
+                ["HostCertificates:AuthorityFile"] = Path.Combine(_root, "private", "host-ca.pem"),
                 ["WorkloadIdentity:PublicationDirectory"] = publicationDirectory,
                 [$"WorkloadIdentity:Targets:{Target}:Audiences:0"] = Audience,
                 ["WorkloadIdentity:Targets:other:Audiences:0"] = "urn:fixture:other"
@@ -608,6 +819,7 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
                     ["WorkloadIdentity:Targets:other:Audiences:1"] = Audience
                 }));
             if (ssh is not null) builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(ssh));
+            if (extra is not null) builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(extra));
             if (Directory.Exists(ProjectPath))
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
@@ -711,14 +923,14 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
         Assert.False(json.RootElement.TryGetProperty("token", out _));
     }
 
-    private JwtSecurityToken Verify(string token, string jwks)
+    private JwtSecurityToken Verify(string token, string jwks, string audience = Audience)
     {
         var handler = new JwtSecurityTokenHandler();
         var now = _clock.GetUtcNow().UtcDateTime;
         handler.ValidateToken(token, new TokenValidationParameters
         {
             ValidIssuer = Issuer,
-            ValidAudience = Audience,
+            ValidAudience = audience,
             ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
             IssuerSigningKeys = new JsonWebKeySet(jwks).GetSigningKeys(),
             ValidateIssuerSigningKey = true,

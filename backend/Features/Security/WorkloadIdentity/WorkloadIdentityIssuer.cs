@@ -1,6 +1,8 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Security;
 
@@ -16,7 +18,8 @@ internal sealed class WorkloadIdentityIssuer(WorkloadIdentityOptions options, IW
     internal const string Operation = "workload-identity-issue";
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
 
-    internal string Subject(string path) => $"spiffe://{options.TrustDomain ?? WorkloadIdentityOptions.DomainForId(signer.InstallationId)}{path}";
+    internal string Subject(string path)
+        => $"spiffe://{options.TrustDomain ?? HostCertificateProtocol.InstallationDomain(signer.InstallationId)}{path}";
 
     internal WorkloadIssuance Issue(RunnerPrincipal runner, WorkloadIdentityRequest request,
         Func<WorkloadIdentityFacts, bool>? targetAllows = null)
@@ -68,6 +71,24 @@ internal sealed class WorkloadIdentityIssuer(WorkloadIdentityOptions options, IW
         string? audience = null, WorkloadIdentityFacts? facts = null, string? audienceDigest = null)
         => Complete(runner, subject, audience, facts, null, null, reason, audienceDigest, status);
 
+    internal WorkloadIssuance IssueApp(RunnerPrincipal runner, WorkloadIdentityFacts facts, string audience)
+    {
+        if (options.Issuer is null) return Refuse(runner, "issuer-disabled", StatusCodes.Status503ServiceUnavailable);
+        try
+        {
+            var subject = Subject(facts.Path);
+            var now = clock.GetUtcNow().ToUnixTimeSeconds();
+            var expiry = DateTimeOffset.FromUnixTimeSeconds(now).Add(HostedAppIdentityProtocol.Lifetime);
+            var signed = signer.Sign(Claims(facts, subject, audience, now, expiry), expiry);
+            return Complete(runner, subject, audience, facts, signed, expiry, null, null, StatusCodes.Status200OK);
+        }
+        catch (Exception exception) when (WorkloadIdentityUnavailableException.IsExpected(exception))
+        {
+            logger.LogWarning("Hosted app identity signing is unavailable.");
+            return Refuse(runner, "issuer-unavailable", StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
     private WorkloadIssuance Complete(RunnerPrincipal? runner, string? subject, string? audience,
         WorkloadIdentityFacts? facts, WorkloadSignature? signature, DateTimeOffset? expiresAt, string? reason,
         string? audienceDigest, int status)
@@ -104,7 +125,8 @@ internal sealed class WorkloadIdentityIssuer(WorkloadIdentityOptions options, IW
         {
             ("studio_project", facts.Project), ("studio_environment", facts.Environment),
             ("studio_release", facts.Release), ("studio_card", facts.Card),
-            ("studio_run", facts.Run), ("studio_approval", facts.Approval)
+            ("studio_run", facts.Run), ("studio_approval", facts.Approval),
+            ("studio_host", facts.Host), ("studio_artifact", facts.Artifact)
         })
             if (!string.IsNullOrEmpty(value)) claims.Add(name, value);
         return JsonSerializer.SerializeToUtf8Bytes(claims);

@@ -1,5 +1,4 @@
-using System.Security.Cryptography;
-using System.Text;
+using AgentStudio.TaskServer.Contracts;
 using System.Text.RegularExpressions;
 
 namespace AgentStudio.Security;
@@ -27,12 +26,8 @@ internal sealed record WorkloadIdentityOptions(string? Issuer, string PathPrefix
             || !Regex.IsMatch(uri.AbsolutePath, @"^/(?:[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)?$"))
             throw new InvalidOperationException("WorkloadIdentity:IssuerUrl must be a canonical HTTPS URL with an optional path.");
 
-        var publicHost = section["PublicHostName"]?.Trim().TrimEnd('.').ToLowerInvariant();
-        if (!string.IsNullOrEmpty(publicHost) && (Uri.CheckHostName(publicHost) != UriHostNameType.Dns
-            || !Regex.IsMatch(publicHost, @"^[a-z0-9.-]{1,253}$")))
-            throw new InvalidOperationException("WorkloadIdentity:PublicHostName must be a DNS name.");
-
-        var trustDomain = string.IsNullOrEmpty(publicHost) ? InstallationDomain(configuration) : publicHost;
+        var trustDomain = HostCertificateProtocol.PublicTrustDomain(section["PublicHostName"])
+            ?? InstallationDomain(configuration);
         var days = section.GetValue("RotationDays", 90);
         if (days < 2)
             throw new InvalidOperationException("WorkloadIdentity:RotationDays must be at least two days.");
@@ -50,34 +45,13 @@ internal sealed record WorkloadIdentityOptions(string? Issuer, string PathPrefix
             section["KeyFile"], workspace, TimeSpan.FromDays(days), targets, directory is { Length: > 0 } ? Path.GetFullPath(directory) : null);
     }
 
-    private static string? InstallationDomain(IConfiguration configuration)
+    internal static string? InstallationDomain(IConfiguration configuration)
     {
         var id = configuration[ConnectivityManifestLoader.ManifestPathKey] is { Length: > 0 } manifest
             ? InstallationConnectivityManifest.Parse(File.ReadAllText(manifest)).InstallationId
             : configuration["WorkloadIdentity:InstallationId"]?.Trim();
         if (string.IsNullOrEmpty(id)) return null;
 
-        // Preserve the installation's identity even when its ID cannot be a DNS label.
-        var label = Regex.IsMatch(id, @"^[a-z0-9](?:[a-z0-9-]{0,56}[a-z0-9])?$")
-            ? id : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(id)))[..32];
-        return DomainForId(label);
+        return HostCertificateProtocol.InstallationDomain(id);
     }
-
-    internal static bool ContainsPath(string root, string path)
-    {
-        var relative = Path.GetRelativePath(root, path);
-        return relative != ".." && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
-            && !Path.IsPathRooted(relative);
-    }
-
-    internal static string ResolveLinks(string path)
-    {
-        var parent = Path.GetDirectoryName(path);
-        if (parent is null) return path;
-        var candidate = Path.Combine(ResolveLinks(parent), Path.GetFileName(path));
-        var entry = Directory.Exists(candidate) ? (FileSystemInfo)new DirectoryInfo(candidate) : new FileInfo(candidate);
-        return entry.LinkTarget is null ? candidate : entry.ResolveLinkTarget(returnFinalTarget: true)!.FullName;
-    }
-
-    internal static string DomainForId(string id) => $"inst-{id}.agent-studio.internal";
 }

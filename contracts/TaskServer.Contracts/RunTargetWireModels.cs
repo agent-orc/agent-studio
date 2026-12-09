@@ -55,7 +55,8 @@ public sealed record RunTargetEnvironmentSpec(
     string? LeaseToken,
     bool IsRollback,
     IReadOnlyList<string>? RefusedDomains = null,
-    IReadOnlyList<RunTargetDatabaseSpec>? Databases = null);
+    IReadOnlyList<RunTargetDatabaseSpec>? Databases = null,
+    bool RuntimeIdentity = false);
 
 /// <summary>
 /// A managed database of one environment (AGT-3877). <see cref="PasswordRef"/>

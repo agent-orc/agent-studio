@@ -137,21 +137,24 @@ public sealed partial class TaskServerStore
             reader.IsDBNull(8) ? null : reader.GetString(8),
             reader.IsDBNull(7) ? null : Parse(reader.GetString(7)));
         await reader.DisposeAsync();
-        await ExecuteAsync(
-            connection,
-            "UPDATE principals SET last_seen_at = $now WHERE principal_id = $id;",
-            ct,
-            ("$now", Iso(UtcNow)),
-            ("$id", principal.PrincipalId));
-        return principal;
+        return await RecordPrincipalAuthenticationAsync(connection, principal, HostCertificateProtocol.Bearer, ct)
+            ? principal : null;
     }
+
+    private async Task<bool> RecordPrincipalAuthenticationAsync(SqliteConnection connection, TaskServerPrincipal principal,
+        string mode, CancellationToken ct)
+        => await ExecuteAsync(connection, """
+            UPDATE principals SET last_seen_at = $now,
+                authentication_mode = CASE WHEN kind = 'runner' THEN $mode ELSE NULL END
+            WHERE principal_id = $id AND revoked_at IS NULL;
+            """, ct, ("$now", Iso(UtcNow)), ("$mode", mode), ("$id", principal.PrincipalId)) == 1;
 
     public async Task<IReadOnlyList<PrincipalDto>> ListPrincipalsAsync(CancellationToken ct)
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var command = Command(connection, """
             SELECT principal_id, kind, scopes_json, runner_id, created_at, revoked_at, last_seen_at,
-                   role, bound_host_id
+                   role, bound_host_id, authentication_mode
               FROM principals
              ORDER BY created_at, principal_id;
             """);
@@ -392,7 +395,8 @@ public sealed partial class TaskServerStore
             reader.IsDBNull(5) ? null : Parse(reader.GetString(5)),
             reader.IsDBNull(6) ? null : Parse(reader.GetString(6)),
             reader.FieldCount > 7 && !reader.IsDBNull(7) ? reader.GetString(7) : null,
-            reader.FieldCount > 8 && !reader.IsDBNull(8) ? reader.GetString(8) : null);
+            reader.FieldCount > 8 && !reader.IsDBNull(8) ? reader.GetString(8) : null)
+        with { AuthenticationMode = reader.FieldCount > 9 && !reader.IsDBNull(9) ? reader.GetString(9) : null };
 
     private static PrincipalDto ToDto(
         string principalId,
@@ -475,7 +479,7 @@ public sealed partial class TaskServerStore
     {
         await using var command = Command(connection, """
             SELECT principal_id, kind, scopes_json, runner_id, created_at, revoked_at, last_seen_at,
-                   role, bound_host_id
+                   role, bound_host_id, authentication_mode
               FROM principals WHERE principal_id = $id;
             """, transaction, ("$id", principalId));
         await using var reader = await command.ExecuteReaderAsync(ct);

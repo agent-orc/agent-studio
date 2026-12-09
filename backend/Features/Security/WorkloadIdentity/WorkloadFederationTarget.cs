@@ -8,6 +8,9 @@ internal enum WorkloadFederationKind { Aws, GoogleCloud, Azure, Kubernetes, Anth
 internal sealed record WorkloadFederationTarget(string Id, WorkloadFederationKind Kind, string Project,
     string Environment, bool InlineJwks, IReadOnlyDictionary<string, string?> Details)
 {
+    internal string? CredentialMode => Kind is WorkloadFederationKind.Anthropic or WorkloadFederationKind.OpenAI
+        ? null : Get("CredentialMode") ?? FederatedDeployCredentials.StoredSecret;
+
     internal string? Get(string name) => Details.GetValueOrDefault(name) is { Length: > 0 } value ? value : null;
 
     internal static IReadOnlyDictionary<string, WorkloadFederationTarget> Read(IConfiguration configuration)
@@ -15,6 +18,10 @@ internal sealed record WorkloadFederationTarget(string Id, WorkloadFederationKin
         var targets = new Dictionary<string, WorkloadFederationTarget>(StringComparer.Ordinal);
         foreach (var target in configuration.GetSection("WorkloadIdentity:Targets").GetChildren())
         {
+            var mode = target["CredentialMode"];
+            if (mode is not (null or FederatedDeployCredentials.Federated or FederatedDeployCredentials.StoredSecret))
+                throw new InvalidOperationException("Unsupported deploy target credential mode.");
+            if (mode == FederatedDeployCredentials.Federated) _ = DeployFederationSettings.Read(target);
             if (target["Kind"] is null) continue; // An issuer-only audience allowlist from WI-2.
             var kind = target["Kind"] switch
             {

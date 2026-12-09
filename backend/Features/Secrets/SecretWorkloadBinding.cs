@@ -59,7 +59,7 @@ public sealed class SecretWorkloadLeases(ProjectEnvironmentService environments,
     /// <summary>A deploy job with telemetry also reads the deploy ingest token of its environment (M5).</summary>
     private DeployJobLease Lease(DeployJob job)
     {
-        IReadOnlyList<string> names = job.Telemetry is { } telemetry
+        IReadOnlyList<string> names = job.Hosting?.RuntimeIdentity == true ? [] : job.Telemetry is { } telemetry
             ? [.. job.SecretRefs.Append(telemetry.SecretName).Distinct(StringComparer.Ordinal)] : job.SecretRefs;
         var bound = bindings.ApprovedReferences(job.Project, job.EnvironmentId, names, job.EnvironmentKind ?? "production");
         return new DeployJobLease(job.Id, job.Project, job.EnvironmentId, job.HostId, names, bound,
@@ -96,6 +96,15 @@ public sealed class SecretWorkloadLeases(ProjectEnvironmentService environments,
 /// </summary>
 public static class SecretWorkloadBinding
 {
+    internal static SecretWorkload ForHostedApp(string subject, DeployJob job, ProjectSecretBindings bindings)
+    {
+        var names = job.SecretRefs.Concat((job.Databases ?? []).Select(database =>
+            ProjectDatabaseVocabulary.CredentialName(database.Name))).Distinct(StringComparer.Ordinal).ToArray();
+        var approved = bindings.ApprovedReferences(job.Project, job.EnvironmentId, names, job.EnvironmentKind ?? "production");
+        return new(SecretWorkload.HostedApp, subject, job.Project, job.EnvironmentId, names, approved)
+            { ProjectKeys = bindings.ProjectKeys(job.Project, approved) };
+    }
+
     public static (SecretWorkload? Workload, SecretAccessDecision Decision) Bind(
         RunnerPrincipal runner, SecretWorkloadRequest? request, ISecretWorkloadLeases leases)
     {

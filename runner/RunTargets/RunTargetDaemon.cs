@@ -159,7 +159,8 @@ public sealed class RunTargetDaemon(
             TimeProvider.System,
             Delay,
             log,
-            new CachedRunTargetCredentials(client, log));
+            new CachedRunTargetCredentials(client, log),
+            client);
         return new(client, reconciler, options.PollInterval, Delay, log);
     }
 }

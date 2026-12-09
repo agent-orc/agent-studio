@@ -100,6 +100,7 @@ public sealed record SecretWorkload(
 
     /// <summary>A run-zone host reading the managed database credentials of an environment placed on it (AGT-3877).</summary>
     public const string RunTarget = "run-target";
+    public const string HostedApp = "hosted-app";
 
     public SecretActor Actor => SecretActor.Workload(Identity);
 

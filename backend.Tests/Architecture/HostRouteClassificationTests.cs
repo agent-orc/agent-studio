@@ -189,6 +189,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/model-selection/events", Monolith.Mapped),
         new("POST", "/api/runner/secrets/resolve", Monolith.Mapped),
         new("POST", "/api/runner/workload-identity/ssh-certificate", Monolith.Mapped),
+        new("POST", HostedAppIdentityProtocol.IssuePath, Monolith.Mapped),
         new("POST", "/api/repos/{}/sensors/coverage/scan", Monolith.External, "Coverage scans target the configured Quality Studio service."),
         new("GET,PUT", "/api/v1/hosts/{}/placement-advertisement", Monolith.Optional, "Host placement advertisements and capacity versions require the standalone allocation store."),
         new("POST", "/api/v1/one-shot-jobs/claim", Monolith.Mapped),
@@ -340,6 +341,7 @@ public sealed class HostRouteClassificationTests : IDisposable
             RunnerEnrollmentRequestProtocol.RedeemPath,
             RunnerCredentialRenewalProtocol.Path,
             SshDeployCredentials.IssuePath,
+            HostedAppIdentityProtocol.IssuePath,
         ]);
         return templates;
     }

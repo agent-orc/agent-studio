@@ -20,11 +20,15 @@
         >Referrer-Policy same-origin
         -Server
     }
-    # Only the two public identity documents bypass the interactive session check.
+    # Issuer metadata and the hosted app bearer routes have their own access rules.
     @studio_session {
         not {
             method GET HEAD
             path {$STUDIO_WORKLOAD_ISSUER_PATH:}/.well-known/openid-configuration {$STUDIO_WORKLOAD_ISSUER_PATH:}/jwks.json
+        }
+        not {
+            method POST
+            path /api/runner/workload-identity/app /api/workload-identity/app/secrets/resolve
         }
     }
     forward_auth @studio_session {$STUDIO_ACCESS_AUTH_URL} {
