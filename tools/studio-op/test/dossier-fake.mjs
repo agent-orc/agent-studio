@@ -31,6 +31,8 @@ export function dossierRoutes(seed = []) {
     kind: dossier.kind, state: dossier.state, column: columnOf(dossier.kind, dossier.state, dossier.status), tags: dossier.tags,
     entryPath: `docs/${dossier.id}/${dossier.entryFormat === 'markdown' ? 'index.md' : 'index.html'}`, entryFormat: dossier.entryFormat,
     updatedAtUtc: '2026-12-07T10:00:00Z', lifecycleHistory: dossier.history, documentation: dossier.documentation,
+    decisionEntries: dossier.decisionEntries,
+    decisionRevision: dossier.decisionEntries?.length ? dossier.revision : null,
     openDecisionCount: dossier.openDecisionCount, error: dossier.error ?? null,
   });
   const answer = dossier => { const item = view(dossier); return { success: true, changed: true, id: item.id, key: item.key,
@@ -77,18 +79,27 @@ export function dossierRoutes(seed = []) {
       dossiers.set(`${project}/${id}`, dossier);
       return send(201, answer(dossier)), true;
     }
-    const write = path.match(/^\/api\/projects\/([^/]+)\/dossiers\/([^/]+)\/(page|fields|move)$/);
+    const write = path.match(/^\/api\/projects\/([^/]+)\/dossiers\/([^/]+)\/(page|fields|move|decisions)$/);
     if (!write) return false;
     const dossier = dossiers.get(`${decodeURIComponent(write[1])}/${decodeURIComponent(write[2])}`);
     const id = decodeURIComponent(write[2]);
     const operation = write[3];
-    if ((operation === 'move' && method !== 'POST') || (operation !== 'move' && method !== 'PUT')) return false;
+    if (method !== (['move', 'decisions'].includes(operation) ? 'POST' : 'PUT')) return false;
     if (operation === 'move' && !body?.reason?.trim()) return refuse(send, 400, 'reason-required', 'A move needs a reason.'), true;
     if (!body?.expectedRevision) return refuse(send, 428, 'revision-required', 'Send the Dossier revision.'), true;
     if (!dossier) return refuse(send, 404, 'not-found', `No writable Dossier ${id}.`, { id }), true;
     if (body.expectedRevision !== dossier.revision)
       return refuse(send, 409, 'stale-revision', 'The Dossier changed since this revision.', { id, revision: dossier.revision }), true;
-    if (operation === 'page') {
+    if (operation === 'decisions') {
+      const decisions = dossier.decisionEntries ?? [];
+      if (body.action === 'decide') {
+        const decision = decisions.find(entry => entry.id === body.decisionId);
+        if (!decision) return refuse(send, 404, 'not-found', 'No decision with this id.'), true;
+        decision.status = 'decided';
+      } else {
+        for (const decision of decisions.filter(entry => body.decisionIds.includes(entry.id))) decision.status = 'decided';
+      }
+    } else if (operation === 'page') {
       dossier.page = body.content;
       dossier.entryFormat = body.format;
     } else if (operation === 'fields') {

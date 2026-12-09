@@ -68,7 +68,8 @@ applies to the main-advance watchdog path, so the watcher cannot roll out a
 claim-path decoupling release into the old monolith topology. A checkout held
 at a detached release stays detached until the Task Server, proxy, and browser
 probes all pass; a failed candidate is not attached to `main`.
-The watcher does not call `git pull` or `git fetch` directly.
+The watcher and updater use the [explicit Stable read source](../../docs/operations/develop-main-promotion.md#deploy-cron-handoff).
+The watcher passes its observed main SHA to the updater.
 
 Older devspaces may still have an unversioned root-level `update-stable.sh`.
 Replace that copy after updating the dev checkout, or point every caller at the
@@ -76,6 +77,8 @@ versioned script:
 
 ```sh
 install -m 0755 agent-taskboard-dev/scripts/update-stable.sh ./update-stable.sh
+install -m 0644 agent-taskboard-dev/scripts/task-server-cutover-probe.mjs ./task-server-cutover-probe.mjs
+install -D -m 0755 agent-taskboard-dev/scripts/release/release-git.sh ./release/release-git.sh
 ```
 
 On the Windows host, the deploy wrapper invokes

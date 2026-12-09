@@ -3689,7 +3689,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         using var temp = _fixture.CreateDirectory();
         var store = Store(temp.Path);
         await store.InitializeAsync();
-        await SeedReadyTaskAsync(store);
+        var (_, project, task) = await SeedReadyTaskAsync(store);
         await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
         var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         var run = claim.Run!;
@@ -3719,6 +3719,12 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
             Sequence: 5);
         await restarted.CompleteRunAsync(run.RunId, completion, "runner-a", default);
         await restarted.CompleteRunAsync(run.RunId, completion, "runner-a", default);
+
+        var attempt = Assert.Single(await restarted.ListAttemptsAsync(project.ProjectId, task.TaskId, default)).Run;
+        Assert.Equal(lease.RunnerId, attempt.RunnerId);
+        Assert.Equal(lease.Fence, attempt.Fence);
+        Assert.Equal(request.Envelope.ResultSha, attempt.ResultSha);
+        Assert.Equal(request.Envelope.RepositoryId, attempt.RepositoryId);
 
         var audit = await restarted.ListAuditAsync(0, default);
         Assert.Single(audit, record => record.Action == "result-handoff.acknowledged");
