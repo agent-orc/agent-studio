@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent-studio.local/schemas/persona.schema.json",
   "title": "PersonaDescriptorV1",
-  "description": "One persona descriptor (persona team PT-D1, AGT-3573). Built-in descriptors ship as backend/Policies/personas/<id>.persona.json; workspace forks are application-owned and written only through /api/workspaces/{id}/personas. The descriptor says what the persona is; the workspace activation says how it runs (attributes, allowance, scope narrowing). The charter becomes part of the system prompt and is not authority.",
+  "description": "One versioned Agent role descriptor. Built-in descriptors ship as backend/Policies/personas/<id>.persona.json; workspace forks are application-owned and written only through /api/workspaces/{id}/personas. The descriptor supplies defaults for each Persona instance (attributes, allowance, scope). The charter becomes part of the system prompt and is not authority.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -31,6 +31,12 @@
       "type": "string",
       "pattern": "^[0-9]{4}\\.(1[0-2]|[1-9])\\.[1-9][0-9]*$"
     },
+    "places": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": { "enum": ["installation", "workspace", "project"] },
+      "default": ["workspace"]
+    },
+    "maxPerPlace": { "type": "integer", "minimum": 1, "default": 1 },
     "title": { "type": "string", "minLength": 1, "maxLength": 80 },
     "aspect": {
       "enum": [

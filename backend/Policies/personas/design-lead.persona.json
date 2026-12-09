@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "design-lead",
-  "revision": "2026.11.1",
+  "revision": "2026.12.1",
+  "places": ["workspace", "project"],
   "title": "Design lead",
   "aspect": "design",
   "kind": "persona",

@@ -3,11 +3,11 @@ namespace AgentStudio.Personas;
 public sealed record PersonaCatalogueEntry(PersonaDescriptorV1 Descriptor, string Digest);
 
 /// <summary>
-/// The built-in persona catalogue (PT-D1, PT-D12): the descriptors shipped as
+/// The built-in Agent role catalogue (PT-D1, PT-D12): the descriptors shipped as
 /// <c>backend/Policies/personas/&lt;id&gt;.persona.json</c> and embedded in the
 /// assembly. The catalogue is read-only product content; a workspace changes
 /// how a persona runs through its activation, or forks it into a custom
-/// persona, and never edits these files.
+/// Agent role, and never edits these files.
 /// </summary>
 public sealed class PersonaCatalogue
 {

@@ -138,6 +138,7 @@ public sealed record ServiceAccount
     public string? PersonaWorkspaceId { get; init; }
     public string? PersonaId { get; init; }
     public string? PersonaRoleId { get; init; }
+    public string? PersonaInstanceId { get; init; }
     public int? SteeringActivationRevision { get; init; }
     public List<string>? PersonaProjects { get; init; }
 }

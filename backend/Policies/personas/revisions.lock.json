@@ -3,61 +3,80 @@
   "description": "Append-only record of every published persona descriptor revision and its digest (PersonaDescriptorDigest). PersonaCatalogueTests fails when a descriptor's content changes without a new revision. To change a descriptor: raise its revision, then add the new revision with the digest the failing test prints. Never edit or remove a recorded digest.",
   "revisions": {
     "budget-steward": {
-      "2026.11.1": "sha256:fec2c4e5334a82eba1303426c832fbd3112ceab2aad31759c70521cb711833fa"
+      "2026.11.1": "sha256:fec2c4e5334a82eba1303426c832fbd3112ceab2aad31759c70521cb711833fa",
+      "2026.12.1": "sha256:a17a045c442960018115c1d5e42a2472ea6e0f479bdab8a7da9fbabc5865a1ef"
     },
     "chief-of-staff": {
-      "2026.11.1": "sha256:ff80500e023035a7ba2746218c5c4c26b157a0dd69f01625e7627e3c4c1c56f4"
+      "2026.11.1": "sha256:ff80500e023035a7ba2746218c5c4c26b157a0dd69f01625e7627e3c4c1c56f4",
+      "2026.12.1": "sha256:8757cf17139e4c0749580111585b6aa5fe39292d819e4a891fc8e8acadb59405"
     },
     "cost-controller": {
-      "2026.11.1": "sha256:caf74987d24cfa5b2d4903031408d723467d533ed670a09c90d7adcb2d2732e4"
+      "2026.11.1": "sha256:caf74987d24cfa5b2d4903031408d723467d533ed670a09c90d7adcb2d2732e4",
+      "2026.12.1": "sha256:9020d1b9394ea2b04bf87054d5d0f7f38207fc2c59459f26a8d0b10eec410bac"
     },
     "design-lead": {
-      "2026.11.1": "sha256:758275addb37668035ff7cdd3240ae17bc196d96c0e1c0ba6818b7d4954db0fc"
+      "2026.11.1": "sha256:758275addb37668035ff7cdd3240ae17bc196d96c0e1c0ba6818b7d4954db0fc",
+      "2026.12.1": "sha256:ea0c9b5ae7b3fd7990d792b6e557aeba6996a0cd87ae171e35a214d8eb351bfe"
     },
     "documentation-editor": {
-      "2026.11.1": "sha256:761765453deb9b67a8bd535f34db923bb5bcbb8dccb89853432b26791b3cb107"
+      "2026.11.1": "sha256:761765453deb9b67a8bd535f34db923bb5bcbb8dccb89853432b26791b3cb107",
+      "2026.12.1": "sha256:1f768215f3d73d2eb5d39e36fbbe19c95dedc88ceb3e50418b198504a2b54940"
     },
     "fleet-operator": {
-      "2026.11.1": "sha256:ac7986e7b95ab65758dfd3cb3eb01bf3dafdcef5ff4e953be00d217817e32f0d"
+      "2026.11.1": "sha256:ac7986e7b95ab65758dfd3cb3eb01bf3dafdcef5ff4e953be00d217817e32f0d",
+      "2026.12.1": "sha256:15069d04544a1d7b965a443f3b91bbe692a3d27c1cacc93ee2b8204c4dabc0f9"
     },
     "improvement-scout": {
-      "2026.11.1": "sha256:846b887e29ecfde1a1f3d71e853730b5e9cf2a4dc43316642364b4636c69f64c"
+      "2026.11.1": "sha256:846b887e29ecfde1a1f3d71e853730b5e9cf2a4dc43316642364b4636c69f64c",
+      "2026.12.1": "sha256:5d4a2d05876c9afddac3694c55b6e89d7f77ec9934c9d919d6ab7dcc421a70bf"
     },
     "operations-warden": {
-      "2026.11.1": "sha256:9ea32cb16a12a54c19e7a6b2501bcd292cde5df4d89b79f96bcde1e5ae9b8d6b"
+      "2026.11.1": "sha256:9ea32cb16a12a54c19e7a6b2501bcd292cde5df4d89b79f96bcde1e5ae9b8d6b",
+      "2026.12.1": "sha256:7c4dbf0abf612a7daf3deb08e9a49f0138ad3e57540524701c8ca9acf0077fa4"
     },
     "presenter": {
-      "2026.11.1": "sha256:f145e145900ef74887fa72c7754fa8c6a680456131305ff4efb7b5cf29a43beb"
+      "2026.11.1": "sha256:f145e145900ef74887fa72c7754fa8c6a680456131305ff4efb7b5cf29a43beb",
+      "2026.12.1": "sha256:eea069608e1c7ed4dfc8b6a0cb5fae501d24ca33f48179a3118d9371cc8a71a3"
     },
     "product-manager": {
-      "2026.11.1": "sha256:ff1a4b6a1f979aea3cf3864c1125ece8b6a8e353db6e765bd27e1728a7afa2d6"
+      "2026.11.1": "sha256:ff1a4b6a1f979aea3cf3864c1125ece8b6a8e353db6e765bd27e1728a7afa2d6",
+      "2026.12.1": "sha256:0e97bda419cd9942e08094ae42a134e5b3646ee295da0053627b330d81102308"
     },
     "quality-lead": {
-      "2026.11.1": "sha256:60140e27059474a9e2ace3aad2dc41ba4f113fd9c7f0cf08f6b0dff054f0f66c"
+      "2026.11.1": "sha256:60140e27059474a9e2ace3aad2dc41ba4f113fd9c7f0cf08f6b0dff054f0f66c",
+      "2026.12.1": "sha256:d10ae2f27e0a2c8d3076860855d237fc2b9f6568f7ae662feae56fe034e320c7"
     },
     "reliability-engineer": {
-      "2026.11.1": "sha256:e5257be9ceb33daa69c1ed54e07931be7db198728f90b15a90e6b23eb834f97e"
+      "2026.11.1": "sha256:e5257be9ceb33daa69c1ed54e07931be7db198728f90b15a90e6b23eb834f97e",
+      "2026.12.1": "sha256:0688189bbb0682cd5497f267bc77d38be107cde35da8a1e40a1d76f16bf7f572"
     },
     "security-officer": {
-      "2026.11.1": "sha256:09ccd4923d36f254d646ee0e090eb642e62a6357c30ac466c8824fff5099ca0c"
+      "2026.11.1": "sha256:09ccd4923d36f254d646ee0e090eb642e62a6357c30ac466c8824fff5099ca0c",
+      "2026.12.1": "sha256:6b88c7ff452c334cd591cbe005b9cabb5514280339bda440e892dc6809f743e1"
     },
     "queue-keeper": {
-      "2026.11.1": "sha256:fa309175b84ab7216352e27b622a6205276c0635e5fab9f4fd5ac4724539feaf"
+      "2026.11.1": "sha256:fa309175b84ab7216352e27b622a6205276c0635e5fab9f4fd5ac4724539feaf",
+      "2026.12.1": "sha256:de43220498ba19a83591fa51a4ad8d6e8657d9981b59e65b383a6bccadd4736d"
     },
     "area-warden": {
-      "2026.11.1": "sha256:ecdda8add1d70add5e70acd52ae4038375a42f3b348e8066f4b45e0a69610829"
+      "2026.11.1": "sha256:ecdda8add1d70add5e70acd52ae4038375a42f3b348e8066f4b45e0a69610829",
+      "2026.12.1": "sha256:13230d1003107551633ff4da41c4867f04d6a6adaea3630c7563212223dfd056"
     },
     "steering": {
-      "2026.12.1": "sha256:9b8c240438ebf6c8478933c5193725f860452997adceab3158f7c79620b4bbf1"
+      "2026.12.1": "sha256:9b8c240438ebf6c8478933c5193725f860452997adceab3158f7c79620b4bbf1",
+      "2026.12.2": "sha256:48e2f6cfaaa25a7a1d420355de31df213dcdea7b213e234c92483ffcd2288000"
     },
     "surveyor": {
-      "2026.11.1": "sha256:acab661a1db43258577caf7e349baf559bca0cd9342b0bb6c6a5737338005e53"
+      "2026.11.1": "sha256:acab661a1db43258577caf7e349baf559bca0cd9342b0bb6c6a5737338005e53",
+      "2026.12.1": "sha256:fdda8a2b590021f778a3f903c15eeef62cf5ab191b3e76dcbfcede4c014a22b5"
     },
     "historian": {
-      "2026.11.1": "sha256:965fb9102493772880cf695d32d620d111b28e3ece98adc86a45ce1f513efb3e"
+      "2026.11.1": "sha256:965fb9102493772880cf695d32d620d111b28e3ece98adc86a45ce1f513efb3e",
+      "2026.12.1": "sha256:343e28d4c8db5d55edd44d9a000ece47ff3cabf00d7bc53035a19d141071fdca"
     },
     "packer": {
-      "2026.11.1": "sha256:388988cc7a5d7846b2ef4f629c5eabc24c395819e3e85e9b3eb076dfa7e603c9"
+      "2026.11.1": "sha256:388988cc7a5d7846b2ef4f629c5eabc24c395819e3e85e9b3eb076dfa7e603c9",
+      "2026.12.1": "sha256:0b3d2de6309c460a3b8dddd0f5e23aff77698a9a9297b91aa8b6e04f4b9902c6"
     },
     "line-guardian": {
       "2026.11.1": "sha256:292c403d13f050ba5f93cbedfa908a6f3bd301f09489cc3f6a1d0c9901a67e07"

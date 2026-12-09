@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "improvement-scout",
-  "revision": "2026.11.1",
+  "revision": "2026.12.1",
+  "places": ["workspace"],
   "title": "Improvement scout",
   "aspect": "improvement",
   "kind": "persona",

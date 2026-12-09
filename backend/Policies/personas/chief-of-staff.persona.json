@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "chief-of-staff",
-  "revision": "2026.11.1",
+  "revision": "2026.12.1",
+  "places": ["installation", "workspace"],
   "title": "Chief of staff",
   "aspect": "management",
   "kind": "manager",
