@@ -47,7 +47,7 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
 
         var project = CanonicalProject(run.Project);
         var card = run.Card ?? run.TaskKey;
-        return (new($"/run/{PathSegment(project)}/{PathSegment(card)}/{PathSegment(workload.AttemptId)}",
+        return (new($"{RunPrefix(project)}{PathSegment(card)}/{PathSegment(workload.AttemptId)}",
             Project: project, Card: card, Run: workload.AttemptId, LeaseId: run.LeaseId), null);
     }
 
@@ -106,6 +106,8 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
 
     internal static string DeployPath(string project, string environment)
         => $"/deploy/{PathSegment(project)}/{PathSegment(environment)}";
+
+    internal static string RunPrefix(string project) => $"/run/{PathSegment(project)}/";
 
     private static string PathSegment(string value)
     {

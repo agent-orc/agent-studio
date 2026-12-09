@@ -20,6 +20,12 @@ if (args is ["--version"])
     return 0;
 }
 
+if (args is ["provider-access-token", var providerSocket])
+{
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    return await ProviderFederationHost.RunHelperAsync(providerSocket, Console.Out, deadline.Token);
+}
+
 // The help argument makes an older binary exit safely if a unit is rolled
 // back before its stop hook is removed.
 if (args is ["model-probe-cleanup", "--help"])

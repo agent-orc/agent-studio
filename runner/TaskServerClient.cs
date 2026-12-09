@@ -432,6 +432,14 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         return CreatePersistedGitCredentialSource(slot);
     }
 
+    internal ProviderFederationClient? CreateProviderFederationClient(PersistedRunnerSlot slot, TimeProvider clock)
+        => CreateProviderFederationClient(slot.TaskKey, slot.Lease, clock);
+
+    internal ProviderFederationClient? CreateProviderFederationClient(string taskKey, RunLeaseInfoDto lease, TimeProvider clock)
+        => _usesServiceCredential && !UsesStandaloneTaskServer && lease.AttemptId is { Length: > 0 } attempt
+            ? new(_http, new("task-run", taskKey, attempt, lease.LeaseId), clock)
+            : null;
+
     internal IWorkContainerCredentialSource CreatePersistedGitCredentialSource(PersistedRunnerSlot slot)
     {
         if (!UsesDurableTaskServer || !_usesServiceCredential || slot.Lease.RunnerId != _deviceLoginRunnerId

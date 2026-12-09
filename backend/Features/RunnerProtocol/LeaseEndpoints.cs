@@ -8,6 +8,7 @@ using CodexRoutingPolicy = AgentStudio.TaskServer.Contracts.CodexRoutingPolicy;
 using CapabilityProtocol = AgentStudio.TaskServer.Contracts.CapabilityProtocol;
 using ClaudeCliRelease = AgentStudio.TaskServer.Contracts.ClaudeCliRelease;
 using InstalledCliVersionPolicy = AgentStudio.TaskServer.Contracts.InstalledCliVersionPolicy;
+using ModelProviderAuthentication = AgentStudio.TaskServer.Contracts.ModelProviderAuthentication;
 using ProjectDefinitionIssueText = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssueText;
 
 namespace AgentStudio.RunnerProtocol;
@@ -638,6 +639,7 @@ public static partial class LeaseEndpoints
             ModelRoutingPolicyRegistry modelRouting,
             TaskListGitProjectionCache dependencyGitProjection,
             OrchestratorDecisionStore decisionReceipts,
+            IReadOnlyDictionary<string, WorkloadFederationTarget> federationTargets,
             CancellationToken ct) =>
         {
             using var work = scanner.BeginIndexWork("coding-claim");
@@ -649,6 +651,11 @@ public static partial class LeaseEndpoints
             var remoteDeliveryFailures = new RemoteDeliveryFailureStore(
                 loggerFactory.CreateLogger<RemoteDeliveryFailureStore>());
             var reprobeCapabilities = new HashSet<string>(StringComparer.Ordinal);
+            bool UsesProviderFederation(string project, string? cli)
+                => federationTargets.Values.Any(target => target.FederatesCli(cli, project, projects));
+            bool FederationCapable(string cli) => context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal
+                && capabilityRegistry.EvaluateCodingAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId,
+                    [CapabilityProtocol.CliExecution(cli), ModelProviderAuthentication.Capability]).Eligible;
             void RecordRejection(TaskInfo task, string code, string? reason, string? capability = null,
                 string? quotaCliType = null, string? quotaWindow = null, bool leaseRefused = false)
             {
@@ -944,6 +951,10 @@ public static partial class LeaseEndpoints
                                 replayedTask),
                             mutations.ReadStashedPendingIntent(replayedTask.FolderPath),
                             replay.Lease.AttemptId);
+                        replayRunSpec = replayRunSpec with
+                        {
+                            FederatedProviderAuth = UsesProviderFederation(replayedTask.ProjectName, replayRunSpec.CliType)
+                        };
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(
                             RunnerClaimStatus.Claimed,
                             replay.Lease.TaskKey,
@@ -1264,11 +1275,13 @@ public static partial class LeaseEndpoints
                             },
                             executionPath,
                             hostActiveRuns,
-                            HostAccepts: (provider, candidateModel) => capabilityRegistry.AcceptsModel(
-                                req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel),
-                            HostAcceptsFallback: (provider, candidateModel) => capabilityRegistry.ModelAdmission(
-                                req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel)
-                                == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted,
+                            HostAccepts: (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
+                                ? FederationCapable(provider)
+                                : capabilityRegistry.AcceptsModel(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel),
+                            HostAcceptsFallback: (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
+                                ? FederationCapable(provider)
+                                : capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel)
+                                    == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted,
                             CorrectnessFloor: () =>
                             {
                                 var promptPath = Path.Combine(task.FolderPath, "prompt.md");
@@ -1280,7 +1293,8 @@ public static partial class LeaseEndpoints
                         var selection = modelSelection.Select(SelectionCall(
                             requestedCli, requestedModel, requestedThinking, "remote-coding-claim"));
                         var quotaPlan = selection.Admission;
-                        var unauthorizedOnHost = capabilityRegistry.IsProviderUnauthorized(
+                        var unauthorizedOnHost = !UsesProviderFederation(task.ProjectName, CliTypes.Normalize(requestedCli))
+                            && capabilityRegistry.IsProviderUnauthorized(
                             req.RunnerId.Trim(), CliTypes.Normalize(requestedCli));
                         var capacityOnHost = quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing
                             && !string.IsNullOrWhiteSpace(requestedModel)
@@ -1395,7 +1409,8 @@ public static partial class LeaseEndpoints
                         var modelAdmission = ModelPinAdmissionPolicy.Evaluate(
                             cliType, quotaPlan.Model,
                             explicitlyPinned: task.ModelExplicit && !quotaPlan.IsFallback,
-                            modelCapability?.InstalledVersion, supportedModels);
+                            modelCapability?.InstalledVersion, supportedModels,
+                            probeRequiresAttempt: UsesProviderFederation(task.ProjectName, cliType));
                         if (!modelAdmission.IsAllowed)
                         {
                             RecordRejection(
@@ -1417,7 +1432,8 @@ public static partial class LeaseEndpoints
                                 ? [hostClass] : Array.Empty<string>())
                             .Append(CapabilityProtocol.CodingExecutor)
                             .Append(CapabilityProtocol.CliExecution(cliType))
-                            .Append(CapabilityProtocol.ProviderAuthentication(cliType))
+                            .Append(UsesProviderFederation(task.ProjectName, cliType)
+                                ? ModelProviderAuthentication.Capability : CapabilityProtocol.ProviderAuthentication(cliType))
                             .Distinct(StringComparer.Ordinal)
                             .ToArray();
                         var capabilityAdmission = capabilityRegistry.EvaluateCodingAdmission(
@@ -1688,6 +1704,10 @@ public static partial class LeaseEndpoints
                             ?? (AgentStudio.Runner.SessionContinuationLedgerStore.PeekDelta(candidate.FolderPath) is null
                                 ? null : "pending-mechanical-continuation"),
                         modelRouting);
+                    runSpec = runSpec with { FederatedProviderAuth = UsesProviderFederation(candidate.ProjectName, runSpec.CliType) };
+                    if (runSpec.FederatedProviderAuth && !FederationCapable(runSpec.CliType!))
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
+                            Message: "This project requires an enrolled coding runner with provider federation.")));
                     PromptEnrichmentPreparation? enrichmentPreparation = null;
                     try
                     {
