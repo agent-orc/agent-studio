@@ -10,7 +10,7 @@ using ClaudeCliRelease = AgentStudio.TaskServer.Contracts.ClaudeCliRelease;
 using InstalledCliVersionPolicy = AgentStudio.TaskServer.Contracts.InstalledCliVersionPolicy;
 using ProjectDefinitionIssueText = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssueText;
 
-namespace AgentStudio.Tasks;
+namespace AgentStudio.RunnerProtocol;
 
 /// <summary>
 /// The fenced Runner ↔ Server run-lease API under <c>/api/runner/lease</c>

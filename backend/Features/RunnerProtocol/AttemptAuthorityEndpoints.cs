@@ -1,4 +1,4 @@
-namespace AgentStudio.Tasks;
+namespace AgentStudio.RunnerProtocol;
 
 /// <summary>Typed Task Server control-plane API for canonical run and review attempt authority.</summary>
 public static class AttemptAuthorityEndpoints

@@ -1,4 +1,4 @@
-namespace AgentStudio.Diagnostics;
+namespace AgentStudio.RunnerProtocol;
 
 /// <summary>Gives artifact callers a machine-readable 413 before JSON binding reads the body.</summary>
 public sealed class ArtifactRequestLimitMiddleware(RequestDelegate next, ArtifactRequestLimits limits)

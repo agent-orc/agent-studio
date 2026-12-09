@@ -4,7 +4,7 @@ using System.Buffers;
 using System.Buffers.Text;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Diagnostics;
+namespace AgentStudio.RunnerProtocol;
 
 /// <summary>
 /// Runner -> Server artifact-ingestion API under <c>/api/runner/artifacts</c>.
