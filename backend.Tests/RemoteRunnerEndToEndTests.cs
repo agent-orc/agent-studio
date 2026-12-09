@@ -650,6 +650,37 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Contains(("claimed", (string?)claimable, (string?)null), entries);
     }
 
+    [Fact]
+    public async Task Claim_dispatches_the_source_when_its_repair_owner_is_completed()
+    {
+        const string sourceKey = "AGT-SOURCE-WITH-SETTLED-REPAIR";
+        SeedTask(TaskStates.Ready, sourceKey, "Source with settled repair", "Prompt.", order: 10);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://example.invalid/agent-studio.git");
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        var leases = factory.Services.GetRequiredService<RunLeaseService>();
+        var branch = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+            .Get(ProjectName).IntegrationBranch;
+        var original = scanner.FindJob(sourceKey, _watchPath)!;
+        var repair = LinkIntegrationConflict(original, branch);
+        Assert.True(leases.GuardClaim(repair, branch, () => leases.TryAcquire(new RunLeaseAcquireRequest(
+            repair.TaskKey, "repair-runner", "repair runner", "other-host", 7, "remote-runner"))).Granted);
+        // Simulate a settled repair in a workspace from before ownership cleanup.
+        var completed = Path.Combine(_watchPath, TaskStates.Completed, repair.Id);
+        Directory.CreateDirectory(Path.GetDirectoryName(completed)!);
+        Directory.Move(repair.FolderPath, completed);
+        TaskJsonFile.UpdateFieldOrThrow(completed, "state", TaskStates.Completed);
+        scanner.InvalidateCache();
+        var healed = await ClaimWithSuccessfulPreflightAsync(client,
+            new RClaim(RunnerId, ProjectName, "coding-host", 4242, "codex", IdempotencyKey: "released-owner"));
+        Assert.Equal(RClaimStatus.Claimed, healed.Status);
+        Assert.Equal(ClaimKey(original), healed.TaskKey);
+    }
+
     /// <summary>
     /// A linked integration conflict on a Ready card and its repair card, whose
     /// folder sits outside the lanes so the claim scan never sees it.
@@ -660,6 +691,10 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         var repairId = $"repair-integration-delivery-for-{original.Id.ToLowerInvariant()}";
         var folder = Path.Combine(_workspace, "repair-cards", repairId);
         Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
+        {
+            id = repairId, key = repairId, title = repairId, state = TaskStates.Progress, creationSource = source,
+        }));
         var repair = new TaskInfo
         {
             Id = repairId, Key = repairId, TaskKey = repairId, FolderPath = folder, WatchPath = _watchPath,
