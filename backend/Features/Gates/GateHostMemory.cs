@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using AgentStudio.TaskServer.Contracts;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Gates;
 

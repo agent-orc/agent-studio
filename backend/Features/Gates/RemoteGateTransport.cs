@@ -734,7 +734,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException
             or System.ComponentModel.Win32Exception)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "remote gate owner process inspection");
+            AgentStudio.Shared.SilentCatch.Note(exception, "remote gate owner process inspection");
             return false;
         }
     }
@@ -854,7 +854,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
                 else
                 {
                     failed++;
-                    AgentStudio.Diagnostics.SilentCatch.Note(exception, "remote gate stale run folder sweep");
+                    AgentStudio.Shared.SilentCatch.Note(exception, "remote gate stale run folder sweep");
                 }
             }
         }
@@ -875,7 +875,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
         {
             // The folder vanished or cannot be inspected; it is not a proven
             // abandoned run folder, so it is left alone.
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "remote gate stale run folder inspection");
+            AgentStudio.Shared.SilentCatch.Note(exception, "remote gate stale run folder inspection");
             return false;
         }
     }
@@ -1112,9 +1112,9 @@ internal static class RemoteGateProcess
         catch
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-            catch (Exception exception) { AgentStudio.Diagnostics.SilentCatch.Note(exception, "remote gate transport child cleanup"); }
+            catch (Exception exception) { AgentStudio.Shared.SilentCatch.Note(exception, "remote gate transport child cleanup"); }
             try { await Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(3)); }
-            catch (Exception exception) { AgentStudio.Diagnostics.SilentCatch.Note(exception, "remote gate transport pipe drain"); }
+            catch (Exception exception) { AgentStudio.Shared.SilentCatch.Note(exception, "remote gate transport pipe drain"); }
             if (!ct.IsCancellationRequested && bounded.IsCancellationRequested)
                 throw new TimeoutException(fileName + " exceeded its remote gate transport budget.");
             throw;

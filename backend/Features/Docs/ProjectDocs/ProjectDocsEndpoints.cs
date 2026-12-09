@@ -104,7 +104,7 @@ public static class ProjectDocsEndpoints
             var catalogue = docs.GetWikiWorkbenchCatalogue(projectName, history == true);
             if (catalogue == null)
                 return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
-            var filter = AgentStudio.Areas.TagFilter.FromQuery(http.Request.Query);
+            var filter = AgentStudio.Tags.TagFilter.FromQuery(http.Request.Query);
             if (!filter.IsActive) return Results.Ok(catalogue);
             var items = catalogue.Items.Where(item => filter.Matches(item.Tags)).ToList();
             return Results.Ok(catalogue with { Count = items.Count, Items = items });
@@ -337,7 +337,7 @@ public static class ProjectDocsEndpoints
             // AGT-2803: the same area / tag vocabulary prunes the navigation
             // tree. The filter is part of the entity identity, so it is folded
             // into the ETag instead of being served from an unfiltered one.
-            var filter = AgentStudio.Areas.TagFilter.FromQuery(http.Request.Query);
+            var filter = AgentStudio.Tags.TagFilter.FromQuery(http.Request.Query);
             if (!filter.IsActive) return ConditionalOk(http, res.ETag, res.Tree);
             var tag = res.ETag.Trim('"');
             var signature = $"\"{tag}-area-{string.Join('.', filter.Areas)}-tag-{string.Join('.', filter.Tags)}\"";

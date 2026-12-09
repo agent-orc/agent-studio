@@ -26,7 +26,7 @@ public sealed partial class ReviewDecisionOrchestrator
     }
 
     private static void WriteMachineBlocker(TaskInfo task, MachineBlockerReceipt receipt)
-        => new AgentStudio.Persistence.AtomicJsonFileWriter().Write(MachineBlockerPath(task),
+        => new AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter().Write(MachineBlockerPath(task),
             JsonSerializer.Serialize(receipt, MachineBlockerJson));
 
     private static readonly TimeSpan BlockerInventoryRefreshInterval = TimeSpan.FromSeconds(30);

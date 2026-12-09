@@ -485,7 +485,7 @@ public sealed partial class PersonaActivationStore
                     ? new SecurityOperationException(409, "fork-source-not-catalogue", "Fork a catalogue persona, not a custom one.")
                     : PersonaNotFound(personaId);
             var id = request.Id?.Trim() ?? "";
-            if (id.Length > 64 || !PersonaDescriptorValidator.Slug().IsMatch(id))
+            if (id.Length > 64 || !PersonaSlug.Pattern().IsMatch(id))
                 throw new SecurityOperationException(400, "invalid-fork", "A custom persona id is a lowercase slug of at most 64 characters.");
             if (_catalogue.Find(id) is not null || state.Forks.Any(fork => fork.Id == id))
                 throw new SecurityOperationException(409, "persona-exists", $"A persona with id '{id}' already exists.");

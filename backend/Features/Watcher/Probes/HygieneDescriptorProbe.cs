@@ -37,7 +37,7 @@ public sealed class HygieneDescriptorProbe : IWatcherSignalProbe
             }
             catch (Exception ex)
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, $"HygieneDescriptorProbe: '{projectName}' Wiki source unresolved, not this probe's finding");
+                AgentStudio.Shared.SilentCatch.Note(ex, $"HygieneDescriptorProbe: '{projectName}' Wiki source unresolved, not this probe's finding");
                 continue;
             }
             if (catalogue == null) continue;

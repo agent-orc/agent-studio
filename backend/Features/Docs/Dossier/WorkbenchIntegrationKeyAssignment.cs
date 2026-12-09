@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Docs.Dossier;
 

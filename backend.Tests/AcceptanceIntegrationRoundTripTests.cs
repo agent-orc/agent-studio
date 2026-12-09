@@ -64,7 +64,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         // No test here simulates a power loss. Card, settings and attempt
         // authority writes stay atomic but skip their fsyncs, a third of the
         // class on a loaded runner (AGT-3567).
-        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+        AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
 
         // Built once per test process; each test starts from a copy (AGT-3419).
         GitRepositoryTemplate.CopyTo("acceptance-integration:repo-and-origin:v2",

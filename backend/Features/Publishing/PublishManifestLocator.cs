@@ -76,12 +76,12 @@ public static class PublishManifestLocator
         {
             // A malformed / unreadable manifest still yields a target (scoped to
             // its folder); the name is simply unknown.
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "PublishManifestLocator: unreadable package.json");
+            AgentStudio.Shared.SilentCatch.Note(ex, "PublishManifestLocator: unreadable package.json");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             complete = false;
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "PublishManifestLocator: unreadable package.json");
+            AgentStudio.Shared.SilentCatch.Note(ex, "PublishManifestLocator: unreadable package.json");
         }
 
         manifest = new ManifestInfo(PublishEcosystems.Npm, name, RelDir(repoRoot, best));

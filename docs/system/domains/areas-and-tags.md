@@ -22,11 +22,11 @@ changes it only after an operator approves the exact proposal.
 
 | Concern | Owner |
 |---|---|
-| Product-default areas, facet lists, id grammar, stability rules | `backend/Features/Areas/AreaTaxonomy.cs` (pure) |
-| Glossary page format (render and parse) | `backend/Features/Areas/AreaGlossaryDocument.cs` (pure) |
-| Area / tag filter semantics | `backend/Features/Areas/TagFilter.cs` (pure) |
-| Per-project areas registry and the closed tag list | `backend/Features/Areas/AreaRegistryService.cs` |
-| Glossary page read and write | `backend/Features/Areas/AreaGlossaryService.cs` |
+| Product-default areas, facet lists, id grammar, stability rules | `backend/Features/Tags/AreaTaxonomy.cs` (pure) |
+| Glossary page format (render and parse) | `backend/Features/Tags/AreaGlossaryDocument.cs` (pure) |
+| Area / tag filter semantics | `backend/Features/Tags/TagFilter.cs` (pure) |
+| Per-project areas registry and the closed tag list | `backend/Features/Tags/AreaRegistryService.cs` |
+| Glossary page read and write | `backend/Features/Tags/AreaGlossaryService.cs` |
 | Workspace tag registry (`tags.json`) | `backend/Features/Tags/TagRegistryService.cs` |
 | Dossier `tags[]` write boundary | `backend/Features/Docs/WorkbenchTagService.cs` |
 | Periodic usage review and durable per-project reports | `backend/Features/Tags/Maintenance/TagMaintenanceService.cs` |

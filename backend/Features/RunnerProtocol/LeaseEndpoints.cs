@@ -92,7 +92,7 @@ public static partial class LeaseEndpoints
                 foreach (var key in keys) CardAdmissionHolders.Remove(key);
         }
     }
-    private static readonly AgentStudio.Shared.RemoteRequeueLogLimiter DeferredLeaseLogs = new();
+    private static readonly AgentStudio.RunnerProtocol.RemoteRequeueLogLimiter DeferredLeaseLogs = new();
 
     internal static RunnerClaimResponse DiskFullClaim(string host) => new(
         RunnerClaimStatus.Empty,

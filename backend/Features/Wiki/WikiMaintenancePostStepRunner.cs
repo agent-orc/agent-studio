@@ -117,7 +117,7 @@ public sealed partial class WikiMaintenancePostStepRunner
                 LongTerm: "Promote the confirmed root cause into measures.md and close the entry when fixed.");
         }
 
-        var logPath = AgentStudio.Tasks.TaskPaths.CliOutputLog(task.FolderPath);
+        var logPath = AgentStudio.Shared.TaskPaths.CliOutputLog(task.FolderPath);
         var log = TryReadTail(logPath, maxChars: 80_000);
         if (string.IsNullOrWhiteSpace(log)) return null;
 

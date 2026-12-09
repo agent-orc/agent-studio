@@ -59,7 +59,7 @@ public sealed class DeviceLoginRouteTests
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         var owner = Path.Combine("task-server", "DeviceLoginEndpoints.cs");
         // The networked monolith maps the same family over the same DeviceLoginSessions (AGT-3432).
-        var monolith = Path.Combine("backend", "Features", "HostSetup", "HostSetupEndpoints.cs");
+        var monolith = Path.Combine("backend", "Features", "Management", "HostSetupEndpoints.cs");
         var offenders = new[] { "backend", "task-server", "studio-bff", "operations-server", "runner" }
             .Select(folder => Path.Combine(root, folder))
             .Where(Directory.Exists)

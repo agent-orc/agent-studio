@@ -258,7 +258,7 @@ public sealed class DeployStore
         }
         catch (IOException exception) when (File.Exists(path))
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "A concurrent writer stored the same immutable release changes first");
+            AgentStudio.Shared.SilentCatch.Note(exception, "A concurrent writer stored the same immutable release changes first");
         }
         finally
         {

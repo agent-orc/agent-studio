@@ -426,7 +426,7 @@ public static class RemoteGateWorker
         try { return File.ReadAllText(SourceProofPath(repository, sha)) == generation; }
         catch (IOException exception)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "Gate source proof unavailable");
+            AgentStudio.Shared.SilentCatch.Note(exception, "Gate source proof unavailable");
             return false;
         }
     }
@@ -442,7 +442,7 @@ public static class RemoteGateWorker
         }
         catch (IOException exception)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "Gate source proof could not be saved");
+            AgentStudio.Shared.SilentCatch.Note(exception, "Gate source proof could not be saved");
         }
     }
 

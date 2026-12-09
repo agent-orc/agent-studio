@@ -10,7 +10,7 @@ Every CLI must satisfy the cross-CLI invariants in [../supported-clis.md](../../
 
 ### Sentinel awareness applies to every CLI
 
-The orchestrator decides outcomes by parsing terminal sentinels: `[[TASK_DONE]]`, `[[TASK_BLOCKED:<reason>]]`, `[[TASK_NEEDS_INPUT:<reason>]]`, `[[TASK_NOOP]]`. The grammar lives in [../agent-task-contract.md](../../system/contracts/agent-task.md) and is enforced by [`AgentOutcomeAnalyzer`](../../../backend/Shared/Runner/AgentOutcomeAnalyzer.cs).
+The orchestrator decides outcomes by parsing terminal sentinels: `[[TASK_DONE]]`, `[[TASK_BLOCKED:<reason>]]`, `[[TASK_NEEDS_INPUT:<reason>]]`, `[[TASK_NOOP]]`. The grammar lives in [../agent-task-contract.md](../../system/contracts/agent-task.md) and is enforced by [`AgentOutcomeAnalyzer`](../../../backend/Features/Runner/AgentOutcomeAnalyzer.cs).
 
 The default runtime prompt that wraps every task already tells the agent to emit one. **Codex needs an extra nudge** because it has no `--append-system-prompt` flag (see "Codex" below).
 

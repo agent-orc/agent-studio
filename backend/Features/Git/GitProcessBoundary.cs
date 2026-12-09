@@ -136,7 +136,7 @@ internal static class GitProcessBoundary
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "GitProcessBoundary: killed command directory is unresolvable");
+            AgentStudio.Shared.SilentCatch.Note(ex, "GitProcessBoundary: killed command directory is unresolvable");
             return null;
         }
     }

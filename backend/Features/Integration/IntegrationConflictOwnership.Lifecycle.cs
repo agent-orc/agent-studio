@@ -146,7 +146,7 @@ public sealed partial class IntegrationConflictOwnership
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Integration conflict owner settlement");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Integration conflict owner settlement");
         }
     }
 }

@@ -145,7 +145,7 @@ catch (Exception exception) when (exception is IOException or UnauthorizedAccess
 // wrote it relative to the working directory, which a container recreate lost.
 try
 {
-    AgentStudio.State.LocalStateStartup.Prepare(
+    AgentStudio.Infrastructure.State.LocalStateStartup.Prepare(
         [Directory.GetCurrentDirectory(), AppContext.BaseDirectory, builder.Configuration["RemoteGate:InstallationRoot"]],
         new Serilog.Extensions.Logging.SerilogLoggerFactory(Log.Logger)
             .CreateLogger("AgentStudio.State.LocalStateStartup"));
@@ -554,7 +554,7 @@ builder.Services.AddSingleton<AgentStudio.TaskServer.Contracts.IHostFilesystemPr
 builder.Services.AddSingleton<ApiHostDiskService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ApiHostDiskService>());
 builder.Services.AddSingleton<EnvironmentFlowService>();
-builder.Services.AddSingleton<AgentStudio.Persistence.IAtomicJsonFileWriter, AgentStudio.Persistence.AtomicJsonFileWriter>();
+builder.Services.AddSingleton<AgentStudio.Infrastructure.Persistence.IAtomicJsonFileWriter, AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter>();
 builder.Services.AddSingleton<OrchestratorConfigService>();
 builder.Services.AddSingleton<WorkspaceManagementService>();
 builder.Services.AddSingleton<TaskScannerService>();
@@ -1191,16 +1191,16 @@ builder.Services.AddSingleton<AgentStudio.Cli.ICliOneShot>(sp =>
         sp.GetRequiredService<AgentStudio.Cli.StepPromptLog>()));
 builder.Services.AddSingleton<AgentStudio.Cli.CliOneShotRegistry>();
 builder.Services.AddSingleton<CodePatternDriftAnalysisService>();
-builder.Services.AddSingleton<AgentStudio.Persistence.IJsonlAppender, AgentStudio.Persistence.JsonlAppender>();
+builder.Services.AddSingleton<AgentStudio.Infrastructure.Persistence.IJsonlAppender, AgentStudio.Infrastructure.Persistence.JsonlAppender>();
 builder.Services.AddSingleton<AgentStudio.Diagnostics.RunnerEventJournal>();
-builder.Services.AddSingleton<AgentStudio.DemoReplay.DemoReplayEpochLedger>();
+builder.Services.AddSingleton<AgentStudio.Security.PublicDemo.DemoReplayEpochLedger>();
 builder.Services.AddSingleton<AgentStudio.Runtime.ProductRuntimeEventStore>();
-builder.Services.AddSingleton<AgentStudio.State.SupervisorAdvisoryStore>();
-builder.Services.AddSingleton<AgentStudio.State.SupervisorInterventionStore>();
+builder.Services.AddSingleton<AgentStudio.Infrastructure.State.SupervisorAdvisoryStore>();
+builder.Services.AddSingleton<AgentStudio.Infrastructure.State.SupervisorInterventionStore>();
 builder.Services.AddSingleton<ReportStore<AnalysisReport>>();
 builder.Services.AddSingleton<AgentStudio.Analysis.RoadmapAlignmentReviewService>();
 builder.Services.AddSingleton<AgentStudio.Analysis.SteeringDocsSummaryDriftService>();
-builder.Services.AddSingleton<AgentStudio.RegressionRadar.RegressionRadarService>();
+builder.Services.AddSingleton<AgentStudio.Drift.RegressionRadarService>();
 builder.Services.AddSingleton<ReportStore<DriftReport>>();
 builder.Services.AddSingleton<AgentStudio.Drift.AdrCodeDriftAnalysisService>();
 builder.Services.AddSingleton<AgentStudio.Drift.DocsMarketingDriftAnalysisService>();
@@ -1347,7 +1347,7 @@ builder.Services.AddSingleton(sp => new AgentStudio.Gates.BatchIntegrationReserv
     alertAfter: TimeSpan.FromMinutes(Math.Clamp(
         builder.Configuration.GetValue<int?>("BatchGate:PendingPushAlertMinutes") ?? 3,
         1, 24 * 60))));
-builder.Services.AddSingleton<AgentStudio.GeneratedFiles.FileGenerationIndex>();
+builder.Services.AddSingleton<AgentStudio.Docs.ProjectDocs.FileGenerationIndex>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.ProjectPipelineCostService>();
 builder.Services.AddSingleton<AgentStudio.Tokens.TokenAnalysisService>();
 builder.Services.AddSingleton<AgentStudio.Gates.ILintScssRunner,
@@ -1548,7 +1548,7 @@ builder.Services.AddSingleton(sp => new AgentStudio.Readiness.ServerReadinessMon
     sp.GetRequiredService<TimeProvider>(),
     sp.GetRequiredService<ILogger<AgentStudio.Readiness.ServerReadinessMonitor>>()));
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Readiness.ServerReadinessMonitor>());
-builder.Services.AddSingleton<AgentStudio.ExecutionPreparation.ProjectDefinitionProposalService>();
+builder.Services.AddSingleton<AgentStudio.Projects.ProjectDefinitionProposalService>();
 builder.Services.AddSingleton<GitCleanupService>();
 builder.Services.AddSingleton<BranchRetentionEvidenceWriter>();
 builder.Services.AddSingleton<GitBranchRetentionService>();
@@ -1887,8 +1887,8 @@ builder.Services.AddSingleton<WorkbenchReviewService>();
 // product defaults with the project additions from the workspace project
 // settings; the glossary service owns the area's wiki page; the Dossier tag
 // writer is the descriptor's tags[] boundary.
-builder.Services.AddSingleton<AgentStudio.Areas.AreaRegistryService>();
-builder.Services.AddSingleton<AgentStudio.Areas.AreaGlossaryService>();
+builder.Services.AddSingleton<AgentStudio.Tags.AreaRegistryService>();
+builder.Services.AddSingleton<AgentStudio.Tags.AreaGlossaryService>();
 builder.Services.AddSingleton<WorkbenchTagService>();
 builder.Services.AddSingleton<WorkbenchLifecycleService>();
 builder.Services.AddSingleton<DocumentStateService>();
@@ -1896,8 +1896,8 @@ builder.Services.AddSingleton<DossierAuthoringService>();
 builder.Services.AddSingleton<DocumentDecisionAcceptance>();
 if (!underTestHost && !publicDemoExecutionProfile)
     builder.Services.AddHostedService(services => services.GetRequiredService<DocumentDecisionAcceptance>());
-builder.Services.AddSingleton<AgentStudio.Proposals.ProjectProposalService>();
-builder.Services.AddSingleton<AgentStudio.Proposals.ProjectProposalDraftingService>();
+builder.Services.AddSingleton<AgentStudio.Design.ProjectProposalService>();
+builder.Services.AddSingleton<AgentStudio.Design.ProjectProposalDraftingService>();
 // Wiki-grading maintenance run (AGT-2051): the maintenance-model default (its own
 // config class in the CLI-management area), the companion sidecar writer, the
 // grader seam (production = the one-shot CLI rail), and the run orchestrator.

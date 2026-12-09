@@ -29,7 +29,7 @@ public record ProjectUrlRecord
 /// to exactly one workspace via its <see cref="ProjectRecord.WorkspaceId"/>.
 ///
 /// <para>This record is the F45 successor to the old "workspace == folder"
-/// model embodied by <see cref="AgentStudio.Configuration.WorkspaceManagementService"/>;
+/// model embodied by <c>WorkspaceManagementService</c>;
 /// the legacy service stays in place and continues to manage per-project
 /// folders until F45c migrates the consumers over.</para>
 /// </summary>
@@ -121,7 +121,7 @@ public record ProjectRecord
     /// differs from - or simply needs to exist independently of -
     /// <see cref="RepositoryPath"/> (e.g. a monorepo subfolder). Durable
     /// registry data (API-mutable), NOT an appsettings override.
-    /// <see cref="AgentStudio.Runner.TaskRunnerService"/> only creates a
+    /// <c>TaskRunnerService</c> only creates a
     /// <c>ProjectRunner</c> for a project whose effective RootPath (this
     /// field, falling back to the WatchPaths config entry) is non-empty and
     /// exists on disk - a project with neither has no auto-pickup runner and

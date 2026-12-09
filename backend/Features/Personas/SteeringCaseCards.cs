@@ -298,7 +298,7 @@ public sealed partial class SteeringCaseCards(PersonaActivationStore activations
             }
             catch (Exception ex) when (ex is IOException or JsonException)
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, "Steering: follow-up intent is unreadable");
+                AgentStudio.Shared.SilentCatch.Note(ex, "Steering: follow-up intent is unreadable");
             }
         }
         var prompt = Path.Combine(card.FolderPath, "prompt.md");

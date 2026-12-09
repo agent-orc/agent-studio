@@ -141,7 +141,7 @@ public sealed class LineGuardianStore
                     }
                     catch (Exception ex) when (ex is JsonException or InvalidOperationException or OperationCanceledException
                         or HttpRequestException or IOException or TimeoutException)
-                    { AgentStudio.Diagnostics.SilentCatch.Note(ex, "Line guardian classification failed; rules continue."); }
+                    { AgentStudio.Shared.SilentCatch.Note(ex, "Line guardian classification failed; rules continue."); }
                     attempt = attempt with { Result = call?.Result, TokensUsed = call?.TokensUsed, ReservedTokens = Math.Max(attempt.ReservedTokens, call?.TokensUsed ?? 0) };
                     state = state with { Models = state.Models.Select(m => m.Incident == incident ? attempt : m).ToArray() };
                 }
@@ -226,6 +226,6 @@ public sealed class LineGuardianStore
     }
     private void Save(string project, GuardianProjectState state)
     {
-        new AgentStudio.Persistence.AtomicJsonFileWriter().WriteJson(PathFor(project), state, Json);
+        new AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter().WriteJson(PathFor(project), state, Json);
     }
 }

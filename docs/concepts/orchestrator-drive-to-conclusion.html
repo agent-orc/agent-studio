@@ -310,7 +310,7 @@
        failed / no-sentinel / no-commits case. The <code>commitsDuringRun &gt; 0</code> case escapes via
        <em>CommittedPartial</em>; only the no-commit case strands. Unknown outcomes get
        <code>ShouldMoveToReview=true</code> <em>only</em> when <code>status=="completed"</code>.</p>
-    <p class="filelist"><code>backend/Shared/Runner/TerminalRunOutcome.cs</code> (lines 48-153; strand at 121-127, partial-escape at 111-119)</p>
+    <p class="filelist"><code>backend/Features/Runner/TerminalRunOutcome.cs</code> (lines 48-153; strand at 121-127, partial-escape at 111-119)</p>
 
     <h3>Fact 2: the marker is born, then re-issued once, then accepted</h3>
     <p><code>AgentOutcomeAnalyzer.ResolveIssueKind</code> stamps <code>RunIssueKind.ClassifierUnknown</code> on every
@@ -319,7 +319,7 @@
        (<code>MaxSoftInterventionAttempts = 1</code>, <code>MaxAutoReissueAttempts = 1</code>) and on exhaustion returns
        <code>NotifyUserAndAccept</code> with the visible classifier-unknown marker, <em>not</em> <code>NotifyUserAndStop</code>.</p>
     <p class="filelist">
-      <code>backend/Shared/Runner/AgentOutcomeAnalyzer.cs</code> (line 501; heuristic at 493)<br>
+      <code>backend/Features/Runner/AgentOutcomeAnalyzer.cs</code> (line 501; heuristic at 493)<br>
       <code>backend/Features/Runner/RunOutcomePolicy.cs</code> (lines 57-59, 341-374; meta strings at 356 and 369)<br>
       <code>backend/Features/Runner/OrchestratorChatLog.cs</code> (line 160, the <code>OrchestratorMessageKind.ClassifierUnknown</code> tag)
     </p>
@@ -346,7 +346,7 @@
        run leaves a partial output buffer that the heuristic reads as a "substantial reply without a parseable verdict" and the
        run falls through to classifier-unknown.</p>
     <p class="filelist">
-      <code>backend/Shared/Runner/RunStatusClassifier.cs</code> (lines 84-98; Windows note at 8-9)<br>
+      <code>backend/Features/Cli/Execution/RunStatusClassifier.cs</code><br>
       <code>backend/Features/Cli/Execution/CliExecutionServiceBase.cs</code> (lines 1063-1071, where exitCode and StopReason are read)
     </p>
 

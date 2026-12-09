@@ -155,7 +155,7 @@ public sealed partial class BatchGateStore
             try { WriteOnce(path, new BatchGateSuccessorTick(project, batchId, reason, nowUtc)); }
             catch (IOException ex) when (File.Exists(path))
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, "A concurrent request asked for the same successor tick");
+                AgentStudio.Shared.SilentCatch.Note(ex, "A concurrent request asked for the same successor tick");
             }
     }
 
@@ -168,7 +168,7 @@ public sealed partial class BatchGateStore
         try { File.Move(path, claimed); }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Another host consumed the successor tick first");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Another host consumed the successor tick first");
             return false;
         }
         File.Delete(claimed);

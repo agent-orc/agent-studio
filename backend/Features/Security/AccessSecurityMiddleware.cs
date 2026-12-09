@@ -352,7 +352,7 @@ public sealed class AccessSecurityMiddleware
             while (await timer.WaitForNextTickAsync(stop))
                 if (_store.AuthenticateOperatorSession(bearer, recordUse: false) is null) { context.Abort(); return; }
         }
-        catch (OperationCanceledException error) when (stop.IsCancellationRequested) { AgentStudio.Diagnostics.SilentCatch.Note(error, "Operator stream completed"); }
+        catch (OperationCanceledException error) when (stop.IsCancellationRequested) { AgentStudio.Shared.SilentCatch.Note(error, "Operator stream completed"); }
     }
 
     private async Task<bool> HandleTaskServerModelRoutingAsync(HttpContext context, string path)
