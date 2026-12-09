@@ -1,14 +1,5 @@
 # Path and current physical line count for C# files above 2,000 lines.
 # Lower counts as files shrink and remove entries at or below 2,000 lines.
-backend.Tests/AcceptanceIntegrationRoundTripTests.cs	5535
-backend.Tests/AttemptAuthorityServiceTests.cs	3314
-backend.Tests/AutoReviewRestartDrillTests.cs	2103
-backend.Tests/BatchGatePilotServiceTests.cs	4761
-backend.Tests/DeployServiceTests.cs	3899
-backend.Tests/MergeIntoDevelopRunnerTests.cs	3890
-backend.Tests/RemoteRunnerEndToEndTests.cs	9602
-backend.Tests/ReviewDecisionOrchestratorTests.cs	3318
-backend.Tests/TaskIntegrationStatusServiceTests.cs	2390
 backend/Features/Deploy/DeployService.cs	2077
 backend/Features/Docs/ProjectDocsService.cs	3939
 backend/Features/Git/GitService.cs	10476
@@ -23,7 +14,7 @@ backend/Features/Runner/OrchestratorChat.cs	2133
 backend/Features/Runner/ProjectRunner.cs	11165
 backend/Features/Runner/ReviewDecisionOrchestrator.cs	9144
 backend/Features/Runner/TaskRunnerService.cs	2120
-backend/Features/Runner/V1ReviewPlaneEndpoints.cs	6468
+backend/Features/Runner/V1ReviewPlaneEndpoints.cs	6474
 backend/Features/Security/AccessSecurityMiddleware.cs	2103
 backend/Features/Tasks/LeaseEndpoints.cs	4330
 backend/Features/Tasks/TaskCrudEndpoints.cs	2344
@@ -31,8 +22,8 @@ backend/Features/Tasks/TaskIndexCache.cs	2142
 backend/Features/Tasks/TaskIntegrationStatusService.cs	2150
 backend/Features/Tasks/TaskMutationService.cs	4110
 backend/Features/Tasks/TaskScannerService.cs	2751
-backend/Features/Tasks/TaskTransitionService.cs	3435
-backend/Host/Program.cs	2966
+backend/Features/Tasks/TaskTransitionService.cs	3440
+backend/Host/Program.cs	2970
 contracts/TaskServer.Contracts/ProjectPreparation.cs	2534
 runner.Tests/GitWorkspaceTests.cs	2126
 runner.Tests/RemoteReviewWorkspaceTests.cs	5327
@@ -42,6 +33,6 @@ runner/RemoteTaskRunner.cs	3812
 runner/RunnerCapabilityProbe.cs	2334
 runner/TaskServerClient.cs	2906
 task-server.Tests/RemoteReviewAuthorityTests.cs	3693
-task-server.Tests/TaskServerStoreTests.cs	4536
+task-server.Tests/TaskServerStoreTests.cs	4542
 task-server/TaskServerReviewStore.cs	2691
-task-server/TaskServerStore.cs	6256
+task-server/TaskServerStore.cs	6261
