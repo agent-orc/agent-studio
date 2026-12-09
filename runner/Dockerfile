@@ -2,7 +2,7 @@
 # CLI inside this container is the container-default execution boundary: the
 # container is the isolation, the CLI itself runs unsandboxed within it.
 # Build context is the repository root: docker build -f runner/Dockerfile .
-FROM mcr.microsoft.com/dotnet/sdk:10.0.301 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.301@sha256:ea8bde36c11b6e7eec2656d0e59101d4462f6bd630730f2c8201ed0572b295d5 AS build
 ARG VERSION=0.0.0-dev
 ARG SHA=unknown
 WORKDIR /src
@@ -12,7 +12,7 @@ RUN dotnet publish runner/AgentRunner.csproj -c Release -o /app /p:UseAppHost=fa
 
 # SDK base image on purpose: coding agents build and test the projects they
 # work on, so the execution container needs the full toolchain.
-FROM mcr.microsoft.com/dotnet/sdk:10.0
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd
 ARG VERSION=0.0.0-dev
 ARG SHA=unknown
 ARG CODEX_CLI_VERSION=0.172.0
