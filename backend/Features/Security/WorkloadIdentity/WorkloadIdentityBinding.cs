@@ -10,7 +10,8 @@ internal sealed record IdentityWorkloadRequest(string? Kind, string? TaskKey, st
 
 internal sealed record WorkloadIdentityFacts(string Path, string? Project = null, string? Environment = null,
     string? Release = null, string? Card = null, string? Run = null, string? Approval = null,
-    string? LeaseId = null, string? JobId = null, string? Host = null, string? Artifact = null);
+    string? LeaseId = null, string? JobId = null, string? Host = null, string? Artifact = null,
+    FederatedDeployTarget? FederationTarget = null);
 
 internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, AttemptAuthorityService authority,
     TaskScannerService scanner, ProjectEnvironmentService environments, DeployStore deployments,
@@ -92,7 +93,7 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
         var project = CanonicalProject(job.Project);
         var facts = new WorkloadIdentityFacts(DeployPath(project, job.EnvironmentId),
             Project: project, Environment: job.EnvironmentId, Release: releaseId,
-            Card: card, Run: job.Id, Approval: approval, JobId: job.Id);
+            Card: card, Run: job.Id, Approval: approval, JobId: job.Id, FederationTarget: job.FederationTarget);
         // Missing or unknown legacy kinds fail closed. FindClaimedJob recovers the kind from the queue.
         var needsApproval = job.EnvironmentKind is not ("stage" or EnvironmentKinds.Staging or EnvironmentKinds.Preview or EnvironmentKinds.Other)
             || record?.NeedsApproval is true;

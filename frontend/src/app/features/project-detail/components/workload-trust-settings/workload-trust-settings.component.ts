@@ -21,6 +21,8 @@ interface TrustTarget {
   issuer: string;
   subject: string;
   audience: string;
+  credentialMode?: 'federated' | 'stored-secret' | null;
+  credentialLifetime?: 'short-lived' | 'long-lived' | null;
   probeConfigured: boolean;
   setup: SetupBlock[];
 }

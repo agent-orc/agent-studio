@@ -102,6 +102,13 @@ internal static class WorkloadIdentityEndpoints
                     return new
                     {
                         target.Id, kind = target.Details["Kind"], target.Environment, audience, issuer = options.Issuer, subject,
+                        credentialMode = target.CredentialMode,
+                        credentialLifetime = target.CredentialMode switch
+                        {
+                            FederatedDeployCredentials.Federated => "short-lived",
+                            FederatedDeployCredentials.StoredSecret => "long-lived",
+                            _ => null
+                        },
                         probeConfigured = exchange.IsConfigured(target),
                         setup = WorkloadTrustSetup.Render(target, options.Issuer, subject, audience, signer.GetPublicKeys)
                     };
@@ -122,11 +129,16 @@ internal static class WorkloadIdentityEndpoints
     }
 
     private static async Task<IResult> IssueAsync(HttpContext context, AccessSecurityStore security,
-        WorkloadIdentityIssuer issuer, IConfiguration configuration, CancellationToken ct)
+        WorkloadIdentityIssuer issuer, IConfiguration configuration,
+        IReadOnlyDictionary<string, WorkloadFederationTarget> targets, CancellationToken ct)
     {
         var (runner, request, refusal) = await ReadRequestAsync(context, security, issuer, configuration, ct);
         if (refusal is not null) return refusal;
-        var issuance = issuer.Issue(runner!, request!);
+        var required = request!.Target is { } id && targets.TryGetValue(id, out var target)
+            && target.CredentialMode == FederatedDeployCredentials.Federated;
+        var issuance = issuer.Issue(runner!, request, facts => facts.FederationTarget is { } bound
+            ? bound.Id == request.Target && bound.Audience == request.Audience
+            : !required);
         return issuance.Signature is { } signed
             ? Results.Ok(new { token = signed.Token, issuance.ExpiresAt, signed.KeyId })
             : issuance.RefusalResponse();
