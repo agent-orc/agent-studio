@@ -58,6 +58,7 @@ public static class RouteUsageMarks
         ("PUT", "/api/tasks/AGT-1/cli-type"),
         ("PUT", "/api/tasks/AGT-1/model"),
         ("DELETE", "/api/tasks/AGT-1"),
+        ("DELETE", "/api/tasks/AGT-1/dispatch-rejection"),
         ("GET", "/api/operator/log"),
         ("POST", "/api/operator/log"),
         ("GET", "/api/operator/capacity"),
@@ -98,6 +99,7 @@ public static class RouteUsageMarks
         ("PUT", "/api/projects/p1/dossiers/d1/page"),
         ("PUT", "/api/projects/p1/dossiers/d1/fields"),
         ("POST", "/api/projects/p1/dossiers/d1/move"),
+        ("POST", "/api/projects/p1/dossiers/d1/decisions"),
     ];
 
     public static readonly IReadOnlyList<(string Method, string Path)> V1AliasShapes =
