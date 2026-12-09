@@ -755,8 +755,9 @@ public sealed class RunnerCapabilityProbeTests
         Assert.Contains("host=runner-host", gate);
         Assert.Contains("worktree=/runner/worktrees/AGT-2347", gate);
         Assert.Contains("branch=runner/host/AGT-2347", gate);
-        Assert.Contains("fine-grained Contents: Read and write", gate);
-        Assert.Contains("classic repo plus workflow", gate);
+        Assert.Contains("expected contents-only scope", gate);
+        Assert.Contains("mark the card changing-ci", gate);
+        Assert.Contains("human review the retained attempt", gate);
         Assert.Contains(GitPushProbe.TokenRequirementsPath, gate);
     }
 

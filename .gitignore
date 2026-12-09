@@ -177,3 +177,6 @@ frontend/.frontend-dev.log
 
 # Local docker-compose overrides (ports, version pin, distributed tokens).
 /.env
+
+# Quality Studio consumes the generated posture report from its dedicated checkout.
+/.quality/security/security-posture.sarif

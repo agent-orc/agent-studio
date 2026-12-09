@@ -3045,10 +3045,13 @@ public sealed partial class MergeIntoDevelopRunner
                 var branch = _git.ResolveIntegrationBranch(repoRoot, integrationBranch);
                 releaseRoot = repoRoot;
                 releaseBranch = branch;
+                var delivery = ReviewSubjectStore.Read(jobFolderPath);
                 while (true)
                 {
                     result = await _git.PushIntegrationBranchAsync(repoRoot, branch, ct, approvedSha,
-                        expectedOrigin: expectedOrigin, candidateParent: candidateParent);
+                        expectedOrigin: expectedOrigin, candidateParent: candidateParent,
+                        deliveryTaskKey: delivery?.TaskKey, deliveryWatchPath: watchPath,
+                        deliveryAttempt: delivery?.RunAttemptId);
                     if (result.Success) break;
 
                     var issue = ClassifyPushFailure(result.Status);
@@ -3235,11 +3238,8 @@ public sealed partial class MergeIntoDevelopRunner
 
         if (string.Equals(result.Status, "lineage-blocked", StringComparison.Ordinal))
         {
-            // AGT-2688: honest, distinct terminal state. develop already reached
-            // origin by the time this is recorded (see PushIntegrationBranchAsync);
-            // only main is withheld pending real lineage convergence. This must
-            // not be confused with a plain in-flight push (which would read as
-            // "pending" and loop the accepted-integration backstop forever).
+            // Develop was published before main was withheld.
+            // Keep this terminal verdict so the backstop does not retry main forever.
             return (
                 PipelineStepStatus.Failed,
                 "lineage-blocked",
@@ -3280,7 +3280,7 @@ public sealed partial class MergeIntoDevelopRunner
             && AcceptedIntegrationFailurePolicy.DescribeApprovedMergeOffLane(result.Error) is { } offLane)
             return (PipelineStepStatus.Failed, "error", offLane, result.Error);
 
-        if (result.Status == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible)
+        if (result.Status is AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible or "ci-review-required" or "platform-push-required")
             return (PipelineStepStatus.Failed, result.Status, result.Error ?? ProjectDefinitionIssueText.CompatibilityRecovery, null);
 
         return (PipelineStepStatus.Failed, "error", $"Push of the integration branch to origin failed ({result.Status}).", result.Error);

@@ -1674,7 +1674,7 @@ decide the route family; the binding decides which work inside it.
 
 Security-model Dossier SM-11 implements decision SM-D6 option H2 (one host,
 separate users, per-attempt containers) and SM-D10 option A (no workflow
-permission on attempt tokens). The executor code is in
+permission by default on attempt tokens). The executor code is in
 [`runner/WorkContainers/`](../../../runner/WorkContainers/); the host setup is in
 the [work-container section of the Linux runner guide](../setup/linux-runner-host.md#per-attempt-containment-by-default-sm-11).
 
@@ -2024,6 +2024,43 @@ Known credential shapes and named authorization, cookie, and password fields
 are redacted from Runner log ingestion. Production exceptions omit stack
 traces. Plaintext session, enrollment, and Runner secrets are never persisted
 and are returned only by their creation response.
+
+## Protected publication and continuous security checks (SM-10)
+
+SM-D3 option A keeps protected publication with the platform. Active GitHub
+rules split universal integrity checks from the platform App exception.
+`develop` and `main` reject deletion and non-fast-forward changes for every
+identity. Release tags are immutable. Only the dedicated platform App creates
+or advances a protected branch or creates a release tag. The integration
+publisher requires a gated candidate for `develop`. The promotion train
+requires full gate evidence on the commit already on `develop`, then signs
+and publishes `main` and the tags as one transaction. The Release workflow
+verifies the version tag against the platform's public signing allowlist.
+See the [GitHub App setup](../setup/github-app.md#protected-repository-publication-sm-10)
+and [promotion procedure](../develop-main-promotion.md#release-git-authority).
+
+SM-D10 option A gives regular repository tokens only Contents and Metadata.
+A delivery that changed workflow history needs the `changing-ci` card tag
+and a human SSH signature over the repository, ref transition and exact
+attempt. Verified transactions receive a dedicated one-repository token with
+Workflows write for the push. The transport revokes it on exit. Changed
+attempts or candidate ranges need new review. A retained fenced runner
+result uses a separately signed, create-only publication of its result and
+salvage refs. Integration still requires its own gate and approval.
+Promotion relies on review at protected `develop` and requests Workflows write
+only when the range from the current `main` tip to the gated candidate touches
+workflow history. The atomic push checks that `main` still has that tip.
+
+The release and nightly posture workflow checks full commit pins for external
+actions and reusable workflows, SHA-256 pins for container jobs and Dockerfile
+bases, active repository rules and bypass lists, HTTPS headers and certificate
+trust and expiry, and the declared route permission inventory. Refresh nearby
+pins with `python3 scripts/security/refresh-pins.py --write` and review the
+diff as a CI change. The Compose edge's Caddy version changes through its
+pinned image reference. Release checks preserve each status with the exact
+commit and publish to Quality Studio through its SARIF sensor. A missing
+check or unconfirmed Quality Studio import fails publication. See the
+[website setup](../setup/studio-website.md#release-security-posture-in-quality-studio).
 
 ## Repository hygiene (Quality Studio sensors)
 
@@ -2397,3 +2434,58 @@ restore, the refusal and Owner confirmation, the session grant, the batch
 refusal texts and source text, and the batch read regression;
 `DeliveryLanePolicyTests` cover the never-delivered rule;
 `OperatorOperationCatalogInventoryTests` cover the catalogue entry.
+
+### Workload identity issuer (WI-2)
+
+An enrolled Studio Runner requests a JWT-SVID with
+`POST /api/runner/workload-identity/token`, a Runner bearer in
+`Authorization`, and a JSON body containing `target`, `audience` and
+`workload`. Studio matches the exact audience against the named target's
+allowlist. The workload object takes one of these forms:
+
+| `kind` | Required workload fields | Authority and SPIFFE subject |
+|---|---|---|
+| `task-run` | `taskKey`, `attemptId`, `leaseId` | The Runner has lease scope and holds that exact live coding lease. The subject is `spiffe://<td>/run/<project>/<card>/<attempt>`. |
+| `review-attempt` | `taskKey`, `attemptId`, `leaseId` | The Runner has lease scope and holds that exact live review lease. The subject uses the same run path with the review attempt ID. |
+| `deploy-job` | `project`, `jobId`, `leaseToken` | The Runner has deploy scope and matches the host of the claimed job. A production job also needs the persisted approval of its linked deployment. The subject is `spiffe://<td>/deploy/<project>/<environment>`. |
+| `host` | None | Studio uses the enrolled Runner ID from the credential and requires lease, deploy, gate or release scope. The subject is `spiffe://<td>/host/<host-id>`. |
+
+Run and deploy calls also require the Runner credential's project binding.
+Studio uses the registry project ID when available and the canonical card
+key when present. Legacy SPIFFE path segments outside the unreserved
+character set, or equal to a dot segment, use a leading `~` followed by the
+lowercase hex encoding of their UTF-8 bytes.
+
+The no-store success response contains `token`, `expiresAt` and `keyId`.
+The RS256 JWT contains `iss`, `sub`, the single requested `aud`, `iat`,
+`exp` and a fresh `jti`. It expires in at most ten minutes. Studio adds
+`studio_project`, `studio_environment`, `studio_release`, `studio_card`,
+`studio_run` and `studio_approval` when the authoritative record supplies
+them. `studio_run` is the attempt ID for coding or review and the job ID
+for a deploy. Deploy card attribution uses the linked incident card or a
+release with exactly one card. Approval identifies the recorded approver.
+
+Refusals use a JSON `error` code. A malformed workload returns 400
+`workload-invalid`. Missing Runner authentication returns 401
+`runner-authentication-required`. The 403 codes are `runner-scope-denied`,
+`runner-project-denied`, `workload-lease-invalid`,
+`workload-identity-denied`, `production-approval-required` and
+`audience-denied`. The networked profile requires TLS and returns 426
+`https-required` for cleartext. Setup, signing and audit failures return
+503 with `issuer-disabled`, `issuer-unavailable` or `audit-unavailable`.
+Existing Runner and deploy credentials and leases use their established
+contracts. Callers opt into issuance by making the new request.
+
+The control plane appends one `workload-identity-issue` entry per issuance
+decision before it returns the response. It records the authorized subject
+and audience, lease ID or job ID, and the expiry and key ID when issued.
+An unrecognized audience is represented by its digest. The entry carries
+the refusal code when applicable. It contains neither the JWT nor a deploy
+lease token. If the audit append fails, Studio withholds the JWT.
+
+GET `<issuer>/.well-known/openid-configuration` returns the configured
+issuer and the `jwks_uri` at `<issuer>/jwks.json`. Both reads are anonymous
+on Studio. The JWKS lists the public RSA verification parameters and key IDs.
+The next signing key becomes available in the JWKS at least 24 hours before
+activation. Studio retains the old public key through the latest expiry
+recorded before rotation. See the [issuer setup](../setup/networked-deploy.md#workload-identity-issuer).

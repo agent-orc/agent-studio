@@ -153,7 +153,7 @@ builder.Services.AddSingleton(services =>
     var options = services.GetRequiredService<IOptions<TaskServerOptions>>().Value;
     var broker = services.GetRequiredService<GitHubAppBroker>();
     return new GitHubRepositoryGit(options.GitCommand,
-        (repository, access, ct) => broker.IssueDedicatedAsync(repository.CloneUrl, access, ct, contentsOnly: true));
+        (repository, access, ct) => broker.IssueDedicatedAsync(repository.CloneUrl, access, ct));
 });
 builder.Services.AddSingleton(services =>
 {
