@@ -8,7 +8,7 @@ public static class ReviewObservationEndpoints
     {
         app.MapGet("/api/projects/{projectName}/review-concerns/daily", (
             string projectName, int? days, TaskScannerService scanner,
-            AgentStudio.Pipeline.BatchGateStore batchStore) =>
+            AgentStudio.Gates.BatchGateStore batchStore) =>
         {
             if (!scanner.GetWatchPaths().Any(item =>
                     string.Equals(item.Name, projectName, StringComparison.OrdinalIgnoreCase)))

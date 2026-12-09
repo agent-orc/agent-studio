@@ -173,6 +173,13 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
             log($"one-shot-job-completion-rejected job={work.JobId}");
     }
 
+    internal static RemoteProjectChatResult ParseBoundedTurn(OneShotJobRequest request, ProcessResult process,
+        bool evidenceOnly)
+        => request.Cli == "claude"
+            ? RemoteProjectChatRunner.ParseClaude(process, request.Model,
+                boundedOutput: evidenceOnly, requireMeter: evidenceOnly)
+            : RemoteProjectChatRunner.ParseCodex(process, request.Model, requireMeter: evidenceOnly);
+
     internal async Task<ProcessResult> RunBoundedTurnAsync(OneShotJobRequest request, string directory,
         CancellationToken ct, bool readOnlyTools = false, bool personaIsolation = false,
         Action? onStarted = null, Action<ReadOnlyMemory<byte>>? observeStdout = null)
@@ -204,9 +211,30 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
         }
         else
         {
-            foreach (var arg in new[] { "exec", "--experimental-json", "--skip-git-repo-check",
-                         "--sandbox", "read-only", "-m", request.Model })
+            foreach (var arg in new[] { "exec", "--experimental-json", "--skip-git-repo-check", "-m", request.Model })
                 start.ArgumentList.Add(arg);
+            if (personaIsolation)
+            {
+                var root = JsonSerializer.Serialize(directory);
+                foreach (var arg in new[] { "--strict-config", "--ignore-user-config", "--ignore-rules", "--ephemeral",
+                             "--disable", "hooks", "--disable", "plugins", "-c", "approval_policy=\"never\"",
+                             "-c", "web_search=\"disabled\"", "-c", "mcp_servers={}",
+                             "-c", "shell_environment_policy.inherit=\"none\"",
+                             "-c", "default_permissions=\"studio-persona\"",
+                             "-c", $"permissions.studio-persona.filesystem={{\":minimal\"=\"read\", {root}=\"read\"}}",
+                             "-c", "permissions.studio-persona.network.enabled=false" })
+                    start.ArgumentList.Add(arg);
+                if (!readOnlyTools)
+                {
+                    start.ArgumentList.Add("--disable");
+                    start.ArgumentList.Add("shell_tool");
+                }
+            }
+            else
+            {
+                start.ArgumentList.Add("--sandbox");
+                start.ArgumentList.Add("read-only");
+            }
             var index = 0;
             foreach (var image in request.Images ?? [])
             {

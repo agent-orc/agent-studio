@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "queue-keeper",
-  "revision": "2026.11.1",
+  "revision": "2026.12.2",
+  "places": ["workspace"],
   "title": "Queue keeper",
   "aspect": "delivery",
   "kind": "dispatcher",
@@ -28,7 +29,6 @@
     "dispatch.shadow.record"
   ],
   "model": {
-    "capabilityClass": "balanced",
     "thinking": "medium"
   },
   "cadence": {

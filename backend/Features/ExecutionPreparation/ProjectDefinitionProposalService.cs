@@ -179,7 +179,7 @@ public static class ProjectDefinitionGenerator
         // example's commands for the reviewer to correct instead.
         if (build.Count == 0 && test.Count == 0)
         {
-            var example = AgentStudio.Pipeline.VerifyDefinitionPolicy.ExampleFor(root);
+            var example = AgentStudio.Gates.VerifyDefinitionPolicy.ExampleFor(root);
             build.AddRange(example.Build);
             test.AddRange(example.Test);
         }

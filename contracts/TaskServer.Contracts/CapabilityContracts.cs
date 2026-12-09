@@ -193,7 +193,14 @@ public sealed record HostTelemetrySnapshotDto(
     // AGT-4234: MemAvailable and the "some avg10" share (percent) of
     // /proc/pressure/cpu, memory and io. Older hosts and hosts without PSI omit them.
     long? MemoryAvailableBytes = null, double? CpuPressureAvg10 = null,
-    double? MemoryPressureAvg10 = null, double? IoPressureAvg10 = null);
+    double? MemoryPressureAvg10 = null, double? IoPressureAvg10 = null,
+    RunnerClaimHoldDto? ClaimHold = null);
+
+/// <summary>A host-local coding refusal, refreshed on the runner heartbeat.</summary>
+public sealed record RunnerClaimHoldDto(string Code, string Reason, DateTime Since, DateTime ObservedAt)
+{
+    public bool IsFresh(DateTime now) => ObservedAt <= now && now - ObservedAt <= TimeSpan.FromMinutes(2);
+}
 
 /// <summary>
 /// The one-shot claim route as this runner observed it while it answered

@@ -6,6 +6,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using AgentStudio.Deploy;
 using AgentStudio.Projects;
 using AgentStudio.Security;
@@ -38,6 +40,43 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
     private string Workspace => Path.Combine(_root, "workspace");
     private string ProjectPath => Path.Combine(Workspace, "projects", Project);
     private string KeyFile => Path.Combine(_root, "private", "issuer.json");
+
+    [Fact]
+    public async Task Host_certificate_can_authenticate_to_the_workload_issuer_and_is_revoked_with_its_runner()
+    {
+        using var factory = Factory(publicHost: "studio.example");
+        using var client = Client(factory);
+        var (runner, bearer) = Enroll(factory, "coding-host");
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=fixture", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/runner/host-certificate")
+        {
+            Content = JsonContent.Create(new { signingRequest = csr }),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        using var issued = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, issued.StatusCode);
+        using var json = await issued.Content.ReadFromJsonAsync<JsonDocument>();
+        using var leaf = X509Certificate2.CreateFromPem(json!.RootElement.GetProperty("certificate").GetString()!);
+        Assert.Contains($"spiffe://studio.example/host/{runner}", leaf.Extensions["2.5.29.17"]!.Format(false));
+        Assert.False(leaf.HasPrivateKey);
+
+        using var authenticated = new HttpClient(factory.Server.CreateHandler(context =>
+            context.Connection.ClientCertificate = leaf)) { BaseAddress = client.BaseAddress };
+        using var identity = await authenticated.GetAsync("/api/auth/runner");
+        identity.EnsureSuccessStatusCode();
+        using var result = await identity.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.Equal(runner, result!.RootElement.GetProperty("id").GetString());
+
+        var workload = new { target = Target, audience = Audience, workload = new { kind = "host" } };
+        using var accepted = await authenticated.PostAsJsonAsync(IssuePath, workload);
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        Assert.Equal("certificate", security.ListRunners().Single().AuthenticationMode);
+        security.RevokeRunner(runner);
+        using var revoked = await authenticated.PostAsJsonAsync(IssuePath, workload);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+    }
 
     [Fact]
     public async Task Coding_lease_issues_verifiable_identity_and_each_refusal_is_audited()
@@ -322,6 +361,182 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Static_export_matches_discovery_and_jwks_on_rotation_and_restart()
+    {
+        var publishRoot = Path.Combine(_root, "public");
+        using var factory = Factory(publicationDirectory: publishRoot);
+        using var client = Client(factory);
+        var (_, bearer) = Enroll(factory, "enrolled-host");
+        var first = Assert.Single(Keys(await client.GetStringAsync(JwksPath)));
+        var discoveryFile = Path.Combine(publishRoot, DiscoveryPath.TrimStart('/'));
+        var jwksFile = Path.Combine(publishRoot, JwksPath.TrimStart('/'));
+        Assert.Equal(await client.GetStringAsync(DiscoveryPath), File.ReadAllText(discoveryFile));
+        Assert.Equal(first, Assert.Single(Keys(File.ReadAllText(jwksFile))));
+
+        _clock.Advance(TimeSpan.FromDays(89));
+        File.Delete(jwksFile);
+        Directory.CreateDirectory(jwksFile);
+        using var unavailable = await client.GetAsync(JwksPath);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+
+        _clock.Advance(TimeSpan.FromDays(5));
+        Directory.Delete(jwksFile);
+        using var restarted = Factory(publicationDirectory: publishRoot);
+        using var restartedClient = Client(restarted);
+        var staged = Keys(await restartedClient.GetStringAsync(JwksPath));
+        var next = Assert.Single(staged, kid => kid != first);
+        Assert.Equal(staged, Keys(File.ReadAllText(jwksFile)));
+        var signer = restarted.Services.GetRequiredService<FileWorkloadSigner>();
+        Assert.Equal(next, Assert.Single(signer.PendingInlineRefreshes()));
+        var rotation = ActivatorUtilities.CreateInstance<WorkloadKeyRotation>(restarted.Services);
+        rotation.PublishInlineRefreshNotices();
+        rotation.PublishInlineRefreshNotices();
+        Assert.Empty(signer.PendingInlineRefreshes());
+        using var activityHost = Factory(local: true);
+        using var activityClient = Client(activityHost);
+        using var feed = await activityClient.GetFromJsonAsync<JsonDocument>("/api/runner/orchestrator-feed");
+        var warning = Assert.Single(feed!.RootElement.GetProperty("entries").EnumerateArray(),
+            entry => entry.GetProperty("topic").GetString() == WorkloadKeyRotation.InlineRefreshTopic);
+        Assert.Equal("alert", warning.GetProperty("kind").GetString());
+        Assert.Contains("upload it to targets configured with inline keys", warning.GetProperty("summary").GetString());
+        Assert.Contains(next, warning.GetProperty("reasoning").GetString());
+        Assert.Equal(first, new JwtSecurityTokenHandler().ReadJwtToken(
+            await Issue(restartedClient, bearer, new { kind = "host" })).Header.Kid);
+
+        _clock.Advance(TimeSpan.FromDays(1));
+        Assert.Equal(next, new JwtSecurityTokenHandler().ReadJwtToken(
+            await Issue(restartedClient, bearer, new { kind = "host" })).Header.Kid);
+        _clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.Equal(next, Assert.Single(Keys(await restartedClient.GetStringAsync(JwksPath))));
+        Assert.Equal(next, Assert.Single(Keys(File.ReadAllText(jwksFile))));
+    }
+
+    [Fact]
+    public async Task Setup_route_exports_exact_project_environment_binding_and_inline_keys()
+    {
+        SeedCard();
+        using var remote = new ProbeTarget();
+        using var factory = Factory(publicHost: "studio.example", probe: remote, local: true);
+        using var client = Client(factory);
+        _ = Enroll(factory, "fixture-host");
+        var project = IssuerProject(factory);
+        using var response = await client.GetAsync($"/api/projects/{project}/workload-identity/targets");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var row = Assert.Single(body.RootElement.EnumerateArray(), entry =>
+            entry.GetProperty("id").GetString() == Target && entry.GetProperty("audience").GetString() == Audience);
+        Assert.Equal(Issuer, row.GetProperty("issuer").GetString());
+        Assert.Equal("prod", row.GetProperty("environment").GetString());
+        Assert.Equal($"spiffe://studio.example/deploy/{project}/prod", row.GetProperty("subject").GetString());
+        Assert.True(row.GetProperty("probeConfigured").GetBoolean());
+        var inline = Assert.Single(row.GetProperty("setup").EnumerateArray(),
+            block => block.GetProperty("label").GetString() == "Inline JWKS");
+        Assert.Equal(await client.GetStringAsync(JwksPath), inline.GetProperty("text").GetString());
+        Assert.Null(remote.Assertion);
+    }
+
+    [Fact]
+    public async Task Publication_cannot_expose_the_signing_custody_directory()
+    {
+        using var factory = Factory(publicationDirectory: Path.GetDirectoryName(KeyFile));
+        using var client = Client(factory);
+        var (_, bearer) = Enroll(factory, "enrolled-host");
+        await ExpectRefusal(client, bearer, new { kind = "host" }, "issuer-unavailable", HttpStatusCode.ServiceUnavailable);
+        Assert.False(File.Exists(KeyFile));
+    }
+
+    [Fact]
+    public async Task Probe_refuses_missing_runner_credentials_without_returning_a_token()
+    {
+        using var factory = Factory();
+        using var client = Client(factory);
+        using var response = await client.PostAsJsonAsync("/api/runner/workload-identity/probe",
+            new { target = Target, audience = Audience, workload = new { kind = "host" } });
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("runner-authentication-required", body.RootElement.GetProperty("error").GetString());
+        Assert.False(body.RootElement.TryGetProperty("token", out _));
+    }
+
+    [Fact]
+    public async Task Probe_reuses_production_approval_and_never_returns_either_assertion_or_access_token()
+    {
+        using var remote = new ProbeTarget();
+        using var factory = Factory(publicHost: "studio.example", probe: remote);
+        using var client = Client(factory);
+        var (host, bearer) = Enroll(factory, "deploy-probe", [RunnerScopes.Deploy]);
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var job = new DeployJob("job-fixture", Project, "prod", host, "artifact", "static", "fixture", null,
+            [], 0, null, "claimed", now, now, Guid.NewGuid().ToString("N"), Claims: 1, EnvironmentKind: "production");
+        var directory = Directory.CreateDirectory(Path.Combine(Workspace, "deployments"));
+        File.WriteAllText(Path.Combine(directory.FullName, $"{Project}.json"),
+            JsonSerializer.Serialize(new { jobs = new[] { job } }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        var workload = new { kind = "deploy-job", project = Project, jobId = job.Id, job.LeaseToken };
+
+        async Task<(HttpStatusCode Status, string Body)> Probe(string target = Target)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/runner/workload-identity/probe")
+                { Content = JsonContent.Create(new { target, audience = Audience, workload }) };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+            using var response = await client.SendAsync(request);
+            Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+            return (response.StatusCode, await response.Content.ReadAsStringAsync());
+        }
+
+        Assert.Equal((HttpStatusCode.Forbidden, """{"error":"production-approval-required"}"""), await Probe());
+        Assert.Null(remote.Assertion);
+        var deploy = factory.Services.GetRequiredService<DeployStore>();
+        deploy.SaveDeployments(Project, [new DeploymentRecord
+        {
+            Id = "deploy-fixture", JobId = job.Id, EnvironmentId = job.EnvironmentId, ReleaseId = "release-fixture",
+            State = DeploymentStates.Queued, Trigger = DeploymentTriggers.Deploy, DeployStep = DeployStepNames.PublishStatic,
+            RequestedBy = "human:fixture-owner", ApprovedBy = "human:fixture-owner", ApprovedAtUtc = now
+        }]);
+        Assert.Equal((HttpStatusCode.Forbidden, """{"error":"target-workload-mismatch"}"""), await Probe("other"));
+        Assert.Null(remote.Assertion);
+
+        Assert.Equal((HttpStatusCode.OK, """{"accepted":true,"reason":"accepted","targetStatus":200}"""), await Probe());
+        var assertion = Assert.IsType<string>(remote.Assertion);
+        var jwt = Verify(assertion, await client.GetStringAsync(JwksPath));
+        Assert.Equal($"spiffe://studio.example/deploy/{Project}/prod", jwt.Subject);
+        Assert.Equal([Audience], jwt.Audiences);
+        Assert.Equal("human:fixture-owner", Claim(jwt, "studio_approval"));
+
+        remote.Refuse = true;
+        Assert.Equal((HttpStatusCode.OK, """{"accepted":false,"reason":"invalid_grant","targetStatus":400}"""), await Probe());
+        var audit = factory.Services.GetRequiredService<ControlPlaneAuditLog>();
+        Assert.All(audit.Read(1, 100), entry =>
+        {
+            Assert.DoesNotContain(assertion, entry.Raw);
+            Assert.DoesNotContain(remote.Assertion!, entry.Raw);
+            Assert.DoesNotContain(remote.AccessToken, entry.Raw);
+            Assert.DoesNotContain(job.LeaseToken!, entry.Raw);
+        });
+    }
+
+    private sealed class ProbeTarget : HttpMessageHandler
+    {
+        public string AccessToken { get; } = Guid.NewGuid().ToString("N") + "." + Guid.NewGuid().ToString("N");
+        public string? Assertion { get; private set; }
+        public bool Refuse { get; set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/oauth/token", request.RequestUri!.AbsolutePath);
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            Assertion = body.RootElement.GetProperty("subject_token").GetString();
+            Assert.Equal("issuer-fixture", body.RootElement.GetProperty("identity_provider_id").GetString());
+            Assert.Equal("service-fixture", body.RootElement.GetProperty("service_account_id").GetString());
+            return Refuse
+                ? new(HttpStatusCode.BadRequest) { Content = JsonContent.Create(new
+                    { error = "invalid_grant", error_description = Assertion + AccessToken }) }
+                : new(HttpStatusCode.OK) { Content = JsonContent.Create(new { access_token = AccessToken }) };
+        }
+    }
+
+    [Fact]
     public async Task Signer_refuses_custody_inside_the_workspace()
     {
         var path = Path.Combine(Workspace, "issuer.json");
@@ -351,14 +566,15 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
     }
 
     private WebApplicationFactory<Program> Factory(string? publicHost = null, string? keyFile = null,
-        string? installationId = "fixture", string? auditPath = null, Dictionary<string, string?>? ssh = null)
+        string? installationId = "fixture", string? auditPath = null, string? publicationDirectory = null,
+        ProbeTarget? probe = null, bool local = false, Dictionary<string, string?>? ssh = null)
         => new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = Workspace,
-                ["Security:Profile"] = "networked",
+                ["Security:Profile"] = local ? "local" : "networked",
                 ["Security:RunnerCredentialLifetimeDays"] = "365",
                 ["AllowedHosts"] = "studio.test",
                 ["Secrets:KeyFile"] = Path.Combine(_root, "private", "secrets.kek"),
@@ -367,9 +583,27 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
                 ["WorkloadIdentity:PublicHostName"] = publicHost,
                 ["WorkloadIdentity:InstallationId"] = installationId,
                 ["WorkloadIdentity:KeyFile"] = keyFile ?? KeyFile,
+                ["HostCertificates:AuthorityFile"] = Path.Combine(_root, "private", "host-ca.pem"),
+                ["WorkloadIdentity:PublicationDirectory"] = publicationDirectory,
                 [$"WorkloadIdentity:Targets:{Target}:Audiences:0"] = Audience,
                 ["WorkloadIdentity:Targets:other:Audiences:0"] = "urn:fixture:other"
             }));
+            if (probe is not null)
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    [$"WorkloadIdentity:Targets:{Target}:Kind"] = "openai",
+                    [$"WorkloadIdentity:Targets:{Target}:InlineJwks"] = "true",
+                    [$"WorkloadIdentity:Targets:{Target}:Project"] = Project,
+                    [$"WorkloadIdentity:Targets:{Target}:Environment"] = "prod",
+                    [$"WorkloadIdentity:Targets:{Target}:IssuerId"] = "issuer-fixture",
+                    [$"WorkloadIdentity:Targets:{Target}:ServiceAccountId"] = "service-fixture",
+                    ["WorkloadIdentity:Targets:other:Kind"] = "openai",
+                    ["WorkloadIdentity:Targets:other:Project"] = Project,
+                    ["WorkloadIdentity:Targets:other:Environment"] = "stage",
+                    ["WorkloadIdentity:Targets:other:IssuerId"] = "issuer-fixture",
+                    ["WorkloadIdentity:Targets:other:ServiceAccountId"] = "service-fixture",
+                    ["WorkloadIdentity:Targets:other:Audiences:1"] = Audience
+                }));
             if (ssh is not null) builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(ssh));
             if (Directory.Exists(ProjectPath))
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -384,6 +618,9 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
                 if (ssh is not null)
                     services.AddHttpClient("operations-server").ConfigurePrimaryHttpMessageHandler(() => new RevocationReceiver());
                 TestHostFactory.RemoveBackgroundHostedServices(services);
+                if (probe is not null)
+                    services.AddHttpClient(WorkloadProbeExchange.ClientName)
+                        .ConfigurePrimaryHttpMessageHandler(() => probe);
                 services.RemoveAll<AccessSecurityStore>();
                 services.AddSingleton(provider => LowCostPasswordHashes.Store(provider));
                 services.RemoveAll<TimeProvider>();

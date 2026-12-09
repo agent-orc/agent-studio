@@ -33,7 +33,7 @@ public sealed record CodingCompletionObservation(
 public sealed class DecisionGroundsCollector(
     IConfiguration configuration,
     ITokenPricing pricing,
-    AgentStudio.Projects.ProjectSettingsService settings,
+    AgentStudio.Projects.Settings.ProjectSettingsService settings,
     AgentStudio.Registry.OrchestratorDefaultsProvider defaults,
     RunTimeoutContinuationService timeoutContinuations,
     AttemptAuthorityService authority,
@@ -139,11 +139,11 @@ public sealed class DecisionGroundsCollector(
         var settledRun = projection.RunAttempts.FirstOrDefault(run => run.AttemptId == observed.AttemptId);
         var elapsed = settledRun is null ? 0 : Math.Max(0,
             ((settledRun.TerminalAt ?? at) - settledRun.CreatedAt).TotalSeconds);
-        var gateSeconds = AgentStudio.Pipeline.GateRunBudgetPolicy.ResolveSeconds(
+        var gateSeconds = AgentStudio.Gates.GateRunBudgetPolicy.ResolveSeconds(
             projectSettings.BuildTestGateTimeoutSeconds);
         var gateDerivation = projectSettings.BuildTestGateTimeoutSeconds is { } configured
             ? $"project override={configured}s; no historical cohort in this occurrence"
-            : $"platform fallback={AgentStudio.Pipeline.GateRunBudgetDefaults.DefaultSeconds}s; p95 × 1.5 requires at least 20 samples; no historical cohort in this occurrence";
+            : $"platform fallback={AgentStudio.Gates.GateRunBudgetDefaults.DefaultSeconds}s; p95 × 1.5 requires at least 20 samples; no historical cohort in this occurrence";
         facts.Add(PolicySignalProducers.GateDuration(gateSeconds, gateDerivation, 0, at,
             new("project-settings", $"project:{task.ProjectName}/build-test-gate-timeout")));
         var aspectReference = AgentStudio.TaskServer.Contracts.ReviewAspectBudgetPolicy.Derive(

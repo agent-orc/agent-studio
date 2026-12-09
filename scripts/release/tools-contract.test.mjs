@@ -54,8 +54,11 @@ test('tools receipts require all declared files and the current identity', { ski
   };
 
   const first = invoke(0, 'fresh');
-  assert.equal(first.cases.length, 12);
-  assert.equal(first.fileSummaries.length, 11);
+  const declaredFiles = first.identity.command.filter(arg => arg.endsWith('.test.mjs'))
+    .map(arg => arg.slice('../'.length));
+  assert.deepEqual(first.fileSummaries.map(item => item.file).sort(), declaredFiles.sort());
+  assert.deepEqual(first.cases.map(item => item.file).sort(),
+    [...declaredFiles, testFile('renewal.test.mjs')].sort());
   assert.equal(invoke(0, 'receipt').reused, true);
   const cachedPath = path.join(cache, fs.readdirSync(cache)[0]);
   for (const corrupt of [
@@ -131,7 +134,7 @@ test('ordinary case', () => {});
 test(${JSON.stringify(name)}, { skip: ${JSON.stringify(reason)} }, () => {});
 `;
     write(testFile('credential.test.mjs'), skipped(
-      'refuses Windows ACLs that grant access to Users or Authenticated Users', 'Windows only: checks Windows file ACLs'));
+      'Windows ACL inspection accepts a private file and detects extra read grants', 'Windows only: checks Windows file ACLs'));
     const passing = invoke(0, 'fresh');
     assert.equal(passing.summary.counts.skipped, 1);
     write(testFile('credential.test.mjs'), skipped('unexpected skip', 'test unavailable'));

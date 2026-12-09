@@ -1,0 +1,27 @@
+IAM OIDC provider (create-open-id-connect-provider)
+{
+  "Url": "https://issuer.example/oidc",
+  "ClientIDList": [
+    "urn:fixture:federation"
+  ]
+}
+
+IAM role trust policy
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::<account-id>:oidc-provider/issuer.example/oidc"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "issuer.example/oidc:sub": "spiffe://studio.example/deploy/fixture/stage",
+          "issuer.example/oidc:aud": "urn:fixture:federation"
+        }
+      }
+    }
+  ]
+}

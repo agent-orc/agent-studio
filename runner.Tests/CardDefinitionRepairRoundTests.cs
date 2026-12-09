@@ -177,7 +177,7 @@ public sealed class CardDefinitionRepairRoundTests : IDisposable
     private async Task<ProjectPreparationResult> Prepare(
         GitWorkspace workspace, Func<CancellationToken, Task<ProjectDefinitionTarget?>> readTarget)
         => Assert.IsType<ProjectPreparationResult>(await RemoteTaskRunner.RunProjectPreparationAsync(
-            workspace, null, false, Path.Combine(_root, "results"), null, _ => { }, CancellationToken.None,
+            workspace, false, Path.Combine(_root, "results"), null, _ => { }, CancellationToken.None,
             readIntegrationTarget: readTarget));
 
     private static async Task<string> Git(string directory, params string[] arguments)

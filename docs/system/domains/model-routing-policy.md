@@ -90,7 +90,7 @@ Both require host acceptance and must clear the card's correctness floor.
 | Model | Studio CLI floor | Claude Code default | Claude API default | Studio starting effort |
 |---|---|---|---|---|
 | Opus 5.5 | `2.1.281` | medium | medium | medium for merge resolution and migration offers, high for correctness-critical coding |
-| Sonnet 5.5 | `2.1.284` | medium | high | medium for routine feature and bug work, Watcher analysis and the balanced persona |
+| Sonnet 5.5 | `2.1.284` | medium | high | medium for routine feature and bug work and Watcher analysis |
 | Haiku 5.5 | `2.1.293` | medium | medium | low for bounded one-shot work and simple chores |
 | Fable 5.2 | Host acceptance | medium | high | Explicit selection for deeper work |
 
@@ -190,13 +190,13 @@ returns the policy and the one-time migration count. The CLI Management editor
 updates one consumer row with `PUT /api/model-selection/policy/consumers/{consumer}`.
 On the first read of a stored policy, Studio adds the `persona` consumer if
 missing. That write preserves saved consumers, compatibility profiles, migration
-counts and project routes. The balanced persona uses the configured consumer
-or project route for scheduling and launch. Frontier personas use the current
-Opus family and their descriptor effort. Before assigning a persona occurrence,
-Studio checks that the idle runner has fresh Claude Code and model acceptance
-evidence for that route. The claim endpoint checks again before recording the
-lease, so a provider refusal or CLI change between assignment and claim can
-hold the occurrence. New runners include their instance ID in the claim.
+counts and project routes. The `persona` consumer uses a Token Economy category.
+An activation override takes precedence over its descriptor category and the
+workspace default. Studio selects a model at the descriptor's thinking level,
+using fresh host acceptance and provider quota at assignment and again at claim.
+New runners include their instance ID in the claim. See the
+[persona category routing contract](../contracts/model-selection-api.md#persona-category-routing)
+for the selection order, configuration and routing evidence.
 
 `ProjectSettings.ModelSelectionOverrides` can replace the route for a consumer,
 pipeline type, or step. `PUT /api/projects/{projectName}/pipeline-step` continues
@@ -227,7 +227,7 @@ instead of a fixed `primary`. Consumer keys include `coding`, `review-aspect`,
 | Method and route | Request | Successful response and effect |
 |---|---|---|
 | `GET /api/model-selection/policy` | None. | The full `ModelSelectionPolicy`: `version`, `consumers`, `caps`, `costGuardFactor`, `hysteresis`, `modelFallbacks`, `legacyProfiles`, `migration`, and `providerPreference` when one is set. The first read creates the file and performs the one-time migration. `migration` contains `inheritedSteps`, `explicitSteps`, `projects`, and `applied`. |
-| `PUT /api/model-selection/policy/consumers/{consumer}` | One complete `ConsumerModelPolicy` with optional `primary`, `route`, `fallbacks`, `sameClassOnly`, `stickyWithinCard`, and per-consumer `costGuardFactor`. | The full updated policy. The consumer must exist; route CLI ids must be valid and a supplied cost factor must be positive. |
+| `PUT /api/model-selection/policy/consumers/{consumer}` | One complete `ConsumerModelPolicy` with optional `primary`, `route`, `fallbacks`, `sameClassOnly`, `stickyWithinCard`, and per-consumer `costGuardFactor`. The `persona` consumer takes a [category](../contracts/model-selection-api.md#persona-category-routing). | The full updated policy. The consumer must exist; route CLI ids must be valid and a supplied cost factor must be positive. |
 | `GET /api/model-selection/effective?project={projectName}&pipelineType={pipelineType}` | Both query parameters are optional; `pipelineType` must be valid when supplied. | `{ "project": ..., "pipelineType": ..., "routes": [...] }`. Each route has `consumer`, nullable `stepId`, `configured`, nullable `effective`, `rule`, and nullable `reason`. `configured` and `effective` use `cliType`, `model`, and `thinkingLevel`; a null `effective` means admission would wait. The preview does not launch a model. |
 | `GET /api/model-selection/active` | None. | `ModelSelectionEvent[]` lists open switch and unexpired health entries. A `returned` event with `closesId` removes the matching switch from this projection. |
 | `GET /api/model-selection/events` | Optional `provider`, `project`, `consumer`, `rule`, model `from` and `to`, `taskKey`, `eventId`, ISO timestamps `since` and `until`, and page `cursor`. | `{ "events": [...], "nextCursor": ... }`, newest first. The CLI Management view keeps its provider, project, consumer, rule, period, card, and event filters in the URL query. A card timeline receipt links to the view using `msCard` and `msEvent`; an event link ignores the default period so older receipts remain reachable. |

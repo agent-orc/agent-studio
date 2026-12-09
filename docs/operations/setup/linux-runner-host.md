@@ -1379,7 +1379,8 @@ identity values such as `RUNNER_ID=example-runner` are not renamed.
 | `RUNNER_CODEX_IMAGE_TASKS` | | Empty | Comma-separated task keys or `*` that opt detached Codex coding launches into image generation. [Tool group settings](../../system/domains/cli.md#tool-groups-in-detached-codex-coding-runs). |
 | `RUNNER_CODEX_WEB_TASKS` | | Empty | Comma-separated task keys or `*` that opt detached Codex coding launches into web search. [Tool group settings](../../system/domains/cli.md#tool-groups-in-detached-codex-coding-runs). |
 | `RUNNER_REPOSITORY_KEY_FILE` | none | (none) | Owner-only file with this host's key for fetching GitHub App repository tokens in the local profile. See [GitHub App](github-app.md). A networked host needs none. |
-| `RUNNER_AUTH_TOKEN_FILE` | `--auth-token-file` | (none on loopback) | Protected file containing the owner-enrolled Runner service credential. Required for every non-loopback Task Server. |
+| `RUNNER_AUTH_TOKEN_FILE` | `--auth-token-file` | (none on loopback) | Protected file containing the owner-enrolled Runner service credential. Used for bearer mode and initial certificate issuance. |
+| `RUNNER_HOST_CERTIFICATE_FILE` | `--host-certificate-file` | (unset) | Enable [mutual TLS](networked-task-server.md#host-identity-with-mutual-tls-wi-7) with an absolute owner-only PEM path outside the work and state directories. The runner renews from half-life. |
 | `RUNNER_AUTH_TOKEN` | none | (none) | Compatibility environment input. Prefer the credential file so the secret is absent from process diagnostics. |
 | `RUNNER_TTL_SECONDS` | `--ttl` | `900` | Requested lease TTL; the server clamps it. The default grants a bounded 15-minute authority window so an already-claimed run can survive ten minutes of transport loss. |
 | `RUNNER_HEARTBEAT_SECONDS` | | `30` | Renew cadence, kept below the TTL. |
@@ -1568,6 +1569,22 @@ reports the threshold it applies and its source (`central` or `bootstrap`) in
 the `claimLoadGate` of its heartbeat; `studio-op hosts` shows it per runner.
 The review role reports its immediate admission as the gate: closed while
 load per core is at or above the threshold.
+
+**Coding CPU envelope (AGT-4900).** Coding admission uses the smaller of the
+envelope and observed host core counts. It reserves one core per review slot
+declared in the coding daemon's environment and caps the coding ceiling at the
+remaining cores. For example, 12 cores with 10 coding and 5 review slots
+admit up to 7 coding slots, subject to the live role quota and pressure checks.
+When the declared review share leaves no core for coding, the runner reports
+`envelope-budget-exhausted`.
+
+Coding resource refusals travel in the capability heartbeat as
+`telemetry.claimHold`, with `code`, `reason`, `since` and `observedAt` in UTC.
+The runner advertises changes on its next poll and refreshes the observation
+on ordinary heartbeats. Recovery clears the hold. Older runners may omit the
+field. The sustained load gate still reports separately. Ordinary full slots
+are reflected in occupied capacity. The coding daemon repeats the admission
+closure line at most once every five minutes during a continuous closure.
 
 **Memory next to load (AGT-4234).** Both roles also close claims on memory,
 immediately and without a sustained interval: while `MemAvailable` is below

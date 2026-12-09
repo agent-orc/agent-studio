@@ -6,13 +6,13 @@ using System.Diagnostics.CodeAnalysis;
     Target = "~F:AgentStudio.Cli.CliEnvironment._logger",
     Justification = "Existing finding recorded by AGT-4846.")]
 [assembly: SuppressMessage("Style", "IDE0051", Scope = "member",
-    Target = "~M:AgentStudio.Docs.ProjectDocsService.ExtractPulseTaskKey(System.String,System.String,System.String)",
+    Target = "~M:AgentStudio.Docs.ProjectDocs.ProjectDocsService.ExtractPulseTaskKey(System.String,System.String,System.String)",
     Justification = "Existing finding recorded by AGT-4846.")]
 [assembly: SuppressMessage("Style", "IDE0052", Scope = "member",
-    Target = "~F:AgentStudio.Docs.ProjectSteeringDocsService._logger",
+    Target = "~F:AgentStudio.Docs.ProjectDocs.ProjectSteeringDocsService._logger",
     Justification = "Existing finding recorded by AGT-4846.")]
 [assembly: SuppressMessage("Style", "IDE0052", Scope = "member",
-    Target = "~F:AgentStudio.Docs.WikiSearchService.FrontmatterRegex",
+    Target = "~F:AgentStudio.Docs.Wiki.WikiSearchService.FrontmatterRegex",
     Justification = "Existing finding recorded by AGT-4846.")]
 [assembly: SuppressMessage("Style", "IDE0052", Scope = "member",
     Target = "~F:AgentStudio.Host.ServingGeneration._processLock",
@@ -57,7 +57,7 @@ using System.Diagnostics.CodeAnalysis;
     Target = "~F:AgentStudio.Secrets.ScopedSecretStore._audit",
     Justification = "Existing finding recorded by AGT-4846.")]
 [assembly: SuppressMessage("Style", "IDE0052", Scope = "member",
-    Target = "~F:AgentStudio.Security.SecurityReviewParser.JsonParseOptions",
+    Target = "~F:AgentStudio.SecurityReview.SecurityReviewParser.JsonParseOptions",
     Justification = "Existing finding recorded by AGT-4846.")]
 [assembly: SuppressMessage("Style", "IDE0052", Scope = "member",
     Target = "~F:AgentStudio.Supervisor.AutoInterventionHostedService._observe",

@@ -53,23 +53,66 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
         const string endpoint = "/api/model-selection/policy";
         var seeded = await client.GetFromJsonAsync<ModelSelectionPolicy>(endpoint);
-        Assert.Equal(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeSonnet55, "medium"),
-            seeded!.Consumers[SelectionConsumers.Persona].Primary);
+        Assert.Equal("Balanced", seeded!.Consumers[SelectionConsumers.Persona].Category);
+        Assert.Null(seeded.Consumers[SelectionConsumers.Persona].Primary);
         Assert.Equal(legacy.Migration, seeded.Migration);
         Assert.Equal(oldOneShot, seeded.Consumers["one-shot"].Primary);
         Assert.Contains("\"persona\"", File.ReadAllText(path));
 
-        var configured = new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeSonnet5, "high");
-        using var save = await client.PutAsJsonAsync(endpoint + "/consumers/persona",
-            seeded.Consumers[SelectionConsumers.Persona] with { Primary = configured });
+        using var invalid = await client.PutAsJsonAsync(endpoint + "/consumers/persona", new { category = "balanced" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        const string configured = "Light";
+        using var save = await client.PutAsJsonAsync(endpoint + "/consumers/persona", new { category = configured });
         save.EnsureSuccessStatusCode();
         var reloaded = new ModelSelectionPolicyStore(config, projects,
             new LoggingModelSelectionLedger(NullLogger<LoggingModelSelectionLedger>.Instance, config)).Get();
-        Assert.Equal(configured, reloaded.Consumers[SelectionConsumers.Persona].Primary);
+        Assert.Equal(configured, reloaded.Consumers[SelectionConsumers.Persona].Category);
+        using var routing = JsonDocument.Parse(await client.GetStringAsync("/api/model-selection"));
+        Assert.Equal(Enum.GetNames<TokenEconomy.CapabilityTier>(),
+            routing.RootElement.GetProperty("personaCategories").EnumerateArray().Select(value => value.GetString()));
+        var persona = Assert.Single(routing.RootElement.GetProperty("routes").EnumerateArray(),
+            row => row.GetProperty("consumer").GetString() == SelectionConsumers.Persona);
+        Assert.Equal(configured, persona.GetProperty("personaRouting").GetProperty("category").GetString());
+        Assert.Equal(JsonValueKind.Null, persona.GetProperty("effective").ValueKind);
         var step = PipelineTypeSettings.ForType(projects.Get("demo"), PipelineTypes.Task)!.PipelineSteps!["aspect-code-quality"];
         Assert.Equal(ModelIds.ClaudeOpus5, step.Model);
         Assert.Equal("high", step.ThinkingLevel);
         Assert.Equal("hard", step.PinMode);
+    }
+
+    [Theory]
+    [InlineData(true, 10, "gpt-6.1-sol")]
+    [InlineData(false, 10, "gpt-6-sol")]
+    [InlineData(true, 100, "claude-opus-5-5")]
+    public void Persona_selection_uses_release_then_price_and_skips_unavailable_candidates(
+        bool newestAccepted, int codexUsed, string expected)
+    {
+        var now = new DateTime(2026, 12, 9, 12, 0, 0, DateTimeKind.Utc);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
+        var pricing = TokenTestServices.Pricing();
+        var service = new ModelSelectionService(
+            new QuotaService(NullLogger<QuotaService>.Instance, [], config,
+                new QuotaCacheStore(config, NullLogger<QuotaCacheStore>.Instance)),
+            new CliQuotaCapsService(NullLogger<CliQuotaCapsService>.Instance, config),
+            new CliQuotaFallbackService(config, NullLogger<CliQuotaFallbackService>.Instance, new ModelEquivalenceCatalog(pricing)),
+            new CliQuotaWaitPolicyService(NullLogger<CliQuotaWaitPolicyService>.Instance, config),
+            new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config),
+            timeProvider: new MutableClock(now), pricing: pricing);
+        var decision = service.Select(new(new SelectionRequest { Consumer = SelectionConsumers.Persona },
+            "test-persona", Preview: true, PersonaCategory: "Frontier",
+            HostAccepts: (_, model) => model is "gpt-6-sol" or "claude-opus-5-5"
+                || newestAccepted && model == "gpt-6.1-sol",
+            SnapshotOverride: cli => new QuotaSnapshot { CliType = cli!, FetchedAt = now,
+                Windows = [new() { Label = "Weekly", UsedPct = cli == CliTypes.Codex ? codexUsed : 10,
+                    ResetAt = now.AddDays(1) }] }));
+
+        Assert.True(decision.Result.ShouldLaunch, decision.Result.Reason);
+        Assert.Equal(expected, decision.Result.Route.Model);
+        Assert.Equal("medium", decision.Result.Route.ThinkingLevel);
+        Assert.Equal("Frontier", decision.PersonaRouting!.Category);
+        Assert.NotNull(decision.PersonaRouting.ReleaseDate);
+        Assert.True(decision.PersonaRouting.PricePerMillion > 0);
     }
 
     [Fact]

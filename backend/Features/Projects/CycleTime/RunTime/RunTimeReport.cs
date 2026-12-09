@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime.RunTime;
 
 public sealed record RunTimeCategoryShare(string Category, string Label, double Seconds, double Share);
 

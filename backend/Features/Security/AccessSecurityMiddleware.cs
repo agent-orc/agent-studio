@@ -44,8 +44,8 @@ public sealed class AccessSecurityMiddleware
     private readonly AgentStudio.Registry.ProjectRegistry? _projects;
     private readonly TimelineLog? _timeline;
     private readonly TimeProvider _clock;
-    private readonly AgentStudio.Registry.ProjectUrlPreviewAccess _previewAccess;
-    private readonly AgentStudio.Projects.ProjectEnvironmentService? _environments;
+    private readonly AgentStudio.ProjectPreview.ProjectUrlPreviewAccess _previewAccess;
+    private readonly AgentStudio.Projects.Environments.ProjectEnvironmentService? _environments;
     private readonly ILogger<AccessSecurityMiddleware>? _logger;
 
     public AccessSecurityMiddleware(
@@ -57,8 +57,8 @@ public sealed class AccessSecurityMiddleware
         AgentStudio.Registry.ProjectRegistry? projects = null,
         TimelineLog? timeline = null,
         TimeProvider? clock = null,
-        AgentStudio.Registry.ProjectUrlPreviewAccess? previewAccess = null,
-        AgentStudio.Projects.ProjectEnvironmentService? environments = null,
+        AgentStudio.ProjectPreview.ProjectUrlPreviewAccess? previewAccess = null,
+        AgentStudio.Projects.Environments.ProjectEnvironmentService? environments = null,
         ILogger<AccessSecurityMiddleware>? logger = null,
         TaskIndexCache? taskIndex = null)
     {
@@ -71,7 +71,7 @@ public sealed class AccessSecurityMiddleware
         _projects = projects;
         _timeline = timeline;
         _clock = clock ?? TimeProvider.System;
-        _previewAccess = previewAccess ?? new AgentStudio.Registry.ProjectUrlPreviewAccess(TimeProvider.System);
+        _previewAccess = previewAccess ?? new AgentStudio.ProjectPreview.ProjectUrlPreviewAccess(TimeProvider.System);
         _environments = environments;
         _logger = logger;
     }
@@ -123,7 +123,8 @@ public sealed class AccessSecurityMiddleware
         {
             if (await HandleTaskServerModelRoutingAsync(context, path)) return;
             if (HttpMethods.IsPost(context.Request.Method)
-                && path.Equals(RoutePermissionCatalog.ModelSelectionEventsPath, StringComparison.OrdinalIgnoreCase))
+                && (path.Equals(RoutePermissionCatalog.ModelSelectionEventsPath, StringComparison.OrdinalIgnoreCase)
+                    || IsRunnerCleanContextLookup(path)))
             {
                 var localBearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
                 if (_store.AuthenticateRunner(localBearer) is { } localRunner)
@@ -253,7 +254,15 @@ public sealed class AccessSecurityMiddleware
         var human = _store.AuthenticateSession(sessionToken);
         var bearer = presentedBearer;
         if (await HandleTaskServerModelRoutingAsync(context, path)) return;
-        var runner = _store.AuthenticateRunner(bearer, IsRunnerRenewal(context.Request.Method, path));
+        var certificateAuthority = StudioHostIdentity.PresentedAuthority(context);
+        var runner = certificateAuthority is null
+            ? _store.AuthenticateRunner(bearer, IsRunnerRenewal(context.Request.Method, path))
+            : StudioHostIdentity.Authenticate(context, _store, certificateAuthority);
+        if (certificateAuthority is not null && runner is null)
+        {
+            await Reject(context, 401, "runner-authentication-required", "A valid host certificate is required.");
+            return;
+        }
         var serviceAccount = human is null && runner is null ? _store.AuthenticateServiceAccount(bearer, recordOperatorUse: false) : null;
         if (HttpMethods.IsGet(context.Request.Method)
             && path.StartsWith("/api/quota/admission/", StringComparison.OrdinalIgnoreCase))
@@ -566,7 +575,8 @@ public sealed class AccessSecurityMiddleware
         }
 
         if (runner is not null && (IsRunnerSelfRead(context.Request.Method, path, runner.RunnerId)
-            || IsRunnerRenewal(context.Request.Method, path)))
+            || IsRunnerRenewal(context.Request.Method, path)
+            || HttpMethods.IsPost(context.Request.Method) && path == HostCertificateProtocol.Path))
         {
             await _next(context);
             return;
@@ -1447,6 +1457,10 @@ public sealed class AccessSecurityMiddleware
                || path.Equals("/api/runner/integration-lease/heartbeat", StringComparison.OrdinalIgnoreCase)
                || path.Equals("/api/runner/integration-lease/release", StringComparison.OrdinalIgnoreCase));
 
+    private static bool IsRunnerCleanContextLookup(string path)
+        => path.StartsWith("/api/v1/runners/", StringComparison.OrdinalIgnoreCase)
+           && path.EndsWith("/clean-context/terminal", StringComparison.OrdinalIgnoreCase);
+
     private static string? RequiredRunnerScope(string method, string path)
     {
         if (IsIntegrationLeaseWrite(method, path)) return RunnerScopes.Lease;
@@ -1489,6 +1503,7 @@ public sealed class AccessSecurityMiddleware
                 || path.EndsWith("/review-claims", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/review-package-claims", StringComparison.OrdinalIgnoreCase))) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/repository-credentials", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+            if (HttpMethods.IsPost(method) && IsRunnerCleanContextLookup(path)) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/reports", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsPost(method) && path.EndsWith("/capability-failures", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsPost(method) && path.EndsWith("/cli-update/result", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;

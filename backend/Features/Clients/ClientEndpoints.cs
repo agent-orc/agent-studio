@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 
 
 namespace AgentStudio.Clients;
@@ -119,11 +120,16 @@ public static class ClientEndpoints
         clients.MapGet("/{id}/drain-status", (
             string id,
             ClientIdentityStore store,
-            AgentStudio.Review.AttemptAuthorityService authority) =>
+            AgentStudio.Review.AttemptAuthorityService authority,
+            AgentStudio.Review.V1ReviewExecutorRegistry registry,
+            TimeProvider clock) =>
         {
             var record = store.Find(id);
             if (record is null) return Results.NotFound(new { error = "client-not-found" });
-            return Results.Ok(ClientDrainStatus.From(record, authority.ListActiveAttemptsOfExecutor(id)));
+            return Results.Ok(ClientDrainStatus.From(record, authority.ListActiveAttemptsOfExecutor(id)) with
+            {
+                ClaimHold = registry.CurrentClaimHold(record.Id, clock.GetUtcNow().UtcDateTime),
+            });
         });
 
         // AGT-3852: the guided review host update records the switch start on
@@ -553,7 +559,8 @@ public sealed record ClientDrainStatus(
     DateTime? DrainRequestedAt,
     int ReportedActiveSlots,
     IReadOnlyList<AgentStudio.Shared.ExecutorActiveAttempt> Running,
-    DateTime? SwitchStartedAt = null)
+    DateTime? SwitchStartedAt = null,
+    RunnerClaimHoldDto? ClaimHold = null)
 {
     public static ClientDrainStatus From(
         ClientIdentity record, IReadOnlyList<AgentStudio.Shared.ExecutorActiveAttempt> running)

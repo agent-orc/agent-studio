@@ -157,7 +157,7 @@ public sealed class PostMergeRunCommand
                 }
                 await RecoverAsync(ct);
                 await ReapInterruptedAsync(ct);
-                if (_journal.InFlight || _journal.WorkspaceDigest is null || _journal.WorkspaceDigest != CheckpointDigest())
+                if (_journal.InFlight || _journal.WorkspaceDigest is null || _journal.WorkspaceDigest != CheckpointDigest(ct))
                 {
                     await InterruptAsync("host interrupted with an incomplete command or changed workspace", ct);
                     return 1;
@@ -357,7 +357,7 @@ public sealed class PostMergeRunCommand
                 host.LoadPerCore, null, ct),
         };
         _journal = new(started, state, definition, freeSlots, Guid.NewGuid().ToString("N"))
-        { WorkspaceDigest = CheckpointDigest() };
+        { WorkspaceDigest = CheckpointDigest(ct) };
         SaveJournal();
         await Post(started, ct);
         SaveJournal();
@@ -513,7 +513,7 @@ public sealed class PostMergeRunCommand
             }
             _journal!.Checkpoint = started with { Verdicts = verdicts.ToArray(),
                 TestVerdicts = ledger.HasTests ? ledger.Verdicts() : null, FocusedRuns = ledger.FocusedRuns() };
-            _journal.WorkspaceDigest = CheckpointDigest();
+            _journal.WorkspaceDigest = CheckpointDigest(ct);
             SaveJournal();
             if (AfterCheckpoint is not null) await AfterCheckpoint(ct);
             if (verdicts.Any(verdict => verdict.ExitCode != 0)) break;
@@ -610,8 +610,11 @@ public sealed class PostMergeRunCommand
 
     // Include ignored build outputs: a clean Git status cannot validate a completed build.
     // Record symlinks without traversing outside the checkpointed roots.
-    internal string WorkspaceDigest()
+    internal string WorkspaceDigest(CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+        var buffer = new byte[64 * 1024];
+        using var fileDigest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         void Add(string value) => digest.AppendData(Encoding.UTF8.GetBytes(value + "\0"));
         var shortTemp = _journal is not null && Directory.Exists(ShortTempRoot) ? ShortTempRoot : null;
@@ -686,6 +689,7 @@ public sealed class PostMergeRunCommand
         {
             foreach (var path in Directory.EnumerateFileSystemEntries(directory).Order(StringComparer.Ordinal))
             {
+                ct.ThrowIfCancellationRequested();
                 var name = Path.GetFileName(path);
                 var isGitEntry = name.Equals(".git", pathComparison);
                 if (directory == checkout && IsCheckoutBookkeeping(name)) continue;
@@ -742,7 +746,13 @@ public sealed class PostMergeRunCommand
                 if (!OperatingSystem.IsWindows()) Add(File.GetUnixFileMode(path).ToString());
                 if (isDirectory) { Walk(root, path); continue; }
                 using var file = File.OpenRead(path);
-                digest.AppendData(SHA256.HashData(file));
+                int read;
+                while ((read = file.Read(buffer)) > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    fileDigest.AppendData(buffer.AsSpan(0, read));
+                }
+                digest.AppendData(fileDigest.GetHashAndReset());
             }
         }
         Walk(checkout, checkout);
@@ -759,7 +769,8 @@ public sealed class PostMergeRunCommand
 
         ProcessResult ReadGit(string directory, string[] arguments, Action<string>? onLine = null, Stream? stdout = null)
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
             try
             {
                 // The command-completion checkpoint also runs under the journal lock.
@@ -767,7 +778,8 @@ public sealed class PostMergeRunCommand
                     environment: environment, clearEnvironment: true, ct: timeout.Token,
                     stdoutDestination: stdout)).GetAwaiter().GetResult();
             }
-            catch (Exception exception) when (exception is OperationCanceledException or System.ComponentModel.Win32Exception)
+            catch (Exception exception) when (exception is System.ComponentModel.Win32Exception
+                || exception is OperationCanceledException && !ct.IsCancellationRequested)
             {
                 throw new IOException("Git metadata could not be read for post-merge checkpoint reuse.", exception);
             }
@@ -807,9 +819,9 @@ public sealed class PostMergeRunCommand
         return Convert.ToHexString(digest.GetHashAndReset());
     }
 
-    private string? CheckpointDigest()
+    private string? CheckpointDigest(CancellationToken ct)
     {
-        try { return WorkspaceDigest(); }
+        try { return WorkspaceDigest(ct); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             _output.WriteLine($"post-merge checkpoint cannot be reused: {exception.Message}");
@@ -953,7 +965,7 @@ public sealed class PostMergeRunCommand
             await RecoverAsync(ct);
             await ReapInterruptedAsync(ct);
         }
-        if (journal is null && (_journal.InFlight || _journal.WorkspaceDigest is null || _journal.WorkspaceDigest != CheckpointDigest()))
+        if (journal is null && (_journal.InFlight || _journal.WorkspaceDigest is null || _journal.WorkspaceDigest != CheckpointDigest(ct)))
         { await InterruptAsync("host interrupted with an incomplete command or changed workspace", ct); return 1; }
         return await ExecuteOwnedAsync(ct);
     }
@@ -1107,13 +1119,15 @@ public sealed class PostMergeRunCommand
             try { clean = (await Git(ct, args)).Success; }
             finally
             {
+                using var restoreDeadline = new CancellationTokenSource();
+                using var stopRestore = ct.Register(() => restoreDeadline.CancelAfter(TimeSpan.FromSeconds(10)));
                 if (!clean)
                 {
-                    var abort = await Git(CancellationToken.None, "revert", "--abort");
+                    var abort = await Git(restoreDeadline.Token, "revert", "--abort");
                     if (!abort.Success)
                         _output.WriteLine("post-merge revert probe had no active sequence to abort");
                 }
-                var reset = await Git(CancellationToken.None, "reset", "--hard", tip);
+                var reset = await Git(restoreDeadline.Token, "reset", "--hard", tip);
                 if (!reset.Success) throw new IOException(reset.StdErr);
             }
         }
@@ -1203,7 +1217,9 @@ public sealed class PostMergeRunCommand
         }
         finally
         {
-            var restored = await Git(CancellationToken.None, "checkout", "--quiet", "--detach", "--force", tip);
+            using var restoreDeadline = new CancellationTokenSource();
+            using var stopRestore = ct.Register(() => restoreDeadline.CancelAfter(TimeSpan.FromSeconds(10)));
+            var restored = await Git(restoreDeadline.Token, "checkout", "--quiet", "--detach", "--force", tip);
             if (!restored.Success) throw new IOException(restored.StdErr);
         }
         var controlPair = controls.Count == 2 ? new RedTestRunPair(controls[0], controls[1]) : null;
@@ -1355,7 +1371,7 @@ public sealed class PostMergeRunCommand
                 SaveJournal();
                 if (_runningCommands == 0)
                 {
-                    _journal.WorkspaceDigest = CheckpointDigest();
+                    _journal.WorkspaceDigest = CheckpointDigest(ct);
                     _journal.InFlight = false;
                     SaveJournal();
                 }

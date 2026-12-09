@@ -192,6 +192,22 @@ Its completion cannot change the card lane. A queued `/continue` follow-up
 carries `runIntent: steer` and keeps the same attempt alive while the card is
 Ready. The board continues to show the live remote lease in that lane.
 
+On the Studio move route `POST /api/tasks/{card}/move`, also used by
+`studio-op move`, a Backlog move with `runIntent: revoke` fences the current
+claim using its coding attempt's task key. The next
+`POST /api/runner/lease/renew` answers with `granted: false` and
+`outcome: "StaleToken"`. The runner cancels the worker and retains its
+quarantine ref through the existing revoked-reference route.
+
+If a result was already pushed, `POST /api/runner/completion` can accept its
+immutable result envelope for the revoked attempt in Backlog with the original
+attempt ID, epoch, fence, lease ID, executor and task key. The response has
+`outcome: "completion-abandoned"` and `targetState: "0-backlog"` without a
+review attempt or subject. Replaying the same delivery returns the recorded
+receipt. A revoked claim without a result envelope, or a request that does not
+match the original authority, still receives the fencing refusal. The result
+envelope is retained on the attempt for reference.
+
 Each new claim stores the authored brief version. Direct prompt edits change
 that version; queued follow-up notes do not. A result for an older version is
 settled as an attempt fact but parked outside Auto Review, with its immutable
