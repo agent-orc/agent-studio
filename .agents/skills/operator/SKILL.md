@@ -418,6 +418,9 @@ two reads below; do not read the API log or SSH to a host.
      the claim skips it and offers the cards behind it. If it lasts, report the
      card and attempt to the Owner.
    - `earlier-run-leased`: wait for the lease to end, or report a stale lease.
+   - A dispatch rejection whose cause has cleared: use `studio-op reoffer
+     <card> [--project <project>]`. It clears the recorded refusal so Studio
+     can offer the card again and prints the cleared reason or `no rejection`.
    - `capability` or `quota`: `studio-op capacity`, then `studio-op routing`;
      host and model admission stay with the Owner.
    - `project-limit` or `slot`: the listed running cards hold the slots; wait.
@@ -508,6 +511,14 @@ resets, while Codex keeps its quota. Running cards are never re-routed.
   Modes: `--mode continue|steer|extend`.
 - Lane moves: `studio-op move <card> <lane>`; requeue lanes refuse members
   under isolation.
+- Ready order: `studio-op top <card>...` promotes Backlog cards and puts the
+  named cards first in Ready. It exits 6 if a card is outside Backlog or Ready,
+  has a live run lease, or has pending completion. Use `--force` only for an
+  intentional override of those checks.
+- Auto Review: `studio-op why <card>` shows the review runner and start time,
+  flags reviews older than 60 minutes, and reports integration position or
+  activity, the last merge failure, and a conflict owner card and its lane
+  when available.
 - Hold a card out of dispatch: `studio-op park <card> --reason "<why>"`, then
   `studio-op unpark <card>`. Do not move a card to Backlog to hold it: the
   park keeps its lane and Ready position and never touches a live attempt. A

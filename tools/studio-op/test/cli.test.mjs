@@ -495,6 +495,8 @@ test('usage errors and help', async () => {
   const help = await run(['--help'], { home });
   assert.equal(help.code, 0);
   assert.match(help.stdout, /studio-op watch/);
+  assert.match(help.stdout, /studio-op reoffer\s+reoffer KEY/);
+  assert.match(help.stdout, /studio-op top\s+.*Refuses cards outside Backlog or Ready.*live run lease.*pending completion/);
 });
 
 test('routing rejects an unknown subcommand before reading Studio', async () => {
