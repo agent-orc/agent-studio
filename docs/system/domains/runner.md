@@ -133,6 +133,36 @@ evidence in a relocated store. Live copies can exceed the target. Host filesyste
 telemetry reports the measured total as `ownedBytes["preparation copies"]`. A disk
 hold names free space and the preparation footprint in the card and Operations.
 
+## Coding repository preparation and host holds
+
+A coding runner checks a retained checkout for Git merge, cherry-pick or
+rebase state and unmerged index entries before resuming it. If HEAD is the
+previous attempt's recorded starting commit and Git can abort the operation
+cleanly, the runner logs `worktree-retained-operation-aborted`. Otherwise it
+keeps the checkout, index and Git operation state under
+`<project-cache>/.retained-worktrees/<task-key>/<id>` and records its location
+in `worktree-retained-moved-aside`. The replacement uses the claim's pinned
+continuation base when the claim supplies one. A resumed checkout whose
+repository preparation fails is also moved aside. The runner logs
+`worktree-retained-preparation-retry` and runs preparation once on its replacement.
+
+The legacy and standalone coding claim endpoints apply the same host hold.
+A fenced release with outcome `runner-environment-preparation-failed` and detail
+beginning with `Repository preparation failed` returns the card to Ready.
+A legacy `EnvironmentFailure` completion with the same reason also counts.
+The first failure delays new claims from that host for one minute and the
+second delays them for five minutes. The third failure starts a hold on
+that host and adds one `coding_preparation_held` entry to the card timeline.
+Other eligible hosts can claim the card throughout. An operator lane move, a
+new continuation round or a changed continuation base clears the hold for
+the next pickup. The server keeps this state across restarts. Existing cards
+without a record start with the full budget.
+
+Standalone host reports omit held work permits for that host. Attempting to
+accept an earlier permit during the hold returns HTTP 409 with code
+`coding-preparation-held`. Fenced release replay acknowledges the existing
+release without spending another retry.
+
 ## Clean context storage
 
 The coding daemon's startup and five-minute storage sweep inventories task

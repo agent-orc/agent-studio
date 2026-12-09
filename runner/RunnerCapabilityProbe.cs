@@ -404,7 +404,8 @@ internal static class RunnerCapabilityProbe
     public static IReadOnlyList<string> ReviewRepositoryReadCapabilities(RunnerOptions options)
     {
         if (options.Role != "review") return [];
-        try { return ReviewRepositoryCredentials.LoadForHost(options.StateDir, options.ReviewGitCredentialsFile).CapabilityKeys; }
+        try { return ReviewRepositoryCredentials.LoadForHost(options.StateDir, options.ReviewGitCredentialsFile,
+            options.EnrolledRepositoryIdentity).CapabilityKeys; }
         catch (Exception exception) when (exception is ArgumentException or IOException
                                               or UnauthorizedAccessException)
         {

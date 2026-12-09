@@ -83,7 +83,7 @@ public sealed class HostsStudioOpTests(ITestOutputHelper output) : IDisposable
         try
         {
             await WaitAsync(() => logs.Count(line => line.Contains("claim-load-gate threshold=9.00 source=bootstrap", StringComparison.Ordinal)) > 0
-                && (factory.Services.GetRequiredService<AgentStudio.Runner.V1ReviewExecutorRegistry>().ListCapabilitySnapshots()
+                && (factory.Services.GetRequiredService<AgentStudio.Review.V1ReviewExecutorRegistry>().ListCapabilitySnapshots()
                     .Any(snapshot => snapshot.RunnerId == "kori-coding" && snapshot.Telemetry?.ClaimLoadGate is not null)),
                 logs, "kori-coding registered and advertised its gate");
 
@@ -113,7 +113,7 @@ public sealed class HostsStudioOpTests(ITestOutputHelper output) : IDisposable
                 output.WriteLine(line);
 
             // The closing transition re-advertises at once, so hosts shows the new gate.
-            await WaitAsync(() => factory.Services.GetRequiredService<AgentStudio.Runner.V1ReviewExecutorRegistry>()
+            await WaitAsync(() => factory.Services.GetRequiredService<AgentStudio.Review.V1ReviewExecutorRegistry>()
                     .ListCapabilitySnapshots().Single(snapshot => snapshot.RunnerId == "kori-coding")
                     .Telemetry?.ClaimLoadGate is { State: "closed", ThresholdSource: "central" },
                 logs, "the closed gate in the heartbeat");

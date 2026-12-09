@@ -88,7 +88,7 @@ public sealed class OrchestrationExecutionModeTests
                 ["TaskServer:BaseUrl"] = taskServer,
             }).Build();
 
-        var owner = AgentStudio.Pipeline.BatchGatePilotService.OwnerOfBatchPlan(configuration, out var refusal);
+        var owner = AgentStudio.Gates.BatchGatePilotService.OwnerOfBatchPlan(configuration, out var refusal);
 
         Assert.Equal(expected, owner);
         Assert.Equal(refused, refusal is not null);
@@ -156,7 +156,7 @@ public sealed class OrchestrationExecutionModeTests
         var hosted = services.Where(descriptor => descriptor.ServiceType == typeof(IHostedService)).ToArray();
         Assert.Equal(new Type[]
         {
-            typeof(AgentStudio.Pipeline.BatchGatePilotHostedService),
+            typeof(AgentStudio.Gates.BatchGatePilotHostedService),
             typeof(AutoReviewPostProcessingWorker),
             typeof(AutoReviewPostProcessingRecoveryService),
             typeof(PostWorkSubjectReconcilerService),

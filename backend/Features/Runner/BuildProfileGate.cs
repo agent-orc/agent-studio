@@ -53,7 +53,7 @@ public static class BuildProfileGate
         };
     }
 
-    internal static Decision Evaluate(BuildProfile? profile, AgentStudio.Pipeline.VerifyPlan plan)
+    internal static Decision Evaluate(BuildProfile? profile, AgentStudio.Gates.VerifyPlan plan)
         => plan.StageIssues.Count > 0
             ? new(false, "stage declaration is invalid")
             : Evaluate(profile);

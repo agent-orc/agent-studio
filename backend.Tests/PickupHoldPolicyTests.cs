@@ -442,12 +442,12 @@ public class PickupHoldPolicyTests
     [Fact]
     public void Capability_mismatch_requests_only_named_provider_auth_reprobe()
     {
-        var requested = AgentStudio.Tasks.LeaseEndpoints.ProviderAuthReprobeRequest(
+        var requested = LeaseEndpoints.ProviderAuthReprobeRequest(
             eligible: false,
             ["executor:coding", "provider-auth:claude", "provider-auth:claude"]);
 
         Assert.Equal(["provider-auth:claude"], requested);
-        Assert.Null(AgentStudio.Tasks.LeaseEndpoints.ProviderAuthReprobeRequest(
+        Assert.Null(LeaseEndpoints.ProviderAuthReprobeRequest(
             eligible: true,
             ["provider-auth:claude"]));
     }

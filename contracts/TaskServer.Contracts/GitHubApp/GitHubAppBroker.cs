@@ -119,8 +119,6 @@ public sealed class GitHubAppBroker
             {
                 ["contents"] = "write",
                 ["metadata"] = "read",
-                // Without this, a delivery touching .github/workflows cannot be pushed.
-                ["workflows"] = "write",
             },
             default_events = Array.Empty<string>(),
         });
@@ -460,7 +458,7 @@ public sealed class GitHubAppBroker
     /// does not reach the repository.
     /// </summary>
     public async Task<GitHubInstallationToken?> IssueDedicatedAsync(
-        string repositoryUrl, string access, CancellationToken ct, bool contentsOnly = false)
+        string repositoryUrl, string access, CancellationToken ct)
     {
         var level = RepositoryAccess.Normalize(access)
             ?? throw new GitHubAppException("invalid-access", "Access must be 'read' or 'write'.");
@@ -470,7 +468,7 @@ public sealed class GitHubAppBroker
         var installationId = await InstallationAsync(connection, secrets, repository, ct);
         if (installationId is not { } id || connection.Installations.All(item => item.Id != id)) return null;
         return await _github.CreateInstallationTokenAsync(connection.AppId, secrets.PrivateKeyPem, id, repository,
-            Permissions(connection, level, contentsOnly), ct);
+            Permissions(level), ct);
     }
 
     private async Task<GitHubAppFlowStep> FinishRegistrationAsync(Flow flow, string? code, string actor, CancellationToken ct)
@@ -610,7 +608,7 @@ public sealed class GitHubAppBroker
             // An installation nobody proved is never used, even when the App reaches the repository.
             if (installationId is not { } id || connection.Installations.All(item => item.Id != id)) return null;
             var token = await _github.CreateInstallationTokenAsync(connection.AppId, secrets.PrivateKeyPem, id, repository,
-                Permissions(connection, access), ct);
+                Permissions(access), ct);
             bool current;
             lock (_cache)
             {
@@ -630,18 +628,12 @@ public sealed class GitHubAppBroker
     private static RepositoryCredential Credential(GitHubRepositoryName repository, GitHubInstallationToken token, string access)
         => new(repository.CloneUrl, CredentialUsername, token.Value, token.ExpiresAtUtc, access);
 
-    /// <summary>What a token may do. Metadata is implied by every token; workflows only if the App holds it.</summary>
-    private static IReadOnlyDictionary<string, string> Permissions(GitHubAppConnection connection, string access, bool contentsOnly = false)
-    {
-        var permissions = new Dictionary<string, string>(StringComparer.Ordinal)
+    private static IReadOnlyDictionary<string, string> Permissions(string access)
+        => new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["contents"] = access,
             ["metadata"] = RepositoryAccess.Read,
         };
-        if (!contentsOnly && access == RepositoryAccess.Write && connection.WritePermissions.Contains("workflows", StringComparer.Ordinal))
-            permissions["workflows"] = RepositoryAccess.Write;
-        return permissions;
-    }
 
     /// <summary>Checks a new repository before it enters the registered repository catalog.</summary>
     public async Task<GitHubAppProvisioningCoverage> CheckProvisioningCoverageAsync(

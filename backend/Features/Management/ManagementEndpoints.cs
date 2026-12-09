@@ -11,8 +11,8 @@ public static class ManagementEndpoints
         app.MapGet("/api/v1/management/environment", (
             HttpContext context,
             IConfiguration configuration,
-            AgentStudio.Pipeline.GateSlotUsageTracker gateSlots,
-            AgentStudio.Pipeline.PullGateStore pullGates,
+            AgentStudio.Gates.GateSlotUsageTracker gateSlots,
+            AgentStudio.Gates.PullGateStore pullGates,
             AgentStudio.Runner.OrchestrationEngineReadiness engine,
             AgentStudio.Runtime.BuildIdentity build) =>
         {
@@ -102,9 +102,9 @@ public static class ManagementEndpoints
         });
         group.MapGet("/remote-hosts", (
             HttpContext context,
-            AgentStudio.Runner.V1ReviewExecutorRegistry registry,
-            AgentStudio.Runner.AttemptAuthorityService authority,
-            AgentStudio.Runner.ReviewClaimUnclaimableLog unclaimable,
+            AgentStudio.Review.V1ReviewExecutorRegistry registry,
+            AgentStudio.Review.AttemptAuthorityService authority,
+            AgentStudio.Review.ReviewClaimUnclaimableLog unclaimable,
             IConfiguration configuration) =>
         {
             context.Response.Headers.CacheControl = "no-store";
@@ -136,7 +136,7 @@ public static class ManagementEndpoints
             HttpContext context,
             string id,
             AgentStudio.TaskServer.Contracts.CapabilityReprobeRequest request,
-            AgentStudio.Runner.V1ReviewExecutorRegistry registry,
+            AgentStudio.Review.V1ReviewExecutorRegistry registry,
             IConfiguration configuration) =>
         {
             context.Response.Headers.CacheControl = "no-store";
@@ -147,11 +147,11 @@ public static class ManagementEndpoints
                     statusCode: 400);
             return registry.RequestReprobe(id, capability) switch
             {
-                AgentStudio.Runner.V1ReviewExecutorRegistry.ReprobeRequestResult.Queued =>
+                AgentStudio.Review.V1ReviewExecutorRegistry.ReprobeRequestResult.Queued =>
                     Results.Accepted(value: new { runnerId = id, capability, requested = true }),
-                AgentStudio.Runner.V1ReviewExecutorRegistry.ReprobeRequestResult.RunnerNotRegistered =>
+                AgentStudio.Review.V1ReviewExecutorRegistry.ReprobeRequestResult.RunnerNotRegistered =>
                     Results.Json(new { error = "runner-not-registered" }, statusCode: 404),
-                AgentStudio.Runner.V1ReviewExecutorRegistry.ReprobeRequestResult.QueueFull =>
+                AgentStudio.Review.V1ReviewExecutorRegistry.ReprobeRequestResult.QueueFull =>
                     Results.Json(new { error = "reprobe-queue-full" }, statusCode: 429),
                 _ => Results.Json(new { error = "unknown-capability" }, statusCode: 400),
             };
@@ -214,7 +214,7 @@ public static class ManagementEndpoints
         group.MapGet("/claim-gate-events", (
             HttpContext context,
             int? days,
-            AgentStudio.Runner.V1ReviewExecutorRegistry registry,
+            AgentStudio.Review.V1ReviewExecutorRegistry registry,
             IConfiguration configuration) =>
         {
             context.Response.Headers.CacheControl = "no-store";

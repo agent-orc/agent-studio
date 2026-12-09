@@ -31,7 +31,7 @@ public static class LocalCredentialInventory
 
     /// <summary>Reads every local source and projects them; the Credentials page and the security view share it.</summary>
     public static async Task<CredentialInventoryDto> ReadAsync(GitHubAppBroker broker, GitHubAppHostKeys hostKeys,
-        ISecretProvider secrets, AccessSecurityStore security, AgentStudio.Runner.V1ReviewExecutorRegistry hosts,
+        ISecretProvider secrets, AccessSecurityStore security, AgentStudio.Review.V1ReviewExecutorRegistry hosts,
         AgentStudio.Clients.ClientIdentityStore clients, DateTime now, CancellationToken ct, GitHubAppStatus? app = null)
         => Project(new Sources(
             app ?? await broker.StatusAsync(false, ct),

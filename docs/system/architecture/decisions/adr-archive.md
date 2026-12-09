@@ -1796,7 +1796,7 @@ The standalone Linux Runner owns one clean checkout per project and executor. It
 
 **Revision (2026-09-19).** Empty cache blocks are not reusable entries and are never published. Pre-fix empty entries are compatibility misses. Incomplete entries are atomically quarantined under a per-entry lock and become misses instead of preparation failures; a cache-class failure reported by the prepare command remains an environment outcome and receives one immediate clean integration-gate retry. Repeated unused bindings surface as project-definition warnings.
 
-**Implementation pointers.** Shared contract and executor: [`ProjectPreparation.cs`](../../../../contracts/TaskServer.Contracts/ProjectPreparation.cs). Gate: [`BuildTestGateRunner.cs`](../../../../backend/Features/Pipeline/BuildTestGateRunner.cs). Runner checkout and lease: [`GitWorkspace.cs`](../../../../runner/GitWorkspace.cs). Operator setup: [`preparation-isolation-orchestrator.md`](../../../operations/setup/preparation-isolation-orchestrator.md).
+**Implementation pointers.** Shared contract and executor: [`ProjectPreparation.cs`](../../../../contracts/TaskServer.Contracts/ProjectPreparation.cs). Gate: [`BuildTestGateRunner.cs`](../../../../backend/Features/Gates/BuildTestGateRunner.cs). Runner checkout and lease: [`GitWorkspace.cs`](../../../../runner/GitWorkspace.cs). Operator setup: [`preparation-isolation-orchestrator.md`](../../../operations/setup/preparation-isolation-orchestrator.md).
 
 **Status.** Accepted.
 

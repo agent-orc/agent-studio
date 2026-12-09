@@ -22,6 +22,10 @@ public sealed record AttemptCredentialDeletionRequest(AttemptCredentialIdentity 
 
 public sealed partial class TaskServerStore
 {
+    private EncryptedAttemptRootSecretStore? _attemptRoots;
+    internal EncryptedAttemptRootSecretStore AttemptRoots =>
+        LazyInitializer.EnsureInitialized(ref _attemptRoots, () => EncryptedAttemptRootSecretStore.FromOptions(_options));
+
     private static string HashCapability(string value) => Convert.ToHexString(
         SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 
