@@ -18,7 +18,7 @@ using Contract = AgentStudio.TaskServer.Contracts;
 using RClient = Runner::AgentRunner.TaskServerClient;
 using RDaemon = Runner::AgentRunner.RemoteRunnerDaemon;
 using ROptions = Runner::AgentRunner.RunnerOptions;
-using RTelemetry = Runner::AgentRunner.HostTelemetrySample;
+using RTelemetry = AgentStudio.TaskServer.Contracts.RunnerWire.HostTelemetrySample;
 
 namespace AgentStudio.Tests;
 

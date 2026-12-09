@@ -21,32 +21,28 @@ using Microsoft.Extensions.Time.Testing;
 
 using Xunit;
 
-// The standalone runner's wire types, aliased so its re-declared WireModels
-// (RunLeaseAcquireRequest, LogIngestRequest, ArtifactIngestRequest, ...) never
-// collide with the backend's own same-named server records, which this test
-// project imports globally. The whole point of the test is that these two
-// independently-declared shapes are wire-compatible.
+// Exercise the real runner client against the monolith lease and ingestion routes.
 using Contract = AgentStudio.TaskServer.Contracts;
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RAcquire = Runner::AgentRunner.RunLeaseAcquireRequest;
-using RHeartbeat = Runner::AgentRunner.RunLeaseHeartbeatRequest;
-using RRelease = Runner::AgentRunner.RunLeaseReleaseRequest;
-using RClaim = Runner::AgentRunner.RunnerClaimRequest;
-using RTelemetry = Runner::AgentRunner.HostTelemetrySample;
-using RClaimStatus = Runner::AgentRunner.RunnerClaimStatus;
+using RAcquire = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest;
+using RHeartbeat = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseHeartbeatRequest;
+using RRelease = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseReleaseRequest;
+using RClaim = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimRequest;
+using RTelemetry = AgentStudio.TaskServer.Contracts.RunnerWire.HostTelemetrySample;
+using RClaimStatus = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimStatus;
 using RGitCapability = Runner::AgentRunner.RunnerGitCapabilityRequest;
-using RLogIngest = Runner::AgentRunner.LogIngestRequest;
+using RLogIngest = AgentStudio.TaskServer.Contracts.RunnerWire.LogIngestRequest;
 using RResultPushOutbox = Runner::AgentRunner.MonolithResultPushOutbox;
-using RCliLine = Runner::AgentRunner.CliOutputLine;
-using RArtifactIngest = Runner::AgentRunner.ArtifactIngestRequest;
-using RArtifact = Runner::AgentRunner.RunnerArtifactUpload;
-using RArtifactIssue = Runner::AgentRunner.ArtifactTransferIssue;
-using RArtifactReport = Runner::AgentRunner.ArtifactTransferReportRequest;
-using RRemoteComplete = Runner::AgentRunner.RemoteRunCompletionRequest;
+using RCliLine = AgentStudio.TaskServer.Contracts.RunnerWire.CliOutputLine;
+using RArtifactIngest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
+using RArtifact = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerArtifactUpload;
+using RArtifactIssue = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactTransferIssue;
+using RArtifactReport = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactTransferReportRequest;
+using RRemoteComplete = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionRequest;
 using ROptions = Runner::AgentRunner.RunnerOptions;
 using RTaskRunner = Runner::AgentRunner.RemoteTaskRunner;
 using RDurableAgentProcess = Runner::AgentRunner.DurableAgentProcess;
-using RRemoteCompletionResponse = Runner::AgentRunner.RemoteRunCompletionResponse;
+using RRemoteCompletionResponse = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionResponse;
 using RReviewDaemon = Runner::AgentRunner.RemoteReviewDaemon;
 using RReviewStateStore = Runner::AgentRunner.ReviewStateStore;
 using RReviewWorkspace = Runner::AgentRunner.RemoteReviewWorkspace;
@@ -597,16 +593,16 @@ public sealed partial class RemoteRunnerEndToEndTests
         return settled.RunAttempt;
     }
 
-    private static async Task<Runner::AgentRunner.RunnerClaimResponse> PreflightOfferAsync(RClient client, RClaim request)
+    private static async Task<AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimResponse> PreflightOfferAsync(RClient client, RClaim request)
     {
         var offered = await client.ClaimAsync(request, CancellationToken.None);
         Assert.Equal(RClaimStatus.PreflightRequired, offered.Status);
         return offered;
     }
 
-    private static RClaim WithPreflight(RClaim request, Runner::AgentRunner.RunnerClaimResponse offered) => request with
+    private static RClaim WithPreflight(RClaim request, AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimResponse offered) => request with
     {
-        ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+        ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
             offered.ProjectId!, offered.RegistrationFingerprint!, true,
             "clone/fetch URLs match registration; write probe succeeded",
             DateTime.UtcNow, offered.RepositoryUrl!, offered.RepositoryUrl!),

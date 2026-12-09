@@ -300,7 +300,7 @@ public static class V1ReviewPlaneEndpoints
                 {
                     try
                     {
-                        telemetryStore.Append(runnerId, new AgentStudio.Clients.HostTelemetrySample(
+                        telemetryStore.Append(runnerId, new AgentStudio.TaskServer.Contracts.RunnerWire.HostTelemetrySample(
                             hostTelemetry.ObservedAt, hostTelemetry.CpuPercent,
                             hostTelemetry.Load1, hostTelemetry.Load5, hostTelemetry.Load15,
                             hostTelemetry.MemoryUsedBytes, hostTelemetry.MemoryTotalBytes,

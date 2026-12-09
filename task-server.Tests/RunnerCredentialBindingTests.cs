@@ -377,7 +377,7 @@ public sealed class RunnerCredentialBindingTests
 
         var state = new Runner.RunnerStateStore(options.StateDir);
         var slot = state.Create(authority.TaskKey,
-            new Runner.RunLeaseInfoDto(authority.TaskKey, authority.RunnerId, "coder", options.Hostname,
+            new AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseInfoDto(authority.TaskKey, authority.RunnerId, "coder", options.Hostname,
                 0, options.BackendName, authority.LeaseId, authority.Fence, lease.AcquiredAt,
                 lease.ExpiresAt, authority.RunId),
             Path.Combine(workDir, "checkout"), authority.RunId, authority.InstanceId);

@@ -57,7 +57,7 @@ Identity of a holder is a tuple, not a single id. The enforced fields are
 `ExecutorId`, `LeaseId`, `Fence`, `AuthorityEpoch` and `AttemptId`. `HostId`,
 `ProcessId` and `BackendName` are carried for diagnosis and restart
 re-adoption but are not checked on ordinary writes
-(`backend/Shared/Lease/RunLeaseWireModels.cs`). A process id is explicitly not
+(`contracts/TaskServer.Contracts/RunLeaseWireModels.cs`). A process id is explicitly not
 a takeover criterion.
 
 ## Vocabulary
