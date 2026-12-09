@@ -1359,7 +1359,11 @@ public static class V1ReviewPlaneEndpoints
             var acceptedReport = currentReview.Reports.FirstOrDefault(report => report.AuthorityStatus == AttemptWriteStatus.Accepted
                 && string.Equals(report.IdempotencyKey, request.IdempotencyKey, StringComparison.Ordinal));
             request = MonolithTransitionAdapter.ReviewMeasurements(request, currentReview.Subject.Plan,
-                replayInfrastructureOutcome: acceptedReport?.Outcome == ReviewTerminalOutcome.InfrastructureFailure);
+                replayInfrastructureOutcome: acceptedReport is
+                {
+                    Outcome: ReviewTerminalOutcome.InfrastructureFailure,
+                    FailureClassification: Contract.ReviewRequiredTestPolicy.Incomplete,
+                });
             if (!string.Equals(request.Environment.ExecutorId, authoritativeLease.ExecutorId, StringComparison.Ordinal)
                 || !string.Equals(request.Environment.InstanceId, authoritativeLease.ClientId, StringComparison.Ordinal)
                 || !string.Equals(request.Environment.HostId, authoritativeLease.HostId, StringComparison.Ordinal)

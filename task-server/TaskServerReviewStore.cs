@@ -1164,7 +1164,8 @@ public sealed partial class TaskServerStore
                     .Select(command => command.Aspect), subject.Plan);
             request = TaskServerTransitionAdapter.ReviewMeasurements(request, subject.Plan,
                 replayInfrastructureOutcome: attempt.ReportIdempotencyKey == request.IdempotencyKey
-                    && attempt.Outcome == ReviewOutcomeKinds.ReviewInfra);
+                    && attempt.Outcome == ReviewOutcomeKinds.ReviewInfra
+                    && attempt.FailureClassification == ReviewRequiredTestPolicy.Incomplete);
             var payloadJson = JsonSerializer.Serialize(request, ReviewJson);
             var payloadHash = Hash(payloadJson);
             if (!string.IsNullOrWhiteSpace(attempt.ReportIdempotencyKey))
