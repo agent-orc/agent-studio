@@ -146,6 +146,16 @@ continuation base when the claim supplies one. A resumed checkout whose
 repository preparation fails is also moved aside. The runner logs
 `worktree-retained-preparation-retry` and runs preparation once on its replacement.
 
+When a coding continuation merge leaves an active conflict, the runner logs
+`worktree-continuation-preparation outcome=Conflicted` with the delivery and
+integration SHAs and unresolved paths. Every coding claim with this checkout
+skips project preparation, including operator continue rounds. The run log
+reports `project preparation skipped for conflict resolution`. The agent gets
+the exact integration SHA and instructions to list, resolve and check the
+conflicted files. The runner stages and commits the resolution through fenced
+teardown. Review fix rounds still start from the reviewed delivery without a
+claim-time conflicted merge.
+
 The legacy and standalone coding claim endpoints apply the same host hold.
 A fenced release with outcome `runner-environment-preparation-failed` and detail
 beginning with `Repository preparation failed` returns the card to Ready.
@@ -1904,9 +1914,8 @@ unreported claim expires with its lease and is queued again.
   completions clear it. A rebase conflict at
   integration ends in the existing AGT-2909 dead-end exit
   (`AgentRoundRequired`, `delivery-attribution-ambiguous`). The prompt states
-  the base in one sentence and names no SHA. This steer tells the agent to
-  leave the develop merge to the runner, which merges current develop at the
-  start of the round.
+  the base in one sentence and names no SHA. This steer leaves integration to
+  the platform.
 - Operator continue, steer and extend rounds carry the result ref (AGT-3483,
   [operator-agent-level Dossier](../../operator-agent-level/index.html) OP-3).
   A round queued for a runner claim on a card with a recorded result ref saves

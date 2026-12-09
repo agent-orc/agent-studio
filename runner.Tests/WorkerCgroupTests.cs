@@ -176,7 +176,7 @@ public sealed class WorkerCgroupTests : IDisposable
         if (!attachmentWritable) Directory.CreateDirectory(group.ProcsPath);
 
         Task<ProjectPreparationResult?> PrepareAsync() => RemoteTaskRunner.RunProjectPreparationAsync(
-            workspace, null, false, _root, null, Ignore, CancellationToken.None, (group, grant));
+            workspace, false, _root, null, Ignore, CancellationToken.None, (group, grant));
 
         if (attachmentWritable)
         {
