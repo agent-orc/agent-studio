@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Text;
 
 using Xunit;
@@ -230,19 +231,19 @@ public class RoadmapAlignmentReviewServiceTests : IDisposable
         var svc = new RoadmapAlignmentReviewService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AnalysisReportParseStatus.Structured, parse.Status);
-        Assert.Equal(AnalysisReportSeverity.Warn, parse.Severity);
+        Assert.Equal(ReportParseStatus.Structured, parse.Status);
+        Assert.Equal(ReportSeverity.Warn, parse.Severity);
         Assert.Equal("On track with two follow-ups.", parse.Summary);
         Assert.Null(parse.ParseError);
         Assert.Single(parse.Findings!);
         Assert.Equal("stale-review-backlog", parse.Findings![0].Topic);
         Assert.Equal("17 items in 4-review.", parse.Findings![0].Message);
         Assert.Single(parse.FollowUps!);
-        Assert.Equal(AnalysisReportFollowUpPriority.High, parse.FollowUps![0].Priority);
+        Assert.Equal(ReportFollowUpPriority.High, parse.FollowUps![0].Priority);
         Assert.Equal(AnalysisReportFollowUpRelatedTopic.QueueHealth, parse.FollowUps![0].RelatedTopic);
         // Constraint: agent-supplied targetState=2-ready is coerced to
         // 1-preparation. Open-ended producer must not bypass the user.
-        Assert.Equal(AnalysisReportFollowUpTargetStates.OnePreparation, parse.FollowUps![0].TargetState);
+        Assert.Equal(TaskStates.Preparation, parse.FollowUps![0].TargetState);
         Assert.Equal(2, parse.PriorityOrder!.Count);
     }
 
@@ -260,7 +261,7 @@ public class RoadmapAlignmentReviewServiceTests : IDisposable
         var svc = new RoadmapAlignmentReviewService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AnalysisReportParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
         Assert.Null(parse.ParseError);
         // Summary falls back to the first heading so the list view still has a
         // useful one-liner.
@@ -285,7 +286,7 @@ public class RoadmapAlignmentReviewServiceTests : IDisposable
         var svc = new RoadmapAlignmentReviewService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AnalysisReportParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
         Assert.False(string.IsNullOrWhiteSpace(parse.ParseError));
         Assert.Contains("JSON sidecar failed", parse.ParseError, StringComparison.OrdinalIgnoreCase);
         // The Markdown summary is still derived; the body itself stays
@@ -307,7 +308,7 @@ public class RoadmapAlignmentReviewServiceTests : IDisposable
         var svc = new RoadmapAlignmentReviewService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AnalysisReportParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
         Assert.Contains("severity", parse.ParseError, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -316,10 +317,10 @@ public class RoadmapAlignmentReviewServiceTests : IDisposable
     {
         var svc = new RoadmapAlignmentReviewService();
         var parse = svc.TryParseAgentResponse(null);
-        Assert.Equal(AnalysisReportParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
 
         parse = svc.TryParseAgentResponse("");
-        Assert.Equal(AnalysisReportParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
     }
 
     // ------------------------------------------------------------------
@@ -342,7 +343,7 @@ public class RoadmapAlignmentReviewServiceTests : IDisposable
             reportId: "01HX0000000000000000000RID",
             createdAt: new DateTime(2026, 5, 5, 11, 0, 0, DateTimeKind.Utc));
 
-        Assert.True(AnalysisReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal("roadmap-alignment", report.Topic);
         Assert.Equal(AnalysisReportScopeKind.Project, report.Scope.Kind);
         Assert.Equal("agent-taskboard", report.Scope.Project);

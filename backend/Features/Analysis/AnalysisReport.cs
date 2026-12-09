@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using AgentStudio.Reports;
 
 namespace AgentStudio.Analysis;
 
@@ -17,65 +18,6 @@ public enum AnalysisReportScopeKind
 }
 
 /// <summary>
-/// Producer kind for one analysis report. Mirrors the schema's
-/// <c>producer.kind</c> enum. Descriptive only; capability comes from code.
-/// </summary>
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum AnalysisReportProducerKind
-{
-    Manual,
-    Scheduled,
-    MetaCycle,
-    SupportingAgent,
-    ExternalMonitor
-}
-
-/// <summary>
-/// What caused the analysis to run. Mirrors the schema's <c>trigger</c> enum.
-/// Carried separately from <see cref="AnalysisReportProducerKind"/> so a single
-/// producer can fire under multiple triggers.
-/// </summary>
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum AnalysisReportTrigger
-{
-    Manual,
-    Scheduled,
-    MetaCycle,
-    SupportingAgent,
-    ExternalMonitor
-}
-
-/// <summary>
-/// Severity ladder used for the report itself and for individual findings.
-/// Critical sits above the supervisor's three-step ladder because analysis
-/// reports cover security and architecture risks that warrant a louder badge.
-/// </summary>
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum AnalysisReportSeverity
-{
-    Info,
-    Warn,
-    High,
-    Critical
-}
-
-/// <summary>
-/// How the UI should present this report. The Markdown sibling is the durable
-/// human artifact; the JSON sidecar is the additive convenience. A failed JSON
-/// parse never hides the Markdown.
-/// </summary>
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum AnalysisReportParseStatus
-{
-    /// <summary>Markdown sibling exists and the JSON sidecar parses cleanly.</summary>
-    Structured,
-    /// <summary>Markdown sibling exists; no JSON sidecar is present.</summary>
-    Unstructured,
-    /// <summary>Markdown sibling exists; the JSON sidecar failed to parse or validate.</summary>
-    MalformedJson
-}
-
-/// <summary>
 /// Reference kinds that an analysis report can point at. The report cites
 /// these by stable id; it does not copy the underlying bytes.
 /// </summary>
@@ -91,18 +33,6 @@ public enum AnalysisReportReferenceKind
     PreviousReport,
     LogSlice,
     Doc
-}
-
-/// <summary>
-/// Priority for one follow-up task suggestion. Mirrors the schema enum.
-/// </summary>
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum AnalysisReportFollowUpPriority
-{
-    Low,
-    Normal,
-    High,
-    Critical
 }
 
 /// <summary>
@@ -125,16 +55,6 @@ public enum AnalysisReportFollowUpRelatedTopic
     Other
 }
 
-/// <summary>
-/// Initial state for a queued follow-up task. Default is
-/// <c>1-preparation</c> so reports never bypass the user; <c>2-ready</c> is
-/// reserved for templated topics with a fixed contract.
-/// </summary>
-public static class AnalysisReportFollowUpTargetStates
-{
-    public const string OnePreparation = TaskStates.Preparation;
-    public const string TwoReady = TaskStates.Ready;
-}
 
 /// <summary>
 /// Wall-clock window for <see cref="AnalysisReportScopeKind.TimeWindow"/>
@@ -146,7 +66,7 @@ public sealed record AnalysisReportTimeWindow(
 
 /// <summary>
 /// Scope record for one analysis report. The kind decides which optional
-/// pointers are populated; the <see cref="AnalysisReportValidator"/> enforces
+/// pointers are populated; the <see cref="ReportValidator"/> enforces
 /// the scope-specific required fields.
 /// </summary>
 public sealed record AnalysisReportScope(
@@ -155,15 +75,6 @@ public sealed record AnalysisReportScope(
     string? JobId = null,
     int? RunIndex = null,
     AnalysisReportTimeWindow? TimeWindow = null);
-
-/// <summary>
-/// Who wrote the report. Descriptive only; the participant id, when set,
-/// joins this report to the Agent Message Bus participant graph.
-/// </summary>
-public sealed record AnalysisReportProducer(
-    AnalysisReportProducerKind Kind,
-    string? ParticipantId = null,
-    string? Agent = null);
 
 /// <summary>
 /// One typed pointer to evidence. Reports cite by stable id and do not copy
@@ -181,7 +92,7 @@ public sealed record AnalysisReportReference(
 /// </summary>
 public sealed record AnalysisReportFinding(
     string Topic,
-    AnalysisReportSeverity Severity,
+    ReportSeverity Severity,
     string Message,
     IReadOnlyList<string>? EvidenceRefs = null);
 
@@ -193,10 +104,11 @@ public sealed record AnalysisReportFinding(
 public sealed record AnalysisReportFollowUpTaskSuggestion(
     string Title,
     string Summary,
-    AnalysisReportFollowUpPriority Priority,
+    ReportFollowUpPriority Priority,
     AnalysisReportFollowUpRelatedTopic? RelatedTopic = null,
     string? TargetState = null,
-    string? CreatedJobId = null);
+    string? CreatedJobId = null)
+    : ReportFollowUpSuggestion(Title, Summary, Priority, TargetState, CreatedJobId);
 
 /// <summary>
 /// One inspection report. Markdown sibling at
@@ -212,16 +124,17 @@ public sealed record AnalysisReport(
     string ReportId,
     DateTime CreatedAt,
     AnalysisReportScope Scope,
-    AnalysisReportProducer Producer,
-    AnalysisReportTrigger Trigger,
+    ReportProducer? Producer,
+    ReportTrigger Trigger,
     string Topic,
     string Summary,
-    AnalysisReportSeverity Severity,
-    AnalysisReportParseStatus ParseStatus,
+    ReportSeverity Severity,
+    ReportParseStatus ParseStatus,
     IReadOnlyList<AnalysisReportReference> References,
     IReadOnlyList<AnalysisReportFollowUpTaskSuggestion> FollowUpTaskSuggestions,
     string? ParseError = null,
     IReadOnlyList<string>? Tags = null,
     IReadOnlyList<AnalysisReportFinding>? Findings = null,
     string? MarkdownPath = null,
-    int SchemaVersion = 1);
+    int SchemaVersion = 1)
+    : Report(ReportKind.Analysis, ReportId, CreatedAt, Producer, Trigger, Summary, ParseStatus, ParseError, Tags, MarkdownPath, SchemaVersion);
