@@ -1,5 +1,7 @@
-# Agent Studio one-box deployment. The default uses published images and a
-# persistent, one-shot credential bootstrap. Source builds are under dev only.
+# Distributed target architecture for one-box installs and CI smoke tests.
+# The default uses published images. The dev profile builds from source.
+# Production Studio uses the networked monolith and a separately deployed
+# Engine. See docs/operations/runtime-inventory.md.
 name: agent-studio
 
 x-logging: &bounded-logs

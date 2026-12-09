@@ -460,7 +460,36 @@ before issuing the join file.
 printf 'agent-studio/coding-role:%s' "$(tr -d '\n' </etc/machine-id | tr '[:upper:]' '[:lower:]')" | sha256sum
 ```
 
-On the authority machine, the Owner runs the existing join issuer with the
+For Central URL or LAN binding in standalone Studio, open **Environment >
+Add host > Execution host**, choose the observed review or gate runner, and
+select **Set up coding role**. Enter the Linux-visible HTTPS origin, the SSH
+target and the verified fingerprint above. Verify with a passkey or a fresh
+authenticator code. Studio uses the existing coding attachment issuer and
+stages the protected join file over SSH. The Task Server account needs
+OpenSSH client configuration for the target, a trusted host key and key-based
+SSH access with passwordless sudo on the target. The controller account also
+needs trusted SSH access. The machine needs a native `agent-studio-setup` release with coding attachment support.
+
+Queue the visible setup task in a project whose controller can SSH to the
+target. The generated command passes the enrolled runner ID and uses the
+existing native installer:
+
+```bash
+bash scripts/remote-runner-onboard.sh --coding-handoff \
+  --host "$SSH_TARGET" --server "$TASK_SERVER_URL" --topology central \
+  --runner-id "${PHYSICAL_HOST}-coding"
+```
+
+Use `--topology lan` for LAN binding. The join file stays on the machine
+in `/etc/agent-host/coding-handoffs/<runner-id>.join`. Resume staged setup
+with the same inputs if the task was interrupted or the delivery response was
+lost. If Studio could not stage the file, check the target, SSH host key and
+machine fingerprint, then authorize again after the pending enrolment
+expires. Only the role's Task Server registration adds it to Environment.
+Use the coding role's provider sign-in action and the existing GitHub App
+configuration after registration.
+
+For a command-line handoff, the Owner runs the existing join issuer with the
 verified fingerprint (the first field above) and the existing Linux-visible
 Task Server route. Use an installer release that includes coding attachment.
 The issuer prompts for Owner sign-in and a fresh authenticator code.
@@ -533,6 +562,8 @@ The installer and issuer above wrap these Task Server contracts
   `<runnerName>-coding`, `runnerName` is the physical host ID, and the enrolment
   never grants repository write. The response adds `enrolmentId`, which the
   join token also carries for resume.
+- The [standalone coding role handoff API](../../system/contracts/host-enrollment-api.md#standalone-task-server-coding-role-handoff)
+  wraps the same issuer and stages the join file directly on the verified host.
 - Issuance fails with `coding-attachment-host-mismatch` unless the observed
   runner is an active review executor or gate principal on the same physical
   host, the host has a CPU and memory reservation, and no other coding executor

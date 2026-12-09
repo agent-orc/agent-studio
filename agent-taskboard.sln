@@ -91,6 +91,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OperationsServer.Tests", "o
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Orchestration.Decisions", "orchestration-decisions\Orchestration.Decisions.csproj", "{BC5FC64E-4E88-46D8-8247-C818D5507C11}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentStudio.GateSlots", "gate-slots\AgentStudio.GateSlots.csproj", "{88102458-4FA7-448F-ADE8-2A84A49F605F}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -413,6 +415,18 @@ Global
 		{BC5FC64E-4E88-46D8-8247-C818D5507C11}.Release|x64.Build.0 = Release|Any CPU
 		{BC5FC64E-4E88-46D8-8247-C818D5507C11}.Release|x86.ActiveCfg = Release|Any CPU
 		{BC5FC64E-4E88-46D8-8247-C818D5507C11}.Release|x86.Build.0 = Release|Any CPU
+		{88102458-4FA7-448F-ADE8-2A84A49F605F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{88102458-4FA7-448F-ADE8-2A84A49F605F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{88102458-4FA7-448F-ADE8-2A84A49F605F}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{88102458-4FA7-448F-ADE8-2A84A49F605F}.Debug|x64.Build.0 = Debug|Any CPU
+		{88102458-4FA7-448F-ADE8-2A84A49F605F}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{88102458-4FA7-448F-ADE8-2A84A49F605F}.Debug|x86.Build.0 = Debug|Any CPU
+		{88102458-4FA7-448F-ADE8-2A84A49F605F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{88102458-4FA7-448F-ADE8-2A84A49F605F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{88102458-4FA7-448F-ADE8-2A84A49F605F}.Release|x64.ActiveCfg = Release|Any CPU
+		{88102458-4FA7-448F-ADE8-2A84A49F605F}.Release|x64.Build.0 = Release|Any CPU
+		{88102458-4FA7-448F-ADE8-2A84A49F605F}.Release|x86.ActiveCfg = Release|Any CPU
+		{88102458-4FA7-448F-ADE8-2A84A49F605F}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

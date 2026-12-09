@@ -33,6 +33,7 @@
     <ProjectReference Include="..\task-server\TaskServer.csproj" />
     <ProjectReference Include="..\contracts\Operations.Contracts\Operations.Contracts.csproj" />
     <ProjectReference Include="..\cli-hosting\AgentStudio.CliHosting.csproj" />
+    <ProjectReference Include="..\gate-slots\AgentStudio.GateSlots.csproj" />
     <ProjectReference Include="..\retention\AgentStudio.Retention.csproj" />
   </ItemGroup>
 
@@ -185,8 +186,5 @@
 
   <ItemGroup>
     <ProjectReference Include="../orchestration-decisions/Orchestration.Decisions.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <Compile Include="../cli-hosting/HostSources/ModelInvocationOutbox.cs" Link="ModelCalls/ModelInvocationOutbox.cs" />
   </ItemGroup>
 </Project>

@@ -577,12 +577,21 @@ export interface WorkbenchOverviewItem {
   workbench: WorkbenchListItem;
 }
 
+export interface DocumentKindDefinition {
+  id: string;
+  label: string;
+  states: DocumentStateOption[];
+}
+
 export interface WorkbenchOverview {
   projectName: string | null;
   count: number;
   currentCount: number;
   historyCount: number;
   items: WorkbenchOverviewItem[];
+  columns?: { id: DocumentColumn; label: string }[];
+  kinds?: DocumentKindDefinition[];
+  unsetKindStates?: DocumentStateOption[];
 }
 
 export type WorkbenchHubEventType =

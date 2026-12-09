@@ -1,3 +1,5 @@
+# Loopback monolith package for the earlier production placement and smoke tests.
+# See docs/operations/runtime-inventory.md for the current networked placement.
 name: agent-studio-monolith
 
 x-logs: &logs
