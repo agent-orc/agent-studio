@@ -116,6 +116,18 @@ if [[ "$operation" == push* ]]; then
       isolated_git -c gpg.ssh.allowedSignersFile="$tag_signers" -c gpg.ssh.program=ssh-keygen \
         verify-tag "$object" || fail 'Promotion tag signature is not trusted.'
     done
+    reference=refs/heads/main
+    retry_read read_refs "$reference" || fail 'Could not read the protected main tip.'
+    main=$(< "$scratch/remote-refs")
+    base=${main%%$'\t'*}
+    [[ "$base" =~ $sha_pattern && "$main" == "$base"$'\t'"$reference" ]] &&
+      isolated_git merge-base --is-ancestor "$base" "$candidate" ||
+      fail 'Promotion candidate is not a fast-forward of the protected main tip.'
+    paths=$(workflow_paths "$base" "$candidate") ||
+      fail 'Could not inspect workflow changes in the promotion range.'
+    # Protected develop already admitted this history through CI review.
+    if [[ -n "$paths" ]]; then permission=workflows; fi
+    set -- "--force-with-lease=$reference:$base" "$@"
   elif [[ "$operation" == push-result ]]; then
     [[ $# == 7 ]] || fail 'Expected base, result, marked card, run attempt, fence, runner and task slug.'
     base=$1 candidate=$2 card=$3 attempt=$4 fence=$5 runner=$6 slug=$7

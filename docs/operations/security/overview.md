@@ -2047,6 +2047,9 @@ Workflows write for the push. The transport revokes it on exit. Changed
 attempts or candidate ranges need new review. A retained fenced runner
 result uses a separately signed, create-only publication of its result and
 salvage refs. Integration still requires its own gate and approval.
+Promotion relies on review at protected `develop` and requests Workflows write
+only when the range from the current `main` tip to the gated candidate touches
+workflow history. The atomic push checks that `main` still has that tip.
 
 The release and nightly posture workflow checks full commit pins for external
 actions and reusable workflows, SHA-256 pins for container jobs and Dockerfile

@@ -63,11 +63,12 @@ can retain its existing Git remote configuration during the cutover.
 
 For execution, set `PROMOTION_APP_TOKEN_COMMAND` to an absolute executable path
 on the central release controller. The Git helper calls it with the explicit
-HTTPS repository URL and `contents`. It returns one short-lived installation
-token on stdout. The helper supplies authentication to the single Git transport
-process and revokes the token when the process exits. Preview and failed gates
-do not mint a write token. Release reads use a fresh Git directory and ignore
-checkout remote URLs, Git credential helpers and SSH configuration.
+HTTPS repository URL and `contents` or `workflows`. It returns one short-lived
+installation token on stdout. The helper supplies authentication to the single
+Git transport process and revokes the token when the process exits. Preview
+and failed gates do not mint a write token. Release reads use a fresh Git
+directory and ignore checkout remote URLs, Git credential helpers and SSH
+configuration.
 
 The repository provides the [central issuer](../../scripts/release/PromotionAppToken/Program.cs).
 Publish it from the trusted release tools checkout:
@@ -84,10 +85,14 @@ supplies `PROMOTION_APP_KEY_FILE` from the central service's protected secret
 mount. Use a central release service identity to run the issuer. Restrict its
 key and invocation to the trusted release controller, outside the general
 runner accounts. The issuer verifies the repository's installation and limits
-the token to that repository with Metadata read and Contents write. The
-promotion candidate must already be on protected `develop`. Only the
-[reviewed CI publication path](setup/github-app.md#protected-repository-publication-sm-10)
-can request Workflows write for the exact delivery.
+the token to that repository with Metadata read and Contents write by default.
+For a promotion, the Git helper checks that the gated candidate is already on
+protected `develop` and fast-forwards the current `main` tip. If that commit
+range touches `.github/workflows`, the helper requests Workflows write for the
+atomic push. The push requires the same `main` tip used to inspect the range.
+Workflow deliveries receive their human review through the
+[protected integration path](setup/github-app.md#protected-repository-publication-sm-10)
+before they reach `develop`.
 
 Set `PROMOTION_TAG_SIGNING_KEY` to an absolute path to the platform's SSH
 signing key and `PROMOTION_TAG_ALLOWED_SIGNERS_FILE` to an absolute path to

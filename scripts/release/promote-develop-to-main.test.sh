@@ -115,6 +115,8 @@ if [[ -n "$fixture" ]]; then
       auth=$(printf '%s' "${ATP_PROMOTION_HTTP_HEADER#Authorization: Basic }" | base64 -d)
       [[ "$auth" == "x-access-token:$(cat "$fixture/issued-token")" ]]
       export FIXTURE_PROMOTION_ACTOR=promotion-app
+      FIXTURE_PROMOTION_PERMISSION=$(tail -n 1 "$fixture/issue-count")
+      export FIXTURE_PROMOTION_PERMISSION
       if [[ -f "$fixture/reject-next-push" ]]; then
         rm "$fixture/reject-next-push"
         exit 1
@@ -371,7 +373,7 @@ FAKE_SYSTEMCTL_STATE="$green_units" FAKE_DOTNET_LOG="$green_dotnet_log" \
   --evidence-dir "$green_evidence" >/dev/null
 new_main=$(git --git-dir="$green_remote" rev-parse refs/heads/main)
 test "$new_main" = "$develop"
-test "$(wc -l < "$test_root/green/issue-count" | tr -d ' ')" = 2
+test "$(< "$test_root/green/issue-count")" = $'contents\ncontents'
 test "$(wc -l < "$PROMOTION_FIXTURE_RULE_EVIDENCE/transaction" | tr -d ' ')" = 3
 test "$(git --git-dir="$green_remote" rev-parse refs/tags/v0.1.0^{})" = "$develop"
 grep -Fq "$develop"$'\trefs/tags/v0.1.0^{}' "$green_evidence/remote-refs.tsv"
@@ -924,3 +926,31 @@ test "$(wc -l < "$test_root/ci-review/issue-count" | tr -d ' ')" = 2
 test "$(git --git-dir="$ci_remote" rev-parse "$ci_result")" = "$ci_candidate"
 test "$(git --git-dir="$ci_remote" rev-parse "$ci_salvage")" = "$ci_candidate"
 printf '%s\n' 'retained workflow result published only for the approved attempt and fence'
+
+# The release train promotes the reviewed history already on develop. Model
+# GitHub refusing a main update with workflow history under a contents token.
+cat > "$ci_remote/hooks/pre-receive" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+while read -r old new ref; do
+  if [[ "$ref" == refs/heads/main ]]; then
+    git merge-base --is-ancestor "$old" "$new"
+    if [[ "$FIXTURE_PROMOTION_PERMISSION" != workflows ]]; then
+      printf '%s\n' 'fixture rejected workflow promotion without Workflows write' >&2
+      exit 1
+    fi
+  fi
+done
+EOF
+chmod +x "$ci_remote/hooks/pre-receive"
+ci_evidence="$test_root/ci-review/promotion-evidence"
+if ! PROMOTION_CI_APPROVALS_DIR= "$ci_operator/.git/promote" \
+  --execute --tag release/test-reviewed-ci --evidence-dir "$ci_evidence" >/dev/null; then
+  cat "$ci_evidence/promotion.log"
+  exit 1
+fi
+grep -Fxq 'PROMOTION_FULL_GATE=passed' "$ci_evidence/full-gate.log"
+test "$(< "$test_root/ci-review/issue-count")" = $'workflows\nworkflows\nworkflows'
+test "$(git --git-dir="$ci_remote" rev-parse refs/heads/main)" = "$ci_candidate"
+test "$(git --git-dir="$ci_remote" rev-parse refs/tags/release/test-reviewed-ci^{})" = "$ci_candidate"
+printf '%s\n' 'reviewed workflow history promoted with Workflows write'
