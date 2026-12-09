@@ -30,8 +30,8 @@ runner.Tests/RemoteReviewWorkspaceTests.cs	5302
 runner/GitWorkspace.cs	2489
 runner/RemoteReviewWorkspace.cs	5332
 runner/RemoteTaskRunner.cs	3812
-runner/RunnerCapabilityProbe.cs	2334
-runner/TaskServerClient.cs	2906
+runner/RunnerCapabilityProbe.cs	2331
+runner/TaskServerClient.cs	2879
 task-server.Tests/RemoteReviewAuthorityTests.cs	3693
 task-server.Tests/TaskServerStoreTests.cs	4542
 task-server/TaskServerReviewStore.cs	2691

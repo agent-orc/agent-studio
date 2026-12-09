@@ -39,7 +39,6 @@
     "persona.decision.request"
   ],
   "model": {
-    "capabilityClass": "balanced",
     "thinking": "high"
   },
   "cadence": {

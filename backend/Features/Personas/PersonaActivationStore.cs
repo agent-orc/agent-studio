@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using AgentStudio.Cli;
 using System.Text.RegularExpressions;
 using AgentStudio.Security;
 using AgentStudio.Quota;
@@ -29,7 +31,8 @@ public sealed record PersonaAttributesOverrideV1(
     string? Autonomy = null,
     string? RiskAppetite = null,
     int? Thoroughness = null,
-    int? SignalThreshold = null);
+    int? SignalThreshold = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ModelCategory = null);
 
 public sealed record PersonaAllowanceOverrideV1(
     int? TokensPerWeek = null,
@@ -54,7 +57,8 @@ public sealed record PersonaActivateRequest(
     string? SteeringConfirmation = null);
 
 public sealed record PersonaChangeRequest(string? Reason = null);
-public sealed record PersonaAttributeChangeRequest(PersonaAttributesOverrideV1 Attributes, string? Reason = null);
+public sealed record PersonaAttributeChangeRequest(PersonaAttributesOverrideV1 Attributes, string? Reason = null,
+    bool ResetModelCategory = false);
 
 public sealed record PersonaForkRequest(
     string Id,
@@ -283,7 +287,16 @@ public sealed partial class PersonaActivationStore
             var current = ActivationOf(state, personaId) ?? throw NotActive();
             if (current.Steering is not null) throw SteeringReactivationRequired();
             if (current.State is PersonaStates.Inactive or PersonaStates.Retired) throw NotActive();
-            var settings = current.Settings with { Attributes = request.Attributes };
+            if (request.Attributes is null || request.ResetModelCategory && request.Attributes.ModelCategory is not null)
+                throw new SecurityOperationException(400, "invalid-persona-attributes",
+                    "Provide attributes and either set or reset the model category.");
+            var modelCategory = request.ResetModelCategory ? null
+                : request.Attributes.ModelCategory ?? current.Settings.Attributes?.ModelCategory;
+            var changes = request.Attributes with { ModelCategory = null };
+            if ((request.ResetModelCategory || request.Attributes.ModelCategory is not null)
+                && changes == new PersonaAttributesOverrideV1())
+                changes = current.Settings.Attributes ?? changes;
+            var settings = current.Settings with { Attributes = changes with { ModelCategory = modelCategory } };
             var (attributes, _, _) = Effective(current.Descriptor, settings, "invalid-persona-attributes");
             _security.ConsumePersonaActivationStepUp(owner);
             var now = Now;
@@ -299,7 +312,7 @@ public sealed partial class PersonaActivationStore
             _security.ActivatePersonaPrincipal(state.WorkspaceId, changed, owner.User.Id);
             SaveLocked(state with { Activations = Replace(state.Activations, changed) });
             _security.AppendPersonaAudit(owner.User.Id, "persona.attributes.change", state.WorkspaceId,
-                personaId, new { revision, attributes, request.Reason });
+                personaId, new { revision, attributes, modelCategory, request.Reason });
             return changed;
         }
     }
@@ -590,6 +603,8 @@ public sealed partial class PersonaActivationStore
         var scope = Narrow(descriptor.Scope, settings.Scope, code);
         var errors = new List<string>();
         PersonaDescriptorValidator.ValidateAttributes(descriptor.Kind, attributes, errors);
+        if (settings.Attributes?.ModelCategory is { } category && !PersonaModelCategory.IsValid(category))
+            errors.Add("Model category must be a published Token Economy capability tier.");
         PersonaDescriptorValidator.ValidateBudget(allowance, errors);
         PersonaDescriptorValidator.ValidateScope(scope, errors);
         if (errors.Count > 0) throw new SecurityOperationException(400, code, string.Join(" ", errors));
@@ -634,6 +649,7 @@ public sealed partial class PersonaActivationStore
         {
             Id = id, Revision = revision, StartsActive = null, Title = overrides.Title?.Trim() ?? basis.Title,
             Charter = overrides.Charter?.Trim() ?? basis.Charter, Attributes = attributes, Budget = budget, Scope = scope,
+            Model = basis.Model with { CapabilityClass = overrides.Attributes?.ModelCategory ?? basis.Model.CapabilityClass },
         };
         var errors = PersonaDescriptorValidator.Validate(descriptor);
         if (errors.Count > 0) throw new SecurityOperationException(400, code, string.Join(" ", errors));
@@ -666,7 +682,9 @@ public sealed partial class PersonaActivationStore
         {
             var loaded = JsonSerializer.Deserialize<PersonaWorkspaceStateV1>(File.ReadAllText(path), Json)
                 ?? throw new JsonException("empty persona state");
-            return _states[workspaceId] = loaded;
+            var migrated = PersonaModelCategoryMigration.Apply(loaded);
+            if (migrated != loaded) SaveLocked(migrated);
+            return _states[workspaceId] = migrated;
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {

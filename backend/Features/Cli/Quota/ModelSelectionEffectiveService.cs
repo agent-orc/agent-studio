@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using AgentStudio.Pipeline;
 using AgentStudio.Projects;
 using AgentStudio.Runner;
@@ -9,7 +10,11 @@ public sealed record EffectiveModelRoute(string CliType, string? Model, string? 
 
 public sealed record EffectiveModelSelection(
     string Consumer, string? StepId, EffectiveModelRoute Configured,
-    EffectiveModelRoute? Effective, string Rule, string? Reason);
+    EffectiveModelRoute? Effective, string Rule, string? Reason)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PersonaRouteEvidence? PersonaRouting { get; init; }
+}
 
 /// <summary>Read-only projection of the same admission result used at launch.</summary>
 public sealed class ModelSelectionEffectiveService(
@@ -63,6 +68,24 @@ public sealed class ModelSelectionEffectiveService(
         rows.Add(Select("coding", null, CliTypes.Claude,
             ModelMetadataRegistry.DefaultForCli(CliTypes.Claude), null, project, false, pipelineType));
         return rows;
+    }
+
+    public async Task<EffectiveModelSelection> GetPersonaAsync(string? project, IHttpClientFactory clients,
+        V1ReviewExecutorRegistry registry, TimeProvider time, CancellationToken ct)
+    {
+        var hosts = await CodexExecutionModelCatalogue.ReadHostsAsync(configuration, clients, registry, ct) ?? [];
+        var now = time.GetUtcNow().UtcDateTime;
+        var decision = admission.Selection.Select(new ModelSelectionCall(new SelectionRequest
+        {
+            Consumer = SelectionConsumers.Persona,
+            Project = project,
+        }, "effective:persona", Preview: true,
+            HostAccepts: (cli, model) => hosts.Any(host =>
+                CodexExecutionModelCatalogue.AcceptsPersonaModel(host, cli, model, now))));
+        var result = decision.Result;
+        return new(SelectionConsumers.Persona, null, new("", null, result.Primary.ThinkingLevel),
+            result.ShouldLaunch ? new(result.Route.CliType, result.Route.Model, result.Route.ThinkingLevel) : null,
+            result.Rule, result.Reason) { PersonaRouting = decision.PersonaRouting };
     }
 
     private EffectiveModelSelection Select(string consumer, string? stepId, string cli,
