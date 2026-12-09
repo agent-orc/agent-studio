@@ -1,41 +1,9 @@
 using System.Text.Json.Serialization;
+using AgentStudio.Reports;
 
 namespace AgentStudio.Drift;
 
-/// <summary>
-/// In-code projection of <c>docs/app/schemas/drift-report.schema.json</c> and the
-/// prose contract in <c>docs/system/reports/drift-reports.md</c>. Drift reports are a
-/// separate evidence pile from
-/// <see cref="AgentStudio.Analysis.AnalysisReport"/>: drift is a
-/// project dimension beside Architecture (ROADMAP "Drift Control"), so the
-/// store, schema, and surfaces are intentionally distinct. The two contracts
-/// share the producer model, the Markdown-plus-JSON convention, and the
-/// parse-failure semantics.
-/// </summary>
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum DriftReportTrigger
-{
-    Manual,
-    Scheduled,
-    MetaCycle,
-    SupportingAgent,
-    ExternalMonitor,
-}
-
-/// <summary>Producer kind for one drift report. Mirrors the schema's
-/// <c>producer.kind</c> enum and the analysis-report producer model.
-/// Descriptive only; capability comes from code paths the user controls.</summary>
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum DriftReportProducerKind
-{
-    Manual,
-    Scheduled,
-    MetaCycle,
-    SupportingAgent,
-    ExternalMonitor,
-}
-
-/// <summary>Primary scope kind. Mirrors the schema's <c>scope.kind</c> enum.</summary>
+/// <summary>Drift scope values retain their legacy numeric order.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum DriftReportScopeKind
 {
@@ -59,20 +27,6 @@ public enum DriftScoreBand
     Warn,
     Critical,
     Unknown,
-}
-
-/// <summary>
-/// Severity ladder reused from the analysis-report contract. Critical sits
-/// above the supervisor's three-step ladder so architecture and security
-/// drift can carry a louder badge.
-/// </summary>
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum DriftSeverity
-{
-    Info,
-    Warn,
-    High,
-    Critical,
 }
 
 /// <summary>
@@ -111,41 +65,6 @@ public enum DriftDimensionType
     Schema,
     Token,
 }
-
-/// <summary>Priority for a follow-up task suggestion.</summary>
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum DriftFollowUpPriority
-{
-    Low,
-    Normal,
-    High,
-    Critical,
-}
-
-/// <summary>
-/// How the UI should present this report. The Markdown sibling is the durable
-/// human artifact; the JSON sidecar is the additive convenience. A failed
-/// JSON parse never hides the Markdown.
-/// </summary>
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum DriftReportParseStatus
-{
-    /// <summary>Markdown sibling exists and the JSON sidecar parses cleanly.</summary>
-    Structured,
-    /// <summary>Markdown sibling exists; no JSON sidecar is present.</summary>
-    Unstructured,
-    /// <summary>Markdown sibling exists; the JSON sidecar failed to parse or validate.</summary>
-    MalformedJson,
-}
-
-/// <summary>
-/// Who wrote the report. Descriptive only; the participant id, when set,
-/// joins this report to the Agent Message Bus participant graph.
-/// </summary>
-public sealed record DriftReportProducer(
-    DriftReportProducerKind Kind,
-    string? ParticipantId = null,
-    string? Agent = null);
 
 /// <summary>
 /// Scope record for one drift report. Project scope is the common case for
@@ -192,7 +111,7 @@ public sealed record DriftScoreInputs(
 /// </summary>
 public sealed record DriftFinding(
     string FindingId,
-    DriftSeverity Severity,
+    ReportSeverity Severity,
     string Summary,
     DriftFindingStatus Status,
     DateTime? FirstSeenAt = null,
@@ -204,7 +123,7 @@ public sealed record DriftFinding(
 public sealed record DriftDimension(
     DriftDimensionType Type,
     int Score,
-    DriftSeverity Severity,
+    ReportSeverity Severity,
     double Confidence,
     double SourceCoverage,
     DriftFindingStatus Status,
@@ -219,10 +138,11 @@ public sealed record DriftDimension(
 public sealed record DriftFollowUpSuggestion(
     string Title,
     string Summary,
-    DriftFollowUpPriority Priority,
+    ReportFollowUpPriority Priority,
     DriftDimensionType? RelatedDimension = null,
     string? TargetState = null,
-    string? CreatedJobId = null);
+    string? CreatedJobId = null)
+    : ReportFollowUpSuggestion(Title, Summary, Priority, TargetState, CreatedJobId);
 
 /// <summary>
 /// One element in a high-level architecture map. Drives the marble surface on
@@ -236,7 +156,7 @@ public sealed record DriftArchitectureElement(
     string Label,
     string ExpectedRole,
     int Score,
-    DriftSeverity Severity,
+    ReportSeverity Severity,
     double SourceCoverage,
     DriftFindingStatus Status,
     IReadOnlyList<string> EvidenceRefs,
@@ -259,17 +179,6 @@ public sealed record DriftArchitectureModel(
     string? SourceRef = null);
 
 /// <summary>
-/// Sensible default values used by tests and the rare caller that does not
-/// have a specific producer or parse status. Production producers should set
-/// these explicitly so the recorded report reflects the real producer.
-/// </summary>
-public static class DriftReportDefaults
-{
-    public static readonly DriftReportProducer ManualProducer =
-        new(DriftReportProducerKind.Manual);
-}
-
-/// <summary>
 /// One drift report. JSON sidecar contract plus the Markdown sibling under
 /// <c>logs/drift/&lt;project&gt;/&lt;reportId&gt;.md</c>. Reports are
 /// append-only and immutable; corrections land as a new report, not as an
@@ -280,7 +189,7 @@ public sealed record DriftReport(
     string ReportId,
     string Project,
     DateTime CreatedAt,
-    DriftReportTrigger Trigger,
+    ReportTrigger Trigger,
     DriftReportScope Scope,
     int OverallScore,
     DriftScoreBand ScoreBand,
@@ -289,8 +198,9 @@ public sealed record DriftReport(
     IReadOnlyList<DriftFollowUpSuggestion> FollowUpTaskSuggestions,
     int SchemaVersion = 1,
     DriftArchitectureModel? ArchitectureModel = null,
-    DriftReportProducer? Producer = null,
-    DriftReportParseStatus ParseStatus = DriftReportParseStatus.Structured,
+    ReportProducer? Producer = null,
+    ReportParseStatus ParseStatus = ReportParseStatus.Structured,
     string? ParseError = null,
     IReadOnlyList<string>? Tags = null,
-    string? MarkdownPath = null);
+    string? MarkdownPath = null)
+    : Report(ReportKind.Drift, ReportId, CreatedAt, Producer, Trigger, Summary, ParseStatus, ParseError, Tags, MarkdownPath, SchemaVersion);
