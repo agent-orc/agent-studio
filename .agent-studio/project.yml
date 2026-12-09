@@ -20,6 +20,7 @@ commands:
     - bash scripts/npm-frontend.sh run test:ci
   lint:
     - bash scripts/npm-frontend.sh run lint
+    - node scripts/check-doc-index.mjs
 testSuites:
   # Base suite (AGT-3966): every merge-window run executes these after
   # commands.build (solution build, release build check, frontend build); a

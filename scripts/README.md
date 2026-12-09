@@ -30,6 +30,8 @@ retiring a script in these directories.
 - [`backfill-cycle-time-completions.mjs`](backfill-cycle-time-completions.mjs)
 - [`backfill-cycle-time-completions.test.mjs`](backfill-cycle-time-completions.test.mjs)
 - [`base-product-start.sh`](base-product-start.sh)
+- [`check-doc-index.mjs`](check-doc-index.mjs) checks index coverage against the [baseline](doc-index-baseline.txt).
+- [`check-doc-index.test.mjs`](check-doc-index.test.mjs)
 - [`check-public-docs.mjs`](check-public-docs.mjs)
 - [`check-public-docs.test.mjs`](check-public-docs.test.mjs)
 - [`check-release-build.sh`](check-release-build.sh)
