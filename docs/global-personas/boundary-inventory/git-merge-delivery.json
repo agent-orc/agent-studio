@@ -5,11 +5,12 @@
     {
       "id": "GIT-1",
       "files": [
-        "backend/Features/Pipeline/IntegrationCompilePlan.cs:42-54"
+        "backend/Features/Pipeline/IntegrationCompilePlan.cs:11-17",
+        "backend/Features/Pipeline/IntegrationCompilePlan.cs:40-50"
       ],
       "decision": "The compile-only integration gate recognizes this checkout before applying its built-in scoped plan.",
       "assumes": "repository",
-      "currentValue": "It requires the exact three declared build strings and the presence of agent-taskboard.sln, backend/OrchestratorApi.csproj, frontend/package.json, .nvmrc, scripts/check-release-build.sh, scripts/npm-frontend.sh and .agent-studio/prepare-integration.sh.",
+      "currentValue": "When integrationBuild has no rows, the built-in plan requires commands.build to match this exact case-sensitive sequence (0) dotnet build agent-taskboard.sln --no-restore, (1) bash scripts/check-release-build.sh, (2) bash scripts/npm-frontend.sh run build. All seven files must exist (agent-taskboard.sln, backend/OrchestratorApi.csproj, frontend/package.json, .nvmrc, scripts/check-release-build.sh, scripts/npm-frontend.sh and .agent-studio/prepare-integration.sh).",
       "breaksFor": "A renamed solution or equivalent wrapper loses the narrow compile gate and pays for the full build.",
       "proposedProjectData": "integrationBuild with explicit path, preparation and build-index rows, such as paths: [frontend/], prepare: ['bash .agent-studio/prepare-integration.sh frontend'], build: [2].",
       "platformMechanism": "Validate declared rows and select scopes from the exact integration diff.",
@@ -20,11 +21,13 @@
     {
       "id": "GIT-2",
       "files": [
-        "backend/Features/Pipeline/IntegrationCompilePlan.cs:51-62"
+        "backend/Features/Pipeline/IntegrationCompilePlan.cs:22-37",
+        "backend/Features/Pipeline/IntegrationCompilePlan.cs:51-62",
+        "contracts/TaskServer.Contracts/ProjectTestSelectionPolicy.cs:59-62"
       ],
       "decision": "The compile-only integration gate maps Studio's source and configuration paths to build and restore scopes.",
       "assumes": "repository",
-      "currentValue": "frontend/, .nvmrc and scripts/npm-frontend.sh select build index 2 and frontend preparation. The enumerated .NET directories and shared .NET inputs select indices 0 and 1 and backend preparation. An unmatched path keeps the full build.",
+      "currentValue": "The frontend row [frontend/, .nvmrc, scripts/npm-frontend.sh] selects build index [2] and runs bash .agent-studio/prepare-integration.sh frontend. The backend row [global.json, NuGet.config, Directory.Build.props, Directory.Build.targets, Directory.Packages.props, agent-taskboard.sln, backend/, backend.Tests/, runner/, runner.Tests/, task-server/, task-server.Tests/, contracts/, orchestration-decisions/, orchestrator-engine/, orchestrator-engine.Tests/, studio-bff/, update-service/, cli-hosting/, gate-slots/, testsupport/, retention/, retention.Tests/, setup/, setup.Tests/, demo-replay-runner/, demo-replay-runner.Tests/, operations-server/, operations-server.Tests/, operations-agent/, tools/SilentCatchAnalyzer/] selects build indices [0, 1] and runs bash .agent-studio/prepare-integration.sh backend. Entries ending in / match directory prefixes and other entries match exact paths, both case-insensitively. The gate combines and deduplicates all matching selections. Any unmatched changed path keeps the full build.",
       "breaksFor": "A multi-package Node repository or a moved .NET component needs a different mapping to avoid a full build or a stale scope.",
       "proposedProjectData": "integrationBuild with a row per owned scope, such as paths: [backend/, global.json], prepare: ['bash .agent-studio/prepare-integration.sh backend'], build: [0, 1].",
       "platformMechanism": "Match declared paths, union selected stages and use the declared fallback for incomplete ownership.",
