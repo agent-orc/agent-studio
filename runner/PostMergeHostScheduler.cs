@@ -52,7 +52,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         };
         http.DefaultRequestHeaders.TryAddWithoutValidation("X-Principal-Consumer-Id", options.RunnerId);
         http.DefaultRequestHeaders.TryAddWithoutValidation("X-Client-Id", clientId);
-        if (string.IsNullOrWhiteSpace(options.AuthTokenFile) && !string.IsNullOrWhiteSpace(options.AuthToken))
+        if (options.HostCertificateFile is null && string.IsNullOrWhiteSpace(options.AuthTokenFile) && !string.IsNullOrWhiteSpace(options.AuthToken))
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", options.AuthToken);
         return http;
     }

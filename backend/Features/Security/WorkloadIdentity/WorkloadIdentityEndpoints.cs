@@ -70,9 +70,11 @@ internal static class WorkloadIdentityEndpoints
         if (SecurityProfiles.IsPublicDemo(configuration))
             return issuer.Refuse(null, "issuer-disabled", StatusCodes.Status503ServiceUnavailable);
         var headers = context.Request.Headers.Authorization;
-        var runner = headers.Count == 1 && AuthenticationHeaderValue.TryParse(headers[0], out var header)
-            && header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase)
-            ? security.AuthenticateRunner(header.Parameter) : null;
+        var runner = StudioHostIdentity.PresentedAuthority(context) is { } authority
+            ? StudioHostIdentity.Authenticate(context, security, authority)
+            : headers.Count == 1 && AuthenticationHeaderValue.TryParse(headers[0], out var header)
+                && header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase)
+                ? security.AuthenticateRunner(header.Parameter) : null;
         if (runner is null) return issuer.Refuse(null, "runner-authentication-required", StatusCodes.Status401Unauthorized);
         if (!context.Request.HasJsonContentType())
             return issuer.Refuse(runner, "workload-invalid", StatusCodes.Status400BadRequest);

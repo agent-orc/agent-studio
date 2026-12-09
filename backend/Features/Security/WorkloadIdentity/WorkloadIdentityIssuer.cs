@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -32,7 +33,7 @@ internal sealed class WorkloadIdentityIssuer(WorkloadIdentityOptions options, IW
                 if (options.TrustDomain is { } domain) subject = $"spiffe://{domain}{facts.Path}";
                 if (refusal is null)
                 {
-                    subject ??= $"spiffe://{WorkloadIdentityOptions.DomainForId(signer.InstallationId)}{facts.Path}";
+                    subject ??= $"spiffe://{HostCertificateProtocol.InstallationDomain(signer.InstallationId)}{facts.Path}";
                     var now = clock.GetUtcNow().ToUnixTimeSeconds();
                     expiresAt = DateTimeOffset.FromUnixTimeSeconds(now + (long)Lifetime.TotalSeconds);
                     signed = signer.Sign(Claims(facts, subject, audience!, now, expiresAt.Value), expiresAt.Value);

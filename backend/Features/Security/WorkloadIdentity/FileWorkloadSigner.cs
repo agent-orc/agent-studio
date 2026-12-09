@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting.Security;
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
@@ -190,8 +191,8 @@ internal sealed class FileWorkloadSigner(WorkloadIdentityOptions options, IKeyEn
             throw new WorkloadIdentityUnavailableException("Configure an absolute WorkloadIdentity:KeyFile outside the workspace.");
         var path = Path.GetFullPath(configured);
         var workspace = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.Workspace));
-        var resolved = ResolveLinks(path);
-        if (Inside(path, workspace) || Inside(resolved, ResolveLinks(workspace)))
+        var resolved = ProtectedLocalFile.CanonicalPath(path);
+        if (ProtectedLocalFile.IsInside(path, workspace) || ProtectedLocalFile.IsInside(resolved, ProtectedLocalFile.CanonicalPath(workspace)))
             throw new WorkloadIdentityUnavailableException("The workload signing key file must be outside the workspace.");
         if (resolved != path)
             throw new WorkloadIdentityUnavailableException("Configure the canonical path to the workload signing key file.");
@@ -199,21 +200,6 @@ internal sealed class FileWorkloadSigner(WorkloadIdentityOptions options, IKeyEn
         return path;
     }
 
-    private static bool Inside(string path, string root)
-    {
-        var relative = Path.GetRelativePath(root, path);
-        return relative != ".." && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
-            && !Path.IsPathRooted(relative);
-    }
-
-    private static string ResolveLinks(string path)
-    {
-        var parent = Path.GetDirectoryName(path);
-        if (parent is null) return path;
-        var candidate = Path.Combine(ResolveLinks(parent), Path.GetFileName(path));
-        var entry = Directory.Exists(candidate) ? (FileSystemInfo)new DirectoryInfo(candidate) : new FileInfo(candidate);
-        return entry.LinkTarget is null ? candidate : entry.ResolveLinkTarget(returnFinalTarget: true)!.FullName;
-    }
 }
 
 internal sealed class WorkloadIdentityUnavailableException(string message) : Exception(message)
