@@ -353,7 +353,7 @@ public class TaskRunnerService : BackgroundService
         => ResolveRunnerBadge(AgentStudio.Shared.TaskIdentity.AuthorityKey(job));
 
     /// <inheritdoc cref="ResolveRunnerBadge(AgentStudio.Shared.TaskInfo)"/>
-    public AgentStudio.Shared.TaskRunnerInfo? ResolveRunnerBadge(AgentStudio.Tasks.TaskCoreRecord core)
+    public AgentStudio.Shared.TaskRunnerInfo? ResolveRunnerBadge(AgentStudio.Shared.TaskCoreRecord core)
         => ResolveRunnerBadge(AgentStudio.Shared.TaskIdentity.AuthorityKey(core));
 
     private AgentStudio.Shared.TaskRunnerInfo? ResolveRunnerBadge(string authorityKey)
@@ -1599,17 +1599,17 @@ public class TaskRunnerService : BackgroundService
             // AGT-2869: a heartbeat that stopped before its own lease ran out is
             // a phantom, not a blip. The pure policy makes that the only place
             // the distinction is decided.
-            var liveness = AgentStudio.Shared.RemoteRunStalenessPolicy.ForLeasedRun(
+            var liveness = AgentStudio.Runner.RemoteRunStalenessPolicy.ForLeasedRun(
                 inspection.State, heartbeat, now);
             var remoteState = liveness switch
             {
-                AgentStudio.Shared.RemoteRunLiveness.Running
+                AgentStudio.Runner.RemoteRunLiveness.Running
                     => AgentStudio.Shared.TaskExecutionStates.RemoteRunning,
-                AgentStudio.Shared.RemoteRunLiveness.Disconnected
+                AgentStudio.Runner.RemoteRunLiveness.Disconnected
                     => AgentStudio.Shared.TaskExecutionStates.RemoteDisconnected,
                 _ => AgentStudio.Shared.TaskExecutionStates.RemoteStale,
             };
-            var stale = liveness != AgentStudio.Shared.RemoteRunLiveness.Running;
+            var stale = liveness != AgentStudio.Runner.RemoteRunLiveness.Running;
             return baseProjection with
             {
                 State = remote
@@ -1626,14 +1626,14 @@ public class TaskRunnerService : BackgroundService
                 ConnectionState = stale ? "disconnected" : "connected",
                 LeaseState = inspection.State,
                 LastRunnerEvent = remote
-                    ? AgentStudio.Shared.RemoteRunStalenessPolicy.DescribeLastRunnerEvent(
+                    ? AgentStudio.Runner.RemoteRunStalenessPolicy.DescribeLastRunnerEvent(
                         liveness, heartbeat, Max(clientLastSeenAt, job.LastActivity))
                     : null,
                 TrustReason = liveness switch
                 {
-                    AgentStudio.Shared.RemoteRunLiveness.Stale
+                    AgentStudio.Runner.RemoteRunLiveness.Stale
                         => "The heartbeat of this run stopped before its fenced lease ran out; no authority is driving it.",
-                    AgentStudio.Shared.RemoteRunLiveness.Disconnected
+                    AgentStudio.Runner.RemoteRunLiveness.Disconnected
                         => "The last fenced run lease owner is retained, but its heartbeat is stale or the lease expired.",
                     _ => job.State == AgentStudio.Shared.TaskStates.Progress
                         ? "The task server currently holds a fenced run lease for this runner and has a recent heartbeat."
@@ -1712,10 +1712,10 @@ public class TaskRunnerService : BackgroundService
                 // waiting for the result to land and the lane to move. Keep the
                 // job-folder verdict an ownerless run gets, but name the owner
                 // and say that the attempt ended instead of blaming a restart.
-                var ended = AgentStudio.Shared.RemoteRunStalenessPolicy.ForOwnerlessRun(freshest, now);
+                var ended = AgentStudio.Runner.RemoteRunStalenessPolicy.ForOwnerlessRun(freshest, now);
                 return baseProjection with
                 {
-                    State = ended == AgentStudio.Shared.RemoteRunLiveness.Running
+                    State = ended == AgentStudio.Runner.RemoteRunLiveness.Running
                         ? AgentStudio.Shared.TaskExecutionStates.RemoteRunning
                         : AgentStudio.Shared.TaskExecutionStates.RemoteStale,
                     ExecutionKind = "remote",
@@ -1728,7 +1728,7 @@ public class TaskRunnerService : BackgroundService
                     ProcessId = lease.Pid > 0 ? lease.Pid : null,
                     ConnectionState = recentActivity ? "connected" : "reconnecting",
                     LeaseState = inspection.State,
-                    LastRunnerEvent = AgentStudio.Shared.RemoteRunStalenessPolicy.DescribeLastRunnerEvent(
+                    LastRunnerEvent = AgentStudio.Runner.RemoteRunStalenessPolicy.DescribeLastRunnerEvent(
                         ended, lease.LastHeartbeatAt, freshest),
                     TrustReason = recentActivity
                         ? "The run attempt ended and released its fenced lease; its result is still arriving in the job folder."
@@ -1749,11 +1749,11 @@ public class TaskRunnerService : BackgroundService
                 // exactly like this, and an operator (or the acceptance rail)
                 // has to be able to tell it from a live run, so silence is
                 // projected as remote-stale with the last runner event named.
-                var ownerless = AgentStudio.Shared.RemoteRunStalenessPolicy.ForOwnerlessRun(
+                var ownerless = AgentStudio.Runner.RemoteRunStalenessPolicy.ForOwnerlessRun(
                     freshest, now);
                 return baseProjection with
                 {
-                    State = ownerless == AgentStudio.Shared.RemoteRunLiveness.Running
+                    State = ownerless == AgentStudio.Runner.RemoteRunLiveness.Running
                         ? AgentStudio.Shared.TaskExecutionStates.RemoteRunning
                         : AgentStudio.Shared.TaskExecutionStates.RemoteStale,
                     ExecutionKind = "remote",
@@ -1763,7 +1763,7 @@ public class TaskRunnerService : BackgroundService
                     LastActivityAt = freshest ?? baseProjection.LastActivityAt,
                     ConnectionState = recentActivity ? "connected" : "reconnecting",
                     LeaseState = "none",
-                    LastRunnerEvent = AgentStudio.Shared.RemoteRunStalenessPolicy.DescribeLastRunnerEvent(
+                    LastRunnerEvent = AgentStudio.Runner.RemoteRunStalenessPolicy.DescribeLastRunnerEvent(
                         ownerless, lastHeartbeatUtc: null, freshest),
                     TrustReason = recentActivity
                         ? "No run lease is held (e.g. after a task-server restart), but the configured remote runner is still replaying fresh activity from the job folder."

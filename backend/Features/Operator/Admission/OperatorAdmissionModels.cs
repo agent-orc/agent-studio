@@ -4,8 +4,6 @@ using AgentStudio.Shared;
 using AgentStudio.Security;
 
 namespace AgentStudio.Operator;
-
-internal sealed record OperatorFamilyScope(string Workspace, string Project);
 internal sealed record OperatorRequestActor(string Id, string? PrincipalId);
 internal sealed record OperatorPreviewRequest(Guid RequestId, Guid CaseId, int CaseRevision, int AdviceRevision);
 internal sealed record OperatorCaseRatingRequest(Guid CaseId, int CaseRevision, bool? Safe, bool? Useful, bool SeriousMiss);

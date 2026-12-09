@@ -62,7 +62,7 @@ public sealed class PresenterDeckStore
 
     private string? Folder(string workspaceId)
     {
-        if (!PersonaDescriptorValidator.Slug().IsMatch(workspaceId)) throw new ArgumentException("Invalid workspace id.");
+        if (!PersonaSlug.Pattern().IsMatch(workspaceId)) throw new ArgumentException("Invalid workspace id.");
         return _root is null ? null : Path.Combine(_root, workspaceId);
     }
     private string? PathFor(string workspaceId, string deckId)

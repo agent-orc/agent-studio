@@ -202,7 +202,6 @@ public static partial class PersonaDescriptorValidator
     private static readonly string[] ThinkingLevels = ["low", "medium", "high", "xhigh"];
     private static readonly string[] Weekdays = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
-    [GeneratedRegex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$")] public static partial Regex Slug();
     [GeneratedRegex("^[0-9]{4}\\.(1[0-2]|[1-9])\\.[1-9][0-9]*$")] public static partial Regex RevisionPattern();
     [GeneratedRegex("^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)+$")] private static partial Regex DottedName();
     [GeneratedRegex("^P[1-9][0-9]?D$")] private static partial Regex Days();
@@ -221,7 +220,7 @@ public static partial class PersonaDescriptorValidator
             for (var index = 0; index < requirements.Count; index++)
                 if (RuntimeAssetContracts.Persona.UnsupportedRequirement(requirements[index]) is { } message)
                     errors.Add($"requiredCapabilities[{index}]: {message}");
-        Check(d.Id is { Length: <= 64 } && Slug().IsMatch(d.Id), "id must be a lowercase slug of at most 64 characters.");
+        Check(d.Id is { Length: <= 64 } && PersonaSlug.Pattern().IsMatch(d.Id), "id must be a lowercase slug of at most 64 characters.");
         Check(d.Revision is not null && RevisionPattern().IsMatch(d.Revision), "revision must be year.month.sequence.");
         Check(d.Title is { Length: >= 1 and <= 80 }, "title must have 1 to 80 characters.");
         Check(Aspects.Contains(d.Aspect), "aspect is not a catalogued aspect.");
@@ -252,7 +251,7 @@ public static partial class PersonaDescriptorValidator
         Check(d.Report is not null && Template().IsMatch(d.Report.Template) && d.Report.MaxItems is >= 1 and <= 20
               && d.Report.MaxWords is null or (>= 50 and <= 1200)
               && (d.Report.Sections is null || (d.Report.Sections.Distinct().Count() == d.Report.Sections.Count
-                  && d.Report.Sections.All(Slug().IsMatch))), "report needs a versioned template, 1 to 20 items and 50 to 1200 words.");
+                  && d.Report.Sections.All(PersonaSlug.Pattern().IsMatch))), "report needs a versioned template, 1 to 20 items and 50 to 1200 words.");
         Check(d.Floors is not null && d.Floors.Distinct().Count() == d.Floors.Count && d.Floors.All(Floor().IsMatch),
             "floors must be distinct '<fact>[<op><threshold>]:<0-100>' rules.");
         if (d.Kind == PersonaKinds.Dispatcher)
@@ -302,7 +301,7 @@ public static partial class PersonaDescriptorValidator
         if (!RiskAppetites.Contains(a.RiskAppetite)) errors.Add("attributes.riskAppetite must be low, medium or high.");
         if (a.Thoroughness is < 1 or > 5) errors.Add("attributes.thoroughness must be 1 to 5.");
         if (a.SignalThreshold is < 0 or > 100) errors.Add("attributes.signalThreshold must be 0 to 100.");
-        if (a.Focus is not null && (a.Focus.Count == 0 || a.Focus.Keys.Any(key => key.Length > 64 || !Slug().IsMatch(key))
+        if (a.Focus is not null && (a.Focus.Count == 0 || a.Focus.Keys.Any(key => key.Length > 64 || !PersonaSlug.Pattern().IsMatch(key))
             || a.Focus.Values.Any(weight => weight is < 0 or > 100) || a.Focus.Values.Sum() != 100))
             errors.Add("attributes.focus weights must be 0 to 100 per slug area and sum to 100.");
     }

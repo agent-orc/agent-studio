@@ -18,7 +18,7 @@ transitions, leases, artifacts, or completions, because there is no route that
 would let it.
 
 The admission decision is a pure policy,
-`backend/Features/DemoReplay/DemoReplayAdmissionPolicy.cs`. It admits a frame
+`backend/Features/Security/PublicDemo/DemoReplayAdmissionPolicy.cs`. It admits a frame
 only when all of the following hold, and returns a typed denial otherwise.
 
 | Condition | Denial code |

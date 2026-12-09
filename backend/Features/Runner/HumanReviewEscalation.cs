@@ -687,7 +687,7 @@ public sealed class HumanReviewEscalation
     {
         try
         {
-            return AgentStudio.Tasks.TaskPaths.ResultArtifacts(folderPath).Any();
+            return AgentStudio.Shared.TaskPaths.ResultArtifacts(folderPath).Any();
         }
         catch (Exception __ex)
         {

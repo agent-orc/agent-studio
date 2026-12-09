@@ -3,13 +3,6 @@ using AgentStudio.Tasks;
 
 namespace AgentStudio.Gates;
 
-/// <summary>The active batch an Auto Review card is a member of, named on the refusal.</summary>
-public sealed record ActiveBatchMembership(
-    string Project, string TaskKey, string BatchId, BatchPhase Phase, IReadOnlyList<string> OtherMembers)
-{
-    public string PhaseName => Phase.ToString().ToLowerInvariant();
-}
-
 /// <summary>
 /// AGT-3612, AGT-3719: an operator lane move must not take a member of an
 /// active batch out of Auto Review. The batch would fail its membership check

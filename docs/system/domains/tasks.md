@@ -485,7 +485,7 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   Dossier proposals, or the `promote-to-coding` form) as buttons (AGT-3700).
   A follow-up that names a Dossier section, decision (`D3`), option, or open
   question is a Dossier edit and is never refused. This is `ContinueModeGuardPolicy`
-  (`backend/Shared/Runner/ContinueModeGuardPolicy.cs`): a card repurposed into
+  (`backend/Features/Runner/ContinueModeGuardPolicy.cs`): a card repurposed into
   a concept card must not silently re-run in concept mode against an
   implementation prompt, do no implementation, and escalate with no useful
   work (AGT-2795). The caller bypasses the guard by echoing the card's current

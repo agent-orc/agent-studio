@@ -10,7 +10,7 @@ public sealed class BatchGatePilotIsolationRetryTests : BatchGatePilotServiceTes
     public BatchGatePilotIsolationRetryTests()
     {
         // Transition failures reopen real files; none simulates kernel or power loss.
-        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+        AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
     }
 
     [Fact]

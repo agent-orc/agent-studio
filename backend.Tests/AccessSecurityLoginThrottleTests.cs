@@ -630,7 +630,7 @@ public sealed class AccessSecurityLoginThrottleTests : IDisposable
         Func<string, string, bool>? verifyPassword = null, bool productionHash = false)
     {
         // State files stay atomic; these cases do not simulate power loss.
-        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+        AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         var values = new Dictionary<string, string?> { ["TaskRepository"] = _root };
         if (overrides is not null)
             foreach (var (key, value) in overrides) values[key] = value;
