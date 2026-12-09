@@ -157,16 +157,37 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
         await ExpectRefusal(client, bearer, workload, "workload-lease-invalid");
     }
 
-    [Fact]
-    public async Task Production_needs_a_matching_persisted_approval_and_deploy_host()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Production_needs_a_matching_persisted_approval_and_deploy_host(bool federated)
     {
-        using var factory = Factory();
+        const string prefix = "WorkloadIdentity:Targets:" + Target + ":";
+        var config = federated ? new Dictionary<string, string?>
+        {
+            [prefix + "CredentialMode"] = "federated",
+            [prefix + "Kind"] = "kubernetes",
+            [prefix + "Project"] = Project,
+            [prefix + "Environment"] = "prod",
+            [prefix + "ClusterUrl"] = "https://cluster.test",
+            [prefix + "Namespace"] = "apps",
+            [prefix + "Deployment"] = "workload",
+            [prefix + "Container"] = "web",
+            [prefix + "DeployAudience"] = Audience,
+            [prefix + "Audiences:1"] = "urn:fixture:alternate",
+            ["WorkloadIdentity:Targets:other:Audiences:1"] = Audience
+        } : null;
+        using var factory = Factory(extra: config);
         using var client = Client(factory);
         var (host, bearer) = Enroll(factory, "deploy-host", [RunnerScopes.Deploy]);
         var (_, other) = Enroll(factory, "different-host", [RunnerScopes.Deploy]);
         var now = _clock.GetUtcNow().UtcDateTime;
-        var job = new DeployJob("job-fixture", Project, "prod", host, "artifact", "static", "fixture", null,
-            [], 0, null, "claimed", now, now, Guid.NewGuid().ToString("N"), Claims: 1, EnvironmentKind: "production");
+        var job = new DeployJob("job-fixture", Project, "prod", host, "artifact", "container", "fixture", null,
+            [], 0, null, "claimed", now, now, Guid.NewGuid().ToString("N"), Claims: 1, EnvironmentKind: "production")
+        {
+            FederationTarget = federated ? DeployFederationSettings.Read(factory.Services
+                .GetRequiredService<IConfiguration>().GetSection(prefix.TrimEnd(':'))) : null
+        };
         var directory = Directory.CreateDirectory(Path.Combine(Workspace, "deployments"));
         File.WriteAllText(Path.Combine(directory.FullName, $"{Project}.json"),
             JsonSerializer.Serialize(new { jobs = new[] { job } }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
@@ -185,6 +206,12 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
         await ExpectRefusal(client, bearer, workload, "production-approval-required");
         deploy.SaveDeployments(Project, [approval]);
         await ExpectRefusal(client, other, workload, "workload-identity-denied");
+        if (federated)
+        {
+            await ExpectRefusal(client, bearer, workload, "target-workload-mismatch", audience: "urn:fixture:alternate");
+            await ExpectRefusal(client, bearer, workload, "target-workload-mismatch", target: "other");
+            await ExpectRefusal(client, bearer, new { kind = "host" }, "target-workload-mismatch");
+        }
         var token = await Issue(client, bearer, workload);
         var jwt = Verify(token, await client.GetStringAsync(JwksPath));
         Assert.Equal($"spiffe://inst-fixture.agent-studio.internal/deploy/{Project}/prod", jwt.Subject);
@@ -416,7 +443,13 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
     {
         SeedCard();
         using var remote = new ProbeTarget();
-        using var factory = Factory(publicHost: "studio.example", probe: remote, local: true);
+        using var factory = Factory(publicHost: "studio.example", probe: remote, local: true, extra: new()
+        {
+            ["WorkloadIdentity:Targets:stored:Project"] = Project,
+            ["WorkloadIdentity:Targets:stored:Environment"] = "stage",
+            ["WorkloadIdentity:Targets:stored:Kind"] = "aws",
+            ["WorkloadIdentity:Targets:stored:Audiences:0"] = Audience
+        });
         using var client = Client(factory);
         _ = Enroll(factory, "fixture-host");
         var project = IssuerProject(factory);
@@ -430,6 +463,9 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
         Assert.Equal("prod", row.GetProperty("environment").GetString());
         Assert.Equal($"spiffe://studio.example/deploy/{project}/prod", row.GetProperty("subject").GetString());
         Assert.True(row.GetProperty("probeConfigured").GetBoolean());
+        var fallback = Assert.Single(body.RootElement.EnumerateArray(), entry => entry.GetProperty("id").GetString() == "stored");
+        Assert.Equal("stored-secret", fallback.GetProperty("credentialMode").GetString());
+        Assert.Equal("long-lived", fallback.GetProperty("credentialLifetime").GetString());
         var inline = Assert.Single(row.GetProperty("setup").EnumerateArray(),
             block => block.GetProperty("label").GetString() == "Inline JWKS");
         Assert.Equal(await client.GetStringAsync(JwksPath), inline.GetProperty("text").GetString());
@@ -567,7 +603,8 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
 
     private WebApplicationFactory<Program> Factory(string? publicHost = null, string? keyFile = null,
         string? installationId = "fixture", string? auditPath = null, string? publicationDirectory = null,
-        ProbeTarget? probe = null, bool local = false, Dictionary<string, string?>? ssh = null)
+        ProbeTarget? probe = null, bool local = false, Dictionary<string, string?>? ssh = null,
+        Dictionary<string, string?>? extra = null)
         => new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
@@ -605,6 +642,7 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
                     ["WorkloadIdentity:Targets:other:Audiences:1"] = Audience
                 }));
             if (ssh is not null) builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(ssh));
+            if (extra is not null) builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(extra));
             if (Directory.Exists(ProjectPath))
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
                 {

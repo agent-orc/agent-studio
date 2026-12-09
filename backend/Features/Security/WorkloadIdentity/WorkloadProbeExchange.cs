@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Security;
 
@@ -11,8 +12,6 @@ internal sealed record WorkloadProbeResult(bool Accepted, string Reason, int? Ta
 internal sealed class WorkloadProbeExchange(IHttpClientFactory clients)
 {
     internal const string ClientName = "workload-identity-probe";
-    private const string ExchangeGrant = "urn:ietf:params:oauth:grant-type:token-exchange";
-    private const string JwtTokenType = "urn:ietf:params:oauth:token-type:jwt";
     private const string JwtBearerGrant = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
     // Match known vendor codes exactly. Details, messages, headers and unknown codes can echo submitted credentials.
@@ -71,26 +70,11 @@ internal sealed class WorkloadProbeExchange(IHttpClientFactory clients)
     private static HttpRequestMessage BuildRequest(WorkloadFederationTarget target, string token)
         => target.Kind switch
         {
-            WorkloadFederationKind.Aws => Form("https://sts.amazonaws.com/", new()
-            {
-                ["Action"] = "AssumeRoleWithWebIdentity", ["Version"] = "2011-06-15",
-                ["RoleArn"] = target.Get("RoleArn")!, ["RoleSessionName"] = "studio-federation-probe",
-                ["DurationSeconds"] = "900", ["WebIdentityToken"] = token
-            }),
-            WorkloadFederationKind.GoogleCloud => Form("https://sts.googleapis.com/v1/token", new()
-            {
-                ["grant_type"] = ExchangeGrant, ["subject_token_type"] = JwtTokenType, ["subject_token"] = token,
-                ["audience"] = target.Get("ProviderResource")!,
-                ["requested_token_type"] = "urn:ietf:params:oauth:token-type:access_token",
-                ["scope"] = "https://www.googleapis.com/auth/cloud-platform"
-            }),
-            WorkloadFederationKind.Azure => Form(
-                $"https://login.microsoftonline.com/{Guid.Parse(target.Get("TenantId")!):D}/oauth2/v2.0/token", new()
-                {
-                    ["grant_type"] = "client_credentials", ["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-                    ["client_assertion"] = token, ["client_id"] = Guid.Parse(target.Get("ClientId")!).ToString("D"),
-                    ["scope"] = target.Get("Scope") ?? "https://management.azure.com/.default"
-                }),
+            WorkloadFederationKind.Aws => WorkloadFederationRequests.Aws("sts.amazonaws.com", target.Get("RoleArn")!,
+                "studio-federation-probe", "900", token),
+            WorkloadFederationKind.GoogleCloud => WorkloadFederationRequests.Google(target.Get("ProviderResource")!, token),
+            WorkloadFederationKind.Azure => WorkloadFederationRequests.Azure(Guid.Parse(target.Get("TenantId")!),
+                Guid.Parse(target.Get("ClientId")!), target.Get("Scope") ?? "https://management.azure.com/.default", token),
             WorkloadFederationKind.Kubernetes => Cluster(target, token),
             WorkloadFederationKind.Anthropic => Json("https://api.anthropic.com/v1/oauth/token", new
             {
@@ -100,7 +84,8 @@ internal sealed class WorkloadProbeExchange(IHttpClientFactory clients)
             }),
             WorkloadFederationKind.OpenAI => Json("https://auth.openai.com/oauth/token", new
             {
-                grant_type = ExchangeGrant, subject_token_type = JwtTokenType, subject_token = token,
+                grant_type = WorkloadFederationRequests.ExchangeGrant, subject_token_type = WorkloadFederationRequests.JwtTokenType,
+                subject_token = token,
                 identity_provider_id = target.Get("IssuerId"), service_account_id = target.Get("ServiceAccountId")
             }),
             _ => throw new ArgumentOutOfRangeException(nameof(target))
@@ -119,9 +104,6 @@ internal sealed class WorkloadProbeExchange(IHttpClientFactory clients)
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return request;
     }
-
-    private static HttpRequestMessage Form(string url, Dictionary<string, string> fields)
-        => new(HttpMethod.Post, url) { Content = new FormUrlEncodedContent(fields) };
 
     private static HttpRequestMessage Json(string url, object payload)
         => new(HttpMethod.Post, url)

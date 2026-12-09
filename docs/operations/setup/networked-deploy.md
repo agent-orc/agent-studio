@@ -826,8 +826,46 @@ it while the lease is live. Studio clears the two credential fields on
 submission. A runner can call the same probe over its authenticated
 connection using the [probe HTTP contract](../security/overview.md#workload-identity-publication-and-trust-setup-wi-3).
 Studio reports the target's acceptance or safe refusal code. It does not
-show the returned credential. Leave the existing deploy or model credential
-in service until the adapter has been migrated and verified in WI-4 or WI-6.
+show the returned credential. Keep existing credentials in service until the replacement has been
+verified against the target.
+
+## Federated deploy targets
+
+Use the [issuer and trust setup above](#publish-workload-identity-metadata-and-configure-target-trust).
+Install the updated Studio backend and deploy runner before enabling the
+mode. Use a standard, non-edge container environment with an enrolled deploy
+host and an immutable registry image. A schema 2 environment must declare a
+single container step. In federated mode Studio uses that step's release image
+and health check with the configured provider target. The adapter updates an existing service
+or Deployment. Provision its runtime variables, secret references, registry
+access and other settings on the target first. The adapter preserves those
+settings during image updates. Existing Studio deploy-time secret delivery
+continues on its existing paths. A federated job with host-only app settings,
+Studio-managed telemetry, or a stop request reports
+`federation-workload-unsupported`.
+
+Set `CredentialMode: federated` under `WorkloadIdentity:Targets:<target>`
+alongside `Kind`, `Project`, and `Environment`. Configure one federated
+target per project and environment. Set `DeployAudience` to an exact value
+from `Audiences` when the list has more than one distinct audience. A single
+audience is used by default. Change settings with the deploy queue drained.
+A job that already received a federated claim keeps that target when
+reclaimed. Existing targets default to `stored-secret` and keep their
+long-lived inventory warnings. Use stored credentials when the target
+requires them.
+
+| Kind | Deploy settings and target permissions |
+|---|---|
+| `aws` | Set `RoleArn`, `Region`, `ClusterName`, `ClusterUrl`, `Namespace`, `Deployment`, and `Container`. Use the AWS commercial partition. Add the IAM role to the EKS cluster through an access entry. Grant its identity read and patch permissions on the named Deployment. Install the cluster CA in the runner's trusted certificate store when needed. |
+| `google-cloud` | Set `ProviderResource`, `CloudServiceAccount`, `CloudProject`, `Region`, and `CloudService`. Set `Container` when the Cloud Run service has more than one container. Allow the federated principal to impersonate the service account. Grant the account access to read and update the service and read the rollout operation, plus the required authority to act as the service's runtime identity. |
+| `azure` | Set `TenantId`, `ClientId`, `Scope`, `ClusterUrl`, `Namespace`, `Deployment`, and `Container`. Use the Entra-enabled AKS API server's resource scope ending in `/.default`. Configure the app's access token lifetime to at most 60 minutes and grant its service principal read and patch permissions on the Deployment. |
+| `kubernetes` | Set `ClusterUrl`, `Namespace`, `Deployment`, and `Container`. Configure the API server's Studio issuer, audience and exact SPIFFE subject from the generated trust setup. Grant the subject read and patch permissions on the named Deployment. Install the cluster CA in the runner's trusted certificate store when needed. |
+
+Keep the runner clock synchronized. Configure a health URL for Kubernetes
+targets when Studio should verify application health after the Deployment
+accepts the image update. Cloud Run waits for its rollout operation before
+checking health. A provider refusal is shown as a typed deploy failure. Use
+the provider's own audit tools to diagnose its trust rule or permissions.
 
 ## SSH deploy certificates
 

@@ -15,6 +15,10 @@
       <dt>Issuer</dt><dd>{{ target.issuer }}</dd>
       <dt>Subject</dt><dd>{{ target.subject }}</dd>
       <dt>Audience</dt><dd>{{ target.audience }}</dd>
+      @if (target.credentialMode && target.credentialLifetime) {
+        <dt>Deploy credential</dt>
+        <dd>{{ target.credentialMode === 'federated' ? 'Federated' : 'Stored secret' }} ({{ target.credentialLifetime }})</dd>
+      }
     </dl>
 
     @for (block of target.setup; track block.label) {

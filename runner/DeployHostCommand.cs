@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Secrets;
+using AgentRunner.DeployAdapters;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -18,7 +19,7 @@ public static class DeployHostCommand
     private sealed class ImageUnavailableException(string image, Exception cause) :
         Exception($"Release image unavailable: {image}. Check registry identity and digest replication.", cause);
     private sealed record Claim(string HostId, string? RunbookCapability, HostBinaryIdentity HostBinary,
-        string SshCredentialCapability);
+        string SshCredentialCapability, string FederatedDeployCapability);
     private sealed record Job(string Id, string Project, string EnvironmentId, string HostId,
         string Artifact, string Template, string Destination, string? HealthUrl,
         string[] SecretRefs, int ContainerPort, string? PreviousArtifact, string Status, string LeaseToken,
@@ -42,6 +43,8 @@ public static class DeployHostCommand
         public string[] BuildCommands { get; init; } = [];
         public ProjectDeployStep[] SshSteps { get; init; } = [];
         public string? SshCredentialMode { get; init; }
+        public string? CredentialMode { get; init; }
+        public FederatedDeployTarget? FederationTarget { get; init; }
         public ProjectVariableDefinition[] Variables { get; init; } = [];
         public ProjectArtifactDefinition[] Artifacts { get; init; } = [];
         public JobTelemetry? Telemetry { get; init; }
@@ -61,7 +64,8 @@ public static class DeployHostCommand
         HttpClient? transport = null, SshDeployExecutor? sshExecutor = null,
         Func<string, CancellationToken, Task<bool>>? checkHealth = null, TimeProvider? clock = null,
         IPreviewRunZone? previewZone = null, string? runbookRoot = null,
-        Func<string, IReadOnlyList<string>, CancellationToken, Task>? runCommand = null)
+        Func<string, IReadOnlyList<string>, CancellationToken, Task>? runCommand = null,
+        HttpClient? targetTransport = null)
     {
         if (args.Length < 4 || args.Length > 5)
         {
@@ -69,12 +73,13 @@ public static class DeployHostCommand
             return 2;
         }
         var token = (await File.ReadAllTextAsync(args[2], cancellationToken)).Trim();
-        using var client = transport ?? new HttpClient();
+        using var client = transport ?? new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
         client.BaseAddress ??= new Uri(args[0].TrimEnd('/') + "/");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var claimed = await client.PostAsJsonAsync("api/deploy/jobs/claim",
             new Claim(args[1], OperatingSystem.IsLinux() ? PortableScriptCapabilities.BoundRunbook : null,
-                RunnerReleaseIdentity.CurrentBinary, SshDeployCredentials.CertificateCapability), cancellationToken);
+                RunnerReleaseIdentity.CurrentBinary, SshDeployCredentials.CertificateCapability,
+                FederatedDeployCredentials.Capability), cancellationToken);
         if (claimed.StatusCode == System.Net.HttpStatusCode.Forbidden)
         {
             // F6: the refusal names the job's host and the credential's host; no step has run.
@@ -97,7 +102,9 @@ public static class DeployHostCommand
             leaseLost = true;
             lease.Cancel();
         }, lease.Token);
-        if (job.IsStop)
+        var federated = job.CredentialMode == FederatedDeployCredentials.Federated;
+        var federatedStep = federated && job.SshSteps is [var onlyStep] ? onlyStep : null;
+        if (job.IsStop && !federated)
         {
             var stopped = await StopEnvironment(client, job, lease.Token);
             lease.Cancel();
@@ -111,6 +118,16 @@ public static class DeployHostCommand
         string? screenshotBase64 = null;
         try
         {
+            if (job.CredentialMode is not (null or FederatedDeployCredentials.StoredSecret or FederatedDeployCredentials.Federated)
+                || (job.FederationTarget is not null) != federated)
+                throw new FederationFailure("federation-target-invalid");
+            var containerPlan = job.Template == "container" && job.SshSteps.Length == 0
+                || job.Template == "ssh-v2" && federatedStep is { Step: "container" };
+            if (federated && (job.IsStop || !containerPlan || job.Tenant is not null
+                || job.Kind != "standard" || job.RunbookName is not null
+                || job.SecretRefs.Length != 0 || job.SecretVariableRefs.Count != 0 || job.ResolvedVariables.Count != 0
+                || job.Telemetry is not null))
+                throw new FederationFailure("federation-workload-unsupported");
             if (job.RetryStep is null && job.RunbookName is null)
             {
                 if (job.MissingSecretRefs is { Length: > 0 })
@@ -171,7 +188,12 @@ public static class DeployHostCommand
             }
             else
             {
-                if (job.RetryStep is null && job.SshSteps.Length > 0)
+                if (federated && job.RetryStep is null)
+                {
+                    await FederatedDeployExecutor.DeployAsync(client, targetTransport, clock ?? TimeProvider.System,
+                        job.FederationTarget, job.Project, job.Id, job.LeaseToken, job.Artifact, lease.Token);
+                }
+                else if (job.RetryStep is null && job.SshSteps.Length > 0)
                 {
                     var executor = sshExecutor ?? new SshDeployExecutor();
                     using var certificate = job.SshCredentialMode switch
@@ -240,14 +262,22 @@ public static class DeployHostCommand
                 }
                 else if (job.RetryStep is not "health") throw new InvalidOperationException("Unknown template or retry step.");
                 evidence = "health-http-failed";
-                var healthUrl = job.SshSteps.Length > 0 && job.RetryStep is null ? null : job.HealthUrl;
+                var healthUrl = federated ? federatedStep?.HealthUrl ?? job.HealthUrl
+                    : job.SshSteps.Length > 0 && job.RetryStep is null ? null : job.HealthUrl;
                 using var healthLimit = CancellationTokenSource.CreateLinkedTokenSource(lease.Token);
                 using var legacyTimeout = (clock ?? TimeProvider.System).CreateTimer(_ => healthLimit.Cancel(), null,
-                    TimeSpan.FromSeconds(60), Timeout.InfiniteTimeSpan);
+                    TimeSpan.FromSeconds(federatedStep?.HealthTimeoutSeconds ?? 60), Timeout.InfiniteTimeSpan);
                 try { healthy = healthUrl is null || await (checkHealth ?? CheckHealth)(healthUrl, healthLimit.Token); }
                 catch (OperationCanceledException) when (!lease.IsCancellationRequested) { healthy = false; }
                 if (healthy) evidence = "health-ok";
+                if (federatedStep is not null)
+                    stepResults.Add(new { name = "deploy[0]:container", succeeded = healthy });
             }
+        }
+        catch (FederationFailure failure)
+        {
+            evidence = failure.Code;
+            Console.Error.WriteLine($"Deploy job {job.Id} failed: {evidence}");
         }
         catch (RetryableRegistryException)
         {
