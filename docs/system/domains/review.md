@@ -325,6 +325,10 @@ an automatic preparation round whose prompt names the full immutable result
 ref and exact plan commit. Git and workspace preparation remain platform-owned;
 the run resolves content conflicts and submits the prepared delivery. The skew
 attempt runs no review commands and spends no review infrastructure retry.
+Settlement keeps the `DeliveryPredatesReviewPlan` outcome and the worker's
+missing-file message even if the frozen plan contains required tests. Those
+tests run when the prepared delivery reaches review. The established required
+test evidence checks still apply to that review.
 A shell exit 127 with no such Git-tree skew remains
 `ReviewInfra/ToolUnavailable` when the host lacks the declared binary. A delivery
 that contains the file runs its plan as before.
@@ -1591,11 +1595,10 @@ budget.
   subject re-proves that repository's read key on the next advertisement
   instead of reporting a `repository-access` failure, so a bad token pauses
   only that repository, not the executor for every project.
-- **Executor profile.** `RUNNER_REVIEW_GIT_CREDENTIALS_FILE` holds one
-  read-only, repository-scoped `https://` credential per line
-  (`runner/ReviewRepositoryCredentials.cs`). The review daemon registers and
-  advertises one read key per line and passes only the file path to the
-  detached worker.
+- **Executor profile.** The enrolled review role reads its current broker-issued
+  store beneath `RUNNER_STATE_DIR/github-app/review/`. The detached spec carries
+  the state directory and enrolled-route flag. Older detached specs default to
+  the managed store. Explicit local-profile specs can use local setup credentials.
 - **Credential boundary.** `RemoteReviewWorkspace` hands the credential only to
   the git clone and fetch child processes (`CredentialedGitArguments`,
   `CredentialedGitEnvironment`). Inherited helpers, the attempt's global
@@ -1975,6 +1978,16 @@ summary, evidence checked, missing, and classification. The last complete
 marker wins. Within that marker the first value for a key is canonical;
 duplicates are preserved as detail and classified `malformed: duplicate-key`,
 so a repeated `summary` cannot silently replace the original conclusion.
+
+`AspectVerdictMarkerParser.NormalizeStatusToken` maps case-insensitive
+`pass`, `concerns` or `concern`, and `block` or `blocked` to the canonical
+report values `pass`, `concerns`, and `block`. A token can be quoted or bold.
+A comma followed by a field assignment ends the status token. Comma-delimited
+`summary`, `classification`, `evidence_checked`, and `missing` values
+supply fields absent from the semicolon form. Other status tokens, including
+literal template placeholders, make the marker unparseable. The remote
+runner reports `concerns` with classification `review:unparseable` and
+includes the raw status in the summary.
 
 `contracts/TaskServer.Contracts/ReviewContracts.cs` owns the shared
 `ReviewVerdictCitationPolicy`. A semantic block without both meaningful
@@ -2643,6 +2656,15 @@ diff unchanged. The review retry scheduler and the settings-edit replan diff
 the Result-SHA against the integration ref directly, so all three freeze the
 same no-change decision. The replan no longer diffs the result ref, which
 usually exists only under `refs/remotes/origin` in the Studio checkout.
+
+When a card delivers again with an empty round or a clean merge of the
+integration branch, the current integration diff can be empty because it
+already contains the card's changes. If a prior settled review supplies a
+non-empty range for that same work, Remote Review selects the build and
+affected tests from those paths using the current integration branch's
+verification plan. The per-card gate runs again even when batch deferral is
+enabled. Earlier agent verdicts can still carry over under the existing
+rules.
 
 The operator decision stream reports one installation-wide
 `review-retry.scheduler-stalled` fact when a scheduled retry is more than two

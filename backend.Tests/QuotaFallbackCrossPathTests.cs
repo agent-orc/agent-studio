@@ -12,8 +12,8 @@ using Xunit;
 
 using Contract = AgentStudio.TaskServer.Contracts;
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RClaim = Runner::AgentRunner.RunnerClaimRequest;
-using RClaimStatus = Runner::AgentRunner.RunnerClaimStatus;
+using RClaim = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimRequest;
+using RClaimStatus = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimStatus;
 using ROptions = Runner::AgentRunner.RunnerOptions;
 
 namespace AgentStudio.Tests;
@@ -588,7 +588,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
 
     // ── helpers, mirroring RemoteRunnerEndToEndTests' conventions ───────────────
 
-    private static async Task<Runner::AgentRunner.RunnerClaimResponse> ClaimWithSuccessfulPreflightAsync(
+    private static async Task<AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimResponse> ClaimWithSuccessfulPreflightAsync(
         RClient client,
         RClaim request)
     {
@@ -600,7 +600,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
 
         return await client.ClaimAsync(request with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 offered.ProjectId!, offered.RegistrationFingerprint!, true,
                 "clone/fetch URLs match registration; write probe succeeded",
                 DateTime.UtcNow, offered.RepositoryUrl!, offered.RepositoryUrl!),

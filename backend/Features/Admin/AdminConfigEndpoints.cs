@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Admin;
 
@@ -141,11 +142,6 @@ public static class AdminConfigEndpoints
             return Results.Ok(new { apply, count = entries.Count, entries });
         });
     }
-}
-
-public sealed class UpdateOrchestratorConfigRequest
-{
-    public Dictionary<string, JsonElement>? Values { get; set; }
 }
 
 public sealed class SavePromptOverrideRequest

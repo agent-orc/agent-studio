@@ -17,7 +17,8 @@ public static class DeployHostCommand
     private sealed class RetryableRegistryException : Exception;
     private sealed class ImageUnavailableException(string image, Exception cause) :
         Exception($"Release image unavailable: {image}. Check registry identity and digest replication.", cause);
-    private sealed record Claim(string HostId, string? RunbookCapability, HostBinaryIdentity HostBinary);
+    private sealed record Claim(string HostId, string? RunbookCapability, HostBinaryIdentity HostBinary,
+        string SshCredentialCapability);
     private sealed record Job(string Id, string Project, string EnvironmentId, string HostId,
         string Artifact, string Template, string Destination, string? HealthUrl,
         string[] SecretRefs, int ContainerPort, string? PreviousArtifact, string Status, string LeaseToken,
@@ -40,6 +41,7 @@ public static class DeployHostCommand
         public string? Address { get; init; }
         public string[] BuildCommands { get; init; } = [];
         public ProjectDeployStep[] SshSteps { get; init; } = [];
+        public string? SshCredentialMode { get; init; }
         public ProjectVariableDefinition[] Variables { get; init; } = [];
         public ProjectArtifactDefinition[] Artifacts { get; init; } = [];
         public JobTelemetry? Telemetry { get; init; }
@@ -72,7 +74,7 @@ public static class DeployHostCommand
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var claimed = await client.PostAsJsonAsync("api/deploy/jobs/claim",
             new Claim(args[1], OperatingSystem.IsLinux() ? PortableScriptCapabilities.BoundRunbook : null,
-                RunnerReleaseIdentity.CurrentBinary), cancellationToken);
+                RunnerReleaseIdentity.CurrentBinary, SshDeployCredentials.CertificateCapability), cancellationToken);
         if (claimed.StatusCode == System.Net.HttpStatusCode.Forbidden)
         {
             // F6: the refusal names the job's host and the credential's host; no step has run.
@@ -172,6 +174,13 @@ public static class DeployHostCommand
                 if (job.RetryStep is null && job.SshSteps.Length > 0)
                 {
                     var executor = sshExecutor ?? new SshDeployExecutor();
+                    using var certificate = job.SshCredentialMode switch
+                    {
+                        null or SshDeployCredentials.StoredKey => null,
+                        SshDeployCredentials.Certificate => new SshDeployCertificateSession(client,
+                            job.HostId, job.Project, job.Id, job.LeaseToken, clock ?? TimeProvider.System),
+                        _ => throw new InvalidOperationException("Unsupported SSH deploy credential mode."),
+                    };
                     for (var index = 0; index < job.SshSteps.Length; index++)
                     {
                         var step = job.SshSteps[index];
@@ -187,7 +196,7 @@ public static class DeployHostCommand
                                 message => AppendLog(client, job, name, message, lease.Token), lease.Token,
                                 bundlePath, job.Tenant is null ? null : "tenant-" + Convert.ToHexString(
                                     SHA256.HashData(Encoding.UTF8.GetBytes(job.Project + "|" + job.EnvironmentId + "|" + job.Tenant)))[..16]
-                                    .ToLowerInvariant());
+                                    .ToLowerInvariant(), certificate is null ? null : certificate.OptionsAsync);
                             if (step.HealthUrl is { } stepHealth)
                             {
                                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(lease.Token);

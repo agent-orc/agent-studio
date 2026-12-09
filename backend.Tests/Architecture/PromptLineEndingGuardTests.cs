@@ -32,7 +32,7 @@ public sealed partial class PromptLineEndingGuardTests
             ["backend/Features/Runner/PromptEnrichmentService.cs"] = ["RenderLaunchContext"],
             ["backend/Features/Runner/IntakeRunner.cs"] = ["RenderEnrichedContextMarkdown", "RenderConstraintMarkdown"],
             ["backend/Features/Runner/ReissuePromptExperiment.cs"] = ["BuildTreatmentFindings"],
-            ["backend/Features/Runner/ReviewDecisionOrchestrator.cs"] = ["BuildBranchDiffSummary", "BuildDiffSummary"],
+            ["backend/Features/Review/ReviewDecisionOrchestrator.cs"] = ["BuildBranchDiffSummary", "BuildDiffSummary"],
             ["backend/Features/Runner/OrchestratorChat.cs"] =
             [
                 "ResolveCommit", "AppendScopedPreamble", "AppendContextLedger", "AppendResolvedBlocks",
@@ -40,8 +40,8 @@ public sealed partial class PromptLineEndingGuardTests
             ],
             ["backend/Features/Runner/ProjectRunner.cs"] = ["AppendDocSnippet", "BuildReissueFindingsBlock", "WriteWorktreeBlockedGateItem"],
             ["backend/Features/Runner/UiIterationGate.cs"] = ["BuildAgentInstructions"],
-            ["backend/Features/Runner/ReviewEvidenceContext.cs"] = ["Render"],
-            ["backend/Features/Runner/RequirementAcceptanceScope.cs"] = ["Describe"],
+            ["backend/Features/Review/ReviewEvidenceContext.cs"] = ["Render"],
+            ["backend/Features/Review/RequirementAcceptanceScope.cs"] = ["Describe"],
             ["backend/Features/Runner/GlobalOrchestratorBootstrap.cs"] = ["BuildWatchedProjectsBlock", "BuildTaskSnapshotBlock"],
             ["backend/Features/Orchestrator/OrchestratorContextDigestService.cs"] = ["RenderDigest"],
             ["backend/Features/Orchestrator/OrchestratorTaskPromptContextComposer.cs"] = ["Compose"],

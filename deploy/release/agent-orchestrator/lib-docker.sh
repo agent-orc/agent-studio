@@ -324,6 +324,75 @@ release_images_present()
         && $DOCKER_BIN image inspect "$(engine_image):$tag" >/dev/null 2>&1
 }
 
+# Run only after success is recorded, with the active and retained tags.
+cleanup_release_images()
+(
+    active_tag=$1
+    rollback_tag=$2
+    extra_releases=${AGENT_ORCHESTRATOR_KEEP_EXTRA_RELEASES:-2}
+    case "$extra_releases" in
+        *[!0-9]*)
+            log "Skipping release image cleanup. AGENT_ORCHESTRATOR_KEEP_EXTRA_RELEASES must be a non-negative integer."
+            return 0 ;;
+    esac
+    if [ -z "$active_tag" ] || [ -z "$rollback_tag" ]; then
+        log "Skipping release image cleanup. The active or retained rollback tag is missing."
+        return 0
+    fi
+
+    if ! images=$(TZ=UTC "$DOCKER_BIN" image ls --no-trunc --format '{{.CreatedAt}}{{"\t"}}{{.Repository}}{{"\t"}}{{.Tag}}{{"\t"}}{{.ID}}'); then
+        log "Could not list local images. Skipping release image cleanup."
+        return 0
+    fi
+    if ! containers=$("$DOCKER_BIN" container ls --all --quiet); then
+        log "Could not list containers. Skipping release image cleanup."
+        return 0
+    fi
+    used_images=
+    if [ -n "$containers" ]; then
+        # Docker supplies whitespace-separated container IDs. Inspect even stopped containers.
+        # shellcheck disable=SC2086
+        if ! used_images=$("$DOCKER_BIN" container inspect --format '{{.Image}}' $containers); then
+            log "Could not inspect containers. Skipping release image cleanup."
+            return 0
+        fi
+    fi
+
+    # Rank distinct tags across the three repositories by image creation time.
+    tab=$(printf '\t')
+    if ! images=$(printf '%s\n' "$images" | LC_ALL=C sort -r); then
+        log "Could not order local images. Skipping release image cleanup."
+        return 0
+    fi
+    if ! candidates=$(printf '%s\n' "$images" | awk -F "$tab" \
+        -v active="$active_tag" -v rollback="$rollback_tag" \
+        -v extra="$extra_releases" -v used="$used_images" '
+        BEGIN {
+            count = split(used, ids, "\n")
+            for (i = 1; i <= count; i++) in_use[ids[i]] = 1
+            keep[active] = keep[rollback] = 1
+        }
+        $2 ~ /(^|\/)agent-studio-(api|orchestrator-engine|web)$/ &&
+            ($3 ~ /^v?[0-9]+\.[0-9]+\.[0-9]+$/ || $3 ~ /^sha-[0-9a-f]+$/) {
+            if (!($3 in keep)) {
+                keep[$3] = selected < extra
+                selected++
+            }
+            if (!keep[$3] && !($4 in in_use)) print $2 ":" $3
+        }'); then
+        log "Could not select old release images. Skipping release image cleanup."
+        return 0
+    fi
+
+    printf '%s\n' "$candidates" | while IFS= read -r ref; do
+        [ -n "$ref" ] || continue
+        # Keep Docker's conflict checks enabled and leave untagged parents alone.
+        if ! "$DOCKER_BIN" image rm --no-prune "$ref"; then
+            log "Could not remove release image $ref."
+        fi
+    done
+)
+
 # Records the running release under state keys with the given prefix.
 record_observed_release()
 {

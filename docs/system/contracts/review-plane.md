@@ -157,6 +157,13 @@ The file-backed endpoint has these durable and asynchronous parts:
    `AttemptAuthorityService.SettleReview`. The ReviewAttempt remains the sole
    verdict authority. A prepared journal without an accepted authority report
    grants no projection or integration authority.
+   A pre-verification `DeliveryPredatesReviewPlan` report with a frozen target,
+   an explanation and no command evidence or verdicts keeps its outcome and
+   explanation when the plan includes required tests. An accepted replay
+   retains its original settlement, including reports graded as infrastructure
+   before this rule was restored. When missing required results extend a
+   `ReviewInfra` report, settlement retains the worker's failure classification
+   and starts the summary with the worker's message.
    `RemoteReviewSettlementJournal.PrepareAndSettle` serializes journal write,
    settlement and release per attempt (reports for other attempts never wait): when the authority refuses the report (stale fence,
    superseded, subject mismatch, invalid replay) the journal is deleted in the
@@ -516,7 +523,7 @@ while the executor's current capability advertisement reports a fresh `ready`
 read proof for it. Both Task Server implementations apply this in the claim
 filter; an executor without the key receives `status=empty`,
 `reason=unclaimable-plan-requirements`, the key in `missingCapabilities`, and a
-message naming `RUNNER_REVIEW_GIT_CREDENTIALS_FILE`. The filter skips the
+message pointing to GitHub App coverage and the review host project binding. The filter skips the
 attempt before selection, so it is not leased (no fence, no claim event) and
 the next claimable attempt of any project is handed out on the same poll.
 Only a visibility or URL change between selection and hand-out reaches the

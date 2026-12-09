@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentRunner;
 
 /// <summary>
@@ -94,8 +96,8 @@ public sealed class LeaseHeartbeat
                         _lease.TaskKey, _lease.LeaseId, _lease.FencingToken, _options.RunnerId, _options.TtlSeconds,
                         _lease.AttemptId, _lease.AuthorityEpoch,
                         $"heartbeat:{_lease.AttemptId}:{Guid.NewGuid():N}",
-                        inventory,
-                        Volatile.Read(ref _startedPromptSha256));
+                        Inventory: inventory,
+                        StartedPromptSha256: Volatile.Read(ref _startedPromptSha256));
                     renewalAttempted = true;
                     using var renewal = CancellationTokenSource.CreateLinkedTokenSource(stopRun.Token, shutdown);
                     if (exactContainerAuthority)
