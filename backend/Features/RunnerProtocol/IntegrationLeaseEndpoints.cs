@@ -1,6 +1,6 @@
 
 
-namespace AgentStudio.Tasks;
+namespace AgentStudio.RunnerProtocol;
 
 /// <summary>
 /// Task Server integration-lease API. Remote runners use this before mutating a

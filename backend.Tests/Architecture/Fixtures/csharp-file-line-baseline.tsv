@@ -16,7 +16,7 @@ backend/Features/Runner/OrchestratorChat.cs	2133
 backend/Features/Runner/ProjectRunner.cs	11165
 backend/Features/Runner/TaskRunnerService.cs	2120
 backend/Features/Security/AccessSecurityMiddleware.cs	2103
-backend/Features/Tasks/LeaseEndpoints.cs	4330
+backend/Features/RunnerProtocol/LeaseEndpoints.cs	4332
 backend/Features/Tasks/TaskCrudEndpoints.cs	2344
 backend/Features/Tasks/TaskIndexCache.cs	2142
 backend/Features/Tasks/TaskIntegrationStatusService.cs	2150

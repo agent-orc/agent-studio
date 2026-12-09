@@ -2265,7 +2265,7 @@ if (SecurityProfiles.IsLocal(app.Configuration)) app.UseCors();
 // credential. Local development retains the legacy attribution middleware.
 app.UseOperatorListener();
 app.UseAccessSecurity();
-app.UseMiddleware<AgentStudio.Diagnostics.ArtifactRequestLimitMiddleware>();
+app.UseMiddleware<ArtifactRequestLimitMiddleware>();
 
 // The local profile's X-Client-Id registration boundary rejects mutations from
 // unregistered identities and stamps lastSeenAt on known ones. This is local

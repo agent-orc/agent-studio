@@ -121,6 +121,7 @@
     <Using Include="AgentStudio.RegressionRadar" />
     <Using Include="AgentStudio.Review" />
     <Using Include="AgentStudio.Runner" />
+    <Using Include="AgentStudio.RunnerProtocol" />
     <Using Include="AgentStudio.Runtime" />
     <Using Include="AgentStudio.Security" />
     <Using Include="AgentStudio.Shared" />
