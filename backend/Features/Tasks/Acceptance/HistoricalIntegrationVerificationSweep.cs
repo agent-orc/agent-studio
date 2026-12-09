@@ -104,7 +104,7 @@ public static class TaskIntegrationRecordDetector
                 StringComparison.Ordinal))
             .Where(item => !string.Equals(
                 item.Details?.GetValueOrDefault("stage"),
-                AgentStudio.Pipeline.RemoteDeliveryIntegrationCoordinator.PreHumanReviewStage,
+                AgentStudio.Integration.RemoteDeliveryIntegrationCoordinator.PreHumanReviewStage,
                 StringComparison.Ordinal))
             .OrderByDescending(item => item.Ts)
             .FirstOrDefault();

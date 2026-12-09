@@ -1763,7 +1763,7 @@ public sealed class TaskIntegrationStatusService
                     Route.Action: GateFailureRouteAction.ParkUndecidable, DeliverySha: not null }
                     && string.Equals(previous.DeliverySha, ReviewSubjectStore.Read(job.FolderPath)?.ResultSha,
                         StringComparison.OrdinalIgnoreCase);
-                if ((triage.CanReplayEvidence || (triage.Class == Pipeline.GateFailureClasses.Undecidable && repeatsRetryablePark))
+                if ((triage.CanReplayEvidence || (triage.Class == Gates.GateFailureClasses.Undecidable && repeatsRetryablePark))
                     && AcceptedIntegrationFailurePolicy.Classify(step.Status, step.Verdict, triage.ReasonLine,
                         step.VerdictSummary, AcceptedIntegrationFailureCodes.GateEvidenceUndecidable) is { } evidenceFailure)
                     mergeFailure = evidenceFailure;

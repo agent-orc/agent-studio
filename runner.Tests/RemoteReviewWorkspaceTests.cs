@@ -1,7 +1,7 @@
 using System.Text.Json;
 using AgentRunner;
 using AgentStudio.OrchestrationDecisions;
-using AgentStudio.Pipeline;
+using AgentStudio.Gates;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Xunit;
@@ -834,7 +834,7 @@ public sealed partial class RemoteReviewWorkspaceTests : IDisposable
         string[] running = ["AgentStudio.Tests.IamHandlerAccessTests.Project_viewer_cannot_read_workspace_quota_auto_review_or_host_state"];
         const string output = """
             [UnobservedTaskException] System.ObjectDisposedException: Cannot access a disposed object.
-               at AgentStudio.Pipeline.BatchGatePilotService.ConfiguredGateSlots()
+               at AgentStudio.Gates.BatchGatePilotService.ConfiguredGateSlots()
             The active test run was aborted. Reason: Test host process crashed
             Test Run Aborted. The active Test Run was aborted because the host process exited unexpectedly.
             Total tests: Unknown

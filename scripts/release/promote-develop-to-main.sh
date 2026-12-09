@@ -4,7 +4,7 @@
 # This is not a worker-run Git step. Run it from a clean checkout whose HEAD is
 # the fetched origin/develop tip. It fixes that exact commit as the candidate,
 # runs the mandatory full gate in a temporary worktree, rechecks remote
-# ancestry, then atomically pushes main and an annotated release marker. With
+# ancestry, then atomically pushes main and a signed release marker. With
 # --release-dir it then packages the release from the same gated worktree, so a
 # deploy needs no second full gate for that SHA.
 
@@ -20,7 +20,7 @@ Options:
   --dry-run                         Prepare and inspect the candidate; do not gate or push (default).
   --execute                         Run the full gate and atomically push main plus the release tag.
   --required-ancestor <sha>         Require this commit to be reachable from origin/develop.
-  --tag <release/name>              Annotated marker name (default: release/<UTC timestamp>).
+  --tag <release/name>              Signed marker name (default: release/<UTC timestamp>).
   --version-tag <vX.Y.Z>             Also create the version tag for the candidate VERSION in the atomic push.
   --evidence-dir <directory>        Durable output directory for manifest, logs, and record.
   --release-dir <directory>         After a passed gate and a verified push, write the release
@@ -42,6 +42,8 @@ Options:
 Environment:
   PROMOTION_GIT_URL                 Explicit public GitHub HTTPS repository (default: Agent Studio).
   PROMOTION_APP_TOKEN_COMMAND       Absolute path to the dedicated central App token issuer (execute only).
+  PROMOTION_TAG_SIGNING_KEY         Absolute path to the platform SSH tag signing key (execute only).
+  PROMOTION_TAG_ALLOWED_SIGNERS_FILE  Absolute path to the platform release signing allowlist.
   PROMOTION_TAGGER_NAME             Annotated tagger name (default: Agent Studio Promotion).
   PROMOTION_TAGGER_EMAIL            Annotated tagger email (default: promotion@agent-studio.invalid).
   ATP_API                           Backend base URL for --project (default: http://127.0.0.1:5031).
@@ -154,6 +156,15 @@ while (($#)); do
       ;;
   esac
 done
+
+if [[ "$mode" == execute ]]; then
+  for setting in PROMOTION_TAG_SIGNING_KEY PROMOTION_TAG_ALLOWED_SIGNERS_FILE; do
+    if [[ "${!setting:-}" != /* || ! -r "${!setting}" ]]; then
+      printf '%s\n' "Set $setting to an absolute, readable file." >&2
+      exit 2
+    fi
+  done
+fi
 
 if [[ -n "$deploy_token_file" ]]; then
   [[ -n "$project" ]] || { printf '%s\n' 'Deploy handoff requires --project.' >&2; exit 2; }
@@ -527,7 +538,8 @@ if [[ -n "$project" && -n "$deploy_token_file" ]]; then
 fi
 set +e
 env -u PROMOTION_APP_TOKEN_COMMAND -u PROMOTION_APP_KEY_FILE -u PROMOTION_APP_ID \
-  -u PROMOTION_APP_INSTALLATION_ID -u PROMOTION_APP_REPOSITORY \
+  -u PROMOTION_APP_INSTALLATION_ID -u PROMOTION_APP_REPOSITORY -u PROMOTION_TAG_SIGNING_KEY \
+  -u PROMOTION_CI_REVIEW_SIGNERS -u PROMOTION_CI_REVIEW_PRINCIPAL -u PROMOTION_CI_APPROVALS_DIR \
   AGENTSTUDIO_GATE_ARTIFACT_DIR="$evidence_dir" "$window_helper" --record "$gate_window_record" -- \
   "$gate_script" "${gate_args[@]}" 2>&1 \
   | tee "$evidence_dir/full-gate.log"
@@ -606,13 +618,15 @@ for ref in "${tag_refs[@]}"; do
   if git -C "$candidate_checkout" \
     -c user.name="$PROMOTION_TAGGER_NAME" \
     -c user.email="$PROMOTION_TAGGER_EMAIL" \
-    -c tag.gpgSign=false \
-    tag -a "${ref#refs/tags/}" -m "$tag_message" "$candidate_sha" \
+    -c gpg.format=ssh \
+    -c gpg.ssh.program=ssh-keygen \
+    -c user.signingKey="$PROMOTION_TAG_SIGNING_KEY" \
+    tag -s "${ref#refs/tags/}" -m "$tag_message" "$candidate_sha" \
     >> "$evidence_dir/tag.log" 2>&1; then
     tag_object=$(git -C "$candidate_checkout" rev-parse "$ref")
   else
     tag_rc=$?
-    tag_error="annotated tag creation failed with exit code $tag_rc: $(< "$evidence_dir/tag.log")"
+    tag_error="signed tag creation failed with exit code $tag_rc: $(< "$evidence_dir/tag.log")"
     log "$tag_error; main remains unchanged"
     write_record blocked-tag "$candidate_sha" "$gate_result" "$conflict_text" false "$tag_error"
     exit 6

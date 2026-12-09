@@ -2394,6 +2394,8 @@ scheduling (PT-3) read these records.
   current catalogue revision plus the fork's own changes, or moves a live
   catalogue activation to the current revision; adopting into a live
   activation needs a step-up. Refusals answer `{ error, message }`.
+  An operator token or session uses the separate [persona change request](../contracts/operator-api.md#list-and-change-workspace-personas)
+  route and applies the change only after the Owner approves that exact request.
 - **Steering build mandate (GP-D8 B).** Team lists Steering as inactive until
   an Owner activates it. Configure one target per workspace in the backend
   configuration under `Steering:Workspaces:<workspaceId>` with `ProjectId`,
