@@ -1103,6 +1103,7 @@ public sealed class ProviderAuthProbe
     private readonly TimeSpan _unknownLimitTtl;
     private readonly int _negativeConfirmations;
     private readonly Func<string, ProviderCredentialFreshness> _credentialFreshness;
+    private CancellationToken _backgroundRefreshStop;
     private ProviderAuthLauncher? _launcher;
     private Action<string>? _diagnosticLog;
     private readonly Dictionary<string, ProviderAuthCacheEntry> _observed =
@@ -1225,11 +1226,16 @@ public sealed class ProviderAuthProbe
     /// presence check only and is dropped.
     /// </summary>
     public void UseLauncher(ProviderAuthLauncher launcher, Action<string>? diagnosticLog = null)
+        => UseLauncher(launcher, diagnosticLog, CancellationToken.None);
+
+    internal void UseLauncher(ProviderAuthLauncher launcher, Action<string>? diagnosticLog,
+        CancellationToken backgroundRefreshStop)
     {
         ArgumentNullException.ThrowIfNull(launcher);
         lock (_sync)
         {
             _launcher = launcher;
+            _backgroundRefreshStop = backgroundRefreshStop;
             _diagnosticLog = diagnosticLog;
             _observed.Clear();
             _refreshInFlight.Clear();
@@ -1312,13 +1318,15 @@ public sealed class ProviderAuthProbe
             if (!forceRefresh && known is not null && _clock() - (known.LastAttemptAt ?? known.Status.ObservedAt) < _ttl)
                 return known.Status;
 
-            if (_launcher is not null && _refreshInFlight.Add(cliBinary))
+            var stop = _backgroundRefreshStop;
+            if (_launcher is not null && !stop.IsCancellationRequested && _refreshInFlight.Add(cliBinary))
             {
                 _ = Task.Run(async () =>
                 {
                     // A failed refresh must never take the daemon loop with it;
                     // ObserveAsync already turns every failure into a verdict.
-                    try { await RefreshAsync(cliBinary, CancellationToken.None); }
+                    try { await RefreshAsync(cliBinary, stop); }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
                     catch (Exception exception)
                     {
                         _diagnosticLog?.Invoke($"provider-auth refresh failed binary={cliBinary} error={exception.GetType().Name}");

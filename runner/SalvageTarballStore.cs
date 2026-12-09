@@ -35,8 +35,9 @@ internal static partial class SalvageTarballStore
     }
 
     /// <summary>Measure the whole directory and list the retention candidates.</summary>
-    public static SalvageTarballInventory Inventory(string root)
+    public static SalvageTarballInventory Inventory(string root, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var fullRoot = Path.GetFullPath(root);
         if (!Directory.Exists(fullRoot))
             return new SalvageTarballInventory(fullRoot, false, 0, 0, 0, null, null, []);
@@ -49,6 +50,7 @@ internal static partial class SalvageTarballStore
         var tarballs = new List<SalvageEntry>();
         foreach (var path in Directory.EnumerateFileSystemEntries(fullRoot))
         {
+            ct.ThrowIfCancellationRequested();
             FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
             count++;
             var modified = info.LastWriteTimeUtc;
@@ -63,7 +65,7 @@ internal static partial class SalvageTarballStore
             {
                 FileInfo file when isRegularFile => file.Length,
                 DirectoryInfo directory when (directory.Attributes & FileAttributes.ReparsePoint) == 0
-                    => DirectorySize(directory),
+                    => DirectorySize(directory, ct),
                 _ => 0,
             };
             size += entrySize;
@@ -116,18 +118,23 @@ internal static partial class SalvageTarballStore
         }
     }
 
-    private static long DirectorySize(DirectoryInfo directory)
+    private static long DirectorySize(DirectoryInfo directory, CancellationToken ct)
     {
         try
         {
-            return directory
-                .EnumerateFiles("*", new EnumerationOptions
-                {
-                    RecurseSubdirectories = true,
-                    IgnoreInaccessible = true,
-                    AttributesToSkip = FileAttributes.ReparsePoint,
-                })
-                .Sum(file => file.Length);
+            long bytes = 0;
+            var options = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+            };
+            foreach (var file in directory.EnumerateFiles("*", options))
+            {
+                ct.ThrowIfCancellationRequested();
+                bytes += file.Length;
+            }
+            return bytes;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
