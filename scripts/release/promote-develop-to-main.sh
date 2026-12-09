@@ -21,6 +21,7 @@ Options:
   --execute                         Run the full gate and atomically push main plus the release tag.
   --required-ancestor <sha>         Require this commit to be reachable from origin/develop.
   --tag <release/name>              Annotated marker name (default: release/<UTC timestamp>).
+  --version-tag <vX.Y.Z>             Also create the version tag for the candidate VERSION in the atomic push.
   --evidence-dir <directory>        Durable output directory for manifest, logs, and record.
   --release-dir <directory>         After a passed gate and a verified push, write the release
                                      package (release.tar.gz, release.sha256, full-gate.log) from
@@ -32,13 +33,15 @@ Options:
   --deploy-dockerfile <path>        Dockerfile within the gated checkout for that image.
   --deploy-artifact-store <dir>     Deprecated compatibility option; static bytes enter the built-in registry.
   --prefer-develop-conflicts        Deprecated compatibility option; exact-SHA promotion never merges.
-  --remote <name>                   Git remote (default: origin).
+  --remote <name>                   Local tracking ref namespace (default: origin).
   --project <name>                  Agent Studio project name. After a successful push, calls
                                      POST /api/git/branch-reclaim/promotion?project=<name> so branches
                                      for tasks now in main are reclaimed (AGT-2793). Omit to skip.
   -h, --help                        Show this help.
 
 Environment:
+  PROMOTION_GIT_URL                 Explicit public GitHub HTTPS repository (default: Agent Studio).
+  PROMOTION_APP_TOKEN_COMMAND       Absolute path to the dedicated central App token issuer (execute only).
   PROMOTION_TAGGER_NAME             Annotated tagger name (default: Agent Studio Promotion).
   PROMOTION_TAGGER_EMAIL            Annotated tagger email (default: promotion@agent-studio.invalid).
   ATP_API                           Backend base URL for --project (default: http://127.0.0.1:5031).
@@ -56,6 +59,8 @@ mode=dry-run
 remote=origin
 required_ancestor=
 tag_name=
+version_tag=
+release_url=${PROMOTION_GIT_URL:-https://github.com/agent-orc/agent-studio.git}
 evidence_dir=
 release_root=
 deploy_token_file="${DEPLOY_RELEASE_TOKEN_FILE:-}"
@@ -87,6 +92,11 @@ while (($#)); do
     --tag)
       (($# >= 2)) || { usage >&2; exit 2; }
       tag_name=$2
+      shift 2
+      ;;
+    --version-tag)
+      (($# >= 2)) && [[ "$2" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]] || { usage >&2; exit 2; }
+      version_tag=$2
       shift 2
       ;;
     --evidence-dir)
@@ -177,8 +187,13 @@ window_helper="$script_dir/release-gate-window.sh"
   printf 'Gate capacity window helper is missing or not executable: %s\n' "$window_helper" >&2
   exit 2
 }
-git -C "$repo" remote get-url "$remote" >/dev/null 2>&1 || {
-  printf 'Git remote does not exist: %s\n' "$remote" >&2
+release_git="$script_dir/release-git.sh"
+[[ "$release_url" =~ ^https://github[.]com/[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+[.]git$ ]] || {
+  printf 'Promotion requires an explicit GitHub HTTPS repository URL.\n' >&2
+  exit 2
+}
+git check-ref-format "refs/remotes/$remote/main" >/dev/null || {
+  printf 'Invalid tracking ref namespace: %s\n' "$remote" >&2
   exit 2
 }
 if [[ -n $(git -C "$repo" status --porcelain --untracked-files=all) ]]; then
@@ -186,7 +201,7 @@ if [[ -n $(git -C "$repo" status --porcelain --untracked-files=all) ]]; then
   exit 2
 fi
 
-git -C "$repo" fetch --prune --tags "$remote" \
+"$release_git" fetch-tags "$repo" "$release_url" \
   "+refs/heads/develop:refs/remotes/$remote/develop" \
   "+refs/heads/main:refs/remotes/$remote/main"
 
@@ -196,6 +211,13 @@ develop_sha=$(git -C "$repo" rev-parse "$develop_ref^{commit}")
 candidate_sha=$develop_sha
 main_sha=$(git -C "$repo" rev-parse "$main_ref^{commit}")
 operator_sha=$(git -C "$repo" rev-parse HEAD)
+if [[ -n "$version_tag" ]]; then
+  candidate_version=$(git -C "$repo" show "$candidate_sha:VERSION" | tr -d '\r\n')
+  [[ "$version_tag" == "v$candidate_version" ]] || {
+    printf 'Version tag %s does not match the candidate VERSION.\n' "$version_tag" >&2
+    exit 2
+  }
+fi
 
 if [[ "$operator_sha" != "$develop_sha" ]]; then
   printf 'Operator checkout HEAD must equal %s/develop. HEAD=%s develop=%s\n' \
@@ -289,9 +311,10 @@ write_record() {
   local conflicts=${4:-}
   local pushed=${5:-false}
   local error=${6:-}
-  local gate_blob
+  local gate_blob record_dir
   gate_blob=$(git -C "$repo" hash-object "$gate_script")
-  printf '{"schemaVersion":1,"status":"%s","mode":"%s","remote":"%s","developSha":"%s","previousMainSha":"%s","candidateSha":"%s","releaseTag":"%s","gateRunId":"%s","requiredAncestor":"%s","conflictPolicy":"%s","conflicts":"%s","gate":"%s","gateScriptBlob":"%s","atomicPush":%s,"error":"%s","releasePackage":%s%s,"createdAtUtc":"%s"}\n' \
+  record_dir=$(mktemp -d "$evidence_dir/.promotion-record.XXXXXX") || return
+  if ! printf '{"schemaVersion":1,"status":"%s","mode":"%s","remote":"%s","developSha":"%s","previousMainSha":"%s","candidateSha":"%s","releaseTag":"%s","versionTag":"%s","gateRunId":"%s","requiredAncestor":"%s","conflictPolicy":"%s","conflicts":"%s","gate":"%s","gateScriptBlob":"%s","atomicPush":%s,"error":"%s","releasePackage":%s%s,"createdAtUtc":"%s"}\n' \
     "$(json_escape "$status")" \
     "$(json_escape "$mode")" \
     "$(json_escape "$remote")" \
@@ -299,6 +322,7 @@ write_record() {
     "$(json_escape "$main_sha")" \
     "$(json_escape "$candidate_sha")" \
     "$(json_escape "$tag_name")" \
+    "$(json_escape "$version_tag")" \
     "$(json_escape "$tag_name")" \
     "$(json_escape "$required_ancestor")" \
     exact-sha \
@@ -310,7 +334,11 @@ write_record() {
     "$release_package_json" \
     "$(gate_window_json)" \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    > "$evidence_dir/promotion-record.json"
+    > "$record_dir/record.json" || ! mv -f -- "$record_dir/record.json" "$evidence_dir/promotion-record.json"; then
+    rm -rf -- "$record_dir"
+    return 1
+  fi
+  rmdir -- "$record_dir"
 }
 
 # null unless --release-dir was given and packaging was attempted after a
@@ -419,12 +447,19 @@ if [[ "$prefer_develop_conflicts" == 1 ]]; then
   log '--prefer-develop-conflicts is ignored because exact-SHA promotion does not create a merge commit'
 fi
 
-if git -C "$repo" show-ref --verify --quiet "refs/tags/$tag_name" \
-  || [[ -n $(git -C "$repo" ls-remote --tags "$remote" "refs/tags/$tag_name") ]]; then
-  log "release tag already exists: $tag_name"
-  write_record blocked-tag-collision '' not-run '' false
+tag_refs=("refs/tags/$tag_name")
+[[ -z "$version_tag" ]] || tag_refs+=("refs/tags/$version_tag")
+if ! existing_tags=$("$release_git" ls-remote "$repo" "$release_url" --refs "${tag_refs[@]}"); then
+  write_record blocked-remote-read "$candidate_sha" not-run '' false 'Could not check remote tag availability.'
   exit 3
 fi
+for ref in "${tag_refs[@]}"; do
+  if [[ -n "$existing_tags" ]] || git -C "$repo" show-ref --verify --quiet "$ref"; then
+    log "release tag collision for requested refs: ${tag_refs[*]}"
+    write_record blocked-tag-collision "$candidate_sha" not-run '' false
+    exit 3
+  fi
+done
 
 if [[ -n "$release_root" ]]; then
   if [[ "$mode" == dry-run ]]; then
@@ -491,7 +526,9 @@ if [[ -n "$project" && -n "$deploy_token_file" ]]; then
   gate_args+=(--project "$project" --verdict-api "$api" --token-file "$deploy_token_file")
 fi
 set +e
-AGENTSTUDIO_GATE_ARTIFACT_DIR="$evidence_dir" "$window_helper" --record "$gate_window_record" -- \
+env -u PROMOTION_APP_TOKEN_COMMAND -u PROMOTION_APP_KEY_FILE -u PROMOTION_APP_ID \
+  -u PROMOTION_APP_INSTALLATION_ID -u PROMOTION_APP_REPOSITORY \
+  AGENTSTUDIO_GATE_ARTIFACT_DIR="$evidence_dir" "$window_helper" --record "$gate_window_record" -- \
   "$gate_script" "${gate_args[@]}" 2>&1 \
   | tee "$evidence_dir/full-gate.log"
 gate_rc=${PIPESTATUS[0]}
@@ -533,9 +570,12 @@ if [[ "$gated_head" != "$candidate_sha" ]]; then
   exit 4
 fi
 
-git -C "$repo" fetch "$remote" \
+if ! "$release_git" fetch "$repo" "$release_url" \
   "+refs/heads/develop:refs/remotes/$remote/develop" \
-  "+refs/heads/main:refs/remotes/$remote/main"
+  "+refs/heads/main:refs/remotes/$remote/main"; then
+  write_record blocked-remote-read "$candidate_sha" "$gate_result" "$conflict_text" false 'Could not refresh remote branches.'
+  exit 5
+fi
 develop_after=$(git -C "$repo" rev-parse "$develop_ref^{commit}")
 main_after=$(git -C "$repo" rev-parse "$main_ref^{commit}")
 if ! git -C "$repo" merge-base --is-ancestor "$main_after" "$candidate_sha"; then
@@ -558,48 +598,64 @@ Candidate: $candidate_sha
 Full gate: passed
 Gate script blob: $(git -C "$repo" hash-object "$gate_script")
 Candidate policy: exact develop SHA"
-set +e
-git -C "$candidate_checkout" \
-  -c user.name="$PROMOTION_TAGGER_NAME" \
-  -c user.email="$PROMOTION_TAGGER_EMAIL" \
-  -c tag.gpgSign=false \
-  tag -a "$tag_name" -m "$tag_message" "$candidate_sha" \
-  > "$evidence_dir/tag.log" 2>&1
-tag_rc=$?
-set -e
-if ((tag_rc != 0)); then
-  tag_error="annotated tag creation failed with exit code $tag_rc"
-  if [[ -s "$evidence_dir/tag.log" ]]; then
-    tag_error+=": $(< "$evidence_dir/tag.log")"
+push_specs=("$candidate_sha:refs/heads/main")
+verification_refs=(refs/heads/main)
+expected_refs=("$candidate_sha"$'\t'refs/heads/main)
+: > "$evidence_dir/tag.log"
+for ref in "${tag_refs[@]}"; do
+  if git -C "$candidate_checkout" \
+    -c user.name="$PROMOTION_TAGGER_NAME" \
+    -c user.email="$PROMOTION_TAGGER_EMAIL" \
+    -c tag.gpgSign=false \
+    tag -a "${ref#refs/tags/}" -m "$tag_message" "$candidate_sha" \
+    >> "$evidence_dir/tag.log" 2>&1; then
+    tag_object=$(git -C "$candidate_checkout" rev-parse "$ref")
+  else
+    tag_rc=$?
+    tag_error="annotated tag creation failed with exit code $tag_rc: $(< "$evidence_dir/tag.log")"
+    log "$tag_error; main remains unchanged"
+    write_record blocked-tag "$candidate_sha" "$gate_result" "$conflict_text" false "$tag_error"
+    exit 6
   fi
-  log "$tag_error; main remains unchanged"
-  write_record blocked-tag "$candidate_sha" "$gate_result" "$conflict_text" false "$tag_error"
-  exit 6
-fi
+  push_specs+=("$tag_object:$ref")
+  verification_refs+=("$ref" "$ref^{}")
+  expected_refs+=("$tag_object"$'\t'"$ref" "$candidate_sha"$'\t'"$ref^{}")
+done
 
-set +e
-git -C "$candidate_checkout" push --atomic "$remote" \
-  "$candidate_sha:refs/heads/main" "refs/tags/$tag_name:refs/tags/$tag_name" \
-  > "$evidence_dir/push.log" 2>&1
-push_rc=$?
-set -e
-if ((push_rc != 0)); then
-  push_error="atomic main/tag push failed with exit code $push_rc"
-  if [[ -s "$evidence_dir/push.log" ]]; then
-    push_error+=": $(< "$evidence_dir/push.log")"
+expected_remote=$(printf '%s\n' "${expected_refs[@]}" | LC_ALL=C sort)
+previous_remote="$main_after"$'\t'refs/heads/main
+: > "$evidence_dir/push.log"
+for attempt in 1 2; do
+  push_rc=0
+  "$release_git" push "$candidate_checkout" "$release_url" "${push_specs[@]}" \
+    >> "$evidence_dir/push.log" 2>&1 || push_rc=$?
+
+  # A disconnected client can lose the acknowledgement after the transaction.
+  # Retry with a fresh token only when a read confirms the original ref state.
+  refs_rc=0
+  remote_refs=$("$release_git" ls-remote "$candidate_checkout" "$release_url" "${verification_refs[@]}") || refs_rc=$?
+  printf '%s\n' "$remote_refs" > "$evidence_dir/remote-refs.tsv"
+  if (( refs_rc == 0 )) && [[ $(printf '%s\n' "$remote_refs" | LC_ALL=C sort) == "$expected_remote" ]]; then
+    break
   fi
-  log "$push_error; remote main and tag remain unchanged"
-  write_record blocked-push "$candidate_sha" "$gate_result" "$conflict_text" false "$push_error"
-  exit 6
-fi
-
-remote_main=$(git -C "$candidate_checkout" ls-remote "$remote" refs/heads/main | awk 'NR == 1 { print $1 }')
-remote_tag=$(git -C "$candidate_checkout" ls-remote "$remote" "refs/tags/$tag_name^{}" | awk 'NR == 1 { print $1 }')
-if [[ "$remote_main" != "$candidate_sha" || "$remote_tag" != "$candidate_sha" ]]; then
-  log "remote verification failed: main=${remote_main:-missing} tag=${remote_tag:-missing}"
-  write_record pushed-verification-failed "$candidate_sha" "$gate_result" "$conflict_text" true
+  if (( push_rc != 0 && refs_rc == 0 )) && [[ "$remote_refs" == "$previous_remote" ]]; then
+    if (( attempt == 1 )); then
+      log 'atomic push did not advance remote refs; retrying with a fresh App token'
+      continue
+    fi
+    push_error="atomic main/tag push failed with exit code $push_rc: $(< "$evidence_dir/push.log")"
+    log "$push_error"
+    write_record blocked-push "$candidate_sha" "$gate_result" "$conflict_text" false "$push_error"
+    exit 6
+  fi
+  log 'remote verification failed; see remote-refs.tsv and push.log'
+  if (( push_rc == 0 )); then
+    write_record pushed-verification-failed "$candidate_sha" "$gate_result" "$conflict_text" true
+  else
+    write_record push-outcome-unknown "$candidate_sha" "$gate_result" "$conflict_text" null
+  fi
   exit 7
-fi
+done
 
 write_record promoted "$candidate_sha" "$gate_result" "$conflict_text" true
 log "promoted develop=$develop_sha to main=$candidate_sha with tag=$tag_name candidate=$candidate_sha"

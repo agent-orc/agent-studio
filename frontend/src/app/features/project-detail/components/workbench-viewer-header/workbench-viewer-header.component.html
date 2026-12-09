@@ -107,6 +107,13 @@
     {{ openDecisionCount() }} open
   </span>
 
+  @if (document().workbench.decisionEntries) {
+    <span class="viewer-head__decisions" data-testid="workbench-viewer-assumed-decisions"
+      [attr.aria-label]="(document().workbench.assumedDecisionCount ?? 0) + ' assumed decisions'">
+      {{ document().workbench.assumedDecisionCount ?? 0 }} assumed
+    </span>
+  }
+
   @if (!liveConnected()) {
     <span
       class="viewer-head__freshness"

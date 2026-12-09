@@ -30,8 +30,10 @@ def rendered_stack(env_file, generation=None, catalog_mode=True):
     return json.dumps({"services": {
         "api": {"environment": {"ServingGeneration__Requested": generation or env.get("STUDIO_SERVING_GENERATION"),
                                 "RuntimeCompatibility__ArtifactRoot": remote.CATALOG_MOUNT},
-                "volumes": [catalog]},
-        "frontend": {"volumes": [{"type": "bind", "read_only": True, "target": "/srv/retained",
+                "volumes": [catalog],
+                "image": f"{env.get('STUDIO_API_IMAGE_REPOSITORY')}@sha256:{env.get('STUDIO_API_DIGEST')}"},
+        "frontend": {"image": f"{env.get('STUDIO_WEB_IMAGE_REPOSITORY')}@sha256:{env.get('STUDIO_WEB_DIGEST')}",
+                     "volumes": [{"type": "bind", "read_only": True, "target": "/srv/retained",
                                   "source": str(Path(env["STUDIO_DATA_DIR"]) / "web-assets" / env[remote.WEB_ASSET_PATH])}]},
     }})
 
@@ -603,7 +605,7 @@ class HostAdapterTests(unittest.TestCase):
                 (bundle / f"chunk-{name}.js").write_text(name)
                 retain_fixture(live, bundle, name * 64)
             host = {"envFile": str(env), "composeDir": folder, "healthUrl": "http://fake/health"}
-            images = {"api": "repo/api", "web": "repo/web"}
+            images = {"api": "registry.example/api", "web": "registry.example/web"}
             mounted, web_release, api_release = live / "files", "c", "c"
             fail_frontend = True
             frontend_healthy = True
@@ -646,7 +648,8 @@ class HostAdapterTests(unittest.TestCase):
                         "apiImageId": "sha256:" + "c" * 64, "webImageId": "sha256:" + "c" * 64,
                         "gateSshHost": None, "workerPath": None}
             fence = {"owner": "deploy-d", "deadlineUtc": 150, "expiresUtc": 300, "previous": previous}
-            request = {"action": "rollback_server", "host": host, "settings": {"images": images},
+            request = {"action": "rollback_server", "host": host,
+                       "settings": {"images": images, "artifactRegistry": "registry.example"},
                        "fields": [json.dumps(previous), json.dumps(fence)]}
             with patch.object(remote, "verify_edge_proxy"), \
                     patch.object(remote.time, "time", return_value=200), \
@@ -794,9 +797,11 @@ class HostAdapterTests(unittest.TestCase):
             host = {"role": "server", "envFile": str(env), "engineEnvFile": str(engine),
                     "composeDir": str(root), "engineComposeDir": str(root), "healthUrl": "http://fake/health",
                     "gateSshHost": "new-gate", "composeProject": "agent-studio-website"}
-            settings = {"images": {"api": "repo/api", "web": "repo/web"}}
+            settings = {"artifactRegistry": "registry.example",
+                        "images": {"api": "registry.example/api", "web": "registry.example/web"}}
             request = {"host": host, "settings": settings, "fields": [], "action": "snapshot"}
-            old = {"api": "repo/api:old-tag", "frontend": "repo/web:old-tag"}
+            old = {"api": remote.LEGACY_GHCR_REPOSITORIES["api"] + ":old-tag",
+                   "frontend": remote.LEGACY_GHCR_REPOSITORIES["web"] + ":old-tag"}
             ids = {"api": "sha256:" + "c" * 64, "frontend": "sha256:" + "d" * 64}
             running_env = "LEGACY_SETTING=1"
 
@@ -809,9 +814,8 @@ class HostAdapterTests(unittest.TestCase):
                 if argv[:3] == ["docker", "image", "inspect"]:
                     if argv[-2] == "{{.Id}}":
                         return ids["api"] if argv[-1] == old["api"] else ids["frontend"]
-                    repository = "repo/api" if argv[-1] == ids["api"] else "repo/web"
-                    if argv[-1] in old.values():
-                        repository = "repo/api" if argv[-1] == old["api"] else "repo/web"
+                    repository = remote.LEGACY_GHCR_REPOSITORIES[
+                        "api" if argv[-1] in (ids["api"], old["api"]) else "web"]
                     return json.dumps([repository + "@sha256:" + "a" * 64])
                 if "org.opencontainers.image.revision" in argv[-2]:
                     return "a" * 40
@@ -832,7 +836,7 @@ class HostAdapterTests(unittest.TestCase):
             with patch.object(remote, "run", side_effect=snapshot_run):
                 recorded = remote.main(request)["value"]
             self.assertEqual(("old-gate", "a" * 40), (recorded["gateRelease"], recorded["gateRevision"]))
-            self.assertEqual(before["apiImage"], "repo/api:old-tag")
+            self.assertEqual(before["apiImage"], old["api"])
             self.assertEqual(before["apiDigest"], "a" * 64)
             self.assertEqual(before["apiImageId"], ids["api"])
             def fake_run(argv, cwd=None, timeout=None):
@@ -841,7 +845,7 @@ class HostAdapterTests(unittest.TestCase):
                 if argv[:3] == ["docker", "image", "inspect"]:
                     if "org.opencontainers.image.revision" in argv[-2]:
                         return "b" * 40
-                    return ids["api" if "repo/api" in argv[-1] else "frontend"]
+                    return ids["api" if "registry.example/api" in argv[-1] else "frontend"]
                 if argv[:2] == ["docker", "inspect"] and ".Image" in argv[-2]:
                     return ids[argv[-1]]
                 if "{{.State.Health.Status}}" in argv:
@@ -849,7 +853,7 @@ class HostAdapterTests(unittest.TestCase):
                 return ""
             fence = {"owner": "deploy-64", "deadlineUtc": 150, "expiresUtc": 300, "gateRelease": "e" * 64,
                      "commit": "b" * 40, "previous": before, "workerPath": "/new/worker",
-                     "apiImage": f"repo/api@sha256:{digest}", "webImage": f"repo/web@sha256:{digest}"}
+                     "apiImage": f"registry.example/api@sha256:{digest}", "webImage": f"registry.example/web@sha256:{digest}"}
             with patch.object(remote, "run", side_effect=fake_run) as commands, \
                  patch.object(remote, "server_snapshot", return_value=before), \
                  patch.object(remote.time, "time", return_value=100) as clock, \
@@ -874,11 +878,9 @@ class HostAdapterTests(unittest.TestCase):
                 remote.env_set(env, {remote.SERVER_OWNER: fence["owner"]})
                 self.assertTrue(remote.main(request)["restored"])
                 self.assertTrue(remote.main(request)["restored"])
-            pulls = [call.args[0][-1] for call in commands.call_args_list
-                     if call.args[0][:2] == ["docker", "pull"]]
-            self.assertIn("repo/api@sha256:" + "a" * 64, pulls)
-            self.assertIn("repo/web@sha256:" + "a" * 64, pulls)
-            self.assertEqual([f"repo/web@sha256:{digest}", "repo/web@sha256:" + "a" * 64],
+            self.assertFalse(any("pull" in call.args[0] and "never" not in call.args[0]
+                                 for call in commands.call_args_list))
+            self.assertEqual([f"registry.example/web@sha256:{digest}", "registry.example/web@sha256:" + "a" * 64],
                              [call.args[4] for call in stage.call_args_list])
             self.assertEqual(remote.env_read(env)["STUDIO_API_DIGEST"], "a" * 64)
             self.assertNotIn("STUDIO_GATE_SSH_HOST", remote.env_read(env))
@@ -906,10 +908,13 @@ class HostAdapterTests(unittest.TestCase):
             fence = {"owner": "deploy-64", "deadlineUtc": 150, "expiresUtc": 300, "previous": previous}
             env.touch()
             remote.env_set(env, {"STUDIO_API_DIGEST": "a" * 64, "STUDIO_WEB_DIGEST": "b" * 64,
+                                 "STUDIO_API_IMAGE_REPOSITORY": "registry.example/api",
+                                 "STUDIO_WEB_IMAGE_REPOSITORY": "registry.example/web",
                                  "STUDIO_GATE_SSH_HOST": "gate", "STUDIO_GATE_WORKER_PATH": "/old",
                                  remote.SERVER_OWNER: "rollback:deploy-64"})
             host = {"envFile": str(env), "composeDir": folder, "healthUrl": "http://fake/health"}
-            config = {"images": {"api": "repo/api", "web": "repo/web"}}
+            config = {"artifactRegistry": "registry.example",
+                      "images": {"api": "registry.example/api", "web": "registry.example/web"}}
             ids = {"api": "c" * 64, "web": "d" * 64}
             activated = []
             with patch.object(remote, "run", side_effect=lambda argv, cwd=None: "") , \
@@ -960,19 +965,35 @@ class HostAdapterTests(unittest.TestCase):
     def test_engine_switch_and_rollback_restore_previous_image(self):
         with tempfile.TemporaryDirectory() as folder:
             env = Path(folder) / "engine.env"
-            old = "repo/engine@sha256:" + "a" * 64
-            new = "repo/engine@sha256:" + "b" * 64
+            repository = "registry.example/engine"
+            legacy = remote.LEGACY_GHCR_REPOSITORIES["engine"] + "@sha256:" + "a" * 64
+            old = repository + "@sha256:" + "a" * 64
+            new = repository + "@sha256:" + "b" * 64
+            commit = "b" * 40
             env.write_text("ORCHESTRATOR_ENGINE_IMAGE_REF=" + old + "\n")
             host = {"role": "engine", "engineEnvFile": str(env), "engineComposeDir": folder,
                     "engineComposeProject": "agent-studio-monolith-engine"}
-            request = {"action": "snapshot", "host": host, "settings": {}, "fields": []}
-            with patch.object(remote, "run", side_effect=lambda argv, cwd=None:
-                              "engine-container" if argv[:2] == ["docker", "ps"] else old):
+            settings = {"artifactRegistry": "registry.example", "images": {"engine": repository}}
+            request = {"action": "snapshot", "host": host, "settings": settings, "fields": []}
+            with patch.object(remote, "run", side_effect=["engine-container", legacy, "sha256:" + "a" * 64]):
                 previous = remote.main(request)["value"]
-            with patch.object(remote, "run", side_effect=lambda argv, cwd=None:
-                              "healthy" if "State.Health.Status" in argv[-2] else old), \
+            self.assertEqual(legacy, previous["engineVersion"])
+
+            def docker(argv, cwd=None, timeout=None):
+                if argv[1:3] == ["compose", "--env-file"] and argv[4] == "config":
+                    image = remote.env_read(argv[3])["ORCHESTRATOR_ENGINE_IMAGE_REF"]
+                    return json.dumps({"services": {"orchestrator-engine": {"image": image}}})
+                if argv[-2] == remote.IMAGE_REVISION:
+                    return commit
+                if "{{.State.Health.Status}}" in argv:
+                    return "healthy"
+                if "{{.Config.Image}}" in argv:
+                    return old
+                return "sha256:" + "a" * 64
+
+            with patch.object(remote, "run", side_effect=docker), \
                  patch.object(remote, "compose_ps", return_value="engine-container"):
-                request.update(action="engine_switch", fields=[new])
+                request.update(action="engine_switch", fields=[new, commit])
                 remote.main(request)
                 self.assertEqual(remote.env_read(env)["ORCHESTRATOR_ENGINE_IMAGE_REF"], new)
                 request.update(action="rollback_engine", fields=[json.dumps(previous)])
@@ -1012,13 +1033,18 @@ class HostAdapterTests(unittest.TestCase):
 
     def test_review_recreate_refuses_busy_host_before_changing_image(self):
         with tempfile.TemporaryDirectory() as folder:
-            env = Path(folder) / "review.env"
+            root = Path(folder)
+            env = root / "review.env"
             env.write_text("REVIEW_IMAGE_REF=old\n")
+            (root / ("a" * 64)).mkdir()
+            repository = "registry.example/review"
             host = {"role": "review", "reviewDrainCommand": ["fake-drain"],
-                    "reviewIdleCommand": ["fake-idle"], "reviewEnvFile": str(env)}
-            request = {"action": "review_recreate", "host": host, "settings": {},
-                       "fields": ["repo/review@sha256:" + "b" * 64, "plan", "a" * 64]}
-            with patch.object(remote, "run", side_effect=["", '{"idle":false}']):
+                    "reviewIdleCommand": ["fake-idle"], "reviewEnvFile": str(env),
+                    "runnerReleaseRoot": folder, "reviewImageRepository": repository}
+            request = {"action": "review_recreate", "host": host, "settings": {"artifactRegistry": "registry.example"},
+                       "fields": [repository + "@sha256:" + "b" * 64, "plan", "a" * 64,
+                                  json.dumps({"image": repository + "@sha256:" + "c" * 64})]}
+            with patch.object(remote, "run", side_effect=["plan", "", '{"idle":false}']):
                 with self.assertRaisesRegex(RuntimeError, "busy"):
                     remote.main(request)
             self.assertEqual(remote.env_read(env)["REVIEW_IMAGE_REF"], "old")
@@ -1035,31 +1061,43 @@ class HostAdapterTests(unittest.TestCase):
 
     def test_review_build_stamps_the_release_identity_into_the_image(self):
         commit = "3d61e8b0c4ab" + "0" * 28
-        agent_sha = "b" * 64
         base = "registry.example/review-base@sha256:" + "c" * 64
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            release = root / "releases" / agent_sha
-            release.mkdir(parents=True)
-            (release / "COMMIT").write_text(commit + "\n")
+            release = root / "release"
+            release.mkdir()
             (release / "agent-host").write_text("binary")
-            host = {"id": "review", "runnerReleaseRoot": str(root / "releases"), "reviewBaseImage": base,
+            archive = root / "runner.tar.gz"
+            with tarfile.open(archive, "w:gz") as bundle:
+                bundle.add(release / "agent-host", "agent-host")
+            agent_sha = remote.digest(archive)
+            host = {"id": "review", "role": "review", "reviewBaseImage": base,
                     "reviewImageRepository": "registry.example/review"}
+            config = {"artifactRegistry": "registry.example", "artifactBuilder": {
+                "address": "tcp://builder.example:1234", "ca": "/fixture/ca",
+                "certificate": "/fixture/cert", "key": "/fixture/key"}}
             seen = {}
 
-            def fake_run(argv, cwd=None):
+            def fake_run(argv, cwd=None, env=None):
+                self.assertEqual("buildctl", argv[0])
+                self.assertIn("tcp://builder.example:1234", argv)
+                self.assertEqual("/fixture/cert", argv[argv.index("--tlscert") + 1])
+                self.assertEqual({"auths": {"https://index.docker.io/v1/": {}}},
+                                 json.loads((Path(env["DOCKER_CONFIG"]) / "config.json").read_text()))
+                self.assertTrue(any(value.startswith("type=image,name=registry.example/review:") for value in argv))
                 seen["dockerfile"] = (Path(cwd) / "Dockerfile").read_text()
-                (Path(cwd) / "metadata.json").write_text(json.dumps({"containerimage.digest": "sha256:" + "d" * 64}))
+                self.assertEqual("binary", (Path(cwd) / "publish/agent-host").read_text())
+                Path(argv[argv.index("--metadata-file") + 1]).write_text(
+                    json.dumps({"containerimage.digest": "sha256:" + "d" * 64}))
                 return ""
 
-            request = {"action": "review_build", "host": host, "settings": {},
-                       "fields": [commit, agent_sha, "2026-11-09T10:12:03.456789Z"]}
-            with patch.object(remote, "run", fake_run):
-                result = remote.main(request)
+            args = (config, host, commit, agent_sha, "2026-11-09T10:12:03.456789Z", archive)
+            with patch.object(adapter, "run", fake_run):
+                result = adapter.build_review(*args)
                 dockerfile = seen["dockerfile"]
-                self.assertEqual(result["planDigest"], remote.main(request)["planDigest"])
+                self.assertEqual(result["planDigest"], adapter.build_review(*args)["planDigest"])
                 with patch.object(remote, "CODEX_CLI_VERSION", "0.166.0"):
-                    self.assertNotEqual(result["planDigest"], remote.main(request)["planDigest"])
+                    self.assertNotEqual(result["planDigest"], adapter.build_review(*args)["planDigest"])
         self.assertEqual(result["releaseId"], "20261109T101203Z-review-3d61e8b0c4ab")
         self.assertEqual(result["builtAt"], "2026-11-09T10:12:03Z")
         self.assertIn("RUNNER_RELEASE_ID=20261109T101203Z-review-3d61e8b0c4ab", dockerfile)
@@ -1070,6 +1108,90 @@ class HostAdapterTests(unittest.TestCase):
         self.assertIn("USER root\nRUN npm install", dockerfile)
         self.assertIn("USER agent\nCOPY", dockerfile)
 
+
+
+    def test_review_prepare_replaces_and_rolls_back_without_registry_login(self):
+        repository = "registry.example/studio/review"
+        legacy = "ghcr.io/team/review"
+        previous = {"image": legacy + "@sha256:" + "a" * 64}
+        old_image = repository + "@sha256:" + "a" * 64
+        image = repository + "@sha256:" + "b" * 64
+        commit, plan, agent_sha = "b" * 40, "c" * 64, "d" * 64
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            env = root / "review.env"
+            env.write_text("REVIEW_IMAGE_REF=" + previous["image"] + "\n")
+            releases = root / "releases"
+            old_release = releases / "old"
+            old_release.mkdir(parents=True)
+            (releases / agent_sha).mkdir()
+            previous["agentHostRelease"] = str(old_release)
+            current = root / "current"
+            current.symlink_to(old_release)
+            host = {"role": "review", "reviewImageRepository": repository, "legacyReviewImageRepository": legacy,
+                    "reviewEnvFile": str(env), "reviewComposeDir": folder, "runnerReleaseRoot": str(releases),
+                    "runnerCurrent": str(current), "reviewServices": ["review"], "reviewDrainCommand": ["drain"],
+                    "reviewIdleCommand": ["idle"]}
+            prepared, pulls = set(), []
+            unavailable = False
+            active = previous["image"]
+            config = {"artifactRegistry": "registry.example"}
+
+            def docker(argv, cwd=None, timeout=None):
+                nonlocal active
+                if argv[0] == "drain":
+                    return ""
+                if argv[0] == "idle":
+                    return '{"idle":true}'
+                if argv[1] == "--config":
+                    self.assertEqual(["--host", "unix:///var/run/docker.sock", "pull"], argv[3:6])
+                    self.assertEqual({"auths": {"https://index.docker.io/v1/": {}}},
+                                     json.loads((Path(argv[2]) / "config.json").read_text()))
+                    ref = argv[-1]
+                    self.assertIn(ref, (image, old_image))
+                    pulls.append(ref)
+                    if unavailable:
+                        raise RuntimeError("mirror offline")
+                    prepared.add(ref)
+                    return ""
+                if argv[2] == "inspect" and argv[1] == "image":
+                    if argv[-1] not in prepared:
+                        raise RuntimeError("not staged")
+                    return {remote.IMAGE_REVISION: commit, remote.REVIEW_PLAN_LABEL: plan,
+                            "{{.Id}}": "sha256:" + "f" * 64}[argv[-2]]
+                if argv[1] == "compose":
+                    rendered = remote.env_read(argv[3])["REVIEW_IMAGE_REF"]
+                    if argv[4] == "config":
+                        return json.dumps({"services": {"review": {"image": rendered}}})
+                    self.assertEqual(["--pull", "never"], argv[-3:-1])
+                    self.assertIn(rendered, prepared)
+                    active = rendered
+                    return ""
+                if argv[1] == "inspect":
+                    return active if argv[-2] == "{{.Config.Image}}" else "healthy"
+                raise AssertionError(argv)
+
+            def invoke(action, *fields):
+                return remote.main({"action": action, "host": host, "settings": config, "fields": fields})
+
+            with patch.object(remote, "run", side_effect=docker), patch.object(remote, "compose_ps", return_value="review"):
+                spec = json.dumps({"image": image, "commit": commit, "plan": plan, "previous": previous})
+                self.assertEqual({"prepared": True}, invoke("prepare_images", spec))
+                self.assertEqual([image, old_image], pulls)
+                self.assertEqual({"recreated": True}, invoke("review_recreate", image, plan, agent_sha,
+                                                             json.dumps(previous)))
+                self.assertEqual(image, active)
+                self.assertEqual(old_image, remote.env_read(env)["REVIEW_PREVIOUS_IMAGE_REF"])
+                self.assertEqual(releases / agent_sha, current.resolve())
+                unavailable = True
+                self.assertEqual({"restored": True}, invoke("rollback_review", json.dumps(previous)))
+                self.assertEqual(old_image, active)
+                self.assertEqual(old_release, current.resolve())
+                prepared.remove(image)
+                with self.assertRaisesRegex(remote.ArtifactDeliveryError, "check registry identity and digest replication"):
+                    invoke("prepare_images", spec)
+                self.assertEqual(old_image, active)
+                self.assertEqual(old_image, remote.env_read(env)["REVIEW_IMAGE_REF"])
 
 
 class QuietPointTests(unittest.TestCase):
@@ -1164,7 +1286,7 @@ class RuntimeCatalogTests(unittest.TestCase):
 
         def docker(argv, cwd=None, timeout=None):
             if argv[:2] == ["docker", "create"]:
-                self.assertEqual(self.API, argv[2])
+                self.assertEqual(["--pull=never", self.API], argv[2:])
                 return "studio-container"
             if argv[:2] == ["docker", "rm"]:
                 return ""

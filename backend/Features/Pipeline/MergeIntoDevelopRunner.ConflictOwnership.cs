@@ -69,7 +69,7 @@ public partial class MergeIntoDevelopRunner
     {
         if (!ownership.Confirm(card, conflict, receipt)) return false;
         if (_taskStates is null || _taskMutations is null || conflict.RepairCardId is not { } repairId
-            || conflict.Owner?.CardId != repairId
+            || conflict.EvidenceOwner?.CardId != repairId
             || _taskScanner!.FindJob(conflict.OriginalCardId, card.WatchPath) is not { } original
             || !AgentStudio.Runner.MonolithTransitionAdapter.MaySettlePublishedRepair(original.State,
                 PublicationContainsOriginalDelivery(repo, conflict, receipt.Sha, publishedSha)))

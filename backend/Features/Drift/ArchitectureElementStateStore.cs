@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Collections.Concurrent;
 using System.Text.Json;
 
@@ -59,7 +60,7 @@ public sealed class ArchitectureElementStateStore
             Status: status,
             Note: string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
             UpdatedAt: updatedAtUtc ?? DateTime.UtcNow);
-        var dir = DriftReportPaths.ProjectDir(workspaceRoot, project);
+        var dir = ReportPaths.ProjectDir(ReportKind.Drift, workspaceRoot, project);
         Directory.CreateDirectory(dir);
         var path = StatePath(workspaceRoot, project);
         var snap = new Dictionary<string, ElementStateOverride>(Snapshot(workspaceRoot, project), StringComparer.Ordinal);
@@ -96,7 +97,7 @@ public sealed class ArchitectureElementStateStore
     }
 
     private static string StatePath(string workspaceRoot, string project) =>
-        Path.Combine(DriftReportPaths.ProjectDir(workspaceRoot, project), "element-states.json");
+        Path.Combine(ReportPaths.ProjectDir(ReportKind.Drift, workspaceRoot, project), "element-states.json");
 
     private static string CacheKey(string workspaceRoot, string project) =>
         string.Concat(workspaceRoot, "::", project);

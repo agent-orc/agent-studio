@@ -119,6 +119,11 @@ and session storage contain no password, session token, or Runner bearer.
 
 ## Enroll a Runner
 
+For a standalone Task Server, follow
+[Attach coding to an observed Linux machine](./linux-runner-host.md#attach-coding-to-an-observed-linux-machine)
+for the Studio handoff over central or LAN HTTPS.
+
+
 For request and response schemas, see the
 [host enrollment API](../../system/contracts/host-enrollment-api.md).
 
