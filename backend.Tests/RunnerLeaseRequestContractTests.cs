@@ -9,8 +9,9 @@ using AgentStudio.Shared;
 using Xunit;
 
 using RunnerClient = Runner::AgentRunner.TaskServerClient;
+using LegacyArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 using Server = AgentStudio.TaskServer.Contracts;
-using RunnerWire = AgentStudio.TaskServer.Contracts.RunnerWire;
+using VersionedArtifactIngestRequest = AgentStudio.TaskServer.Contracts.ArtifactIngestRequest;
 
 namespace AgentStudio.Tests;
 
@@ -97,7 +98,7 @@ public sealed class RunnerLeaseRequestContractTests
     [InlineData(typeof(RunLeaseAcquireRequest), typeof(RunLeaseAcquireRequest))]
     [InlineData(typeof(RunLeaseReleaseRequest), typeof(RunLeaseReleaseRequest))]
     [InlineData(typeof(LogIngestRequest), typeof(LogIngestRequest))]
-    [InlineData(typeof(RunnerWire.ArtifactIngestRequest), typeof(RunnerWire.ArtifactIngestRequest))]
+    [InlineData(typeof(LegacyArtifactIngestRequest), typeof(LegacyArtifactIngestRequest))]
     [InlineData(typeof(ArtifactTransferReportRequest), typeof(ArtifactTransferReportRequest))]
     [InlineData(typeof(RemoteChatWorkClaimRequest), typeof(RemoteChatWorkClaimRequest))]
     [InlineData(typeof(RemoteChatWorkRenewRequest), typeof(RemoteChatWorkRenewRequest))]
@@ -134,7 +135,7 @@ public sealed class RunnerLeaseRequestContractTests
     [Theory]
     [InlineData(typeof(Server.ArtifactChunkCompleteRequest))]
     [InlineData(typeof(Server.ArtifactChunkRequest))]
-    [InlineData(typeof(Server.ArtifactIngestRequest))]
+    [InlineData(typeof(VersionedArtifactIngestRequest))]
     [InlineData(typeof(Server.AuthorCheckParent))]
     [InlineData(typeof(Server.AuthorCheckRouteRequest))]
     [InlineData(typeof(Server.AuthorCheckSettlement))]

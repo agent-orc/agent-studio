@@ -55,7 +55,10 @@ public sealed partial class RemoteRunnerEndToEndTests
     public async Task Runner_drives_one_task_end_to_end_through_the_server_api()
     {
         SeedTask(TaskStates.Progress, TaskKey, "Remote runner smoke",
-            "Do the remote thing and stop.", requiresIntegration: false);
+            "Do the remote thing and stop.");
+        Assert.True(TaskJsonFile.UpdateField(
+            Path.Combine(_watchPath, TaskStates.Progress, TaskKey),
+            "requiresIntegration", false, NullLogger.Instance));
         Directory.CreateDirectory(Path.Combine(_watchPath, "docs", "concepts"));
         File.WriteAllText(
             Path.Combine(_watchPath, "docs", "concepts", "remote-runner.md"),
@@ -156,8 +159,7 @@ public sealed partial class RemoteRunnerEndToEndTests
                 Source = ProjectName,
             },
             ct);
-        Assert.True(completionResponse.IsSuccessStatusCode,
-            $"External completion returned {(int)completionResponse.StatusCode}: {await completionResponse.Content.ReadAsStringAsync(ct)}");
+        completionResponse.EnsureSuccessStatusCode();
         var completion = await completionResponse.Content
             .ReadFromJsonAsync<ExternalCompletionResponse>(ct);
         Assert.NotNull(completion);

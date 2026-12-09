@@ -703,13 +703,12 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         string state, string key, string title, string promptBody,
         string kind = TaskKinds.Task, string? cliType = null, string? model = null,
         string? thinkingLevel = null, string? watchPath = null, int order = 1,
-        DateTime? enteredLaneAt = null, string? publicKey = null, bool? requiresIntegration = null)
+        DateTime? enteredLaneAt = null, string? publicKey = null)
     {
         var dir = Path.Combine(watchPath ?? _watchPath, state, key);
         Directory.CreateDirectory(dir);
         var task = new Dictionary<string, object?> { ["id"] = key };
         if (publicKey is not null) task["key"] = publicKey;
-        if (requiresIntegration is not null) task["requiresIntegration"] = requiresIntegration;
         task["title"] = title;
         task["state"] = state;
         task["order"] = order;

@@ -24,18 +24,46 @@ public sealed partial class RemoteReviewPlanBuilder
 
     private static RemoteReviewSettlementEntry? LatestPassedSettlement(TaskInfo task, string? briefSha256)
     {
+        if (string.IsNullOrWhiteSpace(briefSha256)) return null;
+        return ReviewedRanges(task).FirstOrDefault(entry =>
+            string.Equals(entry.Report.Outcome, "Pass", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(entry.Report.BriefSha256, briefSha256, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static IEnumerable<RemoteReviewSettlementEntry> ReviewedRanges(TaskInfo task)
+    {
         var logs = TaskPaths.LogsDir(task.FolderPath);
-        if (string.IsNullOrWhiteSpace(briefSha256) || !Directory.Exists(logs)) return null;
+        if (!Directory.Exists(logs)) return [];
         return Directory.EnumerateFiles(logs, "remote-review-settlement-*.json")
             .Select(path => Path.GetFileNameWithoutExtension(path)["remote-review-settlement-".Length..])
             .Select(id => RemoteReviewSettlementJournal.Read(task.FolderPath, id).Entry)
-            .Where(entry => entry is not null
-                && string.Equals(entry.Report.Outcome, "Pass", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(entry.Report.BriefSha256, briefSha256, StringComparison.OrdinalIgnoreCase)
-                && ReviewSubjectStore.IsValidResultSha(entry.Report.Workspace.ExpectedResultSha)
-                && ReviewSubjectStore.IsValidResultSha(entry.Report.Workspace.MergeBaseSha))
-            .OrderByDescending(entry => entry!.ReceivedAtUtc)
-            .FirstOrDefault();
+            .OfType<RemoteReviewSettlementEntry>()
+            .Where(entry =>
+                ReviewSubjectStore.IsValidResultSha(entry.Report.Workspace.MergeBaseSha)
+                && ReviewSubjectStore.IsValidResultSha(entry.Report.Workspace.ExpectedResultSha))
+            .OrderByDescending(entry => entry.ReceivedAtUtc);
+    }
+
+    private static (IReadOnlyList<string> Paths, string Base)? RedeliveryVerificationScope(
+        AgentStudio.Git.GitService git, TaskInfo task, string repositoryPath, string integrationRef, string resultSha)
+    {
+        // A clean merge can absorb a published copy of the card's change.
+        // Recover the affected paths from the earlier review's verified range.
+        foreach (var entry in ReviewedRanges(task))
+        {
+            var proof = entry.Report.Workspace;
+            var previous = proof.ExpectedResultSha;
+            if (!git.IsAncestor(repositoryPath, proof.MergeBaseSha!, previous)) continue;
+            var paths = git.ChangedPathsAgainstMergeBase(repositoryPath, proof.MergeBaseSha!, previous);
+            if (paths is not { Count: > 0 }) continue;
+
+            var emptyRound = git.IsAncestor(repositoryPath, previous, resultSha)
+                && git.ChangedPathsAgainstMergeBase(repositoryPath, previous, resultSha) is { Count: 0 };
+            if (emptyRound
+                || ReadMergeOnlyRound(repositoryPath, previous, resultSha, integrationRef) is { ResolutionFiles.Count: 0 })
+                return (paths, proof.MergeBaseSha!);
+        }
+        return null;
     }
 
     /// <summary>
