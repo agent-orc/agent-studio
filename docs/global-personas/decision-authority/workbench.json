@@ -1,0 +1,241 @@
+{
+  "schemaVersion": 1,
+  "id": "decision-authority",
+  "title": "Persona decision authority",
+  "summary": "Active personas resolve scoped holds, use a blind second opinion on sensitive decisions, and settle disagreements through a third persona under an installation decision hierarchy.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-09T15:47:50Z",
+  "sourceTaskKeys": [
+    "AGT-4911"
+  ],
+  "openDecisions": [
+    {
+      "id": "D1",
+      "decisionId": "D1",
+      "title": "Top persona",
+      "question": "Which position holds installation-wide delegated authority?",
+      "options": {
+        "A": "Appoint a dedicated Installation Decision Lead with a separate deputy.",
+        "B": "Extend an existing Operations warden instance with a separate installation decision grant."
+      },
+      "recommended": "A",
+      "recommendation": "Appoint a dedicated Installation Decision Lead with a separate deputy.",
+      "rationale": "A dedicated lead can settle across domains while the Operations warden continues to provide independent posture and recovery evidence.",
+      "status": "open"
+    },
+    {
+      "id": "D2",
+      "decisionId": "D2",
+      "title": "Workspace lead",
+      "question": "Who directs delegated work spanning projects in one workspace?",
+      "options": {
+        "A": "Give Chief of staff a separate, bounded workspace lead grant and keep the Budget steward as the budget authority.",
+        "B": "Use a distinct workspace lead and keep both managers in their PT-D6 roles."
+      },
+      "recommended": "A",
+      "recommendation": "Give Chief of staff a separate, bounded workspace lead grant and keep the Budget steward as the budget authority.",
+      "rationale": "Chief of staff already coordinates the work queue. A separate grant and typed action catalogue keep the existing manager bounds independently enforceable.",
+      "status": "open"
+    },
+    {
+      "id": "D3",
+      "decisionId": "D3",
+      "title": "Adjudicator binding",
+      "question": "How should a disagreement reach the third persona?",
+      "options": {
+        "A": "Bind a primary adjudicator and an independent alternate for each delegated scope.",
+        "B": "Choose an eligible independent adjudicator from a same-scope pool at dispatch using its versioned policy."
+      },
+      "recommended": "A",
+      "recommendation": "Bind a primary adjudicator and an independent alternate for each delegated scope.",
+      "rationale": "Named bindings let activation validate coverage and keep adjudication attributable. The installation alternate also covers cases in which the lead authored the first verdict.",
+      "status": "open"
+    },
+    {
+      "id": "D4",
+      "decisionId": "D4",
+      "title": "Owner history and override",
+      "question": "Where should the Owner act on a completed or pending persona decision?",
+      "options": {
+        "A": "Extend decision receipts and existing attention, card and persona histories with a linked override.",
+        "B": "Create a separate installation decision ledger view with its own search and override controls."
+      },
+      "recommended": "A",
+      "recommendation": "Extend decision receipts and existing attention, card and persona histories with a linked override.",
+      "rationale": "An existing receipt can preserve scope, revision and attribution through undo, compensation and lesson creation.",
+      "status": "open"
+    },
+    {
+      "id": "D5",
+      "decisionId": "D5",
+      "title": "First delegation",
+      "question": "Which hold should the first project exercise?",
+      "options": {
+        "A": "Observe brief-check dispositions in shadow on one project, then let the Owner activate only revision-bound releases after a replay review.",
+        "B": "Observe both brief-check dispositions and parked review in two projects before selecting the first active operation."
+      },
+      "recommended": "A",
+      "recommendation": "Observe brief-check dispositions in shadow on one project, then let the Owner activate only revision-bound releases after a replay review.",
+      "rationale": "The brief-check timelines provide a usable baseline, and a one-card, one-revision release limits downstream impact while demonstrating the decision cycle.",
+      "status": "open"
+    },
+    {
+      "id": "D6",
+      "decisionId": "D6",
+      "title": "Expansion",
+      "question": "What should qualify an additional hold family for delegation?",
+      "options": {
+        "A": "Approve families one at a time after a comparable evidence window and an explicit review of overrides, check failures and guard refusals.",
+        "B": "Approve a group of adjacent hold families together after their shared mechanism passes replay checks."
+      },
+      "recommended": "A",
+      "recommendation": "Approve families one at a time after a comparable evidence window and an explicit review of overrides, check failures and guard refusals.",
+      "rationale": "The first accepted family can provide evidence about latency, errors and misclassification before grants expand to different effects.",
+      "status": "open"
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "authority-relations",
+      "title": "Persona decision relations and grants",
+      "summary": "Add typed decision relations and scoped grants to the persona registry. Named bindings let the platform verify independence and reach the lowest authorized persona. This slice supplies admission and reads optional project rules with safe defaults. The decision coordinator uses those bindings in the next slice.",
+      "promptMarkdown": "## Goal\n\nAdd typed decision relations and scoped grants to the persona registry.\n\n## Why\n\nAGT-4911 applies E11 and E14 of 9 December 2026. A second opinion comes from a distinct role at the same place. A versioned role declares relation types and each instance binds them.\n\n## Do\n\n1. Extend the existing Agent role descriptors under `backend/Policies/personas/` and the persona registry and operation catalogue. Declare second opinion for, escalates to, peer review, reports to, hands off to and owns goal with allowed target, scope and cardinality.\n2. Validate the persona graph and grant at activation and admission. Make the project, workspace and installation decision grants explicit. Use a distinct installation lead and independently granted deputy and a separate workspace grant for Chief of staff if the dossier records D1 A and D2 A. Preserve PT-D6 limits for manager operations and the Owner approval floor.\n3. Add a typed reader for optional `personaDecisionPolicy` in the existing project data reader used for `.agent-studio/project.yml`. Read scoped role assignments, source references and pilot eligibility from the pinned revision. Missing data adds no grant. Invalid data refuses delegation. The reader treats project data as grounds and preferences within platform admission.\n\n## Not in this card\n\nDecision execution belongs to card to be created, “Parallel persona verdicts and adjudication”. Project declarations belong to card to be created, “Declare project pilot roles and grounds”.\n\n## Acceptance\n\n- Tests reject cyclic escalation, self-review, out-of-scope targets, cross-place second opinions where same-place coverage is required, and grants that exceed the catalogue.\n- A legacy project without the optional declaration loads and receives no new authority. Two project fixtures can supply distinct valid grounds without changing platform code.",
+      "dependsOn": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Persona decision relations and grants",
+        "criteria": [
+          "Tests reject cyclic escalation, self-review, out-of-scope targets, cross-place second opinions where same-place coverage is required, and grants that exceed the catalogue.",
+          "A legacy project without the optional declaration loads and receives no new authority. Two project fixtures can supply distinct valid grounds without changing platform code."
+        ]
+      },
+      "externalDependsOn": [
+        "AGT-4905"
+      ]
+    },
+    {
+      "id": "authority-cycle",
+      "title": "Parallel persona verdicts and adjudication",
+      "summary": "Implement the decision cycle and its durable receipts. The first and second persona can reason concurrently, and a split reaches a distinct third persona. The coordinator uses scoped grants and the orchestration decision library. The brief-check adapter connects this generic cycle to its first hold.",
+      "promptMarkdown": "## Goal\n\nImplement the decision cycle and its durable receipts.\n\n## Why\n\nAGT-4911 records E10, E12, E13 and E15 of 9 December 2026. Classify decisions on current facts, run blind opinions in parallel for sensitive cases, adjudicate splits through a third persona and fail open solely on model or transport errors.\n\n## Do\n\n1. Add typed transition facts and policies under `orchestration-decisions/`. Hosts collect facts and apply returned effects via the existing decision gateway and per-transition authority switch.\n2. Pin decision ID, target, revision, allowed outcomes, evidence and grants. Start the second opinion when the first reports a sensitive classification before the verdict. Seal verdicts until comparison. Under D3 A use the named primary or alternate adjudicator, each distinct from the original pair.\n3. Record the comparison and receipt in both personas’ decision layers with the same ID. Record the third persona’s adjudication and link it to both earlier records. Recheck grants and revision and make an effect idempotent on replay.\n4. Record typed errors as unavailable. Preserve completed denials and independent hard guards. A check may fail open on a model or transport error where admission permits it. Waiting and disagreement remain pending without a fixed time budget.\n\n## Not in this card\n\nBrief-check wiring and Owner-facing controls belong to cards to be created, “Brief-check decision pilot adapter” and “Owner decision history and lessons”.\n\n## Acceptance\n\n- A concurrency test starts the blind second opinion before the first verdict and proves its input excludes that verdict.\n- Tests cover solo approval, agreement, split including a top-persona case, error, slow healthy check, stale revision, grant withdrawal and idempotent replay.\n- Run TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests via the agent-check wrapper.",
+      "dependsOn": [
+        "authority-relations"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Parallel persona verdicts and adjudication",
+        "criteria": [
+          "A concurrency test starts the blind second opinion before the first verdict and proves its input excludes that verdict.",
+          "Tests cover solo approval, agreement, split including a top-persona case, error, slow healthy check, stale revision, grant withdrawal and idempotent replay.",
+          "Run TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests via the agent-check wrapper."
+        ]
+      },
+      "externalDependsOn": [
+        "AGT-4906"
+      ],
+      "decisionId": "D3"
+    },
+    {
+      "id": "authority-owner",
+      "title": "Owner decision history and lessons",
+      "summary": "Expose linked persona decision receipts, Owner overrides and lesson notes. The Owner can inspect action and evidence after the fact and correct a disposition. The action uses existing authorization, revision checks and the notes batch. The pilot uses this record to compare dispositions and effects.",
+      "promptMarkdown": "## Goal\n\nExpose linked persona decision receipts, Owner overrides and lesson notes.\n\n## Why\n\nAGT-4911 requests after-the-fact visibility and superior override authority on 9 December 2026. AGT-4907 supplies the batched persona notes contract.\n\n## Do\n\n1. Extend the decision receipt and card and persona history surfaces with filters for scope, persona, action, sensitivity and outcome. Show role and grant versions, pinned sources, verdicts after comparison, receipt and timing.\n2. Use a human Owner authorization path to supersede a pending disposition, undo an applied action where safe, or request the owning compensating operation with a reason. Keep PT-D6’s existing undo window and approval floors. Link receipts and invalidate stale pending writes.\n3. Queue one source-linked lesson per override and affected persona. Let the persona write its dated lesson with expiry under the existing note budget and editing controls.\n\n## Not in this card\n\nThe first hold adapter belongs to card to be created, “Brief-check decision pilot adapter”. Activation remains with the Owner.\n\n## Acceptance\n\n- Trace an installation lead solo decision, a reviewed decision and its adjudication from a card or persona to the same decision receipt.\n- Tests cover Owner undo, stale override, compensation and exactly one lesson per override and affected persona across retry.",
+      "dependsOn": [
+        "authority-cycle"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Owner decision history and lessons",
+        "criteria": [
+          "Trace an installation lead solo decision, a reviewed decision and its adjudication from a card or persona to the same decision receipt.",
+          "Tests cover Owner undo, stale override, compensation and exactly one lesson per override and affected persona across retry."
+        ]
+      },
+      "externalDependsOn": [
+        "AGT-4907"
+      ],
+      "decisionId": "D4"
+    },
+    {
+      "id": "authority-brief-check",
+      "title": "Brief-check decision pilot adapter",
+      "summary": "Connect the brief-check finding hold to a revision-bound persona disposition. Edited summaries can be released under a narrow grant once the current facts support it. Keep permanent skip, Owner exceptions and independent checks under their existing authority. The deployment checkpoint verifies the adapter before any project declares it.",
+      "promptMarkdown": "## Goal\n\nConnect the brief-check finding hold to a revision-bound persona disposition.\n\n## Why\n\nOn 9 December 2026 AGT-4900 and AGT-4901 spent about 15 minutes each between a finding and manual release. AGT-4909 supplies the Card steward and AGT-4911 proposes a first active grant scoped to a single current revision.\n\n## Do\n\n1. Wire `BriefCheckService` and the Ready entry and pickup facts into the persona decision mechanism. Reuse the existing revision-bound brief-check release effect through a dedicated catalogued action. Keep the legacy gate.bypass operation and its confirmation floor.\n2. Use the current brief hash, finding quotes, named sources and current grant. In shadow, record the proposed decision only. In active mode apply one granted approval for this exact revision, reusing normal lane admission.\n3. Apply E15 to the persona check. A healthy unresolved check cannot be bypassed through the legacy fixed Ready expiry. A traced model or transport error can release the check while ordinary permissions and other checks still apply.\n\n## Not in this card\n\nProject configuration belongs to card to be created, “Declare project pilot roles and grounds”. Other hold adapters belong to separate expansion cards.\n\n## Acceptance\n\n- Replay AGT-4900-like and AGT-4901-like summaries and show a decision can release each current revision without allowing a stale release.\n- Tests cover dry-run parity, shadow with no lane write, typed error, slow decision, Owner-policy conflict and permanent skip refusal.",
+      "dependsOn": [
+        "authority-cycle"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Brief-check decision pilot adapter",
+        "criteria": [
+          "Replay AGT-4900-like and AGT-4901-like summaries and show a decision can release each current revision without allowing a stale release.",
+          "Tests cover dry-run parity, shadow with no lane write, typed error, slow decision, Owner-policy conflict and permanent skip refusal."
+        ]
+      },
+      "externalDependsOn": [
+        "AGT-4909"
+      ],
+      "decisionId": "D5"
+    },
+    {
+      "id": "authority-rollout",
+      "title": "Verify deployment of persona decision readers",
+      "summary": "Record deployment proof for the persona decision platform and brief-check adapter. Every host that reads project data must understand the optional declaration before it is introduced. Use the existing installation rollout and approval procedure. The project-data card depends on the verified rollout receipt.",
+      "promptMarkdown": "## Goal\n\nRecord deployment proof for the persona decision platform and brief-check adapter.\n\n## Why\n\nThe 6 December 2026 Owner decision and the card-writing guide require a separate project-data card after the platform reader is deployed everywhere. AGT-4911 scopes this rollout to the capability and pilot adapter.\n\n## Do\n\n1. Use the existing server-first deploy procedure in `docs/operations/setup/networked-deploy.md` and the approved release path. Include the Task Server, applicable Engine, monolith/Studio and each eligible runner or review/gate worker that consumes these facts.\n2. Record deployed release, host coverage and compatibility proof. Verify an existing project without the field still reads its data and the shadow adapter produces no lane effects.\n3. Keep this delivery pending until every eligible reader has proof. Use the existing approval process for the rollout.\n\n## Not in this card\n\nProject values and activation belong to subsequent steps.\n\n## Acceptance\n\n- The rollout receipt names every eligible reader, deployed version and successful compatibility probe.\n- The dependency is satisfied only after all readers have verified evidence, including previously disconnected readers when returned to service.",
+      "dependsOn": [
+        "authority-owner",
+        "authority-brief-check"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Verify deployment of persona decision readers",
+        "criteria": [
+          "The rollout receipt names every eligible reader, deployed version and successful compatibility probe.",
+          "The dependency is satisfied only after all readers have verified evidence, including previously disconnected readers when returned to service."
+        ]
+      }
+    },
+    {
+      "id": "authority-project-data",
+      "title": "Declare project pilot roles and grounds",
+      "summary": "Declare the Agent Studio brief-check pilot in versioned project data. The declaration gives the Card steward and its peers named sources for decisions. The project revision stays within platform grants and is safe in shadow. The pilot observation card measures it after delivery.",
+      "promptMarkdown": "## Goal\n\nDeclare the Agent Studio brief-check pilot in versioned project data.\n\n## Why\n\nOn 6 December 2026 the Owner put project decisions in project data. AGT-4883 showed why the boundary matters, and AGT-4911 recommends a brief-check pilot on the Agent Studio project.\n\n## Do\n\n1. Verify the all-host reader proof from card to be created, “Verify deployment of persona decision readers”, before editing `.agent-studio/project.yml`.\n2. Use the deployed `personaDecisionPolicy` shape to name the Agent Studio project pilot eligibility, Card steward, Second opinion and authorized adjudicator bindings and references to its effective card-writing guide and current project decision records.\n3. Limit the project pilot to current-brief dispositions for wording and evidence. Treat project rules as pinned facts, keep existing hard limits and leave active enablement to the Owner.\n\n## Not in this card\n\nShared reader code, new grants and activation belong to the owning platform and Owner surfaces.\n\n## Acceptance\n\n- The rollout receipt covers every host before the first write of the field.\n- The project’s pinned declaration resolves the named grounds and peers in shadow, and a second project without the declaration stays on its existing path.",
+      "dependsOn": [
+        "authority-rollout"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Declare project pilot roles and grounds",
+        "criteria": [
+          "The rollout receipt covers every host before the first write of the field.",
+          "The project’s pinned declaration resolves the named grounds and peers in shadow, and a second project without the declaration stays on its existing path."
+        ]
+      },
+      "externalDependsOn": [
+        "AGT-4908"
+      ],
+      "decisionId": "D5"
+    },
+    {
+      "id": "authority-pilot-evidence",
+      "title": "Measure brief-check decision pilot outcomes",
+      "summary": "Publish the pilot comparison and the evidence required for an expansion decision. Assess time to disposition alongside guard refusals, disagreements and Owner corrections. Use reproducible task and decision receipts with explicit coverage. A later hold needs its own reviewed scope and grant.",
+      "promptMarkdown": "## Goal\n\nPublish the pilot comparison and the evidence required for an expansion decision.\n\n## Why\n\nAGT-4911 measured 107 brief-check findings and 100 release events in readable Agent Studio task timelines from 25 November through 9 December 2026. D5 and D6 control the first evidence window and expansion policy.\n\n## Do\n\n1. Replay representative wording, material-scope, security and model-error cases from the AGT-4911 Dossier in shadow. Verify the three delegated paths plus the Owner path.\n2. Collect hold-to-effect timing, first and second check duration, escalations, guard refusals, errors and override/lesson counts. Compare time distributions and sample counts against an adjacent 14-day baseline using the same definitions, recording unavailable coverage. Where the Owner has already activated the pilot, include its live receipts with coverage dates.\n3. Record the proposal for the next hold family under D6 and the concrete evidence and grant it needs. Keep existing override and suspension routes available for the Owner.\n\n## Not in this card\n\nActivation and any expansion grant are Owner actions. Each next hold family needs a separate implementation card.\n\n## Acceptance\n\n- The report identifies the window, denominator, p50 and p95 where available and receipt IDs for disagreements, errors and Owner overrides.\n- The report states which cases stayed in shadow, passed the guarded effect path or require further evidence before considering expansion.",
+      "dependsOn": [
+        "authority-project-data"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Measure brief-check decision pilot outcomes",
+        "criteria": [
+          "The report identifies the window, denominator, p50 and p95 where available and receipt IDs for disagreements, errors and Owner overrides.",
+          "The report states which cases stayed in shadow, passed the guarded effect path or require further evidence before considering expansion."
+        ]
+      },
+      "decisionId": "D6"
+    }
+  ]
+}
