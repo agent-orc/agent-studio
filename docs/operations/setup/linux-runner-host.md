@@ -1962,15 +1962,17 @@ unit, between 1.7 and 20 days old. No worker owned them any more, and
 on a host that had run anything before. Three changes close that, in the order
 a leftover would have to get past them:
 
-1. *No build server is started in the first place.* Every detached coding and
+1. *Build workers disable MSBuild server reuse.* Every detached coding and
    review worker is launched with `MSBUILDDISABLENODEREUSE=1` and
    `DOTNET_CLI_USE_MSBUILD_SERVER=0`, which every build the agent starts
    inherits. This is the only place the runner can fence it: the agent writes
-   its own `dotnet` command lines. The worker additionally runs
-   `dotnet build-server shutdown` once its work is done and before it writes its
-   result file, because that file is what releases the cgroup below. A fenced
-   review plan keeps its own stricter isolation on top (see *Review parallelism
-   and build-server isolation*).
+   its own `dotnet` command lines. Coding workers also set
+   `UseSharedCompilation=false` (AGT-4745), so compiler processes run in the
+   build's own cgroup. They use a private temp directory and run
+   `dotnet build-server shutdown --msbuild --razor` before writing their result.
+   See [coding worker temp and compiler accounting](../temp-and-cache-hygiene.md#2a-coding-workers-private-temp-and-compiler-cpu-accounting-agt-4745).
+   Review workers keep their existing shutdown and plan isolation (see
+   *Review parallelism and build-server isolation*).
 2. *Worker teardown kills the worker's cgroup.* A worker's process tree is its
    cgroup, so whatever is still in `worker-<attempt>/` when the run ends is a
    leftover by definition: test fixtures, dev servers, and watchers cannot
