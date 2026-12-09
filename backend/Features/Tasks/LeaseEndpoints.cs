@@ -2173,6 +2173,9 @@ public static class LeaseEndpoints
                 title: "Status command receipt persistence failed",
                 detail: $"The card counters for run {attemptId} could not be saved. Retry completion.");
 
+            var abandonmentReceipt = MonolithTransitionAdapter.AbandonsCodingCompletion(task.State)
+                ? AttemptAuthorityService.BacklogCompletionReceipt(req.TaskKey, attemptId)
+                : null;
             var settled = authority.SettleRun(new SettleRunAttemptRequest
             {
                 Write = new AttemptWriteReference(
@@ -2194,7 +2197,7 @@ public static class LeaseEndpoints
             {
                 tokenReceipt = PersistReceipt();
                 return tokenReceipt is not { Persisted: false, StatusCommands: not null };
-            });
+            }, abandonmentReceipt);
             if (settled.Status == AttemptWriteStatus.ReceiptPersistenceFailed)
                 return ReceiptPersistenceFailure();
             if (!settled.Accepted)
@@ -2225,6 +2228,14 @@ public static class LeaseEndpoints
                         req.TaskKey, reportedOutcome, task.State, recovered.Message,
                         RunAttemptId: attemptId,
                         FailureClassification: AttemptWriteStatus.InvalidState.ToString()));
+            }
+            if (abandonmentReceipt is not null)
+            {
+                var abandoned = authority.AbandonSettledCodingCompletion(attemptId);
+                return abandoned is not null ? Results.Ok(abandoned)
+                    : Results.Conflict(new RemoteRunCompletionResponse(
+                        req.TaskKey, reportedOutcome, task.State, "The coding attempt is no longer current.",
+                        RunAttemptId: attemptId, FailureClassification: AttemptWriteStatus.Superseded.ToString()));
             }
 
             IResult Acknowledge(RemoteRunCompletionResponse response)

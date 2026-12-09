@@ -597,14 +597,20 @@ public sealed partial class AttemptAuthorityService
     }
 
     /// <summary>Invalidate a live coding attempt after an explicit operator revoke.</summary>
-    public bool RevokeRunForOperatorMove(string taskKey, string attemptId, string reason)
+    public bool RevokeRunForOperatorMove(string taskKey, string attemptId, string reason,
+        bool abandonSettled = false)
     {
         lock (_gate)
         {
             var run = CurrentRun(taskKey);
-            if (run is null || !Same(run.AttemptId, attemptId)
-                || run.State != AttemptLifecycleState.Leased)
+            if (run is null || !Same(run.AttemptId, attemptId))
                 return false;
+            if (abandonSettled && IsSettledCodingRun(run))
+            {
+                RecordCodingAbandonmentLocked(run, BacklogCompletionReceipt(run.TaskKey, run.AttemptId), reason);
+                return true;
+            }
+            if (run.State != AttemptLifecycleState.Leased) return false;
             var now = _utcNow();
             run.State = AttemptLifecycleState.Superseded;
             run.TerminalAt = now;
@@ -613,7 +619,7 @@ public sealed partial class AttemptAuthorityService
             run.CompletionPending = false;
             run.CompletionPendingSince = null;
             NextFenceLocked(taskKey);
-            PersistLocked();
+            PersistLocked(flushJournalDirectory: true);
             return true;
         }
     }
@@ -808,7 +814,8 @@ public sealed partial class AttemptAuthorityService
     public AttemptWriteResult SettleRun(SettleRunAttemptRequest request)
         => SettleRun(request, persistCompletionReceipt: null);
 
-    internal AttemptWriteResult SettleRun(SettleRunAttemptRequest request, Func<bool>? persistCompletionReceipt)
+    internal AttemptWriteResult SettleRun(SettleRunAttemptRequest request, Func<bool>? persistCompletionReceipt,
+        RemoteRunCompletionResponse? abandonmentReceipt = null)
     {
         lock (_gate)
         {
@@ -843,7 +850,19 @@ public sealed partial class AttemptAuthorityService
                 leaseId: request.LeaseId,
                 expectedTaskKey: request.ExpectedTaskKey,
                 allowExpired: request.RequiresCompletionReceipt && existing?.CompletionPending == true);
-            if (validation.Status != AttemptWriteStatus.Accepted) return validation;
+            // A result already pushed before revocation can be retained as
+            // evidence. Match the exact former holder and never restore its
+            // lease or authorize delivery.
+            if (validation.Status != AttemptWriteStatus.Accepted
+                && !(abandonmentReceipt is not null && request.ResultEnvelope is not null
+                    && validation.Status == AttemptWriteStatus.Superseded
+                    && existing is { TerminalOutcome: "operator-revoked", CompletionReceipt: null, Lease: { } lease }
+                    && IsCurrentRun(existing)
+                    && request.Write.Fence == existing.LastFence
+                    && Same(request.ExpectedTaskKey, existing.TaskKey)
+                    && Same(request.LeaseId, lease.LeaseId)
+                    && Same(request.ExecutorId, lease.ExecutorId)))
+                return validation;
             var run = FindRun(request.Write.AttemptId)!;
             var normalizedOutcome = Normalize(request.Outcome).ToLowerInvariant();
             if (request.RequireResultSha
@@ -889,7 +908,7 @@ public sealed partial class AttemptAuthorityService
 
             // Keep the fenced lease retryable until the card receipt is durable.
             // Replaying after a settlement write failure replaces the same receipt.
-            if (persistCompletionReceipt?.Invoke() == false)
+            if (abandonmentReceipt is null && persistCompletionReceipt?.Invoke() == false)
                 return new AttemptWriteResult(
                     AttemptWriteStatus.ReceiptPersistenceFailed, run.AttemptId, RunAttempt: ToDto(run));
             if (request.ResultEnvelope is not null)
@@ -898,6 +917,12 @@ public sealed partial class AttemptAuthorityService
                 run.ResultEnvelopeDigest = computedDigest;
             }
             run.IdempotencyKeys.Add(deliveryKey);
+            run.ResultSha = NormalizeNull(request.ResultSha)?.ToLowerInvariant();
+            if (abandonmentReceipt is not null)
+            {
+                RecordCodingAbandonmentLocked(run, abandonmentReceipt, abandonmentReceipt.Message!);
+                return new AttemptWriteResult(AttemptWriteStatus.Accepted, run.AttemptId, RunAttempt: ToDto(run));
+            }
             MarkCompletionPending(run, request.RequiresCompletionReceipt, _utcNow());
             run.State = normalizedOutcome is "done" or "noop"
                 ? AttemptLifecycleState.Completed
@@ -905,7 +930,6 @@ public sealed partial class AttemptAuthorityService
             run.TerminalAt = _utcNow();
             run.TerminalOutcome = normalizedOutcome;
             run.TerminalReason = NormalizeNull(request.Reason);
-            run.ResultSha = NormalizeNull(request.ResultSha)?.ToLowerInvariant();
             if (run.State == AttemptLifecycleState.Completed
                 && CurrentReview(run.TaskKey) is { } olderReview
                 && !Terminal(olderReview.State)
@@ -919,6 +943,43 @@ public sealed partial class AttemptAuthorityService
             PersistLocked();
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, run.AttemptId, RunAttempt: ToDto(run));
         }
+    }
+
+    internal static RemoteRunCompletionResponse BacklogCompletionReceipt(string taskKey, string attemptId)
+        => new(taskKey, PendingCompletionRecoveryPolicy.AbandonedOutcome, TaskStates.Backlog,
+            "Coding delivery was abandoned in Backlog. Any recorded result ref is retained.", RunAttemptId: attemptId);
+
+    internal RemoteRunCompletionResponse? AbandonSettledCodingCompletion(string attemptId)
+    {
+        lock (_gate)
+        {
+            var run = FindRun(attemptId);
+            if (run is null || !IsCurrentRun(run)) return null;
+            if (run.CompletionReceipt?.Outcome == PendingCompletionRecoveryPolicy.AbandonedOutcome)
+                return run.CompletionReceipt;
+            if (!IsSettledCodingRun(run)) return null;
+            var receipt = BacklogCompletionReceipt(run.TaskKey, attemptId);
+            RecordCodingAbandonmentLocked(run, receipt, receipt.Message!);
+            return receipt;
+        }
+    }
+
+    private static bool IsSettledCodingRun(RunAttemptRecord run)
+        => run.Lease is not null && run.State is (AttemptLifecycleState.Completed
+            or AttemptLifecycleState.Failed or AttemptLifecycleState.Cancelled);
+
+    private void RecordCodingAbandonmentLocked(RunAttemptRecord run, RemoteRunCompletionResponse receipt, string reason)
+    {
+        if (run.State != AttemptLifecycleState.Superseded)
+        {
+            NextFenceLocked(run.TaskKey);
+            run.State = AttemptLifecycleState.Superseded;
+            run.TerminalAt ??= _utcNow();
+            run.TerminalOutcome = PendingCompletionRecoveryPolicy.AbandonedOutcome;
+            run.TerminalReason = reason;
+        }
+        SetCompletionReceipt(run, receipt);
+        PersistLocked(flushJournalDirectory: true);
     }
 
     private static void MarkCompletionPending(RunAttemptRecord run, bool pending, DateTime now)
@@ -984,9 +1045,7 @@ public sealed partial class AttemptAuthorityService
         var previousReceipt = run.CompletionReceipt;
         var wasPending = run.CompletionPending;
         var pendingSince = run.CompletionPendingSince;
-        run.CompletionReceipt = response;
-        run.CompletionPending = false;
-        run.CompletionPendingSince = null;
+        SetCompletionReceipt(run, response);
         try
         {
             PersistLocked(flushJournalDirectory: true);
@@ -1003,6 +1062,13 @@ public sealed partial class AttemptAuthorityService
             _recordSnapshots.Remove("r:" + restored.AttemptId);
             throw;
         }
+    }
+
+    private static void SetCompletionReceipt(RunAttemptRecord run, RemoteRunCompletionResponse response)
+    {
+        run.CompletionReceipt = response;
+        run.CompletionPending = false;
+        run.CompletionPendingSince = null;
     }
 
     /// <summary>Current run attempts whose completion the server has not acknowledged (AGT-4790).</summary>

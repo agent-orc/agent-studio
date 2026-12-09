@@ -4473,6 +4473,13 @@
           <td>The journal exceeded 512 KiB. The submitted payload was unavailable to identify the exact fields. Develop already included AGT-4826 and still allowed nested command tails to bypass compaction and invalid workspace hashes to inflate the fallback receipt.</td>
           <td>Regression fixtures settle with a compacted journal or reach terminal <code>ReviewInfra / ReviewReportOversize</code> and accept cleanup. The runner fixture removes the slot after one acknowledged report. The live attempt awaits deployment.</td>
         </tr>
+        <tr id="case-agt-4877-backlog-revoke">
+          <td>2026-12-09</td>
+          <td><code>AGT-4871</code><br><span class="small">backlog-revoke (fix <code>AGT-4877</code>)</span></td>
+          <td>No CLI crashed. The operator revoked the claim at 02:26Z. The run delivered at 02:43Z, moved from Backlog to Auto Review, and was integrated. It reached Human Review at 03:25Z.</td>
+          <td>The Studio move route looked up the storage key while the claim used the visible card key. The completion path then used Backlog as the source lane for <code>CreateReview</code>.</td>
+          <td>The Backlog revoke fences the claim and the next heartbeat stops the worker. A late coding completion is abandoned in Backlog with its result ref retained.</td>
+        </tr>
       </tbody>
     </table>
 

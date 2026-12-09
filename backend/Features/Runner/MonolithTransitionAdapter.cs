@@ -317,6 +317,9 @@ public static class MonolithTransitionAdapter
     public static TransitionDecision StageCoding(string taskId, string attemptId, string? targetState)
         => StageDecisionPolicy.Coding(taskId, attemptId, targetState);
 
+    public static bool AbandonsCodingCompletion(string currentState)
+        => StageDecisionPolicy.AbandonsCodingCompletion(currentState);
+
     public static bool ReportReviewHostRuns(bool reportOnly, bool monolithOwnsAutoReview)
         => ReportReviewPolicy.HostRunsReportReview(reportOnly, monolithOwnsAutoReview);
 

@@ -36,6 +36,7 @@ Use this page as the first stop when you need the right document quickly.
 |---|---|
 | [.drift/](../.drift/) | Generated findings on documentation drift. |
 | [backend-class-seams/](../backend-class-seams/index.html) | Refactoring seams for large backend classes, with extraction order and verification. |
+| [backend-cross-cutting-concepts/](../backend-cross-cutting-concepts/index.html) | Dossier on consolidating six cross-cutting backend concepts. |
 | [backend-cut-plan/](../backend-cut-plan/index.html) | Measured backend dependency cycles and the proposed project boundaries. |
 | [codex-only-installation/](../codex-only-installation/index.html) | Coding, review and integration with only a Codex sign-in across supported installations. |
 | [deployment-dashboard-charts/](../deployment-dashboard-charts/index.html) | Deployment dashboard chart designs and interactive prototypes. |

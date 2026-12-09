@@ -1832,9 +1832,19 @@ public static class TaskCrudEndpoints
             if (activeBatch is not null && string.IsNullOrWhiteSpace(request.Reason))
                 return Results.BadRequest(new { error = "withdrawal-reason-required",
                     message = "Withdrawing from an active batch requires a written reason." });
-            var live = request.TargetState != card.State
-                ? leases.Peek(card.TaskKey).Lease : null;
             var intent = RunDispositionPolicy.ParseMoveIntent(request.RunIntent);
+            var toBacklog = request.TargetState == TaskStates.Backlog;
+            var revokeToBacklog = toBacklog && intent == RunMoveIntent.Revoke;
+            // Remote claims normally use the visible card key. Older callers
+            // can still hold a lease under the storage key.
+            var live = request.TargetState != card.State
+                ? (toBacklog && card.Key is { } key ? leases.Peek(key).Lease : null)
+                    ?? leases.Peek(card.TaskKey).Lease
+                : null;
+            var backlogRun = revokeToBacklog
+                ? authority.GetTaskProjection(live?.TaskKey ?? card.Key ?? card.TaskKey).CurrentRunAttempt
+                    ?? authority.GetTaskProjection(card.TaskKey).CurrentRunAttempt
+                : null;
             if (live is not null && intent is null)
                 return Results.BadRequest(new { error = "Moving a card with a live remote run requires runIntent: revoke or steer." });
             if (live is not null && intent == RunMoveIntent.Steer
@@ -1900,17 +1910,15 @@ public static class TaskCrudEndpoints
                         ["reason"] = explanation,
                     });
             }
-            if (moved.Status == MoveJobStatus.Success && owner)
-                await attention.OwnerActionAsync(card.TaskKey, card.ProjectName, actor, ct);
-            if (moved.Status == MoveJobStatus.Success && request.TargetState == TaskStates.Ready)
-                WarnReadyWithPendingCompletion(leases, timeline, card.TaskKey,
-                    moved.NewFolderPath ?? scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath,
-                    OperatorActor(context));
-            if (moved.Status == MoveJobStatus.Success && live?.AttemptId is { } attemptId
+            // A lease can expire before the move while retaining finalization
+            // custody. A settled run in Progress can still own the engine handoff.
+            var revokeRun = backlogRun is not null && (backlogRun.State == AttemptLifecycleState.Leased
+                || backlogRun.CompletionPending || card.State == TaskStates.Progress) ? backlogRun : null;
+            if (moved.Status == MoveJobStatus.Success && (revokeRun?.AttemptId ?? live?.AttemptId) is { } attemptId
                 && intent == RunMoveIntent.Revoke)
             {
-                if (authority.RevokeRunForOperatorMove(card.TaskKey, attemptId,
-                        request.Reason ?? "Operator moved a card with a live run."))
+                if (authority.RevokeRunForOperatorMove(revokeRun?.TaskKey ?? live!.TaskKey, attemptId,
+                        request.Reason ?? "Operator moved a card with a live run.", revokeToBacklog))
                 {
                     var folder = moved.NewFolderPath ?? scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath;
                     timeline.Append(folder, TimelineEventKinds.RunAttemptRevoked, OperatorActor(context),
@@ -1919,11 +1927,17 @@ public static class TaskCrudEndpoints
                         details: new Dictionary<string, string>
                         {
                             ["attemptId"] = attemptId,
-                            ["fence"] = live.FencingToken.ToString(),
+                            ["fence"] = (revokeRun?.LastFence ?? live!.FencingToken).ToString(),
                             ["runIntent"] = "revoke",
                         });
                 }
             }
+            if (moved.Status == MoveJobStatus.Success && owner)
+                await attention.OwnerActionAsync(card.TaskKey, card.ProjectName, actor, ct);
+            if (moved.Status == MoveJobStatus.Success && request.TargetState == TaskStates.Ready)
+                WarnReadyWithPendingCompletion(leases, timeline, card.TaskKey,
+                    moved.NewFolderPath ?? scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath,
+                    OperatorActor(context));
             if (operatorArchive && moved.Status == MoveJobStatus.Success)
                 await OperatorArchivePolicy.LogAsync(context, card, request.Reason!.Trim(), archiveLogger!);
             return MoveResult(moved);
