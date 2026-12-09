@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { request } from '@playwright/test';
 
+/** @public Loaded by Playwright through the globalSetup path. */
 export default async function globalSetup(): Promise<void> {
   const root = resolve(__dirname, '..', '..');
   const sha = execFileSync('bash', ['scripts/e2e-source-fingerprint.sh'], { cwd: root, encoding: 'utf8' }).trim();

@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentRunner.WorkContainers;
 using AgentStudio.TaskServer.Contracts;
+using ArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 using AgentStudio.TaskServer.Contracts.GitHubApp;
 
 namespace AgentRunner;
@@ -1900,8 +1901,8 @@ public sealed class RemoteTaskRunner
                         lease.AttemptId,
                         lease.AuthorityEpoch,
                         $"worker-start:{slot.AttemptId}:{followUp.PromptSha256}",
-                        _inventory.Snapshot(),
-                        followUp.PromptSha256),
+                        Inventory: _inventory.Snapshot(),
+                        StartedPromptSha256: followUp.PromptSha256),
                     shutdown);
                 if (!acknowledged.Granted)
                     throw new InvalidOperationException(

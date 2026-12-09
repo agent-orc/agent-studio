@@ -1,4 +1,5 @@
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 
 namespace AgentStudio.TaskServer;
 
@@ -186,8 +187,10 @@ public static class ProjectRepositoryPolicy
     public static string DecideProbe(string registeredUrl, ProjectRepositoryProbeRequest probe, bool readOnly = false)
     {
         if (probe.UsedFallbackRemote) return ProjectRepositoryProbeVerdicts.FallbackRemoteOnly;
-        if (!SameOrigin(registeredUrl, probe.ObservedFetchUrl)
-            || ((!readOnly || probe.ObservedPushUrl is not null) && !SameOrigin(registeredUrl, probe.ObservedPushUrl)))
+        bool Matches(string? observed) => SameOrigin(registeredUrl, observed)
+            || GitHubRepositoryName.MatchesAppCloneUrl(registeredUrl, observed);
+        if (!Matches(probe.ObservedFetchUrl)
+            || ((!readOnly || probe.ObservedPushUrl is not null) && !Matches(probe.ObservedPushUrl)))
             return ProjectRepositoryProbeVerdicts.OriginMismatch;
         if (!probe.FetchSucceeded) return ProjectRepositoryProbeVerdicts.FetchFailed;
         if (readOnly) return ProjectRepositoryProbeVerdicts.AdmittedRead;
