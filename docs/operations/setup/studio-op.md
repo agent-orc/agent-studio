@@ -176,7 +176,7 @@ routing, green acceptance and archives run at once.
    file never holds a token value. `hardwareDeviceKeys` configures login hardware.
    Use `--config <path>` or `STUDIO_OP_CONFIG` to select another config file;
    a relative `tokenFile` resolves beside that config file. Without a `url`,
-   `studio-op` uses the local stable backend `http://127.0.0.1:5031`.
+   `studio-op` uses the local stable backend on IPv4 loopback, port 5031.
 
    The config `url` is the origin a credential belongs to. A token file or
    token variable is sent only to that origin, and an `operator-session` only
@@ -247,8 +247,8 @@ second factor.
 | `token-file-empty`, `token-file-invalid` | The file is empty or holds more than one value. |
 | `token-environment-refused` | An environment variable other than `STUDIO_OP_TOKEN` or `AGENT_STUDIO_API_TOKEN` holds a token-shaped value. |
 | `token-argument-refused` | A `--token` option or a token-shaped argument was given. |
-| `token-requires-https` | A token would travel over plain HTTP to a non-loopback host, or `login` would receive a session that way. Loopback is exactly `localhost`, `::1` and the IPv4 addresses 127.0.0.0/8; a DNS name such as `127.example.com` is not. |
-| `origin-mismatch` | `--url` or `STUDIO_OP_URL` names another origin than the one the credential belongs to: the config `url` (default `http://127.0.0.1:5031`), or for an operator session the origin `login` recorded. Also when `login` is pointed at another origin than the config `url`. The message names both origins; change the origin only in the config file. |
+| `token-requires-https` | A token would travel over plain HTTP to a non-loopback host, or `login` would receive a session that way. Loopback is exactly `localhost`, `::1` and the IPv4 loopback block (first octet 127); a DNS name such as `127.example.com` is not. |
+| `origin-mismatch` | `--url` or `STUDIO_OP_URL` names another origin than the one the credential belongs to: the config `url` (by default the local stable backend on IPv4 loopback, port 5031), or for an operator session the origin `login` recorded. Also when `login` is pointed at another origin than the config `url`. The message names both origins; change the origin only in the config file. |
 | `device-key-permissions`, `device-key-owner`, `device-key-not-regular`, `device-key-invalid` | The `login` device key file is accessible to others, belongs to another user, is not a regular file, or holds no P-256 key. |
 
 In `auth status --json`, `credential.ownerOnly` reports the file permissions
@@ -362,7 +362,7 @@ the owner-only token file beside it:
 export STUDIO_OP_CONFIG="$HOME/.config/agent-studio/connection.json"
 studio-op snap
 studio-op queue
-studio-op claims --runner kori-coding --since 15m
+studio-op claims --runner central-coding --since 15m
 studio-op why AGT-4100
 studio-op deps ready
 ```
@@ -378,7 +378,7 @@ For a card in Auto Review, `why` prints the review host placement, for
 example:
 
 ```text
-AGT-4100 review-host: review-host-other-hosts-loaded: Every other review host with a free slot is above its load target; coding host 'kori' reviews it. runner-01: load gate closed at 3.4 per core (threshold 1.5), load 40.8 on 12 cores.
+AGT-4100 review-host: review-host-other-hosts-loaded: Every other review host with a free slot is above its load target; coding host 'central-coding' reviews it. review-host: load gate closed at 3.4 per core (threshold 1.5), load 40.8 on 12 cores.
 ```
 
 `different-review-host-preferred` means the review waits up to five minutes
@@ -443,6 +443,13 @@ studio-op accept AGT-4100
 If the card exists and its review evidence is red or missing, `accept` prints
 the reason to stderr and exits 7. A missing card returns exit 5.
 
+- **Read the card before using `top`.** Use `studio-op card <key>` and limit
+  `studio-op top` to cards still in `2-ready`. It moves cards from other
+  lanes to Ready and can interrupt a live run or review. After a re-offer or
+  dependency change, allow a claim poll before reordering (measured
+  08.12.2026: about three minutes). Measured 07.12.2026, one bulk call
+  moved 15 cards and interrupted a run and a review.
+
 ### Current API limits
 
 There is no queue-only option on `continue`: Studio can start a round
@@ -458,6 +465,38 @@ exhaustive scheduler trace. `ready`, `top` and `queue` use
 `GET /api/tasks/ready-queue`; `queue` and `claims` use
 `GET /api/operator/claim-decisions`, an in-memory record of the last 60 minutes
 that a restart empties.
+
+#### Raw task API
+
+- **Send a registered client identity on every mutating API request.**
+  `studio-op` sends its configured identity. Raw clients send `X-Client-Id`
+  with their registered ID. Check the HTTP status and error body because an
+  unknown client receives HTTP 401 with `client-unknown`.
+- **Use `promptMarkdown`, `project`, and `mode` in the create body.**
+  Send the brief in `promptMarkdown`, the project handle or short code in
+  `project`, and `"mode": "concept"` for a concept card. A query-string project
+  or fields such as `projectId` and `taskType` do not set these values.
+  Read back the key prefix, mode and brief after creation because a successful
+  response can still leave the card without the intended brief or project.
+- **Set the route and dependencies before offering a card.** Use bulk
+  `studio-op create FILE` with `cli`, `model`, `level` and `dependsOn`, or
+  supply their single-card flags at creation. For an existing draft, use
+  `studio-op route` or `PUT /api/tasks/<key>/model?project=<name>` with
+  `model` and `thinkingLevel`, set dependencies, then move it to Ready. A runner
+  can claim Ready immediately, after which routing returns 409 and moving the
+  card can revoke the run while its lease is still present (measured
+  06.12.2026: about ten minutes, AGT-4745, AGT-4742).
+- **Check how each route selects the project.** `GET /api/tasks?project=`
+  resolves a display name, project ID or short code. For create, send the ID
+  or short code in the body. If a write to an existing card returns 404,
+  verify the project selector accepted by that route before retrying.
+- **Use `/api/tasks` routes.** ADR-0058 removed `/api/jobs` without a
+  redirect. The `jobId` identifier in C# still names a task route parameter.
+- **Confirm concept mode for follow-ups and send amendments after delivery.**
+  A raw concept continue that needs mode confirmation returns 400 until the
+  caller sends `modeOverride: "concept"`. On a live remote run, a continue can
+  save pending intent and show the card in Ready while the lease remains live.
+  Verify that delivery finished before sending an amendment (AGT-3017).
 
 The existing advanced operator commands remain available:
 
@@ -525,7 +564,7 @@ runner ids and identities a runner daemon reported from. People, retired
 identities and unreadable identity files are left out.
 
 ```text
-kori-coding runner_1f023d42aa18406fa6e6053976f07617 coding, admitting, heartbeat 2026-12-06T23:59:40Z (20 s ago)
+central-coding runner_example coding, admitting, heartbeat 2026-12-06T23:59:40Z (20 s ago)
   slots      1 used of 8 configured (bootstrap 4, adopted 8)
   load gate  open since 2026-12-06T08:00:00Z: 0.84 per core, threshold 2.00 (central)
   accepts    claude/claude-opus-5-5 unavailable, probed 19 min ago: The provider refused this model for the host login.
@@ -1133,6 +1172,39 @@ the change in `--project`, or in every readable project without it. The
 consumer policy itself (`PUT /api/model-selection/policy/consumers/{consumer}`)
 stays an installation-wide setting of the Owner.
 
+### Quota and model diagnostics
+
+- Inspect pacing before changing a route because the Studio can pause new
+  starts while usage is at or above the cap multiplied by the elapsed
+  fraction of the window, after the first 5 %. A hard pin waits without a
+  fallback. Use `studio-op why` and `studio-op quota` when a Ready card says
+  the operator switch cannot use a provider because quota is exhausted.
+  Read `GET /api/model-selection/policy/pace` and set `steady`, `useBy` or
+  `unpaced` with `PUT /api/model-selection/policy/pace/{cli}/{window}`.
+  Include an offset-aware `useBy` timestamp for that mode. Keep the cap
+  and route urgent work to the other provider.
+- Check integration conflict rounds and re-reviews first when usage jumps.
+  Read `GET /api/projects/<name>/token-usage/analysis/cards/<taskId>` and
+  compare review settlement usage in `logs/remote-review-settlement-*.json`
+  with `integration_recovery_queued` in `logs/timeline.jsonl`. AGT-3952
+  accounts for review steps in the ledger. Inspect current cache usage
+  rather than assuming it is shared between aspects (measured 18.11.2026:
+  about 40 % of Claude usage was rework).
+- Read `error` and `rawSample` per CLI from `GET /api/cli/quota` before
+  rerouting stale readings. Check the host's `claude --version` and
+  `codex --version`, then use `POST /api/cli/quota/refresh/{cli}` after
+  fixing the cause. A probe can dismiss a trust modal with Esc. Ask the
+  operator to decide whether to trust hooks (AGT-2705, AGT-2706).
+- Check the running Studio's TokenEconomy package pin against the published
+  package and TokenEconomy's main branch before diagnosing an unpriced model
+  as a catalogue gap. Check `GET /api/cli/{cli}/models` for the model ID.
+  Studio prices usage at read time, so a newer pin can price historical usage.
+- Base product claims about provider accounts on API-key use and check the
+  provider's terms before use. A customer's subscription login belongs in
+  the unmodified CLI on their machine. Keep one Codex `auth.json` per runner
+  or serialized stream, with no sharing or hardlinks across concurrent jobs
+  or machines. Account for credentials held by the Studio in product claims.
+
 ## Exit codes
 
 Every command uses this one table (`tools/studio-op/src/exit-codes.mjs`). A
@@ -1173,6 +1245,28 @@ refusals. A script written before that branches on the numbers below now.
 
 The watch codes 20 to 29 and 130 come from `watch --decisions`; the
 continuous `watch` only uses 0, 9, 28 and the request codes above.
+
+## Known gaps
+
+- Clear an orphaned integration conflict reservation. AGT-4700 and AGT-4701 cover server recovery and report remaining holds through integration health.
+- Re-drive a passed review after an integration environment failure. Use **Retry integration** on the card.
+- Quarantine cached gate results for one SHA. Move the matching cache entries aside on the gate host before re-driving.
+- Inspect and clear stale server ref locks on demand. The fetch path already clears stale, unowned locks automatically (AGT-3337).
+- Evict a torn dependency-cache entry on the affected review host. If needed, reinstall the dependencies in the held workspace with `npm ci`.
+- Integrate one retained delivery manually with the usual Git approval, excluding `results/` and `logs/` and inspecting the resulting diff.
+- Publish a retained worktree to a salvage ref after a failed salvage push. Send a round on the same card after the provider recovers so the runner can resume it.
+- Restart the Review and Coding services for one host. Use the host drain and service runbook when a restart is required (AGT-3948, AGT-4373).
+- Upgrade provider CLIs on one host. Use **Update CLIs** on the physical host row (AGT-2778).
+- Recover a missing `.metadata/concept-workbench.json`. Check the concept promotion refusal and use the concept delivery flow to produce the reviewed Dossier record.
+- Start a candidate image against copy-on-write production data. Run the installed release startup preflight (AGT-4239).
+- Wait for integration to become idle before a restart. Read the restart preflight and batch triage before acting.
+- Rerun a lost report review for a research card (AGT-4144, AGT-4159).
+- Taper capacity in stages near the end of a quota window (operator example from November 2026: about 86 %, 92 % and 97 %).
+- Retry integrations sequentially with a long wait. Call the integration retry endpoint once per card and wait for each result.
+- Count identical gate failure reasons across cards to detect a red integration branch. Compare the failed tests in the aspect and gate reports.
+- List fallback gate runs and slot holders, and cancel one fallback run.
+- List Auto Review cards with neither a pending attempt nor batch membership. Compare the Auto Review queue with batch triage.
+- Rank flaky tests across batches. Compare failure records from batches with disjoint members (AGT-3527).
 
 ## Not included
 

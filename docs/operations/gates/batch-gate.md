@@ -676,6 +676,51 @@ batch verification is re-enabled, and its gate is retried.
   `effectiveMode: off`, `carrier: none`, and the reason, which Batch settings
   shows beside the advisor fields.
 
+## Diagnose gate failures
+
+- Test the integration branch first when several deliveries show
+  `ProductFailure`. Read the failing `verify-N` in each
+  `remote-review-grade-*.md` and the test in the gate's `reason=` field.
+  If the same test fails on the branch, put one repair at the head of Ready
+  and leave affected deliveries for requeue after the fix (AGT-2819).
+- Check the delivery's diff for the failing test area, then run that class
+  on the candidate, base and last release in a scratch worktree. Rebuild on
+  every switch so each run tests the intended tree. The comparison can
+  expose failures from a hard-coded date as well as a delivery regression.
+- Prove which batch member changed the failing behavior before sending a
+  round. Compare failing classes with each member's diff against the batch
+  base, then test the suspect result ref if needed. Require failures across
+  disjoint batches before classifying a test as flaky (AGT-3348, AGT-3422,
+  AGT-3527).
+- Mark machine- or load-dependent tests `[Trait("Category", "MachineBound")]`
+  so card gates exclude them. A timeout after `Passed!` still means the
+  gate exceeded its budget. Requeue affected cards after the test fix is on
+  the integration branch.
+- Quarantine a stale gate verdict before retrying after an environment
+  repair. On the gate host, move the affected `entry-<sha>*` cache files
+  out of the gate-results directory. Check for `verdictSource=CacheHit` and
+  `originalRunId` in the receipt to confirm reuse.
+- Evict a torn dependency cache entry before re-offering review. An immediate
+  frontend verify failure or a missing module inside `node_modules` points
+  to a partial install. Repair the held workspace with `npm ci` if needed
+  and check whether Auto Review queues a fresh attempt. Use the recovery in
+  the [review lane runbook](../review-lane-runbook.md#triage-order) if it does
+  not (AGT-2806).
+- Check for a hung frontend build when `remote_gate_dispatched run_id=<id>`
+  has no completion. On the gate host, use `ps -eo pid,etimes,pcpu,args`
+  to identify an old, idle `ng build` owned by the flight and send SIGTERM
+  to that PID so the lane can advance (AGT-4696).
+- Verify release candidates on a quiet machine. Inspect `free -g` and
+  `/proc/pressure/io` when testing on the shared run host. Contention makes
+  timeouts ambiguous (measured 27.11.2026: two full suites beside ten coding
+  cards exhausted RAM and swap).
+- Run integration retries serially with a client timeout longer than the
+  merge gate, using the authorized direct server route if the edge timeout
+  is shorter. `POST /api/tasks/{key}/integration/retry` runs the gate inside
+  the request, so disconnecting can cancel the retry. An example budget from
+  06.12.2026 was about 90 minutes, with a 100-second edge timeout. A move to
+  Completed does not integrate a delivery (AGT-4699).
+
 ## Open
 
 - The claimed suite needs at least one registered gate host with the plan's

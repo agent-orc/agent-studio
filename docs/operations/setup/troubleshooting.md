@@ -156,6 +156,35 @@ and never pushes. A ref-drift item (the checkout lags behind its branch) offers
 no commit. Commit your own edits before restarting the backend to avoid the
 prompt.
 
+## Ready cards that do not claim
+
+- Check the repository entry in `urls[]` from `GET /api/projects` when a runner skips
+  every card in one project. The server logs
+  `remote-runner-project-not-remote-capable` if the project lacks the Git
+  remote. Also check execution location, the `pipeline-ready` profile, runner
+  Git access and the repository preflight's `ready` result.
+- Inspect the card pickup hold, `studio-op why <card>` and
+  `studio-op deps ready` for an archived, never released gate target or a
+  dispatch rejection. AGT-2818 exposes both holds on the card. Ask the Owner
+  to choose whether to release the dependency or remove the edge.
+- Use **Re-offer the card** after correcting a persistent rejection such as
+  `host-disk-pressure`. The action calls
+  `DELETE /api/tasks/{id}/dispatch-rejection?project=<project>`. Moving
+  through Backlog does not clear the rejection. Allow the next claim poll
+  (measured 08.12.2026: about three minutes).
+
+## Slow board, wiki or Git operations
+
+- Measure before adding a cache. Read the `GitProcessTelemetry` spawn
+  count, Git time, file count and elapsed time, and check for
+  `git-index-run ... outcome=failed` in the API log. Board, Git and Wiki
+  caches already exist. AGT-3788 reduced the Git index's ancestry work.
+  Keep remote refs intact during diagnosis.
+- Check GitHub Status on push or salvage errors and the provider's status
+  page on an unexpected 401 with a previously working login. Wait for the
+  outage to clear before repair or relogin. Send a round on the same card to
+  resume the retained worktree after a failed salvage push (AGT-3497).
+
 ## "I want to script a job move but the API rejects it"
 
 Symptom: `POST /api/tasks/<id>/move` returns `409 Job already exists or invalid input` even though the slug is unique.

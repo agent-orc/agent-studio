@@ -157,8 +157,8 @@ Both paths use the same flow below.
 
 1. On an **Unavailable** or **Expiring** Codex badge, choose **Sign in Codex**.
    The same action is available on a Codex Ready-card wait chip.
-2. Open the displayed verification link in a browser and enter the large
-   one-time code.
+2. Have the Owner open the displayed verification link and enter the large
+   one-time code because this grants account access to the host.
 3. Leave the dialog open while it polls the session handle. Codex stores the
    resulting credential on the execution host, not in Studio.
 4. Wait for the dialog to close after a fresh `provider-auth:codex` probe reports
@@ -176,12 +176,17 @@ fallback.
 No restart is required for the probe to see the new login. The auth probe
 runs in its own clean-context home and re-acquires it when the native
 credential generation changes; acquiring links a shared credential file that
-is missing or a dangling link (AGT-3216). Container hosts such as the KORI
-review containers have no runner units: once `codex login status` succeeds,
+is missing or a dangling link (AGT-3216). Review containers without systemd have no runner units: once `codex login status` succeeds,
 the next probe, normally within five minutes, reports **OK** without a
 container restart. Before AGT-3216 a probe home created while no
 `auth.json` existed stayed unlinked until the home was renamed and the
 container restarted; that workaround is no longer needed.
+
+- Check the installed Codex CLI version first when a new model returns 400
+  with “not supported when using Codex with a ChatGPT account.” Retry with
+  a newer supported CLI. If the error persists, inspect only the local ID
+  token's `chatgpt_plan_type` claim, without copying or printing the token.
+  A downgraded plan must be resolved on the account.
 
 ## 3. Renew Claude through Studio
 
@@ -251,8 +256,9 @@ sudo journalctl -u agent-host.service -u agent-runner-review.service -n 100 --no
 
 - Do not create a provider-specific `claude.env` file. There is exactly one
   provider EnvironmentFile.
-- Do not copy `~/.claude/.credentials.json`, `~/.codex/auth.json`, or any other
-  workstation credential file to the host.
+- Sign in separately on each host. Copying workstation credentials such as
+  `~/.claude/.credentials.json` or `~/.codex/auth.json` can invalidate both
+  logins when the provider rotates the refresh token.
 - Do not put a token on an SSH command line, in a task prompt, or in a card.
 - Do not edit the Studio database or repository to distribute a credential.
 - Do not treat a systemd restart alone as renewal. Recovery requires a fresh

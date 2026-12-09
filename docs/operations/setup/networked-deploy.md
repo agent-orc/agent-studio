@@ -270,6 +270,20 @@ Set `rollback: true` only if you approve restoring that captured server release
 after a failed switch. Keep the plan and approval files mode 0600. A normal
 `studio-op deploy plan` without evidence remains available for planning.
 
+### Checks before switching
+
+- Block a release on a red verify step unless each failing test class passes
+  five targeted reruns on the exact candidate commit in a separate gate-host
+  worktree. Keep the results before starting release builds. A repeatable
+  failure needs a repair card (AGT-4467).
+- Deploy support for a new `project.yml` field to every reading host before
+  adding the field. Older runners can reject the configuration with
+  `unknown-field` or `runner-environment-broken` (AGT-4031, AGT-4141).
+- Wait for batch isolation to finish before switching the server. Check
+  `studio-op triage` for isolating flights as well as
+  `studio-op preflight deploy`, because restarting during isolation can
+  leave the batch red.
+
 ## Switch and observe
 
 ```sh
