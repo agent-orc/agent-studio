@@ -536,6 +536,53 @@ public sealed class GitWorkspaceTests : IDisposable
 
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Retained_merge_with_staged_conflict_markers_is_moved_aside_before_pickup()
+    {
+        PlatformGate.LinuxOnly("the origin refuses through an executable POSIX pre-receive hook");
+        var ct = CancellationToken.None;
+        await SeedOriginAsync();
+        var first = CreateWorkspace(sourceRunAttemptId: "run_a", fencingToken: 51);
+        await first.PrepareAsync(ct);
+        await CommitFileAsync(first.RepoPath, "README.md", "delivered work", "prior delivery");
+        const string continuationRef = "refs/heads/reviewed-delivery";
+        var continuationSha = (await GitAsync(first.RepoPath, "rev-parse", "HEAD")).StdOut;
+        await GitAsync(first.RepoPath, "push", "origin", $"HEAD:{continuationRef}");
+        await CommitFileAsync(first.RepoPath, "local.txt", "retained work", "additional work");
+        var retainedHead = (await GitAsync(first.RepoPath, "rev-parse", "HEAD")).StdOut;
+        await GitAsync(_origin, "branch", "other", "main");
+        await PublishRemoteCommitAsync("other", "README.md", "conflicting work", "other delivery");
+        await FailPushesAsync(int.MaxValue, "remote: refused");
+        await Assert.ThrowsAsync<WorktreeSalvageException>(() => first.TeardownAsync("Done", "run_a", ct));
+        File.Delete(Path.Combine(_origin, "hooks", "pre-receive"));
+
+        await GitAsync(first.RepoPath, "fetch", "origin", "other");
+        var merge = await RunGitAsync(first.RepoPath, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "merge", "--no-commit", "FETCH_HEAD");
+        Assert.Equal(1, merge.ExitCode);
+        await GitAsync(first.RepoPath, "add", "README.md");
+        Assert.Empty((await GitAsync(first.RepoPath, "ls-files", "--unmerged")).StdOut);
+        Assert.Contains("<<<<<<< HEAD", (await GitAsync(first.RepoPath, "show", ":README.md")).StdOut);
+
+        var logs = new List<string>();
+        var next = CreateWorkspace(logs.Add, "run_b", 52, continuationRef, continuationSha,
+            ContinuationBaseReasons.ReviewFixRound);
+        await next.PrepareAsync(ct);
+
+        Assert.DoesNotContain(logs, line => line.StartsWith("worktree-retained-resumed ", StringComparison.Ordinal));
+        var preserved = Assert.Single(Directory.GetDirectories(
+            Path.Combine(next.ProjectCachePath, ".retained-worktrees", "AGT-2147")));
+        Assert.Equal(retainedHead, (await GitAsync(preserved, "rev-parse", "HEAD")).StdOut);
+        Assert.True((await RunGitAsync(preserved, "rev-parse", "--verify", "MERGE_HEAD")).Success);
+        Assert.Contains("<<<<<<< HEAD", (await GitAsync(preserved, "show", ":README.md")).StdOut);
+        Assert.Equal(continuationSha, (await GitAsync(next.RepoPath, "rev-parse", "HEAD")).StdOut);
+        Assert.Equal("delivered work", await File.ReadAllTextAsync(Path.Combine(next.RepoPath, "README.md"), ct));
+        Assert.False((await RunGitAsync(next.RepoPath, "rev-parse", "--verify", "MERGE_HEAD")).Success);
+        Assert.Contains(logs, line => line.StartsWith("worktree-retained-moved-aside ", StringComparison.Ordinal)
+            && line.Contains("reason=merge", StringComparison.Ordinal));
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public async Task Legacy_teardown_retains_worktree_when_a_terminal_result_receipt_cannot_be_preserved()
     {
         PlatformGate.LinuxOnly("the origin refuses through an executable POSIX pre-receive hook");

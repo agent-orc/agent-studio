@@ -100,6 +100,71 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Contains("[agent-blocked]", decision.Reason);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Repository_preparation_failures_hold_only_the_failed_host(bool legacyCompletion)
+    {
+        SeedTask(TaskStates.Ready, TaskKey, "Repository preparation failed", "Implement the task.");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 11, 18, 0, TimeSpan.Zero));
+        using var factory = BuildFactory(clock: clock);
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, advertisedAt: clock.GetUtcNow().UtcDateTime);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/preparation.git");
+
+        var ct = CancellationToken.None;
+        var request = new RClaim(RunnerId, ProjectName, "failing-host", 1, "remote-runner", ActiveTaskKeys: []);
+        var ready = Path.Combine(_watchPath, TaskStates.Ready, TaskKey);
+        Task RefreshCapabilitiesAsync() => AdvertiseCodingCapabilitiesAsync(http,
+            new Dictionary<string, string> { ["claude"] = "ready", ["codex"] = "ready" },
+            advertisedAt: clock.GetUtcNow().UtcDateTime, ct: ct);
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            var claim = attempt == 1
+                ? await ClaimWithSuccessfulPreflightAsync(client, request)
+                : await client.ClaimAsync(request, ct);
+            Assert.Equal(RClaimStatus.Claimed, claim.Status);
+            var lease = claim.Lease!;
+            var reason = $"Repository preparation failed (command:1:attempt-{attempt}): restore failed.";
+            if (legacyCompletion)
+            {
+                var completion = new RRemoteComplete(claim.TaskKey!, lease.LeaseId, lease.FencingToken, RunnerId,
+                    "EnvironmentFailure", Reason: reason, Source: "failing-host", AttemptId: lease.AttemptId,
+                    AuthorityEpoch: lease.AuthorityEpoch, IdempotencyKey: $"prepare-completion:{attempt}");
+                Assert.Equal(TaskStates.Ready, (await client.CompleteRunAsync(completion, ct))!.TargetState);
+                Assert.Equal(TaskStates.Ready, (await client.CompleteRunAsync(completion, ct))!.TargetState);
+            }
+            else
+            {
+                var release = new RRelease(claim.TaskKey!, lease.LeaseId, lease.FencingToken, RunnerId, lease.AttemptId,
+                    lease.AuthorityEpoch, $"prepare-release:{attempt}", Outcome: "runner-environment-preparation-failed",
+                    Detail: reason);
+                Assert.Equal("Released", (await client.ReleaseLeaseAsync(release, ct)).Outcome);
+                Assert.Equal("Released", (await client.ReleaseLeaseAsync(release, ct)).Outcome);
+            }
+            Assert.True(Directory.Exists(ready));
+            Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(request, ct)).Status);
+
+            clock.Advance(TimeSpan.FromSeconds(attempt == 1 ? 59 : 299));
+            await RefreshCapabilitiesAsync();
+            Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(request, ct)).Status);
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        clock.Advance(TimeSpan.FromDays(1));
+        await RefreshCapabilitiesAsync();
+        Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(request, ct)).Status);
+        var held = Assert.Single(ReadTimelineAt(ready), evt =>
+            evt.GetProperty("kind").GetString() == TimelineEventKinds.CodingPreparationHeld);
+        Assert.Equal("failing-host", held.GetProperty("details").GetProperty("host").GetString());
+        Assert.Equal("3", held.GetProperty("details").GetProperty("attempts").GetString());
+
+        var alternate = await client.ClaimAsync(request with { Hostname = "healthy-host" }, ct);
+        Assert.Equal(RClaimStatus.Claimed, alternate.Status);
+    }
+
     [Fact]
     public async Task Remote_claim_environment_failure_retries_twice_then_escalates_with_last_reason()
     {
