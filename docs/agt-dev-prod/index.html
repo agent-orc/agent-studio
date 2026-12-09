@@ -1,0 +1,1006 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AGT-DEV can qualify releases while AGT-PROD keeps serving projects | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+    .slot-chart .stack { width: calc(100% * var(--slots) / 12); }
+    .slice-list { max-width: var(--article-measure); }
+    .slice-state { margin: 0 0 0.65rem; }
+    .slice-list > article { padding-block: 0.9rem; border-top: 1px solid var(--article-line); }
+    .slice-list > article > :last-child { margin-bottom: 0; }
+  </style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>AGT-DEV can qualify releases while AGT-PROD keeps serving projects</h1>
+  <p class="lede">Keep Agent Studio’s own cards on the existing installation, designate it AGT-PROD, and send green integration waves to an isolated AGT-DEV. Promote the same artifacts to PROD after representative workload, compatibility and recovery checks pass in DEV.</p>
+  <p class="meta"><span><b>As of</b> <time datetime="2026-12-09">9 December 2026</time></span><span><b>Sources</b> AGT-4893 operator measurements and repository contracts</span><span><b>Status</b> decision-pending</span><span><b>Phase</b> decision-ready</span></p>
+  <ul class="figures" aria-label="Key figures from operator measurements">
+    <li class="figure"><b>~19</b><span>projects on one installation</span></li>
+    <li class="figure"><b>21–49 min</b><span>through the initial rollout</span></li>
+    <li class="figure"><b>1–7 h</b><span>for the subsequent KORI rollout</span></li>
+    <li class="figure"><b>3.3 h</b><span>median from integrated to live in Deploy 77</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#current">Current installation</a>
+    <a href="#alternatives">Alternatives</a>
+    <a href="#recommendation">Recommendation</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#implementation">Implementation</a>
+  </nav>
+</header>
+<main>
+  <section id="current">
+    <h2>Current installation</h2>
+    <p class="section-lede">One installation develops Agent Studio and serves about 19 projects. Changes to the API, engine and workers roll out across the same operating fleet. A failed release can interrupt unrelated projects.</p>
+    <table data-ref="T1 Current placement">
+      <caption>Operator measurements and inventory from AGT-4893 on 9 December 2026. API usage is a point sample at 08:50 UTC.</caption>
+      <thead><tr><th class="id">ID</th><th scope="col">Host</th><th scope="col" class="num">CPU</th><th scope="col" class="num">Host RAM</th><th scope="col">Placement</th></tr></thead>
+      <tbody>
+        <tr><td class="id">H1</td><th scope="row">agent-runner-01</th><td class="num">12 cores</td><td class="num">64 GB</td><td>API, engine, web and edge. Agent-host coding and review. CPU load 15 to 21. API container limit 20 GiB, with 13.5 GiB anonymous memory and 6.8 cores in use at the sample.</td></tr>
+        <tr><td class="id">H2</td><th scope="row">kori-docker</th><td class="num">28 cores</td><td class="num">Unreported</td><td>kori-coding, kori-review, kori-review-2, kori-review-3 and kori-gate.</td></tr>
+      </tbody>
+    </table>
+
+    <figure class="chart slot-chart" data-ref="F1 Operator-reported slots">
+      <ul class="legend" aria-label="Slot categories"><li class="c1">Coding slots</li><li class="c2">Review slots</li></ul>
+      <div class="stack-rows">
+        <div class="stack-row"><span class="stack-label">agent-runner-01</span><div class="stack" style="--slots:8" role="img" aria-label="5 coding slots and 3 review slots"><span class="seg c1" style="--n:5">5</span><span class="seg c2" style="--n:3">3</span></div><span class="stack-total">8</span></div>
+        <div class="stack-row"><span class="stack-label">kori-docker</span><div class="stack" style="--slots:12" role="img" aria-label="12 coding slots. Review and gate slot counts are unreported."><span class="seg c1" style="--n:12">12</span></div><span class="stack-total">12</span></div>
+      </div>
+      <figcaption><b>F1 · Reported slot counts.</b> The bars count the slots specified in AGT-4893. The KORI count covers coding. KORI review and gate slot counts were unreported.</figcaption>
+    </figure>
+
+    <h3>Deployment path</h3>
+    <p>The operator starts a deployment from <code>develop</code> once or twice a day. The repository runbook stages pinned artifacts, verifies the candidate API on a copy-on-write view of production data, checks for a quiet point, switches the server before the engine and workers, and checks the identity of the running release. In the default path the gate worker is staged before the server switch. Coding hosts install a checked agent-host archive. KORI review follows the pinned review-image and idle-recreation path. The current runbook also provides optional rolling worker overlap and a stable-edge handoff, with prerequisites for both.</p>
+    <table data-ref="T2 Operator deploy timings">
+      <caption>AGT-4893 operator report citing <code>deploy-durations.md</code>. Phase durations overlap or omit waits, so they cannot be summed to recover the elapsed time.</caption>
+      <thead><tr><th class="id">ID</th><th scope="col">Milestone or phase</th><th scope="col" class="num">Reported time</th></tr></thead>
+      <tbody>
+        <tr><td class="id">M1</td><th scope="row">Initial rollout through the first updated host</th><td class="num">21 to 49 min, outlier 82 min</td></tr>
+        <tr><td class="id">M2</td><th scope="row">Parallel package builds</th><td class="num">15 to 20 min</td></tr>
+        <tr><td class="id">M3</td><th scope="row">Copy-on-write startup preflight</th><td class="num">1 to 2 min</td></tr>
+        <tr><td class="id">M4</td><th scope="row">API downtime during switch</th><td class="num">About 1 min</td></tr>
+        <tr><td class="id">M5</td><th scope="row">Agent-host update on agent-runner-01</th><td class="num">About 2 min</td></tr>
+        <tr><td class="id">M6</td><th scope="row">Subsequent KORI recreation as containers became idle</th><td class="num">1 to 7 h</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Deploy 77</h3>
+    <p>The operator reports that on 7 December a catalog write evicted a generation that KORI readers still needed. Pushes with runtime assets failed from <strong>13:49 to 20:04 UTC</strong>. Deploy 77 took <strong>four attempts</strong> and <strong>5 h 43 min</strong> from the first. The checked-in retention rule can prune a reader on an older generation while its work remains unresolved. The repository supports that mechanism. The incident times and attribution come from the operator report.</p>
+    <figure data-ref="F2 Deploy 77 cycle times">
+      <table class="matrix" style="--matrix-hue: var(--cat-7)">
+        <caption>Cycle time for the 36 cards in Deploy 77, operator measurements in AGT-4893.</caption>
+        <thead><tr><th class="id">ID</th><th scope="col">Interval</th><th scope="col" class="num">Median</th><th scope="col" class="num">p75</th></tr></thead>
+        <tbody>
+          <tr><td class="id">C1</td><th scope="row">Ready to integrated</th><td class="num heat" style="--v:11%">1.3 h</td><td class="num heat" style="--v:34%">4.1 h</td></tr>
+          <tr><td class="id">C2</td><th scope="row">Integrated to live</th><td class="num heat" style="--v:28%">3.3 h</td><td class="num heat" style="--v:71%">8.4 h</td></tr>
+          <tr><td class="id">C3</td><th scope="row">Ready to live</th><td class="num heat" style="--v:39%">4.7 h</td><td class="num heat" style="--v:100%">11.9 h</td></tr>
+        </tbody>
+      </table>
+      <figcaption><span class="ramp" style="--matrix-hue: var(--cat-7)"><span>0 h</span><i></i><span>11.9 h</span></span><b>F2 · Time to live.</b> Violet intensity encodes elapsed hours. Each interval has its own distribution. The post-integration interval was longer at both percentiles. The operator identifies the wait for the next deploy as the main contributor. The interval also includes rollout and recovery time.</figcaption>
+    </figure>
+    <p>Deploying green waves to DEV removes the manual scheduling delay for first exercise. The proposed PROD soak intentionally adds a release qualification interval. Track integration-to-DEV and integration-to-PROD separately to show the tradeoff.</p>
+  </section>
+
+  <section id="alternatives" data-concept-section="alternatives" data-document-section="alternatives">
+    <h2>Alternatives</h2>
+    <table data-ref="T3 Alternatives">
+      <caption>Working recommendations and the main tradeoff in each decision.</caption>
+      <thead><tr><th class="id">ID</th><th scope="col">Area</th><th scope="col">Recommended</th><th scope="col">Other options</th></tr></thead>
+      <tbody>
+        <tr><td class="id">D1</td><th scope="row">Card authority</th><td>PROD owns AGT cards and integrations. DEV exercises integrated releases.</td><td>DEV owns AGT cards for stronger self-hosting feedback, with its own outage blocking repair work. A separate control plane adds another installation to operate.</td></tr>
+        <tr><td class="id">D2</td><th scope="row">DEV data</th><td>DEV-owned sample projects plus synthetic workload. Rehearse upgrades separately on private copy-on-write PROD data.</td><td>A recurring cloned board represents real data but adds replay, credential and privacy risks. Synthetic data alone is repeatable with thinner coverage of migrations and edge cases.</td></tr>
+        <tr><td class="id">D3</td><th scope="row">Hosts</th><td>Dedicated DEV control plane and execution slots, with hard caps wherever a physical host is temporarily shared.</td><td>A shared worker pool reduces idle hardware but couples maintenance and capacity. A shared physical host with separately enrolled workers is a viable transition with a shared failure domain.</td></tr>
+        <tr><td class="id">D4</td><th scope="row">Promotion</th><td>Evidence-qualified release and staffed daily PROD window, with explicit approval initially.</td><td>Immediate automatic promotion minimizes wait and allows less recovery time. Weekly manual releases reduce switch frequency and increase batch size and time to live.</td></tr>
+        <tr><td class="id">D5</td><th scope="row">DEV delivery</th><td>Exact green-wave trigger and digest-pinned agent-host archives on stable KORI bases, with budgeted worker overlap.</td><td>Recreate current per-release images after an idle check, preserving the existing path and its wait. Build slim immutable worker images once per release, retaining one deployment unit but keeping an image build on the path.</td></tr>
+        <tr><td class="id">D6</td><th scope="row">GitHub and deploy identities</th><td>Separate Apps, runner identities and deploy credentials.</td><td>One GitHub App key broadens repository exposure across installations.</td></tr>
+        <tr><td class="id">D7</td><th scope="row">Model quotas</th><td>Separate provider accounts, plus capped real DEV canaries.</td><td>Shared subscriptions save a seat but couple provider limits. Synthetic-only checks skip real provider and sign-in paths.</td></tr>
+        <tr><td class="id">D8</td><th scope="row">Operator access</th><td>Two explicit studio-op configurations with separate tokens and watcher users.</td><td>A PROD-only operator setup reduces credential handling and limits incident response in DEV.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="recommendation" data-concept-section="recommendation" data-document-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent" data-ref="R1 Release and card authority">
+      <h3>Release and card authority</h3>
+      <p>AGT-PROD owns the real AGT cards, review, publication to <code>develop</code> and the other projects. AGT-DEV is the continuous candidate installation and operates its own disposable cards so it exercises the same claim, review, gate and integration paths. If DEV breaks, PROD can still issue and integrate its fix. Keep the existing installation and its data authoritative through the cutover. Give DEV a distinct origin and a private manifest. PROD promotion changes the deployed release and leaves its existing project history in place.</p>
+    </div>
+
+    <figure data-ref="F3 Candidate and promotion flow">
+      <div class="diagram-wrap" role="region" aria-label="Candidate and promotion flow" tabindex="0">
+        <svg class="diagram" viewBox="0 0 960 222" role="img" aria-labelledby="release-title release-desc">
+          <title id="release-title">Release flow from AGT-PROD through AGT-DEV and back to AGT-PROD</title>
+          <desc id="release-desc">AGT-PROD owns AGT cards. Exact green integration evidence triggers one immutable release bundle. AGT-DEV deploys and exercises that bundle. A passing soak plus explicit approval permits AGT-PROD to deploy the same bundle.</desc>
+          <defs><marker id="release-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+          <g class="edge" data-edge="cards release"><path d="M194 61 H365" marker-end="url(#release-arrow)"/><text x="278" y="49" text-anchor="middle">Exact green wave</text></g>
+          <g class="edge" data-edge="release dev"><path d="M593 61 H764" marker-end="url(#release-arrow)"/><text x="677" y="49" text-anchor="middle">Stage digests</text></g>
+          <g class="edge" data-edge="dev prod"><path d="M851 95 V174 H594" marker-end="url(#release-arrow)"/><text x="720" y="162" text-anchor="middle">Passing soak + approval</text></g>
+          <g class="node" data-node="cards" tabindex="0"><rect x="14" y="28" width="180" height="66" rx="8"/><text x="28" y="56">AGT-PROD authors</text><text class="sub" x="28" y="77">Cards, review and integration</text></g>
+          <g class="node" data-node="release" tabindex="0"><rect x="367" y="28" width="226" height="66" rx="8"/><text x="381" y="56">Immutable release</text><text class="sub" x="381" y="77">Commit, images and archives</text></g>
+          <g class="node c3" data-node="dev" tabindex="0"><rect x="766" y="28" width="180" height="66" rx="8"/><text x="780" y="56">AGT-DEV soaks</text><text class="sub" x="780" y="77">Checks and worker evidence</text></g>
+          <g class="node" data-node="prod" tabindex="0"><rect x="367" y="141" width="226" height="66" rx="8"/><text x="381" y="169">AGT-PROD deploys</text><text class="sub" x="381" y="190">Same release and retained rollback</text></g>
+        </svg>
+      </div>
+      <figcaption><b>F3 · Proposed release flow.</b> Teal marks the DEV soak. The integration record identifies the candidate. A release record binds the commit, artifact digests and deploy recipe. Separate environment journals bind each plan, observed release identities and recovery state.</figcaption>
+    </figure>
+
+    <h3>DEV data and workload</h3>
+    <p>Seed DEV with its own repositories, tasks, users, queue, artifacts and backup/restore cycle. Use repeatable fixtures for a small fast repository, a long review, archived and older-format tasks and a project with runtime assets. Keep candidate source inputs immutable and read-only when fetched from the release. All simulation writes go to DEV-owned repositories and storage. Disable production webhooks, notifications, federation targets and callbacks in DEV. Use destination allowlists for test traffic and a separate catalog, scheduler state, lease authority and secret store.</p>
+    <p>Rehearse the exact candidate against real schema and archive shapes with the existing isolated, loopback-only copy-on-write PROD startup preflight. Keep that rehearsal on a PROD-controlled host, disposable and unavailable to DEV identities. Where sanitized shape samples are needed beyond startup, export a reviewed fixture with credentials, identifiers, private payloads, endpoints and runnable work stripped. Verify the export before it enters DEV. Never resume copied leases. An old-format data upgrade, restart and restore drill should be part of the DEV-owned workload even when no snapshot is available there.</p>
+    <table data-ref="T4 Required soak workload">
+      <caption>Required rehearsal paths. Evidence records the exact candidate identity and every deployed reader involved.</caption>
+      <thead><tr><th class="id">ID</th><th scope="col">Path</th><th scope="col">Proof</th></tr></thead>
+      <tbody>
+        <tr><td class="id">W1</td><th scope="row">Routine work</th><td>Complete coding, review, one integration/batch gate and a real Git push of runtime assets to a DEV-owned repository. Record claim, renew, settle and publication receipts.</td></tr>
+        <tr><td class="id">W2</td><th scope="row">Live worker overlap</th><td>Keep work active across switch. A held review and a gate settle under their original authority. During overlap a compatible runtime publication succeeds. An unknown or incompatible reader holds publication with its identity.</td></tr>
+        <tr><td class="id">W3</td><th scope="row">Restart and data</th><td>Verify the exact API on both the disposable PROD preflight and DEV fixtures. Exercise old-format reads, journal replay, backup/restore and same-schema rollback. Rehearse a separate restore or forward-fix path for a schema advance.</td></tr>
+        <tr><td class="id">W4</td><th scope="row">Provider and access</th><td>Run a bounded real model canary for each enabled provider route and use repeatable non-billable load for stress. Exercise quota hold/recovery and prove that DEV cannot claim PROD work, write a PROD repository or deploy to PROD.</td></tr>
+      </tbody>
+    </table>
+    <p>Runtime-asset publication from PROD still has to pass against every applicable PROD reader even when DEV is ahead. Keep formats additive until all readers of that source are deployed, including any old worker still holding a lease. Where both environments consume the same runtime inputs, require evidence for both cohorts against the same candidate bytes. A new project-data field goes into a separate card after the reader platform is live and observed on every relevant host. Use DEV fixtures for experimental shapes before that point.</p>
+
+    <h3>Host placement and capacity</h3>
+    <p>Reserve a dedicated Linux node for DEV control services and execution. Begin with a proposed DEV cap of <strong>8 cores and 16 GiB</strong>, split into 4 cores for control services and 4 for execution, with one coding and one review slot before scaling. Reserve at least 2 cores for the review role, following the host’s documented review-worker minimum. Include old and new worker generations in the execution cap. Run the gate and builds in separate pre-budgeted capacity or serialize DEV work when overlap cannot fit. Measure throttle, queue time, memory pressure and actual usage through a representative busy period before raising ceilings. This is a pilot budget for a reduced workload. Production sizing requires a separate load measurement.</p>
+    <p>Keep DEV off <code>agent-runner-01</code> while the reported CPU load already exceeds its core count. Keep the current PROD stack and KORI roles in place first. Prefer the incoming server for a reserved hosting pool, in line with the execution-platform plan. Confirm whether it is the documented memucho node and measure its hosting reserve before assigning DEV there. If a separate DEV machine is unavailable, qualify a hard-capped DEV slice on KORI or on the new server after the hosting reserve is guaranteed. Share physical capacity only with independent credentials, runner IDs, projects, storage and quotas. Reject a shared-host placement if its fault or load trial delays PROD work or hosting.</p>
+    <p>Use an independently managed k3s instance on the DEV machine when its runtime contract is qualified, consistent with the Owner’s per-machine preference. A temporary Compose installation can exercise the existing deploy path while preserving the separately decided k3s work. Keep PROD k3s migration in that workstream. Notebooks fit as disposable DEV preview or manual smoke clients with DEV-only identities. A qualified notebook can offer best-effort fixture work, but authoritative workers and the timed soak run on always-on Linux capacity.</p>
+
+    <h3>Continuous delivery to DEV</h3>
+    <p>Trigger automatically on durable green evidence covering the exact integrated <code>develop</code> SHA and required post-merge checks. A branch push by itself carries no release authority. Build once per candidate on the builder, stage the pinned API, web and engine images and verified agent-host and gate archives, then use an installation-bound DEV plan. Deduplicate by release identity and allow one DEV switch at a time. Record skipped waves explicitly when a newer eligible descendant supersedes a queued wave. Keep the same artifact manifest available through soak, promotion and rollback.</p>
+    <p>Use a prequalified stable KORI role image with the runtime and pinned tools. Stage the signed or digest-verified agent-host archive outside the active slot and activate it by digest from read-only release storage. Record both base image digest and archive identity. Refresh the base only for toolchain, runtime or security changes and qualify that base with the same rollout and rollback checks. Keep the gate artifact on its existing checked release path. Start a spare role with admission closed, verify its fresh identity and protocol, open it, then close new claims on the previous role. The old role keeps its work and fences until settlement. When spare capacity is unavailable, drain one role with a deadline and report pending convergence. Keep the full eligible reader set catalogued throughout.</p>
+    <p>Initial targets, to validate during the pilot, are <strong>15 min from an artifact-ready candidate released to the switch queue to DEV canary admission</strong> and <strong>30 min from the green wave to DEV canary for a warm build with a free switch lane</strong>. Track build, queue, switch, client-visible availability, first admission and old-worker retirement separately. Treat continued admission by an old generation as incomplete rollout. Old leases may finish after the canary, subject to the role deadline and candidate compatibility. A deadline miss stops promotion and records the blocking identity.</p>
+
+    <h3>Promotion and rollback</h3>
+    <p>Hold a daily staffed PROD window on operating days. Select an eligible DEV release, book its soak on the DEV lane and pin it for a proposed <strong>24 continuous hours</strong> before PROD. Continue building and recording newer green candidates during the pin. After the booked window, resume deployment from the newest eligible descendant and record any superseded waves. Allow an unpinned period before booking the next soak so the first DEV deployment can keep pace with integration. A daily PROD window is an opportunity to promote an eligible release. If recorded pin waits repeatedly prevent timely DEV feedback, qualify a separately budgeted DEV slot to run the pinned release before scheduling more frequent promotions. An exact fast-track for an urgent fix can shorten the dwell with explicit Owner approval, the full workload and compatibility proof, recorded risk, and an available rollback. It still passes through DEV.</p>
+    <table data-ref="T5 Promotion gates">
+      <caption>Initial proposed thresholds. Recalibrate against the pilot baseline and keep the sign-off criteria in the release evidence.</caption>
+      <thead><tr><th class="id">ID</th><th scope="col">Gate</th><th scope="col">Pass evidence or hold condition</th></tr></thead>
+      <tbody>
+        <tr><td class="id">G1</td><th scope="row">Identity and time</th><td>Start the clock after the exact API, engine, worker canary and gate report ready and claim barriers are verified. Require a green exact-SHA release record, tested mixed-version overlap, observed convergence for all intended roles by sign-off and catalog coverage for all unresolved readers. A new deployment or unexplained telemetry gap restarts qualification.</td></tr>
+        <tr><td class="id">G2</td><th scope="row">Availability and workload</th><td>Sample the external read path each minute. Hold for two consecutive failed or missing samples, a failed required workload receipt, dropped work, unexpected lease loss, failed settlement, or a stuck queue with no progress. Require every W1 to W4 proof on the candidate.</td></tr>
+        <tr><td class="id">G3</td><th scope="row">Errors and contention</th><td>Hold on a new fatal startup/replay error, runtime-catalog miss, unexplained publish refusal or repeated service error. Compare API error rate, p95 latency, queue age, throttling and worker capacity with a like-load baseline. Require an initial written budget for each before automation. Count expected injected failures separately.</td></tr>
+        <tr><td class="id">G4</td><th scope="row">PROD readiness</th><td>Approve the exact PROD plan and rollback/recovery scope. Require pinned digest preflight on current PROD data, quiet-point and admission checks, retained prior images and archives, and verified backup/restore evidence where applicable. A red PROD preflight holds even with a green DEV soak.</td></tr>
+        <tr><td class="id">G5</td><th scope="row">PROD verification</th><td>After server-first switch, check edge availability, exact release, worker receipts and a small authorized PROD canary. Stop further rollout on red evidence and use the recorded recovery plan. Confirm the production release record before counting cards live.</td></tr>
+      </tbody>
+    </table>
+    <p>Automate evidence collection and plan preparation first. An authorized operator initially approves the exact PROD release. Consider scheduled automatic approval for standard compatible releases only after journals show reliable switches and a rehearsed rollback under load. Keep migrations that advance compatibility, unverified recovery, and exceptions under explicit approval. DEV automation can auto-revert a failed schema-compatible switch and hold the candidate for repair.</p>
+    <p>For PROD, use the fenced server-first recovery against the captured plan only while the prior release can read the current store. Preserve the prior reader records and worker artifacts, reconcile any partial host rollout, then verify exact identity and admission before resuming. After a forward-only schema change, hold in maintenance and follow the rehearsed, Owner-approved restore or forward-fix path. A restore must account for writes accepted since the backup. The Docker orchestrator scripts establish the schema guard and verified backup pattern. On the networked installation, rollback verifies the earlier API against current state before transferring serving authority at a higher generation. Recheck the exact plan and approval in the networked journal before making that switch.</p>
+
+    <h3>Credentials and quotas</h3>
+    <p>Use separate GitHub Apps and keys. PROD’s App covers the real AGT and customer repositories. DEV’s App covers DEV repositories or a dedicated rehearsal organization, with read access to approved source delivered as an artifact when possible. Keep review read-only and restrict publication scopes to the assigned coding/integration roles. Keep install origins, token stores, runner enrollment, SSH deploy accounts and registry grants separate. A DEV deploy identity can read release artifacts and control its own targets. Only the PROD controller can switch PROD.</p>
+    <p>Use separate provider subscriptions or accounts for real DEV canaries, with separate CLI homes and an explicit DEV spend and concurrency cap. PROD keeps its provider capacity. If an account is temporarily shared, use a single cross-installation limit with a PROD reserve and suspend DEV billable calls when usage data is missing or the reserve is threatened. Separate local counters alone cannot enforce a provider-wide limit. Synthetic runs can continue through the shared account’s hold.</p>
+    <p>Keep two explicit <code>studio-op --config</code> selections, one per HTTPS origin, with distinct owner-only token files and client IDs. Clear inherited token and origin overrides in wrappers. Verify each origin and credential with <code>auth status</code> before granting deploy scopes. Use separate OS homes for simultaneous decision watchers because the current lock lives under the user’s config directory, independent of the selected config file.</p>
+  </section>
+
+  <section id="evidence" data-concept-section="evidence" data-document-section="evidence">
+    <h2>Evidence</h2>
+    <p id="operator-baseline">The topology, timing ranges, Deploy 77 incident and cycle times in the baseline are operator measurements reported in AGT-4893 on 9 December 2026. The operator’s underlying <code>devspace/deploy-durations.md</code> and Deploy 77 logs are outside this checkout. The operator handbook identifies the duration record and documents a separate example of a server switch preceding the last review switch. Repository sources establish the supported mechanisms. The capacity, dwell and timing targets above are proposed for validation.</p>
+    <div class="evidence-list">
+      <a class="evidence" href="#current"><span class="evidence-class" data-evidence-class="observed">Operator report</span><span><b>E1 · AGT-4893 measurement baseline</b><small>Live inventory and resource sample, deploy phases, incident and card cycle times.</small></span></a>
+      <a class="evidence" href="../operations/operator-handbuch.md"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E2 · Operator handbook</b><small>Names the private duration record and records the staggered rollout of Deploy 64.</small></span></a>
+      <a class="evidence" href="../operations/setup/networked-deploy.md"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E3 · Networked deploy</b><small>Private manifests, pinned artifacts, isolated startup preflight, stable edge, fenced server switch, availability probes and optional rolling slots.</small></span></a>
+      <a class="evidence" href="../operations/deploy-drain-procedure.md"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E4 · Deploy without lost work</b><small>Quiet point, admission barriers, restart adoption and gate recovery. The journal captures wait and per-role steps.</small></span></a>
+      <a class="evidence" href="../system/contracts/runtime-assets.md#integration-publication"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E5 · Runtime publication contract</b><small>Unknown or incompatible readers hold publication. Receipts bind exact Git inputs, reader identities and archive integrity.</small></span></a>
+      <a class="evidence" href="../../deploy/networked/remote_host.py"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E6 · Catalog writer and review packaging</b><small>The writer prunes beyond the current and previous deploy generations. The review build uses a checked archive on a pinned base. Standard rollout writes the catalog, while the runbook requires manual catalog entries for site-defined worker overlap.</small></span></a>
+      <a class="evidence" href="../../backend/Features/Pipeline/IntegrationVerification/StudioRuntimeReaders.cs"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E7 · Live reader discovery</b><small>The cohort covers registered roles, unresolved review workers on old releases, gate readers and an optional Task Server cohort.</small></span></a>
+      <a class="evidence" href="../../deploy/release/agent-orchestrator/update-docker.sh"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E8a · Docker update guard</b><small>Journaled drain, verified backup, protocol check, admission resume and canary. A schema advance can leave recovery in maintenance.</small></span></a>
+      <a class="evidence" href="../../deploy/release/agent-orchestrator/rollback-docker.sh"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E8b · Docker rollback guard</b><small>Requires a known compatible prior store schema and directs an operator to verified restore when the target cannot read the current schema.</small></span></a>
+      <a class="evidence" href="../operations/integrierte-plattform/index.html#s6"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E9 · Integrated platform</b><small>Defines a release as immutable across environments, with environment-specific variables and lifecycle approvals.</small></span></a>
+      <a class="evidence" href="../execution-platform/index.html"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E10 · Execution platform</b><small>Records the 6 December k3s decision and initial node roles. It does not allocate the two Studio installations.</small></span></a>
+      <a class="evidence" href="../operations/setup/linux-runner-host.md"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E11 · Runner quota and review capacity</b><small>Account-bound provider readings and a documented two-core minimum for a review worker.</small></span></a>
+      <a class="evidence" href="../operations/setup/github-app.md"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E12 · GitHub App access</b><small>App-scoped repository tokens and role-bound issuance in networked profiles.</small></span></a>
+      <a class="evidence" href="../operations/setup/studio-op.md"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E13 · Operator profiles</b><small>Explicit configuration selection, origin binding and the per-home watcher lock.</small></span></a>
+      <a class="evidence" href="../operations/deploy-records.md"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E14 · Deployment records</b><small>Attempts, observed release identities, step durations, partial rollout and recovery evidence.</small></span></a>
+      <a class="evidence" href="../system/contracts/studio-releases.md"><span class="evidence-class" data-evidence-class="observed">Repository</span><span><b>E15 · Live release attribution</b><small>Verified integration ancestry and observed running release determine which cards are live.</small></span></a>
+    </div>
+  </section>
+
+  <section id="open-decisions" data-concept-section="open-decisions" data-document-section="open-decisions">
+    <h2>Open decisions</h2>
+    <p>The Owner can accept or change the working recommendation for each decision. The slice plan assumes option A throughout.</p>
+    <div class="decision" id="d1" data-decision-id="card-authority" data-decision-kind="single" data-decision-label="D1 · Card authority">
+      <h3>D1 · Card authority</h3>
+      <label data-option-id="prod-agents" data-option-label="A · PROD owns AGT cards (recommendation)"><input type="radio" name="card-authority" value="prod-agents" checked><span><b>A · PROD owns AGT cards</b> <span class="badge accent">Recommended</span><span class="d">Use the existing board and publisher. DEV exercising the candidate cannot take down its repair lane.</span></span></label>
+      <label data-option-id="dev-agents" data-option-label="B · DEV owns AGT cards"><input type="radio" name="card-authority" value="dev-agents"><span><b>B · DEV owns AGT cards</b><span class="d">Gives the candidate live self-hosting feedback. A red DEV can interrupt its own repair work.</span></span></label>
+      <label data-option-id="separate-authority" data-option-label="C · An independent build installation owns AGT cards"><input type="radio" name="card-authority" value="separate-authority"><span><b>C · An independent build installation owns AGT cards</b><span class="d">Isolates both installations from development authority and adds another service to operate.</span></span></label>
+      <div data-comment="Note (optional)"><textarea aria-label="Note for D1 (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" id="d2" data-decision-id="dev-data" data-decision-kind="single" data-decision-label="D2 · DEV data">
+      <h3>D2 · DEV data</h3>
+      <label data-option-id="owned-and-preflight" data-option-label="A · DEV-owned projects and private PROD preflight (recommendation)"><input type="radio" name="dev-data" value="owned-and-preflight" checked><span><b>A · DEV-owned projects and private PROD preflight</b> <span class="badge accent">Recommended</span><span class="d">Run realistic test work in DEV and check actual store shapes on a disposable, offline PROD copy.</span></span></label>
+      <label data-option-id="periodic-clone" data-option-label="B · Periodically copy PROD into DEV"><input type="radio" name="dev-data" value="periodic-clone"><span><b>B · Periodically copy PROD into DEV</b><span class="d">Provides authentic state and requires proven scrubbing, isolation and replay prevention on every refresh.</span></span></label>
+      <label data-option-id="synthetic-only" data-option-label="C · Use synthetic data alone"><input type="radio" name="dev-data" value="synthetic-only"><span><b>C · Use synthetic data alone</b><span class="d">Makes runs repeatable and leaves production-shaped startup and migration blind spots.</span></span></label>
+      <div data-comment="Note (optional)"><textarea aria-label="Note for D2 (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" id="d3" data-decision-id="host-placement" data-decision-kind="single" data-decision-label="D3 · Host placement">
+      <h3>D3 · Host placement</h3>
+      <label data-option-id="dedicated-dev" data-option-label="A · Dedicated DEV host with a capped bridge if needed (recommendation)"><input type="radio" name="host-placement" value="dedicated-dev" checked><span><b>A · Dedicated DEV host with a capped bridge if needed</b> <span class="badge accent">Recommended</span><span class="d">Protect PROD and hosting first. Start with a proposed eight-core DEV pilot and qualify per-machine k3s separately.</span></span></label>
+      <label data-option-id="isolated-slots" data-option-label="B · Share a physical host with dedicated identities"><input type="radio" name="host-placement" value="isolated-slots"><span><b>B · Share a physical host with dedicated identities</b><span class="d">Contains installation state and admission but shares the host fault and maintenance domain.</span></span></label>
+      <label data-option-id="shared-pool" data-option-label="C · Share the worker pool across installations"><input type="radio" name="host-placement" value="shared-pool"><span><b>C · Share the worker pool across installations</b><span class="d">Uses spare slots efficiently and requires compatibility for both release cohorts plus scheduling and lease isolation.</span></span></label>
+      <div data-comment="Note (optional)"><textarea aria-label="Note for D3 (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" id="d4" data-decision-id="prod-promotion" data-decision-kind="single" data-decision-label="D4 · PROD promotion">
+      <h3>D4 · PROD promotion</h3>
+      <label data-option-id="staffed-soak" data-option-label="A · Staffed daily window with a qualified soak (recommendation)"><input type="radio" name="prod-promotion" value="staffed-soak" checked><span><b>A · Staffed daily window with a qualified soak</b> <span class="badge accent">Recommended</span><span class="d">Pin the exact candidate for a proposed 24 hours, collect evidence automatically and keep explicit PROD approval initially.</span></span></label>
+      <label data-option-id="immediate-auto" data-option-label="B · Promote automatically after smoke checks"><input type="radio" name="prod-promotion" value="immediate-auto"><span><b>B · Promote automatically after smoke checks</b><span class="d">Reduces delivery wait and shortens the time to observe sustained workload failures.</span></span></label>
+      <label data-option-id="weekly-manual" data-option-label="C · Promote in a weekly manual window"><input type="radio" name="prod-promotion" value="weekly-manual"><span><b>C · Promote in a weekly manual window</b><span class="d">Reduces switch frequency and leaves more integrated changes waiting for a single release.</span></span></label>
+      <div data-comment="Note (optional)"><textarea aria-label="Note for D4 (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" id="d5" data-decision-id="dev-delivery" data-decision-kind="single" data-decision-label="D5 · DEV delivery">
+      <h3>D5 · DEV delivery</h3>
+      <label data-option-id="green-archive" data-option-label="A · Exact green waves and a digest-pinned KORI archive (recommendation)"><input type="radio" name="dev-delivery" value="green-archive" checked><span><b>A · Exact green waves and a digest-pinned KORI archive</b> <span class="badge accent">Recommended</span><span class="d">Build the release once and roll stable worker bases with checked archives and compatible overlap.</span></span></label>
+      <label data-option-id="green-image" data-option-label="B · Exact green waves and slim per-release worker images"><input type="radio" name="dev-delivery" value="green-image"><span><b>B · Exact green waves and slim per-release worker images</b><span class="d">Keeps an immutable deployment unit and an extra image build on the path.</span></span></label>
+      <label data-option-id="manual-idle" data-option-label="C · Manual deployment and idle image recreation"><input type="radio" name="dev-delivery" value="manual-idle"><span><b>C · Manual deployment and idle image recreation</b><span class="d">Uses the current procedure and keeps its timing and idle dependencies.</span></span></label>
+      <div data-comment="Note (optional)"><textarea aria-label="Note for D5 (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" id="d6" data-decision-id="github-and-deploy" data-decision-kind="single" data-decision-label="D6 · GitHub and deploy identities">
+      <h3>D6 · GitHub and deploy identities</h3>
+      <label data-option-id="split-apps" data-option-label="A · Separate Apps and target-bound deploy identities (recommendation)"><input type="radio" name="github-and-deploy" value="split-apps" checked><span><b>A · Separate Apps and target-bound deploy identities</b> <span class="badge accent">Recommended</span><span class="d">Scopes DEV writes to rehearsal repositories and keeps PROD deployment authority with PROD.</span></span></label>
+      <label data-option-id="shared-app" data-option-label="B · Share the App with scoped tokens"><input type="radio" name="github-and-deploy" value="shared-app"><span><b>B · Share the App with scoped tokens</b><span class="d">Reduces setup. The signing key retains access across the App&#x27;s installations.</span></span></label>
+      <div data-comment="Note (optional)"><textarea aria-label="Note for D6 (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" id="d7" data-decision-id="provider-accounts" data-decision-kind="single" data-decision-label="D7 · Model accounts and quotas">
+      <h3>D7 · Model accounts and quotas</h3>
+      <label data-option-id="split-accounts" data-option-label="A · Separate subscriptions or provider accounts (recommendation)"><input type="radio" name="provider-accounts" value="split-accounts" checked><span><b>A · Separate subscriptions or provider accounts</b> <span class="badge accent">Recommended</span><span class="d">Run a capped, billed canary per enabled route with independent production capacity.</span></span></label>
+      <label data-option-id="shared-reserve" data-option-label="B · Share an account with an enforced PROD reserve"><input type="radio" name="provider-accounts" value="shared-reserve"><span><b>B · Share an account with an enforced PROD reserve</b><span class="d">Use cross-installation quota and stop DEV billing on low or unknown headroom.</span></span></label>
+      <label data-option-id="synthetic" data-option-label="C · Run DEV with synthetic provider traffic only"><input type="radio" name="provider-accounts" value="synthetic"><span><b>C · Run DEV with synthetic provider traffic only</b><span class="d">Avoids spend and cannot prove real provider access or quota recovery.</span></span></label>
+      <div data-comment="Note (optional)"><textarea aria-label="Note for D7 (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" id="d8" data-decision-id="operator-access" data-decision-kind="single" data-decision-label="D8 · Operator access">
+      <h3>D8 · Operator access</h3>
+      <label data-option-id="explicit-profiles" data-option-label="A · Two explicit studio-op profiles (recommendation)"><input type="radio" name="operator-access" value="explicit-profiles" checked><span><b>A · Two explicit studio-op profiles</b> <span class="badge accent">Recommended</span><span class="d">Use distinct origins, tokens and client IDs. Use separate homes for concurrent watchers.</span></span></label>
+      <label data-option-id="prod-operator-only" data-option-label="B · Keep studio-op access in PROD only"><input type="radio" name="operator-access" value="prod-operator-only"><span><b>B · Keep studio-op access in PROD only</b><span class="d">Limits operator credential handling and leaves DEV recovery to its deployment identity and separate manual access.</span></span></label>
+      <div data-comment="Note (optional)"><textarea aria-label="Note for D8 (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+  </section>
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>Start with reader retention and identity isolation. Prepare the DEV platform and rehearsal harness before adding project data. Rehearse promotion after DEV delivery is automatic, then make the first staffed PROD switch. The workbench records the delivery dependencies.</p>
+    <div class="slice-list">
+      <article id="reader-retention">
+        <h3>S1 · Retain runtime artifacts for all live readers</h3>
+        <p class="slice-state"><span class="badge">card to be created</span> <small>Independent</small></p>
+        <p>Make the deploy catalog retain releases still needed by registered roles, unresolved work and eligible rollback. The fixed generation count can evict a reader still in use, as the operator reported on 7 December. Keep this platform repair independent of DEV provisioning. The rollout slice will use the resulting reader evidence.</p>
+        <h4>Acceptance</h4>
+        <ul>
+          <li>A regression exercises overlapping releases across at least three deploy generations with an older unresolved worker. Compatible runtime publication stays green, a missing or unknown reader holds, and retirement allows safe cleanup.</li>
+          <li>A catalog write retry preserves referenced artifacts. A standard and a mixed-version rehearsal journal name the observed readers and the retained rollback artifact.</li>
+        </ul>
+      </article>
+      <article id="identity-boundaries">
+        <h3>S2 · Scope identities and quota to each installation</h3>
+        <p class="slice-state"><span class="badge">card to be created</span> <small>Independent</small></p>
+        <p>Provision environment-bound source, deploy, host and operator identities. Separate credential custody limits a DEV incident to DEV repositories and workloads. Establish model caps before enabling billable DEV routes. The isolated installation will consume these identities.</p>
+        <h4>Acceptance</h4>
+        <ul>
+          <li>A dry-run authorization matrix proves DEV identities cannot write a PROD repository, claim PROD work or switch PROD. Two redacted auth status records show distinct origins and identities.</li>
+          <li>Provider quota tests prove DEV admission stops at its cap and PROD capacity remains reserved under the selected account option.</li>
+        </ul>
+      </article>
+      <article id="dev-installation">
+        <h3>S3 · Provision the isolated DEV installation</h3>
+        <p class="slice-state"><span class="badge">card to be created</span> <small>Depends on <a href="#reader-retention">S1</a>, <a href="#identity-boundaries">S2</a></small></p>
+        <p>Bring up a small always-on DEV installation and reserve its work capacity. The 9 December CPU sample makes agent-runner-01 unsuitable for additional DEV services. Keep the existing installation and board authoritative. The next slices exercise the new DEV origin and roles.</p>
+        <h4>Acceptance</h4>
+        <ul>
+          <li>A topology inventory and independent DEV endpoint show distinct state and enrollments. A refusal test shows DEV roles cannot claim PROD work.</li>
+          <li>Resource recordings under load show the DEV cap and protected host reserves. A forced DEV outage leaves PROD admission and hosting operating within the agreed baseline.</li>
+        </ul>
+      </article>
+      <article id="worker-rollout">
+        <h3>S4 · Roll KORI workers from pinned agent-host archives</h3>
+        <p class="slice-state"><span class="badge">card to be created</span> <small>Depends on <a href="#dev-installation">S3</a></small></p>
+        <p>Separate the KORI role base from the agent-host release payload and prove a rolling activation. This removes the per-wave worker image build and avoids waiting for every role to become idle at once. Limit the initial rollout to DEV with retained releases and a budgeted compatibility window. DEV delivery automation will consume its receipts.</p>
+        <h4>Acceptance</h4>
+        <ul>
+          <li>A busy DEV review settles once under its original lease during rollout while a new slot starts eligible work. A compatible push and a deliberately refused push are distinguishable in evidence.</li>
+          <li>A warm rollout delivers the exact pinned worker artifact without a fresh base image build. A saturated host preserves active work and reports pending convergence or a bounded deadline failure.</li>
+        </ul>
+      </article>
+      <article id="soak-platform">
+        <h3>S5 · Add repeatable soak and recovery probes</h3>
+        <p class="slice-state"><span class="badge">card to be created</span> <small>Depends on <a href="#worker-rollout">S4</a></small></p>
+        <p>Provide the probes and evidence shape for a DEV release qualification. Long-lived work, runtime publication and restore tests catch failures that an API startup alone cannot exercise. Keep the PROD copy rehearsal disposable and isolated. The fixture slice supplies the DEV projects that the probes will run on.</p>
+        <h4>Acceptance</h4>
+        <ul>
+          <li>A rehearsal evidence bundle reports the selected release and expected failures for a lost sample, unknown reader, dropped lease and blocked downgrade.</li>
+          <li>Preflight verifies the exact digest on disposable data with external networking blocked, and DEV restore proof includes old-format results.</li>
+        </ul>
+      </article>
+      <article id="dev-fixtures">
+        <h3>S6 · Seed DEV rehearsal projects</h3>
+        <p class="slice-state"><span class="badge">card to be created</span> <small>Depends on <a href="#soak-platform">S5</a></small></p>
+        <p>Create DEV-owned fixture projects that cover fast work, long review, archived state and runtime publication. Representative data exercises more of the release than a startup check alone. Keep production credentials and leases out of the DEV stores. The continuous delivery slice will use the fixtures as release workload.</p>
+        <h4>Acceptance</h4>
+        <ul>
+          <li>A published DEV reset-and-run command or runbook produces the W1 to W4 receipts from AGT-4893, with separate paths for injected failures.</li>
+          <li>Fixture inventory and access checks show no live PROD leases or secrets and no unexpected outbound destinations.</li>
+        </ul>
+      </article>
+      <article id="dev-trigger">
+        <h3>S7 · Deploy exact green waves continuously to DEV</h3>
+        <p class="slice-state"><span class="badge">card to be created</span> <small>Depends on <a href="#dev-fixtures">S6</a></small></p>
+        <p>Connect verified green integration evidence to automatic DEV delivery. A manual window delays first exercise of an integrated change. Serialize switches while building candidates independently and recording any superseded waves. PROD promotion will consume the resulting exact-release evidence.</p>
+        <h4>Acceptance</h4>
+        <ul>
+          <li>Replay proves a red verdict, duplicate event and stale exact SHA do not cause extra switches. A warm green wave yields a measured DEV release record and canary with the same digest set.</li>
+          <li>Booking a soak blocks replacement and leaves newer waves visible. After the pin, automatic delivery resumes for an eligible descendant with explicit supersession records before the next soak booking.</li>
+        </ul>
+      </article>
+      <article id="prod-gate">
+        <h3>S8 · Gate PROD promotion and rehearse rollback</h3>
+        <p class="slice-state"><span class="badge">card to be created</span> <small>Depends on <a href="#dev-trigger">S7</a></small></p>
+        <p>Bind PROD promotion to exact DEV evidence and rehearse recovery from a failed switch. This creates a staffed approval point for changes to the installation used by all projects. Keep rehearsals on authorized test targets before enabling regular promotion. The cutover slice will exercise the policy in the live window.</p>
+        <h4>Acceptance</h4>
+        <ul>
+          <li>Promotion fixtures refuse stale evidence, mismatched digest, red health, missing reader, unavailable backup where required and unapproved target. A matching release passes the rehearsal without rebuilding.</li>
+          <li>The rehearsal shows compatible exact-release rollback and incompatible downgrade refusal with a successful reviewed restore or forward-fix drill.</li>
+        </ul>
+      </article>
+      <article id="promotion-cutover">
+        <h3>S9 · Cut over to the DEV-to-PROD release path</h3>
+        <p class="slice-state"><span class="badge">card to be created</span> <small>Depends on <a href="#prod-gate">S8</a></small></p>
+        <p>Run the first staffed promotion from DEV to the existing installation. Compare the observed PROD release and card history against the current baseline. Move routine deployment authority to the proven path after the first successful window. Keep this cutover independent of the PROD hosting and k3s migration.</p>
+        <h4>Acceptance</h4>
+        <ul>
+          <li>One staffed window records green exact-artifact promotion and post-switch canary. The prior PROD recovery plan is recorded and the installation still owns its existing projects and AGT cards.</li>
+          <li>Separate release histories show which commit is exercising DEV and which release is live in PROD. A DEV failure drill preserves PROD card and deployment authority.</li>
+        </ul>
+      </article>
+    </div>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>
