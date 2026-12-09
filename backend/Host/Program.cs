@@ -678,13 +678,13 @@ builder.Services.AddSingleton(sp => new AgentStudio.Gates.PullGateStore(
     sp.GetRequiredService<AgentStudio.Gates.GateCapacitySettings>()));
 builder.Services.AddSingleton<ProjectCycleTimeService>();
 // AGT-4740: run-time breakdowns are computed once per attempt and kept in local state.
-builder.Services.AddSingleton(sp => new AgentStudio.Projects.RunTimeStore(
+builder.Services.AddSingleton(sp => new AgentStudio.Projects.CycleTime.RunTime.RunTimeStore(
     AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "run-time")));
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineStepRecordedRelay>();
-builder.Services.AddSingleton<AgentStudio.Projects.RunTimeRecorder>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>());
-builder.Services.AddSingleton<AgentStudio.Projects.ProjectRunTimeService>();
+builder.Services.AddSingleton<AgentStudio.Projects.CycleTime.RunTime.RunTimeRecorder>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Projects.CycleTime.RunTime.RunTimeRecorder>());
+builder.Services.AddSingleton<AgentStudio.Projects.CycleTime.RunTime.ProjectRunTimeService>();
 builder.Services.AddSingleton<ProjectVisualEvidenceService>();
 builder.Services.AddSingleton<ProjectGraphDiscoveryService>();
 // T2b (ASS-1740): the single per-task read layer. Loads all raw sources
@@ -731,9 +731,9 @@ builder.Services.AddSingleton<IAutoReviewPostProcessingQueue>(sp =>
 builder.Services.AddSingleton<RemoteReviewEvidenceProjectionQueue>();
 // AGT-4740: the run-time report records each accepted review next to its evidence projection.
 builder.Services.AddSingleton<IRemoteReviewEvidenceProjectionQueue>(sp =>
-    new AgentStudio.Projects.RunTimeReviewQueue(
+    new AgentStudio.Projects.CycleTime.RunTime.RunTimeReviewQueue(
         sp.GetRequiredService<RemoteReviewEvidenceProjectionQueue>(),
-        sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>()));
+        sp.GetRequiredService<AgentStudio.Projects.CycleTime.RunTime.RunTimeRecorder>()));
 builder.Services.AddSingleton<TaskProvenanceService>();
 builder.Services.AddSingleton<BoardMergeStatusService>();
 builder.Services.AddSingleton<ProjectGitGraphService>();

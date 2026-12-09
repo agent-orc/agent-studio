@@ -3,7 +3,7 @@ using AgentStudio.Pipeline;
 using AgentStudio.Operator;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.Settings;
 
 public partial class ProjectSettingsService
 {

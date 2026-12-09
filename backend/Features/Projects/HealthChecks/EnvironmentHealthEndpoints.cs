@@ -1,7 +1,7 @@
 using AgentStudio.Registry;
 using AgentStudio.Security;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.HealthChecks;
 
 public static class EnvironmentHealthEndpoints
 {

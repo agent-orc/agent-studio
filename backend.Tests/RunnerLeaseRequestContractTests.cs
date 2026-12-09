@@ -119,7 +119,7 @@ public sealed class RunnerLeaseRequestContractTests
         var client = new Runner::AgentRunner.RunTargets.RunTargetClient(http, "host-1");
 
         Assert.True(await client.ReportJobAsync(new("example", "job-1", "lease-1", true, "health-ok"), default));
-        var report = transport.Body.Deserialize<AgentStudio.Projects.DeployReportRequest>(StrictWireJson);
+        var report = transport.Body.Deserialize<AgentStudio.Projects.Environments.DeployReportRequest>(StrictWireJson);
         Assert.Equal("lease-1", report?.LeaseToken);
         Assert.Equal("health-ok", report?.Evidence);
         Assert.True(report?.Healthy);

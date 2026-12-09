@@ -1,6 +1,6 @@
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.Environments;
 
 // AGT-3877 managed databases on top of the IP-1 run-target protocol. The
 // deploy job's snapshot says which databases an environment has, so a change

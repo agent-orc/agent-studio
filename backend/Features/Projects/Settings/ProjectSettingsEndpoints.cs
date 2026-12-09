@@ -1,7 +1,7 @@
 using AgentStudio.TaskServer.Contracts;
 using ReviewSubjectDto = AgentStudio.Shared.ReviewSubjectDto;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.Settings;
 
 using System.Net.Http.Json;
 using AgentStudio.Git;

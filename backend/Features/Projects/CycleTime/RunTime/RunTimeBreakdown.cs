@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime.RunTime;
 
 /// <summary>Kinds of attempts the run-time report covers.</summary>
 public static class RunTimeAttemptKinds

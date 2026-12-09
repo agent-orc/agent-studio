@@ -167,7 +167,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         DeliveryIntegrationQueueBoard? queueBoard = null,
         PostMergeRunStore? postMergeRuns = null,
         ProjectRegistry? projects = null,
-        AgentStudio.Projects.ProjectSettingsService? settings = null,
+        AgentStudio.Projects.Settings.ProjectSettingsService? settings = null,
         BatchGateStore? batches = null)
         : this(
             request => IntegrateWithRunnerAsync(request, runner, scanner, provenance, timeline,

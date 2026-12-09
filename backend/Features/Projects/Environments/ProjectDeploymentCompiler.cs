@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.Environments;
 
 public sealed record CompileDeploymentPromptRequest(string Prompt);
 

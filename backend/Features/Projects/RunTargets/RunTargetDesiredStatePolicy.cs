@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.RunTargets;
 
 /// <summary>
 /// Studio's record that an environment runs on a host. It outlives the

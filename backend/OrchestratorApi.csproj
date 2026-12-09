@@ -145,6 +145,13 @@
     <Using Include="AgentStudio.ProjectChat" />
     <Using Include="AgentStudio.Projection" />
     <Using Include="AgentStudio.Projects" />
+    <Using Include="AgentStudio.Projects.CycleTime" />
+    <Using Include="AgentStudio.Projects.CycleTime.RunTime" />
+    <Using Include="AgentStudio.Projects.Environments" />
+    <Using Include="AgentStudio.Projects.HealthChecks" />
+    <Using Include="AgentStudio.Projects.HostedData" />
+    <Using Include="AgentStudio.Projects.RunTargets" />
+    <Using Include="AgentStudio.Projects.Settings" />
     <Using Include="AgentStudio.ProjectGraph" />
     <Using Include="AgentStudio.Prompts" />
     <Using Include="AgentStudio.Publishing" />

@@ -792,7 +792,7 @@ public static class TaskCrudEndpoints
             string? watchPath, string? scope, HttpContext context, TaskScannerService scanner,
             TaskTransitionService transitions, AttemptAuthorityService authority,
             AgentStudio.Review.RemoteReviewPlanBuilder plans,
-            AgentStudio.Projects.ProjectSettingsService projectSettings,
+            AgentStudio.Projects.Settings.ProjectSettingsService projectSettings,
             AgentStudio.Git.GitService git, TimelineLog timeline,
             AgentStudio.Registry.ProjectRegistry projects, CancellationToken ct) =>
         {

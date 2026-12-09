@@ -5,7 +5,7 @@ using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.Tasks;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.Settings;
 
 /// <summary>
 /// Body for <c>POST /api/projects/{project}/step-routes</c> (AGT-4746). The

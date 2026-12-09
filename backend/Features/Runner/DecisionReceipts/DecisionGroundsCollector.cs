@@ -33,7 +33,7 @@ public sealed record CodingCompletionObservation(
 public sealed class DecisionGroundsCollector(
     IConfiguration configuration,
     ITokenPricing pricing,
-    AgentStudio.Projects.ProjectSettingsService settings,
+    AgentStudio.Projects.Settings.ProjectSettingsService settings,
     AgentStudio.Registry.OrchestratorDefaultsProvider defaults,
     RunTimeoutContinuationService timeoutContinuations,
     AttemptAuthorityService authority,

@@ -6,7 +6,7 @@ using AgentStudio.Security;
 using AgentStudio.Deploy;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.Environments;
 
 public sealed record EnvironmentDeclaration(
     string Id, string Name, string Kind, string TargetHostId, string Address,

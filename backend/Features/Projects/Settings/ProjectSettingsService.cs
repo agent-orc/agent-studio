@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.Settings;
 
 /// <summary>
 /// Per-project preferences that persist across restarts (auto-commit toggle today;

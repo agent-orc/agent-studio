@@ -1,7 +1,7 @@
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.Environments;
 
 /// <summary>
 /// What a container deploy job needs to connect its workload to the Studio

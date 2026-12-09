@@ -3,7 +3,7 @@ using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.Tasks;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.Environments;
 
 public sealed record EnvironmentLaneFlow(string Lane, int Entered, int Left, double? MedianMinutes);
 public sealed record EnvironmentQueueFlow(string Queue, int? Waiting, double? OldestWaitMinutes,

@@ -1,7 +1,7 @@
 using AgentStudio.Security;
 using System.Text.Json;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.Settings;
 
 /// <summary>Undo takes its previous value from the immutable audit, never from caller-supplied parameters.</summary>
 public static class TestingStrategyElevation
