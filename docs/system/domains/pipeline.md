@@ -685,6 +685,24 @@ the oldest pending commit, whichever comes first. The worker fetches develop onc
 `FETCH_HEAD` before selecting the union of changed paths. Affected windows use
 the shared `testSelection` map above. Unknown paths and projects without a map
 select every routine suite. A full fallback or strategy-requested full routine window also runs the base suite.
+
+Affected windows can prioritize suites using `.agent-studio/merge-window-checks.json`
+from the pinned checkout. The optional file has `schemaVersion: 1` and a
+`checks` array of rows with `paths`
+(exact repository-relative files or directory prefixes ending in `/`) and
+`suites` (IDs declared in `project.yml` as `routine` or `merge-window`). The
+worker matches the union of each integration commit's first-parent paths,
+including both ends of a rename. It executes matching suites once after the
+selected builds and before lint and other tests. A `merge-window` suite runs
+only through a matching rule. Invalid rules stop planning before the worker
+posts a run. Recovered runs keep the command list recorded at admission.
+
+Studio prioritizes the full frontend unit suite for changes under `frontend/`
+and focused project-definition readers for changes to `.agent-studio/project.yml`.
+The post-merge receipt records their suite IDs and failing test names. A typed
+incident records the original card key when the attribution decision confirms
+the merge identified in the receipt.
+
 Nightly work can claim between 02:15 and 06:15 UTC. It runs the full routine
 suite on the same exact-tip rule, using AGT-3232 class partitions across free
 local host slots.
@@ -5702,6 +5720,12 @@ follow the successor. The predecessor records the link under the same lock used
 for claims and publication approval. An unpublished owner carries forward to the
 successor, and its previous resolution and gate approval expire with the
 predecessor.
+
+AGT-4835: ownership ends when the owner settles or replaces the delivery. The
+admission path reconciles previously persisted owners and audits each release.
+An active source recovery round defers repair creation and takes priority over
+a repair whose attempt has retired. See the [operator contract for linked conflict
+ownership](../../operations/git/merge-and-integration.md#linked-conflict-ownership).
 
 The individual integration lane requires matching gate evidence and a durable
 candidate before it can publish the resolution. After a restart it can confirm
