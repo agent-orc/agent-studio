@@ -583,6 +583,8 @@ export interface ConceptDossierSummary {
   noDossierNeeded: boolean;
   noDossierReason?: string | null;
   declaredAt?: string | null;
+  /** Task-relative page (`results/...html`) attached when the concept was a small story. */
+  attachedPage?: string | null;
   contractSatisfied: boolean;
 }
 
@@ -609,6 +611,40 @@ export interface BetterCandidateNote {
   candidates: BetterCandidate[];
 }
 
+/** AGT-4727: states of the brief check record on a card. */
+export type BriefCheckStatus = 'pending' | 'running' | 'pass' | 'findings' | 'unavailable' | 'released' | 'skipped';
+
+/** One brief check finding: the checklist item, the quoted text and the proposed change. */
+export interface BriefCheckFinding {
+  item: string;
+  quote: string;
+  proposal: string;
+}
+
+/** The `briefCheck` record of a card (backend `BriefCheckRecord`). */
+export interface BriefCheckRecord {
+  status: BriefCheckStatus | string;
+  /** Board cards carry the count instead of the findings. */
+  findingCount?: number | null;
+  hash?: string;
+  updatedAt?: string;
+  checkedAt?: string | null;
+  findings?: BriefCheckFinding[];
+  reason?: string | null;
+  detail?: string | null;
+  cliType?: string | null;
+  model?: string | null;
+  thinkingLevel?: string | null;
+  guideVersion?: string | null;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  costUsd?: number | null;
+  durationMs?: number | null;
+  actor?: string | null;
+  actorReason?: string | null;
+  actorAt?: string | null;
+}
+
 export interface TaskInfo {
   attentionHolder?: string | null;
   qualityStudioVerdict?: 'pass' | 'concerns' | 'block' | string | null;
@@ -617,6 +653,12 @@ export interface TaskInfo {
   preview?: TaskPreview | null;
   reviewPriority?: 'urgent' | 'normal';
   reviewQueuePosition?: number | null;
+  /**
+   * AGT-4727: the brief check that ran when the card entered Ready. Board
+   * cards carry only `status` and `findingCount`; /details/overview carries
+   * the whole record.
+   */
+  briefCheck?: BriefCheckRecord | null;
   olderBriefDelivery?: {
     attemptId: string;
     briefVersion: string;
@@ -1477,11 +1519,22 @@ export interface PromptEnrichmentReport {
     tokenizer: string;
     tokenBudget: number;
     optionalBlockLimit: number;
+    ruleCharacterLimit?: number | null;
     styleGuideSnapshotId?: string | null;
   };
   detectedAreas: string[];
   candidates: PromptEnrichmentCandidate[];
   appendedBlocks: PromptEnrichmentBlock[];
+  ruleBlocks?: {
+    id: string;
+    version?: string | null;
+    source: 'platform-default' | 'project';
+    sourcePath: string;
+    digestSha256?: string | null;
+    decision: 'included' | 'skipped';
+    reason: string;
+  }[];
+  ruleWarnings?: { code: string; sourcePath: string; message: string }[];
   tokens: {
     tokenizer: string;
     original: number;
@@ -2071,9 +2124,6 @@ export interface ProjectUrlSuggestion {
   source: string;
 }
 
-/** Compatibility name retained for existing start-only consumers. */
-export type ProjectUrlStartResponse = ProjectUrlProcessSnapshot;
-
 /** AGT-2180 — stable classification vocabulary for URL Preview diagnostics. */
 export type ProjectUrlDiagnosisClass =
   | 'not-started' | 'starting' | 'command-unavailable' | 'invalid-cwd'
@@ -2449,20 +2499,6 @@ export interface ProviderLimitStatus {
   limitedUntil: string;
   reason: string;
   resetTimeReported: boolean;
-}
-
-/**
- * Response body for `PUT /api/runner/{project}/mode` (ADR-0044).
- * `applied: true` means the live mode moved immediately; `applied: false`
- * means the change is queued behind the request-time active task set, in which case
- * {@link pendingMode} + {@link willApplyAfterJobId} carry the deferred
- * value. `willApplyAfterJobId` is populated only when one snapshot task remains.
- */
-export interface SetRunnerModeResponse {
-  applied: boolean;
-  mode: string;
-  pendingMode?: string | null;
-  willApplyAfterJobId?: string | null;
 }
 
 export interface RunnerStatus {

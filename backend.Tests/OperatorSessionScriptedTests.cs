@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -198,7 +199,13 @@ public sealed class OperatorSessionScriptedTests : IDisposable
         var factory = new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
-            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(_clock));
+            builder.ConfigureTestServices(services =>
+            {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.AddSingleton<TimeProvider>(_clock);
+                services.RemoveAll<AccessSecurityStore>();
+                services.AddSingleton(provider => LowCostPasswordHashes.Store(provider));
+            });
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _workspace,

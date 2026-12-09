@@ -205,6 +205,7 @@ public sealed class PersonaOccurrenceService
     private readonly IHttpClientFactory _httpClients;
     private readonly V1ReviewExecutorRegistry _executionHosts;
     private readonly FleetDiagnosisGrounds? _fleetGrounds;
+    private readonly CardWritingGuide? _cardGuide;
     private readonly HashSet<string> _wardenDays = new(StringComparer.Ordinal);
     private readonly string? _root;
 
@@ -218,7 +219,7 @@ public sealed class PersonaOccurrenceService
         OpsPostureSnapshotStore opsSnapshots, WeeklyIssueStore issues, WorkspaceQuotaService quota,
         IConfiguration configuration, IModelSelectionService selection,
         IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts,
-        FleetDiagnosisGrounds? fleetGrounds = null)
+        FleetDiagnosisGrounds? fleetGrounds = null, CardWritingGuide? cardGuide = null)
     {
         _managers = managers;
         _scheduling = scheduling; _activations = activations; _items = items; _reports = reports;
@@ -233,6 +234,7 @@ public sealed class PersonaOccurrenceService
         _httpClients = httpClients;
         _executionHosts = executionHosts;
         _fleetGrounds = fleetGrounds;
+        _cardGuide = cardGuide;
     }
 
     /// <summary>Daily model-free warden pass. It also runs when admission declines the model call.</summary>
@@ -400,6 +402,7 @@ public sealed class PersonaOccurrenceService
                         Project: sourceProjects.Count == 1 ? sourceProjects[0] : null,
                         ModelMode: activation.State == PersonaStates.Shadow ? "shadow" : "live", Host: host.HostId);
                 }
+                var cardGuide = CardGuide(workspace, activation);
                 var prompt = "You are persona " + activation.PersonaId + " in role " +
                     (activation.RoleId ?? activation.Descriptor.Id) + ". Charter: " + activation.Descriptor.Charter +
                     "\nCurrent attributes: autonomy " + activation.Attributes.Autonomy +
@@ -410,15 +413,19 @@ public sealed class PersonaOccurrenceService
                     ". Use more evidence references as thoroughness rises. Low risk proposals stay reversible " +
                     "and within one area; medium may cross areas; high may propose structural changes. " +
                     "Only report items meeting the signal threshold, except verified fact floors. " +
-                    "\nReturn one JSON object: {\"items\":[{\"kind\":\"finding|proposal|decision-request|report-line\",\"title\":\"...\",\"body\":\"...\",\"project\":null,\"area\":null,\"evidence\":[{\"ref\":\"case:id\",\"measured\":false}],\"impact\":1,\"urgency\":1,\"confidence\":0.5,\"fingerprintKey\":\"stable subject\",\"deadlineUtc\":null,\"draftCard\":false,\"options\":null,\"recommendedOption\":null,\"dossierKey\":null,\"dossierSection\":null,\"draftTitle\":null,\"draftPrompt\":null}]}. " +
+                    "\nReturn one JSON object: {\"items\":[{\"kind\":\"finding|proposal|decision-request|report-line\",\"title\":\"...\",\"body\":\"...\",\"project\":null,\"area\":null,\"evidence\":[{\"ref\":\"case:id\",\"measured\":false}],\"impact\":1,\"urgency\":1,\"confidence\":0.5,\"fingerprintKey\":\"stable subject\",\"deadlineUtc\":null,\"draftCard\":false,\"options\":null,\"recommendedOption\":null,\"dossierKey\":null,\"dossierSection\":null,\"summary\":null,\"draftTitle\":null,\"draftPrompt\":null}]}. " +
                     "Title at most 120 characters; body at most 1200. Cite only exact source refs in these grounds. " +
                     "Use only in-scope project names. Decision requests need 2 to 4 options, one recommended option, " +
                     "a deadline and say that no answer changes nothing. Proposals need an in-scope home Dossier key from a dossier: ref and a section; " +
-                    "card-shaped proposals also need draftTitle and draftPrompt. The platform computes importance.\n" + json;
+                    "card-shaped proposals also need summary, draftTitle and draftPrompt: summary is the card summary " +
+                    "for people and draftPrompt the agent brief, both written by the card-writing guide below. " +
+                    "The platform computes importance.\n" + cardGuide + json;
+                // The guide raises the input cap by its own size, so the grounds budget stays as before.
                 return new PersonaLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.PersonaId,
                     activation.RoleId ?? activation.Descriptor.Id, prompt, model,
                     effort, investigation ? 900 : 300,
-                    (activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout" && !investigation ? 8_000 : 12_000,
+                    ((activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout" && !investigation ? 8_000 : 12_000)
+                        + Encoding.UTF8.GetByteCount(cardGuide),
                     2_500,
                     Investigation: investigation, SessionId: sessionId,
                     RepositoryPaths: investigation ? _projects.List().Where(p => p.WorkspaceId == workspace
@@ -432,6 +439,20 @@ public sealed class PersonaOccurrenceService
             }
             return null;
         }
+    }
+
+    /// <summary>
+    /// The card-writing guide for a persona that may propose cards. The project
+    /// addition applies when the persona's scope has exactly one project; a
+    /// wider scope receives the platform default alone.
+    /// </summary>
+    private string CardGuide(string workspace, PersonaActivationV1 activation)
+    {
+        if (_cardGuide is null) return "";
+        var scoped = _projects.List().Where(p => p.WorkspaceId == workspace && !p.Archived
+            && PersonaGroundsPolicy.AllowsProject(activation, p.Id, p.DisplayName)).Take(2).ToArray();
+        var guide = _cardGuide.RenderForAuthor(scoped.Length == 1 ? scoped[0].DisplayName : null);
+        return guide.Length == 0 ? "" : guide + "\n\n";
     }
 
     private string? FleetClaimRefusal(PersonaOccurrenceReceipt receipt, PersonaActivationV1? activation)

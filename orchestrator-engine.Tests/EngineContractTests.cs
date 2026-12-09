@@ -760,9 +760,9 @@ public sealed class EngineContractTests
             "../contracts/TaskServer.Contracts/TaskServer.Contracts.csproj",
             "../orchestration-decisions/Orchestration.Decisions.csproj",
         ], Includes("ProjectReference"));
-        // AGT-4440 uses the shared host outbox for outbound usage delivery.
+        // CLI hosting provides the shared outbox for outbound usage delivery.
         // Orchestration state remains behind the Task Server contract.
-        Assert.Equal(["../cli-hosting/HostSources/ModelInvocationOutbox.cs"], Includes("Compile"));
+        Assert.Empty(Includes("Compile"));
         Assert.Equal(["Anthropic", "Microsoft.Data.Sqlite", "SQLitePCLRaw.lib.e_sqlite3"], Includes("PackageReference"));
 
         var sources = Directory.EnumerateFiles(engineRoot, "*.cs", SearchOption.AllDirectories)

@@ -111,7 +111,7 @@ describe('StudioActivityBarComponent destinations', () => {
       expect(button.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
     }
     expect(host.querySelector('[data-testid="studio-ab-workbenches"]')?.getAttribute('aria-label'))
-      .toBe('Dossiers');
+      .toBe('Documents');
   });
 
   it('names a badged button with the visible badge number too (AGT-3835)', () => {

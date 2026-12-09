@@ -50,6 +50,22 @@ public class OrchestratorConfigServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
+    public void Snapshot_SourceReferencesExistInTheRepository()
+    {
+        var root = AgentStudio.TestSupport.RepositoryRoot.Find();
+        var options = Build().GetSnapshot().Options;
+        Assert.NotEmpty(options);
+        foreach (var option in options)
+        {
+            var relativePath = option.SourceFile;
+            Assert.True(!string.IsNullOrWhiteSpace(relativePath) && !Path.IsPathRooted(relativePath)
+                && File.Exists(Path.Combine(root, relativePath)),
+                $"Configuration option '{option.Key}' points to missing source file '{relativePath}'.");
+        }
+    }
+
+    [Fact]
     public void Snapshot_DefaultsAndCurrentValuesReflectConfiguration()
     {
         var svc = Build(new Dictionary<string, string?>

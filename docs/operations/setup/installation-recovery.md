@@ -112,9 +112,9 @@ only writer. Pass the same store settings as the service (`STORE_PATH`,
    This needs no store. It checks the manifest schema, the completion marker,
    every inventory hash, the manifest digest and copy receipt binding, the cold payloads, schema compatibility, the sampled
    Git refs, the secret bundle digest and client credential
-   custody. Exit code 2 means the copy must not be restored. The Task Server
-   never starts Git. It reads local bare repositories from their ref files and
-   HTTP(S) origins through the smart-HTTP ref advertisement. For SSH origins,
+   custody. Exit code 2 means the copy must not be restored. The recovery
+   verifier reads local bare repositories from their ref files and HTTP(S)
+   origins through the smart-HTTP ref advertisement. For SSH origins,
    pass `--git-refs origins.json`, which maps each origin to a file holding
    `git ls-remote <origin>` output that the operator ran. Keep the full listing:
    a moved sampled ref is accepted only when a visible immutable result ref
@@ -129,6 +129,9 @@ only writer. Pass the same store settings as the service (`STORE_PATH`,
    changed after verification is refused and the target is left empty. It
    writes `recovery-restore-receipt.json` in the data directory, including the
    manifest digest it restored from. The target stays in `Maintenance`.
+   If this installation uses the workspace export, once its App vault is
+   available follow [bootstrap and recover the export checkout](../workspace-repository-lifecycle.md#bootstrap-and-recover-the-export-checkout)
+   before starting the export worker.
 5. **Fence stale hosts.** `task-server recovery fence-hosts` revokes every
    runner credential issued before the restore. A host still holding the old
    authority's credential is rejected at authentication.

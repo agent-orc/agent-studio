@@ -5,6 +5,8 @@
   "summary": "Clickable offline acceptance matrix, phase timelines, injected incidents, recovery outcomes, exact revisions, and raw evidence from deterministic validated run-result fixtures.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "research",
+  "state": "outdated",
   "phase": "testing",
   "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",
@@ -36,5 +38,11 @@
       "reviewedBy": "AGT-2801",
       "note": "Historical under AGT-W55 D2: the 2026-07-29 remote-run acceptance report is a fixed dated report and needs no artefact; confirmed 2026-09-14 while consolidating AGT-W59 Gates."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "testing",
+    "evidence"
+  ],
+  "taggingStatus": "tagged"
 }

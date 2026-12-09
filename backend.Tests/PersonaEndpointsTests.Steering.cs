@@ -54,7 +54,8 @@ public sealed partial class PersonaEndpointsTests
         Assert.Equal(approved, Assert.Single(preview.Scope.AllowedPaths));
         Assert.Contains(preview.Evidence, entry => entry is { Source: "verification-receipts", RetainedCount: 1 });
         Assert.Contains(preview.Evidence, entry => entry is { Source: "gate-stage-receipts", RetainedCount: 1 });
-        Assert.Contains(preview.Evidence, entry => entry is { Source: "fleet-operator-cases", Status: "source-join-pending" });
+        Assert.Contains(preview.Evidence, entry => entry is { Source: "fleet-operator-cases", Status: "missing", RetainedCount: 0 });
+        Assert.Contains(preview.Evidence, entry => entry is { Source: "reliability-reports", Status: "missing" });
         Assert.Null(activations.List(workspace).Personas.Single(entry => entry.Id == SteeringPolicy.Id).Activation);
         Assert.Null(security.FindPersonaPrincipal(workspace, SteeringPolicy.Id));
 

@@ -215,6 +215,41 @@ elapsed time, attempt count and one-minute host load average. **Retry
 integration** on the parked delivery posts to `POST /api/tasks/{id}/integration/retry`
 and reuses the same delivery SHA and passed review.
 
+### Rebase attribution failures (AGT-4802)
+
+A mechanical rebase or net-change replay gives the delivery new commit SHAs.
+Before anything is pushed, Studio records each replacement in the card's
+`task.json` `commits[]` chain. If that write is refused, the integration branch
+is rolled back with failure code `rebase-attribution-failed`.
+
+- **Cause.** Every refused write logs `rebase-attribution-refused` with job,
+  run attempt, result SHA, attempt count, the refusal
+  (`commit-state-write-failed`, `commit-chain-unreadable`,
+  `no-chain-commit-replaced`, `empty-chain-without-reviewed-delivery`,
+  `no-replacements`, `task-folder-missing`), the store that refused it
+  (`task.json commits[]`, `review-subject.json`, `task folder`, `rebase
+  replacement map`) and the exception type and message. The failure reason
+  repeats the same cause, for example `Mechanical rebase attribution could not
+  be persisted after 3 attempt(s) (commit-state-write-failed in task.json
+  commits[]: IOException: ...); develop was rolled back and nothing was pushed.`
+- **Bounded retry.** Only an I/O or access error from the store is retried. The
+  write runs up to three times, with 100 ms and 400 ms waits. Each try re-reads
+  the chain under the task-file lock, and a repeated mapping is idempotent. A
+  refusal the chain itself decides fails on the first try.
+- **Operator retry.** When the rollback succeeded, the failure is
+  `replayAvailable`, is classed as infrastructure, and reads as `pending` with
+  detail `rebase attribution: <reason>`, not as a conflict. The card parks with
+  `[rebase-attribution-failed] <reason>. Use Retry integration to replay the
+  reviewed delivery.` No follow-up intervention card is created. **Retry
+  integration** (`POST /api/tasks/{id}/integration/retry`) accepts this park.
+  That includes parks written before AGT-4802, whose transition detail carries
+  the code. The replay reuses the same delivery SHA and passed review. Its
+  timeline receipt names the code and the cause. The automatic gate-environment
+  ladder never replays it.
+- **Failed rollback.** If the rollback failed, the reason ends with `manual
+  repair is required`, and Retry integration refuses with
+  `not-a-gate-environment-failure`.
+
 ### Gate environment retry (AGT-2824)
 
 On 15.09.2026 three cards passed Remote Review and then lost their merge gate to

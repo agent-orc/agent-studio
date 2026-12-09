@@ -5,6 +5,8 @@
   "summary": "A whole-pipeline time and cost analysis over 847 tasks: compute vs. waiting vs. redo, the retry tax and its causes, and why tokens dwarf compute. Separates hard evidence from derived interpretation.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "research",
+  "state": "outdated",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",
@@ -37,5 +39,10 @@
       "reviewedBy": "AGT-2801",
       "note": "Kept as the evidence appendix of the Gates theme Dossier docs/operations/gates (AGT-W59), recorded 2026-09-14; historical under AGT-W55 D2, no separate artefact required."
     }
-  ]
+  ],
+  "tags": [
+    "token-economy",
+    "evidence"
+  ],
+  "taggingStatus": "tagged"
 }

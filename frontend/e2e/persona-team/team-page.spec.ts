@@ -587,8 +587,8 @@ test('Steering previews the scoped mandate and confirms with Owner verification'
     evidence: [
       { source: 'gate-stage-receipts', status: 'retained-stage-receipts', retainedCount: 3, latestAtUtc: stamp },
       { source: 'verification-receipts', status: 'retained-green-receipts', retainedCount: 2, latestAtUtc: stamp },
-      { source: 'fleet-operator-cases', status: 'source-join-pending' },
-      { source: 'reliability-reports', status: 'source-join-pending' },
+      { source: 'fleet-operator-cases', status: 'retained-cases', retainedCount: 4, latestAtUtc: stamp },
+      { source: 'reliability-reports', status: 'retained-reports', retainedCount: 1, latestAtUtc: stamp },
     ],
   } }));
   await page.route('**/api/auth/step-up', route => {
@@ -613,7 +613,8 @@ test('Steering previews the scoped mandate and confirms with Owner verification'
   await expect(preview).toContainText('25,000 tokens');
   await expect(preview).toContainText('3 receipts in the last seven UTC dates');
   await expect(preview).toContainText('2 retained green receipts');
-  await expect(preview).toContainText('Source linkage pending');
+  await expect(preview).toContainText('4 gate cases');
+  await expect(preview).toContainText('1 report linked to this project');
   expect(activated).toBe(false);
 
   mkdirSync(resultDir, { recursive: true });

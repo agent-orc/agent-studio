@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
+using AgentStudio.TaskServer.RootKeys;
+
 namespace AgentStudio.Secrets;
 
 /// <summary>
@@ -30,16 +32,20 @@ public sealed class BuiltInSecretStore : ISecretStore
     private static readonly JsonSerializerOptions PayloadJson = new(JsonSerializerDefaults.Web);
 
     private readonly string _root;
+    internal RootKeyRotation Rotation { get; }
     private readonly IKeyEncryptionKeySource _keys;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public BuiltInSecretStore(IConfiguration configuration, IKeyEncryptionKeySource keys)
-        : this(SecretStorePaths.DataRoot(configuration), keys)
+        : this(SecretStorePaths.DataRoot(configuration), keys, SecretStorePaths.SecurityRoot(configuration))
     {
     }
 
-    public BuiltInSecretStore(string root, IKeyEncryptionKeySource keys)
+    public BuiltInSecretStore(string root, IKeyEncryptionKeySource keys) : this(root, keys, root) { }
+
+    private BuiltInSecretStore(string root, IKeyEncryptionKeySource keys, string rotationRoot)
     {
+        Rotation = new(rotationRoot);
         _root = root;
         _keys = keys;
     }
@@ -97,6 +103,7 @@ public sealed class BuiltInSecretStore : ISecretStore
         await _gate.WaitAsync(ct);
         try
         {
+            Rotation.RequireIdle();
             var id = SecretId(scope, name);
             var current = ReadMetadata(id);
             var next = transition(current) with { Id = id, Scope = scope.Key, Name = name };
@@ -124,6 +131,7 @@ public sealed class BuiltInSecretStore : ISecretStore
         await _gate.WaitAsync(ct);
         try
         {
+            Rotation.RequireIdle();
             var id = SecretId(scope, name);
             var current = ReadMetadata(id) ?? throw new SecretNotFoundException(new SecretReference(scope, name).ToString());
             var next = transition(current) with { Id = id, Scope = scope.Key, Name = name };
@@ -151,11 +159,9 @@ public sealed class BuiltInSecretStore : ISecretStore
             var path = Path.Combine(ItemsRoot, id, VersionFileName(version));
             if (!File.Exists(path))
                 throw new SecretIntegrityException($"Version {version} is named by the metadata but its sealed file is missing.");
-            SealedSecretVersion? sealedVersion;
-            try { sealedVersion = JsonSerializer.Deserialize<SealedSecretVersion>(File.ReadAllBytes(path), Json); }
-            catch (JsonException ex) { throw new SecretIntegrityException("The sealed version file is not valid: " + ex.Message); }
-            if (sealedVersion is null) throw new SecretIntegrityException("The sealed version file is empty.");
-            return SecretEnvelope.Open(_keys.Load(createIfMissing: false), sealedVersion, id, version);
+            var key = _keys.Load(createIfMissing: false);
+            var sealedVersion = DecodeVersion(File.ReadAllBytes(Rotation.ResolveRead(path, key.Id)));
+            return SecretEnvelope.Open(key, sealedVersion, id, version);
         }
         finally { _gate.Release(); }
     }
@@ -165,6 +171,7 @@ public sealed class BuiltInSecretStore : ISecretStore
         await _gate.WaitAsync(ct);
         try
         {
+            Rotation.RequireIdle();
             var directory = Path.Combine(ItemsRoot, SecretId(scope, name));
             if (!Directory.Exists(directory)) return false;
             // Rename first so a crash never leaves metadata pointing at half-deleted versions.
@@ -186,6 +193,7 @@ public sealed class BuiltInSecretStore : ISecretStore
         await _gate.WaitAsync(ct);
         try
         {
+            Rotation.RequireIdle();
             var existing = ItemIds().ToList();
             RequireKeyOfExistingItems(_keys.Load(createIfMissing: existing.Count == 0), existing);
             var probe = Path.Combine(EnsureDirectory(ItemsRoot), ".write-check-" + Guid.NewGuid().ToString("N") + ".tmp");
@@ -260,12 +268,17 @@ public sealed class BuiltInSecretStore : ISecretStore
     {
         var path = Path.Combine(ItemsRoot, id, "metadata.json");
         if (!File.Exists(path)) return null;
+        var key = _keys.Load(createIfMissing: false);
+        return DecodeMetadata(File.ReadAllBytes(Rotation.ResolveRead(path, key.Id)), id, key);
+    }
+
+    private static SecretRecord DecodeMetadata(byte[] bytes, string id, KeyEncryptionKey kek)
+    {
         MetadataEnvelope? envelope;
-        try { envelope = JsonSerializer.Deserialize<MetadataEnvelope>(File.ReadAllBytes(path), Json); }
-        catch (JsonException ex) { throw new SecretIntegrityException($"Secret metadata {id} is not valid JSON: {ex.Message}"); }
+        try { envelope = JsonSerializer.Deserialize<MetadataEnvelope>(bytes, Json); }
+        catch (JsonException) { throw new SecretIntegrityException($"Secret metadata {id} is not valid JSON."); }
         if (envelope is null || envelope.Format != MetadataFormat || string.IsNullOrEmpty(envelope.Payload) || string.IsNullOrEmpty(envelope.Mac))
             throw new SecretIntegrityException($"Secret metadata {id} has an unsupported shape.");
-        var kek = _keys.Load(createIfMissing: false);
         if (!string.Equals(envelope.KeyId, kek.Id, StringComparison.Ordinal))
             throw new SecretKeyUnavailableException(
                 $"Secret metadata {id} was written with key-encryption key {envelope.KeyId}; the configured key is {kek.Id}.");
@@ -283,10 +296,71 @@ public sealed class BuiltInSecretStore : ISecretStore
 
     private void WriteMetadata(KeyEncryptionKey kek, SecretRecord record)
     {
-        var payload = JsonSerializer.Serialize(record, PayloadJson);
-        var envelope = new MetadataEnvelope(MetadataFormat, kek.Id, payload, Convert.ToBase64String(Mac(kek, record.Id, payload)));
         var directory = EnsureDirectory(Path.Combine(ItemsRoot, record.Id));
-        WriteAtomically(Path.Combine(directory, "metadata.json"), JsonSerializer.SerializeToUtf8Bytes(envelope, Json));
+        WriteAtomically(Path.Combine(directory, "metadata.json"), EncodeMetadata(kek, record));
+    }
+
+    private static byte[] EncodeMetadata(KeyEncryptionKey key, SecretRecord record)
+    {
+        var payload = JsonSerializer.Serialize(record, PayloadJson);
+        var envelope = new MetadataEnvelope(MetadataFormat, key.Id, payload, Convert.ToBase64String(Mac(key, record.Id, payload)));
+        return JsonSerializer.SerializeToUtf8Bytes(envelope, Json);
+    }
+
+    internal IEnumerable<string> RotationFiles(KeyEncryptionKey key)
+    {
+        foreach (var id in ItemIds())
+        {
+            var folder = Path.Combine(ItemsRoot, id);
+            var metadata = Path.Combine(folder, "metadata.json");
+            if (File.Exists(metadata))
+            {
+                var record = DecodeMetadata(File.ReadAllBytes(metadata), id, key);
+                foreach (var version in record.Versions.Where(version => version.Active))
+                    if (!File.Exists(Path.Combine(folder, VersionFileName(version.Version))))
+                        throw new SecretIntegrityException("An active secret version is missing.");
+                yield return metadata;
+            }
+            foreach (var path in Directory.EnumerateFiles(folder, "v*.sealed.json").Order(StringComparer.Ordinal))
+                yield return path;
+        }
+    }
+
+    internal byte[] RewrapFile(string path, KeyEncryptionKey current, KeyEncryptionKey replacement)
+    {
+        var bytes = File.ReadAllBytes(path);
+        var id = Path.GetFileName(Path.GetDirectoryName(path))!;
+        if (Path.GetFileName(path) == "metadata.json")
+            return EncodeMetadata(replacement, DecodeMetadata(bytes, id, current));
+        var envelope = DecodeVersion(bytes);
+        return JsonSerializer.SerializeToUtf8Bytes(
+            SecretEnvelope.Rewrap(current, replacement, envelope, id, VersionFromPath(path)), Json);
+    }
+
+    internal static void VerifyFile(string path, byte[] bytes, KeyEncryptionKey key)
+    {
+        var id = Path.GetFileName(Path.GetDirectoryName(path))!;
+        if (Path.GetFileName(path) == "metadata.json") DecodeMetadata(bytes, id, key);
+        else SecretEnvelope.Verify(key, DecodeVersion(bytes), id, VersionFromPath(path));
+    }
+
+    private static SealedSecretVersion DecodeVersion(byte[] bytes)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<SealedSecretVersion>(bytes, Json)
+                ?? throw new SecretIntegrityException("The sealed version file is empty.");
+        }
+        catch (JsonException) { throw new SecretIntegrityException("The sealed version file is not valid JSON."); }
+    }
+
+    private static int VersionFromPath(string path)
+    {
+        var name = Path.GetFileName(path);
+        if (!int.TryParse(name.AsSpan(1, name.Length - 1 - ".sealed.json".Length),
+            NumberStyles.None, CultureInfo.InvariantCulture, out var version) || VersionFileName(version) != name)
+            throw new SecretIntegrityException("A sealed version filename is invalid.");
+        return version;
     }
 
     private static byte[] Mac(KeyEncryptionKey kek, string id, string payload)

@@ -5,6 +5,8 @@
   "summary": "Graphical Operations view of deployment structure: one recursive placement model, declared skeleton with observed overlays, host and container views at three zoom levels, workspace and project scopes, libraries through registries. Own lazy SVG renderer with C4 deployment semantics; first slice shows AGT read-only from declared data.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
@@ -124,5 +126,11 @@
       "note": "D2 (own SVG renderer) is replaced by the AGT-W3463 own Canvas 2D engine, and that canvas replaces the Structure view once it reaches parity. The declared skeleton with observed overlay (D3) and the Operations placement (D5) are built."
     }
   ],
-  "key": "AGT-W3484"
+  "key": "AGT-W3484",
+  "tags": [
+    "observation",
+    "ui-ux",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

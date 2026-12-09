@@ -14,7 +14,7 @@
 }
 
 .workbench-viewer__head { flex: 0 0 auto; min-width: 0; }
-.workbench-viewer > app-dossier-card-list { flex: 0 0 auto; }
+.workbench-viewer__content > app-dossier-card-list { flex: 0 0 auto; }
 
 .workbench-viewer__promotion {
   flex: 0 0 auto;
@@ -114,6 +114,16 @@
   outline-offset: 2px;
 }
 
+// AGT-4761: an index.md Dossier page, rendered by the wiki Markdown renderer.
+.workbench-viewer__markdown {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--studio-spacing-4);
+  background: var(--studio-bg-elevated);
+}
+
 .workbench-viewer__frame {
   display: block;
   flex: 1 1 auto;
@@ -147,3 +157,17 @@
 @media (prefers-reduced-motion: reduce) {
   .workbench-viewer * { transition-duration: var(--studio-compat-duration-2) !important; }
 }
+
+
+.workbench-viewer__views {
+  padding: var(--studio-spacing-1) var(--studio-spacing-4);
+  border-bottom: 1px solid var(--studio-border);
+}
+.workbench-viewer__content {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.workbench-viewer__content[hidden] { display: none; }

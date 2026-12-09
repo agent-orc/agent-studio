@@ -10,13 +10,22 @@
 //
 // The data is invented and deterministic; re-running with --force rebuilds it.
 //
+// `--shape production` (AGT-4797) writes the shape of runner-01 on 7 December
+// 2026 instead: 4,000 cards with 40 in flight and 30 Ready, task.json files of
+// about 15 KB, 734 attempt archive shards (196 MB) holding the history of the
+// completed cards, runner telemetry, shadow orchestration and multi-MB logs.
+// See production-shape.mjs.
+//
 // Usage:
 //   node scripts/api-stall-load/generate-workspace.mjs --root <dir> --repo <git repo to clone> [--force]
-//        [--board 246] [--cards 3400] [--files-per-card 25]
+//        [--board 246] [--cards 3400] [--files-per-card 25] [--shape production]
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import {
+  PRODUCTION, productionLane, provenance, writeAttemptArchive, writeHostTelemetry, writeJsonl, writeShadowOrchestration,
+} from './production-shape.mjs';
 
 const LANES = [
   ['0-backlog', 70],
@@ -33,7 +42,7 @@ const KEY_PREFIX = 'LOAD';
 const BASE = Date.parse('2026-06-01T08:00:00.000Z');
 
 function parseArgs(argv) {
-  const args = { board: 246, cards: 3400, filesPerCard: 25, force: false };
+  const args = { board: 246, cards: 3400, filesPerCard: 25, force: false, shape: 'stall' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--root') args.root = resolve(argv[++i]);
@@ -42,6 +51,16 @@ function parseArgs(argv) {
     else if (a === '--cards') args.cards = Number(argv[++i]);
     else if (a === '--files-per-card') args.filesPerCard = Number(argv[++i]);
     else if (a === '--force') args.force = true;
+    else if (a === '--shape') args.shape = argv[++i];
+  }
+  if (args.shape === 'production') {
+    // An explicit --board or --cards still wins.
+    const explicit = new Set(argv.filter((a) => a.startsWith('--')));
+    if (!explicit.has('--cards')) args.cards = PRODUCTION.cards;
+    if (!explicit.has('--board')) args.board = PRODUCTION.board;
+  } else if (args.shape !== 'stall') {
+    console.error(`unknown --shape ${args.shape}; use stall or production`);
+    process.exit(2);
   }
   if (!args.root || !args.repo) {
     console.error('usage: generate-workspace.mjs --root <dir> --repo <git repo> [--force]');
@@ -84,7 +103,7 @@ function logBody(key, run, lines) {
   return out.join('\n') + '\n';
 }
 
-function writeCard(projectDir, n, state, filesPerCard) {
+function writeCard(projectDir, n, state, filesPerCard, production = false) {
   const key = `${KEY_PREFIX}-${n}`;
   const dir = join(projectDir, 'tasks', String(Math.floor(n / 1000)).padStart(3, '0'), key);
   const created = iso(n * 11);
@@ -110,6 +129,7 @@ function writeCard(projectDir, n, state, filesPerCard) {
     tags: ['load', `area-${n % 7}`],
     sessionName: `load-session-${n}`,
     lastProgressAt: iso(n * 11 + 80),
+    ...(production ? { provenance: provenance(n, state, PRODUCTION.taskJsonBytes - 900, iso) } : {}),
   }, null, 2) + '\n');
   write(join(dir, 'prompt.md'), `# Load card ${n}\n\nSynthetic card for the API stall load test (AGT-3369).\n`);
   write(join(dir, 'pipeline-execution.json'), JSON.stringify({
@@ -123,7 +143,13 @@ function writeCard(projectDir, n, state, filesPerCard) {
       { stepId: 'aspect-code-quality', kind: 2, model: 'claude-haiku-4-5', status: 2, startedAt: iso(n * 11 + 60), completedAt: iso(n * 11 + 62), durationMs: 120_000 },
     ],
   }, null, 2) + '\n');
-  write(join(dir, 'logs', 'timeline.jsonl'), [
+  if (production && (state === '3-progress' || state === '4-auto-review')) {
+    // Cards in flight carry a long timeline; readers re-read its tail.
+    writeJsonl(join(dir, 'logs', 'timeline.jsonl'), PRODUCTION.timelineBytes, (i) => ({
+      ts: iso(n * 11 + i), kind: i % 7 === 0 ? 'agent_run_started' : 'agent_progress', actor: i % 7 === 0 ? 'system' : 'agent',
+      summary: `${key} step ${i}: synthetic timeline entry of a long running card, padded to a realistic line length.`,
+    }));
+  } else write(join(dir, 'logs', 'timeline.jsonl'), [
     { ts: created, kind: 'prompt_created', actor: 'human:local-default', summary: `Task created: Load card ${n}` },
     { ts: iso(n * 11 + 10), kind: 'agent_run_started', actor: 'system', summary: 'claude CLI start' },
     { ts: iso(n * 11 + 60), kind: 'agent_run_finished', actor: 'agent', summary: 'claude run finished' },
@@ -153,9 +179,10 @@ function main() {
   const projectDir = join(args.root, 'projects', SLUG);
   const byState = {};
   const byKey = {};
+  const production = args.shape === 'production';
   for (let n = 1; n <= args.cards; n++) {
-    const state = laneFor(n - 1, args.board);
-    writeCard(projectDir, n, state, args.filesPerCard);
+    const state = production ? productionLane(n - 1, args.board) : laneFor(n - 1, args.board);
+    writeCard(projectDir, n, state, args.filesPerCard, production);
     const rel = `${String(Math.floor(n / 1000)).padStart(3, '0')}/${KEY_PREFIX}-${n}`;
     (byState[state] ??= []).push(rel);
     byKey[`${KEY_PREFIX}-${n}`] = rel;
@@ -181,7 +208,9 @@ function main() {
   git(args.root, 'init', '--quiet', '--initial-branch', 'main');
   git(args.root, 'config', 'user.name', 'Stall Load');
   git(args.root, 'config', 'user.email', 'stall-load@example.invalid');
-  write(join(args.root, '.gitignore'), '/code/\n/.remote/\n/agent-worktrees/\n/home/\n/.metadata/\n/logs/\n/.runtime/\n/gitconfig\n');
+  const extras = production ? writeProductionExtras(args.root, projectDir, byState) : null;
+  write(join(args.root, '.gitignore'), '/code/\n/.remote/\n/agent-worktrees/\n/home/\n/.metadata/\n/logs/\n/.runtime/\n/gitconfig\n'
+    + '/telemetry/\n/.orchestration-occurrences/\n/.orchestration-rollout.json\n');
   git(args.root, 'add', '-A');
   git(args.root, 'commit', '--quiet', '-m', 'Synthetic stall load workspace');
   execFileSync('git', ['init', '--quiet', '--bare', join(remotes, 'workspace.git')], { windowsHide: true });
@@ -189,7 +218,30 @@ function main() {
   git(args.root, 'push', '--quiet', '-u', 'origin', 'main');
   const tracked = git(args.root, 'ls-files').split('\n').filter(Boolean).length;
   const board = Object.entries(byState).filter(([s]) => s !== '7-archive').reduce((sum, [, v]) => sum + v.length, 0);
-  console.log(JSON.stringify({ root: args.root, project: PROJECT, projectDir, codeRepository: repo, cards: args.cards, board, trackedFiles: tracked }));
+  console.log(JSON.stringify({ root: args.root, project: PROJECT, projectDir, codeRepository: repo, cards: args.cards, board, trackedFiles: tracked, shape: args.shape, ...(extras ? { production: extras } : {}) }));
+}
+
+/**
+ * The state besides the cards that the 7 December allocation sites read:
+ * archived attempt history of every card past the working lanes, runner
+ * telemetry, shadow orchestration and an orchestrator log of a few MB.
+ */
+function writeProductionExtras(root, projectDir, byState) {
+  const working = new Set(['0-backlog', '1-preparation', '2-ready', '3-progress', '4-auto-review']);
+  const archivedKeys = Object.entries(byState)
+    .filter(([state]) => !working.has(state))
+    .flatMap(([, rels]) => rels.map((rel) => rel.split('/')[1]));
+  const archive = writeAttemptArchive(root, archivedKeys);
+  const telemetry = writeHostTelemetry(root);
+  const shadow = writeShadowOrchestration(root, archivedKeys);
+  writeJsonl(join(projectDir, '.orchestrator', 'orchestrator.jsonl'), PRODUCTION.orchestratorLogBytes, (i) => ({
+    ts: iso(i), kind: i % 4 === 0 ? 'decision' : 'observation', topic: 'dispatch',
+    summary: `Dispatch pass ${i}: synthetic orchestrator entry.`,
+    reasoning: 'The Ready queue holds cards whose dependencies are integrated; the runner has a free slot.',
+    jobId: `load-card-${1 + (i % 70)}`,
+  }));
+  const inFlight = ['3-progress', '4-auto-review'].reduce((sum, s) => sum + (byState[s]?.length ?? 0), 0);
+  return { archive, telemetry, shadow, inFlight, ready: byState['2-ready']?.length ?? 0 };
 }
 
 main();

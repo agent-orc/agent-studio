@@ -32,6 +32,8 @@ and the Task Server validates and records the resulting intent and receipt.
 | `POST /api/v1/reviews/attempts/{attemptId}/lease/renew` | Extend the lease on an in-progress attempt. |
 | `POST /api/v1/reviews/attempts/{attemptId}/report` | Settle the attempt with a terminal outcome. Two-phase (below). |
 | `POST /api/v1/reviews/attempts/{attemptId}/cleanup` | Report workspace teardown after a terminal report. |
+| `POST /api/v1/reviews/attempts/{attemptId}/verify-receipts/lookup` | Read green verification receipts for the attempt's tree (AGT-4753, below). Runner scope `runner.claim`. |
+| `POST /api/v1/reviews/attempts/{attemptId}/verify-receipts` | Publish the attempt's executed verification results (AGT-4753, below). Runner scope `runner.completion`. |
 | `GET /api/v1/reviews/attempts/{attemptId}` | Read the current attempt state. |
 | `POST /api/v1/runners/{runnerId}/review-package-claims` | Claim a queued shadow review package (AGT-3400 S4). |
 | `POST /api/v1/review-packages/attempts/{attemptId}/lease/renew` | Extend a package attempt lease. |
@@ -60,6 +62,20 @@ Operations feed. The Task Server records the repair in the workspace under
 `.metadata/review-claim-recovery/` before lifting the pause. The watchdog
 replays unfinished writes after restart. Both logs recognize the same receipt
 ID, and the watchdog removes the pending record after both writes succeed.
+
+## Host placement in the claim answer (AGT-4803)
+
+`ReviewClaimResponse.placement` (`ReviewHostPlacementDto`) is optional and
+additive. The monolith sets it when the claiming executor shares the review's
+coding host: on an empty answer with reason `different-review-host-preferred`
+or `different-review-host-required`, and on a `claimed` answer for the coding
+host's own review. It carries `decision` (`admit`, `yield-to-other-host`,
+`wait-for-required-host`), `reason` (one of `ReviewHostPlacementReasons`),
+`detail`, `codingHostId` and `yieldingSince`. A claim on another host, and
+every standalone Task Server answer, omit it. Executors need not read it; the
+empty answer's `message` repeats `detail`, so the runner's empty-claim log
+names the idle or loaded hosts. The rules are in
+[review.md](../domains/review.md#review-host-placement-d19-a-agt-3069).
 
 ## Package subjects (AGT-3400 S4)
 
@@ -141,6 +157,13 @@ The file-backed endpoint has these durable and asynchronous parts:
    `AttemptAuthorityService.SettleReview`. The ReviewAttempt remains the sole
    verdict authority. A prepared journal without an accepted authority report
    grants no projection or integration authority.
+   A pre-verification `DeliveryPredatesReviewPlan` report with a frozen target,
+   an explanation and no command evidence or verdicts keeps its outcome and
+   explanation when the plan includes required tests. An accepted replay
+   retains its original settlement, including reports graded as infrastructure
+   before this rule was restored. When missing required results extend a
+   `ReviewInfra` report, settlement retains the worker's failure classification
+   and starts the summary with the worker's message.
    `RemoteReviewSettlementJournal.PrepareAndSettle` serializes journal write,
    settlement and release per attempt (reports for other attempts never wait): when the authority refuses the report (stale fence,
    superseded, subject mismatch, invalid replay) the journal is deleted in the
@@ -166,7 +189,35 @@ The file-backed endpoint has these durable and asynchronous parts:
    or zero omitted, so an added optional member keeps every hash). Format 3
    keeps embedded artifacts only while each is at most 16 KiB and their total
    at most 128 KiB, keeps at most 64 KiB of output tails
-   per failed step, and caps the complete journal at 512 KiB. It binds the accepted
+   per failed step, and caps the complete journal at 512 KiB. The tail limit
+   also applies to the command evidence in assertion repeats and controls,
+   and in non-blocking verdicts, including verdicts copied for the review
+   budget. Retained excerpts carry a truncation flag for each shortened stream.
+   The writer tries 32 KiB, 8 KiB and zero per stream. If the journal still
+   exceeds the cap, it tries 8 KiB and zero again with command arguments, diagnosis evidence,
+   verdict summaries and failure message values limited to 4,096 UTF-16 code
+   units each, including a truncation marker that gives the original length.
+   The arguments and diagnosis limits apply to the whole list, counting a
+   separator between entries. Test names, exit codes, classifications, hashes
+   and outcome retain their values. Artifact metadata and digests remain
+   available when the writer drops embedded content. At zero stream bytes,
+   the writer drops all embedded artifact content.
+
+   If the journal still exceeds 512 KiB, both ReviewReport routes settle a
+   compact receipt as `ReviewInfra` with classification `ReviewReportOversize`.
+   The receipt retains the fenced report identity, repository and delivered
+   result proof. It keeps valid tree, merge-base and integration-tip hashes.
+   An invalid tree hash becomes `unknown`, and invalid optional commit hashes
+   are omitted. The server acknowledges the terminal attempt with
+   HTTP 200 after the receipt and authority settlement are durable, and the
+   ordinary infrastructure routing owns the next card action. A replay of the
+   original submission under its original key returns the settled outcome.
+   The runner can proceed to its existing cleanup request with the same lease
+   and fence. If even the required identity and workspace proof exceed the
+   limit, the server returns terminal HTTP 400 `review-settlement-identity-too-large`.
+   Storage failures still use the required-write repair response.
+
+   Format 3 binds the accepted
    full-report hash into `ReportSha256`, which hashes the bounded stored report;
    replay uses the accepted hash. A rewritten earlier entry upgrades to format
    3; the legacy submitted hash is dropped because the submitted payload is
@@ -291,6 +342,72 @@ the background worker) or `"duplicate"` (see below). A `200` response with
 task folder has not been written yet; the runner must not resubmit that
 report.
 
+## Verification receipts (AGT-4753)
+
+A review reuses the green result of an identical verification command on an
+identical code state instead of running it again. The Task Server keeps the
+results as receipts, so they survive host restarts and serve every review host.
+The monolith mount implements both routes (`ReviewVerifyReceiptEndpoints`,
+`ReviewVerifyReceiptStore`). The standalone reference Task Server does not map
+them yet. The executor treats the refusal like an empty lookup and runs every
+command.
+
+**Key** (`ReviewVerifyReceiptKeyDto`, computed by the executor, compared by
+digest): repository id, Git tree hash (not the commit), step id, a command
+digest and a toolchain digest, and the host class (`linux-x64`). The command
+digest covers file, arguments, working directory, baseline mode, library step
+digest, declared test environment, every preparation command, and the plan's
+`BuildProfileFingerprint`, `LibraryVersion` and `TestSelectionDigest`. The
+toolchain digest covers the runner runtime, the .NET SDK and Node versions that
+`dotnet --version` and `node --version` report in the checkout, and the content
+digest of `git`, the command executable and every preparation executable. Host
+paths and the processor count are left out on purpose. Review executors run
+natively, so the key has no container image part.
+
+**Value** (`ReviewVerifyReceiptDto`): exit code (always 0), duration, start and
+finish, stdout and stderr digests, the attempt's result SHA, attempt id,
+executor id, host id, the recorded and expiry times, and the red runs recorded
+against the receipt since (`Conflicts`, at most 10).
+
+**Trust.** Both routes require the review attempt's live lease, as the report
+route does: `ExecutorId`, `InstanceId`, `LeaseId`, `Fence` and `AuthorityEpoch`
+must match a `Leased` attempt. The executor must be registered with the
+`review-executor` capability under that instance. An authenticated runner
+principal must be that executor (`401` otherwise). The executor that coded the
+delivery is refused with `review-principal-is-coder` (SM-11). Every key must
+name the attempt's repository (`400` otherwise). A coding agent holds no review
+lease and cannot read or write receipts. The detached review worker holds no
+Task Server credential: the daemon looks receipts up and publishes them.
+
+**Store.** One JSON file per repository and tree below
+`.metadata/review-verify-receipts/` in the Task Server workspace. A green result
+creates or refreshes the receipt. A red result never deletes an earlier green
+one. It is recorded once per attempt in the receipt's `Conflicts`, and the Task
+Server logs `review-verify-receipt-conflict`. A red result without a green
+receipt is not stored. Publishing the same request again changes nothing.
+Receipts expire after `ReviewVerifyReceipts:MaximumAgeDays` (default 14).
+
+**Executor.** After it prepares the checkout, the daemon computes the keys of
+every tool step without required tests and looks them up. Before launch, it
+writes the hits to `review-verify-receipts.json` in the worker directory. The
+worker recomputes each key and reuses a receipt only on an exact match. It
+records the command as reused, without executing it, with
+`VerifyReusedFromAttemptId` and `VerifyReceipt` (source attempt, executor,
+host and original duration). The command's span has zero length. A
+`--no-build` test that runs keeps its preceding build running. Preparation is
+skipped only when every pending tool step is reused. Model aspects always run.
+Before the report, the daemon publishes every executed candidate tool result
+with an exit code below 124 and no signal. Lookup and publish failures cost
+only reuse.
+
+**Report.** `ReviewReportRequest.VerifyReuse` (stored with the settlement)
+lists each reused command with its source and original duration
+(`Reused`), the total `SavedSeconds`, and `Conflicts`: red runs in this review
+of a key whose green receipt the daemon had found. Run-time reports read
+`verifyReuse.savedSeconds` for the time a review did not spend. The grade
+front matter shows `verifyReuseSavedSeconds`, `verifyReuseSources` and
+`verifyReceiptConflicts`.
+
 ## Idempotent replay
 
 A report is keyed by `IdempotencyKey`. If a retry (same executor, same
@@ -311,6 +428,37 @@ path compares both key and payload hash. It does not use the monolith's
 file journal, `RemoteDeliverySettlementStore`, evidence worker, or integration
 and Human Review lane continuation. This monolith repair does not establish
 those projections for standalone deployments.
+
+### Repeated invalid diagnosis for the same result (AGT-4825)
+
+When the Review Plane grades a report as `ReviewInfra / DiagnosisEvidenceInvalid`,
+it records the candidate-only failing test names that reproduced within the
+review, the commands, and the grade reason for the card and immutable result
+SHA. This includes failures reproduced on the delivery merged with a repaired
+target. The first grade and later grades with a new set of names are eligible
+for another review. On the file-backed Review Plane, those retries use the
+ordinary infrastructure budget of two linked retries and its backoff. The
+monolith also applies its ordinary cause breaker when configured. If no set
+matches by budget exhaustion, the file-backed plane follows the ordinary
+infrastructure escalation path. A match with a previous grade for that card
+and SHA takes precedence over the retry decision. Name order and repeated
+occurrences of a name have no effect.
+
+On a named match, the card moves to Ready with a coding continuation. When the
+review recorded a result ref, the continuation starts on the reviewed delivery.
+The prompt names the tests, verification commands, and both review attempt IDs. Two grades without named candidate-only failures move the
+card to Escalated with both grade reasons. The settled outcome and failure
+classification remain `ReviewInfra / DiagnosisEvidenceInvalid`. In either
+terminal case, the report response sets `RetryScheduled` to false. Standalone
+Task Server includes the new lane in `TaskState` and commits the grade, lane
+and any coding prompt together. The escalation reason is visible in the
+standalone steering feedback receipt, subject to its existing length limit.
+The file-backed path keeps the diagnosis in
+the accepted report journal. With engine ownership, the report acknowledges
+the current lane and the Review Decision applies the recorded disposition.
+Report and cleanup replays cannot admit a successor or duplicate the coding
+continuation. Earlier grades keep their existing settlements. The exact-test assertion proof and integration
+branch attribution rules continue to govern individual grades.
 
 The D10 steering feedback read uses a settled ReviewAttempt and its accepted
 report key as authority. On the file-backed path it reads the matching journal
@@ -348,6 +496,20 @@ A claim response can no longer carry `LeaseExpired`. On the runner,
 on `review-executor-not-registered` (this daemon identity itself lost
 registration), not on a 409 that no longer occurs.
 
+### Detached worker cleanup after lease authority loss (AGT-4827)
+
+The review host checks lease authority on each heartbeat and again before
+adopting or relaunching a saved slot. If renewal or fenced recovery confirms
+the attempt is superseded or its lease cannot be recovered, the host stops
+the detached worker tree, releases its cgroups, and cleans the workspace and
+slot as `ReportRejected`. This includes `Superseded` and terminal refusals
+following `review-attempt-not-leased` or `LeaseExpired`. A saved
+`authority-lost` phase resumes cleanup directly after restart.
+
+HTTP 502 and transport failures keep the detached worker running while the
+host retries. Reports already in submission use their existing settlement
+and replay path.
+
 ## Claim filter: private repository read access (AGT-3077)
 
 A plan sealed with `PrivateRepository = true` requires the executor
@@ -361,7 +523,7 @@ while the executor's current capability advertisement reports a fresh `ready`
 read proof for it. Both Task Server implementations apply this in the claim
 filter; an executor without the key receives `status=empty`,
 `reason=unclaimable-plan-requirements`, the key in `missingCapabilities`, and a
-message naming `RUNNER_REVIEW_GIT_CREDENTIALS_FILE`. The filter skips the
+message pointing to GitHub App coverage and the review host project binding. The filter skips the
 attempt before selection, so it is not leased (no fence, no claim event) and
 the next claimable attempt of any project is handed out on the same poll.
 Only a visibility or URL change between selection and hand-out reaches the

@@ -1,0 +1,52 @@
+// Three compact native selects that wrap under each other in a narrow tree column.
+.wiki-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--studio-spacing-1) var(--studio-spacing-2);
+}
+
+.wiki-filters__field {
+  min-width: 0;
+  flex: 1 1 7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-compat-type-89);
+}
+
+.wiki-filters__field select {
+  min-width: 0;
+  width: 100%;
+  padding: 2px var(--studio-spacing-1);
+  border: 1px solid color-mix(in srgb, var(--studio-border) 72%, transparent);
+  border-radius: var(--studio-compat-radius-6);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg);
+  font: inherit;
+}
+
+.wiki-filters__field select:focus-visible,
+.wiki-filters__clear:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 1px;
+}
+
+.wiki-filters__clear {
+  width: 24px;
+  height: 24px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--studio-compat-radius-6);
+  background: transparent;
+  color: var(--studio-fg-muted);
+  cursor: pointer;
+}
+
+.wiki-filters__clear:hover {
+  border-color: var(--studio-border);
+  color: var(--studio-fg);
+}

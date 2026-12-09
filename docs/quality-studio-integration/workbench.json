@@ -5,6 +5,8 @@
   "summary": "Concept for Robert\u0027s request of 1 November 2026: Quality Studio as an area of Agent Studio with a project jump, a Quality panel per card for exactly its change set, and no second sign-in, while both products stay usable alone. Verified against Agent Studio a3b98b11b and Quality Studio 7dd46b54. Recommends: Quality Studio as an opt-in service in the moved Studio\u0027s compose stack under its own sibling hostname, not under a Studio path; sign-in by a 60-second single-use signed hand-off delivered in a POST body (OIDC-shaped, OIDC later); a Deck Quality-group row and an Explorer row; a stored project-to-repository mapping with automatic registration; the card change set merge-base..Result-SHA per delivery round with a landed-range note; one verdict in which Quality Studio decides the code-quality aspect of Agent Studio\u0027s review (QS-W31 option B), computed once on the Review Plane and stored on both sides; a versioned contract agent-studio-integration/1 with capabilities and N/N-1 support; repository writes from hosted Quality Studio become cards. Compares four hosting and sign-in options and three verdict models. Ten decisions with recommendations; eight slices, the first being the project jump on the moved Studio.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",
@@ -169,5 +171,11 @@
       "note": "D3 placed Quality Studio in the Studio compose stack. The k3s execution platform decision (AGT-W3479, AGT-4731) moves services into the cluster, so Quality Studio becomes a cluster service; sibling hostname, sign-in hand-off and the rest stay valid."
     }
   ],
-  "key": "AGT-W3485"
+  "key": "AGT-W3485",
+  "tags": [
+    "gates-and-review",
+    "quality",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -58,7 +58,8 @@ public sealed record PersistedRunnerSlot(
     string? ClaimSubjectId = null,
     AgentStudio.TaskServer.Contracts.PhysicalHostGrant? PhysicalGrant = null,
     RemoteRunCompletionRequest? PendingCompletion = null,
-    bool CompletionAcknowledged = false);
+    bool CompletionAcknowledged = false,
+    string? ProjectDefinitionRefusal = null);
 
 /// <summary>Atomic JSON persistence under RUNNER_STATE_DIR.</summary>
 public sealed class RunnerStateStore
@@ -175,6 +176,7 @@ public sealed class RunnerStateStore
             var path = StatePath(slot.TaskKey);
             if (File.Exists(path)) File.Delete(path);
         }
+        WorkerAttemptTemp.Remove(slot.WorkerDirectory);
         try
         {
             if (Directory.Exists(slot.WorkerDirectory)) Directory.Delete(slot.WorkerDirectory, recursive: true);

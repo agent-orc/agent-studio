@@ -1,4 +1,7 @@
 @let h = host();
+@if (postMergeRefusal(); as reason) {
+  <p data-testid="remote-host-post-merge-refusal">After-merge work · {{ reason }}</p>
+}
 @if (h.runtimeCapacity; as capacity) {
   <section class="capacity" data-testid="remote-host-capacity" aria-label="Host runtime capacity">
     <div class="capacity__copy">

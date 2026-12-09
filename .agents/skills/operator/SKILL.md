@@ -31,6 +31,7 @@ directly.
 For creating many cards, reordering or bulk triage of lanes, the
 [task-api skill](../task-api/SKILL.md) stays the reference; `studio-op create`
 and `studio-op move` cover the single-card cases.
+Create a Dossier with `studio-op doc new` (or publish a local page with `studio-op doc publish --new`), not with a concept card, unless the Owner wants a full concept round ([Dossiers](../../../docs/operations/setup/studio-op.md#dossiers)).
 
 ## Setup check (every session)
 
@@ -45,7 +46,11 @@ Installation and token setup are in [docs/operations/setup/studio-op.md](../../.
 An API token with role `operator` is the default credential (Owner decision
 06.12.2026): it needs no terminal login and no standing grant. If it reports
 `token-file-missing`, `token-file-permissions` or exit 3, stop and ask the
-Owner; do not work around it. Only when the Owner wants a device-bound
+Owner; do not work around it. Exit 15 (or `Server: not authenticated
+(session-ended)`) means the session ended or the token was revoked: ask the
+Owner for a new token or login. A 403 with the role binding hint means the
+operator agent has no role binding; the Owner adds one in Settings > Access >
+Role bindings. Only when the Owner wants a device-bound
 session instead, run `studio-op login --agent "<agent name>"` and tell the
 Owner the code it prints; the Owner confirms it in Studio with a second factor.
 Never ask for the token itself, and never confirm a sign-in on the Owner's
@@ -94,10 +99,12 @@ this text is the last line, not the only one.
 3. **Deploys run server first.** Task Server, then Engine, then hosts, in one
    window: `studio-op deploy plan` prints that order and an expiry. An expired
    plan is void; make a new one.
-4. **One watcher at a time.** `studio-op watch` takes the installation's
-   watcher lease and a local lock. Exit 9 means another watcher is active:
-   report the holder, do not start a second loop. `--take-over --reason` is
-   audited; use it only when the Owner says the other watcher is gone.
+4. **One watcher at a time.** Both `studio-op watch` modes take the
+   installation's watcher lease and a local lock. Exit 9 means another watcher
+   is active: report the holder, do not start a second loop. Exit 28 means the
+   lease is lost (taken over, refused, or not renewable); do not take it back
+   without the Owner. `--take-over --reason` is audited; use it only when the
+   Owner says the other watcher is gone.
 5. **No rounds to members of a batch under isolation.** During isolation,
    eject is the only member action. Studio refuses continue, steer and requeue
    with exit 11 (`batch-isolation-active`).
@@ -107,7 +114,7 @@ this text is the last line, not the only one.
 7. **Continue rounds carry the result ref.** Studio starts a round from the
    card's latest result ref and prints it as `Run base`. Do not type refs into
    prompts; pass `--base-ref` only to pick another ref of the same card.
-8. **Accept only green.** `studio-op accept` refuses (exit 7) unless the latest
+8. **Accept only green.** `studio-op accept` refuses (exit 7, `accept-refused`) unless the latest
    review passed with proven build and tests, nothing blocks, and no decision is
    open (OA-D5). A refused card needs an Owner decision: use the
    [batch confirmation workflow](#owner-confirmed-override-batches) when it
@@ -118,7 +125,8 @@ this text is the last line, not the only one.
    in-app chat. Read the log at each wake for `handoff` entries from the Owner.
 10. **The Owner always wins.** Card writes take a short attention lease and send
     the card revision. A 409 `attention-held` or 412 `stale-card-revision`
-    means someone else is acting: re-read the card, do not retry blindly.
+    (exit 6) means someone else is acting: re-read the card, do not retry
+    blindly. A missing card exits 5.
 
 ### What stays with the Owner
 
@@ -151,6 +159,54 @@ and do not retry. Use the batch below only when the Owner asks for archive
 overrides in one dialog. See
 [studio-op Archive](../../../docs/operations/setup/studio-op.md#archive).
 
+## Prepare cards and follow-up rounds
+
+- Put questions for the Owner in chat, a decision card, or a Dossier with
+  `data-decision-id` blocks. A question on a Ready card can be claimed before
+  the Owner can see the options or act (AGT-2795).
+- Give changed scope a new card linked with `supersedes` or `relatedTo`. A card
+  shows the latest attempt, so repurposing it in flight hides the original
+  delivery. If a delivery missed only a guard such as a route or bundle budget,
+  build the next round on that result (AGT-2795).
+- Name sibling cards by key in the brief, with a key, mode, delivery and order
+  table for a family. References drive scheduling and review while the agent
+  receives the brief and enrichment. Give concept cards that share a decision
+  an explicit sequence. An edit recorded after pickup may only appear in the
+  brief difference record for that run (AGT-3954).
+- Tell a follow-up to preserve the runner's integration-branch merge. It is the
+  fence base for commit attribution after publication. For example, “The runner
+  already merged the current integration branch into your branch. Build on that
+  merge and preserve its history.” See the conflict case below (AGT-3779,
+  AGT-3789).
+- Ask a conflict round to fetch and merge the project's integration branch with
+  a merge commit and preserve the delivery commits. The runner can abort a
+  conflicting merge and log `worktree-continuation-merge-deferred`. If a
+  redelivery contains only the merge and attribution fails with
+  `rebase-attribution-failed`, ask for fresh linear delivery commits on the
+  remote integration branch (AGT-4695).
+- Change the round after two identical failures. For a repeated block, quote
+  the finding as the sole goal and ask for a regression test first. For a
+  repeated merge conflict, use a conflict round and promote it in Ready after
+  checking its lane. On the third failure, create a diagnosis card on a
+  stronger model (AGT-4011, AGT-3862, AGT-2880, AGT-2954).
+- Choose the model for the uncertainty of the work. Use cheaper models and
+  lower thinking levels for small local changes, a strong model at high for
+  weak reproductions or architecture, and independent review and gates for
+  critical changes. Switch the model when the agent repeats a failure.
+- Resolve a dependency park with `studio-op depends <key> <dep>...` and a
+  round to read the merged contracts and build on them. A demand to deliver
+  before the dependencies merge can force an incomplete implementation
+  (AGT-2938).
+- Describe shared-host load as load from parallel test processes. Review
+  briefs for synthetic stress instructions before offering them because CPU
+  burners can starve other runs (AGT-3471, AGT-3472).
+- Ask for paired performance runs and a 95 % interval on a shared host
+  (for example 15 pairs). Shared-host load varies between runs. If three
+  rounds miss the target, log a decision for the Owner (AGT-3534, AGT-3535).
+- Include data the card agent cannot read in the prompt file. Use
+  `studio-op get` for the relevant facts if the card agent receives HTTP 401
+  on the Task Server route (AGT-3758).
+
 ## Owner-confirmed override batches
 
 When the Owner asks for override acceptances or archive overrides, read
@@ -174,16 +230,37 @@ interruption, inspect the batch result and card timelines before submitting
 again; never replay moves yourself. Ordinary green acceptance keeps the
 existing `studio-op accept <card>` path.
 
+## Manage workspace roles
+
+Run `studio-op role list --workspace ID` for role IDs, state, autonomy,
+weekly token allowance and last report. Omit `--workspace` to use the
+installation's default or sole workspace. Use the role ID in
+`studio-op role activate ID`, `studio-op role pause ID`,
+`studio-op role resume ID`, `studio-op role deactivate ID`, or
+`studio-op role set ID ATTRIBUTE=VALUE`. Any of these can carry
+`--workspace ID` and `--reason "why the role should change"`.
+
+Exit 12 (`approval-required`) means the request is in Needs you. Give
+the Owner the link and the exact change. The Owner confirms with a second
+factor. Repeat the same command with `--approval APPROVAL_ID` after
+approval, or pass `--wait` on the first request. Use the same arguments
+when redeeming the approval, and check the returned state. Supported
+attributes and examples are in the [Roles runbook](../../../docs/operations/setup/studio-op.md#roles).
+
 ## The watch loop
 
-Run the watcher as a background command and act on what wakes it:
+Run the decision watcher as a background command and act on what wakes it:
 
 ```sh
-studio-op watch --session "<your session name>" --json
+studio-op watch --decisions --session "<your session name>" --json
 ```
 
 It blocks until the first actionable decision event, prints it and exits with
-its class code. The cursor is saved, so the next `watch` resumes after it.
+its class code. The cursor is saved, so the next run resumes after it.
+`--decisions` matters: a plain `studio-op watch` is the continuous board watch,
+which prints lane changes until Ctrl-C or `--timeout` and never exits on an
+event. All exit codes are in
+[studio-op setup](../../../docs/operations/setup/studio-op.md#exit-codes).
 
 | Exit | Class | First step |
 |---:|---|---|
@@ -191,19 +268,27 @@ its class code. The cursor is saved, so the next `watch` resumes after it.
 | 21 | `human-review.ready` | `studio-op accept <card>`; on exit 7 log the reasons and leave the card. |
 | 22 | `decision-card.opened` | Owner decision. Log it as `observed`; do not act. |
 | 23 | `backend.stalled`, `progress.idle-with-ready`, `gate-host.unreachable` | `studio-op capacity`, then `studio-op triage`. For idle slots with Ready work, runbook "Stalled Ready queue". For an unreachable gate host the Owner brings it back or points `RemoteGate:SshHost` elsewhere; the gate resumes on its own. |
-| 24 | `batch.red`, `batch.isolating`, `batch.record-unreadable` | Runbook "Stuck batch flight", "Base-verdict quarantine" or "Unreadable batch record". |
+| 24 | `batch.red`, `batch.isolating`, `batch.running-without-gate`, `batch.record-unreadable` | Runbook "Stuck batch flight", "Base-verdict quarantine" or "Unreadable batch record"; for `batch.running-without-gate` (a Running batch has had no live gate flight past its timeout), read `studio-op triage` and tell the Owner; the gate retries on its own tick. |
 | 25 | `push.pending-overdue`, `push.blocked` | Runbook "Lost pending push"; for `push.blocked`, use the card's Retry integration. |
 | 26 | `quota.exhausted`, `quota.fallback-active` | `studio-op capacity`; wait for the reset or change a step model (below). |
 | 27 | `stream.gap` | Events were lost: `studio-op triage` and `studio-op capacity` before the next watch. |
-| 28 | watcher lease lost | Someone took over. Stop the loop and tell the Owner. |
+| 29 | an event type this release does not know | Read the event, `studio-op triage` and `studio-op capacity`; tell the Owner which type it was. |
+| 28 | watcher lease lost | Someone took over, the session ended (401) or Studio refused (403), or heartbeats kept failing: the `reason` names it. Stop the loop and tell the Owner. |
 | 9 | watcher active | Another watcher runs. Do not start a loop. |
+| 15 | session ended | The session ended or the token was revoked. Stop and ask the Owner for a new `studio-op login`. |
+| 10 | Studio unreachable | Wait a minute, then run the same watch command again; tell the Owner if it stays unreachable. |
 
-Then start `studio-op watch` again.
+Then run the same `studio-op watch --decisions --session "<your session name>" --json`
+command again. Stop the loop on 9, 15 and 28.
 
 ## Runbooks
 
 Each runbook starts with a read, acts with the smallest operation, and ends
-with a log entry. Use `--json` when you parse the output.
+with a log entry. Use `--json` when you parse the output: stdout is then
+exactly one JSON document, on success and on failure, and notes go to stderr.
+Send a large `put` or `post` body with `--body-file FILE` or `-` (stdin), not
+as an argument. In Git Bash, write API paths without the leading slash
+(`studio-op get api/clients`).
 
 ### 1. Server-first deploy
 
@@ -211,8 +296,9 @@ Deploy a gate-verified release to the installation. The networked deploy
 script runs this order itself; the steps below are the same order by hand
 ([deploy drain procedure](../../../docs/operations/deploy-drain-procedure.md)).
 
-0. `studio-op host drain <client-id>` for every runner identity on the hosts
-   you will update. Repeat `studio-op host status <client-id>` until no review
+0. `studio-op host drain <runner>` (name or id, see `studio-op hosts`) for every
+   runner identity on the hosts you will update. Repeat
+   `studio-op host status <runner>` until no review
    is running, and read `studio-op triage` until no batch is forming,
    green or publishing.
 1. `studio-op preflight deploy`. On exit 8 stop: each blocker
@@ -224,7 +310,7 @@ script runs this order itself; the steps below are the same order by hand
 3. Execute the steps in that order inside the window, through the typed host
    operations the Owner granted. Hosts follow the server in the same window; a
    host refuses a protocol newer than its server, so never update a host first.
-4. After each host is updated and verified, `studio-op host resume <client-id>`
+4. After each host is updated and verified, `studio-op host resume <runner>`
    for its runner identities.
 5. When the window expired before the last step, the plan is void: run
    preflight and make a new plan.
@@ -343,11 +429,15 @@ two reads below; do not read the API log or SSH to a host.
    code, repeat count and first time, and fleet `starvation` summaries.
    `--card <key>` narrows to one card.
 3. Act on the head card's reason with the smallest operation:
-   - `dependency` or `parked`: read the predecessor with `studio-op card`.
+   - `dependency` or `parked`: read the predecessor with `studio-op card`; an
+     operator park names who parked it and why (`studio-op unpark` releases it).
    - `pending-completion`: the card's earlier attempt still owns its completion;
      the claim skips it and offers the cards behind it. If it lasts, report the
      card and attempt to the Owner.
    - `earlier-run-leased`: wait for the lease to end, or report a stale lease.
+   - A dispatch rejection whose cause has cleared: use `studio-op reoffer
+     <card> [--project <project>]`. It clears the recorded refusal so Studio
+     can offer the card again and prints the cleared reason or `no rejection`.
    - `capability` or `quota`: `studio-op capacity`, then `studio-op routing`;
      host and model admission stay with the Owner.
    - `project-limit` or `slot`: the listed running cards hold the slots; wait.
@@ -356,6 +446,81 @@ two reads below; do not read the API log or SSH to a host.
      claims output to the Owner.
 4. `studio-op log append --kind observed --project <project> --text "<head card>: <reason> on <runner>"`.
 
+### 8. Switch the fleet to one provider and back
+
+Use one provider's quota first, for example Claude's weekly window before it
+resets, while Codex keeps its quota. Running cards are never re-routed.
+
+1. Read the starting point: `studio-op quota` and `studio-op routing prefer`
+   (no preference set). Note the reset time of the window to use up.
+2. List the cards that must stay on their provider (a model only one
+   provider has, a card mid-way through a provider-specific investigation) in
+   a keep file, one key per line.
+3. Set the preference with both ends: the reset time, and a quota level that
+   leaves room for the rest of the window:
+   `studio-op routing prefer claude --until <reset time with Z> --until 90% --keep-file <keep.txt> --reason "<why>"`.
+   It logs a `did` entry. A card that must stay on its provider for good gets
+   a hard pin instead: `studio-op route <cli> <model> <level> <card>`.
+4. Check that it applies: `studio-op routing prefer` reads `active`. Each
+   card switched at its claim appears in the selection events with rule
+   `operator-switch` and a reason that names the preference:
+   `studio-op get "/api/model-selection/events?rule=operator-switch"`. The
+   card itself keeps its stored route. A card with no usable Claude
+   equivalent keeps Codex; that is expected, not a failure.
+5. Watch as usual. `studio-op watch --decisions` wakes on `quota.*` events
+   (exit 26); `studio-op quota` shows the used percent.
+6. Switch back: the preference ends by itself at the time or quota level.
+   End it early with `studio-op routing prefer --off --reason "<why>"`. New
+   and waiting cards then run on their own routes again; nothing needs
+   undoing, because no card's stored route was changed.
+7. Review step models moved for the same reason are undone separately:
+   `studio-op routing changes --project <project>`, then
+   `studio-op routing undo <sr-id> --project <project>`, newest first.
+
+## Triage and throughput
+
+- Prove each claiming host accepts the model before changing a step route.
+  A successful route write only records the configuration. Check host
+  acceptance or an exit-zero step with the requested
+  `report.commands[].model` in the settlement. Use `studio-op routing
+  set-step`, read the canary receipt before extending the change, then check
+  the Task Server log for `review-claim-unclaimable` after about ten minutes.
+  For a stranded card, repair the route and submit the same delivery in a
+  fresh round (AGT-4499).
+- Use a round quoting the aspect report to repair a failed delivery.
+  `POST /api/tasks/{key}/code-review` produces a local ad-hoc verdict,
+  starts no remote attempt, and is cancelled with the request.
+- Wait for an active review decision to finish applying before sending a fix
+  round or moving the card. Check the decision and `waitingForEngineDecision`
+  first because an overlapping round can still contend with the disposition
+  of the old delivery. Stale applications have recovery paths (AGT-3281,
+  AGT-4700, AGT-4701).
+- Check `studio-op triage` before moving or continuing an Auto Review card.
+  Wait for the batch to publish or release it. Moving a member out can
+  abandon the batch and a new delivery can supersede its gate. Use a short
+  continue to produce a fresh delivery after release, since a lane move alone
+  does not create a review attempt or batch admission (AGT-3609, AGT-3612).
+- Inspect a stuck delivery's diff against the integration branch, excluding
+  `results/` and `logs/`, before choosing recovery. Verify empty diffs as
+  superseded. Treat widespread diffs as a divergence signal (operator example
+  from 26.07.2026: 15 or more folders) and confirm before archiving. Recover
+  concentrated work card by card with the usual Git approval.
+- Keep the watcher read-only for service restarts. Read the stall's `cause`
+  and restart only for a confirmed claim outage at an idle integration point,
+  since restarting can strand waiting deliveries (AGT-4693, AGT-4573).
+- Free blocked dependency heads before offering more implementation work.
+  Check `studio-op deps ready` because an escalated head holds the chain. Use
+  read-only audits or `results/` prototypes while review and integration are
+  saturated (measured 26 and 27.11.2026: 15 or more waiting cards, with
+  implementation work resuming when merges took under ten minutes).
+- Check claimable Ready work before pausing the operator session. Use
+  `studio-op ready`, `studio-op deps ready` and `studio-op why <card>` because
+  the Ready total includes work that cannot claim.
+- Read refused acceptances in Human Review before deploying. Open repair
+  cards for outstanding bugs and branch failures because a pre-existing
+  failure on the integration branch can still block the release gate
+  (AGT-3717, AGT-2786).
+
 ## Other routine operations
 
 - Continue a card: write the prompt to a file, then
@@ -363,8 +528,38 @@ two reads below; do not read the API log or SSH to a host.
   Modes: `--mode continue|steer|extend`.
 - Lane moves: `studio-op move <card> <lane>`; requeue lanes refuse members
   under isolation.
+- Ready order: `studio-op top <card>...` promotes Backlog cards and puts the
+  named cards first in Ready. It exits 6 if a card is outside Backlog or Ready,
+  has a live run lease, or has pending completion. Use `--force` only for an
+  intentional override of those checks.
+- Auto Review: `studio-op why <card>` shows the review runner and start time,
+  flags reviews older than 60 minutes, and reports integration position or
+  activity, the last merge failure, and a conflict owner card and its lane
+  when available.
+- Hold a card out of dispatch: `studio-op park <card> --reason "<why>"`, then
+  `studio-op unpark <card>`. Do not move a card to Backlog to hold it: the
+  park keeps its lane and Ready position and never touches a live attempt. A
+  card with a live run is refused with `run-live`; add `--stop` only when the
+  run must end.
+- One card's run and review attempts, lease expiry, pending completion and
+  result branch: `studio-op attempts <card>`, instead of the API log.
+- Brief: `studio-op brief <card>` prints it; `studio-op brief <card> --file
+  <file>` replaces it and prints a short diff (refused while a run is live).
+- Summary: `studio-op summary <card> "<text>"`, or `--summary` on `create` and
+  a `summary` field in bulk `create` files. Do not write it into the brief.
+- Unstarted duplicate: `studio-op delete <card> --yes --reason "<why>"`. It
+  waits for the Owner's confirmation (`data.delete`); started work goes to
+  `studio-op archive`.
 - Title repair: `studio-op title <card> "<new title>"`.
 - Capacity: `studio-op capacity` (quota per CLI, fallbacks, waits, pins).
+- Runner hosts: `studio-op hosts` (every runner identity with kind, mode,
+  heartbeat, slots, load gate with threshold and source, model acceptance per
+  CLI with probe age). Read it instead of SSH or the API log. A model that a
+  runner no longer accepts: `studio-op host reprobe <runner> --cli <name>`,
+  then read `hosts` again after a minute. The claim load threshold is central
+  (`studio-op host set <runner> --load-threshold <x>`) with the authority of
+  the slots; an operator-agent session gets exit 4, so propose the value to
+  the Owner with the `hosts` gate line as evidence.
 - Backups: `studio-op backups` (last good backup, age, restore verification,
   off-host copy, warnings). A `backup-stale`, `backup-failed`,
   `verification-failed` or `offhost-failed` warning goes to the Owner with the
@@ -376,10 +571,20 @@ two reads below; do not read the API log or SSH to a host.
   `--soon` keeps what needs action within 14 days. It only reads: report an
   entry to the Owner, because credentials, second factors and the kill switch
   stay with the Owner.
-- Review step models use [scoped route requests](../../../docs/operations/setup/studio-op.md#routing).
-  Preview one project step with `studio-op routing set-step` and ask the Owner
-  to confirm the exact request. Read the one-canary receipt before requesting
-  extension. The central policy stays with the Owner.
+- Card route: `studio-op route <cli> <model> <level> <card>... --reason "<why>"`
+  pins cards that are not running (hard pin by default) and logs the change.
+  A running card is refused (`card-running`, exit 6) and keeps its route; set
+  it after the run ends. Preview with `--dry-run`.
+- Prompt addendum: write the section to a file whose first line is a unique
+  heading, then `studio-op prompt append <card>... --file <section.md>`. A
+  card that already holds the heading is skipped, so a rerun is safe. Never
+  append to a running card; steer it with `continue --mode steer` instead.
+- Review step models ([routing](../../../docs/operations/setup/studio-op.md#routing)):
+  `studio-op routing set-step --project <project> --category <type> --match <regex> --cli <cli> --model <model> --thinking <level> --reason "<why>"`
+  applies at once and logs the undo id; `--dry-run` first when the pattern is
+  new. `studio-op routing undo <sr-id> --project <project>` restores it;
+  `studio-op routing changes --project <project>` lists the ids. The central
+  consumer policy stays with the Owner.
 
 ## Anti-patterns
 
@@ -389,3 +594,5 @@ two reads below; do not read the API log or SSH to a host.
 - Putting a token, a password or a recovery code into any text.
 - Using SSH, `sudo`, or a root shell to repair Git state in project data.
 - Retrying a 409 or 412 without re-reading the card.
+- Moving a card to Backlog, or out of Ready and back, to hold it; use
+  `studio-op park`.

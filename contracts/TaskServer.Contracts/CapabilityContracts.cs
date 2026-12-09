@@ -189,7 +189,11 @@ public sealed record HostTelemetrySnapshotDto(
     long? NetworkReceiveBytesPerSecond = null,
     long? NetworkTransmitBytesPerSecond = null,
     double? TaskServerRoundTripMs = null, HostStructureReading? Structure = null, HeartbeatPeer? Peer = null,
-    long? SwapUsedBytes = null, long? SwapTotalBytes = null);
+    long? SwapUsedBytes = null, long? SwapTotalBytes = null,
+    // AGT-4234: MemAvailable and the "some avg10" share (percent) of
+    // /proc/pressure/cpu, memory and io. Older hosts and hosts without PSI omit them.
+    long? MemoryAvailableBytes = null, double? CpuPressureAvg10 = null,
+    double? MemoryPressureAvg10 = null, double? IoPressureAvg10 = null);
 
 /// <summary>
 /// The one-shot claim route as this runner observed it while it answered
@@ -204,14 +208,59 @@ public sealed record OneShotClaimRouteConditionDto(
     int StatusCode,
     string? Detail);
 
-/// <summary>Current coding claim admission, observed by the runner process.</summary>
+/// <summary>
+/// Current claim admission, observed by the runner process. Coding roles close
+/// it after sustained high load; review roles check it before each claim.
+/// <c>ThresholdSource</c> (AGT-4781) is <c>central</c> when the threshold is the
+/// runner record's value and <c>bootstrap</c> when it is the host's
+/// <c>RUNNER_CLAIM_MAX_LOAD_PER_CORE</c>; older runners omit it.
+/// <para>AGT-4234: <c>Reason</c> names why a closed gate is closed, one of
+/// <see cref="ClaimGateReasons"/>; absent means load (older runners). The memory
+/// fields carry the facts and named thresholds of a memory closure, and
+/// <c>MemoryFactsMissing</c> lists memory facts the host could not read, which
+/// never close claims on their own.</para>
+/// </summary>
 public sealed record ClaimLoadGateDto(
     string State,
     double LoadPerCore,
     double Threshold,
     long SustainedSeconds,
     DateTime? Since,
-    int ActiveSlots);
+    int ActiveSlots,
+    string? ThresholdSource = null,
+    string? Reason = null,
+    long? MemoryAvailableBytes = null,
+    long? MinimumMemoryAvailableBytes = null,
+    double? MemoryPressureAvg10 = null,
+    double? MaximumMemoryPressureAvg10 = null,
+    IReadOnlyList<string>? MemoryFactsMissing = null);
+
+/// <summary>Typed reasons of a closed <see cref="ClaimLoadGateDto"/> (AGT-4234).</summary>
+public static class ClaimGateReasons
+{
+    public const string Load = "load";
+    public const string MemoryAvailable = "memory-available";
+    public const string MemoryPressure = "memory-pressure";
+}
+
+/// <summary>
+/// AGT-4781: the central claim load threshold of one runner record, carried on
+/// every coding poll answer and capability advertisement answer. Present means
+/// the server states the policy: <c>MaxLoadPerCore</c> null means the record has
+/// no central value and the runner uses its bootstrap environment value. An
+/// absent object (older servers, the standalone Task Server) changes nothing.
+/// </summary>
+public sealed record CentralClaimLoadThresholdDto(double? MaxLoadPerCore);
+
+public static class ClaimLoadThresholds
+{
+    public const double Minimum = 0.1;
+    public const double Maximum = 100;
+    public const string Central = "central";
+    public const string Bootstrap = "bootstrap";
+
+    public static bool IsValid(double value) => double.IsFinite(value) && value is >= Minimum and <= Maximum;
+}
 
 /// <summary>
 /// One recorded claim gate transition for the Execution Hosts history.
@@ -454,7 +503,8 @@ public sealed record RunnerCapabilitySnapshotDto(
     IReadOnlyList<ReviewDaemonRestartDto>? ReviewRestarts = null,
     IReadOnlyList<HeldCapabilityDto>? HeldCapabilities = null,
     IReadOnlyList<string>? ProviderAuthorizationVetoes = null,
-    IReadOnlyList<PinnedCodingProviderReadinessDto>? PinnedCodingProviders = null);
+    IReadOnlyList<PinnedCodingProviderReadinessDto>? PinnedCodingProviders = null,
+    CentralClaimLoadThresholdDto? ClaimLoadThreshold = null);
 
 /// <summary>Admission evidence for an explicitly pinned CLI using its default model.</summary>
 public sealed record PinnedCodingProviderReadinessDto(string Provider, DateTime? ReadyUntil, string? Refusal);

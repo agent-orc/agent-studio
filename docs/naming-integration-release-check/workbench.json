@@ -5,6 +5,8 @@
   "summary": "Rename delivery and release verification across the platform, data and documentation. Deploy dual readers before canonical writes. Make complete exact-candidate Release check a product feature with independently reserved project resources.",
   "entrypoint": "index.html",
   "status": "decision-pending",
+  "kind": "plan",
+  "state": "proposed",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T18:05:00Z",
@@ -221,5 +223,10 @@
       "decisionId": "retirement"
     }
   ],
-  "key": "AGT-W3478"
+  "key": "AGT-W3478",
+  "tags": [
+    "delivery-chain",
+    "migration"
+  ],
+  "taggingStatus": "tagged"
 }

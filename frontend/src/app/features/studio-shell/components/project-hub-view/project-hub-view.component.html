@@ -4,6 +4,12 @@
       <app-studio-releases [project]="projectName()" />
     }
   </div>
+} @else if (activeRail() === 'releases') {
+  <div class="project-area">
+    @defer (on immediate) {
+      <app-release-pages [projectName]="projectName()" [projectId]="projectId()" />
+    }
+  </div>
 } @else if (activeRail() === 'deploy') {
   <div class="project-area">
     @defer (on immediate) {
@@ -16,6 +22,7 @@
 } @else if (activeRail() === 'operations') {
   <div class="project-area" data-testid="project-operations-area">
     <a class="releases-link" data-testid="operations-releases" [href]="'#/projects/' + projectSlug(projectName()) + '/studio-releases'">Releases</a>
+    <a class="releases-link" data-testid="operations-release-pages" [href]="'#/projects/' + projectSlug(projectName()) + '/releases'">Release pages</a>
     <app-structure-view [projectName]="projectName()" [embedded]="true" />
     <a [href]="'#/projects/' + projectSlug(projectName()) + '/operations/structure'">Open structure view</a>
     @defer (on immediate) {

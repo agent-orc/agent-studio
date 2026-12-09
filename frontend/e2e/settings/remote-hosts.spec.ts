@@ -1,5 +1,6 @@
 import type { Locator, Page, Route } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { test, expect } from '../fixtures/dev-backend';
@@ -121,7 +122,31 @@ async function stubOnlineJobsHub(page: Page) {
   });
 }
 
-async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute = false, postMergeStatus?: string) {
+async function stubStandaloneJobsHub(page: Page) {
+  let connection = 0;
+  const polls = new Map<string, number>();
+  await page.route('**/hubs/v1/studio/negotiate?*', route => {
+    const id = `coding-handoff-${++connection}`;
+    return route.fulfill({ json: {
+      negotiateVersion: 1, connectionId: id, connectionToken: id,
+      availableTransports: [{ transport: 'LongPolling', transferFormats: ['Text'] }],
+    } });
+  });
+  await page.route(url => url.pathname === '/hubs/v1/studio', async route => {
+    if (route.request().method() !== 'GET') return route.fulfill({ status: 200, body: '' });
+    const id = new URL(route.request().url()).searchParams.get('id') ?? '';
+    const poll = (polls.get(id) ?? 0) + 1;
+    polls.set(id, poll);
+    // LongPolling connects on the first poll and then reads the JSON handshake.
+    if (poll > 2) await new Promise(resolve => setTimeout(resolve, 500));
+    await route.fulfill({ status: 200, body: poll === 2 ? '{}\u001e' : '' });
+  });
+}
+
+async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute = false,
+  postMerge?: { status: string; detail: string },
+  expiredSignIn = false,
+) {
   const now = new Date();
   const observed = now.toISOString();
   const codingObserved = new Date(now.getTime() - 1_000).toISOString();
@@ -226,7 +251,11 @@ async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute =
         hostAdmission: admission,
         capabilities: [
           capability('executor:coding'),
-          ...(postMergeStatus ? [{ ...capability('coding:post-merge'), advertisedStatus: postMergeStatus }] : []),
+          ...(expiredSignIn ? [{
+            ...capability('provider-auth:claude'), category: 'provider-auth', advertisedStatus: 'unavailable',
+            signal: 'sign-in-expired', healthOutcome: 'credential_invalid', reason: 'Claude sign-in expired.',
+          }] : []),
+          ...(postMerge ? [{ ...capability('coding:post-merge'), advertisedStatus: postMerge.status, detail: postMerge.detail }] : []),
           ...Array.from({ length: 13 }, (_, index) => capability(`tool:${index + 1}`)),
         ],
         telemetry: {
@@ -316,6 +345,7 @@ test.describe('Execution Hosts settings section', () => {
     // Most coverage uses the legacy modal; the scroll ownership regression
     // exercises the editor tab that owns studio-editor__main.
     const editorLayout = testInfo.title.includes('host row focus')
+      || testInfo.title.includes('Claude sign-in expired')
       || testInfo.title.includes('responsive Environment geometry')
       || testInfo.title === 'keeps settings in one scroll owner and fits actions with real project response fields'
       || testInfo.title.includes('shows open operational stalls');
@@ -329,6 +359,40 @@ test.describe('Execution Hosts settings section', () => {
     }
     await page.waitForTimeout(400);
     await dismissDevErrorDialog(page);
+  });
+
+  test('shows Claude sign-in expired on the host and in Needs you', async ({ page }) => {
+    await stubGroupedHostApis(page, false, false, undefined, true);
+    await page.route('**/api/v1/management/credential-inventory', route => route.fulfill({
+      json: {
+        generatedAt: new Date().toISOString(),
+        items: [{
+          id: 'provider-login:agent-runner-01:claude', category: 'provider', hostId: 'agent-runner-01',
+          kind: 'claude_native_login', label: 'claude sign-in expired on agent-runner-01',
+          state: 'missing', detail: 'Claude sign-in expired. Renew the host credential.',
+        }],
+      },
+    }));
+    await page.goto('/#/workspace/settings/execution-hosts');
+    const panel = page.getByTestId('remote-hosts-panel');
+    await panel.getByRole('button', { name: /^Coding · agent-runner-01 / }).click();
+    const detail = panel.getByTestId('remote-host-detail-row');
+    await detail.getByTestId('remote-host-detail-toggle-capabilities').click();
+    const auth = detail.getByTestId('remote-host-provider-auth-claude');
+    await expect(auth).toContainText('Claude: sign-in expired');
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await detail.getByTestId('remote-host-detail-section-capabilities').screenshot({
+        path: join(SHOT_DIR, `claude-sign-in-expired-${theme}.png`),
+      });
+    }
+
+    await page.goto('/');
+    await page.getByTestId('studio-attention-trigger').click();
+    const notices = page.getByRole('region', { name: 'Notices' });
+    await notices.getByRole('button', { name: /^Notices / }).click();
+    await expect(notices.getByText('claude sign-in expired on agent-runner-01', { exact: true })).toBeVisible();
+    await notices.screenshot({ path: join(SHOT_DIR, 'claude-sign-in-expired-needs-you.png') });
   });
 
   test('networked profile shows the measured API host without seeded phantom runners', async ({ page }) => {
@@ -383,23 +447,33 @@ test.describe('Execution Hosts settings section', () => {
     await panel.screenshot({ path: join(output, 'fresh-environment--390px.png') });
   });
 
-  test('shows whether the coding role accepts after-merge work', async ({ page }) => {
-    await stubGroupedHostApis(page, false, false, 'disabled');
-    await page.goto('/#/workspace/settings/environment');
-    const panel = page.getByTestId('remote-hosts-panel');
-    const coding = panel.getByRole('button', { name: /^Coding · agent-runner-01 / });
-    await expect(coding).toBeVisible({ timeout: 60_000 });
-    await coding.click();
-    await expect(coding).toHaveAttribute('aria-current', 'true');
-    const detail = panel.getByTestId('remote-host-detail-row');
-    await expect(detail.getByTestId('remote-host-post-merge')).toHaveText('Excluded');
-    const output = process.env.JOB_RESULTS_DIR ?? SHOT_DIR;
-    mkdirSync(output, { recursive: true });
-    for (const theme of ['light', 'dark'] as const) {
-      await setTheme(page, theme);
-      await detail.screenshot({ path: join(output, `after-merge-host-${theme}.png`) });
-    }
-  });
+  for (const { status, label, capabilityDetail, reason } of [
+    { status: 'unavailable', label: 'Excluded', capabilityDetail: 'Worker resource envelope unavailable.',
+      reason: 'Worker resource envelope unavailable.' },
+    { status: 'ready', label: 'Enabled', capabilityDetail: 'test-envelope=worker; PROJ-002 grant renewal (409): Window grant expired.',
+      reason: 'PROJ-002 grant renewal (409): Window grant expired.' },
+  ]) {
+    test(`shows after-merge capacity reason when coding status is ${status}`, async ({ page }) => {
+      await stubGroupedHostApis(page, false, false, { status, detail: capabilityDetail });
+      await page.goto('/#/workspace/settings/environment');
+      const panel = page.getByTestId('remote-hosts-panel');
+      const coding = panel.getByRole('button', { name: /^Coding · agent-runner-01 / });
+      await expect(coding).toBeVisible({ timeout: 60_000 });
+      await coding.click();
+      const detail = panel.getByTestId('remote-host-detail-row');
+      await expect(detail.getByTestId('remote-host-post-merge')).toHaveText(label);
+      await detail.getByTestId('remote-host-detail-toggle-capacity').click();
+      const capacity = detail.getByTestId('remote-host-detail-section-capacity');
+      await expect(capacity.getByTestId('remote-host-post-merge-refusal')).toContainText(reason);
+      await expect(capacity.getByTestId('remote-host-post-merge-refusal')).not.toContainText('test-envelope=');
+      const output = process.env.JOB_RESULTS_DIR ?? SHOT_DIR;
+      mkdirSync(output, { recursive: true });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await capacity.screenshot({ path: join(output, `after-merge-${status}-${theme}.png`) });
+      }
+    });
+  }
 
   test('hosts, topology, installation and history render at readable sizes in both themes', async ({ page }) => {
     await stubGroupedHostApis(page);
@@ -1842,6 +1916,7 @@ test.describe('Execution Hosts settings section', () => {
     await expect(page.getByTestId('runner-setup-loopback-block')).toContainText('Loopback is not remotely reachable');
     await expect(page.getByTestId('visible-cli-task-card')).toBeHidden();
 
+    await page.getByTestId('runner-setup-ssh').fill('agent-runner');
     await page.getByTestId('runner-setup-git-remote').fill('https://github.com/example/agent-studio.git');
     await page.getByTestId('runner-setup-git-push-remote').fill('git@github.com:example/agent-studio.git');
     await page.getByTestId('runner-setup-connection-mode').selectOption('tunnel');
@@ -2471,8 +2546,143 @@ test.describe('Execution Hosts settings section', () => {
     await page.screenshot({ path: join(SHOT_DIR, 'remote-host-telemetry--mocked.png'), fullPage: false });
   });
 
-  test('adds a host through the guided five-step setup including deploy key', async ({ page }) => {
+  for (const [topology, origin] of [['central', 'https://tasks.example.test'], ['lan', 'https://tasks.lan:5443']] as const) {
+    test(`stages a ${topology} coding handoff and lists it only after registration`, async ({ page }, testInfo) => {
+      let registered = false;
+      await stubStandaloneJobsHub(page);
+      const owner = {
+        userId: 'owner', username: 'owner', displayName: 'Owner', role: 'owner',
+        projectIds: [], disabled: false, mustChangePassword: false, hasFactor: true,
+      };
+      await page.route('**/api/auth/status', route => route.fulfill({ status: 404 }));
+      await page.route('**/api/v1/studio/auth/status', route => route.fulfill({
+        json: { authenticated: true, bootstrapRequired: false, user: owner },
+      }));
+      await page.route('**/api/v1/studio/auth/step-up', route => route.fulfill({ status: 204 }));
+      await page.route('**/api/v1/projects', route => route.fulfill({
+        json: [{ projectId: 'SETUP', name: 'Controller project', workspaceId: 'test', createdAt: new Date().toISOString() }],
+      }));
+      const snapshot = (runnerId: string, hostId: string, role: string) => {
+        const now = new Date();
+        return {
+          runnerId, hostId, name: runnerId, instanceId: `${role}-instance`, runnerVersion: '1.2.0',
+          protocolVersion: 3, status: 'active', registeredAt: now.toISOString(), lastSeenAt: now.toISOString(),
+          hostAdmission: { hostId, admissionState: 'open' },
+          capabilities: [{ key: `executor:${role}`, category: 'executor', advertisedStatus: 'ready',
+            healthState: 'healthy', advertisedAt: now.toISOString(), isFresh: true,
+            freshUntil: new Date(now.getTime() + 120_000).toISOString() }],
+        };
+      };
+      await page.route('**/api/v1/management/remote-hosts', route => route.fulfill({
+        json: [{
+          ...snapshot('review-a', 'review-container', 'review'),
+          runtimeCapacity: { hostId: 'review-container', physicalHostId: 'physical-a',
+            maxParallelism: 1, targetLoadPercent: 80, rampStrategy: 'balanced', version: 1 },
+        }, ...(registered ? [snapshot('physical-a-coding', 'physical-a', 'coding')] : [])],
+      }));
+      const fingerprint = 'a'.repeat(64);
+      await page.route('**/api/v1/management/coding-role-handoffs', route => {
+        const request = route.request().postDataJSON();
+        expect(request).toMatchObject({
+          serverUrl: origin, runnerName: 'physical-a',
+          attachment: { observedRunnerId: 'review-a', machineFingerprint: fingerprint },
+        });
+        return request.sshTarget === 'runner@physical-a'
+          ? route.fulfill({ status: 201, json: {
+            runnerId: 'physical-a-coding', enrolmentId: 'enl_fixture',
+            expiresAt: new Date(Date.now() + 900_000).toISOString(),
+          } })
+          : route.fulfill({ status: 502, json: { message: 'SSH delivery could not be confirmed.' } });
+      });
+
+      await page.goto('/?coding-handoff=1#/workspace/settings/remote-hosts');
+      await page.getByTestId('remote-hosts-add').click();
+      await page.getByTestId('add-host-observed-runner').selectOption('review-a');
+      await page.getByTestId('add-host-attach-coding').click();
+      const dialog = page.getByTestId('runner-setup-dialog');
+      await dialog.getByTestId('runner-setup-connection-mode').selectOption(topology);
+      await dialog.getByTestId('runner-setup-task-server-url').fill(origin);
+      await dialog.getByTestId('runner-setup-fingerprint').fill(fingerprint);
+      const verify = async (target: string) => {
+        await dialog.getByTestId('runner-setup-ssh').fill(target);
+        await dialog.getByTestId('runner-setup-owner-code').fill('123456');
+        await dialog.getByRole('button', { name: 'Verify and stage handoff' }).click();
+      };
+      await verify('runner@wrong');
+      await expect(dialog.getByTestId('runner-setup-handoff-error')).toContainText('SSH delivery');
+      await expect(dialog.getByTestId('visible-cli-task-card')).toHaveCount(0);
+
+      await verify('runner@physical-a');
+      await expect(dialog.getByTestId('runner-setup-handoff-staged')).toContainText('physical-a-coding');
+      await expect(dialog.getByTestId('runner-setup-provider-auth-secret')).toHaveCount(0);
+      await page.screenshot({ path: join(SHOT_DIR, `coding-handoff-${topology}.png`) });
+      const invocation = await dialog.getByTestId('visible-cli-task-card').getByRole('code').textContent();
+      expect(invocation).toContain("--runner-id 'physical-a-coding'");
+      expect(invocation).not.toMatch(/aosj2|--auth-token|provider-auth|--git-(push-)?remote/);
+
+      const bin = testInfo.outputPath('handoff-bin');
+      mkdirSync(bin, { recursive: true });
+      const executable = (name: string, script: string) =>
+        writeFileSync(join(bin, name), '#!/usr/bin/env bash\nset -eu\n' + script, { mode: 0o700 });
+      executable('ssh', `while [[ "$1" != -- ]]; do shift; done
+shift
+[[ "$1" == runner@physical-a ]] || exit 255
+exec bash -c "$2"`);
+      executable('curl', '[[ "${@: -1}" == "$TEST_ORIGIN/healthz" ]]');
+      executable('sudo', `[[ "$1" == -n ]]
+shift
+if [[ "$1" == test ]]; then
+  [[ "$*" == "test -s /etc/agent-host/coding-handoffs/physical-a-coding.join" ]]
+  exit
+fi
+exec "$@"`);
+      executable('agent-studio-setup', `[[ "$*" == "--join --unattended --join-token-file /etc/agent-host/coding-handoffs/physical-a-coding.join --runner-name physical-a --server-url $TEST_ORIGIN --agent-cli codex" ]]
+case "$TEST_PHASE" in
+  expired) echo "The unused coding handoff expired." >&2; exit 1 ;;
+  interrupted) echo "Agent Host did not register." >&2; exit 1 ;;
+  registered) echo "Agent Host registered as physical-a-coding." ;;
+  *) exit 2 ;;
+esac`);
+      const run = (phase: string, command = invocation!) => spawnSync('bash', ['-c', command], {
+        cwd: resolve('..'), encoding: 'utf8', windowsHide: true, timeout: 15_000,
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TEST_ORIGIN: origin, TEST_PHASE: phase },
+      });
+
+      const wrongHost = run('registered', invocation!.replace('runner@physical-a', 'runner@wrong'));
+      expect(wrongHost.status).toBe(2);
+      const expired = run('expired');
+      expect(expired.status).toBe(2);
+      expect(expired.stderr).toContain('handoff expired');
+      const interrupted = run('interrupted');
+      expect(interrupted.status).toBe(2);
+      expect(interrupted.stderr).toContain('rerun the same command');
+
+      await page.route('**/api/v1/studio/tasks', route => {
+        expect(route.request().postDataJSON()).toMatchObject({
+          projectId: 'SETUP', targetState: '2-ready', promptMarkdown: expect.stringContaining(invocation!),
+        });
+        return route.fulfill({ status: 201, json: { id: 'setup-task' } });
+      });
+      const queued = page.waitForResponse('**/api/v1/studio/tasks');
+      await dialog.getByTestId('visible-cli-task-start').click();
+      expect((await queued).status()).toBe(201);
+      await page.goto('/?coding-handoff=2#/workspace/settings/remote-hosts');
+      await page.getByTestId('remote-hosts-refresh').click();
+      await expect(page.getByTestId('remote-hosts-refresh')).toBeEnabled();
+      await expect(page.getByTestId('remote-host-role-row').filter({ hasText: 'physical-a-coding' })).toHaveCount(0);
+
+      const completed = run('registered');
+      expect(completed.status, completed.stderr).toBe(0);
+      registered = true;
+      await page.getByTestId('remote-hosts-refresh').click();
+      const role = page.getByTestId('remote-host-role-row').filter({ hasText: 'physical-a-coding' });
+      await expect(role).toHaveAttribute('data-status', 'online');
+    });
+  }
+
+  test('refreshes the registry through the guided five-step setup including deploy key', async ({ page }) => {
     let providerInstalled = false;
+    let registered = true;
     await page.unroute('**/api/v1/management/remote-hosts');
     await page.route('**/api/v1/management/remote-hosts/provider-auth', route => {
       providerInstalled = true;
@@ -2488,7 +2698,7 @@ test.describe('Execution Hosts settings section', () => {
     await page.route('**/api/v1/management/remote-hosts', route => {
       const now = new Date();
       return route.fulfill({
-        status: 200, contentType: 'application/json', body: JSON.stringify(providerInstalled ? [{
+        status: 200, contentType: 'application/json', body: JSON.stringify(providerInstalled && registered ? [{
           runnerId: 'agent-runner-02', name: 'agent-runner-02', hostId: 'agent-runner-02',
           instanceId: 'coding', runnerVersion: '1.2.0', protocolVersion: 2, status: 'active',
           registeredAt: now.toISOString(), lastSeenAt: now.toISOString(),
@@ -2527,11 +2737,13 @@ test.describe('Execution Hosts settings section', () => {
     await setTheme(page, 'dark');
     await page.getByTestId('add-host-next').click();
     await page.screenshot({ path: join(SHOT_DIR, 'remote-host-add-wizard--mocked.png'), fullPage: false });
+    registered = false;
     await page.getByTestId('add-host-smoke-check').check();
     await page.getByTestId('add-host-next').click();
 
     await expect(page.getByTestId('add-host-wizard')).toBeHidden();
-    await expect(page.getByTestId('remote-host-name').filter({ hasText: 'agent-runner-02' })).toBeVisible();
+    await expect(page.getByTestId('remote-hosts-refresh')).toBeEnabled();
+    await expect(page.getByTestId('remote-host-primary-row').filter({ hasText: 'agent-runner-02' })).toHaveCount(0);
   });
 
   test('keeps an API-key renewal pending until both runner units prove a real request', async ({ page, devBackend }) => {

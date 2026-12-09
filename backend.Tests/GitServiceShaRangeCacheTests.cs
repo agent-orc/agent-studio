@@ -128,15 +128,57 @@ public class GitServiceShaRangeCacheTests : IDisposable
     {
         // AGT-4744: the 512-entry count alone let large diffs pin gigabytes.
         var git = BuildGitService(("Repo", _tempDir));
-        var chars = (int)(GitService.ShaRangeEntryMaxBytes / 2 / 2);
+        Assert.Equal(64L * 1024 * 1024, git.ShaRangeCacheBudgetBytes);
+        var chars = (int)(git.ShaRangeEntryMaxBytes / 2 / 2);
         var stored = Enumerable.Range(0, 40).Select(index => $"diff|{index}").ToList();
 
         foreach (var key in stored) git.StoreShaRangeCached(key, new string('d', chars));
 
-        Assert.InRange(git.ShaRangeCachedBytes, 1, GitService.ShaRangeCacheBudgetBytes);
+        Assert.InRange(git.ShaRangeCachedBytes, 1, git.ShaRangeCacheBudgetBytes);
         Assert.False(git.TryGetShaRangeCached<string>(stored[0], out _));
         Assert.True(git.TryGetShaRangeCached<string>(stored[^1], out var newest));
         Assert.Equal(chars, newest.Length);
+    }
+
+    [Fact]
+    public void ShaRangeCache_CountsCommitBodies_SoLargeCommitListsHoldTheBudget()
+    {
+        // AGT-4798: the AGT-4744 estimate charged 256 bytes per commit, so a
+        // list of commits with long message bodies passed as a few kilobytes.
+        var git = BuildGitService(("Repo", _tempDir),
+            ("ApiMemory:CacheBudgets:GitShaRangeMiB", "8"));
+        var body = new string('b', 16 * 1024);
+        List<GitCommitInfo> Commits(int index) => Enumerable.Range(0, 20)
+            .Select(n => new GitCommitInfo($"{index:x8}{n:x32}", $"{index:x7}", DateTime.UnixEpoch, "Author",
+                "Subject", 1, 1, 0, body + index))
+            .ToList();
+        var first = Commits(0);
+        Assert.InRange(CacheEntrySize.Of(first), 20 * 2L * body.Length, 2 * 20 * 2L * body.Length);
+
+        var stored = Enumerable.Range(0, 30).Select(index => $"commits|{index}").ToList();
+        for (var index = 0; index < stored.Count; index++)
+            git.StoreShaRangeCached(stored[index], index == 0 ? first : Commits(index));
+
+        Assert.InRange(git.ShaRangeCachedBytes, 1, 8L * 1024 * 1024);
+        Assert.False(git.TryGetShaRangeCached<List<GitCommitInfo>>(stored[0], out _));
+        Assert.True(git.TryGetShaRangeCached<List<GitCommitInfo>>(stored[^1], out var newest));
+        Assert.Equal(20, newest.Count);
+    }
+
+    [Fact]
+    public void ShaRangeCache_KeepsARecentlyReadAnswerWhileNewerOnesEvictTheRest()
+    {
+        var git = BuildGitService(("Repo", _tempDir),
+            ("ApiMemory:CacheBudgets:GitShaRangeMiB", "4"));
+        var chars = (int)(git.ShaRangeEntryMaxBytes / 2 / 2);
+        git.StoreShaRangeCached("diff|kept", new string('k', chars));
+        for (var index = 0; index < 40; index++)
+        {
+            git.StoreShaRangeCached($"diff|{index}", new string('d', chars));
+            Assert.True(git.TryGetShaRangeCached<string>("diff|kept", out _), $"evicted after store {index}");
+        }
+        Assert.InRange(git.ShaRangeCachedBytes, 1, git.ShaRangeCacheBudgetBytes);
+        Assert.False(git.TryGetShaRangeCached<string>("diff|0", out _));
     }
 
     [Fact]
@@ -154,7 +196,7 @@ public class GitServiceShaRangeCacheTests : IDisposable
         var first = git.GetDiffInShaRange("any-job-id", repoRoot, baseSha, headSha, path: null);
         var second = git.GetDiffInShaRange("any-job-id", repoRoot, baseSha, headSha, path: null);
 
-        Assert.True(GitService.EstimatedCacheBytes(first) > GitService.ShaRangeEntryMaxBytes);
+        Assert.True(CacheEntrySize.Of(first) > git.ShaRangeEntryMaxBytes);
         Assert.Equal(first, second);
         Assert.False(ReferenceEquals(first, second), "An oversized diff must be read again, not kept.");
         Assert.Equal(0, git.ShaRangeCachedBytes);
@@ -203,15 +245,15 @@ public class GitServiceShaRangeCacheTests : IDisposable
         return (repoRoot, baseSha, headSha);
     }
 
-    private GitService BuildGitService(params (string Name, string RootPath)[] entries)
+    private GitService BuildGitService((string Name, string RootPath) watch, params (string Key, string Value)[] settings)
     {
-        var dict = new Dictionary<string, string?>();
-        for (var i = 0; i < entries.Length; i++)
+        var dict = new Dictionary<string, string?>
         {
-            dict[$"WatchPaths:{i}:Name"] = entries[i].Name;
-            dict[$"WatchPaths:{i}:RootPath"] = entries[i].RootPath;
-            dict[$"WatchPaths:{i}:Path"] = entries[i].RootPath;
-        }
+            ["WatchPaths:0:Name"] = watch.Name,
+            ["WatchPaths:0:RootPath"] = watch.RootPath,
+            ["WatchPaths:0:Path"] = watch.RootPath,
+        };
+        foreach (var (key, value) in settings) dict[key] = value;
         var config = new ConfigurationBuilder().AddInMemoryCollection(dict).Build();
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);

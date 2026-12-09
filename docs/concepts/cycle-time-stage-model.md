@@ -388,6 +388,32 @@ The Run time section shows the builds table, a stacked bar of run time and
 waits per completion day with its table, the wait table and the per-card
 table (25 rows, then "Show all"; a card key opens the card).
 
+**Documentation-only cards (AGT-4771).** `GET /api/projects/{project}/cycle-time/run-time/docs-only?window=1d|7d|30d|all[&limit=20][&since=ISO][&until=ISO]`
+uses the same read model as the cards route. `window` defaults to `all`, `limit` to 20
+(1 to 200), `since` keeps only cards completed at or after the instant. A card
+is documentation-only when the latest review inside its completion episode
+judged a delivery whose every changed path satisfies `DocsOnlyDeliveryPolicy`.
+The class comes from the review's stored breakdown (`docsOnly`,
+`deliveryPathCount`), which the recorder copies from the settlement's change
+size. A settlement written before the class existed keeps its merge base and
+result, and the backfill classifies it with one Git diff. Run
+`POST .../run-time/backfill?window=all&recompute=true` once after the deploy so
+older reviews are classified. A latest review without a class leaves the card
+unclassified, and a delivery with a non-docs path is excluded. The route
+reads no log and no Git; it costs what the cards route costs.
+
+| Field | Meaning |
+|---|---|
+| `completedCards`, `docsOnlyCards`, `excludedCards`, `unclassifiedCards` | completed cards of the window, docs-only cards before the limit, cards with a non-docs path, cards without a class |
+| `rows[]` (newest first, at most `limit`) | changed paths; Ready before claim (`codingSlot` wait); coding runs, wall, preparation and check seconds; review wait, rounds, steps (aspects plus tool commands), aspects, models, wall and check seconds; integration wait, checks and wall; human wait; claim to integrated (first coding run start to the end of the last integration check); episode model cost, tokens and unpriced calls |
+| `stages[]` | per time sink (`ready`, `coding`, `reviewWait`, `review`, `integrationWait`, `integration`, `human`): median, p90, total and share over the rows, largest total first |
+| `largestTimeSinks` | the keys of the two largest totals |
+| `p50ClaimToIntegratedSeconds`, `p90ClaimToIntegratedSeconds`, `cardsWithinTarget`, `targetSeconds` | claim to integrated against the 15-minute target |
+| `p50CostUsd`, `totalCostUsd` | episode model cost over the rows |
+
+The Run time section shows it below the per-card table as "Documentation-only
+cards", with the page window and a limit of 20.
+
 ## Performance
 
 The service enumerates tasks through the index-cache-backed scanner

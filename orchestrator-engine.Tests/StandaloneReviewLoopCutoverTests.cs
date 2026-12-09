@@ -36,8 +36,11 @@ public sealed class StandaloneReviewLoopCutoverTests
     private static readonly string FixResultSha = new('2', 40);
     private static readonly string IntegratedSha = new('3', 40);
 
-    [Fact]
-    public async Task Standalone_server_runs_coding_rejection_fix_round_pass_integration_to_human_review_with_engine_receipts()
+    [Theory]
+    [InlineData(IntegrationOutcomeKinds.Integrated, "5-human-review")]
+    [InlineData(IntegrationOutcomeKinds.ProjectDefinitionIncompatible, "5e-escalated")]
+    public async Task Standalone_server_settles_a_reviewed_delivery_under_the_publication_lease(
+        string outcome, string expectedState)
     {
         using var workspace = new TempWorkspace("standalone-loop");
         await using var factory = new CutoverFactory(workspace.Path);
@@ -84,7 +87,7 @@ public sealed class StandaloneReviewLoopCutoverTests
             Assert.Equal(fix.Envelope.ImmutableRemoteRef, command.ResultRef);
             Assert.Equal(IntegrationRef, command.IntegrationRef);
 
-            // 5. Integration under the publication lease, then Human Review.
+            // 5. Report publication or a deployed reader refusal under the lease.
             var claim = await store.ClaimIntegrationAsync(
                 new IntegrationClaimRequest("integration-a", "integration-instance"), "integration-a", default);
             Assert.Equal("claimed", claim.Status);
@@ -102,12 +105,25 @@ public sealed class StandaloneReviewLoopCutoverTests
                     new IntegrationLeaseRenewRequest("integration-a", "integration-instance", claim.Lease.LeaseId,
                         claim.Lease.Fence + 1), "integration-a", default));
             Assert.Equal("stale-fence", stale.Code);
-            var report = await store.ReportIntegrationAsync(command.IntegrationId,
-                new IntegrationReportRequest("integration-a", "integration-instance", claim.Lease!.LeaseId,
-                    claim.Lease.Fence, $"integration:{claim.Lease.Fence}", IntegrationOutcomeKinds.Integrated,
-                    IntegratedSha), "integration-a", default);
-            Assert.Equal("5-human-review", report.TaskState);
-            Assert.Equal("5-human-review", (await TaskAsync(store, projectId, task.TaskId)).State);
+            var incompatible = outcome == IntegrationOutcomeKinds.ProjectDefinitionIncompatible;
+            const string finding = "gate installed: futureStageResources (line 5) [unknown-field]";
+            var request = new IntegrationReportRequest("integration-a", "integration-instance", claim.Lease.LeaseId,
+                claim.Lease.Fence, $"integration:{claim.Lease.Fence}", outcome, incompatible ? null : IntegratedSha,
+                Detail: incompatible ? finding : null);
+            var report = await store.ReportIntegrationAsync(command.IntegrationId, request, "integration-a", default);
+            Assert.Equal(expectedState, report.TaskState);
+            Assert.Equal(expectedState, (await TaskAsync(store, projectId, task.TaskId)).State);
+            Assert.Equal(outcome, report.Command.LastOutcome);
+            Assert.Equal(request.IntegratedSha, report.Command.IntegratedSha);
+            if (incompatible)
+            {
+                Assert.Equal(IntegrationCommandStates.Escalated, report.Command.Status);
+                Assert.Contains(finding, report.Reason);
+                Assert.Contains(ProjectDefinitionIssueText.CompatibilityRecovery, report.Reason);
+                var replay = await store.ReportIntegrationAsync(command.IntegrationId, request, "integration-a", default);
+                Assert.Equal(report.TaskState, replay.TaskState);
+                Assert.Equal(report.Reason, replay.Reason);
+            }
         }
         finally
         {
@@ -129,6 +145,7 @@ public sealed class StandaloneReviewLoopCutoverTests
             new[] { "coding-a", "review-a", "integration-a", "bootstrap-engine" }));
         Assert.Contains(audit, record => record.Action == "continuation.accepted"
             && record.DetailJson.Contains("review-finding-round", StringComparison.Ordinal));
+        Assert.Single(audit, record => record.Action == "integration.reported");
         var runs = await store.ListOrchestrationRunsAsync(projectId, null, default);
         Assert.Equal(["integrating", "reissued"], runs.Select(run => run.Status).Order().ToArray());
         var decisions = runs.SelectMany(run => run.StageResults ?? [])

@@ -25,7 +25,22 @@
       <span class="dossier__reason" data-testid="concept-dossier-no-need-reason">
         {{ summary()?.noDossierReason }}
       </span>
+      @if (attachedPageHref(); as href) {
+        <a class="dossier__link"
+           data-testid="concept-attached-page-link"
+           target="_blank"
+           rel="noopener noreferrer"
+           [href]="href">{{ attachedPage() }}</a>
+      }
       <button type="button" class="dossier__action" (click)="openPathEditor()">Add dossier path</button>
+      @if (attachedPage()) {
+        <iframe #attachedPageFrame
+                class="dossier__page"
+                data-testid="concept-attached-page-frame"
+                title="Small story page attached to this card"
+                sandbox="allow-scripts"
+                referrerpolicy="no-referrer"></iframe>
+      }
     } @else {
       <app-status-indicator tone="warning" label="No dossier linked" [compact]="true" testId="concept-dossier-missing" />
       <button type="button"

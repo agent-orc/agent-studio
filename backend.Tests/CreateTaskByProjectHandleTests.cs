@@ -83,6 +83,36 @@ public class CreateTaskByProjectHandleTests : IDisposable
     }
 
     [Fact]
+    public async Task Create_answer_names_the_stable_card_key_beside_the_folder_id()
+    {
+        using var host = new TestHostFactory();
+        using var factory = host.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureTestServices(TestHostFactory.RemoveBackgroundHostedServices);
+            builder.ConfigureAppConfiguration((_, settings) => settings.AddConfiguration(BuildConfig()));
+        });
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var registry = factory.Services.GetRequiredService<ProjectRegistry>();
+        var project = registry.EnsureProjectForStorage(_watchPath, Project, DefaultClientIdentity.Id);
+        registry.SetShortCode(project.Id, "DEMO");
+        factory.Services.GetRequiredService<TaskStateMachine>().EnsureStateFoldersAndMigrate();
+
+        using var response = await client.PostAsJsonAsync("/api/tasks/", new
+        {
+            title = "Keyed create answer", project = "DEMO", cliType = CliTypes.Codex, model = ModelIds.Gpt62Sol,
+        });
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        var created = Assert.IsType<TaskInfo>(factory.Services.GetRequiredService<TaskScannerService>()
+            .FindJob(body.GetProperty("id").GetString()!, _watchPath));
+        Assert.StartsWith("DEMO-", created.Key);
+        Assert.Equal(created.Key, body.GetProperty("taskKey").GetString());
+    }
+
+    [Fact]
     public async Task Active_preference_recommends_equivalent_for_new_card_without_rewriting_a_pin()
     {
         var config = BuildConfig();

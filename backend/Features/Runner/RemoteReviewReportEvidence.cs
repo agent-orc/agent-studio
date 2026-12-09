@@ -72,6 +72,9 @@ internal static class RemoteReviewReportEvidence
         if (coverage is not null) text.AppendLine($"suiteCoverage: {Yaml(coverage)}");
         if (!string.IsNullOrWhiteSpace(request.FailureClassification))
             text.AppendLine($"failureClassification: {Yaml(request.FailureClassification)}");
+        if (request.Outcome is Contract.ReviewOutcomeKinds.ReviewInfra or Contract.ReviewOutcomeKinds.DeliveryPredatesReviewPlan
+            && !string.IsNullOrWhiteSpace(request.Summary))
+            text.AppendLine($"summary: {Yaml(request.Summary.Trim())}");
         text.AppendLine($"expectedResultSha: {Yaml(request.Workspace.ExpectedResultSha)}");
         if (!string.IsNullOrWhiteSpace(request.Workspace.MergeBaseSha))
             text.AppendLine($"mergeBaseSha: {Yaml(request.Workspace.MergeBaseSha)}");
@@ -104,6 +107,19 @@ internal static class RemoteReviewReportEvidence
         {
             text.AppendLine("verifyReused: true");
             text.AppendLine($"verifyReuse: {Yaml(verifyReuse)}");
+        }
+        // AGT-4753: what receipt reuse saved, and red runs that contradict a receipt.
+        if (request.VerifyReuse is { } reuse)
+        {
+            text.AppendLine($"verifyReuseSavedSeconds: {reuse.SavedSeconds}");
+            if (reuse.Reused.Count > 0)
+                text.AppendLine($"verifyReuseSources: {Yaml(string.Join("; ", reuse.Reused.Select(item =>
+                    $"{item.StepId} from attempt {item.SourceAttemptId} on {item.SourceHostId ?? "unknown host"}"
+                    + $" ({item.OriginalDurationMs / 1000}s"
+                    + (item.RecordedRedRuns > 0 ? $", {item.RecordedRedRuns} red run(s) recorded since" : "") + ")")))}");
+            if (reuse.Conflicts.Count > 0)
+                text.AppendLine($"verifyReceiptConflicts: {Yaml(string.Join("; ", reuse.Conflicts.Select(item =>
+                    $"{item.StepId} exited {item.ExitCode} here, green in attempt {item.GreenAttemptId}")))}");
         }
         text.AppendLine("---");
         text.AppendLine();
@@ -320,7 +336,7 @@ internal static class RemoteReviewReportEvidence
 
     /// <summary>
     /// Whether this command ran in this attempt or carried a passed result over
-    /// from the failed attempt it succeeds (AGT-2841).
+    /// from a verification receipt of an earlier attempt (AGT-2841, AGT-4753).
     /// </summary>
     private static string ResultProvenance(Contract.ReviewCommandEvidenceDto command)
         => string.IsNullOrWhiteSpace(command.VerifyReusedFromAttemptId)

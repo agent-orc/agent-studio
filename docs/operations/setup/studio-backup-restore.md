@@ -84,6 +84,119 @@ A file or directory that exists but cannot be opened for reading, for example be
 
 ## Keys
 
+### Which keys a restore needs
+
+| Restore | Key copies to retrieve |
+|---|---|
+| Scheduled Studio archive | The backup key matching manifest `keyId` to open the archive. The secret store key matching `secretKeyId` to open sealed versions and authenticator seeds in the restored workspace. |
+| Optional host-level age archive | The age identity that opens the archive and the secret store key matching its manifest. |
+| [Task Server full backup](task-server.md#full-backup-sets) | The attempt wrapping key matching `attemptWrappingKeyFingerprint` in `inventory.json` when the set contains encrypted attempt roots. Task Server full sets use their own backup format. |
+| Task Server SQLite-only backup | No attempt roots travel in this backup. Keep the existing root store and its matching wrapping key if the restored authority still needs them. |
+
+Keep key copies apart from their archives. Retain the matching copies for older
+archives that are still in your recovery window. A replacement protects new
+archives and the current store. If an old key may have leaked, rotate the
+credentials protected by that key and review any copies made before rotation.
+
+### Confirm an off-host copy
+
+On the machine that holds the copy, run the matching command below against
+that copy. The output is a 16-character hexadecimal fingerprint. Enter it
+under **Workspace settings → Credentials → Off-host copy fingerprint**, then
+choose **Confirm copy**. Credentials lists the configured file path or
+environment variable name, the active key fingerprint, the recorded creation
+or replacement time, and the last Owner confirmation for that generation.
+Existing keys without a recorded creation or replacement time show **Unknown**.
+A missing key or unconfirmed copy appears in the Credentials attention count
+and the installation attention list.
+
+```sh
+dotnet OrchestratorApi.dll --root-key fingerprint secret-store "$OFF_HOST_KEY_COPY"
+dotnet task-server.dll root-key fingerprint "$OFF_HOST_KEY_COPY"
+dotnet OrchestratorApi.dll --root-key fingerprint backup "$OFF_HOST_KEY_COPY"
+```
+
+The Owner page reads
+`GET /api/v1/management/credential-inventory`. Its three
+`installation_root_key` items carry a `rootKey` object with `id`, `source`,
+`fingerprint`, `generationAt`, and `escrowConfirmedAt`. Times and the
+fingerprint can be null. The ids are `secret-store`, `attempt-wrapping`, and
+`backup`. State is `missing` if the configured key is unavailable,
+`unconfirmed` if the current fingerprint has no matching Owner receipt, and
+`ok` after confirmation. The Task Server inventory supplies its key metadata
+in the optional `attemptWrappingKey` field. Older servers leave that row
+unavailable until upgraded. Studio stores the Owner receipt in its security
+state and ties it to the active fingerprint and recorded generation time.
+
+The page sends `PUT /api/v1/management/credential-inventory/root-keys/{id}/escrow`
+with `{"fingerprint":"<fingerprint from the copy>"}`. Studio matches a
+case-insensitive 16-character hexadecimal fingerprint to the live key for
+that id and returns `204` after recording the UTC confirmation time. A
+malformed, unknown or mismatched fingerprint returns `400`. A failure to
+read the authority or save the confirmation returns `503`. The usual Owner
+role and request protection apply. Submit only the fingerprint. The
+confirmation records the Owner's attestation that the copy is off-host.
+The scheduled Studio backup manifest records the matching confirmation dates
+as `backupKeyEscrowConfirmedAt` and `secretKeyEscrowConfirmedAt` when available.
+
+### Rotate the secret store key
+
+1. Stop Studio and any tooling that writes its workspace. Use the same
+   installation configuration as Studio, including `TaskRepository`,
+   `Secrets:KeyFile`, and its key environment variable if applicable. Run the
+   commands from the same configuration directory and as the service account.
+   With containers, use an offline invocation of the same image and mounts.
+2. Generate a fresh, owner-only file outside the workspace and every backup
+   source. Set `NEXT_KEY_FILE` to its path. Keep the existing key configured.
+   Retain both protected files until the rotation completes.
+
+   ```sh
+   (umask 077 && set -C && openssl rand -base64 32 > "$NEXT_KEY_FILE")
+   NEXT_FINGERPRINT=$(dotnet OrchestratorApi.dll --root-key fingerprint secret-store "$NEXT_KEY_FILE")
+   dotnet OrchestratorApi.dll --root-key prepare "$NEXT_KEY_FILE" "$NEXT_FINGERPRINT"
+   ```
+
+3. After `prepare` confirms verification, configure Studio to read the
+   replacement. For a file, point `Secrets:KeyFile` or its container mount
+   at the replacement. For an environment source, update the configured
+   variable through your protected deployment configuration. Give the
+   offline command that same updated configuration.
+
+   ```sh
+   dotnet OrchestratorApi.dll --root-key finish "$NEXT_FINGERPRINT"
+   ```
+
+4. Start Studio and confirm an off-host copy of the replacement in Credentials.
+   Create and verify a new Studio backup.
+
+`prepare` rewraps the data keys for the stored sealed versions, re-authenticates
+their metadata, and includes saved authenticator seeds. It checks every staged
+file with the replacement before announcing that cutover is ready. The current
+key can still read the original store during preparation. If preparation is
+interrupted, rerun `prepare` with the same files. Studio refuses to start
+with a verified rotation pending. If finishing is interrupted, keep the
+replacement configured and rerun `finish` with the same fingerprint. A file
+whose fingerprint differs from the expected fingerprint is refused. When
+repairing a suspect staged file before any `finish` attempt, keep the original
+key and original files in place.
+
+### Rotate the backup key
+
+Stop Studio and generate a protected replacement file outside all backup
+sources and destinations. Configure it as `Backup:KeyFile` for the offline
+command and for Studio. Record that installed generation before restarting.
+
+```sh
+(umask 077 && set -C && openssl rand -base64 32 > "$NEXT_KEY_FILE")
+NEXT_FINGERPRINT=$(dotnet OrchestratorApi.dll --root-key fingerprint backup "$NEXT_KEY_FILE")
+Backup__KeyFile="$NEXT_KEY_FILE" dotnet OrchestratorApi.dll --root-key record-backup "$NEXT_FINGERPRINT"
+```
+
+Confirm the replacement's off-host copy, then create and verify a new backup.
+Use the earlier backup key to open archives created with it. Backup rotation
+does not rewrite retained archives. [Rotate the Task Server wrapping key on
+the Task Server host](task-server.md#rotate-the-attempt-wrapping-key).
+
 ### Backup key
 
 Every archive is encrypted with AES-256-GCM in 1 MiB authenticated chunks under a key derived per archive from the backup key (format `STUDIOBK` version 1). A changed, reordered, cut or extended archive, or a wrong key, fails authentication. The archive's plaintext never reaches the disk.
@@ -191,7 +304,7 @@ Authenticated management reads also write `backup.inventory.read` for `GET /api/
 
 Restore needs the archive with its `.sha256` file, the backup key copy, the secret store key copy, the escrowed host CA private key and matching `.pub` file, and read access to the project remotes. It writes into a fresh stack from `setup.sh` that has not been started. Keep the host CA copy separate from data backups: certificates already enrolled on hosts trust this CA.
 
-1. <span id="fresh-host-step-1"></span>On the new host, extract the matching release's `deploy/compose/monolith-networked` directory and run `bash setup.sh [--cloudflare | --private] <version> <hostname> <data-directory>`. Do not start the stack. Use the version that made the backup or a newer one.
+1. <span id="fresh-host-step-1"></span>On the new host, extract the matching release's `deploy/compose/monolith-networked` directory and run `bash setup.sh [--cloudflare | --private] <version> <hostname> <data-directory>`. Do not start the stack. Use the version that made the backup or a newer one. Supply the internal OCI namespace and pinned release digests as described in [internal artifact delivery](./networked-deploy.md#internal-artifact-delivery).
 2. <span id="fresh-host-step-2"></span>Fetch the archive and its `.sha256` file from the off-host target with an account that may read it. Bring both key copies and the escrowed host CA private key with its `.pub` file to the host temporarily. Compare the archive against its checksum before restoring: `sha256sum --check <archive>.sha256` in the directory containing both files. If the target is SFTP, use an account with read access and fetch both files with `sftp`; if it is S3, use an account with `GetObject` access to fetch both objects; if it is a mounted directory, copy both files from that mount. The live Studio host has write-only target credentials and cannot fetch them for you.
 3. <span id="fresh-host-step-3"></span>Load an SSH agent with a key that can clone each project remote (`ssh-add`), or use HTTPS remotes that need no credentials.
 4. <span id="fresh-host-step-4"></span>Run `bash restore-backup.sh --key <backup-key-copy> --secret-key <secret-key-copy> --host-ca <escrowed-ca-private-key> <archive>` in the stack directory. Place the matching public key at `<escrowed-ca-private-key>.pub`. A one-shot container of the stack's API image checks the checksum and both key fingerprints, clones every checkout from its recorded origin and branch, and only then writes the workspace, home, task storage, Operations state, host certificates, Caddy data and origin-pull CA, fetches all local refs from the bundles, and checks every file against its hash. It refuses a running stack and any target that already holds a file; the only exception is the workspace repository that `setup.sh` initialized (its single installer commit of `.gitignore` and a clean working tree), which the archived workspace and its repository replace. It installs both key copies and the host CA, checks the CA fingerprint against restored certificate state when recorded, and writes the archived stack configuration into `restored-stack/`. Last, it writes a restore receipt into the workspace (archive id and checksum, archive time and host, restore time, the operator as `user@host`, the key fingerprints, files restored and checkouts cloned) and a `backup-restore` row into the management audit; the Operations page shows it after the start. Before it can start, the Operations image rotates both local tokens, revokes every restored remote agent and operator principal, and writes a recovery checklist. An external recovery marker prevents the Operations Server from starting if fencing fails.
@@ -318,7 +431,7 @@ The operator account needs Docker access, `age` and the stack's `.env`; the time
 
 Restore needs the archive, the backup identity, and the secret store key copy. It writes into a fresh stack from `setup.sh` that has not been started, on the same or a replacement host.
 
-1. On the target host, extract the matching release's `deploy/compose/monolith-networked` directory and run `bash setup.sh [--cloudflare | --private] <version> <hostname> <data-directory>` as for a new installation. Do not start the stack. Use the version that made the backup or a newer one.
+1. On the target host, extract the matching release's `deploy/compose/monolith-networked` directory and run `bash setup.sh [--cloudflare | --private] <version> <hostname> <data-directory>` as for a new installation. Do not start the stack. Use the version that made the backup or a newer one. Supply the internal OCI namespace and pinned release digests as described in [internal artifact delivery](./networked-deploy.md#internal-artifact-delivery).
 2. Fetch the archive and its `.sha256` file from the backup destination with an account that may read it. Bring the backup identity and the secret store key copy to the host temporarily.
 3. Make sure this account can clone each project remote: `restore.sh` clones the checkouts with this account's Git credentials (SSH agent, credential helper or `url.<base>.insteadOf` rules).
 4. Run `bash restore.sh --identity <identity-file> --secret-key <key-copy> <archive>` in the stack directory. It checks the archive against its `.sha256`, reads the manifest, checks the key fingerprint, clones every checkout, and only then writes. It restores the workspace and task storage, places each clone at its recorded path, checks out its recorded branch, fetches the Studio refs from the bundle, and installs the key. It refuses a running stack and a stack whose workspace holds more than the repository from `setup.sh` (its single installer commit of `.gitignore`) or whose projects directory is not empty.

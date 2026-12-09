@@ -4,10 +4,12 @@
   "title": "Studio look and feel: one component library, one standard, page by page",
   "summary": "Owner direction of 24 November 2026: rework the confusing Access page, turn its lessons into standards, then rework every page step by step with owner review, using standard components developed as an area of their own. Counted at develop 1b5354e53 (inventory script in the Dossier): 59 shared components, but 1,325 buttons outside them with 548 distinct first classes and 20 radii, 107 locally styled tables, 26 local dialogs, fields in 142 templates with no field component, 139 font-size values, no self-hosted font (the capture host renders a CJK fallback) and an undeclared radius token used 50 times. Recommended: an Angular library project frontend/projects/studio-ui with an import boundary, own checks and a catalogue app showing every state in both themes; the 27 generic shared components moved in unchanged; families in order of need (layout and sections, buttons and menus, grid with Access moved on, self-hosted Inter, forms, overlays, states); twelve U-rules in docs/system/ui-standard/rules.md enforced per reworked page by a guard and Stylelint; the design skill and visual review read the standard; pages reworked one card at a time, daily surfaces first, with owner review between cards. Eleven decisions, sixteen slices.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-12-06T12:00:00Z",
+  "updatedAt": "2026-12-07T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-4030"
   ],
@@ -25,12 +27,8 @@
     "docs/quality/design/style-guide-hard-rules.md"
   ],
   "tags": [
-    "frontend",
-    "design-system",
-    "component-library",
-    "ui-standard",
-    "visual-design",
-    "rollout"
+    "task-and-board-ui",
+    "ui-ux"
   ],
   "openDecisions": [
     {
@@ -46,8 +44,15 @@
       "recommended": "A",
       "rationale": "Lowest cost and one-commit changes across library and page; independence comes from an import boundary, own checks and own docs. coding-agent-chat shows the price of C: pinned at 0.4.1 since 7 September 2026 with two post-install patch scripts. Move to B only if a second product consumes the library.",
       "recommendation": "A. Angular library project frontend/projects/studio-ui in the frontend workspace, consumed through a path alias",
-      "status": "open",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4030",
+        "AGT-4069",
+        "AGT-4272"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4030 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "LF-D2",
@@ -62,8 +67,15 @@
       "recommended": "A",
       "rationale": "Uses the existing mockup-app pattern and tooling, renders the live components, doubles as visual regression and owner review material, and its data files are readable by agents.",
       "recommendation": "A. Own Angular catalogue app in the workspace, states as data in *.catalogue.ts, Playwright screenshots without backend",
-      "status": "open",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4030",
+        "AGT-4069",
+        "AGT-4272"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4030 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "LF-D3",
@@ -77,8 +89,15 @@
       "recommended": "A",
       "rationale": "Makes library use visible in templates and in guards, while the alias keeps every existing page and lint gate working without churn.",
       "recommendation": "A. New prefix sui- with the old app- selector kept as an alias on moved components until the last app- user is gone",
-      "status": "open",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4030",
+        "AGT-4069",
+        "AGT-4272"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4030 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "LF-D4",
@@ -93,8 +112,15 @@
       "recommended": "A",
       "rationale": "Keeps the hard rules short, gives the standard one file that skill, prompt and review read, and supersedes the family pages instead of adding a sixth parallel source.",
       "recommendation": "A. docs/system/ui-standard/rules.md (U1 to U12) beside the pilot notes, with one pointer rule R10 in style-guide-hard-rules.md",
-      "status": "open",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4030",
+        "AGT-4069",
+        "AGT-4272"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4030 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "LF-D5",
@@ -109,8 +135,15 @@
       "recommended": "A",
       "rationale": "The families that converged (status, menus, disclosure) each had a component plus a guard with a baseline. A per-page enforced list locks each reworked page without breaking pages not yet reworked; C would fail hundreds of files on day one.",
       "recommendation": "A. Per reworked page: guard check-ui-standard.mjs with an enforced list, a Stylelint override for enforced folders, the visual review aspect citing rule ids, and the design skill",
-      "status": "open",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4030",
+        "AGT-4069",
+        "AGT-4272"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4030 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "LF-D6",
@@ -125,8 +158,15 @@
       "recommended": "A",
       "rationale": "The Studio\u0027s lists are tens to hundreds of rows; native table semantics give screen reader support for free, the responsive stacked form already exists on Access, and no new dependency or theme bridge is needed.",
       "recommendation": "A. Own sui-data-grid on native table semantics, CDK only for focus and overlay helpers",
-      "status": "open",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4030",
+        "AGT-4069",
+        "AGT-4272"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4030 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "LF-D7",
@@ -141,8 +181,15 @@
       "recommended": "A",
       "rationale": "The owner wants product-hosted fonts and the admin guideline already names Inter and JetBrains Mono, yet no woff2 ships; the capture host renders the Studio in a CJK fallback, so agent screenshots and reviews see another typeface than the owner. Segoe UI cannot be redistributed. C would mix fonts across pages for months.",
       "recommendation": "A. Self-host Inter and JetBrains Mono (woff2 with licences, font-display swap) as the admin guideline requires, applied globally in one owner-reviewed card",
-      "status": "open",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4030",
+        "AGT-4069",
+        "AGT-4272"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4030 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "LF-D8",
@@ -157,8 +204,15 @@
       "recommended": "A",
       "rationale": "The owner gains most where he spends his day; the library is proven on Access and in the catalogue before the Board. The use classes are inferred from page roles because no page-view telemetry exists; the owner confirms or edits them in rollout.md.",
       "recommendation": "A. By use (daily, weekly, occasional) and then by local vocabulary: Board, task detail in three cards, Dossier viewer, shell chrome, Deck pages, settings pages",
-      "status": "open",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4030",
+        "AGT-4069",
+        "AGT-4272"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4030 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "LF-D9",
@@ -173,8 +227,15 @@
       "recommended": "A",
       "rationale": "Keeps each owner review to one readable set of before and after screenshots; the five smallest pages have a local vocabulary of 3 to 11 and would make five near-empty reviews.",
       "recommendation": "A. One page per card; task detail split into three cards along its panes; the five smallest settings pages (Updates, Appearance, Credentials, Secrets, GitHub) in one card",
-      "status": "open",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4030",
+        "AGT-4069",
+        "AGT-4272"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4030 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "LF-D10",
@@ -189,8 +250,15 @@
       "recommended": "A",
       "rationale": "A move with no visual change gives the library its first 27 components at once, keeps all gates working, and avoids two competing versions of menu, dialog or status.",
       "recommendation": "A. Move the 27 generic primitives into the library unchanged, with app- aliases; domain components stay in the app",
-      "status": "open",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4030",
+        "AGT-4069",
+        "AGT-4272"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4030 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "LF-D11",
@@ -205,8 +273,15 @@
       "recommended": "A",
       "rationale": "New families get their own review; small additions a page really needs land with the page under the same contract, so a page card is not blocked by a separate card for one variant.",
       "recommendation": "A. Owner approves the standard and each new family in the catalogue; library cards own the library; page cards may add variants and small components under the library contract",
-      "status": "open",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4030 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-4030",
+        "AGT-4069",
+        "AGT-4272"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4030 on 2026-11-27; marked decided 2026-12-07"
     }
   ],
   "implementationTasks": [
@@ -479,6 +554,15 @@
     }
   ],
   "key": "AGT-W3468",
-  "editedBy": "AGT-4030",
-  "statusReason": "Concept AGT-4030 accepted by the Owner on 2026-11-27; library frontend/projects/studio-ui with sui- prefix, catalogue and tokens delivered by AGT-4069 and AGT-4272, UI standard rules file, guard and self-hosted fonts still open (2026-12-06, AGT-4757)"
+  "editedBy": "operator-cleanup-2026-12-07",
+  "statusReason": "LF-D1 to LF-D11 were decided by the Owner\u0027s acceptance on 2026-11-27 (AGT-4030); the library, catalogue and tokens are built (AGT-4069, AGT-4272) and every referenced card is terminal (2026-12-07, AGT-4762)",
+  "lifecycleHistory": [
+    {
+      "state": "documented",
+      "editedBy": "operator-cleanup-2026-12-07",
+      "editedAt": "2026-12-07T12:00:00Z",
+      "note": "all implementation cards terminal"
+    }
+  ],
+  "taggingStatus": "tagged"
 }

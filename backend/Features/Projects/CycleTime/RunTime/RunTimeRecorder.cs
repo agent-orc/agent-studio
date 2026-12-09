@@ -38,6 +38,7 @@ public sealed class RunTimeRecorder : BackgroundService
     private readonly HostTelemetryStore? _telemetry;
     private readonly ILogger<RunTimeRecorder> _logger;
     private readonly TimeProvider _time;
+    private readonly AgentStudio.Runner.RemoteReviewChangeSizeMeter? _changeSizes;
     private readonly Channel<Func<RunTimeBreakdown?>> _work = Channel.CreateBounded<Func<RunTimeBreakdown?>>(
         new BoundedChannelOptions(2048) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
 
@@ -47,9 +48,11 @@ public sealed class RunTimeRecorder : BackgroundService
         ILogger<RunTimeRecorder> logger,
         HostTelemetryStore? telemetry = null,
         PipelineStepRecordedRelay? pipelineSteps = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        AgentStudio.Runner.RemoteReviewChangeSizeMeter? changeSizes = null)
     {
         _store = store;
+        _changeSizes = changeSizes;
         _scanner = scanner;
         _logger = logger;
         _telemetry = telemetry;
@@ -76,7 +79,9 @@ public sealed class RunTimeRecorder : BackgroundService
         {
             var task = FindTask(taskKey);
             return task is null ? null
-                : ReviewRunTimeBuilder.Build(attemptId, TaskKeyOf(task), task.WatchPath, report, LoadLookup().At, Now);
+                : WithDeliveryScope(task,
+                    ReviewRunTimeBuilder.Build(attemptId, TaskKeyOf(task), task.WatchPath, report, LoadLookup().At, Now),
+                    AgentStudio.Runner.RemoteReviewSettlementJournal.Read(task.FolderPath, attemptId).Entry?.ChangeSize);
         });
     }
 
@@ -151,8 +156,10 @@ public sealed class RunTimeRecorder : BackgroundService
     public RunTimeBackfillResult Backfill(WatchPathEntry project, DateTime since, DateTime until, bool recompute = false)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
+        // A recompute also replaces review breakdowns without a delivery scope (written before AGT-4771).
         var existing = _store.Read(since.AddDays(-1), until.AddDays(1))
-            .Where(b => !recompute || b.ClassifierVersion == RunTimeClassifier.Version)
+            .Where(b => !recompute || b.ClassifierVersion == RunTimeClassifier.Version
+                && (b.Kind != RunTimeAttemptKinds.Review || b.DocsOnly is not null))
             .Select(b => RunTimeStore.Key(b.Kind, b.AttemptId))
             .ToHashSet(StringComparer.Ordinal);
         var tasks = _scanner.ScanAllJobsWithArchive()
@@ -192,7 +199,9 @@ public sealed class RunTimeRecorder : BackgroundService
                     .DefaultIfEmpty(entry.ReceivedAtUtc).Min();
                 if (started < since || started >= until) continue;
                 if (existing.Contains(RunTimeStore.Key(RunTimeAttemptKinds.Review, attemptId))) { already++; continue; }
-                batch.Add(ReviewRunTimeBuilder.Build(attemptId, taskKey, task.WatchPath, entry.Report, lookup.At, Now));
+                batch.Add(WithDeliveryScope(task,
+                    ReviewRunTimeBuilder.Build(attemptId, taskKey, task.WatchPath, entry.Report, lookup.At, Now),
+                    entry.ChangeSize));
                 reviews++;
             }
 
@@ -336,6 +345,22 @@ public sealed class RunTimeRecorder : BackgroundService
             var read = AgentStudio.Runner.RemoteReviewSettlementJournal.Read(folder, id);
             if (read.Entry is not null) yield return (id, read.Entry);
         }
+    }
+
+    /// <summary>
+    /// The reviewed delivery's size and docs-only class from the settlement's
+    /// change size. An entry measured before the class existed is classified
+    /// from its stored merge base and result (one Git diff, off the request path).
+    /// </summary>
+    private RunTimeBreakdown WithDeliveryScope(TaskInfo task, RunTimeBreakdown review,
+        AgentStudio.Runner.RemoteReviewChangeSize? size)
+    {
+        if (size is null) return review;
+        return review with
+        {
+            DeliveryPathCount = size.ChangedPathCount,
+            DocsOnly = size.DocsOnly ?? _changeSizes?.ClassifyDocsOnly(task, size),
+        };
     }
 
     // ---- integration ----

@@ -26,13 +26,32 @@ public static class RemoteDeliveryParkReason
             return $"Delivery integration stopped after automatic recovery: {result.AutomaticRecoveryDetail.Trim().TrimEnd('.')}. Review the integration evidence and retry or send the task for correction.";
         if (result.FailureCode == AcceptedIntegrationFailureCodes.GitCommandTimeout && result.Error is { } timeout)
             return ForGitCommandTimeout(timeout);
+        if (result.FailureCode == AcceptedIntegrationFailureCodes.RebaseAttributionFailed
+            && ReplayableRebaseAttribution(result.Error) is { } attribution)
+            return attribution;
         if (result.FailureCode == AcceptedIntegrationFailureCodes.ReviewedAttributionPending)
             return Prefix + result.Error;
+        if (AcceptedIntegrationFailureCodes.For(result) == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible)
+            return result.Error ?? Contract.ProjectDefinitionIssueText.CompatibilityRecovery;
         return AcceptedIntegrationFailureCodes.For(result) is { } code ? ForCode(code) : null;
     }
 
     internal static string ForGitCommandTimeout(string reason)
-        => $"[{AcceptedIntegrationFailureCodes.GitCommandTimeout}] {reason.Trim().TrimEnd('.')}. Use Retry integration to replay the reviewed delivery.";
+        => ForReplay(AcceptedIntegrationFailureCodes.GitCommandTimeout, reason);
+
+    /// <summary>
+    /// AGT-4802: the park reason of a rolled-back attribution write names its
+    /// code and logged cause and offers Retry integration. Null when the
+    /// rollback failed: that card needs manual repair, not a replay.
+    /// </summary>
+    internal static string? ReplayableRebaseAttribution(string? reason)
+        => string.IsNullOrWhiteSpace(reason)
+           || reason.Contains(AcceptedIntegrationFailureCodes.RebaseAttributionManualRepair, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : ForReplay(AcceptedIntegrationFailureCodes.RebaseAttributionFailed, reason);
+
+    private static string ForReplay(string code, string reason)
+        => $"[{code}] {reason.Trim().TrimEnd('.')}. Use Retry integration to replay the reviewed delivery.";
 
     public static string ForCode(string failureCode)
     {
@@ -1502,6 +1521,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                 ["detail"] = result.Error ?? string.Empty,
                 ["stage"] = PreHumanReviewStage,
             });
+        if (success) new IntegrationConflictOwnership(scanner).ReleaseSettledOwner(job);
         return result;
     }
 

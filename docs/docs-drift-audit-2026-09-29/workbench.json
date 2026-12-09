@@ -5,6 +5,8 @@
   "summary": "A code-anchored sweep of 363 system and operations pages, with 23 verified drift rows, ten replacement paragraphs, and five documentation follow-up slices; the inventory separates mechanical coverage from manual claim checks.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "research",
+  "state": "outdated",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
@@ -35,7 +37,8 @@
   "key": "AGT-W71",
   "tags": [
     "dossiers-and-documentation",
-    "docs"
+    "docs",
+    "evidence"
   ],
   "taggingStatus": "tagged",
   "statusReason": "Dated 29 September 2026 documentation audit; its five doc follow-up slices were never promoted as cards, later doc work (AGT-4600 and others) reworked the pages, and the December cleanup AGT-4757 replaces it (2026-12-06, AGT-4757)",

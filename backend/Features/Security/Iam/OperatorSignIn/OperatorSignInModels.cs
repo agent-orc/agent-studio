@@ -98,6 +98,12 @@ public sealed record OperatorSessionDevice
     public string? DeviceKeyThumbprint { get; init; }
     public OperatorDevicePublicKey? DevicePublicKey { get; init; }
     public required string SignInId { get; init; }
+    /// <summary>
+    /// AGT-4734: the session key the last renewal replaced. It still proves requests until
+    /// <see cref="PreviousKeyValidUntil"/>, so a renewal answer lost in transit does not end the session.
+    /// </summary>
+    public string? PreviousKeyThumbprint { get; init; }
+    public DateTime? PreviousKeyValidUntil { get; init; }
 }
 
 /// <summary>A known device of one operator agent: a key thumbprint the Owner confirmed at least once.</summary>

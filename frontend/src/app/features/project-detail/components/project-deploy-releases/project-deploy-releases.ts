@@ -18,6 +18,8 @@ import {
 } from '../../state/deploy-area.model';
 import { ProjectDeployDataService, serverMessage } from '../../services/project-deploy-data.service';
 import { DeploySecretGapsComponent } from '../deploy-secret-gaps/deploy-secret-gaps';
+import { releasePagesHref } from '../../../release-pages/release-page-links';
+import { studioProjectSlug } from '../../../../services/studio-project-slug.util';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 /** Pre-delivery full-suite verdict (raw wire value) onto the shared tones; anything else stays neutral. */
@@ -190,5 +192,10 @@ export class ProjectDeployReleasesComponent {
     if (!range) return;
     if (range.requiresConfirmation && !window.confirm('Open the first release using the repository root commit as the range base?')) return;
     this.qualityStudio.openRange(this.projectName(), range.repositoryId, range.baseSha, range.headSha);
+  }
+
+  /** AGT-4788: the release page of this release (cards by plan, changed documents and instructions). */
+  releasePageHref(release: Release): string {
+    return releasePagesHref(studioProjectSlug(this.projectName()), { version: release.version });
   }
 }

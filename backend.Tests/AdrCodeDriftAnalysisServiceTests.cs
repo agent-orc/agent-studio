@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Text;
 
 using Xunit;
@@ -259,7 +260,7 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
         var svc = new AdrCodeDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AdrCodeDriftParseStatus.Structured, parse.Status);
+        Assert.Equal(ReportParseStatus.Structured, parse.Status);
         Assert.Equal(DriftScoreBand.Watch, parse.ScoreBand);
         Assert.Equal(70, parse.OverallScore);
         Assert.Null(parse.ParseError);
@@ -268,7 +269,7 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
 
         var arch = parse.Dimensions!.Single(d => d.Type == DriftDimensionType.Architecture);
         Assert.Equal(65, arch.Score);
-        Assert.Equal(DriftSeverity.Warn, arch.Severity);
+        Assert.Equal(ReportSeverity.Warn, arch.Severity);
         Assert.Equal(DriftFindingStatus.New, arch.Status);
         Assert.Equal(0.8, arch.Confidence);
         Assert.Equal(0.6, arch.SourceCoverage);
@@ -281,7 +282,7 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
         Assert.Empty(schema.RecommendedActions);
 
         Assert.Single(parse.FollowUps!);
-        Assert.Equal(DriftFollowUpPriority.Normal, parse.FollowUps![0].Priority);
+        Assert.Equal(ReportFollowUpPriority.Normal, parse.FollowUps![0].Priority);
         Assert.Equal(DriftDimensionType.Architecture, parse.FollowUps![0].RelatedDimension);
     }
 
@@ -299,7 +300,7 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
         var svc = new AdrCodeDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AdrCodeDriftParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
         Assert.Null(parse.ParseError);
         // Summary falls back to the first heading so the list view still has a useful one-liner.
         Assert.Equal("ADR / Code Drift", parse.Summary);
@@ -324,7 +325,7 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
         var svc = new AdrCodeDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AdrCodeDriftParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
         Assert.False(string.IsNullOrWhiteSpace(parse.ParseError));
         Assert.Contains("JSON sidecar failed", parse.ParseError, StringComparison.OrdinalIgnoreCase);
         // The Markdown summary is still derived; the body itself stays visible at the call site.
@@ -346,7 +347,7 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
         var svc = new AdrCodeDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AdrCodeDriftParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
         Assert.Contains("scoreBand", parse.ParseError, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -362,7 +363,7 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
         var svc = new AdrCodeDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AdrCodeDriftParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
         Assert.Contains("overallScore", parse.ParseError, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -371,10 +372,10 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
     {
         var svc = new AdrCodeDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(null);
-        Assert.Equal(AdrCodeDriftParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
 
         parse = svc.TryParseAgentResponse("");
-        Assert.Equal(AdrCodeDriftParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
     }
 
     // ------------------------------------------------------------------
@@ -403,7 +404,7 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
             ```
             """;
         var parse = svc.TryParseAgentResponse(raw);
-        Assert.Equal(AdrCodeDriftParseStatus.Structured, parse.Status);
+        Assert.Equal(ReportParseStatus.Structured, parse.Status);
 
         var report = svc.BuildReport(
             scope: scope,
@@ -411,13 +412,13 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000DR1",
             createdAt: new DateTime(2026, 5, 5, 13, 0, 0, DateTimeKind.Utc));
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal(DriftScoreBand.Healthy, report.ScoreBand);
         Assert.Equal(92, report.OverallScore);
         // Synthetic dimension keeps the record schema-valid (dimensions: minItems=1).
         Assert.Single(report.Dimensions);
         Assert.Equal(DriftDimensionType.Architecture, report.Dimensions[0].Type);
-        Assert.Equal(DriftSeverity.Info, report.Dimensions[0].Severity);
+        Assert.Equal(ReportSeverity.Info, report.Dimensions[0].Severity);
         Assert.Equal(DriftFindingStatus.New, report.Dimensions[0].Status);
         Assert.NotEmpty(report.Dimensions[0].EvidenceRefs);
         Assert.Empty(report.FollowUpTaskSuggestions);
@@ -462,9 +463,9 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000DR2",
             createdAt: new DateTime(2026, 5, 5, 13, 30, 0, DateTimeKind.Utc));
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal("agent-taskboard", report.Project);
-        Assert.Equal(DriftReportTrigger.Manual, report.Trigger);
+        Assert.Equal(ReportTrigger.Manual, report.Trigger);
         Assert.Equal(DriftReportScopeKind.Project, report.Scope.Kind);
         Assert.Equal(DriftScoreBand.Watch, report.ScoreBand);
         // SourceRefs on the report scope cite the assembled evidence by stable id;
@@ -499,7 +500,7 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000DR3",
             createdAt: DateTime.UtcNow);
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal(DriftScoreBand.Unknown, report.ScoreBand);
         Assert.Equal(0, report.OverallScore);
         Assert.Single(report.Dimensions);
@@ -520,7 +521,7 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
         var scope = svc.SelectScope("agent-taskboard", _projectRoot, _repoRoot);
         var parse = svc.TryParseAgentResponse(
             "# Drift\n\n```json\n{ \"verdict\": \"x\", \"scoreBand\": \"Watch\",\n```\n");
-        Assert.Equal(AdrCodeDriftParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
 
         var report = svc.BuildReport(
             scope: scope,
@@ -528,7 +529,7 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000DR4",
             createdAt: DateTime.UtcNow);
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal(DriftScoreBand.Unknown, report.ScoreBand);
         Assert.Single(report.Dimensions);
         Assert.Contains("failed to parse", report.Dimensions[0].Summary, StringComparison.OrdinalIgnoreCase);

@@ -28,14 +28,22 @@
               {{ source.retainedCount | number }} receipts in the last seven UTC dates
               @if (source.latestAtUtc) { · Latest {{ source.latestAtUtc | date:'medium' }} }
             }
+            @case ('retained-cases') {
+              {{ source.retainedCount | number }} gate {{ source.retainedCount === 1 ? 'case' : 'cases' }}
+              @if (source.latestAtUtc) { · Latest {{ source.latestAtUtc | date:'medium' }} }
+            }
+            @case ('retained-reports') {
+              {{ source.retainedCount | number }} {{ source.retainedCount === 1 ? 'report' : 'reports' }} linked to this project
+              @if (source.latestAtUtc) { · Latest {{ source.latestAtUtc | date:'medium' }} }
+            }
+            @case ('linked-after-activation') { Read with the Steering principal after activation }
             @case ('missing') { No matching receipts }
             @case ('unavailable') { Evidence unavailable }
-            @case ('source-join-pending') { Source linkage pending }
           }
         </li>
       }
     </ul>
-    <p>Shadow permits observation and redacted findings. Scoped card creation and feedback require active status and follow the ordinary pipeline.</p>
+    <p>Shadow permits observation and redacted findings. Scoped card creation and feedback require active status and follow the ordinary pipeline. Each card stays inside the approved paths and waits for human approval.</p>
     <ng-content />
   } @else {
     <p>{{ preview().unavailableReason }}</p>

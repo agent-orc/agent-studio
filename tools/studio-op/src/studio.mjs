@@ -7,6 +7,44 @@ const REQUEST_TIMEOUT_MS = 30_000;
 /** How often a waiting request reads its approval; the Owner decides within 15 minutes (AGT-4747). */
 const APPROVAL_POLL_MS = 3_000;
 const APPROVAL_WAIT_LIMIT_MS = 16 * 60_000;
+/**
+ * Git Bash on Windows rewrites an argument such as /api/tasks into
+ * C:/Program Files/Git/api/tasks before Node starts (AGT-4734, AGT-4783): a
+ * drive letter, then the Git installation, then the API path. No API path
+ * starts with a drive letter, so such a path is always a converted one.
+ */
+const DRIVE_PATH = /^[A-Za-z]:[\\/]/;
+const MSYS_API = /^[A-Za-z]:[\\/](?:[^?]*?[\\/])?(api(?:[\\/?].*)?)$/is;
+const MSYS_HINT = 'Run the command with MSYS_NO_PATHCONV=1, for example MSYS_NO_PATHCONV=1 studio-op get /api/operator/coding-capacity, '
+  + 'or write the path without its leading slash: studio-op get api/operator/coding-capacity.';
+
+/**
+ * The API path studio-op sends for a path argument. `api/tasks` gains its
+ * leading slash. A path Git Bash (MSYS) converted is restored from its first
+ * `api` segment and reported as `restoredFrom`; a converted path without one
+ * fails with `invalid-path` naming the cause. Any other path stays as written.
+ */
+export function apiPath(path) {
+  if (typeof path !== 'string' || !path)
+    throw new OperationError('invalid-path', 'Use an API path on this Studio origin, such as /api/tasks or api/tasks.', { exitCode: EXIT.USAGE });
+  if (DRIVE_PATH.test(path)) {
+    const converted = path.match(MSYS_API);
+    if (!converted)
+      throw new OperationError('invalid-path', `"${path}" looks like a path Git Bash (MSYS) converted to a Windows path before `
+        + `studio-op saw it, and it holds no api segment to restore. ${MSYS_HINT}`, { exitCode: EXIT.USAGE });
+    const [route, query] = converted[1].split(/\?(.*)/s, 2);
+    return { path: `/${route.replaceAll('\\', '/')}${query !== undefined ? `?${query}` : ''}`, restoredFrom: path };
+  }
+  // A relative API path; a scheme such as https: stays as written and fails the origin check below.
+  if (/^[^/\\:?#]+(?:[/?]|$)/.test(path)) return { path: `/${path}`, restoredFrom: null };
+  return { path, restoredFrom: null };
+}
+
+/** The stderr note for a path {@link apiPath} restored. */
+export function restoredPathNote({ path, restoredFrom }) {
+  return `studio-op received "${restoredFrom}", which Git Bash (MSYS) converted from an API path; sending ${path}. `
+    + 'Set MSYS_NO_PATHCONV=1 or write the path without its leading slash to avoid the conversion.';
+}
 
 /** A failed operation with a stable code, the exit code, and the Studio answer. */
 export class OperationError extends Error {
@@ -87,8 +125,9 @@ export class StudioClient {
   url(path, query = {}) {
     // Keep a path prefix of the configured origin, such as https://host/studio/.
     const root = this.base.href.endsWith('/') ? this.base.href : `${this.base.href}/`;
+    ({ path } = apiPath(path));
     if (!path.startsWith('/') || path.startsWith('//') || /[\\#]/.test(path))
-      throw new OperationError('invalid-path', 'Use an absolute API path on this Studio origin.', { exitCode: EXIT.USAGE });
+      throw new OperationError('invalid-path', 'Use an API path on this Studio origin, such as /api/tasks or api/tasks.', { exitCode: EXIT.USAGE });
     const target = new URL(path.replace(/^\/+/, ''), root);
     if (target.origin !== this.base.origin)
       throw new OperationError('invalid-path', 'The request must stay on the Studio origin.', { exitCode: EXIT.USAGE });
@@ -135,7 +174,7 @@ export class StudioClient {
     if (!waiting) throw failure(method, path, answer);
     const root = this.base.href.endsWith('/') ? this.base.href : `${this.base.href}/`;
     const link = waiting.link ?? `${root}#/workspace/settings/access?approval=${encodeURIComponent(waiting.approvalId)}`;
-    this.notify?.(`Waiting for the Owner: ${waiting.operation ?? 'this request'} at confirmation level ${waiting.level ?? 'second-factor'}. `
+    this.notify?.(`Waiting for the Owner: ${options.approvalLabel ?? waiting.operation ?? 'this request'} at confirmation level ${waiting.level ?? 'second-factor'}. `
       + `Confirm at ${link}`);
     if (!this.waitForApproval) throw failure(method, path, answer);
     const decided = await this.awaitApproval(waiting.approvalId);

@@ -4,10 +4,12 @@
   "title": "Git facts off the request path",
   "summary": "Decision-ready architecture for Git facts in Agent Studio, revised from delivery 997208e00 on develop 029e1cdb5. The inventory covers card reads including delivery claims, file-root probes, project integration and Wiki history, with named adjacent route exclusions. AGT-3086 removed result-history request walks and AGT-3088 pinned board reads to published index generations. The recommendation is a generation-keyed SQLite fact store with one writer per repository, first on the backend and then on the runner host. S1 freezes route-keyed GET exceptions and performance budgets. S2 owns the store schema; S3 and S4 extend it, while S5 persists the slim board for cold start. Eight slices target list and required card-detail handlers under 200 ms with zero request Git after S3 to S5. Other GET owners must remove their manifest debt before universal zero-Git completion.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-12-06T12:00:00Z",
+  "updatedAt": "2026-12-07T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3044"
   ],
@@ -162,7 +164,7 @@
     }
   ],
   "key": "AGT-W78",
-  "statusReason": "The working options were adopted by building S1 to S5 (read guard, SQLite fact store, card facts, file facts, slim board); S6 to S8 are open (2026-12-06, AGT-4757).",
+  "statusReason": "S1 to S5 are built (AGT-3321 to AGT-3324); every referenced card is terminal; S6 to S8 have no card, so new work needs new cards (2026-12-07, AGT-4762)",
   "review": {
     "verdict": "partially-superseded",
     "supersededBy": [
@@ -182,5 +184,20 @@
       "reviewedBy": "AGT-4757",
       "note": "D1 step C named one Linux runner host and the Task Server database as the future writer. Since 28 November any work runs on any host, integration authority lives on the execution hosts and the Task Server is only the bus; the k3s platform (AGT-W3479) replaces the single runner host. S1 to S5 are on develop (AGT-3321 to AGT-3324 and BoardSummaryStore); S6 mutations, S7 host-side producer and S8 reader benchmark are not found on develop."
     }
-  ]
+  ],
+  "editedBy": "operator-cleanup-2026-12-07",
+  "lifecycleHistory": [
+    {
+      "state": "documented",
+      "editedBy": "operator-cleanup-2026-12-07",
+      "editedAt": "2026-12-07T12:00:00Z",
+      "note": "all implementation cards terminal"
+    }
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "performance",
+    "architecture"
+  ],
+  "taggingStatus": "tagged"
 }

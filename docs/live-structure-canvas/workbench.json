@@ -4,10 +4,12 @@
   "title": "Live structure canvas",
   "summary": "One zoomable canvas for hosts, VMs, containers and links with combinable layers (performance and network, storage, backup, construction sites and warnings, health, version, drift), motion bound to causes, live deltas batched to one update a second, and persona assessments drawn on top of facts as schema-validated view specifications. Measured on 500 nodes and 2,000 links: own Canvas 2D engine recommended over PixiJS and Cytoscape.js; uPlot recommended as the hosting area\u0027s chart library. Backup inventory checked against the code: five of six must-keep locations have no off-host copy. Ten slices, first the canvas with semantic zoom and the Performance and network layer on live data.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-12-06T12:00:00Z",
+  "updatedAt": "2026-12-07T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3955"
   ],
@@ -88,8 +90,14 @@
       },
       "recommended": "A",
       "rationale": "Meets the frame budget on CPU raster, cheapest particles and tokens, smallest chunk; PixiJS stays the measured fallback behind the same interfaces.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-3955",
+        "AGT-4024"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07"
     },
     {
       "id": "D2",
@@ -103,8 +111,14 @@
       },
       "recommended": "A",
       "rationale": "Smallest chunk and fastest live update for time series and bars; other forms as small SVG components, not a second library.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-3955",
+        "AGT-4024"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07"
     },
     {
       "id": "D3",
@@ -118,8 +132,14 @@
       },
       "recommended": "A",
       "rationale": "2D reads best at every level; 2.5D is the playful overview on the same engine at little cost; 3D adds cost and no fact.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-3955",
+        "AGT-4024"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07"
     },
     {
       "id": "D4",
@@ -133,8 +153,14 @@
       },
       "recommended": "A",
       "rationale": "Answers \u0027is it live and is anything broken\u0027 at once; missing backups are marked in every combination anyway.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-3955",
+        "AGT-4024"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07"
     },
     {
       "id": "D5",
@@ -148,8 +174,14 @@
       },
       "recommended": "A",
       "rationale": "The owner asked for movement; every motion has a cause, runs at most at 30 fps and stops when hidden.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-3955",
+        "AGT-4024"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07"
     },
     {
       "id": "D6",
@@ -163,8 +195,14 @@
       },
       "recommended": "A",
       "rationale": "Two drawings of the same machines drift apart; parity first keeps every link working.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-3955",
+        "AGT-4024"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07"
     },
     {
       "id": "D7",
@@ -179,8 +217,14 @@
       },
       "recommended": "A",
       "rationale": "Off-host and off-site with no new account; supported by the backup feature; a bucket can follow as a second copy.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-3955",
+        "AGT-4024"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07"
     },
     {
       "id": "D8",
@@ -194,8 +238,14 @@
       },
       "recommended": "A",
       "rationale": "The restore runbook requires the keys apart from the backups and from each other; attestation lets the view show the date.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-3955",
+        "AGT-4024"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07"
     },
     {
       "id": "D9",
@@ -209,8 +259,14 @@
       },
       "recommended": "A",
       "rationale": "Backup, credentials and escrow belong to the warden; hosts, links and capacity to the reliability engineer; both exist in the catalogue.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-3955",
+        "AGT-4024"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07"
     },
     {
       "id": "D10",
@@ -224,8 +280,14 @@
       },
       "recommended": "A",
       "rationale": "Fresh after a change, cheap otherwise: about $0.15 a day for two personas, within their weekly allowances.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A",
+      "selectedOption": "A",
+      "decidedBy": [
+        "AGT-3955",
+        "AGT-4024"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07"
     },
     {
       "id": "D11",
@@ -239,8 +301,14 @@
       },
       "recommended": "B",
       "rationale": "Keeps facts deterministic and comparable while the persona says what matters and what to do next.",
-      "status": "open",
-      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option B"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option B",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-3955",
+        "AGT-4024"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07"
     }
   ],
   "implementationTasks": [
@@ -417,8 +485,8 @@
     }
   ],
   "key": "AGT-W3463",
-  "editedBy": "AGT-3955",
-  "statusReason": "Concept AGT-3955 accepted by the Owner on 2026-11-24; LSC-1 delivered as the live structure view in Operations (AGT-4024, fixes AGT-4203, AGT-4219); LSC-2 to LSC-10 not found on develop (2026-12-06, AGT-4757)",
+  "editedBy": "operator-cleanup-2026-12-07",
+  "statusReason": "D1 to D11 were decided by the Owner\u0027s acceptance on 2026-11-24 (AGT-3955); LSC-1 is built (AGT-4024) and every referenced card is terminal (2026-12-07, AGT-4762)",
   "review": {
     "verdict": "current",
     "supersededBy": [],
@@ -434,5 +502,19 @@
       "reviewedBy": "AGT-4757",
       "note": "Still the plan for the Operations structure view. With the k3s execution platform decision (AGT-W3479, AGT-4731) the structure facts must add cluster nodes and pods as node kinds; the canvas design itself is not affected. Persona view specifications (D11 B) match the 17.11. decision on schema-validated persona views."
     }
-  ]
+  ],
+  "lifecycleHistory": [
+    {
+      "state": "documented",
+      "editedBy": "operator-cleanup-2026-12-07",
+      "editedAt": "2026-12-07T12:00:00Z",
+      "note": "all implementation cards terminal"
+    }
+  ],
+  "tags": [
+    "observation",
+    "ui-ux",
+    "performance"
+  ],
+  "taggingStatus": "tagged"
 }

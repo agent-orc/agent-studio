@@ -26,7 +26,8 @@ internal sealed record DetachedReviewSpec(
     // AGT-4654: null (spec written by an older daemon) falls back to the
     // worker's environment, like the aspect parallelism above.
     int? ReviewToolStepParallelism = null,
-    string? CommandCgroupParent = null);
+    string? CommandCgroupParent = null,
+    bool? EnrolledRepositoryIdentity = null);
 
 internal sealed record DetachedReviewIdentity(
     int ProcessId,
@@ -287,10 +288,46 @@ internal sealed class DurableReviewProcess
         => slot.ProcessId is not null
            || File.Exists(Path.Combine(slot.WorkerDirectory, "review-worker.json"));
 
-    /// <summary>Removes a dead worker's spec, identity and checkpoint before a fresh run.</summary>
+    /// <summary>
+    /// AGT-4753: the verification receipts the daemon looked up for this
+    /// launch. The worker holds no Task Server credential, so the daemon hands
+    /// them over beside the spec; a missing file (an older daemon) leaves
+    /// receipts off for the attempt.
+    /// </summary>
+    internal const string OfferedReceiptsFileName = "review-verify-receipts.json";
+
+    internal static void WriteOfferedReceipts(string workerDirectory, IReadOnlyList<ReviewVerifyReceiptDto> receipts)
+    {
+        Directory.CreateDirectory(workerDirectory);
+        var path = Path.Combine(workerDirectory, OfferedReceiptsFileName);
+        var temporary = path + $".{Guid.NewGuid():N}.tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(receipts, Json));
+        File.Move(temporary, path, overwrite: true);
+    }
+
+    internal static IReadOnlyList<ReviewVerifyReceiptDto>? ReadOfferedReceipts(string workerDirectory)
+    {
+        var path = Path.Combine(workerDirectory, OfferedReceiptsFileName);
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<ReviewVerifyReceiptDto[]>(File.ReadAllText(path), Json) ?? [];
+        }
+        catch (Exception exception) when (exception is JsonException or IOException)
+        {
+            // An unreadable offer costs only reuse; keys are still stamped.
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Removes a dead worker's spec, identity, checkpoint and receipt offer
+    /// before a fresh run. Callers clear before the launch step, which writes
+    /// a new offer immediately before it starts the worker.
+    /// </summary>
     internal static void ClearWorkerFiles(string workerDirectory)
     {
-        foreach (var name in new[] { "review-spec.json", "review-worker.json", "review-progress.json" })
+        foreach (var name in new[] { "review-spec.json", "review-worker.json", "review-progress.json", OfferedReceiptsFileName })
         {
             var path = Path.Combine(workerDirectory, name);
             if (File.Exists(path)) File.Delete(path);
@@ -400,10 +437,11 @@ internal sealed class DurableReviewProcess
             options.ClaudeCliBin,
             options.CommandSilenceWatchdogSeconds,
             options.ReviewNoCpuProgressSeconds,
-            options.ReviewGitCredentialsFile,
+            options.EnrolledRepositoryIdentity ? null : options.ReviewGitCredentialsFile,
             options.StateDir,
             options.ReviewAspectParallelism,
-            options.ReviewToolStepParallelism);
+            options.ReviewToolStepParallelism,
+            EnrolledRepositoryIdentity: options.EnrolledRepositoryIdentity);
 
     /// <summary>
     /// Options for the detached worker. Everything the workspace needs comes
@@ -424,7 +462,9 @@ internal sealed class DurableReviewProcess
             ReviewWorkDir = spec.ReviewWorkDir,
             StateDir = spec.StateDir ?? "",
             ReviewCredentialEnvironment = spec.ReviewCredentialEnvironment,
-            ReviewGitCredentialsFile = spec.ReviewGitCredentialsFile,
+            // Older durable specs did not distinguish local and enrolled roles.
+            EnrolledRepositoryIdentity = spec.EnrolledRepositoryIdentity ?? true,
+            ReviewGitCredentialsFile = spec.EnrolledRepositoryIdentity == false ? spec.ReviewGitCredentialsFile : null,
             BaseBranch = "main",
             CliType = spec.CliType ?? CliSelection.ClaudeCli,
             CodexCliBin = spec.CodexCliBin ?? "codex",
@@ -454,6 +494,7 @@ internal sealed class DurableReviewProcess
         var directory = Path.GetDirectoryName(specPath)!;
         var options = WorkerOptions(spec);
         var workspace = new RemoteReviewWorkspace(options, spec.Subject, spec.Lease, _ => { });
+        if (ReadOfferedReceipts(directory) is { } offered) workspace.EnableVerifyReceipts(offered);
         // AGT-3647: an identity from an earlier worker means the daemon started
         // this attempt again after that worker died. The daemon proved the tree
         // clean when it prepared it, so changes now are the plan's own output.

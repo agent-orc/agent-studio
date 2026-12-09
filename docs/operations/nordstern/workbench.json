@@ -4,7 +4,9 @@
   "title": "North star: Agent Studio target picture and delivery",
   "summary": "The single entry point to the Agent Studio target picture, finished on 11 October 2026: five runtime roles (Studio and browser edges, Task Server as the only authority, Orchestrator Engine as the only decider, runner hosts for all claimable work, Operations Server for host operations), the flow of a card from coding attempt through review, engine decision, batch gate and integration to Human Review, the deployment forms, a decision register over AGT-W49, W51, W57, W59, W63, W65 and W77, the actor model (two operators, two kinds of steps), the decisions of 11 October 2026 that closed the picture (AGT-W65 D14 to D21, AGT-W73, AGT-W77 D2, AGT-W69 and W70 after measurement) and the path from the monolith to the target with programme cards AGT-3052 to AGT-3071. The next horizon is the application lifecycle in AGT-W79: Agent Studio as tool, Agent Orchestrator as platform, and project hosting as a function operated by each installation owner.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "documented",
+  "kind": "guide",
+  "state": "current",
   "phase": "informational",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",
@@ -89,5 +91,19 @@
       }
     }
   ],
-  "statusReason": "Target picture of 11 October 2026 is decided and partly built; no work on the page runs now, and its deployment forms, Operations Server role and runner-host-only execution are superseded by the k3s platform AGT-W3479 and the any-host and one-application decisions (2026-12-06, AGT-4757)"
+  "statusReason": "Target picture of 11 October 2026 is decided and partly built; no work on the page runs now, and its deployment forms, Operations Server role and runner-host-only execution are superseded by the k3s platform AGT-W3479 and the any-host and one-application decisions (2026-12-06, AGT-4757)",
+  "tags": [
+    "architecture",
+    "decision"
+  ],
+  "taggingStatus": "tagged",
+  "lifecycleHistory": [
+    {
+      "state": "current",
+      "kind": "guide",
+      "editedBy": "AGT-4766",
+      "editedAt": "2026-12-08T12:00:00Z",
+      "note": "Kind guide has no in-delivery state; a guide with open cards stays current (Owner decision E14). Stored status was decided."
+    }
+  ]
 }
