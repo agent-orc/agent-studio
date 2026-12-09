@@ -19,7 +19,7 @@ retiring a script in these directories.
 ## General scripts
 
 Run `node scripts/lint-repository.mjs` from the repository root to check
-Windows process spawns, the task-api skill, and the product scenario.
+documentation index coverage, Windows process spawns, the task-api skill, and the product scenario.
 Run `npm --prefix frontend run lint` for the frontend lint manifest.
 
 - [`agent-check-remote`](agent-check-remote)
@@ -34,6 +34,8 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`backfill-cycle-time-completions.mjs`](backfill-cycle-time-completions.mjs)
 - [`backfill-cycle-time-completions.test.mjs`](backfill-cycle-time-completions.test.mjs)
 - [`base-product-start.sh`](base-product-start.sh)
+- [`check-doc-index.mjs`](check-doc-index.mjs) checks index coverage against the [baseline](doc-index-baseline.txt).
+- [`check-doc-index.test.mjs`](check-doc-index.test.mjs)
 - [`check-public-docs.mjs`](check-public-docs.mjs)
 - [`check-public-docs.test.mjs`](check-public-docs.test.mjs)
 - [`check-release-build.sh`](check-release-build.sh)

@@ -30,6 +30,42 @@ Use this page as the first stop when you need the right document quickly.
 | [proposals/](../concepts/proposals/README.md) | Dated improvement proposals with durable approval status and implementation-card references. |
 | [docs-drift-audit-2026-09-29/](../docs-drift-audit-2026-09-29/index.html) | Documentation drift audit and its evidence inventory. |
 
+### Additional root folders
+
+| Folder | What lives there |
+|---|---|
+| [.drift/](../.drift/) | Generated findings on documentation drift. |
+| [backend-class-seams/](../backend-class-seams/index.html) | Refactoring seams for large backend classes, with extraction order and verification. |
+| [backend-cut-plan/](../backend-cut-plan/index.html) | Measured backend dependency cycles and the proposed project boundaries. |
+| [codex-only-installation/](../codex-only-installation/index.html) | Coding, review and integration with only a Codex sign-in across supported installations. |
+| [deployment-dashboard-charts/](../deployment-dashboard-charts/index.html) | Deployment dashboard chart designs and interactive prototypes. |
+| [deployment-structure-view/](../deployment-structure-view/index.html) | Graphical deployment inventory and topology across hosts, workloads and stores. |
+| [dossier-review-round-2-2026-09/](../dossier-review-round-2-2026-09/index.html) | September Dossier review reconciliation and remaining metadata corrections. |
+| [economy-dial/](../economy-dial/index.html) | Proposed workspace control for model, reasoning level and quota use. |
+| [execution-patterns/](../execution-patterns/index.html) | Single-run execution, cross-family critique and escalation experiments. |
+| [execution-platform/](../execution-platform/index.html) | Kubernetes and native execution options and their shared Task Server contract. |
+| [fluid-capacity/](../fluid-capacity/index.html) | Host resource allocation across coding, review, gates and post-processing. |
+| [frontend-layering/](../frontend-layering/index.html) | Frontend dependency layers, feature-owned clients and lazy entry points. |
+| [git-facts-architecture/](../git-facts-architecture/index.html) | Durable Git facts and publication outside the request path. |
+| [header-usage-cockpit/](../header-usage-cockpit/index.html) | Header designs and prototypes for quota and daily cost. |
+| [look-and-feel-overhaul/](../look-and-feel-overhaul/index.html) | Shared component usage audit and proposed Studio design changes. |
+| [luhmann-systems-theory/](../luhmann-systems-theory/index.html) | An analysis of Studio roles, decisions and feedback using Luhmann's systems theory. |
+| [media/](../media/) | Architecture diagrams and board and task-detail screenshots. |
+| [model-call-ledger/](../model-call-ledger/index.html) | Per-response model costs and attribution to cards, steps and hosts. |
+| [naming-glossary/](../naming-glossary/index.html) | Studio terminology, overloaded orchestrator names and the staged rename plan. |
+| [naming-integration-release-check/](../naming-integration-release-check/index.html) | Integration and Release check terminology and migration inventory. |
+| [orchestrator-improvement-scout/](../orchestrator-improvement-scout/index.html) | Periodic analysis of operational evidence for proposals operators can review. |
+| [orchestrator-rule-core/](../orchestrator-rule-core/index.html) | Typed decisions between orchestration steps and the boundaries that constrain them. |
+| [pipeline-simulator/](../pipeline-simulator/index.html) | Pipeline observation, simulation and capacity experiments. |
+| [quality-studio-integration/](../quality-studio-integration/index.html) | Quality Studio navigation, card verdicts and shared sign-in. |
+| [remote-author-checks/](../remote-author-checks/index.html) | Running focused author builds and tests on a remote runner against unfinished source. |
+| [run-budget-per-card/](../run-budget-per-card/index.html) | Per-card time budgets and continuation after a host timeout. |
+| [security-model/](../security-model/index.html) | Studio trust zones, operator authority and public deployment boundaries. |
+| [studio-chat-claude-code-parity/](../studio-chat-claude-code-parity/index.html) | Studio chat capability comparison, turn measurements and target interaction design. |
+| [studio-route-ownership/](../studio-route-ownership/index.html) | Route ownership and migration inventory for Studio, its local connector and the Task Server. |
+| [style-rule-delivery/](../style-rule-delivery/index.html) | Selecting and delivering applicable style rules to coding cards. |
+| [task-server-bus/](../task-server-bus/index.html) | Authority between the orchestration engine, Task Server and runner hosts. |
+
 ## Code-Vertrag (`app/`)
 
 `docs/app/` is **not** knowledge content and is deliberately hidden from the Wiki
