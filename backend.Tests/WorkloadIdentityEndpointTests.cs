@@ -43,6 +43,49 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
     private string KeyFile => Path.Combine(_root, "private", "issuer.json");
 
     [Fact]
+    public async Task Model_provider_mode_and_fresh_identity_are_bound_to_the_coding_lease()
+    {
+        SeedCard();
+        using var factory = Factory(ssh: new()
+        {
+            [$"WorkloadIdentity:Targets:{Target}:Kind"] = "openai",
+            [$"WorkloadIdentity:Targets:{Target}:Project"] = Project,
+            [$"WorkloadIdentity:Targets:{Target}:Environment"] = "prod",
+            [$"WorkloadIdentity:Targets:{Target}:AttemptAuthMode"] = "federated",
+            [$"WorkloadIdentity:Targets:{Target}:IssuerId"] = "issuer-fixture",
+            [$"WorkloadIdentity:Targets:{Target}:ServiceAccountId"] = "service-fixture",
+            [$"WorkloadIdentity:Targets:{Target}:TokenEndpoint"] = "https://provider.test/token",
+            [$"WorkloadIdentity:Targets:{Target}:ApiBaseUrl"] = "https://provider.test/v1"
+        });
+        using var client = Client(factory);
+        var (runner, bearer) = Enroll(factory, "coding-host");
+        var (_, foreignBearer) = Enroll(factory, "other-host");
+        var leases = factory.Services.GetRequiredService<RunLeaseService>();
+        var lease = leases.TryAcquire(new(Card, runner, runner, runner, 100, "remote", RequestedTtlSeconds: 60)).Lease!;
+        var workload = new { kind = "task-run", taskKey = Card, lease.AttemptId, lease.LeaseId };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        using var config = await client.PostAsJsonAsync("/api/runner/workload-identity/provider/openai", new { workload });
+        Assert.Equal(HttpStatusCode.OK, config.StatusCode);
+        var metadata = await config.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("federated", metadata.GetProperty("mode").GetString());
+        Assert.Equal(Target, metadata.GetProperty("target").GetString());
+        Assert.Equal(Audience, metadata.GetProperty("audience").GetString());
+        Assert.False(metadata.TryGetProperty("token", out _));
+        using var fallback = await client.PostAsJsonAsync("/api/runner/workload-identity/provider/anthropic", new { workload });
+        Assert.Equal("default", (await fallback.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("mode").GetString());
+        client.DefaultRequestHeaders.Authorization = null;
+        var first = new JwtSecurityTokenHandler().ReadJwtToken(await Issue(client, bearer, workload));
+        var second = new JwtSecurityTokenHandler().ReadJwtToken(await Issue(client, bearer, workload));
+        Assert.NotEqual(first.Id, second.Id);
+        Assert.Equal([Audience], second.Audiences);
+        Assert.Equal(_clock.GetUtcNow().AddMinutes(10).UtcDateTime, second.ValidTo);
+        await ExpectRefusal(client, foreignBearer, workload, "workload-identity-denied");
+        var released = leases.Release(new RunLeaseReleaseRequest(Card, lease.LeaseId, lease.FencingToken, runner));
+        Assert.Equal("Released", released.Outcome);
+        await ExpectRefusal(client, bearer, workload, "workload-lease-invalid");
+    }
+
+    [Fact]
     public async Task Hosted_app_only_resolves_its_own_environment_bindings_and_issuance_follows_placement()
     {
         var declarationsPath = Path.Combine(ProjectPath, "docs", "deployments", "environments");

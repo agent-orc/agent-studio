@@ -119,14 +119,25 @@ internal static class WorkloadTrustSetup
                 match = new { subject_prefix = subject, audience },
                 service_account_id = target.Get("ServiceAccountId") ?? "<service-account-id>",
                 workspace_id = target.Get("WorkspaceId") ?? "<workspace-id>",
-                scope = "workspace:developer", token_lifetime_seconds = 600
+                scope = "workspace:developer",
+                token_lifetime_seconds = target.FederatesAttempts
+                    && int.TryParse(target.Get("ProviderTokenLifetimeSeconds"), out var lifetime)
+                    && lifetime is >= 60 and <= 3600 ? lifetime : 600
             })
         ];
 
     private static WorkloadSetupText[] OpenAI(WorkloadFederationTarget target, string issuer, string subject, string audience)
         =>
         [
-            Block("OpenAI workload identity provider", new
+            Block("OpenAI workload identity provider", target.FederatesAttempts ? (object)new
+            {
+                provider_type = "OIDC", oidc_issuer_url = issuer, audience,
+                jwks_source = target.InlineJwks ? "uploaded" : "discovery",
+                attribute_transformations = new[]
+                {
+                    new { attribute = "openai.studio_project_run", expression = $"assertion.sub.startsWith({Literal(subject)})" }
+                }
+            } : new
             {
                 provider_type = "OIDC", oidc_issuer_url = issuer, audience,
                 jwks_source = target.InlineJwks ? "uploaded" : "discovery"
@@ -135,7 +146,9 @@ internal static class WorkloadTrustSetup
             {
                 identity_provider_id = target.Get("IssuerId") ?? "<identity-provider-id>",
                 service_account_id = target.Get("ServiceAccountId") ?? "<service-account-id>",
-                match = new { sub = subject }
+                match = target.FederatesAttempts
+                    ? (object)new Dictionary<string, string> { ["openai.studio_project_run"] = "true" }
+                    : new { sub = subject }
             })
         ];
 
