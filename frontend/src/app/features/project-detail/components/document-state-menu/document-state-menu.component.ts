@@ -1,10 +1,10 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import type { WorkbenchDocument } from '../../../../models/project-docs.model';
 import { documentStateCheckDetail, dossierStatusLabel } from '../../../../models/dossier-presentation';
 import { formatCompactDateTime } from '../../../../services/format.util';
-import { ProjectDocsService } from '../../../../services/project-docs.service';
+import { DocumentStateFormComponent } from '../document-state-form/document-state-form.component';
 
 /** How many lifecycleHistory entries the state menu shows, newest first. */
 const RECENT_STATE_CHANGES = 3;
@@ -19,7 +19,7 @@ const RECENT_STATE_CHANGES = 3;
 @Component({
   selector: 'app-document-state-menu',
   standalone: true,
-  imports: [AppTooltipDirective, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent, DocumentStateFormComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './document-state-menu.component.html',
   styleUrl: './document-state-menu.component.scss',
@@ -30,13 +30,8 @@ export class DocumentStateMenuComponent {
   readonly readOnly = input(false);
   readonly stateChanged = output<void>();
 
-  private readonly docs = inject(ProjectDocsService);
-
   readonly open = signal(false);
-  readonly choice = signal<string | null>(null);
-  readonly reason = signal('');
   readonly saving = signal(false);
-  readonly error = signal<string | null>(null);
 
   readonly label = computed(() => dossierStatusLabel(this.document().workbench));
   readonly checkDetail = computed(() => documentStateCheckDetail(this.document().workbench));
@@ -63,41 +58,14 @@ export class DocumentStateMenuComponent {
   });
 
   toggle(): void {
-    if (this.open()) {
-      this.open.set(false);
-      return;
-    }
-    this.choice.set(this.document().workbench.state ?? null);
-    this.reason.set('');
-    this.error.set(null);
-    this.open.set(true);
+    if (!this.saving()) this.open.update(value => !value);
   }
-
-  setReason(event: Event): void {
-    this.reason.set((event.target as HTMLInputElement).value);
+  close(): void {
+    if (!this.saving()) this.open.set(false);
   }
-
-  save(): void {
-    const state = this.choice();
-    const reason = this.reason().trim();
-    if (this.readOnly() || this.saving() || !state || !reason) return;
-    this.saving.set(true);
-    this.error.set(null);
-    this.docs.moveDocumentState(this.projectName(), this.document().workbench.id, {
-      state,
-      reason,
-      actor: 'Operator',
-    }).subscribe({
-      next: () => {
-        this.saving.set(false);
-        this.open.set(false);
-        this.stateChanged.emit();
-      },
-      error: error => {
-        this.saving.set(false);
-        this.error.set(error?.error?.error || 'The state could not be changed.');
-      },
-    });
+  onSaved(): void {
+    this.open.set(false);
+    this.stateChanged.emit();
   }
 }
 

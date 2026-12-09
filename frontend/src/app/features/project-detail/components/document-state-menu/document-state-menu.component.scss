@@ -18,8 +18,7 @@
   flex: 0 0 auto;
 }
 
-.document-state__trigger,
-.document-state__form button {
+.document-state__trigger {
   min-height: 28px;
   padding: 0 var(--studio-spacing-2);
   border: 1px solid var(--studio-border-strong);
@@ -42,7 +41,7 @@
   }
 }
 
-.document-state__form {
+.document-state__popover {
   position: absolute;
   z-index: 90;
   top: calc(100% + var(--studio-spacing-2));
@@ -58,62 +57,6 @@
   color: var(--studio-fg-strong);
   white-space: normal;
 
-  header,
-  footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--studio-spacing-2);
-  }
-  button {
-    border-radius: var(--studio-compat-radius-13);
-  }
-  p {
-    margin: 0;
-    color: var(--studio-status-danger);
-    font-size: var(--studio-compat-type-10);
-  }
-}
-
-.document-state__options {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  gap: var(--studio-spacing-1);
-  legend {
-    margin-bottom: var(--studio-spacing-1);
-    padding: 0;
-    color: var(--studio-fg-muted);
-    font-size: var(--studio-compat-type-10);
-  }
-}
-
-.document-state__option {
-  display: flex;
-  align-items: center;
-  gap: var(--studio-spacing-2);
-  font-size: var(--studio-compat-type-18);
-  small {
-    color: var(--studio-fg-muted);
-  }
-}
-
-.document-state__reason {
-  display: grid;
-  gap: var(--studio-spacing-1);
-  color: var(--studio-fg-muted);
-  font-size: var(--studio-compat-type-10);
-  input {
-    box-sizing: border-box;
-    width: 100%;
-    padding: var(--studio-spacing-2);
-    border: 1px solid var(--studio-border-strong);
-    border-radius: var(--studio-compat-radius-13);
-    background: var(--studio-bg);
-    color: var(--studio-fg-strong);
-    font: inherit;
-  }
 }
 
 .document-state__history {
@@ -169,7 +112,7 @@
   .document-state__action {
     position: static;
   }
-  .document-state__form {
+  .document-state__popover {
     top: calc(100% + var(--studio-spacing-1));
     right: var(--studio-spacing-3);
     left: var(--studio-spacing-3);

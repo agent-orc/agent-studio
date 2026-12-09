@@ -48,14 +48,15 @@ public static class DocumentLifecycleMap
     ];
 
     /// <summary>
-    /// Per kind: its state for each column it has, in column order. A kind
+    /// Per kind: its state for each column it has, in column order. The first state of a column
+    /// is its default. A kind
     /// change is a one-line edit here. A document without a kind uses the
     /// column names as its states.
     /// </summary>
     private static readonly (string Kind, string Label, (string Column, string State)[] States)[] KindTable =
     [
         ("plan", "Plan", [(Draft, "draft"), (Proposed, "proposed"), (InDelivery, "in-delivery"), (Current, "current"), (Archived, "archived")]),
-        ("decision", "Decision", [(Draft, "draft"), (Proposed, "open"), (Current, "decided"), (Archived, "superseded")]),
+        ("decision", "Decision", [(Draft, "draft"), (Proposed, "open"), (Current, "decided"), (Current, "assumed"), (Archived, "superseded")]),
         ("research", "Research", [(Draft, "draft"), (InDelivery, "in-progress"), (Current, "published"), (Archived, "outdated")]),
         ("guide", "Guide", [(Draft, "draft"), (Current, "current"), (Archived, "archived")]),
         ("story", "Story", [(Draft, "draft"), (Proposed, "proposed"), (InDelivery, "in-delivery"), (Archived, "done")]),
