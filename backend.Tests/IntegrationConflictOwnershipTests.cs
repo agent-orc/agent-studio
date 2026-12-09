@@ -43,6 +43,166 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
     }
 
     [Theory]
+    [InlineData(TaskStates.Completed, "completed")]
+    [InlineData(TaskStates.Archive, "archived")]
+    [InlineData(TaskStates.HumanReview, "integrated")]
+    [InlineData(TaskStates.HumanReview, "accepted")]
+    [InlineData(TaskStates.Ready, "delivery-superseded")]
+    public void Next_claim_releases_a_settled_repair_owner(string lane, string reason)
+    {
+        Link(_delivery, Sha('b'));
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority,
+            utcNow: null, new IntegrationConflictOwnership(_scanner));
+        var repairLease = Claim(leases, _repair).Lease!;
+        Assert.Contains(_repair.Id, leases.ConflictHold(_original, "develop"));
+        var resolution = SeedRecordedResolution(_original, repairLease);
+        ReviewSubjectStore.Write(_repair.FolderPath, _delivery with
+        {
+            TaskKey = _repair.TaskKey, RunAttemptId = resolution.AttemptId,
+            ImmutableResultRef = resolution.Ref, ResultSha = resolution.CommitSha,
+        });
+        TaskJsonFile.UpdateFieldOrThrow(_repair.FolderPath, "state", lane);
+        if (reason == "integrated")
+            IntegrationVerificationStore.Write(_repair.FolderPath, new IntegrationVerificationRecord
+            {
+                State = IntegrationVerificationStates.Verified, IntegrationBranch = "develop",
+                Sha = Sha('e'), DeliveryShas = [resolution.CommitSha],
+            });
+        if (reason == "accepted")
+            TaskJsonFile.UpdateFieldOrThrow(_repair.FolderPath, "integrationRecords", new[]
+            {
+                new TaskIntegrationRecord
+                {
+                    Id = "operator-acceptance-fixture", AcceptedAtUtc = FixedTime,
+                    Classification = IntegrationRecordClasses.IntegratedVerified, IntegrationBranch = "develop",
+                    SourceSha = resolution.CommitSha, IntegrationSha = Sha('e'),
+                },
+            });
+        if (reason == "delivery-superseded")
+            ReviewSubjectStore.Write(_repair.FolderPath, _delivery with
+            {
+                TaskKey = _repair.TaskKey, RunAttemptId = "replacement", ResultSha = Sha('d'),
+            });
+
+        var restarted = new IntegrationConflictOwnership(_scanner);
+        leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority, utcNow: null, restarted);
+        Assert.Null(leases.ConflictHold(_original, "develop"));
+        Assert.Null(restarted.Owned(_repair, repairLease.AttemptId!, repairLease.FencingToken, "develop"));
+        var claim = Claim(leases, _original);
+        Assert.True(claim.Granted, claim.Message);
+        Assert.Null(restarted.Owned(_original, claim.Lease!.AttemptId!, claim.Lease.FencingToken, "develop")?.Conflict.Resolution);
+        using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var release = Assert.Single(timeline.ReadAll(_original.FolderPath),
+            row => row.Kind == TimelineEventKinds.IntegrationConflictOwnerReleased);
+        Assert.Equal(_repair.Id, release.Details!["ownerCardId"]);
+        Assert.Equal(reason, release.Details["reason"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Next_claim_retries_an_interrupted_release_audit_once(bool published)
+    {
+        Link(_delivery, Sha('b'));
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority, utcNow: null, ownership);
+        var claim = Claim(leases, _repair);
+        Assert.True(claim.Granted);
+        var auditPath = TaskPaths.TimelineLog(_original.FolderPath);
+        Directory.CreateDirectory(auditPath);
+        if (published)
+        {
+            var lease = claim.Lease!;
+            var resolution = SeedRecordedResolution(_original, lease);
+            var conflict = ownership.Owned(_repair, lease.AttemptId!, lease.FencingToken, "develop")!.Value.Conflict;
+            var publication = new ConflictPublication(resolution.CommitSha, "gate", "Exact tree passed.");
+            Assert.True(ownership.Approve(_repair, conflict, publication));
+            Assert.True(ownership.Confirm(_repair, conflict, publication));
+            Assert.Equal(publication, ownership.ReadPublication(_original, "develop"));
+        }
+        else
+        {
+            TaskJsonFile.UpdateFieldOrThrow(_repair.FolderPath, "state", TaskStates.Completed);
+        }
+
+        Assert.Contains("Retry the claim", leases.ConflictHold(_original, "develop"));
+        Directory.Delete(auditPath);
+        var restarted = new IntegrationConflictOwnership(_scanner);
+        var first = restarted.ClaimHold(_original, "develop");
+        if (published) Assert.Contains("was published", first);
+        else Assert.Null(first);
+        Assert.Equal(first, restarted.ClaimHold(_original, "develop"));
+        using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        Assert.Single(timeline.ReadAll(_original.FolderPath),
+            row => row.Kind == TimelineEventKinds.IntegrationConflictOwnerReleased);
+    }
+
+    [Theory]
+    [InlineData(TaskStates.Ready)]
+    [InlineData(TaskStates.Progress)]
+    public void Source_recovery_takes_over_from_a_retired_repair_attempt(string sourceLane)
+    {
+        Link(_delivery, Sha('b'));
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority, utcNow: null, ownership);
+        var repairLease = Claim(leases, _repair).Lease!;
+        var retiredResolution = SeedRecordedResolution(_original, repairLease);
+        Assert.True(ContinuationBaseStore.Save(_repair.FolderPath, retiredResolution));
+        using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        timeline.Append(_original.FolderPath, TimelineEventKinds.LaneChanged, TimelineActors.System,
+            "Integration recovery", details: new()
+            {
+                ["from"] = TaskStates.AutoReview, ["to"] = TaskStates.Ready,
+                [LaneChangeCauses.DetailKey] = LaneChangeCauses.IntegrationRecovery,
+            });
+        TaskJsonFile.UpdateFieldOrThrow(_original.FolderPath, "state", sourceLane);
+        Assert.Contains(_repair.Id, leases.ConflictHold(_original, "develop"));
+        leases.Release(new RunLeaseReleaseRequest(repairLease.TaskKey, repairLease.LeaseId,
+            repairLease.FencingToken, repairLease.RunnerId, repairLease.AttemptId, repairLease.AuthorityEpoch,
+            "retire-repair-attempt"));
+
+        var repairHold = leases.ConflictHold(_repair, "develop");
+        Assert.Contains(_original.Id, repairHold);
+        Assert.Contains("its own integration recovery round", repairHold);
+        Assert.Equal(repairHold, Claim(leases, _repair).Message);
+        Assert.Null(leases.ConflictHold(_original, "develop"));
+        Assert.True(Claim(leases, _original).Granted);
+        var release = Assert.Single(timeline.ReadAll(_original.FolderPath),
+            row => row.Kind == TimelineEventKinds.IntegrationConflictOwnerReleased);
+        Assert.Equal("source-recovery-active", release.Details!["reason"]);
+    }
+
+    [Fact]
+    public void Publication_confirmed_during_acquire_still_refuses_a_second_run()
+    {
+        Link(_delivery, Sha('b'));
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority, utcNow: null, ownership);
+        var earlier = Claim(leases, _original).Lease!;
+        var resolution = SeedRecordedResolution(_original, earlier);
+        var conflict = ownership.Owned(_original, earlier.AttemptId!, earlier.FencingToken, "develop")!.Value.Conflict;
+        var publication = new ConflictPublication(resolution.CommitSha, "gate", "Exact tree passed.");
+        Assert.True(ownership.Approve(_original, conflict, publication));
+        leases.Release(new RunLeaseReleaseRequest(earlier.TaskKey, earlier.LeaseId, earlier.FencingToken,
+            earlier.RunnerId, earlier.AttemptId, earlier.AuthorityEpoch, "retire-publication-attempt"));
+
+        var result = leases.GuardClaim(_original, "develop", () =>
+        {
+            Assert.True(ownership.Confirm(_original, conflict, publication));
+            return AcquireLease(leases, _original);
+        });
+
+        Assert.False(result.Granted);
+        Assert.Contains("was published", result.Message);
+        Assert.Equal("Free", leases.Peek(_original.TaskKey).Outcome);
+        Assert.Equal(publication, ownership.ReadPublication(_original, "develop"));
+    }
+
+    [Theory]
     [InlineData(true, false)]
     [InlineData(false, false)]
     [InlineData(true, true)]

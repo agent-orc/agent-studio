@@ -10,8 +10,8 @@ import {
   input,
   signal,
 } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { firstValueFrom } from 'rxjs';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { catchError, firstValueFrom, of, switchMap, throwError } from 'rxjs';
 import {
   HOST_CLASS_LOCATIONS,
   RemoteHostsService,
@@ -20,7 +20,14 @@ import {
   qualifiesForHostClass,
   type RemoteHost,
 } from '../../../remote-hosts';
+import { AuthSessionState } from '../../../../services/auth.service';
+import { normalizeProjectRegistryEntries, type ProjectRegistryRead } from '../../../../models/project-registry';
+import type { ProjectPlacement } from '../../../remote-hosts/models/deployment-checkpoints';
 import { TaskService } from '../../../../services/task.service';
+
+interface SavedPlacement extends ProjectPlacement { version: number }
+
+const UNPINNED = '';
 
 type ProbeState = 'pending' | 'running' | 'passed' | 'failed';
 type ProbeKey = 'code' | 'branch' | 'toolchain' | 'noop';
@@ -70,6 +77,10 @@ export class ExecutionAssignmentCardComponent implements OnInit {
 
   private readonly http = inject(HttpClient);
   private readonly tasks = inject(TaskService);
+  private readonly auth = inject(AuthSessionState);
+  private readonly placement = signal<SavedPlacement | null>(null);
+  private placementUrl: string | null = null;
+  readonly managedPlacement = signal(false);
   readonly hostRegistry = inject(RemoteHostsService);
 
   readonly selectedHostId = signal('local');
@@ -86,9 +97,9 @@ export class ExecutionAssignmentCardComponent implements OnInit {
   private readonly probeRun = signal<{ hostId: string | null; checks: ProbeCheck[] }>({ hostId: null, checks: initialChecks() });
   private probeGeneration = 0;
 
-  readonly assignableHosts = computed(() =>
-    this.hostRegistry.hosts().filter((host) => host.status !== 'retired'),
-  );
+  readonly assignableHosts = computed(() => this.hostRegistry.hosts().filter(host =>
+    host.status !== 'retired' && (!this.managedPlacement() || (host.role === 'remote' && host.serviceRole === 'coding'))));
+  readonly hostId = (host: RemoteHost) => this.managedPlacement() ? host.clientId || host.id : host.id;
   readonly unavailableReason = (host: RemoteHost) =>
     codingLocationUnavailableReason(host, this.localCodingAdmitted());
   readonly hostClasses = HOST_CLASS_LOCATIONS;
@@ -104,7 +115,7 @@ export class ExecutionAssignmentCardComponent implements OnInit {
   });
   readonly selectedHost = computed(() =>
     this.selectedClass() ? null
-      : this.assignableHosts().find((host) => host.id === this.selectedHostId()) ?? null,
+      : this.assignableHosts().find((host) => this.hostId(host) === this.selectedHostId()) ?? null,
   );
   /** The concrete host the preflight and probe describe: the pinned host or the chosen qualifying host. */
   readonly probeHost = computed(() => {
@@ -138,6 +149,53 @@ export class ExecutionAssignmentCardComponent implements OnInit {
 
   ngOnInit(): void {
     this.hostRegistry.ensureLoaded();
+    if (this.auth.status()?.profile !== 'networked') {
+      this.loadLocalSettings();
+      return;
+    }
+    this.managedPlacement.set(true);
+    this.selectedHostId.set(UNPINNED);
+    this.loadPlacement();
+  }
+
+  private loadPlacement(): void {
+    this.saving.set(true);
+    this.placement.set(null);
+    this.placementUrl = null;
+    const notFound = (error: unknown) => error instanceof HttpErrorResponse && error.status === 404;
+    this.http.get<ProjectRegistryRead[]>('/api/v1/projects').pipe(
+      catchError(error => notFound(error) && !this.auth.status()?.standaloneTaskServer
+        ? of(null) : throwError(() => error)),
+      switchMap(projects => {
+        if (!projects) return of(null);
+        const entries = normalizeProjectRegistryEntries(projects).filter(project => !project.archived);
+        const project = entries.find(entry => entry.id === this.projectName())
+          ?? entries.find(entry => entry.displayName === this.projectName());
+        if (!project) return of(null);
+        this.placementUrl = `/api/v1/projects/${encodeURIComponent(project.id)}/placement`;
+        return this.http.get<SavedPlacement>(this.placementUrl).pipe(
+          catchError(error => notFound(error) ? of({ requiredCapabilities: [], pinnedRunnerId: null,
+            maxParallelism: 1, version: 0 }) : throwError(() => error)));
+      }),
+    ).subscribe({
+      next: placement => {
+        this.saving.set(false);
+        if (!placement) {
+          this.managedPlacement.set(false);
+          this.loadLocalSettings();
+          return;
+        }
+        this.placement.set(placement);
+        this.selectedHostId.set(placement.pinnedRunnerId ?? UNPINNED);
+      },
+      error: () => {
+        this.saving.set(false);
+        this.saveError.set('Project placement could not be read. Reopen Project Settings to retry.');
+      },
+    });
+  }
+
+  private loadLocalSettings(): void {
     this.http
       .get<Record<string, ProjectExecutionSettings>>('/api/projects/settings')
       .subscribe({
@@ -186,6 +244,11 @@ export class ExecutionAssignmentCardComponent implements OnInit {
   }
 
   assign(hostId: string): void {
+    if (this.saving()) return;
+    if (this.managedPlacement()) {
+      this.assignPlacement(hostId);
+      return;
+    }
     if (isHostClassLocation(hostId)) {
       if (!HOST_CLASS_LOCATIONS.some(item => item.id === hostId)) return;
     } else {
@@ -219,6 +282,40 @@ export class ExecutionAssignmentCardComponent implements OnInit {
           this.log('assignment-failed', { requestedHostId: hostId, restoredHostId: previous });
         },
       });
+  }
+
+  private assignPlacement(hostId: string): void {
+    const current = this.placement();
+    if (!current || !this.placementUrl) return;
+    const host = this.assignableHosts().find(candidate => this.hostId(candidate) === hostId);
+    if (hostId !== UNPINNED && (!host || this.unavailableReason(host))) return;
+    this.selectedHostId.set(hostId);
+    this.resetProbe();
+    this.saving.set(true);
+    this.saveError.set(null);
+    this.saveConfirmation.set(null);
+    this.http.put<SavedPlacement>(this.placementUrl, {
+      pinnedRunnerId: hostId || null,
+      requiredCapabilities: current.requiredCapabilities,
+      maxParallelism: current.maxParallelism,
+      expectedVersion: current.version,
+    }).subscribe({
+      next: placement => {
+        this.placement.set(placement);
+        this.selectedHostId.set(placement.pinnedRunnerId ?? UNPINNED);
+        this.saving.set(false);
+        this.saveConfirmation.set('Execution location saved.');
+      },
+      error: () => {
+        this.selectedHostId.set(current.pinnedRunnerId ?? UNPINNED);
+        this.saveError.set('Execution location could not be saved. Read the current project placement and try again.');
+        this.loadPlacement();
+      },
+    });
+  }
+
+  placementUnavailable(): boolean {
+    return this.managedPlacement() && !this.placement();
   }
 
   selectProbeHost(hostId: string): void {

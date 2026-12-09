@@ -12,7 +12,7 @@ public sealed class DocumentLifecycleMapTests
     [InlineData(null, "draft,proposed,in-delivery,current,archived")]
     [InlineData("plan", "draft,proposed,in-delivery,current,archived")]
     [InlineData("story", "draft,proposed,in-delivery,done")]
-    [InlineData("decision", "draft,open,decided,superseded")]
+    [InlineData("decision", "draft,open,decided,assumed,superseded")]
     [InlineData("research", "draft,in-progress,published,outdated")]
     [InlineData("guide", "draft,current,archived")]
     public void StatesFor_ListsTheKindsStatesInColumnOrder(string? kind, string expected)
@@ -84,6 +84,7 @@ public sealed class DocumentLifecycleMapTests
     [InlineData("plan", "in-delivery", "decision-pending", "decided")]
     [InlineData("plan", "in-delivery", "active", "active")]
     [InlineData("decision", "decided", "decision-pending", "documented")]
+    [InlineData("decision", "assumed", "decision-pending", "documented")]
     [InlineData("story", "done", "decided", "archived")]
     [InlineData("research", "draft", "decision-pending", "draft")]
     [InlineData("guide", "current", "decided", "documented")]
