@@ -3202,7 +3202,7 @@ a matching green local or remote validation clears it, while exhaustion closes
 the gate loudly.
 
 `RemoteQueueStarvationWatchdog` independently detects remotely routed Ready
-cards while a live Runner reports free slots. A durable claim rejection is
+cards while a live runner reports free slots or a current claim hold. A durable claim rejection is
 acute evidence immediately. Without a rejection, a card must be older than
 `RemoteQueueStarvation:ThresholdMinutes` (30 by default) and the live Runner
 fleet's latest successful claim must also be at least that old. This claim
@@ -3213,6 +3213,11 @@ the stalled-progress verdict, and whether any returned card has rejection
 evidence. The board mentions a latest rejection only when that evidence exists.
 The watchdog emits the rate-limited `remote-ready-starvation` warning event and
 clears the acute signal when claim progress, the queue, or capacity recovers.
+For aged Ready cards without a more specific refusal, a current coding
+heartbeat hold from an assigned runner is a block with code
+`runner-claim-hold`. The `causes=` line names the held runner, hold code,
+reason and start time. A held runner contributes zero available slots, and
+its hold can explain starvation even when the fleet reports zero free slots.
 A recorded `completion-pending` refusal is a block cause like host disk
 pressure: the card's `causes=` entry reads `completion-pending: <reason>`.
 A claim refusal that holds on the next poll (`linked-integration-conflict`,

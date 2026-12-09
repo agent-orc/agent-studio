@@ -1569,6 +1569,22 @@ the `claimLoadGate` of its heartbeat; `studio-op hosts` shows it per runner.
 The review role reports its immediate admission as the gate: closed while
 load per core is at or above the threshold.
 
+**Coding CPU envelope (AGT-4900).** Coding admission uses the smaller of the
+envelope and observed host core counts. It reserves one core per review slot
+declared in the coding daemon's environment and caps the coding ceiling at the
+remaining cores. For example, 12 cores with 10 coding and 5 review slots
+admit up to 7 coding slots, subject to the live role quota and pressure checks.
+When the declared review share leaves no core for coding, the runner reports
+`envelope-budget-exhausted`.
+
+Coding resource refusals travel in the capability heartbeat as
+`telemetry.claimHold`, with `code`, `reason`, `since` and `observedAt` in UTC.
+The runner advertises changes on its next poll and refreshes the observation
+on ordinary heartbeats. Recovery clears the hold. Older runners may omit the
+field. The sustained load gate still reports separately. Ordinary full slots
+are reflected in occupied capacity. The coding daemon repeats the admission
+closure line at most once every five minutes during a continuous closure.
+
 **Memory next to load (AGT-4234).** Both roles also close claims on memory,
 immediately and without a sustained interval: while `MemAvailable` is below
 15 % of the host's memory (`memory-available`), or while

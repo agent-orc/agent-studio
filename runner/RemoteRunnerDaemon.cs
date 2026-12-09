@@ -490,6 +490,47 @@ public sealed class RemoteRunnerDaemon
                 active.Count,
                 loadGateThresholdSource), decision.Throttle ? memory with { Reason = null } : memory);
         }
+        var interactiveChat = new InteractiveChatAdmission(_options, _client, _log);
+        var roleBudgetProbe = new ReviewPlaneBudgetProbe();
+        var diskAdmission = new RunnerDiskAdmission(_options);
+        var nextCapabilityAdvertisement = DateTime.MinValue;
+        bool? admissionOpen = null;
+        DateTime? lastAdmissionLogAt = null;
+        RunnerClaimHoldDto? claimHold = null;
+
+        (HostResourceAdmissionDecision Decision, HostTelemetrySample? Sample) CheckCodingCapacity(
+            int occupied, bool sustainedLoad = false)
+        {
+            var quota = AdmissionRoleQuotaProbe?.Invoke() ?? roleBudgetProbe.ReadRoleQuotaCores();
+            var disk = AdmissionDiskProbe?.Invoke() ?? diskAdmission.Observe();
+            var sample = TakeTelemetry(force: true);
+            var envelope = AdmissionEnvelopeProbe?.Invoke() ?? WorkerResourceEnvelope.FromOptions(_options);
+            var now = AdmissionClock.GetUtcNow().UtcDateTime;
+            var decision = HostAdmissionPolicy.DecideResources(
+                sample, occupied + interactiveChat.HeavyCount, _client.HostMaxParallelism,
+                loadGate.Threshold, envelope, quota, disk, isReview: false, now,
+                declaredReviewSlots: _options.HostReviewSlots);
+            if (sustainedLoad && decision.HoldCode is null)
+                decision = new(0, $"Sustained load gate closed at the {loadGate.Threshold:0.00} load/core threshold.",
+                    decision.LoadPerCore, HoldCode: "host-load-gate");
+
+            if (decision.HoldCode != claimHold?.Code)
+                nextCapabilityAdvertisement = DateTime.MinValue;
+            claimHold = decision.HoldCode is { } code
+                ? new(code, decision.Reason, claimHold?.Code == code ? claimHold.Since : now, now)
+                : null;
+            if (admissionOpen != decision.Admitted ||
+                (!decision.Admitted && now - lastAdmissionLogAt >= TimeSpan.FromMinutes(5)))
+            {
+                admissionOpen = decision.Admitted;
+                lastAdmissionLogAt = now;
+                _log($"coding slot admission {(decision.Admitted ? "open" : "closed")}, " +
+                     $"{decision.Reason}, occupiedSlots={occupied}");
+            }
+            return (decision, sample);
+        }
+
+        CheckCodingCapacity(OccupiedCodingSlots(), lastLoadDecision?.Throttle == true);
         await CapabilityAdvertisementRecovery.ExecuteAsync(
             "capability advertisement",
             async ct =>
@@ -505,7 +546,8 @@ public sealed class RemoteRunnerDaemon
                         postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
                         postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
                     RunnerCapabilityProbe.Telemetry(latestTelemetry, salvageStore: salvage?.Current,
-                        claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
+                        claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current,
+                        claimHold: claimHold),
                     capabilityGeneration,
                     ct);
             },
@@ -554,35 +596,10 @@ public sealed class RemoteRunnerDaemon
             _client,
             state,
             _log);
-        var nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
+        nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
         var consecutiveFaults = 0;
         var cliUpdateAttempted = false;
         var codingOccupancy = OccupiedCodingSlots();
-        var interactiveChat = new InteractiveChatAdmission(_options, _client, _log);
-        var roleBudgetProbe = new ReviewPlaneBudgetProbe();
-        var diskAdmission = new RunnerDiskAdmission(_options);
-        bool? admissionOpen = null;
-
-        (HostResourceAdmissionDecision Decision, HostTelemetrySample? Sample) CheckCodingCapacity(
-            int occupied, bool logTransition = true)
-        {
-            var quota = AdmissionRoleQuotaProbe?.Invoke() ?? roleBudgetProbe.ReadRoleQuotaCores();
-            var disk = AdmissionDiskProbe?.Invoke() ?? diskAdmission.Observe();
-            var sample = TakeTelemetry(force: true);
-            var envelope = AdmissionEnvelopeProbe?.Invoke() ?? WorkerResourceEnvelope.FromOptions(_options);
-            var decision = HostAdmissionPolicy.DecideResources(
-                sample, occupied + interactiveChat.HeavyCount, _client.HostMaxParallelism,
-                loadGate.Threshold, envelope,
-                quota, disk, isReview: false, AdmissionClock.GetUtcNow().UtcDateTime);
-            if (logTransition && admissionOpen != decision.Admitted)
-            {
-                admissionOpen = decision.Admitted;
-                _log($"coding slot admission {(decision.Admitted ? "open" : "closed")}, " +
-                     $"{decision.Reason}, occupiedSlots={occupied}");
-            }
-            return (decision, sample);
-        }
-
         var interactivePoll = interactiveChat.PollAsync(auxiliaryStop.Token);
         using var postMergeStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         var postMergePoll = _options.Role == "coding" && _options.PostMergeEnabled && envelopeAvailable
@@ -761,7 +778,8 @@ public sealed class RemoteRunnerDaemon
                                 postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
                                 postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
                             RunnerCapabilityProbe.Telemetry(capabilityTelemetry, salvageStore: salvage?.Current,
-                                claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
+                                claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current,
+                                claimHold: claimHold),
                             generation,
                             ct),
                         async ct =>
@@ -790,6 +808,8 @@ public sealed class RemoteRunnerDaemon
                 lastLoadDecision = loadDecision;
                 if (loadDecision.EmitEvent || loadDecision.EmitOpenEvent)
                 {
+                    if (!draining)
+                        CheckCodingCapacity(OccupiedCodingSlots(), loadDecision.Throttle);
                     var generation = ++capabilityGeneration;
                     await CapabilityAdvertisementRecovery.ExecuteAsync(
                         "claim load gate transition",
@@ -801,7 +821,8 @@ public sealed class RemoteRunnerDaemon
                                 postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
                                 postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
                             RunnerCapabilityProbe.Telemetry(latestTelemetry, salvageStore: salvage?.Current,
-                                claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
+                                claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current,
+                                claimHold: claimHold),
                             generation, ct),
                         async ct => { _ = await RegisterAsync(ct); },
                         connectivity, () => active.Count, _options.PollSeconds,
@@ -810,6 +831,10 @@ public sealed class RemoteRunnerDaemon
                 }
                 if (loadDecision.EmitEvent)
                 {
+                    _log(
+                        $"claim-load-gate closed loadPerCore={loadDecision.LoadPerCore:0.00} " +
+                        $"threshold={loadGate.Threshold:0.00} source={loadGateThresholdSource} " +
+                        $"sustainedSeconds={loadDecision.SustainedFor.TotalSeconds:0} activeSlots={active.Count}");
                     inventory.Report(new RunnerInvariantReport(
                         $"inv_{Guid.NewGuid():N}",
                         "load-invariant",
@@ -830,7 +855,7 @@ public sealed class RemoteRunnerDaemon
                 {
                     var occupied = OccupiedCodingSlots();
                     var available = draining ? 0
-                        : CheckCodingCapacity(occupied, logTransition: false).Decision.AvailableSlots;
+                        : CheckCodingCapacity(occupied, loadDecision.Throttle).Decision.AvailableSlots;
                     var report = hostJournal.PrepareReport(
                         _options.RunnerId,
                         _options.Hostname,
@@ -868,7 +893,7 @@ public sealed class RemoteRunnerDaemon
                         InteractiveChatAdmission.FreeCodingSlots(
                             _client.HostMaxParallelism, OccupiedCodingSlots(),
                             interactiveChat.HeavyCount) - hostJournal.QueuedCount);
-                    if (!draining && availableQueueSlots > 0)
+                    if (!draining && !loadDecision.Throttle && availableQueueSlots > 0)
                     {
                         var reserved = hostJournal.Snapshot();
                         var offerable = hostReport.AvailableWork.Where(permit =>
@@ -928,12 +953,9 @@ public sealed class RemoteRunnerDaemon
                 // host-local admission decision.
                 if (loadDecision.Throttle && !(draining && hostJournal.QueuedCount > 0))
                 {
-                    _log(
-                        $"claim-load-gate closed loadPerCore={loadDecision.LoadPerCore:0.00} " +
-                        $"threshold={loadGate.Threshold:0.00} source={loadGateThresholdSource} " +
-                        $"sustainedSeconds={loadDecision.SustainedFor.TotalSeconds:0} activeSlots={active.Count}");
                     if (!_client.UsesHostOrchestrator)
                     {
+                        CheckCodingCapacity(OccupiedCodingSlots(), sustainedLoad: true);
                         var inventorySnapshot = inventory.Snapshot();
                         var response = await _client.ClaimAsync(new RunnerClaimRequest(
                             _options.RunnerId, _options.RunnerName, _options.Hostname,

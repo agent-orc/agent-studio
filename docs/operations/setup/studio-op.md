@@ -524,7 +524,7 @@ The existing advanced operator commands remain available:
 | `brief <card> [--file <f>]` | `GET /api/tasks/{card}`; with `--file` also `GET /api/attempts/tasks/{card}`, `.../attention`, `PUT /api/tasks/{card}/files/prompt.md` | Prints the brief; `--file` replaces it (up to 256 KB) and prints a short diff. `run-live` (6) while a run is live. |
 | `delete <card> --yes [--reason <text>]` | `GET /api/tasks/{card}`, `GET /api/attempts/tasks/{card}`, `.../attention`, `DELETE /api/tasks/{card}` | Drafts that never started only. `data.delete`, `second-factor` by default: prints the confirmation link and exits 12; with `--wait` it waits for the Owner and repeats the request. |
 | `summary <card> <text>` | `.../attention`, `PUT /api/tasks/{card}/summary` | The short summary, at most 1,000 characters; Studio refuses it while a run is live (`task-running`, 6). |
-| `capacity` | `GET /api/operator/capacity` | |
+| `capacity` | `GET /api/operator/capacity` | Includes current claim holds with executor, code, reason and start time for readers with workspace-wide access. |
 | `backups` | `GET /api/operator/backups` | Installation backup state and warnings (AGT-3574); the off-host target and key fingerprints are shown only with installation-wide operate permission, and host paths in error text read `<path>` without it (AGT-3737). |
 | `security [--soon]` | `GET /api/security/posture` | Read only. The installation security view ranked by severity; `--soon` lists only what needs action within 14 days, in the text and the `--json` findings (`soonOnly: true`; the summary keeps the installation-wide counts). Needs `security.posture.read`, which the `operator-agent` role holds. |
 | `routing` | `GET /api/model-selection/policy`, `GET /api/operator/capacity` | Central model selection policy and pins. |
@@ -548,7 +548,7 @@ The existing advanced operator commands remain available:
 | `deploy plan --target-version <v> [--window <minutes>] [--operator-request <file.json>]` | `POST /api/operator/deploy/plan` | Ordered, expiring plan: drain, Task Server, readiness, Engine, hosts. An `--operator-request` file that is not valid JSON exits 2 (`invalid-json`) before any request. |
 | `hosts` | `GET /api/clients`, `GET /api/operator/coding-capacity`, [`GET /api/operator/hosts`](../operator-api.md#runner-hosts) | Every runner identity in one block; see [Runner hosts](#runner-hosts). |
 | `host drain <runner>` | `GET /api/clients`, `POST /api/clients/{id}/drain` | `host.drain` (T1): the runner identity claims no new run or review; running work finishes. |
-| `host status <runner>` | `GET /api/clients`, `GET /api/clients/{id}/drain-status` | `draining`, `drained` and the leased attempts it still runs. |
+| `host status <runner>` | `GET /api/clients`, `GET /api/clients/{id}/drain-status` | Shows drain state and active leases. A current claim hold adds its code, reason and start time and shows `held` when the runner is outside a drain. |
 | `host resume <runner>` | `GET /api/clients`, `POST /api/clients/{id}/resume` | `host.resume` (T1): lifts the drain. A drain that ends in retirement stays. |
 | `host set <runner> --load-threshold <x>\|default` | `GET /api/clients`, `PUT /api/clients/{id}/runner-capacity` | The central claim load threshold; see [Runner hosts](#runner-hosts). Needs `workspace.settings.write`, the permission of the slots. |
 | `host reprobe <runner> (--capability <key> \| --cli <name>)` | `GET /api/clients`, `POST /api/clients/{id}/capabilities/reprobe` | `host.inspect` (T0): the runner re-probes one capability on its next claim answer. `--cli claude` means `provider-auth:claude`. |
@@ -580,7 +580,7 @@ central-coding runner_example coding, admitting, heartbeat 2026-12-06T23:59:40Z 
 ```
 
 - The first line holds the name, id, kind (`coding`, `review`, `gate`,
-  `integration` or `post`), mode (`admitting`, `drained since`, `retiring`) and
+  `integration` or `post`), mode (`admitting`, `held since`, `drained since`, `retiring`) and
   the last heartbeat of the current instance.
 - `slots` comes from the coding capacity read for coding runners: used and
   configured slots, the bootstrap value (`RUNNER_MAX_PARALLELISM`) and the

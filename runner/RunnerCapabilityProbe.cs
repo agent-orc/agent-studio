@@ -434,9 +434,12 @@ internal static class RunnerCapabilityProbe
         ReviewPlaneBudgetDto? reviewPlane = null,
         SalvageStoreDto? salvageStore = null,
         ClaimLoadGateDto? claimLoadGate = null,
-        OneShotClaimRouteConditionDto? oneShotClaimRoute = null)
+        OneShotClaimRouteConditionDto? oneShotClaimRoute = null,
+        RunnerClaimHoldDto? claimHold = null)
         => sample is null
-            ? null
+            ? claimHold is null ? null : new HostTelemetrySnapshotDto(claimHold.ObservedAt,
+                null, null, null, null, null, null, null, null, null, null, 0,
+                claimLoadGate?.ActiveSlots ?? 0, ClaimLoadGate: claimLoadGate, ClaimHold: claimHold)
             : new HostTelemetrySnapshotDto(
                 sample.Timestamp,
                 sample.CpuPercent,
@@ -477,7 +480,8 @@ internal static class RunnerCapabilityProbe
                 MemoryAvailableBytes: sample.MemoryAvailableBytes,
                 CpuPressureAvg10: sample.CpuPressureAvg10,
                 MemoryPressureAvg10: sample.MemoryPressureAvg10,
-                IoPressureAvg10: sample.IoPressureAvg10);
+                IoPressureAvg10: sample.IoPressureAvg10,
+                ClaimHold: claimHold);
 
     /// <summary>A missing Docker daemon leaves the optional inventory absent for older hosts.</summary>
     public static async Task<IReadOnlyList<HostContainerSummaryDto>?> ContainersAsync(CancellationToken ct)

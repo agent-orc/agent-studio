@@ -443,11 +443,13 @@ export const COMMANDS = {
   },
 
   capacity: {
-    summary: 'Quota per CLI, active fallbacks, cards waiting on quota and routing pins.',
+    summary: 'Claim holds, quota per CLI, active fallbacks, cards waiting on quota and routing pins.',
     spec: {},
     async run(ctx) {
       const capacity = await ctx.client.request('GET', '/api/operator/capacity');
       return { data: capacity, text: lines(
+        (capacity.pressure?.hosts ?? []).filter(host => host.claimHold).map(({ executorId, claimHold }) =>
+          `claim hold ${executorId} ${claimHold.code} since ${claimHold.since ?? claimHold.observedAt}: ${claimHold.reason}`),
         (capacity.quota ?? []).map(item =>
           `quota ${item.cliType}: ${item.exhausted ? 'EXHAUSTED' : 'available'}${item.fresh ? '' : ' (cached, not fresh)'}`),
         (capacity.activeFallbacks ?? []).map(item =>
