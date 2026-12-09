@@ -8545,14 +8545,6 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         return latest.Kind == ReviewDecisionKind.OperatorRequeue;
     }
 
-    private static string TailLines(string text, int n)
-    {
-        if (string.IsNullOrEmpty(text) || n <= 0) return string.Empty;
-        var lines = text.Split('\n');
-        if (lines.Length <= n) return text;
-        return string.Join('\n', lines[^n..]);
-    }
-
     private static string Truncate(string s, int max)
     {
         if (string.IsNullOrEmpty(s) || s.Length <= max) return s;
