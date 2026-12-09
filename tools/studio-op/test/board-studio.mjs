@@ -28,7 +28,10 @@ export async function boardStudio(t) {
   const revisions = new Map();
   const leases = new Set();
   const state = { cards, requests, ignoreReorder: false, refuse: null, stale: false, blocked: true, boardReads: 0, mutateAfterBaseline: false, red: false, watcher: false, heartbeatSeconds: 30, loseWatcher: false,
-    loseCreateAnswers: 0, failCreates: 0, heartbeats: [], boardFailures: [] };
+    runs: new Map(), claimOnAttention: null, ignoreClear: false,
+    loseCreateAnswers: 0, failCreates: 0, heartbeats: [], boardFailures: [],
+    // 'id-only' is a Studio before AGT-4742; 'keyed' also answers the card's taskKey. warming: 202 answers of the card detail.
+    createAnswer: 'id-only', warming: 0, refuseRoute: false };
   const refusal = 'Completion refused: ' + 'The delivery has not reached the integration branch. '.repeat(20) + 'Final refusal detail.';
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -41,6 +44,7 @@ export async function boardStudio(t) {
     if (req.headers.authorization !== `Bearer ${token}`) return send(401, { error: 'unauthenticated' });
     const routeRequests = '/api/projects/Demo/operator-admission/route-change/requests';
     if (route === routeRequests && req.method === 'POST') {
+      if (state.refuseRoute) return send(409, { error: 'host-route-unsupported' });
       routePreview = {
         request: { id: 'preview-1', target: body.target, expiresAt: '2026-11-28T00:00:00Z',
           route: { cli: body.cli, model: body.model, thinking: body.thinking, pin: body.pin },
@@ -57,6 +61,11 @@ export async function boardStudio(t) {
         ? send(200, { status: 'applied' }) : send(403, { code: 'approval-required', approvalId: 'approval-1' });
     if (route === '/api/watch-paths') return send(200, [{ name: 'Demo', path: '/resolved/demo', rootPath: '/wrong/repository' }]);
     if (route === '/api/tasks/archive') return send(200, { total: 12, items: [] });
+    const attemptPath = '/api/attempts/tasks/';
+    if (route.startsWith(attemptPath) && req.method === 'GET') {
+      const currentRunAttempt = state.runs.get(decodeURIComponent(route.slice(attemptPath.length))) ?? null;
+      return send(200, { currentRunAttempt, runAttempts: currentRunAttempt ? [currentRunAttempt] : [] });
+    }
     if (route === '/api/tasks/grouped') {
       // Scripted failed board reads: a status code, 202 meaning the index still warms.
       const failed = state.boardFailures.shift();
@@ -141,8 +150,8 @@ export async function boardStudio(t) {
       cards.set(key, card);
       // A timed-out POST: Studio created the card, but its answer never arrives.
       if (state.loseCreateAnswers > 0) { state.loseCreateAnswers--; return req.socket.destroy(); }
-      // The live create route answers { id, routing } without the key (AGT-4734).
-      return send(200, { id: card.id, routing: null });
+      // A Studio before AGT-4742 answers { id, routing } without the key (AGT-4734).
+      return send(200, state.createAnswer === 'keyed' ? { id: card.id, taskKey: key, routing: null } : { id: card.id, routing: null });
     }
     const match = route.match(/^\/api\/tasks\/([^/]+)(\/.*)?$/);
     if (match) {
@@ -151,20 +160,29 @@ export async function boardStudio(t) {
       const card = cards.get(key);
       const suffix = match[2] ?? '';
       if (!card) return send(404, { error: 'not-found' });
+      if (req.method === 'GET' && !suffix && state.warming > 0) { state.warming--; return send(202, { reason: 'task-index-warming' }); }
       if (req.method === 'GET' && !suffix) return send(200, { info: card });
       if (req.method === 'GET' && suffix === '/review-projection') return send(200, reviewProjection());
       const revision = revisions.get(key) ?? 1;
       if (suffix === '/attention') {
         if (state.refuse === 'attention') return send(409, { error: 'attention-held', holder: 'owner' });
+        if (state.claimOnAttention === key) card.state = '3-progress';
         leases.add(key);
         return send(200, { lease: { holder: 'fake-operator' }, revision: `"${revision}"` });
       }
       if (!leases.has(key)) return send(409, { error: 'attention-lease-required' });
       if (!req.headers['if-match']) return send(428, { error: 'card-revision-required' });
-      if (state.stale || req.headers['if-match'] !== `"${revision}"`) return send(412, { error: 'stale-card-revision' });
+      if (state.stale === true || state.stale === key || req.headers['if-match'] !== `"${revision}"`)
+        return send(412, { error: 'stale-card-revision' });
+      if (suffix === '/move' && body.expectedSourceState && body.expectedSourceState !== card.state)
+        return send(409, { error: 'lane-changed', message: `The card left ${body.expectedSourceState}.`, state: card.state });
       if (state.refuse === key && suffix === '/move') return send(409, { error: refusal, context: 'integration' });
       revisions.set(key, revision + 1);
       leases.delete(key);
+      if (suffix === '/dispatch-rejection' && req.method === 'DELETE') {
+        if (card.executionLocation && !state.ignoreClear) card.executionLocation.lastRejection = null;
+        return send(200, { message: 'The refusal is cleared; the next dispatch tick offers the card again.' });
+      }
       if (suffix === '/move') {
         // Like the server, the slot applies only to a lane change.
         if (body.targetState === '2-ready' && body.targetIndex === 0 && card.state !== '2-ready') {
@@ -175,7 +193,8 @@ export async function boardStudio(t) {
       }
       if (suffix === '/continue') { card.state = '2-ready'; return send(202, { status: 'queued' }); }
       if (suffix === '/references') card.references = body;
-      if (suffix === '/model') card.model = body.model;
+      // Like SetJobModel, the model route also takes an explicit thinking level.
+      if (suffix === '/model') { card.model = body.model; if (body.thinkingLevel) card.thinkingLevel = body.thinkingLevel; }
       if (suffix === '/cli-type') card.cliType = body.cliType;
       if (suffix === '/thinking-level') card.thinkingLevel = body.thinkingLevel;
       return send(200, { updated: true, echoed: token });

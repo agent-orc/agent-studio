@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-taskboard.local/schemas/wiki-document-companion.schema.json",
+  "schemaVersion": "wiki-document-companion/v1",
+  "title": "Token economy guide",
+  "kind": "guide",
+  "owner": "cost-controller",
+  "contributors": [
+    "budget-steward"
+  ],
+  "source": {
+    "path": "docs/areas/token-economy/guide.md",
+    "type": "markdown",
+    "fingerprint": {
+      "algorithm": "sha256",
+      "hash": "99c9c2af957c776f76f2ccd2204971e22faa131ce8cca5dbc0d19b880c8c997c",
+      "sizeBytes": 11107,
+      "lineCount": 141,
+      "capturedAt": "2026-12-08T18:05:54.0000000Z"
+    }
+  }
+}

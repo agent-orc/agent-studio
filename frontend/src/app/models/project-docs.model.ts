@@ -167,6 +167,28 @@ export interface WikiTreeNode {
   classification?: WikiClassification | null;
   tags?: string[] | null;
   taggingStatus?: 'tagged' | 'tags-proposed' | null;
+  /** Kind, owner and contributors (pages only, AGT-4786). */
+  stewardship?: WikiPageStewardship | null;
+}
+
+/** The five document kinds the document board and the Wiki share (Owner decision E16). */
+export type WikiDocumentKind = 'plan' | 'decision' | 'research' | 'guide' | 'story';
+
+/** Where a page's kind or owner comes from. */
+export type WikiStewardshipSource = 'sidecar' | 'dossier' | 'folder-rule' | 'default';
+
+/**
+ * Kind, owner and contributors of one Wiki page (AGT-4786): the Dossier
+ * descriptor first for an entry page, then the `.meta.json` sidecar, then the
+ * folder rules of `docs/app/wiki-page-rules.json`.
+ */
+export interface WikiPageStewardship {
+  kind: WikiDocumentKind | null;
+  kindSource: WikiStewardshipSource | null;
+  owner: string | null;
+  ownerTitle?: string | null;
+  ownerSource: WikiStewardshipSource | null;
+  contributors: string[];
 }
 
 /** The physical docs/ folder tree backing the wiki navigation. */
@@ -213,7 +235,38 @@ export interface WikiRevisionContent {
   content: string;
 }
 
-export type WorkbenchStatus = 'active' | 'decision-pending' | 'decided' | 'documented' | 'archived' | 'invalid';
+export type WorkbenchStatus = 'draft' | 'active' | 'decision-pending' | 'decided' | 'documented' | 'archived' | 'invalid';
+
+/** The five board columns every document state belongs to (Owner decision E14). */
+export type DocumentColumn = 'draft' | 'proposed' | 'in-delivery' | 'current' | 'archived';
+
+/** One state of a document kind, served by the backend map with its labels. */
+export interface DocumentStateOption {
+  state: string;
+  label: string;
+  column: DocumentColumn;
+  columnLabel: string;
+}
+
+export interface MoveDocumentStateRequest {
+  state: string;
+  reason: string;
+  actor: string;
+}
+
+export interface DocumentStateResult {
+  success: boolean;
+  errorCode: string | null;
+  error: string | null;
+  workbenchId: string;
+  kind: string | null;
+  state: string | null;
+  status: string | null;
+  owner: string | null;
+  contributors: string[];
+  revision: string | null;
+  idempotent: boolean;
+}
 export type WorkbenchDecisionStage = 'prepared' | 'pending' | 'failed' | 'succeeded' | 'archived';
 export type ArticlePattern = 'ui' | 'concept';
 export type WorkbenchReviewVerdict = 'current' | 'partially-superseded' | 'superseded' | 'historical';
@@ -399,6 +452,47 @@ export interface ConfirmWorkbenchDecisionRequest {
   confirmed: true;
 }
 
+export interface DocumentDecisionEntry {
+  id: string;
+  decisionId?: string | null;
+  title: string;
+  question?: string | null;
+  options: Record<string, string>;
+  optionNotes?: string | null;
+  recommended?: string | null;
+  recommendation?: string | null;
+  rationale?: string | null;
+  status: 'open' | 'assumed' | 'decided' | 'superseded';
+  assumedOption?: string | null;
+  selectedOption?: string | null;
+  confirmedBy?: string | null;
+  supersedes?: string | null;
+  supersededBy?: string | null;
+  resolution?: string | null;
+  history?: {
+    state: string;
+    editedBy?: string;
+    editedAt?: string;
+    note?: string;
+    card?: string;
+    cards?: string[];
+    changes?: Record<string, unknown>;
+  }[] | null;
+}
+
+export interface DocumentDecisionChange {
+  action: 'confirm-assumed' | 'decide' | 'edit' | 'reopen' | 'supersede';
+  decisionId?: string;
+  decisionIds?: string[];
+  option?: string;
+  reason?: string;
+  title?: string;
+  question?: string;
+  options?: Record<string, string>;
+  rationale?: string;
+  replacementId?: string;
+}
+
 export interface WorkbenchListItem {
   id: string;
   /** Stable project-scoped reference key. Null for legacy entries or a read-only source awaiting checkout backfill. */
@@ -406,6 +500,8 @@ export interface WorkbenchListItem {
   title: string;
   summary: string;
   status: WorkbenchStatus;
+  /** How the entrypoint renders: an HTML page in the sandboxed frame, or Markdown through the wiki renderer. */
+  entryFormat?: 'html' | 'markdown';
   phase: 'shaping' | 'testing' | 'decision-ready' | null;
   updatedAtUtc: string;
   createdAtUtc?: string | null;
@@ -430,6 +526,9 @@ export interface WorkbenchListItem {
   decisionStage?: WorkbenchDecisionStage | null;
   /** Dossier-level gate count until inline decision points extend it. */
   openDecisionCount?: number;
+  assumedDecisionCount?: number;
+  decisionEntries?: DocumentDecisionEntry[] | null;
+  decisionRevision?: string | null;
   /** Operator choices recorded before concept acceptance. */
   recordedResponses?: WorkbenchDecisionResponse[];
   documentation?: WorkbenchDocumentationProjection | null;
@@ -437,6 +536,26 @@ export interface WorkbenchListItem {
   review?: WorkbenchReview | null;
   /** Server-derived from the configured age threshold and related-card completion. */
   reviewDue?: boolean;
+  /** Document kind (plan, decision, research, guide, story, backend/Policies/dossier-kinds.v1.json) and its label; null when unset. */
+  kind?: string | null;
+  kindLabel?: string | null;
+  /** The stored state in the kind's vocabulary, its product label, and its board column. */
+  state?: string | null;
+  stateLabel?: string | null;
+  column?: DocumentColumn | null;
+  columnLabel?: string | null;
+  /** What cards, decisions and review suggest; a hint, never written. */
+  derivedState?: string | null;
+  derivedStateLabel?: string | null;
+  derivedColumn?: DocumentColumn | null;
+  derivedReason?: string | null;
+  /** True when stored and derived state differ: the Studio shows `check`. */
+  stateCheck?: boolean;
+  /** Owner persona id and title, and the contributor personas. */
+  owner?: string | null;
+  ownerTitle?: string | null;
+  contributors?: string[];
+  contributorTitles?: string[];
 }
 
 export interface RecordWorkbenchReviewRequest {
@@ -502,12 +621,21 @@ export interface WorkbenchOverviewItem {
   workbench: WorkbenchListItem;
 }
 
+export interface DocumentKindDefinition {
+  id: string;
+  label: string;
+  states: DocumentStateOption[];
+}
+
 export interface WorkbenchOverview {
   projectName: string | null;
   count: number;
   currentCount: number;
   historyCount: number;
   items: WorkbenchOverviewItem[];
+  columns?: { id: DocumentColumn; label: string }[];
+  kinds?: DocumentKindDefinition[];
+  unsetKindStates?: DocumentStateOption[];
 }
 
 export type WorkbenchHubEventType =
@@ -540,6 +668,8 @@ export interface WorkbenchDocument {
   revisionRound?: WorkbenchRevisionRound | null;
   /** Whether Create implementation cards can work for this Dossier (AGT-3875). */
   promotion?: WorkbenchPromotion | null;
+  /** The states the document's kind allows, for the state menu. */
+  states?: DocumentStateOption[] | null;
 }
 
 /** Why a Dossier cannot promote implementation cards; null reason when it can. */
@@ -788,6 +918,8 @@ export interface WikiFolderChild {
   classification?: WikiClassification | null;
   /** Observed agent reads (pages only). */
   agentReads?: WikiAgentReads | null;
+  /** Kind, owner and contributors (pages only, AGT-4786). */
+  stewardship?: WikiPageStewardship | null;
 }
 
 /** Overview of one wiki folder: its path, display name, and direct children. */

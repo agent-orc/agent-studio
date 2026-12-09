@@ -65,6 +65,7 @@ export type HostRampStrategy = 'conservative' | 'balanced' | 'aggressive';
  */
 export interface RuntimeCapacitySettings {
   hostId: string;
+  physicalHostId?: string | null;
   maxParallelism: number;
   targetLoadPercent: number;
   rampStrategy: HostRampStrategy;
@@ -226,7 +227,7 @@ export interface RemoteHostCapabilityHealth {
   httpStatus?: number | null;
   request?: string | null;
   /** Typed provider condition. A ready transient state retains last-good admission. */
-  signal?: 'ok' | 'transient-auth-error' | 'rate-limited' | 'signed-out' | 'credentials-expiring' | 'binary-missing'
+  signal?: 'ok' | 'transient-auth-error' | 'rate-limited' | 'signed-out' | 'credentials-expiring' | 'binary-missing' | 'sign-in-expired' | 'interactive-sign-in-unsupported'
     | 'healthy' | 'indeterminate' | 'credential_invalid' | 'provider_incident' | 'quota_exhausted' | 'network_failure' | null;
   /** Negotiated credential-health-v2 fields. Older hosts omit them. */
   healthOutcome?: ProviderHealthOutcome | null;
@@ -280,6 +281,12 @@ export interface ClaimLoadGate {
   sustainedSeconds: number;
   since: string | null;
   activeSlots: number;
+  /** AGT-4234: why a closed gate is closed; absent from older runners means load. */
+  reason?: 'load' | 'memory-available' | 'memory-pressure' | null;
+  memoryAvailableBytes?: number | null;
+  minimumMemoryAvailableBytes?: number | null;
+  memoryPressureAvg10?: number | null;
+  maximumMemoryPressureAvg10?: number | null;
 }
 
 export interface ReviewPlaneBudget {

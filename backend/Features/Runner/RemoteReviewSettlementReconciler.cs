@@ -91,15 +91,16 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
 
     public async Task RunOnceAsync(CancellationToken ct = default)
     {
-        if (!OwnsReviewReport())
+        var ownsReviewReport = OwnsReviewReport();
+        if (!ownsReviewReport)
         {
-            await WriteMissingGradeEvidenceAsync(ct).ConfigureAwait(false);
+            await WriteMissingGradeEvidenceAsync(ownsReviewReport, ct).ConfigureAwait(false);
             return;
         }
+        Func<bool> passOwnsReviewReport = () => ownsReviewReport;
         foreach (var task in _scanner.ScanAllJobsWithArchive().Where(task => !task.Fixture))
         {
             ct.ThrowIfCancellationRequested();
-            if (!OwnsReviewReport()) return;
             if (TaskKeyOf(task) is not { } taskKey) continue;
             var generation = _authority.GetTaskProjection(taskKey).CurrentReviewAttempt?.AttemptId ?? string.Empty;
             var archived = string.Equals(task.State, TaskStates.Archive, StringComparison.Ordinal);
@@ -109,11 +110,9 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
             try
             {
                 BeforeReconcile?.Invoke();
-                status = Reconcile(task);
+                status = Reconcile(task, passOwnsReviewReport);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failure = ex; }
-            if (status == RemoteReviewSettlementReconcileStatus.DeferredOwnership) return;
-            if (!OwnsReviewReport()) return;
             if (archived && failure is null && status is RemoteReviewSettlementReconcileStatus.Complete
                     or RemoteReviewSettlementReconcileStatus.NoWork or RemoteReviewSettlementReconcileStatus.Repair)
                 _settledArchive[taskKey] = generation;
@@ -131,7 +130,7 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
         // AGT-3091: on 12.10.2026 the inline pass held every tick for 20.3
         // minutes behind two gates. A tick now starts a pass only when none is
         // running and never waits for it.
-        if (OwnsReviewReport()) StartResumePass(ct);
+        StartResumePass(ct);
     }
 
     private bool OwnsReviewReport()
@@ -195,20 +194,23 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
     /// accepted. It writes nothing else: no lane, timeline, pipeline step or
     /// journal state, so the engine keeps sole ownership of the transition.
     /// </summary>
-    internal async Task<int> WriteMissingGradeEvidenceAsync(CancellationToken ct = default)
+    internal Task<int> WriteMissingGradeEvidenceAsync(CancellationToken ct = default)
+        => WriteMissingGradeEvidenceAsync(OwnsReviewReport(), ct);
+
+    private async Task<int> WriteMissingGradeEvidenceAsync(bool ownsReviewReport, CancellationToken ct)
     {
+        if (ownsReviewReport) return 0;
         var written = 0;
         foreach (var task in _scanner.ScanAllJobsWithArchive().Where(task => !task.Fixture))
         {
             ct.ThrowIfCancellationRequested();
-            if (OwnsReviewReport()) break;
             if (TaskKeyOf(task) is not { } taskKey || string.IsNullOrWhiteSpace(task.FolderPath)) continue;
+            if (_gradeEvidenceChecked.TryGetValue(taskKey, out var checkedGeneration)
+                && checkedGeneration == _authority.GetCurrentReviewAttemptId(taskKey)) continue;
             var current = _authority.GetTaskProjection(taskKey).CurrentReviewAttempt;
             // A generation is checked once it has an accepted report; an
             // unreported one is checked again on the next tick.
             if (current?.Reports.Any(report => report.AuthorityStatus == AttemptWriteStatus.Accepted) != true) continue;
-            if (_gradeEvidenceChecked.TryGetValue(taskKey, out var checkedGeneration)
-                && checkedGeneration == current.AttemptId) continue;
             try
             {
                 written += await WriteMissingGradeFilesAsync(task, ct).ConfigureAwait(false);
@@ -254,8 +256,11 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
         => new[] { task.Key, task.TaskKey, task.Id }.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
 
     public RemoteReviewSettlementReconcileStatus Reconcile(TaskInfo task)
+        => Reconcile(task, OwnsReviewReport);
+
+    private RemoteReviewSettlementReconcileStatus Reconcile(TaskInfo task, Func<bool> ownsReviewReport)
     {
-        if (!OwnsReviewReport()) return RemoteReviewSettlementReconcileStatus.DeferredOwnership;
+        if (!ownsReviewReport()) return RemoteReviewSettlementReconcileStatus.DeferredOwnership;
         var taskKey = TaskKeyOf(task);
         if (taskKey is null) return RemoteReviewSettlementReconcileStatus.NoWork;
         var review = _authority.GetTaskProjection(taskKey).CurrentReviewAttempt;
@@ -313,7 +318,7 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
         if (review.Outcome == ReviewTerminalOutcome.DeliveryMergeConflict && task.State == TaskStates.AutoReview)
         {
             if (_targetMergeConflicts is null) return RemoteReviewSettlementReconcileStatus.Repair;
-            _targetMergeConflicts.ApplyAsync(task, review, entry, OwnsReviewReport, CancellationToken.None)
+            _targetMergeConflicts.ApplyAsync(task, review, entry, ownsReviewReport, CancellationToken.None)
                 .GetAwaiter().GetResult();
             task = _scanner.FindJob(task.Id, task.WatchPath) ?? task;
         }
@@ -324,9 +329,9 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
                 return RemoteReviewSettlementReconcileStatus.Repair;
             if (!RemoteReviewContinuationProjection.ApplyAsync(
                     task, entry, _scanner, _transitions, _mutations, _timeline, _logger,
-                    OwnsReviewReport,
+                    ownsReviewReport,
                     CancellationToken.None).GetAwaiter().GetResult())
-                return OwnsReviewReport()
+                return ownsReviewReport()
                     ? RemoteReviewSettlementReconcileStatus.Repair
                     : RemoteReviewSettlementReconcileStatus.DeferredOwnership;
             task = _scanner.FindJob(task.Id, task.WatchPath) ?? task;

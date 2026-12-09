@@ -16,7 +16,8 @@ export async function installTagUiFixture(page: Page): Promise<void> {
   const dossier = { id: TAG_DOSSIER_ID, key: 'TAG-W1', title: 'Runner contract', summary: 'Execution terms and decisions.',
     status: 'active', phase: 'testing', updatedAtUtc: '2026-09-25T12:00:00Z',
     entryPath: 'docs/runner-contract/index.html', valid: true, error: null, sourceTaskKeys: [], relatedTaskKeys: [],
-    tags: ['execution-and-runner'], openDecisionCount: 0, pattern: 'concept' };
+    tags: ['execution-and-runner'], openDecisionCount: 0, pattern: 'concept',
+    state: 'in-delivery', stateLabel: 'In delivery', column: 'in-delivery' };
   const card = { id: 'runner-card', taskKey: '/repo::runner-card', title: 'Document the runner contract', state: '2-ready',
     order: 1, agent: 'claude', cliType: 'claude', projectName: TAG_PROJECT, watchPath: '/repo',
     folderPath: '/repo/tasks/2-ready/runner-card', createdAt: '2026-09-25T12:00:00Z', lastActivity: '2026-09-25T12:00:00Z',

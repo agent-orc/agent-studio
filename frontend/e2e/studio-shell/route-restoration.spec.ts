@@ -23,6 +23,9 @@ const WORKBENCH = {
   summary: 'Deep-link restoration proof.',
   status: 'active',
   phase: 'testing',
+  state: 'in-delivery',
+  stateLabel: 'In delivery',
+  column: 'in-delivery',
   updatedAtUtc: '2026-07-24T10:00:00Z',
   entryPath: 'docs/concepts/route-lab.html',
   valid: true,
@@ -330,6 +333,9 @@ async function stubRouteData(page: Page): Promise<void> {
           summary: 'Deep-link restoration proof.',
           status: 'active',
           phase: 'testing',
+          state: 'in-delivery',
+          stateLabel: 'In delivery',
+          column: 'in-delivery',
           updatedAtUtc: '2026-07-24T10:00:00Z',
           entryPath: 'docs/concepts/route-lab.html',
           valid: true,
@@ -533,7 +539,7 @@ test.describe('Studio route restoration', () => {
     await expect(workbenchesRow).not.toHaveAttribute('aria-current', 'page');
     await expect(activeWorkbench).toHaveAttribute('aria-current', 'page');
     await expect(activeWorkbench).toBeInViewport();
-    await expect(activeWorkbench).toHaveAttribute('aria-label', /testing/);
+    await expect(activeWorkbench).toHaveAttribute('aria-label', /In delivery/);
     await expect(activeWorkbench).not.toContainText(/updated|today|\d+d/);
     await activeWorkbench.hover();
     await expect(page.getByTestId(`studio-explorer-workbench-tooltip-${PROJECT}-route-lab`))
@@ -567,6 +573,9 @@ test.describe('Studio route restoration', () => {
       summary: 'Tracks implementation through its documented outcome.',
       status: 'decided',
       phase: 'decision-ready',
+      state: 'in-delivery',
+      stateLabel: 'In delivery',
+      column: 'in-delivery',
       updatedAtUtc: '2026-08-09T10:00:00Z',
       entryPath: 'docs/concepts/route-lab.html',
       valid: true,
@@ -630,6 +639,9 @@ test.describe('Studio route restoration', () => {
       summary: 'Tracks implementation through its documented outcome.',
       status: 'decided',
       phase: 'decision-ready',
+      state: 'in-delivery',
+      stateLabel: 'In delivery',
+      column: 'in-delivery',
       updatedAtUtc: '2026-08-09T10:00:00Z',
       entryPath: 'docs/concepts/route-lab.html',
       valid: true,

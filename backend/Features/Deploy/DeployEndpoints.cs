@@ -60,6 +60,28 @@ public static class DeployEndpoints
             string releaseId, string cardKey, ReleaseNoteEditRequest request, DeployService deploy) =>
             Respond(deploy.EditNote(projectName, releaseId, cardKey, request, Actor(context, projectName))));
 
+        // AGT-4788 (Owner decision E18): what shipped per release, and the CHANGELOG.md
+        // section generated from it. Reads only; the commit comparison runs off the request.
+        project.MapGet("/release-pages", (string projectName, ReleasePageService pages) =>
+            pages.List(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
+
+        project.MapGet("/release-pages/{version}", (string projectName, string version, ReleasePageService pages) =>
+            pages.Page(projectName, version) is { } value
+                ? Results.Ok(value) : Results.NotFound(new { error = $"Unknown release '{version}'." }));
+
+        // format=markdown answers the section as text, or 202 with the JSON body while the comparison runs.
+        project.MapGet("/release-pages/{version}/changelog", (string projectName, string version, string? format,
+            ReleasePageService pages) =>
+            pages.Changelog(projectName, version) is not { } value
+                ? Results.NotFound(new { error = $"Unknown release '{version}'." })
+                : format != "markdown" ? Results.Ok(value)
+                : value.Markdown is null ? Results.Json(value, statusCode: StatusCodes.Status202Accepted)
+                : Results.Text(value.Markdown, "text/markdown; charset=utf-8"));
+
+        project.MapGet("/changelog", (string projectName, ReleasePageService pages) =>
+            pages.ChangelogFile(projectName) is { } value
+                ? Results.Ok(value) : Results.NotFound(new { error = $"Project '{projectName}' has no CHANGELOG.md." }));
+
         // F14: unbound or missing secrets per environment, before a run is queued.
         project.MapGet("/secret-readiness", async (string projectName, string? releaseId, DeploySecretReadiness readiness,
             CancellationToken ct) => await readiness.ReadAsync(projectName, releaseId, ct) is { } value

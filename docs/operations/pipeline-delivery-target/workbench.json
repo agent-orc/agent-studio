@@ -5,6 +5,8 @@
   "summary": "Updates the target picture after Robert\u0027s request of 20 October 2026. Tests: per card only build, affected tests and fast checks; after merge, window checks and a nightly full suite on develop; the full suite once on the release candidate before delivery, optional per project; red develop is attributed and repaired by revert or fix forward, and holds releases, not merges. Delivery lanes: a Delivery section after Done \u0026 Decide with one column per declared environment, landed and waiting cards projected from releases, deploy runs and CardsSinceLastDeploy (AGT-3201), cards keep their lane state; no Dev environment exists today. Central API: the Task Server serves card state, board and artefacts, derived diffs, history and blame replace request-time git, host object caches replace gate bundles, the workspace repository becomes an export. Ten decisions D1 to D10 with recommendations and thirteen implementation cards.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",

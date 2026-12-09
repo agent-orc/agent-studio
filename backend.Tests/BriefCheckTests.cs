@@ -84,6 +84,107 @@ public sealed class BriefCheckTests : IDisposable
     }
 
     [Fact]
+    public void First_entry_from_backlog_checks_a_new_card()
+    {
+        var h = Build(PassReply);
+        var id = h.Create(TaskStates.Backlog, creationSource: null);
+        Assert.Null(h.Card(id).BriefCheck);
+
+        Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.Ready, TimelineActors.Human("owner")).Status);
+
+        Assert.Equal(BriefCheckStatuses.Pending, h.Card(id).BriefCheck!.Status);
+        Assert.True(BriefCheckGate.Holds(h.Card(id)));
+    }
+
+    [Theory]
+    [InlineData(LaneChangeCauses.IntegrationRecovery, "AgentRoundRequired")]
+    [InlineData(LaneChangeCauses.QualityLoop, "code-quality")]
+    [InlineData(LaneChangeCauses.GateFailure, "gate-failure")]
+    [InlineData(LaneChangeCauses.ClaimEnvironmentRetry, "1/3")]
+    [InlineData(LaneChangeCauses.RunnerRequeue, "spawn-failure")]
+    [InlineData(LaneChangeCauses.LeaseRecovery, null)]
+    [InlineData(LaneChangeCauses.ReviewInfrastructure, null)]
+    [InlineData(LaneChangeCauses.AcceptanceIntegrationFailed, null)]
+    public void Excluded_moves_are_claimable_without_a_brief_check(string cause, string? detail)
+    {
+        var h = Build(PassReply);
+        // Even a card with no claim or check history bypasses the check for these causes.
+        var id = h.CreateInPreparation();
+
+        Assert.Equal(1, h.States.PromoteToReadyTop(id, WatchPath, TimelineActors.System,
+            transitionCause: cause, transitionDetail: detail));
+
+        var card = h.Card(id);
+        Assert.Equal(TaskStates.Ready, card.State);
+        Assert.Null(card.BriefCheck);
+        Assert.True(RemoteDispatchEligibility.IsAssignedAndRoutable(card, RemoteProject, "runner-1", null,
+            TaskReferenceIndex.Build([card])));
+        Assert.Empty(h.Service.Tick(CancellationToken.None));
+        Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.Progress).Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_continue_round_on_a_previously_claimed_card_skips_the_check(bool previouslyChecked)
+    {
+        var h = Build(PassReply);
+        h.Entry.SetWorkerRunning(previouslyChecked);
+        var id = h.CreateInPreparation();
+        Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.Ready).Status);
+        await h.TickAsync();
+        var previousCheck = h.Card(id).BriefCheck;
+        Assert.Equal(previouslyChecked ? BriefCheckStatuses.Pass : null, previousCheck?.Status);
+        Assert.Equal(MoveJobStatus.Success, h.States.MoveJob(id, TaskStates.Progress, WatchPath,
+            transitionCause: LaneChangeCauses.Claimed).Status);
+        Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.AutoReview).Status);
+        h.Entry.SetWorkerRunning(true);
+        Assert.True(h.Mutations.UpdateJobFile(id, "prompt.md", Brief + "\n- Continue with the export format.", WatchPath));
+
+        var position = h.States.PromoteToReadyTop(id, WatchPath,
+            transitionCause: LaneChangeCauses.ForOperatorMove(TaskStates.AutoReview, TaskStates.Ready),
+            transitionDetail: "follow-up-queued-project-busy");
+
+        Assert.Equal(1, position);
+        Assert.Equal(previousCheck?.Hash, h.Card(id).BriefCheck?.Hash);
+        Assert.Equal(previousCheck?.Status, h.Card(id).BriefCheck?.Status);
+        Assert.Empty(h.Service.Tick(CancellationToken.None));
+        Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.Progress).Status);
+    }
+
+    [Theory]
+    [InlineData("human:owner")]
+    [InlineData("operator-agent:ops/session:1")]
+    public async Task An_edited_brief_from_preparation_is_rechecked_when_a_person_or_operator_moves_it(string actor)
+    {
+        var h = Build(PassReply);
+        var id = h.CreateInPreparation();
+        Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.Ready).Status);
+        await h.TickAsync();
+        var previousHash = h.Card(id).BriefCheck!.Hash;
+        Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.Preparation).Status);
+        Assert.True(h.Mutations.UpdateJobFile(id, "prompt.md", Brief + "\n- Export as CSV.", WatchPath,
+            TimelineActors.Human("owner")));
+
+        Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.Ready, TimelineActors.System).Status);
+        Assert.Equal(previousHash, h.Card(id).BriefCheck?.Hash);
+        Assert.Empty(h.Service.Tick(CancellationToken.None));
+
+        Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.Preparation).Status);
+        Assert.Equal(MoveJobStatus.Success, h.States.MoveJob(id, TaskStates.Ready, WatchPath, actor,
+            transitionCause: LaneChangeCauses.IntegrationRecovery).Status);
+        Assert.Equal(previousHash, h.Card(id).BriefCheck?.Hash);
+
+        Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.Preparation).Status);
+        Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.Ready, actor).Status);
+        Assert.Equal(BriefCheckStatuses.Pending, h.Card(id).BriefCheck!.Status);
+        Assert.NotEqual(previousHash, h.Card(id).BriefCheck?.Hash);
+        await h.TickAsync();
+        Assert.Equal(2, h.Model.Calls);
+        Assert.Equal(BriefCheckStatuses.Pass, h.Card(id).BriefCheck!.Status);
+    }
+
+    [Fact]
     public async Task Findings_return_the_card_to_preparation_with_the_findings()
     {
         var h = Build(FindingsReply);
@@ -146,7 +247,7 @@ public sealed class BriefCheckTests : IDisposable
 
         h.Move(id, TaskStates.Preparation);
         Assert.True(h.Mutations.UpdateJobFile(id, "prompt.md", Brief + "\n- The button has a label.", WatchPath));
-        h.Move(id, TaskStates.Ready);
+        h.Move(id, TaskStates.Ready, TimelineActors.Human("owner"));
         Assert.Equal(BriefCheckStatuses.Pending, h.Card(id).BriefCheck!.Status);
         await h.TickAsync();
         Assert.Equal(2, h.Model.Calls);
@@ -378,10 +479,27 @@ public sealed class BriefCheckTests : IDisposable
         var section = guide[guide.IndexOf("## System card builder", StringComparison.Ordinal)..];
         section = section[..section.IndexOf("\n## ", 5, StringComparison.Ordinal)];
         foreach (var source in CardBrief.SystemCreationSources)
+        {
             Assert.Contains($"`{source}`", section);
-        Assert.True(BriefCheckGate.IsExempt("deployment"));
+            Assert.True(BriefCheckGate.IsExempt(source), source);
+        }
         Assert.False(BriefCheckGate.IsExempt("human"));
         Assert.False(BriefCheckGate.IsExempt(null));
+    }
+
+    [Theory]
+    [InlineData("integration-conflict-repair:abc123", true)]
+    [InlineData("integration-conflict-repairX", false)]
+    [InlineData("operator-agent", false)]
+    public void Ready_creation_holds_only_cards_that_need_a_brief_check(string source, bool exempt)
+    {
+        var h = Build(FindingsReply);
+        var id = h.Create(TaskStates.Ready, source);
+        var card = h.Card(id);
+
+        Assert.Equal(exempt, BriefCheckGate.IsExempt(card.CreationSource));
+        Assert.Equal(exempt ? null : BriefCheckStatuses.Pending, card.BriefCheck?.Status);
+        Assert.Equal(!exempt, BriefCheckGate.Holds(card));
     }
 
     private static readonly ProjectSettings RemoteProject = new()
@@ -407,9 +525,9 @@ public sealed class BriefCheckTests : IDisposable
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
         var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
-        var entry = new BriefCheckEntry(config, settings, NullLogger<BriefCheckEntry>.Instance);
-        entry.SetWorkerRunning(true);
         var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var entry = new BriefCheckEntry(config, settings, NullLogger<BriefCheckEntry>.Instance, timeline);
+        entry.SetWorkerRunning(true);
         var states = new TaskStateMachine(scanner, NullLogger<TaskStateMachine>.Instance, timeline: timeline, briefCheck: entry);
         var mutations = new TaskMutationService(scanner,
             new ClientIdentityStore(config, NullLogger<ClientIdentityStore>.Instance),
@@ -446,7 +564,8 @@ public sealed class BriefCheckTests : IDisposable
             CreationSource = creationSource,
         }) ?? throw new InvalidOperationException("The card was not created.");
 
-        public MoveJobOutcome Move(string id, string lane) => States.MoveJob(id, lane, Test.WatchPath);
+        public MoveJobOutcome Move(string id, string lane, string? actor = null) =>
+            States.MoveJob(id, lane, Test.WatchPath, cause: actor);
 
         public TaskInfo Card(string id)
         {

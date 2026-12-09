@@ -33,6 +33,7 @@
     <ProjectReference Include="..\task-server\TaskServer.csproj" />
     <ProjectReference Include="..\contracts\Operations.Contracts\Operations.Contracts.csproj" />
     <ProjectReference Include="..\cli-hosting\AgentStudio.CliHosting.csproj" />
+    <ProjectReference Include="..\gate-slots\AgentStudio.GateSlots.csproj" />
     <ProjectReference Include="..\retention\AgentStudio.Retention.csproj" />
   </ItemGroup>
 
@@ -114,7 +115,6 @@
     <Using Include="AgentStudio.Bus" />
     <Using Include="AgentStudio.Cli" />
     <Using Include="AgentStudio.Clients" />
-    <Using Include="AgentStudio.Companion" />
     <Using Include="AgentStudio.Configuration" />
     <Using Include="AgentStudio.Conversation" />
     <Using Include="AgentStudio.DemoReplay" />
@@ -163,11 +163,15 @@
                       LogicalName="backend/Policies/prompt-rules/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\model-routing-policy.v1.json" />
     <EmbeddedResource Include="Policies\model-migration-catalog.v1.json" />
+    <!-- AGT-4761: the one map of Dossier kinds, states and board columns. -->
+    <EmbeddedResource Include="Policies\dossier-kinds.v1.json" LogicalName="Policies.dossier-kinds.v1.json" />
     <!-- Persona team PT-1: the built-in persona catalogue (backend/Policies/personas/<id>.persona.json). -->
     <EmbeddedResource Include="Policies\personas\line-guardian.*.v1.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\personas\steering.*.v1.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\personas\dispatcher.*.v1.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\personas\*.persona.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
+    <!-- Instructions family (AGT-4787): owner personas of skills, agent docs and charters. -->
+    <EmbeddedResource Include="Policies\instructions\instruction-owners.v1.json" LogicalName="Policies.instructions.instruction-owners.v1.json" />
     <EmbeddedResource Include="..\docs\app\templates\article-document-v3.html"
                       Link="Templates\article-document-v3.html"
                       LogicalName="AgentStudio.Templates.ArticleDocumentV3" />
@@ -182,8 +186,5 @@
 
   <ItemGroup>
     <ProjectReference Include="../orchestration-decisions/Orchestration.Decisions.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <Compile Include="../cli-hosting/HostSources/ModelInvocationOutbox.cs" Link="ModelCalls/ModelInvocationOutbox.cs" />
   </ItemGroup>
 </Project>

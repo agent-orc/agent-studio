@@ -245,7 +245,12 @@ public sealed record HostTelemetrySample(
     long? NetworkReceiveBytesPerSecond = null,
     long? NetworkTransmitBytesPerSecond = null,
     long? SwapUsedBytes = null,
-    long? SwapTotalBytes = null);
+    long? SwapTotalBytes = null,
+    // AGT-4234: MemAvailable and the "some avg10" percentages of /proc/pressure.
+    long? MemoryAvailableBytes = null,
+    double? CpuPressureAvg10 = null,
+    double? MemoryPressureAvg10 = null,
+    double? IoPressureAvg10 = null);
 
 public enum RunnerClaimStatus { Claimed, Empty, PreflightRequired, PreflightFailed, Invalid }
 

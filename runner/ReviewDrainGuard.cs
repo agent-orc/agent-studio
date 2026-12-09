@@ -35,8 +35,7 @@ public sealed record ReviewSlotBusySnapshot(
 public static class ReviewRestartGuardPolicy
 {
     /// <summary>
-    /// Slot phases that still owe the Task Server a report. Terminal and
-    /// leftover phases are excluded: restarting on them loses nothing.
+    /// Slot phases that still owe a report or may have a worker to stop.
     /// </summary>
     private static readonly string[] BusyPhases =
     [
@@ -47,6 +46,7 @@ public static class ReviewRestartGuardPolicy
         "handed-off",
         "report-submitting",
         "report-pending",
+        ReviewStateStore.AuthorityLostPhase,
     ];
 
     public static bool IsBusyPhase(string? phase)

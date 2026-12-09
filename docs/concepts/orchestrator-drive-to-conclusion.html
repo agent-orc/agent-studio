@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4827-superseded-review-worker">
+          <td>2026-12-08</td>
+          <td><code>AGT-4827</code><br><span class="small">superseded-review-worker</span></td>
+          <td>No CLI crashed. A continue round superseded AGT-4216 at 14:33 UTC. Its detached review worker kept running tests on <code>kori-review-2</code> for 30 minutes and delayed Deploy 76. The daemon relaunched it after the operator stopped it.</td>
+          <td>Lease recovery stopped the heartbeat and left the worker and slot intact. Adoption ignored the terminal refusal and could relaunch the same slot.</td>
+          <td>The incident reached terminal cleanup after the operator moved the slot record aside and the server rejected the report with <code>LeaseExpired</code>. The host now stops the worker and follows terminal cleanup as soon as lease recovery confirms authority loss, including during adoption.</td>
+        </tr>
         <tr id="case-agt-4790-pending-completion-recovery">
           <td>2026-12-07</td>
           <td><code>AGT-4790</code><br><span class="small">pending-completion-recovery</span></td>
@@ -4411,12 +4418,53 @@
           <td>The receipt still reserved the shared file. Serial recovery waited on AGT-4298 before reaching the reserving card. The lane repeated Git eligibility checks once per second.</td>
           <td>The operator disabled the stale reservation and the lane head started one second later. The lane now requeues admitted owners from their durable settlement before selecting a delivery. Live holds are logged on change and alarm after 30 minutes. Engine completion acknowledges the durable decision before background application.</td>
         </tr>
+        <tr id="case-agt-4791-claude-oauth-rotation">
+          <td>2026-12-07</td>
+          <td><code>AGT-4791</code><br><span class="small">claude-oauth-rotation</span></td>
+          <td>Claude on kori-coding exited before the first model response with <code>authentication_failed</code>. The probe reported healthy. AGT-4760 and other cards reached Escalated as <code>InvalidSession</code>; others returned to Ready.</td>
+          <td>Independent clean-home copies shared one rotating refresh-token lineage. A refresh in one copy invalidated the original file and its other copies.</td>
+          <td>Managed Claude coding refuses the interactive file and uses the daemon credential. A pre-turn OAuth refusal returns the card and its continuation to Ready, holds Claude claims pending a successful probe, and shows the sign-in issue to the owner.</td>
+        </tr>
         <tr id="case-agt-4802-rebase-attribution-persist">
           <td>2026-12-07</td>
           <td><code>AGT-4752</code><br><span class="small">rebase-attribution-failed (fix <code>AGT-4802</code>)</span></td>
           <td>The merge into develop passed its build gate at 12:40:36Z. Three seconds later the integration rolled develop back with <code>rebase-attribution-failed</code> and no cause. The passed delivery reached Escalated. Retry integration refused it with <code>gate-environment-human-hold</code>, so only a new coding round could clear it. This was the second occurrence in 72 hours.</td>
           <td>The commit-chain write returned only a boolean, so the log named neither the refused store nor the exception. The failure code was not operator-replayable, and its untyped park reason recorded an operator-decision hold.</td>
           <td>The write now reports the refusal, the store (<code>task.json commits[]</code>, <code>review-subject.json</code>) and the exception, logged with job, run attempt and result SHA. An I/O or access error is retried twice with a fresh read before rollback. A rolled-back failure parks as <code>[rebase-attribution-failed] &lt;cause&gt;</code>, and Retry integration replays the same passed delivery. If the rollback itself failed, the card still needs manual repair.</td>
+        </tr>
+        <tr id="case-agt-4822-card-definition-invalid">
+          <td>2026-12-08</td>
+          <td><code>AGT-4809</code><br><span class="small">card-definition-invalid (fix <code>AGT-4822</code>)</span></td>
+          <td>Result 495a07522f merged develop's gate <code>stages:</code> into the split <code>project.yml</code> of AGT-4751. <code>stages[4]</code> then bound a command missing from the declared list (<code>[stage-invalid]</code>). Every later claim stopped in preparation with <code>definition:invalid</code> before the agent started. After 3 attempts the card reached Escalated at 02:11Z as <code>runner-environment-broken</code>, with a host repair hint, although the host was fine.</td>
+          <td>Strict preparation read the card checkout's own definition and refused it. The remote claim path counted every prelaunch preparation failure against the runner-environment budget, so a card-content defect looked like a broken host. No agent round could repair the file.</td>
+          <td>A coding claim now prepares with the integration target's definition when it is valid at its own commit. The round prompt opens with the repair and names the issue text, and the run log names both SHAs. If the target is invalid too, the runner releases <code>card-definition-invalid</code>. Both planes park the card on the first release with a continue-round recovery and spend no environment budget. Gates keep refusing. Terminal: Escalated; the operator moves AGT-4809 to Ready after deployment.</td>
+        </tr>
+        <tr id="case-agt-4825-repeated-invalid-review-diagnosis">
+          <td>2026-12-08</td>
+          <td><code>AGT-4216</code>, <code>AGT-4691</code><br><span class="small">repeated-invalid-review-diagnosis (fix <code>AGT-4825</code>)</span></td>
+          <td>No CLI crashed. AGT-4216 reached <code>ReviewInfra / DiagnosisEvidenceInvalid</code> nine times for the same test and remained in review until the operator passed the cause to the agent. AGT-4691 reached the same grade four times before a review passed.</td>
+          <td>The report grade blocked product attribution and the Task Server admitted another review of the unchanged result each time.</td>
+          <td>A repeat of the same named candidate-only tests now returns the card to Ready with the test names, commands and attempt IDs. Two grades without names reach Escalated with both grade reasons. On the file-backed Review Plane, unmatched grades spend the ordinary infrastructure retry budget and reach the ordinary infrastructure escalation when it runs out.</td>
+        </tr>
+        <tr id="case-agt-4826-review-report-oversize">
+          <td>2026-12-08</td>
+          <td><code>AGT-4785</code><br><span class="small">review-report-oversize (fix <code>AGT-4826</code>)</span></td>
+          <td>No CLI crashed. Review <code>review_46077220</code> finished at 12:28 UTC on kori-review-2 with ProductFailure for three frontend specs. The server refused the report 274 times in 2.5 hours. The attempt had no authority outcome, the card stayed in Auto Review, and the occupied host slot delayed the Deploy 76 host update.</td>
+          <td>The report exceeded the 512 KiB settlement journal limit after stream truncation because the command arguments, diagnosis evidence and blocking verdict summary remained large.</td>
+          <td>The journal now shortens those fields and failure messages while preserving the failure identities and outcome. When the evidence still exceeds the limit, the attempt settles as <code>ReviewInfra / ReviewReportOversize</code> and the host can clean up its slot.</td>
+        <tr id="case-agt-4829-container-heartbeat-hang">
+          <td>2026-12-08</td>
+          <td><code>AGT-4745</code><br><span class="small">runner.Tests host hang (fix <code>AGT-4829</code>)</span></td>
+          <td>From 7 December, <code>runner.Tests</code> hung until the 10-minute blame limit on the review host, in both the baseline and candidate runs. The review read the result as "test host process crashed" and booked the round as review infrastructure. AGT-4745 reached Escalated after three rounds, and AGT-4216 kept failing.</td>
+          <td>A hang dump showed <code>ReattachAsync</code> awaiting <code>DurableLeaseAuthority.WaitForConfirmedAsync</code>. The container lease heartbeat (AGT-4451) passed the time left until stop-before to <code>CancelAfter</code>, which throws beyond about 49 days. The test lease never expires, so every renewal threw before its request. The broad catch counted that as a transport failure and retried every interval, so authority was never confirmed. An earlier hang of <code>Result_push_recovery_...</code> (AGT-4192, AGT-4639, AGT-4640) came from the real 30 s to 15 min push-retry ladder. That stopped once the test hook named a protected branch (AGT-4622) and the cleanup budget capped salvage.</td>
+          <td>The heartbeat caps the renewal deadline at one day. The container tests use a v1-shaped lease whose fence is its epoch. Both test classes bound every runner call with a 60 s token. Terminal: Escalated; the operator re-reviews AGT-4745 and AGT-4216 after integration.</td>
+        </tr>
+        <tr id="case-agt-4871-review-report-oversize">
+          <td>2026-12-09</td>
+          <td><code>AGT-4871</code><br><span class="small">oversize-review-report-slot</span></td>
+          <td>No CLI crashed. The live API build <code>18a104666</code> returned 503 on each submission of <code>review_0ccc7fd8fe8f4d53988c39f02627658d</code>. About 800 resubmissions occupied one of three review slots on kori-review-2.</td>
+          <td>The journal exceeded 512 KiB. The submitted payload was unavailable to identify the exact fields. Develop already included AGT-4826 and still allowed nested command tails to bypass compaction and invalid workspace hashes to inflate the fallback receipt.</td>
+          <td>Regression fixtures settle with a compacted journal or reach terminal <code>ReviewInfra / ReviewReportOversize</code> and accept cleanup. The runner fixture removes the slot after one acknowledged report. The live attempt awaits deployment.</td>
         </tr>
       </tbody>
     </table>

@@ -159,29 +159,22 @@ public class BackendCrashSurfaceTests
     }
 
     /// <summary>
-    /// Regression for the promotion-gate test-host crash (trains 40/41/42):
-    /// the crash-recovery / crash-surface tests build a rolling logger under a
-    /// per-run temp dir and delete that dir at teardown. A leaked writer - the
-    /// process-global UnobservedTaskException handler still pinned to the boot's
-    /// recorder - then fires on the finalizer thread against a path that no
-    /// longer exists ("[BackendFileLogger] WriteRaw failed: Could not find a
-    /// part of the path ...atp-crash-&lt;guid&gt;/&lt;day&gt;.log"). A logger is
-    /// not allowed to crash the process it serves, so neither the sink nor the
-    /// recorder may throw once their directory is gone.
+    /// Exercises the same missing-directory warning seen in test-host crash
+    /// reports. This standalone sink has no process event subscription.
+    /// Both writers must tolerate a missing log directory during an active run.
     /// </summary>
     [Fact]
     public void Sink_And_Recorder_SurviveTheirLogDirectoryVanishingMidRun()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "atp-crash-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        var options = new BackendFileLoggerOptions { LogDirectory = dir, RetentionDays = 14 };
+        using var temp = new TempWorkspace("atp-crash");
+        var options = new BackendFileLoggerOptions { LogDirectory = temp.Path, RetentionDays = 14 };
         using var sink = new BackendFileLogSink(options);
         var recorder = new CrashRecorder(options, sink);
 
         // Warm the sink so a same-day rollover short-circuit is in effect, then
         // pull the directory out from under it exactly like a teardown cleanup.
         sink.WriteRaw("before the directory is deleted");
-        Directory.Delete(dir, recursive: true);
+        Directory.Delete(temp.Path, recursive: true);
 
         var threw = false;
         try
@@ -200,7 +193,46 @@ public class BackendCrashSurfaceTests
         Assert.False(threw, "logging/crash-recording after the log dir vanished must never throw");
     }
 
-    /// <summary>
+    [Fact]
+    public async Task StoppedHost_DiagnosticsCannotWriteToDeletedLogDirectory()
+    {
+        using var root = new TempWorkspace("backend-diagnostics-stop");
+        await using var baseFactory = new TestHostFactory();
+        await using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.UseSetting("TaskRepository", root.Directory("tasks"));
+        });
+        var sink = factory.Services.GetRequiredService<BackendFileLogSink>();
+        var recorder = factory.Services.GetRequiredService<CrashRecorder>();
+        var handlers = factory.Services.GetRequiredService<ProcessCrashHandlers>();
+        var log = factory.Services.GetServices<ILoggerProvider>().OfType<BackendFileLoggerProvider>()
+            .Single().CreateLogger(nameof(BackendCrashSurfaceTests));
+        Assert.StartsWith(TestTempRoot.SuiteRoot + Path.DirectorySeparatorChar, sink.ResolvedDirectory);
+        var logPath = sink.CurrentLogPath;
+        log.LogError("active host log");
+        Assert.Contains("active host log", File.ReadAllText(logPath));
+
+        await factory.DisposeAsync();
+        Directory.Delete(sink.ResolvedDirectory, recursive: true);
+
+        // A process event can have captured these delegates before detachment.
+        // Pass synthetic args directly, without faulting a thread or exiting.
+        var failure = new InvalidOperationException("late crash marker");
+        var unobserved = new UnobservedTaskExceptionEventArgs(new AggregateException(failure));
+        handlers.OnUnobservedTaskException(null, unobserved);
+        handlers.OnUnhandledException(null, new UnhandledExceptionEventArgs(failure, isTerminating: true));
+        handlers.OnProcessExit(null, EventArgs.Empty);
+        log.LogError("late host callback");
+        sink.WriteRaw("late rollover", DateTime.UnixEpoch);
+        recorder.Record("LateCallback", failure);
+
+        Assert.True(unobserved.Observed);
+        Assert.False(log.IsEnabled(LogLevel.Error));
+        Assert.Equal(logPath, sink.CurrentLogPath);
+        Assert.False(Directory.Exists(sink.ResolvedDirectory));
+    }
+
     private static Exception? TryThrow(Action action)
     {
         try { action(); }

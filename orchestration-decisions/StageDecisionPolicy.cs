@@ -17,7 +17,8 @@ public sealed record StagePayload(
     int? ReissuesUsed = null,
     ReviewRoundBudgetLedger? DeliveredRounds = null,
     int MaximumDeliveredRounds = 4,
-    string? ReviewSummary = null);
+    string? ReviewSummary = null,
+    ReviewDiagnosisRepeatDecision? DiagnosisRepeat = null);
 
 public sealed record StagePolicyDecision(OrchestrationAction Action, TransitionDecision? Transition = null);
 
@@ -40,7 +41,7 @@ public static class StageDecisionPolicy
                 payload.ResultRef is { Length: > 0 } resultRef && payload.ResultSha is { Length: > 0 } sha
                     ? new(resultRef, sha, payload.ReviewAttemptId ?? string.Empty) : null),
             new(payload.ReviewOutcome ?? ReviewOutcomeKinds.Pass, findings, payload.ReviewPlan, verdicts,
-                payload.FailureClassification, payload.ReviewSummary),
+                payload.FailureClassification, payload.ReviewSummary, payload.DiagnosisRepeat),
             new(payload.MaximumCardRounds, payload.MaximumConcernRounds,
                 payload.MaximumDeliveredRounds, MaximumReissues: payload.MaximumReissues),
             new(payload.AutomaticRoundsUsed ?? reissuesUsed, payload.ConcernRoundsUsed, reissuesUsed),

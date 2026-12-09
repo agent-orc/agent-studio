@@ -22,7 +22,10 @@ export interface ProjectHubRouteTarget {
   query: string;
   /** Exact Dossier detail when the route extends the workbenches rail. */
   workbenchId: string | null;
-  /** Retired section (`deployment`, `pipeline`, `observability`); writers emit the new area. */
+  /**
+   * Retired section (`deployment`, `pipeline`, `observability`) or a path form
+   * such as `/releases/<version>`; writers emit the canonical route.
+   */
   legacySection?: true;
 }
 
@@ -73,6 +76,14 @@ export function parseProjectHubRoute(
     ?? projects.find(candidate => toProjectSlug(candidate.displayName) === reference.toLowerCase());
   if (!project) return null;
 
+  // `/releases/<version>` is the readable form of `/releases?version=<version>` (AGT-4788).
+  if (parts.length === 3 && parts[1] === 'releases') {
+    const version = safeDecode(parts[2]);
+    if (!version) return null;
+    const params = new URLSearchParams(query.startsWith('?') ? query.slice(1) : query);
+    params.set('version', version);
+    return { project, section: 'releases', legacySlug: byId == null, query: `?${params}`, workbenchId: null, legacySection: true };
+  }
   if (parts.length === 3 && (parts[1] !== 'workbenches' || !parts[2])) return null;
   const workbenchId = parts.length === 3 ? safeDecode(parts[2]) : null;
   if (parts.length === 3 && !workbenchId) return null;

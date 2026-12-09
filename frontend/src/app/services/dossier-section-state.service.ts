@@ -3,6 +3,7 @@ import { Injectable, signal } from '@angular/core';
 export type DossierSectionId =
   | 'needs-decision'
   | 'current'
+  | 'draft'
   | 'needs-attention'
   | 'history'
   | 'documented'

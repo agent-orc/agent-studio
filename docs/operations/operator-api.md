@@ -29,7 +29,9 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 | Lane moves and acceptance | `studio-op move <card> <lane>`, `studio-op accept <card>` (green evidence and no open decision, OA-D5) |
 | Create cards in Ready, repair titles | `studio-op create --ready`, `studio-op title` |
 | One card's run and review attempts, park, brief, delete a draft, summary | `studio-op attempts`, `studio-op park --reason`, `studio-op unpark`, `studio-op brief [--file]`, `studio-op delete --yes`, `studio-op summary` ([single-card operations](setup/studio-op.md#single-card-operations)) |
-| Preview a review step model change for Owner confirmation | `studio-op routing set-step --step <id> --cli <cli> --host <runner> --project <project>`, once per project |
+| Pin the route of cards that are not running, append a prompt section | `studio-op route <cli> <model> <level> <card>...`, `studio-op prompt append <card>... --file <section.md>` |
+| Set or undo review step models per project and category | `studio-op routing set-step --project <project> --match <regex> --cli <cli> --model <model> --thinking <level>`, `studio-op routing undo <id> --project <project>` |
+| Prefer one provider for new and waiting cards | `studio-op routing prefer claude --until <time\|N%>`, `studio-op routing prefer --off` |
 | Quota and fallback | `studio-op capacity`, `studio-op routing` |
 | Why Ready cards are not claimed, recent claim decisions | `studio-op queue`, `studio-op claims --runner <name> --since 15m` |
 | Runner slots, load gate, threshold and model acceptance | `studio-op hosts`, `studio-op host set <runner> --load-threshold <x>`, `studio-op host reprobe <runner> --cli <name>` |
@@ -282,7 +284,9 @@ like the rest of the installation-wide runner facts. The answer is
 - `centralClaimMaxLoadPerCore`, the runner record's threshold, or null;
 - `loadGate`: `state` (`open`, `closed`, or null when the runner reports no
   gate), `loadPerCore`, `threshold`, `thresholdSource` (`central` or
-  `bootstrap`), `since`, `sustainedSeconds` and `observedAt` of the heartbeat;
+  `bootstrap`), `since`, `sustainedSeconds` and `observedAt` of the heartbeat,
+  and `reason`, what closed a closed gate: `load`, `memory-available` or
+  `memory-pressure` (AGT-4234; null while open or from an older runner);
 - `acceptance[]`: `cli`, `model`, `status` (`ready`, `unavailable` or
   `unknown`), `detail`, `probedAt` (when the runner's probe ran), `advertisedAt`
   and `fresh`. A stale advertisement reads `unknown`; a provider refusal or

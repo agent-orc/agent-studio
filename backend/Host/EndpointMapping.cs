@@ -136,12 +136,14 @@ public static class EndpointMapping
         AgentStudio.Personas.InstallationAssignmentEndpoints.Map(app);
         AgentStudio.Personas.InstallationTeamEndpoints.Map(app);
         app.MapProjectSettingsEndpoints();
+        app.MapStepRouteEndpoints();
         app.MapDispatchEndpoints();
         app.MapOperatorBatchTriageEndpoints();
         app.MapProjectCheckoutEndpoints();
         app.MapCrashRecoveryEndpoints();
         app.MapProjectRegressionRadarEndpoints();
         app.MapProjectDocsEndpoints();
+        app.MapDossierAuthoringEndpoints();
         app.MapBriefCheckProjectEndpoints();
         app.MapProjectProposalEndpoints();
         app.MapWikiGradingEndpoints();
@@ -175,6 +177,7 @@ public static class EndpointMapping
         app.MapDeployRecordEndpoints();
         app.MapInstanceDeployEndpoints();
         app.MapStudioReleasesEndpoints();
+        app.MapProductStateEndpoints();
         app.MapProjectPipelineDefinitionEndpoints();
         app.MapEnvironmentHealthEndpoints();
         app.MapHostedVolumeBackupEndpoints();
@@ -192,6 +195,7 @@ public static class EndpointMapping
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapDevToolsEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapUpdateServiceTokenEndpoints();
         app.MapAdminConfigEndpoints();
+        AgentStudio.Instructions.InstructionEndpoints.MapInstructionEndpoints(app);
         app.MapGitTelemetryAdminEndpoints();
         app.MapBoardSourceEndpoints();
         app.MapBranchSweepEndpoints();

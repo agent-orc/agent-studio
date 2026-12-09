@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Clients;
@@ -11,7 +12,18 @@ public sealed record HostTelemetrySample(DateTime Timestamp, double? CpuPercent,
     DateTime? TaskServerConnectionEscalatedAt = null, string? TaskServerConnectionLastError = null,
     DateTime? TaskServerConnectionLastRecoveredAt = null,
     IReadOnlyList<HostFilesystemUsageDto>? Filesystems = null,
-    long? SwapUsedBytes = null, long? SwapTotalBytes = null);
+    long? SwapUsedBytes = null, long? SwapTotalBytes = null,
+    // AGT-4234: MemAvailable and the PSI "some avg10" percentages; older runners omit them.
+    long? MemoryAvailableBytes = null, double? CpuPressureAvg10 = null,
+    double? MemoryPressureAvg10 = null, double? IoPressureAvg10 = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HostPlacementDto? Placement { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? NetworkReceiveBytesPerSecond { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? NetworkTransmitBytesPerSecond { get; init; }
+}
 
 public sealed record HostTelemetryFinding(
     string Kind,
@@ -296,7 +308,14 @@ public sealed class HostTelemetryStore(IConfiguration config, ILogger<HostTeleme
             latest.TaskServerConnectionFailureStartedAt, latest.TaskServerConnectionConsecutiveFailures,
             latest.TaskServerConnectionEscalatedAt, latest.TaskServerConnectionLastError,
             latest.TaskServerConnectionLastRecoveredAt, latest.Filesystems,
-            L(x => x.SwapUsedBytes), L(x => x.SwapTotalBytes));
+            L(x => x.SwapUsedBytes), L(x => x.SwapTotalBytes),
+            L(x => x.MemoryAvailableBytes), D(x => x.CpuPressureAvg10),
+            D(x => x.MemoryPressureAvg10), D(x => x.IoPressureAvg10))
+        {
+            Placement = latest.Placement,
+            NetworkReceiveBytesPerSecond = L(x => x.NetworkReceiveBytesPerSecond),
+            NetworkTransmitBytesPerSecond = L(x => x.NetworkTransmitBytesPerSecond),
+        };
     }
 
     internal static IReadOnlyList<HostTelemetryFinding> Findings(List<HostTelemetrySample> points)

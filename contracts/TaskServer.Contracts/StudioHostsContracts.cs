@@ -24,8 +24,6 @@ public sealed record StudioClientSummaryDto(
     DateTime? PermanentlyDeletedAt,
     int ActiveGateCount = 0);
 
-public sealed record StudioClientListResponse(IReadOnlyList<StudioClientSummaryDto> Clients);
-
 /// <summary>
 /// Default execution settings applied to future runs started on a host when
 /// the caller does not specify them explicitly (mirrors the optional fields

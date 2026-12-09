@@ -58,7 +58,8 @@ internal sealed record DetachedJobResult(
     bool LaunchFailed = false,
     int? Signal = null,
     MechanicalContextFallback ContextFallback = MechanicalContextFallback.None,
-    AgentStudio.TaskServer.Contracts.StatusCommandSummary? StatusCommands = null);
+    AgentStudio.TaskServer.Contracts.StatusCommandSummary? StatusCommands = null,
+    WorkerMemoryLimitEvidence? MemoryLimit = null);
 
 internal sealed record DetachedJobProcessObservation(
     bool IsLive,
@@ -529,6 +530,9 @@ internal sealed class DurableAgentProcess
         }
 
         var guard = StatusCommandGuard.Prepare(spec, spec.CliType ?? CliSelection.ClaudeCli, Append);
+        // AGT-4234: the kernel kills inside this worker at its memory limit;
+        // the watch names the command in the run log and on result.json.
+        await using var memoryWatch = WorkerMemoryWatch.Start(directory, Append);
         ProcessResult processResult;
         bool timedOut;
         bool launchFailed;
@@ -557,6 +561,7 @@ internal sealed class DurableAgentProcess
         if (shutdownBuildServers && !WorkerAttemptTemp.Remove(directory))
             Append("system", "[runner] worker temp directory could not be removed yet");
 
+        var memoryLimit = memoryWatch is null ? null : await memoryWatch.StopAsync();
         var result = new DetachedJobResult(
             processResult.ExitCode,
             processResult.StdOut,
@@ -566,7 +571,8 @@ internal sealed class DurableAgentProcess
             launchFailed,
             processResult.Signal,
             contextFallback,
-            guard?.ReadSummary(Append));
+            guard?.ReadSummary(Append),
+            memoryLimit);
         await WriteAtomicAsync(resultPath, JsonSerializer.Serialize(result, Json));
         return processResult.ExitCode;
     }

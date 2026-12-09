@@ -182,7 +182,35 @@ The file-backed endpoint has these durable and asynchronous parts:
    or zero omitted, so an added optional member keeps every hash). Format 3
    keeps embedded artifacts only while each is at most 16 KiB and their total
    at most 128 KiB, keeps at most 64 KiB of output tails
-   per failed step, and caps the complete journal at 512 KiB. It binds the accepted
+   per failed step, and caps the complete journal at 512 KiB. The tail limit
+   also applies to the command evidence in assertion repeats and controls,
+   and in non-blocking verdicts, including verdicts copied for the review
+   budget. Retained excerpts carry a truncation flag for each shortened stream.
+   The writer tries 32 KiB, 8 KiB and zero per stream. If the journal still
+   exceeds the cap, it tries 8 KiB and zero again with command arguments, diagnosis evidence,
+   verdict summaries and failure message values limited to 4,096 UTF-16 code
+   units each, including a truncation marker that gives the original length.
+   The arguments and diagnosis limits apply to the whole list, counting a
+   separator between entries. Test names, exit codes, classifications, hashes
+   and outcome retain their values. Artifact metadata and digests remain
+   available when the writer drops embedded content. At zero stream bytes,
+   the writer drops all embedded artifact content.
+
+   If the journal still exceeds 512 KiB, both ReviewReport routes settle a
+   compact receipt as `ReviewInfra` with classification `ReviewReportOversize`.
+   The receipt retains the fenced report identity, repository and delivered
+   result proof. It keeps valid tree, merge-base and integration-tip hashes.
+   An invalid tree hash becomes `unknown`, and invalid optional commit hashes
+   are omitted. The server acknowledges the terminal attempt with
+   HTTP 200 after the receipt and authority settlement are durable, and the
+   ordinary infrastructure routing owns the next card action. A replay of the
+   original submission under its original key returns the settled outcome.
+   The runner can proceed to its existing cleanup request with the same lease
+   and fence. If even the required identity and workspace proof exceed the
+   limit, the server returns terminal HTTP 400 `review-settlement-identity-too-large`.
+   Storage failures still use the required-write repair response.
+
+   Format 3 binds the accepted
    full-report hash into `ReportSha256`, which hashes the bounded stored report;
    replay uses the accepted hash. A rewritten earlier entry upgrades to format
    3; the legacy submitted hash is dropped because the submitted payload is
@@ -394,6 +422,37 @@ file journal, `RemoteDeliverySettlementStore`, evidence worker, or integration
 and Human Review lane continuation. This monolith repair does not establish
 those projections for standalone deployments.
 
+### Repeated invalid diagnosis for the same result (AGT-4825)
+
+When the Review Plane grades a report as `ReviewInfra / DiagnosisEvidenceInvalid`,
+it records the candidate-only failing test names that reproduced within the
+review, the commands, and the grade reason for the card and immutable result
+SHA. This includes failures reproduced on the delivery merged with a repaired
+target. The first grade and later grades with a new set of names are eligible
+for another review. On the file-backed Review Plane, those retries use the
+ordinary infrastructure budget of two linked retries and its backoff. The
+monolith also applies its ordinary cause breaker when configured. If no set
+matches by budget exhaustion, the file-backed plane follows the ordinary
+infrastructure escalation path. A match with a previous grade for that card
+and SHA takes precedence over the retry decision. Name order and repeated
+occurrences of a name have no effect.
+
+On a named match, the card moves to Ready with a coding continuation. When the
+review recorded a result ref, the continuation starts on the reviewed delivery.
+The prompt names the tests, verification commands, and both review attempt IDs. Two grades without named candidate-only failures move the
+card to Escalated with both grade reasons. The settled outcome and failure
+classification remain `ReviewInfra / DiagnosisEvidenceInvalid`. In either
+terminal case, the report response sets `RetryScheduled` to false. Standalone
+Task Server includes the new lane in `TaskState` and commits the grade, lane
+and any coding prompt together. The escalation reason is visible in the
+standalone steering feedback receipt, subject to its existing length limit.
+The file-backed path keeps the diagnosis in
+the accepted report journal. With engine ownership, the report acknowledges
+the current lane and the Review Decision applies the recorded disposition.
+Report and cleanup replays cannot admit a successor or duplicate the coding
+continuation. Earlier grades keep their existing settlements. The exact-test assertion proof and integration
+branch attribution rules continue to govern individual grades.
+
 The D10 steering feedback read uses a settled ReviewAttempt and its accepted
 report key as authority. On the file-backed path it reads the matching journal
 and delivery stage for `requested`, `consumed`, `recovered`, or `unresolved`
@@ -429,6 +488,20 @@ A claim response can no longer carry `LeaseExpired`. On the runner,
 `ReviewClaimRegistrationRecovery.IsRequired` now triggers re-registration only
 on `review-executor-not-registered` (this daemon identity itself lost
 registration), not on a 409 that no longer occurs.
+
+### Detached worker cleanup after lease authority loss (AGT-4827)
+
+The review host checks lease authority on each heartbeat and again before
+adopting or relaunching a saved slot. If renewal or fenced recovery confirms
+the attempt is superseded or its lease cannot be recovered, the host stops
+the detached worker tree, releases its cgroups, and cleans the workspace and
+slot as `ReportRejected`. This includes `Superseded` and terminal refusals
+following `review-attempt-not-leased` or `LeaseExpired`. A saved
+`authority-lost` phase resumes cleanup directly after restart.
+
+HTTP 502 and transport failures keep the detached worker running while the
+host retries. Reports already in submission use their existing settlement
+and replay path.
 
 ## Claim filter: private repository read access (AGT-3077)
 
