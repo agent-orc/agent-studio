@@ -49,11 +49,9 @@ public sealed class WorkspaceExportHostedService(
     IOptions<TaskServerOptions> options,
     TimeProvider clock,
     ILogger<WorkspaceExportHostedService> logger,
-    WorkspaceExportGit? git = null,
+    WorkspaceExportGit git,
     TaskServerStore? evidence = null) : BackgroundService
 {
-    private readonly WorkspaceExportGit _git = git ?? new WorkspaceExportGit(options.Value.GitCommand);
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var configured = options.Value;
@@ -98,7 +96,7 @@ public sealed class WorkspaceExportHostedService(
     {
         var configured = options.Value;
         var root = Path.GetFullPath(configured.WorkspaceExportRoot!);
-        var branch = string.IsNullOrWhiteSpace(configured.WorkspaceExportBranch) ? "main" : configured.WorkspaceExportBranch.Trim();
+        var branch = WorkspaceExportGit.Branch(configured);
         if (evidence is not null) await evidence.ReplayWorkspacePushAsync(ct);
         var result = await export.ExportAsync(root, ct);
         var exportedAt = clock.GetUtcNow().UtcDateTime;
@@ -106,13 +104,13 @@ public sealed class WorkspaceExportHostedService(
         WorkspaceExportPush? push = null;
         DateTime? updatedAt = null;
         if (WorkspaceExportGit.IsRepository(root))
-            commit = await _git.CommitAsync(root, result, ct);
+            commit = await git.CommitAsync(root, result, ct);
         if (configured.WorkspaceExportPush && commit is { Error: null })
         {
             using var journal = evidence?.ReserveWorkspacePushJournal();
             // The intent is durable before Git can advance the remote: a crash between the remote's
             // acknowledgement and the journal still leaves a (conservative) write observation to replay.
-            push = await _git.PushAsync(root, branch,
+            push = await git.PushAsync(root, branch,
                 TimeSpan.FromSeconds(Math.Clamp(configured.WorkspaceExportPushTimeoutSeconds, 10, 3600)), ct,
                 evidence is null ? null : (target, fetch, ahead) => target is null ? Task.CompletedTask
                     : evidence.WriteWorkspacePushIntentAsync(
