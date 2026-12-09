@@ -120,7 +120,7 @@ public sealed class ModelSelectionBoundaryTests
         Assert.Contains("AgentStudio.Cli.IModelSelectionService.Select",
             sites.Calls["AgentStudio.Cli.CliOneShotRegistry.DispatchAsync"]);
         // The remote coding claim asks the service inside the claim endpoint.
-        Assert.Contains(sites.Calls, entry => entry.Key.StartsWith("AgentStudio.Tasks.LeaseEndpoints.", StringComparison.Ordinal)
+        Assert.Contains(sites.Calls, entry => entry.Key.StartsWith($"{typeof(LeaseEndpoints).FullName}.", StringComparison.Ordinal)
             && entry.Value.Contains("AgentStudio.Cli.IModelSelectionService.Select"));
     }
 

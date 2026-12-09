@@ -1,0 +1,2199 @@
+{
+  "area": "Prompts, roles and defaults",
+  "developSha": "40f1888923802806e48f3442dc69ac64e3c25e22",
+  "entries": [
+    {
+      "id": "PRO-1",
+      "files": [
+        "backend/Features/Pipeline/DeterministicTestScope.cs:281-331",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:659-661"
+      ],
+      "decision": "Remote Review borrows flags and the stage from the first declared .NET test command when synthesizing a command for an undeclared test project.",
+      "assumes": "toolchain",
+      "currentValue": "For an exact target match reuse its declaration. Otherwise replace the target, retain flags such as --no-build, and inherit the template stage and filter rules.",
+      "breaksFor": "A repository with DependencyMap.Tests.csproj outside the solution that the gate builds.",
+      "proposedProjectData": "review.testTargets.dependency-map: { command: \"dotnet test tools/dependency-map/tests/DependencyMap.Tests.csproj --no-build\", requires: [dependency-map-build] }; declare that build stage against the same project.",
+      "platformMechanism": "Resolve selected target IDs to declared stages, check prerequisites and seal the commands with provenance.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-2",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewToolStepDependencies.cs:57-77",
+        "contracts/TaskServer.Contracts/ReviewToolStepDependencies.cs:114-157",
+        "runner/RemoteReviewWorkspace.cs:3657-3666"
+      ],
+      "decision": "Remote Review infers test build prerequisites and overlap from command syntax.",
+      "assumes": "toolchain",
+      "currentValue": "A dotnet test --no-build naming a .csproj waits on earlier .NET builds and same-project tests. The classifier recognizes npm-family commands and script signatures, and opaque steps serialize. The isolated-test preflight checks for a preceding build.",
+      "breaksFor": "A Rust workspace whose test stage needs one specific generated artifact, or a .NET solution whose preceding build never outputs the selected test assembly.",
+      "proposedProjectData": "stages[].dependsOn: [dependency-map-build]; stages[].exclusiveGroup: dependency-map-tests.",
+      "platformMechanism": "Validate and schedule a stage graph, honor resource and conflict declarations, and check prerequisite evidence.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-3",
+      "files": [
+        "prompts/runtime/mode-framing-verification-scope.md:5-19",
+        "backend/Features/Pipeline/GuardFirst/GuardFirstGatePlan.cs:16-40",
+        "backend/Features/Pipeline/GuardFirst/GuardFirstGatePlan.cs:54-65"
+      ],
+      "decision": "Author verification tells every coding agent to use the Studio wrapper and derives guard commands from .NET test invocations.",
+      "assumes": "toolchain",
+      "currentValue": "scripts/agent-check.sh verify --base ... --test ... with .NET project aliases and frontend lint, or direct dotnet test --no-build --filter FullyQualifiedName~<TestClass>. Guard-first inserts FullyQualifiedName~.Architecture.|Category=Guard into eligible .NET commands.",
+      "breaksFor": "A Python-only repository with pytest marks, or a Node project with architecture checks under an npm script.",
+      "proposedProjectData": "verification: { authorCommand: \"bash scripts/verify-focus.sh\", guardSuites: [architecture], focusedCommand: \"pytest -k {selector}\" }.",
+      "platformMechanism": "Render the declared verification instructions, run declared focused checks, and capture a receipt.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-4",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:219-253"
+      ],
+      "decision": "Remote Review defers verification when hard-coded Studio inventory files change.",
+      "assumes": "repository",
+      "currentValue": ".agent-studio/project.yml, frontend/package.json, frontend/angular.json and backend/OrchestratorApi.csproj trigger deferral. Only backend.Tests/ project files and its shared props or targets get the content-only comparison.",
+      "breaksFor": "A React project with package.json at the root or a monorepo whose changed test project is outside backend.Tests/.",
+      "proposedProjectData": "review.commandInventory: { paths: [package.json, apps/web/vite.config.ts], projectFiles: [\"tests/**/*.csproj\"], comparison: msbuild-content-only }.",
+      "platformMechanism": "Check declared inventory inputs at the pinned base and result, apply the selected comparator and report deferrals.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-5",
+      "files": [
+        "backend/Features/Pipeline/IntegrationCompilePlan.cs:12-37",
+        "backend/Features/Pipeline/IntegrationCompilePlan.cs:40-63"
+      ],
+      "decision": "Integration maps Studio path families to specific build and preparation subsets when integrationBuild is absent.",
+      "assumes": "repository",
+      "currentValue": "Recognizes the exact solution build, release build and npm build list and seven Studio entry files. frontend/, .nvmrc and the npm wrapper select build index 2 and prepare-integration.sh frontend. The enumerated .NET paths select indices 0 and 1 and prepare-integration.sh backend.",
+      "breaksFor": "A mixed-toolchain repository with apps/web and src/service layout, or Studio after adding a project outside the hard-coded prefixes.",
+      "proposedProjectData": "integrationBuild: [{ paths: [frontend/, .nvmrc, scripts/npm-frontend.sh], build: [2], prepare: [\"bash .agent-studio/prepare-integration.sh frontend\"] }].",
+      "platformMechanism": "Match touched paths, select declared preparation and build stages, and conservatively use all stages for unknown inputs.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-6",
+      "files": [
+        "backend/Features/Pipeline/IntegrationBackendGuardCheck.cs:13-45"
+      ],
+      "decision": "The optional fast integration scanner hard-codes a Studio test project, two guard classes and their build invocations.",
+      "assumes": "repository",
+      "currentValue": "backend.Tests/OrchestratorApi.Tests.csproj with CliInvocationCentralizationGuardTests and WikiPathCentralizationGuardTests, Category!=MachineBound, dotnet test --no-build, and dotnet build --no-restore for the solution or test project.",
+      "breaksFor": "A repository with guard tests in separate projects or a different guard framework.",
+      "proposedProjectData": "integration.fastGuards: [{ suite: backend-integration-guards, requires: [backend-test-build], paths: [backend/, backend.Tests/] }].",
+      "platformMechanism": "Select a declared scanner stage for matching paths and carry prerequisite, resource and verdict evidence.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-7",
+      "files": [
+        "prompts/runtime/review-aspect-visual-review.md:3-23",
+        "prompts/runtime/visual-qa-review.md:1-9",
+        "contracts/TaskServer.Contracts/VisualReviewEvidence.cs:6-13",
+        "runner/VisualReviewScreenshotBundle.cs:242-261"
+      ],
+      "decision": "Visual review determines eligibility and evidence rules from Studio UI conventions.",
+      "assumes": "repository",
+      "currentValue": "Only frontend/ changes to .html, .scss or .css qualify under the aspect prompt. It asks for narrow, light and dark screenshots, prioritizes footer separators, and uses the Studio hard rules and admin design guideline.",
+      "breaksFor": "A Svelte project under apps/web or a React project whose visual changes occur in .tsx.",
+      "proposedProjectData": "review.visual: { paths: [\"apps/web/**/*.tsx\", \"apps/web/**/*.css\"], rules: [design/review.md], captures: [phone, desktop] }.",
+      "platformMechanism": "Select declared visual aspects by changed paths, attach screenshot evidence, and run a reviewer with the declared rubric.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-8",
+      "files": [
+        "backend/Policies/prompt-rules/card-writing-guide.md:2-14",
+        "backend/Policies/prompt-rules/card-writing-guide.md:26-36",
+        "prompts/runtime/task-spawner-relevance.md:67-83",
+        "backend/Features/Tasks/CardBrief.cs:16-26",
+        "backend/Features/Tasks/CardBrief.cs:61-76"
+      ],
+      "decision": "Card authors and system-generated cards inherit a shipped Studio brief template even when the project supplies an addition.",
+      "assumes": "team habit",
+      "currentValue": "Planning and concept modes plus the card-author role inherit a three-to-five-sentence summary and Agent brief ordered Goal, Why, Do, Not in this card, Acceptance.",
+      "breaksFor": "A team whose card process requires a risk or rollback section or uses a one-paragraph brief.",
+      "proposedProjectData": "cards: { guide: .agent-studio/cards/guide.md, applyTo: [planning, concept, card-author] }.",
+      "platformMechanism": "Load a versioned guide, inject it in matching authoring paths, and show its provenance.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-9",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewPlanResourcePolicy.cs:49-72",
+        "contracts/TaskServer.Contracts/ReviewPlanResourcePolicy.cs:210-225"
+      ],
+      "decision": "The Remote Review tool policy rewrites .NET review commands to fit Studio executor conventions.",
+      "assumes": "toolchain",
+      "currentValue": "The frozen plan defaults to -maxcpucount:2 and disables MSBuild node reuse. Test invocations receive --logger console with normal verbosity and --logger trx with LogFilePrefix=review-timing.",
+      "breaksFor": "A .NET project that uses a different CPU envelope or a VSTest adapter whose reporters require different arguments.",
+      "proposedProjectData": "review.toolProfiles.dotnet: { maxCpuCount: 2, testEvidenceArgs: [\"--logger\", \"trx\"] }.",
+      "platformMechanism": "Apply declared tool parameters, reserve resources and collect evidence through a result adapter.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-10",
+      "files": [
+        "task-server/AuthorCheckPlanResolver.cs:17-27",
+        "task-server/AuthorCheckPlanResolver.cs:41-65"
+      ],
+      "decision": "Task Server remote author checks accept a class selector only for a narrow VSTest command shape.",
+      "assumes": "toolchain",
+      "currentValue": "Focused tests require dotnet test <safe .csproj> --no-build with optional exact --filter Category!=MachineBound, and run every declared build first.",
+      "breaksFor": "A Python project using pytest, or an SDK project using a custom VSTest filter or another build dependency.",
+      "proposedProjectData": "verification.focusedTests: [{ suite: unit, command: \"pytest -k {selector}\", requires: [prepare-unit] }].",
+      "platformMechanism": "Validate selectors and stage prerequisites against the approved definition and pass them as structured arguments.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-11",
+      "files": [
+        "backend/Policies/model-routing-policy.v1.json:21-114",
+        "backend/Features/Pipeline/ModelRoutingPolicyRegistry.cs:83-120"
+      ],
+      "decision": "The platform ships one ranked model policy and one task-type mapping for all projects.",
+      "assumes": "team habit",
+      "currentValue": "Ranks luna-medium through astra-high, maps most tiers to gpt-6.2-sol and changes Anthropic routes by tier; astra-high is pin-only. chore starts at luna-medium with score 15, feature and bug at sol-medium with score 51, large cards at sol-high; feature economy floor sonnet-low and bug hard floor terra-medium.",
+      "breaksFor": "An Anthropic-only project, a team with distinct review routes, or a project with domain-specific task categories.",
+      "proposedProjectData": "modelRouting: { tiersFile: .agent-studio/routes.yml, taskTypes: { migration: { tier: strong, score: 70, hardFloorTier: strong } } }.",
+      "platformMechanism": "Load and validate a project route table, rank eligible routes and enforce declared floors against model availability.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "L"
+    },
+    {
+      "id": "PRO-12",
+      "files": [
+        "backend/Features/Pipeline/ModelRoutingPolicyRegistry.cs:73-81",
+        "backend/Features/Pipeline/ModelRoutingPolicyRegistry.cs:121-140"
+      ],
+      "decision": "Model routing infers Studio risk tiers from English keywords and the number of named Studio subsystems.",
+      "assumes": "team habit",
+      "currentValue": "P0, fencing, security, data loss and other critical signals force sol-high and score at least 70. Protocol or schema migration markers, or at least three distinct matches in frontend/backend/runner/orchestrator/cli/database/storage, impose sol-medium and score at least 51.",
+      "breaksFor": "A firmware project whose critical changes are identified by bootloader, watchdog or flash, or a team that writes briefs in another language.",
+      "proposedProjectData": "modelRouting.riskRules: [{ match: { tags: [bootloader] }, minimumTier: strong, minimumScore: 70 }].",
+      "platformMechanism": "Evaluate declared risk predicates, combine floors and explain how the chosen route meets them.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "L"
+    },
+    {
+      "id": "PRO-13",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:39-76",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1054-1064",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1627-1635",
+        "backend/Features/Review/RemoteReviewPlanBuilder.MergeOnlyRound.cs:16-25"
+      ],
+      "decision": "Remote Review starts with a fixed set of semantic aspects and substitutes Studio aspects by card type.",
+      "assumes": "team habit",
+      "currentValue": "requirement-fit, code-quality, tests-and-evidence, documentation-impact and visual-review are the default list. Concept and documentation-fit use special definitions, and merge-only review uses code-quality.",
+      "breaksFor": "A library that needs compatibility or accessibility checks even on changes without Studio frontend files.",
+      "proposedProjectData": "review.aspectSets: { coding: [requirement-fit, compatibility], docs: [documentation-fit], mergeOnly: [merge-resolution] }.",
+      "platformMechanism": "Select declared aspect sets by card and delivery facts, run the bound reviewers, and collect their verdicts.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "L"
+    },
+    {
+      "id": "PRO-14",
+      "files": [
+        "prompts/runtime/mode-framing-concept.md:16-21",
+        "prompts/runtime/mode-framing-concept.md:27-29",
+        "prompts/runtime/mode-framing-dossier-maintenance.md:8-10",
+        "prompts/runtime/review-aspect-concept-fit.md:16-35"
+      ],
+      "decision": "Concept mode requires the Studio repository Dossier layout and HTML style assets.",
+      "assumes": "repository",
+      "currentValue": "Exactly one docs/<slug>/ directory with workbench.json and English index.html, shared v3 template and example under docs/app/templates, fallbacks to v2 and docs/operations/haertung-verteilte-ausfuehrung/index.html, and references in results/deliverables.md and status.md.",
+      "breaksFor": "A project with Markdown architecture proposals under design/ or a repository with no Studio article templates.",
+      "proposedProjectData": "concept.deliverable: { directory: \"design/{slug}\", format: markdown, template: design/templates/proposal.md }.",
+      "platformMechanism": "Render a project delivery contract, validate the artifact and record its association with the source card.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "L"
+    },
+    {
+      "id": "PRO-15",
+      "files": [
+        "orchestration-decisions/ReviewFollowUpPolicy.cs:53-82",
+        "orchestration-decisions/ReviewFollowUpPolicy.cs:85-108"
+      ],
+      "decision": "The review follow-up policy decides concern actionability using a fixed prose rubric.",
+      "assumes": "team habit",
+      "currentValue": "A concrete file or symbol location plus a behavior-gap regex qualifies, with infrastructure, style-only and advisory code-quality cases excluded.",
+      "breaksFor": "A project whose findings cite API operations, circuit nets or notebook cells instead of source symbols, or a team whose reviews use a different language.",
+      "proposedProjectData": "review.concerns.actionability: { requiredFields: [location, behaviorGap], locationKinds: [source, openapi-operation], advisoryClasses: [style] }.",
+      "platformMechanism": "Validate structured reviewer evidence and act on the declared criterion and available round budget.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "L"
+    },
+    {
+      "id": "PRO-16",
+      "files": [
+        "backend/Features/Tasks/BriefCheck/BriefCheckEntry.cs:21-56",
+        "backend/Features/Tasks/BriefCheck/BriefCheckEntry.cs:68-89",
+        "backend/Shared/Models/ProjectSettings.cs:713-723"
+      ],
+      "decision": "Ready entry enables brief checking by default and uses a fixed list of transition exceptions.",
+      "assumes": "team habit",
+      "currentValue": "BriefCheck:Enabled falls back to true and project Enabled is on unless false. IntegrationRecovery, QualityLoop, GateFailure, ClaimEnvironmentRetry, RunnerRequeue, LeaseRecovery, ReviewInfrastructure and AcceptanceIntegrationFailed are excluded.",
+      "breaksFor": "A low-latency team that admits all maintenance cards directly or wants a brief recheck on an automated return to Ready.",
+      "proposedProjectData": "cards.briefCheck: { enabled: true, excludeTransitions: [lease-recovery, gate-failure] }.",
+      "platformMechanism": "Trigger a declared check for matching transitions, bind it to a brief hash and record the disposition.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-17",
+      "files": [
+        "backend/Features/Tasks/BriefCheck/BriefCheckRecord.cs:80-89",
+        "backend/Features/Tasks/BriefCheck/BriefCheckRunner.cs:119-123"
+      ],
+      "decision": "The brief checker uses a fixed five-minute model-call timeout.",
+      "assumes": "tuned number",
+      "currentValue": "BriefCheckGate.CallTimeout = 5 minutes.",
+      "breaksFor": "A locally hosted model that needs more time on long briefs or a team that expects a one-minute check.",
+      "proposedProjectData": "cards.briefCheck.callTimeoutSeconds: 300.",
+      "platformMechanism": "Enforce the chosen execution deadline and report timeout evidence.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-18",
+      "files": [
+        "backend/Features/Tasks/BriefCheck/BriefCheckRecord.cs:85-89",
+        "backend/Features/Tasks/BriefCheck/BriefCheckService.cs:83-95"
+      ],
+      "decision": "The brief check holds Ready pickup for a fixed ten minutes.",
+      "assumes": "tuned number",
+      "currentValue": "BriefCheckGate.HoldLimit = 10 minutes.",
+      "breaksFor": "A team with high-priority cards that must be picked up inside two minutes.",
+      "proposedProjectData": "cards.briefCheck.holdSeconds: 600.",
+      "platformMechanism": "Expire a pending admission hold when the declared deadline elapses.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-19",
+      "files": [
+        "backend/Features/Tasks/BriefCheck/BriefCheckService.cs:33-34",
+        "backend/Features/Tasks/BriefCheck/BriefCheckService.cs:88-97"
+      ],
+      "decision": "The brief-check service starts with a fixed concurrency cap.",
+      "assumes": "tuned number",
+      "currentValue": "At most four concurrent checks.",
+      "breaksFor": "A single-slot local model or a large fleet with a longer Ready queue.",
+      "proposedProjectData": "cards.briefCheck.maxConcurrentChecks: 4.",
+      "platformMechanism": "Bound in-flight checks and report waiting cards.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-20",
+      "files": [
+        "backend/Shared/Models/ProjectSettings.cs:713-723"
+      ],
+      "decision": "Brief Check defaults to the Studio Codex route.",
+      "assumes": "team habit",
+      "currentValue": "Unset project values resolve to Codex, gpt-6.2-sol, medium.",
+      "breaksFor": "A project whose only execution provider is Claude.",
+      "proposedProjectData": "cards.briefCheck.route: { cli: claude, model: claude-haiku-5-5, thinking: low }.",
+      "platformMechanism": "Resolve a declared route and report the effective model and provider.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-21",
+      "files": [
+        "prompts/runtime/brief-check.md:25-27",
+        "backend/Features/Tasks/BriefCheck/BriefCheckRunner.cs:53-56",
+        "backend/Features/Tasks/BriefCheck/BriefCheckRunner.cs:177-192",
+        "backend/Features/Tasks/BriefCheck/BriefCheckService.cs:196-202"
+      ],
+      "decision": "The brief check prompt, parser and rendered report impose separate finding-count limits.",
+      "assumes": "tuned number",
+      "currentValue": "Ask for at most 10 findings. Accept up to 20 parsed findings. Write up to 10 into the task report.",
+      "breaksFor": "A project with a compliance brief checklist that can produce more than ten individually required fixes.",
+      "proposedProjectData": "cards.briefCheck.findingsLimit: 10, with renderer and parser consuming the same effective policy.",
+      "platformMechanism": "Bound and report the number of findings admitted from a model response.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-22",
+      "files": [
+        "backend/Shared/Models/ProjectSettings.cs:509-510",
+        "backend/Features/Projects/ProjectSettingsService.cs:710-725",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:3788-3789",
+        "frontend/src/app/features/project-detail/components/project-detail/project-detail.ts:59-74"
+      ],
+      "decision": "Review defaults to one automatic coding round for actionable concerns.",
+      "assumes": "tuned number",
+      "currentValue": "MaxReviewConcernRounds = 1 with a 0–10 settings clamp. The project detail view uses the same fallback.",
+      "breaksFor": "A compliance project requiring every actionable concern to be fixed before acceptance, or a team that only wants advisory follow-ups.",
+      "proposedProjectData": "review.budgets.concernRounds: 0.",
+      "platformMechanism": "Count concern rounds, consult the budget for disposition and expose the effective value.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-23",
+      "files": [
+        "backend/Shared/Models/ProjectSettings.cs:93-97",
+        "backend/Features/Projects/ProjectSettingsService.cs:322-333",
+        "orchestration-decisions/ReviewRoundBudgetPolicy.cs:30-34",
+        "frontend/src/app/features/project-detail/components/project-detail/project-detail.ts:59-64"
+      ],
+      "decision": "Review assigns four delivered rounds when the project has no override.",
+      "assumes": "tuned number",
+      "currentValue": "Maximum delivered review rounds defaults to 4, with a 1–20 settings clamp.",
+      "breaksFor": "A team that budgets two rounds for low-risk copy changes and six for regulated migrations.",
+      "proposedProjectData": "review.budgets.deliveredRounds: 4.",
+      "platformMechanism": "Count distinct delivered attempts and apply the declared exhaustion policy.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-24",
+      "files": [
+        "orchestration-decisions/ReviewRoundBudgetPolicy.cs:30-34",
+        "orchestration-decisions/ReviewRoundBudgetPolicy.cs:131-146",
+        "backend/Features/Runner/ReviewRoundBudget.cs:66-73",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:1579-1584"
+      ],
+      "decision": "Review looks for two previous consecutive blocks on the same aspect before treating the incoming block as recurrent.",
+      "assumes": "tuned number",
+      "currentValue": "DefaultConsecutiveBlockRounds = 2 prior consecutive blocked rounds, making the current block the third in the streak.",
+      "breaksFor": "A project that escalates after the first repeat or allows three attempts at specialist fixes.",
+      "proposedProjectData": "review.budgets.consecutiveBlockRounds: 2.",
+      "platformMechanism": "Identify recurrent blocking aspects across ordered rounds and apply the declared limit.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-25",
+      "files": [
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:85-91",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:7732-7742",
+        "frontend/src/app/features/project-detail/components/project-detail/project-detail.ts:59-65"
+      ],
+      "decision": "The review orchestrator defaults to two automatic reissues.",
+      "assumes": "tuned number",
+      "currentValue": "MaxAutoReissueAttempts = 2; saved project values take precedence and are clamped to 0–20.",
+      "breaksFor": "A repository with slow hardware validation that wants one automatic reissue or an inexpensive linter with a larger allowance.",
+      "proposedProjectData": "review.budgets.autoReissues: 2.",
+      "platformMechanism": "Count automatic reissues and stop or escalate according to the resolved budget.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-26",
+      "files": [
+        "backend/Features/Runner/OperatorSweeps/CardRoundBudget.cs:72-92"
+      ],
+      "decision": "Review and recovery share a platform default of four automatic card rounds.",
+      "assumes": "tuned number",
+      "currentValue": "OperatorSweeps:MaxRoundsPerCard defaults to 4.",
+      "breaksFor": "A project whose short jobs have a tighter round budget or whose long migrations need more recovery attempts.",
+      "proposedProjectData": "review.budgets.automaticCardRounds: 4.",
+      "platformMechanism": "Track shared budget consumption across round types and report exhaustion.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-27",
+      "files": [
+        "backend/Shared/Models/ProjectSettings.cs:532-536",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1425-1433",
+        "frontend/src/app/features/project-detail/components/project-detail/project-detail.ts:68-74"
+      ],
+      "decision": "Review enables scoped re-review after a finding by default.",
+      "assumes": "team habit",
+      "currentValue": "ScopedReviewAfterFinding = true enables carryover of unaffected semantic aspects when applicable.",
+      "breaksFor": "A regulated project that requires every aspect to rerun after each correction.",
+      "proposedProjectData": "review.scopeAfterFinding.enabled: false.",
+      "platformMechanism": "Carry prior verdicts only when the project permits carryover and the evidence matches.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-28",
+      "files": [
+        "backend/Shared/Models/ProjectSettings.cs:535-536",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1425-1433",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1483-1491",
+        "frontend/src/app/features/project-detail/components/project-detail/project-detail.ts:69-74"
+      ],
+      "decision": "Review uses a 20-file ceiling for scoped delta review.",
+      "assumes": "tuned number",
+      "currentValue": "ScopedReviewMaximumDeltaFiles = 20.",
+      "breaksFor": "A generated-code repository whose small source change regularly touches more than 20 files.",
+      "proposedProjectData": "review.scopeAfterFinding.maxDeltaFiles: 50.",
+      "platformMechanism": "Count changed files and choose the declared scoped or full evaluation.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-29",
+      "files": [
+        "orchestration-decisions/DeepReviewPolicy.cs:59-82"
+      ],
+      "decision": "Deep review treats a diff of 500 lines as large enough to select discretionary review.",
+      "assumes": "tuned number",
+      "currentValue": "ChangedLines >= 500, with the same threshold for the reported large-diff reason and selection.",
+      "breaksFor": "A generated-code project that routinely changes hundreds of lines or a security library with consequential short patches.",
+      "proposedProjectData": "review.deepReview.largeDiffLines: 500.",
+      "platformMechanism": "Measure the change and evaluate the declared size predicate.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-30",
+      "files": [
+        "orchestration-decisions/DeepReviewPolicy.cs:38-42",
+        "orchestration-decisions/DeepReviewPolicy.cs:63-82"
+      ],
+      "decision": "Deep review stops at three delivered rounds or the smaller configured round limit.",
+      "assumes": "tuned number",
+      "currentValue": "MaximumDeepRounds = 3; ceiling is min(3, max(1, MaximumRounds)).",
+      "breaksFor": "A migration project whose escalation process calls for a fourth specialist review.",
+      "proposedProjectData": "review.deepReview.maxDeliveredRounds: 3.",
+      "platformMechanism": "Enforce the smaller applicable declared round budget.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-31",
+      "files": [
+        "orchestration-decisions/DeepReviewPolicy.cs:38-42",
+        "orchestration-decisions/DeepReviewPolicy.cs:63-68",
+        "orchestration-decisions/DeepReviewPolicy.cs:83-92",
+        "contracts/TaskServer.Contracts/ModelSelection/CodexRoutingPolicy.cs:6-10"
+      ],
+      "decision": "Deep review uses a fixed Codex route and treats Sol or Astra model names as a producer capability floor.",
+      "assumes": "team habit",
+      "currentValue": "gpt-6.2-sol at medium by default, forced high for critical work. Critical producers below high effort or lacking sol/astra in their model ID are flagged.",
+      "breaksFor": "An Anthropic-only project with a strong Opus producer.",
+      "proposedProjectData": "review.deepReview: { defaultRoute: balanced-review, criticalRoute: strong-review, producingFloor: strong }.",
+      "platformMechanism": "Resolve declared routes and compare producer capability against the required floor.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-32",
+      "files": [
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:94-108",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:523-534"
+      ],
+      "decision": "The local review orchestrator defaults to four concurrent review calls.",
+      "assumes": "tuned number",
+      "currentValue": "ReviewDecisionOrchestrator:MaxParallelReviews falls back to 4.",
+      "breaksFor": "A workstation with one licensed review seat or a review farm with independent providers.",
+      "proposedProjectData": "review.budgets.parallelReviews: 4.",
+      "platformMechanism": "Admit review work subject to declared concurrency and available capacity.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-33",
+      "files": [
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:100-108",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:523-525"
+      ],
+      "decision": "The review orchestrator uses a default hourly model-call budget of 120.",
+      "assumes": "tuned number",
+      "currentValue": "ReviewDecisionOrchestrator:CallsPerHour defaults to 120.",
+      "breaksFor": "A team whose plan permits only a few calls per hour or an internal model service with a much larger allocation.",
+      "proposedProjectData": "review.budgets.modelCallsPerHour: 120.",
+      "platformMechanism": "Meter calls against the effective rate limit and record deferral.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-34",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs:31-38",
+        "contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs:84-107",
+        "contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs:126-132"
+      ],
+      "decision": "A review aspect gets a provider-specific base timeout from a built-in fallback table.",
+      "assumes": "tuned number",
+      "currentValue": "Codex 120s, Claude 240s, Gemini 180s and unknown provider 120s. The total is clamped to 60–7,200s.",
+      "breaksFor": "A self-hosted model whose normal review takes longer than the platform fallback.",
+      "proposedProjectData": "review.timeouts: { providerBaseSeconds: { local: 600, codex: 120 }, floorSeconds: 60, ceilingSeconds: 7200 }.",
+      "platformMechanism": "Derive the per-step budget and enforce the resulting deadline within host limits.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-35",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs:40-44",
+        "contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs:118-124"
+      ],
+      "decision": "The review timeout grants a fixed amount of time per unit of material.",
+      "assumes": "tuned number",
+      "currentValue": "0.5 seconds per 1,000 characters, with at most 600 seconds added.",
+      "breaksFor": "A project with dense configuration diffs that take longer per character than prose.",
+      "proposedProjectData": "review.timeouts.material: { secondsPerThousandCharacters: 0.5, maximumSeconds: 600 }.",
+      "platformMechanism": "Measure material size, apply the declared coefficient and cap, and emit the derivation.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-36",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs:160-170"
+      ],
+      "decision": "The review budget uses fixed thinking-level multipliers.",
+      "assumes": "tuned number",
+      "currentValue": "ultra 2.3, max 2.0, xhigh 1.7, high 1.4, medium 1.2, low or absent 1.0.",
+      "breaksFor": "A team using another provider whose high-effort call takes three times as long as low.",
+      "proposedProjectData": "review.timeouts.thinkingWeights: { low: 1, high: 3 }.",
+      "platformMechanism": "Apply the declared multiplier and emit the effective timeout.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-37",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:21-23",
+        "runner/RemoteReviewWorkspace.cs:453-468"
+      ],
+      "decision": "Remote Review cuts evidence at a fixed changed-file count.",
+      "assumes": "tuned number",
+      "currentValue": "ReviewMaterialMaximumFiles = 200.",
+      "breaksFor": "A monorepo whose routine API regeneration touches more than 200 relevant files.",
+      "proposedProjectData": "review.material.maxFiles: 300.",
+      "platformMechanism": "Bound diff assembly and identify omitted evidence.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-38",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:21-23",
+        "runner/RemoteReviewWorkspace.cs:453-468"
+      ],
+      "decision": "Remote Review cuts evidence at a fixed diff line count.",
+      "assumes": "tuned number",
+      "currentValue": "ReviewMaterialMaximumLines = 12,000.",
+      "breaksFor": "A schema-heavy project where accepted migrations produce longer meaningful diffs.",
+      "proposedProjectData": "review.material.maxDiffLines: 16000.",
+      "platformMechanism": "Bound diff assembly and report truncation and the selected comparison range.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-39",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1818-1851"
+      ],
+      "decision": "Remote Review allocates a fixed character window to the rendered card brief.",
+      "assumes": "tuned number",
+      "currentValue": "64,000 redacted UTF-16 units with 48,000 at the head and 512 reserved for the omission notice.",
+      "breaksFor": "A large migration specification whose important acceptance requirements sit in the omitted middle.",
+      "proposedProjectData": "review.material.brief: { maxCharacters: 64000, headCharacters: 48000, noticeCharacters: 512 }.",
+      "platformMechanism": "Read complete bounded authority, redact, hash and render excerpts under the resolved limit.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-40",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewPlanResourcePolicy.cs:210-225"
+      ],
+      "decision": "Remote Review adds a fixed hang timeout to .NET tests.",
+      "assumes": "tuned number",
+      "currentValue": "--blame-hang-timeout 10m and --blame-hang-dump-type none.",
+      "breaksFor": "An integration suite with a legitimate test that takes twelve minutes or a project that needs dumps for diagnosis.",
+      "proposedProjectData": "review.toolProfiles.dotnet.hang: { timeout: 15m, dumpType: none }.",
+      "platformMechanism": "Apply declared tool watchdog parameters and preserve timeout evidence.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-41",
+      "files": [
+        "backend/Policies/model-routing-policy.v1.json:208-211",
+        "backend/Features/Pipeline/ModelRoutingPolicyRegistry.cs:143-158",
+        "task-server/TaskServerStudioP3AdministrationStore.cs:94-106"
+      ],
+      "decision": "Economy mode starts off and uses a fixed one-tier downgrade when enabled.",
+      "assumes": "team habit",
+      "currentValue": "Task Server returns false with no saved CLI setting. Embedded policy declares downgradeSteps = 1 with compatibility and floor checks.",
+      "breaksFor": "A cost-capped project that prefers economy from onboarding or an organization that permits two-tier reduction for chores.",
+      "proposedProjectData": "modelRouting.economy: { enabled: true, downgradeSteps: 1 }.",
+      "platformMechanism": "Apply a declared economy policy within correctness floors and explain the effective selection.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-42",
+      "files": [
+        "task-server/TaskServerStudioP3AdministrationStore.cs:116-129"
+      ],
+      "decision": "The Task Server recommendation defaults an empty or unknown task type to the embedded chore route.",
+      "assumes": "team habit",
+      "currentValue": "Blank normalizes to chore; missing type mapping takes chore, and an unresolved tier takes document.Tiers[0].",
+      "breaksFor": "A project whose unclassified cards are treated as defects until someone triages them.",
+      "proposedProjectData": "modelRouting.defaultTaskType: bug.",
+      "platformMechanism": "Normalize and resolve task types through the declared table and return route provenance.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-43",
+      "files": [
+        "task-server/TaskServerModelRouting.cs:224-233",
+        "task-server/TaskServerModelRouting.cs:275-280"
+      ],
+      "decision": "Task Server model-route maintenance uses a fixed refusal retry delay.",
+      "assumes": "tuned number",
+      "currentValue": "RejectedRouteReceiptRetry = 15 minutes; the worker scans on a one-minute timer.",
+      "breaksFor": "A team with short provider outages or a quota plan that requires longer backoff.",
+      "proposedProjectData": "modelRouting.rejectedRouteRetry: { delaySeconds: 900, scanSeconds: 60 }.",
+      "platformMechanism": "Schedule attempts after a declared backoff and persist their outcomes.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-44",
+      "files": [
+        "backend/Shared/Models/ProjectSettings.cs:1320-1328",
+        "frontend/src/app/features/project-detail/components/project-detail/project-detail.ts:70-74",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:670-720"
+      ],
+      "decision": "Studio defaults the testing strategy to fast and uses that strategy to move full pre-merge commands after integration.",
+      "assumes": "team habit",
+      "currentValue": "testing strategy defaults to fast. In fast Remote Review, omit matching full test commands, or keep build and lint when no per-card scope can be derived.",
+      "breaksFor": "A project without reliable post-merge coverage or a team whose policy is to run the full suite before merge.",
+      "proposedProjectData": "testing.strategy: strict.",
+      "platformMechanism": "Resolve the declared verification placement and show which commands ran or were deferred.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-45",
+      "files": [
+        "frontend/src/app/features/board/state/create-task-form.service.ts:50-67",
+        "frontend/src/app/features/board/state/create-task-form.service.ts:657-668"
+      ],
+      "decision": "The create-card form seeds new work from Studio authoring and provider defaults.",
+      "assumes": "team habit",
+      "currentValue": "Preparation lane, chore type, coding mode, web access off, localStorage preferences with Claude as the CLI fallback and empty model and thinking values.",
+      "breaksFor": "A docs-only project that defaults to research or a Codex-only team that uses Ready for approved intake.",
+      "proposedProjectData": "cards.defaults: { lane: preparation, taskType: chore, mode: research, cli: codex }.",
+      "platformMechanism": "Resolve project and user defaults in defined precedence and render the effective draft.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-46",
+      "files": [
+        "task-server/TaskServerStudioP2ProjectSettingsStore.cs:213-231",
+        "backend/Shared/Models/ProjectSettings.cs:80-94",
+        "backend/Shared/Models/ProjectSettings.cs:122-126",
+        "frontend/src/app/features/project-detail/components/project-detail/project-detail.ts:59-68"
+      ],
+      "decision": "Task Server, backend and frontend resolve missing Git automation settings with separate defaults.",
+      "assumes": "team habit",
+      "currentValue": "Task Server returns autoCommit false and autoPushStrategy manual. Backend defaults autoCommit to true and autoPushStrategy to always-immediate. Frontend placeholder is false and always-immediate.",
+      "breaksFor": "A new project where switching settings surfaces changes what the operator expects to be committed or pushed.",
+      "proposedProjectData": "integration.git: { autoCommit: false, autoPushStrategy: manual }.",
+      "platformMechanism": "Resolve one effective project policy for all surfaces and apply Git actions according to it.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-47",
+      "files": [
+        "task-server/TaskServerStudioP2ProjectSettingsStore.cs:213-230",
+        "backend/Shared/Models/ProjectSettings.cs:87-91",
+        "frontend/src/app/features/project-detail/components/project-detail/project-detail.ts:59-63"
+      ],
+      "decision": "Missing crash recovery settings resolve differently across project settings surfaces.",
+      "assumes": "team habit",
+      "currentValue": "Task Server returns false. Backend and frontend defaults are true.",
+      "breaksFor": "A project whose operator expects crash recovery to remain disabled when moving from local to remote management.",
+      "proposedProjectData": "verification.recovery.crashRecoveryEnabled: false.",
+      "platformMechanism": "Resolve the project recovery policy once and expose the same effective setting to each caller.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-48",
+      "files": [
+        "prompts/runtime/software-architecture-drift.md:28-38",
+        "prompts/runtime/software-architecture-drift.md:140-144",
+        "backend/Features/Drift/SoftwareArchitectureDriftAnalysisService.cs:272-281"
+      ],
+      "decision": "The architecture drift prompt and parser cap the project model to ten elements.",
+      "assumes": "tuned number",
+      "currentValue": "Ten architecture elements maximum. Missing or empty model is treated as not yet defined.",
+      "breaksFor": "A service platform that models more than ten independently governed systems.",
+      "proposedProjectData": "drift.architecture.maxElements: 20.",
+      "platformMechanism": "Validate the declared architecture model bound and report missing inputs.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-49",
+      "files": [
+        "prompts/runtime/recurring-output-pattern-review.md:84-89",
+        "prompts/runtime/roadmap-alignment-review.md:93-98",
+        "prompts/runtime/steering-docs-summary-and-drift.md:101-107"
+      ],
+      "decision": "Steering prompts require suggested follow-up work to land in Preparation.",
+      "assumes": "team habit",
+      "currentValue": "1-preparation for suggestions; 2-ready requires deliberate promotion.",
+      "breaksFor": "A team whose suggestions belong in Backlog until initial triage.",
+      "proposedProjectData": "steering.followUpLane: backlog.",
+      "platformMechanism": "Pass the declared intake lane to the prompt and record where accepted proposals are routed.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-50",
+      "files": [
+        "prompts/runtime/post-abort-review.md:13-28"
+      ],
+      "decision": "The post-abort prompt biases rerun advice toward the Studio web toolchain and its trace format.",
+      "assumes": "toolchain",
+      "currentValue": "Treat ng serve, npm ci, dotnet build, webpack and Playwright as examples of live long operations, checking tool-calls.jsonl for an in-flight call.",
+      "breaksFor": "A Cargo, Bazel or mobile simulator build whose progress is reported by different signals.",
+      "proposedProjectData": "prompts.postAbort.liveOperations: [cargo-build, ios-simulator], with project progress-evidence guidance.",
+      "platformMechanism": "Render declared examples and evaluate the presence and recency of progress signals.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-51",
+      "files": [
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:61-68",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:93-115"
+      ],
+      "decision": "The fixed review-base reader accepts only routine test commands targeting one .NET project.",
+      "assumes": "toolchain",
+      "currentValue": "A review-base suite must be present in commands.test, be targetable as dotnet test and have exactly one recognized project argument. Diff classification defaults to .NET touches.",
+      "breaksFor": "A Python project declaring a mandatory pytest smoke suite or a Node project using Vitest.",
+      "proposedProjectData": "review.baseChecks: [{ suite: api-smoke, paths: [\"*\"], selectionAdapter: pytest-marker, selectors: [smoke] }].",
+      "platformMechanism": "Validate project suite IDs and selection adapters, seal the mandatory checks and hold admission if they cannot run.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-52",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:985-1003",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:1698-1706"
+      ],
+      "decision": "Remote Review retries an unparseable semantic aspect exactly once before treating recurrence as infrastructure failure.",
+      "assumes": "tuned number",
+      "currentValue": "One technical retry for an unparseable verdict.",
+      "breaksFor": "A project with a compact deterministic reviewer that should fail quickly or a remote model whose transient formatting failures justify two attempts.",
+      "proposedProjectData": "review.budgets.unparseableVerdictRetries: 1.",
+      "platformMechanism": "Retry only the affected step under the declared budget and classify exhaustion with the original evidence.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-53",
+      "files": [
+        "backend/Shared/BoundedFileRead.cs:34-35",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1818-1834"
+      ],
+      "decision": "Review refuses to freeze a brief larger than the fixed full-source read budget.",
+      "assumes": "tuned number",
+      "currentValue": "ReviewBrief.SourceBytes is BoundedFileRead.EvidenceTextBytes = 4 MiB.",
+      "breaksFor": "A project that permits machine-generated acceptance specifications larger than the Studio brief budget.",
+      "proposedProjectData": "review.material.briefSourceBytes: 4194304 within the platform transport limit.",
+      "platformMechanism": "Refuse an incomplete authority snapshot, and retain the original digest when the brief fits.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-54",
+      "files": [
+        "prompts/runtime/title-generate.md:1-5",
+        "prompts/runtime/prompt-enhance.md:1-8",
+        "backend/Features/Prompts/TaskTextGeneration.cs:50-70"
+      ],
+      "decision": "Title generation and brief enhancement always run via Claude with Haiku as the lowest-priority fallback.",
+      "assumes": "team habit",
+      "currentValue": "Claude one-shot, choosing the preferred model key then TitleGeneration:Model then ClaudeCli:SummaryModel and finally the configured Haiku family.",
+      "breaksFor": "A Codex-only installation or a project that uses a local model for intake privacy.",
+      "proposedProjectData": "cards.textGeneration.routes: { title: small-codex, enhance: local-brief-review }.",
+      "platformMechanism": "Resolve an available declared route for each operation and record the actual provider.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-55",
+      "files": [
+        "backend/Policies/model-routing-policy.v1.json:95-97",
+        "backend/Features/Pipeline/ModelRoutingPolicyRegistry.cs:188-210"
+      ],
+      "decision": "The model intake treats one Studio tag as the signal that a card is large.",
+      "assumes": "team habit",
+      "currentValue": "size-large means large; absence of the tag means small.",
+      "breaksFor": "A team using a numeric points field or a tag called epic.",
+      "proposedProjectData": "modelRouting.cardSize: { largeTag: epic, unknownSize: small }.",
+      "platformMechanism": "Derive the declared size signal once and use it as a routing fact.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-56",
+      "files": [
+        "backend/Policies/personas/steering.persona.json:26-36"
+      ],
+      "decision": "Steering carries a fixed shipped cadence and weekly work budget.",
+      "assumes": "tuned number",
+      "currentValue": "P1D report, P7D window, 25,000 tokens, one session, one proposal and one draft card per week, 15 minutes per session and five report items.",
+      "breaksFor": "A project that runs weekly triage or wants several bounded experiments per week.",
+      "proposedProjectData": "roles.steering: { cadence: P7D, evidenceWindow: P14D, budget: { tokensPerWeek: 25000, sessionsPerWeek: 1, minutesPerSession: 15 } }.",
+      "platformMechanism": "Schedule role occurrences and meter time, tokens, proposals and report items.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-57",
+      "files": [
+        "backend/Policies/personas/line-guardian.role.v1.json:8-17"
+      ],
+      "decision": "The Line Guardian ships in shadow mode with a fixed observation period and incident budget.",
+      "assumes": "tuned number",
+      "currentValue": "7 shadow days, one classification and 90 core minutes per incident, 60,000 tokens and 600 core minutes per week.",
+      "breaksFor": "A project that sees one integration incident a month or whose suite alone exceeds 90 core minutes.",
+      "proposedProjectData": "roles.lineGuardian: { mode: shadow, shadowDays: 14, budget: { classificationsPerIncident: 1, coreMinutesPerIncident: 180 } }.",
+      "platformMechanism": "Run the declared observation mode, budget classifications and require grants for live actions.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-58",
+      "files": [
+        "backend/Policies/personas/dispatcher.role.v1.json:5-23"
+      ],
+      "decision": "The Dispatcher ships with a fixed attributed-conflict floor and selection brief.",
+      "assumes": "tuned number",
+      "currentValue": "dispatch.conflict.attributed:60, dispatcher-v1 reports, and a charter emphasizing queue order, exclusive runs, slots, owner pins and optional model recuts.",
+      "breaksFor": "A project that dispatches from external CI partitions or uses a different threshold to surface conflicts.",
+      "proposedProjectData": "roles.dispatcher: { signalFloors: { attributedConflict: 60 }, reportTemplate: dispatcher-v1 }.",
+      "platformMechanism": "Load a scoped dispatch role profile, evaluate observed signals and enforce command authority.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-59",
+      "files": [
+        "backend/Policies/personas/quality-lead.persona.json:19-66"
+      ],
+      "decision": "The Quality lead descriptor prescribes review signal weights, triggers, cadence and spend.",
+      "assumes": "tuned number",
+      "currentValue": "Review/tests/evidence focus 35/35/30, threshold 40, balanced/medium, Tuesday and Friday at 07:00 with P7D window, batch.red/batch.isolating/review.repeated-round, 120,000 tokens and seven sessions per week, three proposals, two drafts and five minutes per session; six items and 350 words.",
+      "breaksFor": "A project without batch gates that tracks quality per release and routes reviews to one local provider.",
+      "proposedProjectData": "roles.qualityLead.profile: .agent-studio/roles/quality-lead.yml, with triggers: [release.failed] and cadence: P14D.",
+      "platformMechanism": "Collect declared quality grounds and bound and schedule role work using the project profile.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-60",
+      "files": [
+        "backend/Policies/personas/documentation-editor.persona.json:8-64"
+      ],
+      "decision": "The documentation role assumes Studio index rows and designated topics, with fixed audit and spend defaults.",
+      "assumes": "tuned number",
+      "currentValue": "Documentation drift/links/index/designated-topics scope; focus 50/25/25, threshold 35, balanced/medium, Wednesday at 07:00 over P7D, merge.docs trigger, weekly 80,000 tokens, two sessions, three proposals and two drafts, five minutes a session, six items and 300 words.",
+      "breaksFor": "A library whose docs live in a separate repository and whose documentation schedule follows releases.",
+      "proposedProjectData": "roles.documentationEditor.profile: .agent-studio/roles/docs.yml, with evidence: [published-docs] and triggers: [release.published].",
+      "platformMechanism": "Run the declared documentation inspections according to scope, schedule and budget.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-61",
+      "files": [
+        "backend/Policies/personas/improvement-scout.persona.json:8-26"
+      ],
+      "decision": "Improvement Scout prescribes Studio evidence areas, trigger events and recurring investigation limits.",
+      "assumes": "tuned number",
+      "currentValue": "Delivery integrity, review quality, capacity economics and credentials operations; daily 07:30 over P14D with P7D investigations and P90D review; balanced/high; 110,000 tokens, nine sessions, one investigation, five proposals and two drafts weekly; 15 minutes, eight items and 450 words.",
+      "breaksFor": "A small project without fleet credentials or quota events whose operator wants monthly investigations.",
+      "proposedProjectData": "roles.improvementScout.profile: .agent-studio/roles/improvement.yml, with cadence: P30D and evidence: [ci, releases].",
+      "platformMechanism": "Schedule declared inspections, limit spend and attribute proposed work to source evidence.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-62",
+      "files": [
+        "prompts/runtime/runner-fresh-start.md:20-26",
+        "prompts/runtime/runner-reissue-change.md:36-36",
+        "prompts/runtime/runner-reissue-control-v1.md:36-36",
+        "prompts/runtime/runner-reissue-treatment-v1.md:38-38"
+      ],
+      "decision": "Fresh and reissued runner prompts instruct agents to leave all commits and pushes to Studio.",
+      "assumes": "team habit",
+      "currentValue": "Do not commit or push yourself. Studio takes ownership of the commit after review and reports any agent-created commit.",
+      "breaksFor": "A repository whose normal card deliverable is a signed commit created by an approved authoring wrapper.",
+      "proposedProjectData": "integration.git.authoringPolicy: platform-owned; a project may declare an approved signed-artifact flow.",
+      "platformMechanism": "Resolve and enforce the declared authority for authoring and publication while preserving provenance.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-63",
+      "files": [
+        "frontend/src/app/features/project-detail/services/project-deploy-environment-actions.service.ts:38-53"
+      ],
+      "decision": "The frontend generates environment-removal cards with a Studio documentation location in the brief.",
+      "assumes": "repository",
+      "currentValue": "Preparation chore assigned to Codex. The brief targets docs/deployments/environments/, updates .agent-studio/project.yml references, and keeps host removal a separate confirmation.",
+      "breaksFor": "A project that declares environments in project.yml or a separate infrastructure repository.",
+      "proposedProjectData": "cards.templates.removeEnvironment: .agent-studio/cards/remove-environment.md, with declaration path supplied by deploy metadata.",
+      "platformMechanism": "Render a card from the actual environment declaration and pass its source location to the agent.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-64",
+      "files": [
+        "backend/Features/Tasks/BriefCheck/BriefCheckRecord.cs:116-125",
+        "backend/Features/Tasks/CardBrief.cs:28-38"
+      ],
+      "decision": "Brief Check exempts a hard-coded set of Studio-generated card sources.",
+      "assumes": "team habit",
+      "currentValue": "Skip environment-health, deployment, tag-maintenance, break-glass, managed-database, decision-desk-gap, post-merge-attribution, review-plan-skew-repair, review-concern-follow-up, review-budget-follow-up and integration conflict repairs.",
+      "breaksFor": "A team that wants deployment cards checked or wants its own trusted generated maintenance briefs exempt.",
+      "proposedProjectData": "cards.briefCheck.exemptSources: [review-concern-follow-up, approved-dependency-update].",
+      "platformMechanism": "Match trusted creation provenance against the declared exemptions.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-65",
+      "files": [
+        "backend/Features/Runner/EvidenceGate.cs:48-76",
+        "backend/Features/Runner/EvidenceGate.cs:151-188",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:3073-3079"
+      ],
+      "decision": "The local evidence gate identifies UI work from Studio keywords, tags and frontend layout.",
+      "assumes": "team habit",
+      "currentValue": "UI terms include Angular, Playwright, SCSS and common UI controls, with a matching tag list and .html/.scss/.css visual source types. Unknown changed paths fall back to the heuristic.",
+      "breaksFor": "An iOS or Android project with UI code outside frontend/ and evidence from device recordings.",
+      "proposedProjectData": "review.visual.heuristics: { paths: [\"ios/**/*.swift\"], taskTags: [ios-ui], titleTerms: [SwiftUI] }.",
+      "platformMechanism": "Evaluate evidence requirements from declared project change and task facts.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-66",
+      "files": [
+        "prompts/runtime/global-orchestrator-boot.md:3-5",
+        "prompts/runtime/orchestrator-project-boot.md:3-5",
+        "prompts/runtime/orchestrator-decision-oneshot.md:3-5",
+        "prompts/runtime/orchestrator-decision-resume.md:3-5",
+        "prompts/runtime/orchestrator-conflict-resolution.md:3-5",
+        "prompts/runtime/orchestrator-no-completion-signal.md:3-5",
+        "prompts/runtime/orchestrator-reissue-followup.md:1-1",
+        "prompts/runtime/orchestrator-review-decision.md:9-12",
+        "prompts/runtime/orchestrator-review-decision-fallback.md:3-5"
+      ],
+      "decision": "Orchestrator prompts use the Studio Wiki path as the authority for model and thinking selection.",
+      "assumes": "repository",
+      "currentValue": "Consult docs/system/domains/model-routing-policy.md and retain its correctness floors when selecting, explaining or overriding a route.",
+      "breaksFor": "A project that stores its model choice policy under .agent-studio/ or has no Wiki.",
+      "proposedProjectData": "prompts.references.modelRouting: engineering/model-rules.md.",
+      "platformMechanism": "Resolve the current declared authority document and render its reference into prompts.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-67",
+      "files": [
+        "prompts/runtime/global-orchestrator-boot.md:3-5",
+        "prompts/runtime/orchestrator-project-boot.md:3-5",
+        "prompts/runtime/orchestrator-decision-oneshot.md:3-5",
+        "prompts/runtime/orchestrator-decision-resume.md:3-5",
+        "prompts/runtime/orchestrator-conflict-resolution.md:3-5",
+        "prompts/runtime/orchestrator-no-completion-signal.md:3-5",
+        "prompts/runtime/orchestrator-reissue-followup.md:1-1",
+        "prompts/runtime/orchestrator-review-decision.md:9-12",
+        "prompts/runtime/orchestrator-review-decision-fallback.md:3-5"
+      ],
+      "decision": "Orchestrator prompts use the Studio contribution guide as the authority for directing and describing work.",
+      "assumes": "repository",
+      "currentValue": "docs/start/contribution-and-style-guide.html is mandatory when creating, evaluating or describing work.",
+      "breaksFor": "A project that uses CONTRIBUTING.md and organization-level standards.",
+      "proposedProjectData": "prompts.references.contributionGuide: CONTRIBUTING.md.",
+      "platformMechanism": "Resolve and attach links to the project policy documents with provenance.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-68",
+      "files": [
+        "prompts/runtime/review-aspect-documentation-impact.md:8-13",
+        "prompts/runtime/review-aspect-documentation-impact.md:39-49",
+        "prompts/runtime/review-aspect-documentation-fit.md:1-32",
+        "prompts/runtime/review-aspect-code-quality.md:34-43",
+        "prompts/runtime/review-aspect-tests-and-evidence.md:55-64",
+        "prompts/runtime/review-aspect-requirement-fit.md:100-107",
+        "prompts/runtime/code-review-grade.md:64-69",
+        "prompts/runtime/code-review-step.md:61-67"
+      ],
+      "decision": "Review prompts use Studio-named documents and docs/ commits as default evidence categories.",
+      "assumes": "repository",
+      "currentValue": "Audit AGENTS.md, ROADMAP.md, the ADR archive, CLI skills and docs/start/README.md. Treat results/ or docs/ as normal report or documentation deliverable locations.",
+      "breaksFor": "An SDK repository that keeps release and API docs in website/content and uses CONTRIBUTING.md for conventions.",
+      "proposedProjectData": "review.documentation: { policyFiles: [CONTRIBUTING.md, architecture/README.md], deliverablePaths: [website/content/] }.",
+      "platformMechanism": "Supply the declared documentation scope and compare actual delivery evidence against it.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-69",
+      "files": [
+        "prompts/runtime/adr-code-drift.md:35-53",
+        "prompts/runtime/adr-code-drift.md:86-95",
+        "prompts/runtime/software-architecture-drift.md:50-66"
+      ],
+      "decision": "Architecture and ADR drift prompts expect the Studio backend module, schema and ADR archive paths.",
+      "assumes": "repository",
+      "currentValue": "Use backend/Services/ as the module boundary, docs/system/schemas/*.json for schemas, and docs/system/architecture/decisions/adr-archive.md for the ADR chain.",
+      "breaksFor": "A service mesh with services/*, protobuf schemas and one ADR per file.",
+      "proposedProjectData": "drift.architecture: { moduleRoots: [services/], schemaGlobs: [\"proto/**/*.proto\"], adrGlobs: [\"decisions/*.md\"] }.",
+      "platformMechanism": "Resolve and sample declared architecture evidence and supply it to the drift reviewer.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-70",
+      "files": [
+        "prompts/runtime/mode-framing-concept.md:23-25"
+      ],
+      "decision": "Concept prompts prescribe Studio capture docs, Playwright specs, readiness scripts, and dev-backend startup.",
+      "assumes": "repository",
+      "currentValue": "Use docs/operations/setup/presentation-capture.md, frontend/e2e/visual-evidence/presentation-capture.spec.ts, scripts/stable-frontend-boot-probe.mjs and frontend/e2e/fixtures/dev-backend.ts.",
+      "breaksFor": "A static site captured with WebDriver or a mobile project whose screenshots come from a simulator.",
+      "proposedProjectData": "concept.visualEvidence: { capture: \"bash scripts/capture-concept.sh\", guide: design/capture.md }.",
+      "platformMechanism": "Request the evidence types declared for the project and attach their provenance.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-71",
+      "files": [
+        "prompts/runtime/mode-framing-concept.md:5-14",
+        "prompts/runtime/review-aspect-concept-fit.md:21-29"
+      ],
+      "decision": "Concept prompts restrict the short story alternative to a single UI wish with no open decisions and at most five cards.",
+      "assumes": "team habit",
+      "currentValue": "One to five cards in results/small-story.json with a standalone English HTML page under results/; otherwise deliver a Dossier.",
+      "breaksFor": "A library with small API cleanup stories or a team that uses an issue-only proposal for six independent edits.",
+      "proposedProjectData": "concept.story: { maxCards: 5, allowedKinds: [ui, api], allowOpenDecisions: false }.",
+      "platformMechanism": "Select and validate the declared short or full concept artifact form.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-72",
+      "files": [
+        "prompts/runtime/mode-framing-concept.md:21-25"
+      ],
+      "decision": "Concept evidence uses the Studio visual style and Dossier publishing conventions.",
+      "assumes": "team habit",
+      "currentValue": "Royal-blue header, three to five measured figures, categorical colors, and full-bleed screenshots with captions, provenance, alt text and at most one annotation per finding. Theme-sensitive claims need light and dark captures. Publish images to docs/operations/<slug>/assets/ or the adjacent draft assets directory.",
+      "breaksFor": "A design system with manuscript-style proposals or only one supported theme.",
+      "proposedProjectData": "concept.presentation: { template: design/article.html, metrics: { min: 3, max: 5 }, evidenceThemes: [light], assetsPath: \"design/{slug}/assets\" }.",
+      "platformMechanism": "Render the declared template and validate mandatory evidence metadata and asset references.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-73",
+      "files": [
+        "backend/Policies/prompt-rules/card-writing-guide.md:18-24",
+        "backend/Policies/prompt-rules/card-writing-guide.md:31-36"
+      ],
+      "decision": "The mandatory writing guide imposes Studio card-splitting and rollout practices.",
+      "assumes": "team habit",
+      "currentValue": "New project-data fields go in a separate card after all hosts run the reader. Follow-ups must use card keys or card to be created, standard rules are referenced by name, and the guide requires sober prose.",
+      "breaksFor": "A single-host team that atomically deploys data and its reader, or imports tickets from an external tracker with a different linking convention.",
+      "proposedProjectData": "cards.authoringRules: .agent-studio/cards/authorship.md, with rollout rule \"co-deploy data and reader\" for that project.",
+      "platformMechanism": "Distribute the project guide to writers and reviewers and validate project-declared acceptance criteria.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-74",
+      "files": [
+        "orchestration-decisions/BriefCheckRoutingPolicy.cs:9-24"
+      ],
+      "decision": "A brief check with at least one finding sends the card back to Preparation and a pass or unavailable check leaves it in Ready.",
+      "assumes": "team habit",
+      "currentValue": "findings plus FindingCount > 0 returns to Preparation. Unavailable checks fail open.",
+      "breaksFor": "A regulated project that wants fail-closed admission or a project that allows advisory findings without returning the card.",
+      "proposedProjectData": "cards.briefCheck.disposition: { findingsAtLeast: 1, findings: preparation, unavailable: hold }.",
+      "platformMechanism": "Apply the declared verdict-to-action map and persist the reason with the brief hash.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-75",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1050-1067",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1095-1106"
+      ],
+      "decision": "Remote Review chooses fixed aspect carryover sets for equivalent deliveries.",
+      "assumes": "team habit",
+      "currentValue": "When ordinary diff and evidence match, carry every default aspect except visual-review. When only the ordinary diff matches, carry code-quality and documentation-impact.",
+      "breaksFor": "A UI project that can reuse visual proof across verified identical captures, or a project with an additional source-only compatibility reviewer.",
+      "proposedProjectData": "review.equivalence.carryAspects: { sameEvidence: [code-quality, visual-review], changedEvidence: [code-quality] }.",
+      "platformMechanism": "Compare immutable diff and evidence fingerprints and carry only declared aspects with prior passes.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-76",
+      "files": [
+        "orchestration-decisions/DeepReviewPolicy.cs:50-58",
+        "orchestration-decisions/DeepReviewPolicy.cs:96-103",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1149-1152"
+      ],
+      "decision": "Deep review recognizes critical work through Studio path prefixes and fixed tag conventions.",
+      "assumes": "repository",
+      "currentValue": "Critical paths are backend/features/security/, backend/features/auth/, backend/features/runner/attemptauthority, orchestration-decisions/transitiondecision and orchestration-decisions/deepreviewpolicy. The plan considers sol-high, p0 and tags containing security or data-loss.",
+      "breaksFor": "A payment API whose authorization logic is under internal/payments/policy.",
+      "proposedProjectData": "review.deepReview.critical: { pathPrefixes: [internal/payments/policy/], tags: [payments, security] }.",
+      "platformMechanism": "Evaluate declared path and risk selectors with auditable grounds.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-77",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs:46-60",
+        "contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs:139-158"
+      ],
+      "decision": "The review budget assigns model weights using hard-coded model-name families.",
+      "assumes": "tuned number",
+      "currentValue": "Haiku, mini and Luna: 1.0; Opus, Sol, Astra, Codex and gpt-5.5 or gpt-6 prefixes: 2.0; Sonnet, Fable and Terra: 1.25; unknown: 1.5.",
+      "breaksFor": "A project with private model aliases or timing characteristics unlike the named families.",
+      "proposedProjectData": "review.timeouts.modelWeights: { local-review: 2.5, default: 1.5 }.",
+      "platformMechanism": "Resolve the declared model profile and use its multiplier in a measured budget.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-78",
+      "files": [
+        "backend/Features/Pipeline/PipelineStepModelDefaults.cs:6-47",
+        "backend/Features/Runner/ReviewAspectModels/ReviewAspectModelPolicy.cs:43-66"
+      ],
+      "decision": "Pipeline steps and review aspects use hard-coded Studio provider and reasoning defaults.",
+      "assumes": "team habit",
+      "currentValue": "Codex GPT-6.2 Sol low for preparation and medium for most LLM review steps. Summary assessment uses Claude Haiku 5.5, the code quality verifier uses Claude Opus 5.5, and the finder uses high if the verifier is on. Ordinary Claude aspects default to Claude Opus 5.",
+      "breaksFor": "A Codex-only team or a project that wants cheap deterministic checks and expensive specialist reviews.",
+      "proposedProjectData": "modelRouting.stepDefaults: { pre-orchestrator-prep: support, aspect-code-quality: review, aspect-code-quality-verifier: strong-review }.",
+      "platformMechanism": "Resolve declared defaults and overrides per step, validate executable routes and report their source.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-79",
+      "files": [
+        "backend/Policies/model-routing-policy.v1.json:116-205",
+        "backend/Features/Pipeline/ModelRoutingPolicyRegistry.cs:216-226"
+      ],
+      "decision": "Routing selects Studio sibling models after named provider rejections.",
+      "assumes": "team habit",
+      "currentValue": "Claude Haiku 5.5 → 4.5, Sonnet 5.5 → 5 → 4.6 and Opus 5.5 → 5 → 4.8; listed nonstandard Codex models fall back to GPT-6.2 Sol.",
+      "breaksFor": "A project whose licensed fallback is a different provider or whose review policy requires another comparable model.",
+      "proposedProjectData": "modelRouting.providerRejections: [{ from: claude-sonnet-5-5, to: claude-sonnet-5 }].",
+      "platformMechanism": "Retry against a declared eligible route and retain the original refusal and selected fallback.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-80",
+      "files": [
+        "backend/Policies/model-routing-policy.v1.json:2-19",
+        "contracts/TaskServer.Contracts/ModelSelection/CodexRoutingPolicy.cs:6-23"
+      ],
+      "decision": "The shipped pin catalogue and standard Codex routes reflect the Studio fleet model set.",
+      "assumes": "team habit",
+      "currentValue": "Versioned Codex and Claude pin allowlists and thinking levels; Codex standard is gpt-6.2-sol/medium, strong is gpt-6.2-astra/high and the provider-default effort is low.",
+      "breaksFor": "A project that permits a smaller allowlist for privacy or uses a different approved default in the same catalogue.",
+      "proposedProjectData": "modelRouting: { allowedPins: { codex: [gpt-6.2-sol] }, standard: { model: gpt-6.2-sol, thinking: medium } }.",
+      "platformMechanism": "Intersect project allowlists with provider capabilities and resolve named policy routes.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-81",
+      "files": [
+        "backend/Features/Pipeline/FastCheckPlanner.cs:28-32",
+        "backend/Features/Pipeline/FastCheckPlanner.cs:43-79"
+      ],
+      "decision": "Fast checks infer npm lint, typecheck and format script names for touched packages.",
+      "assumes": "toolchain",
+      "currentValue": "Uses lint when no declared lint command is attributed to the package and seeks typecheck and format:check; borrows an invocation prefix or emits npm run.",
+      "breaksFor": "A Node repository that uses pnpm check:types, or a Python project that supplies ruff and mypy.",
+      "proposedProjectData": "verification.fastChecks: [{ paths: [apps/dashboard/], command: \"pnpm --filter dashboard check:types\" }].",
+      "platformMechanism": "Select declared fast checks by changed paths and deduplicate matching declarations.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-82",
+      "files": [
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:139-175",
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:186-203"
+      ],
+      "decision": "The onboarding card generator proposes Studio-oriented defaults for detected .NET, Node and Playwright projects.",
+      "assumes": "toolchain",
+      "currentValue": "Root solution/project implies dotnet build --no-restore and dotnet test --no-build --filter Category!=MachineBound. Node scripts use npm, .nvmrc and global.json are recognized manifests, and Playwright uses npm exec.",
+      "breaksFor": "A .NET repo with a solution that does not contain its tests, or a Yarn monorepo whose browser checks have a prerequisite build.",
+      "proposedProjectData": "onboarding.profile: .agent-studio/onboarding.yml, declaring detect/build/test/prepare templates and their prerequisites.",
+      "platformMechanism": "Offer a reviewed definition from declared candidate profiles and require project confirmation before execution.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-83",
+      "files": [
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:403-433",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:447-459"
+      ],
+      "decision": "The undeclared verification fallback autodiscovers only .NET root and npm package commands.",
+      "assumes": "toolchain",
+      "currentValue": "Root .sln, .slnx or .csproj yields bare dotnet build/test. package.json scripts build/test/lint yield npm run build, npm test and npm run lint.",
+      "breaksFor": "A Python-only repository without project.yml, or a project with several nested solutions or a different Node package manager.",
+      "proposedProjectData": "verification.discoveryProfile: { detect: [pyproject.toml], commands: { test: \"python -m pytest\" } }.",
+      "platformMechanism": "Validate and surface a declared fallback profile when explicit project commands are unavailable.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-84",
+      "files": [
+        "backend/Features/Analysis/SteeringDocsSummaryDriftService.cs:324-363",
+        "backend/Features/Analysis/SteeringDocsSummaryDriftService.cs:374-400",
+        "frontend/src/app/features/project-detail/components/project-shell/project-shell.config.ts:263-273"
+      ],
+      "decision": "Steering prompt context assumes Studio canonical instructions, task contract, skills, decision archive, design guide, Git doctrine and app settings.",
+      "assumes": "repository",
+      "currentValue": "Six root/scoped instruction and shim locations including frontend/AGENTS.md plus ROADMAP.md, docs/system/contracts/agent-task.md, CLI and architecture docs, backend/appsettings.json and prompts/runtime.",
+      "breaksFor": "A project with decisions under adr/, instructions under packages/ and no backend appsettings file.",
+      "proposedProjectData": "steering.sources: [{ id: architecture, path: adr/, required: true }, { id: instructions, path: CONTRIBUTING.md, required: true }].",
+      "platformMechanism": "Inventory declared sources and measure freshness and completeness for steering prompts.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-85",
+      "files": [
+        "backend/Features/Drift/AdrCodeDriftAnalysisService.cs:124-139",
+        "backend/Features/Drift/AdrCodeDriftAnalysisService.cs:168-199",
+        "backend/Features/Drift/SoftwareArchitectureDriftAnalysisService.cs:423-494"
+      ],
+      "decision": "Drift context acquisition uses Studio code, test, schema and design-document roots.",
+      "assumes": "repository",
+      "currentValue": "Canonical inputs include docs/system/architecture/model.md and the ADR archive, backend/Services, docs/app/schemas, frontend/e2e and frontend/src/app.",
+      "breaksFor": "A Go project whose architecture resides in cmd/, internal/, and OpenAPI YAML with one ADR per file.",
+      "proposedProjectData": "drift.architecture.sources: { decisions: decisions/, modules: internal/, schemas: api/, tests: test/ }.",
+      "platformMechanism": "Inventory declared evidence sources and pass their relative paths to the reviewer.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-86",
+      "files": [
+        "prompts/runtime/roadmap-alignment-review.md:5-8",
+        "prompts/runtime/roadmap-alignment-review.md:46-54"
+      ],
+      "decision": "The roadmap alignment prompt primes the reviewer with the Studio roadmap taxonomy.",
+      "assumes": "repository",
+      "currentValue": "Task Access Layer, Agent Message Bus, Product Runtime Observability, UX/UI + Quality and Expanded Lifecycle Lanes are named as roadmap themes.",
+      "breaksFor": "A database project whose roadmap themes concern replication, performance and backups.",
+      "proposedProjectData": "drift.roadmap: { path: ROADMAP.md, themes: [replication, performance, backups] }.",
+      "platformMechanism": "Load declared roadmap context and compare queue evidence with named themes.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-87",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchPreCheckPlanner.cs:8-28",
+        "backend/Features/Pipeline/BatchGate/BatchPreCheckPlanner.cs:43-47"
+      ],
+      "decision": "The batch pre-check replaces existing VSTest filters with a Studio guard filter and gates format on the frontend path.",
+      "assumes": "toolchain",
+      "currentValue": "Use (Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard); lint and discovered format checks run when a path starts with frontend/.",
+      "breaksFor": "A repository whose test command filters out a special environment category or whose frontend is under web/.",
+      "proposedProjectData": "verification.batchPreCheck: { guards: [architecture], pathChecks: [{ paths: [web/], stages: [web-format] }] }.",
+      "platformMechanism": "Apply declared admission checks to the exact proposed batch and report selected and omitted checks.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-88",
+      "files": [
+        "backend/Features/Pipeline/DocsOnlyDeliveryPolicy.cs:25-44",
+        "backend/Features/Pipeline/DocsOnlyDeliveryPolicy.cs:54-76",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:789-810"
+      ],
+      "decision": "The documentation-only review policy uses Studio source layouts and build-file names to decide whether code checks may be skipped.",
+      "assumes": "team habit",
+      "currentValue": "Product folders include prompts, templates, scripts, src and tests; dot directories, a code extension list and Studio build manifests prevent docs-only classification. Otherwise .md or eligible files below docs, results or attachments qualify.",
+      "breaksFor": "A docs-first product where HTML under docs feeds a release or a project with published narratives under handbook/.",
+      "proposedProjectData": "review.changeClasses.docsOnly: { include: [\"handbook/**/*.md\"], requireChecks: [\"docs/generated/**\"] }.",
+      "platformMechanism": "Evaluate declared path rules against the verified diff and retain a conservative unknown-path fallback.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-89",
+      "files": [
+        "backend/Policies/personas/steering.persona.json:8-27",
+        "backend/Policies/personas/steering.role.v1.json:5-8",
+        "backend/Features/Personas/SteeringPolicy.cs:122-139"
+      ],
+      "decision": "The shipped Steering role prescribes project scope, evidence sources and a model route.",
+      "assumes": "team habit",
+      "currentValue": "Wildcard projects, build.gates area, autonomy A1, low risk appetite, thoroughness 4, signal threshold 40, balanced/medium route. Reads gate-stage receipts, verification receipts, fleet cases and reliability reports.",
+      "breaksFor": "A small team without fleet reports that wants Steering to work from CI receipts and test outcomes.",
+      "proposedProjectData": "roles.steering: { areas: [build], evidence: [ci-receipts, test-outcomes], route: balanced }.",
+      "platformMechanism": "Load the role profile, check grants and supply evidence from declared sources.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-90",
+      "files": [
+        "prompts/runtime/mode-framing-research.md:1-3"
+      ],
+      "decision": "Research mode imposes a Studio HTML report profile and fixed result filename.",
+      "assumes": "team habit",
+      "currentValue": "Research: heading, one self-contained results/report.html in the operations-document house style, inline CSS, light and dark themes, and supporting evidence linked from the primary document.",
+      "breaksFor": "A research group whose primary artifact is a notebook, manuscript or Markdown report.",
+      "proposedProjectData": "research.deliverable: { primaryPath: \"results/report.md\", format: markdown, supportingLinks: required }.",
+      "platformMechanism": "Render the declared primary artifact contract and expose the validated artifact in the Result tab.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRO-91",
+      "files": [
+        "backend/Features/Tasks/BriefCheck/BriefCheckService.cs:29-35"
+      ],
+      "decision": "The brief-check service has a fixed polling interval.",
+      "assumes": "tuned number",
+      "currentValue": "5 seconds between brief-check worker ticks.",
+      "breaksFor": "A hosted fleet with many mostly idle projects where frequent polling accumulates avoidable load.",
+      "proposedProjectData": "cards.briefCheck.pollSeconds: 5.",
+      "platformMechanism": "Schedule eligible check scans at the effective cadence.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-92",
+      "files": [
+        "prompts/runtime/brief-check.md:25-27",
+        "backend/Features/Tasks/BriefCheck/BriefCheckRunner.cs:54-56",
+        "backend/Features/Tasks/BriefCheck/BriefCheckRunner.cs:185-192"
+      ],
+      "decision": "The brief-check prompt and parser impose different per-finding text budgets.",
+      "assumes": "tuned number",
+      "currentValue": "The prompt caps verbatim quotes at 300 characters; the parser caps checklist labels at 200 and quotes and proposals at 2,000.",
+      "breaksFor": "A project whose required corrective text cites a long multi-line acceptance item.",
+      "proposedProjectData": "cards.briefCheck.findingText: { quoteChars: 300, labelChars: 200, proposalChars: 2000 }.",
+      "platformMechanism": "Bound model output fields and preserve enough text for a finding to be traceable.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-93",
+      "files": [
+        "backend/Features/Tasks/BriefCheck/BriefCheckEndpoints.cs:17-20",
+        "backend/Features/Tasks/BriefCheck/BriefCheckEndpoints.cs:60-65"
+      ],
+      "decision": "The evaluation endpoint uses a fixed maximum brief length.",
+      "assumes": "tuned number",
+      "currentValue": "200,000 characters for the brief field.",
+      "breaksFor": "A project that uses shorter operational briefs or large migration specifications.",
+      "proposedProjectData": "cards.briefCheck.maxBriefCharacters: 200000 within the platform request ceiling.",
+      "platformMechanism": "Validate request lengths and report a typed refusal.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-94",
+      "files": [
+        "backend/Features/Runner/AutoReviewStatusSnapshot.cs:13-17",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:358-366"
+      ],
+      "decision": "Review alerting uses a fixed fallback escalation ratio.",
+      "assumes": "tuned number",
+      "currentValue": "EscalationRateAlertThreshold = 0.5.",
+      "breaksFor": "A high-volume project that wants to investigate a sustained 15% escalation rate.",
+      "proposedProjectData": "review.alerts.escalationRate: 0.15.",
+      "platformMechanism": "Compare the measured rate with the declared threshold.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-95",
+      "files": [
+        "backend/Features/Runner/AutoReviewStatusSnapshot.cs:13-17",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:358-366"
+      ],
+      "decision": "Review alerts need a fixed minimum number of decisions by default.",
+      "assumes": "tuned number",
+      "currentValue": "EscalationRateMinimumDecisions = 3.",
+      "breaksFor": "A high-volume project where three decisions do not form a meaningful sample.",
+      "proposedProjectData": "review.alerts.escalationMinimumDecisions: 20.",
+      "platformMechanism": "Apply the declared sample floor before evaluating the alert.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-96",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1855-1882"
+      ],
+      "decision": "Remote Review allocates a fixed tail window to author activity.",
+      "assumes": "tuned number",
+      "currentValue": "Last 16,000 characters of the canonical CLI output, narrowed to the latest invocation when the start marker is present.",
+      "breaksFor": "A project whose verbose compiler logs hide the relevant actions just outside the retained tail.",
+      "proposedProjectData": "review.material.activityTailCharacters: 16000.",
+      "platformMechanism": "Extract the bounded and redacted activity window with provenance.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-97",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1705-1731",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1754-1765",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1784-1807"
+      ],
+      "decision": "Remote Review budgets saved agent reports and summaries in a fixed shared excerpt.",
+      "assumes": "tuned number",
+      "currentValue": "16,000 characters shared, 1,000 leading report characters in head/tail cases and at least 200 characters before including a truncated summary.",
+      "breaksFor": "An evidence-heavy project where a large author report suppresses the one summary a reviewer needs.",
+      "proposedProjectData": "review.material.authorReport: { totalCharacters: 16000, headCharacters: 1000, minimumSummaryCharacters: 200 }.",
+      "platformMechanism": "Compose bounded evidence excerpts and report withheld sections.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-98",
+      "files": [
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:156-173",
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:186-192"
+      ],
+      "decision": "The onboarding proposal assigns fixed suite durations by ecosystem.",
+      "assumes": "tuned number",
+      "currentValue": ".NET 600 seconds, npm unit 300 seconds, Playwright 900 seconds.",
+      "breaksFor": "A mobile browser suite taking an hour or an npm suite taking fifteen seconds.",
+      "proposedProjectData": "onboarding.suiteDurations: { dotnet: 600, nodeUnit: 300, browser: 900 }.",
+      "platformMechanism": "Show declared estimates in a proposal and update evidence with measured times.",
+      "owningRole": "build",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-99",
+      "files": [
+        "frontend/src/app/features/board/state/create-task-form.service.ts:331-345",
+        "frontend/src/app/features/board/state/create-task-form.service.ts:551-559",
+        "frontend/src/app/features/board/state/create-task-form.service.ts:650-651"
+      ],
+      "decision": "The create-card form uses fixed deadlines for model suggestions and project defaults.",
+      "assumes": "tuned number",
+      "currentValue": "3,000 ms for a suggestion and 5,000 ms for project defaults.",
+      "breaksFor": "A centrally hosted high-latency installation where project defaults regularly take six seconds.",
+      "proposedProjectData": "cards.formDeadlinesMs: { modelSuggestion: 3000, projectDefaults: 5000 }.",
+      "platformMechanism": "Time-bound async requests and display retryable errors with timing evidence.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-100",
+      "files": [
+        "task-server/TaskServerStudioP2ProjectSettingsStore.cs:213-230"
+      ],
+      "decision": "Task Server assigns implicit project interaction, sorting and scheduling preferences.",
+      "assumes": "team habit",
+      "currentValue": "CLI context full, CLI mode interactive, lane order manual, max parallelism 1, orchestrator model default, no quota-wait policy when settings are absent.",
+      "breaksFor": "A programmatic project that expects lean context and noninteractive operation, or one whose board defaults to oldest first.",
+      "proposedProjectData": "projectDefaults: { cliContextMode: lean, cliMode: non-interactive, laneSortStrategy: oldest-first, maxParallelism: 1 }.",
+      "platformMechanism": "Resolve and return declared project preferences while applying admission and permission constraints.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-101",
+      "files": [
+        "task-server/TaskServerStudioP2ProjectSettingsStore.cs:228-231",
+        "contracts/TaskServer.Contracts/StatusCommandSummary.cs:8-14"
+      ],
+      "decision": "Task Server displays a fixed default cadence for the project status command.",
+      "assumes": "tuned number",
+      "currentValue": "StatusCommandInterval.DefaultSeconds = 180 when the saved interval is null.",
+      "breaksFor": "A project with an expensive status command or a shorter feedback target.",
+      "proposedProjectData": "projectDefaults.statusCommandIntervalSeconds: 300.",
+      "platformMechanism": "Schedule status checks at the resolved interval and preserve explicit overrides.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-102",
+      "files": [
+        "frontend/src/app/components/concept-help/concept-help.component.ts:14-25"
+      ],
+      "decision": "Concept help constructs repository links from a hard-coded Studio owner, repository and branch.",
+      "assumes": "repository",
+      "currentValue": "https://github.com/RobertMischke/agent-taskboard/blob/main/.",
+      "breaksFor": "A fork, privately mirrored documentation repository or a project using self-hosted Git.",
+      "proposedProjectData": "documentation.source: { repository: \"https://git.example.test/team/docs\", ref: main }.",
+      "platformMechanism": "Resolve source links from repository identity and the declared documentation ref.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-103",
+      "files": [
+        "frontend/src/app/features/backups/recovery-handoff.ts:1-5",
+        "frontend/src/app/features/deployments/components/workspace-deployment-dashboard/workspace-deployment-dashboard.ts:45-49",
+        "frontend/src/app/features/operator-attention/decision-desk/person-required-step/person-required-step.ts:24-32",
+        "frontend/src/app/features/remote-hosts/models/credential-view.model.ts:130-141"
+      ],
+      "decision": "Operations guidance links to Studio-specific runbooks at fixed repository refs.",
+      "assumes": "repository",
+      "currentValue": "agent-orc/agent-studio blob/develop recovery and deployment guides and blob/main Linux runner and credential guides.",
+      "breaksFor": "A fork with different restore, deployment and runner-host procedures.",
+      "proposedProjectData": "documentation.runbooks: { recovery: runbooks/restore.md, deployment: runbooks/release.md, runnerHost: runbooks/runner.md }.",
+      "platformMechanism": "Resolve help targets for the active installation or project and render contextual links.",
+      "owningRole": "release",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-104",
+      "files": [
+        "frontend/src/app/services/error-dialog.service.ts:202-207",
+        "frontend/src/app/services/task.service.ts:705-711",
+        "frontend/src/app/features/task-detail/task-detail.ts:1070-1075"
+      ],
+      "decision": "Frontend connectivity errors point operators at the Studio development port.",
+      "assumes": "repository",
+      "currentValue": "Backend not reachable and a prompt to check localhost:5030.",
+      "breaksFor": "A hosted reverse-proxy setup, a remote Task Server workspace or a custom local installation.",
+      "proposedProjectData": "support.connectivity.help: runbooks/studio-connectivity.md, with endpoint text derived from runtime configuration.",
+      "platformMechanism": "Report the failed connection using the active endpoint and declared support link.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-105",
+      "files": [
+        "backend/Features/Analysis/SteeringDocsSummaryDriftService.cs:365-367",
+        "backend/Features/Analysis/SteeringDocsSummaryDriftService.cs:438-463"
+      ],
+      "decision": "The steering inventory uses a fixed cross-document freshness rule.",
+      "assumes": "tuned number",
+      "currentValue": "A source goes stale after 120 days when another was updated within 30 days.",
+      "breaksFor": "A stable library whose architecture docs remain correct for a year, or a project with a monthly compliance refresh.",
+      "proposedProjectData": "steering.freshness: { staleDays: 120, recentPeerDays: 30 }.",
+      "platformMechanism": "Compare source timestamps and report policy-relative staleness.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-106",
+      "files": [
+        "backend/Features/Analysis/SteeringDocsSummaryDriftService.cs:51-68"
+      ],
+      "decision": "The steering drift prompt takes fixed sample counts and lanes.",
+      "assumes": "tuned number",
+      "currentValue": "Five recent reports and eight jobs per lane across Ready, Progress, Auto Review, Human Review and Completed, excluding Preparation and Archive.",
+      "breaksFor": "A team that holds all approved near-term work in Preparation or has a large enough queue to need a larger sample.",
+      "proposedProjectData": "steering.evidenceSample: { recentReports: 5, cardsPerLane: 8, lanes: [preparation, completed] }.",
+      "platformMechanism": "Sample the declared sources and record coverage.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-107",
+      "files": [
+        "backend/Policies/prompt-rules/codex-wait-loop.md:4-22"
+      ],
+      "decision": "The Codex waiting prompt mandates a Studio-host batch of timeout, polling and output-tail values.",
+      "assumes": "tuned number",
+      "currentValue": "Switch to an in-tool loop for commands over 30 seconds; example shell timeout 1,500s, initial yield 1,000 ms, stdin wait 60,000 ms, exec yield 1,800,000 ms and output tail 6,000 characters.",
+      "breaksFor": "A project whose runner exposes a native long-running job await or whose individual build exceeds 25 minutes.",
+      "proposedProjectData": "verification.waitProfiles.codex: { shellTimeoutSeconds: 1500, pollSeconds: 60, retainedCharacters: 6000 }.",
+      "platformMechanism": "Provide the applicable CLI wait mechanism and report the terminal command outcome.",
+      "owningRole": "test",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-108",
+      "files": [
+        "backend/Policies/prompt-rules/wait-for-builds.md:2-11"
+      ],
+      "decision": "The general waiting prompt applies one shared-host waiting practice to all projects.",
+      "assumes": "tuned number",
+      "currentValue": "Foreground or a single blocking background wait, illustrated with 1,800-second timeouts and at least five-minute fallback wait blocks.",
+      "breaksFor": "A short-running project that uses a hosted build API with its own status subscription and timeout.",
+      "proposedProjectData": "verification.waitProfiles.default: { commandTimeoutSeconds: 1800, fallbackWaitSeconds: 300 }.",
+      "platformMechanism": "Render waiting instructions and enforce the declared execution deadline.",
+      "owningRole": "test",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-109",
+      "files": [
+        "backend/Features/Runner/PromptRuleCatalogue.cs:15-24",
+        "backend/Features/Runner/PromptRuleCatalogue.cs:101-128"
+      ],
+      "decision": "Prompt-rule intake caps each source file and the combined rendered instruction text at fixed values.",
+      "assumes": "tuned number",
+      "currentValue": "16,384 bytes per source rule and 12,000 characters in the selected rule set.",
+      "breaksFor": "A compliance project with a larger versioned instruction pack that loses applicable rules.",
+      "proposedProjectData": "prompts.ruleLimits: { fileBytes: 16384, renderedCharacters: 12000 } within platform hard bounds.",
+      "platformMechanism": "Select and bound prompt rules and report exactly which were admitted or omitted.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-110",
+      "files": [
+        "backend/Features/Runner/IntakeRunner.cs:79-85",
+        "backend/Features/Runner/PromptEnrichmentService.cs:90-95"
+      ],
+      "decision": "Prompt enrichment limits optional context using a Studio-tuned shared budget.",
+      "assumes": "tuned number",
+      "currentValue": "6,000 characters, about 1,500 tokens, two optional blocks, and up to 16 detailed omissions.",
+      "breaksFor": "A large monorepo whose relevant build, test and architecture instructions need three separate blocks.",
+      "proposedProjectData": "prompts.enrichment: { characters: 6000, estimatedTokens: 1500, maxBlocks: 3, maxDetailedOmissions: 16 }.",
+      "platformMechanism": "Rank eligible input blocks, enforce declared limits and emit context receipts.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-111",
+      "files": [
+        "backend/Features/Orchestrator/OrchestratorTaskPromptContextComposer.cs:15-22",
+        "backend/Features/Orchestrator/OrchestratorWorkbenchPromptContextComposer.cs:18-23"
+      ],
+      "decision": "Orchestrator task and Dossier prompt context have fixed per-section budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Task metadata 256, brief and status 1,800 each, plan 600 and outcome 256 estimated tokens. Dossier metadata 256, entry HTML 1,800 and card 700, at four characters per token.",
+      "breaksFor": "A project where policies reside in longer status blocks or tasks that use a language with a different token density.",
+      "proposedProjectData": "prompts.contextTokens: { task: { brief: 2400, status: 1000 }, dossier: { entry: 2200 } }.",
+      "platformMechanism": "Assemble context under the declared budget and report truncation.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-112",
+      "files": [
+        "backend/Features/Prompts/PromptCoverageScanner.cs:109-129"
+      ],
+      "decision": "The prompt coverage audit scans only the Studio backend C# source tree for inline prompts.",
+      "assumes": "repository",
+      "currentValue": "Root backend/, C# files, with returned locations prefixed backend/.",
+      "breaksFor": "A Python project with embedded prompts under services/ or an Angular app with TypeScript prompts.",
+      "proposedProjectData": "prompts.audit.sources: [{ root: services/, extensions: [.py] }].",
+      "platformMechanism": "Scan declared sources with supported literal extractors and emit path-qualified findings.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-113",
+      "files": [
+        "backend/Features/Prompts/PromptCoverageScanner.cs:48-68"
+      ],
+      "decision": "The inline-prompt audit requires a fixed minimum body length and instruction vocabulary.",
+      "assumes": "tuned number",
+      "currentValue": "Minimum three lines and the built-in instructional signals.",
+      "breaksFor": "A team using succinct one-line instructions or non-English prompts.",
+      "proposedProjectData": "prompts.audit: { minimumBodyLines: 2, instructionTerms: [\"Review\", \"Return only\"] }.",
+      "platformMechanism": "Apply declared detection predicates and report candidate inline prompts.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-114",
+      "files": [
+        "runner/VisualReviewScreenshotBundle.cs:19-25",
+        "runner/VisualReviewScreenshotBundle.cs:73-87",
+        "runner/VisualReviewScreenshotBundle.cs:211-218"
+      ],
+      "decision": "Visual review caps screenshot count, sizes and diagnostics using a fixed bundle budget.",
+      "assumes": "tuned number",
+      "currentValue": "12 images, eight per-item failure details, 2 MiB per image, 100 MiB total and 80,000,000 pixels per image.",
+      "breaksFor": "An accessibility project needing more theme, device and state permutations or larger lossless screenshots.",
+      "proposedProjectData": "review.visual.bundle: { maxImages: 16, maxImageBytes: 2097152, maxTotalBytes: 104857600, maxPixels: 80000000, maxFailureDetails: 8 } within host ceilings.",
+      "platformMechanism": "Admit and verify bounded attachments and report omitted files and reasons.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-115",
+      "files": [
+        "backend/Features/Prompts/TaskTextGeneration.cs:24-35"
+      ],
+      "decision": "Title and brief enhancement calls cap source text at a fixed prefix length.",
+      "assumes": "tuned number",
+      "currentValue": "First 8,000 characters only.",
+      "breaksFor": "A project whose pasted long incident reports place the requested action at the end.",
+      "proposedProjectData": "cards.textGeneration.maxInputCharacters: 8000, with a declared head-tail selection if needed.",
+      "platformMechanism": "Select bounded input and record truncation before rendering the call.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-116",
+      "files": [
+        "backend/Features/Tasks/TitleGenerationService.cs:22-37",
+        "backend/Features/Prompts/PromptEnhancementService.cs:27-36"
+      ],
+      "decision": "Ad hoc card authoring calls use fixed operation timeouts.",
+      "assumes": "tuned number",
+      "currentValue": "Title generation 30 seconds; prompt enhancement 45 seconds.",
+      "breaksFor": "A team using slower local models for prompt processing.",
+      "proposedProjectData": "cards.textGeneration.timeoutSeconds: { title: 30, enhance: 45 }.",
+      "platformMechanism": "Time-bound provider calls and report results or expiration.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-117",
+      "files": [
+        "prompts/runtime/title-generate.md:12-24",
+        "backend/Features/Tasks/TitleGenerationService.cs:22-24",
+        "backend/Features/Tasks/TitleGenerationService.cs:75-89"
+      ],
+      "decision": "The title generator uses one Studio editorial style and caps title length.",
+      "assumes": "tuned number",
+      "currentValue": "Imperative English, three to ten words, at most 80 characters, no issue number or date, and Untitled task for empty input.",
+      "breaksFor": "A non-English team or a tracker that preserves prefixed external issue numbers.",
+      "proposedProjectData": "cards.titleRules: { locale: de, minWords: 3, maxWords: 10, maxCharacters: 80, allowIssuePrefix: true }.",
+      "platformMechanism": "Generate and normalize titles using declared formatting rules and a published length bound.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-118",
+      "files": [
+        "prompts/runtime/prompt-enhance.md:17-33",
+        "backend/Features/Prompts/PromptEnhancementService.cs:19-24"
+      ],
+      "decision": "Prompt enhancement and parsing use fixed brief, intent and tag restrictions.",
+      "assumes": "tuned number",
+      "currentValue": "Prompt asks for an English refined brief of 80–1,500 characters, intent up to 140 and up to five tags. Parser caps refined text at 4,000, intent at 200, tags at five and each tag at 40.",
+      "breaksFor": "A project requiring another brief language or preserving longer acceptance conditions.",
+      "proposedProjectData": "cards.enhancement: { locale: en, briefCharacters: { min: 80, targetMax: 1500, acceptedMax: 4000 }, intentCharacters: 140, maxTags: 5, maxTagCharacters: 40 }.",
+      "platformMechanism": "Render declared limits and sanitize returned fields consistently.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-119",
+      "files": [
+        "prompts/runtime/commit-message.md:16-35"
+      ],
+      "decision": "The commit-message prompt imposes Studio subject and body conventions.",
+      "assumes": "tuned number",
+      "currentValue": "Conventional Commit types, maximum 72 subject characters, one to three short body bullets and no em dashes.",
+      "breaksFor": "A project that requires issue-first subjects, a 50-character limit or explicit change trailers.",
+      "proposedProjectData": "integration.commitMessage: { template: .agent-studio/commit.md, subjectMaxCharacters: 50, requiredTrailers: [Issue] }.",
+      "platformMechanism": "Render the declared commit format and enforce the safety and provenance checks surrounding commit creation.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-120",
+      "files": [
+        "prompts/runtime/code-review-grade.md:70-76",
+        "prompts/runtime/code-review-step.md:67-74",
+        "prompts/runtime/review-aspect-code-quality.md:55-61",
+        "prompts/runtime/review-aspect-tests-and-evidence.md:78-84",
+        "prompts/runtime/review-aspect-documentation-impact.md:54-60",
+        "prompts/runtime/review-aspect-requirement-fit.md:117-123",
+        "prompts/runtime/review-aspect-concept-fit.md:74-80",
+        "prompts/runtime/review-package-aspect.md:29-35"
+      ],
+      "decision": "The review prompt pack gives each reviewer a fixed narrative word ceiling.",
+      "assumes": "tuned number",
+      "currentValue": "200 for code review, code quality and tests/evidence; 150 for documentation impact, requirement fit and concept fit; 300 for package review.",
+      "breaksFor": "A regulated project that requires more detailed references for each finding or shorter narratives for automated intake.",
+      "proposedProjectData": "review.narrativeMaxWords: { codeQuality: 200, requirementFit: 150, package: 300 }.",
+      "platformMechanism": "Render the declared response budget and extract typed verdicts and evidence.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-121",
+      "files": [
+        "prompts/runtime/summary-protocol.md:29-46",
+        "prompts/runtime/summary-protocol.md:59-68"
+      ],
+      "decision": "Run summaries use fixed prose and item counts.",
+      "assumes": "tuned number",
+      "currentValue": "3–7 actions, up to 5 open items, up to 3 notes and fewer than 250 words excluding images.",
+      "breaksFor": "A release team whose status handoff needs every known open migration item.",
+      "proposedProjectData": "prompts.runSummary: { maxWords: 250, actionItems: { min: 3, max: 7 }, maxOpenItems: 5, maxNotes: 3 }.",
+      "platformMechanism": "Render and parse a selected summary template with bounded text and activity evidence.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-122",
+      "files": [
+        "prompts/runtime/runner-recovery-continuation.md:17-23",
+        "prompts/runtime/orchestrator-review-decision.md:39-49"
+      ],
+      "decision": "Recovery and NEEDS_INPUT prompts use fixed recent log windows.",
+      "assumes": "tuned number",
+      "currentValue": "Recovery prompt asks for the last 100 lines of logs/cli-output.log. The orchestrator review-decision template labels its excerpt as the latest 200 lines.",
+      "breaksFor": "A build with several hundred lines of output between the relevant failure and the final diagnostic.",
+      "proposedProjectData": "prompts.logWindows: { recoveryLines: 100, needsInputLines: 200 }.",
+      "platformMechanism": "Read the declared bounded log window and identify its provenance in the rendered context.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-123",
+      "files": [
+        "prompts/runtime/post-abort-review.md:76-82",
+        "prompts/runtime/task-spawner-relevance.md:56-61",
+        "prompts/runtime/watcher-analysis.md:16-16",
+        "prompts/runtime/supervisor-soft-reasoning.md:38-42",
+        "prompts/runtime/code-pattern-drift-review.md:7-11"
+      ],
+      "decision": "Analysis prompts set fixed narrative lengths for abort review, follow-up, watcher, supervisor and pattern checks.",
+      "assumes": "tuned number",
+      "currentValue": "200 words for post-abort and watcher analysis, 150 for task spawning, 80 for pattern review, and 200 characters in English for the supervisor message.",
+      "breaksFor": "A project whose operational decisions need several linked signals or whose operator reports use another language.",
+      "proposedProjectData": "prompts.analysisOutput: { postAbortWords: 200, taskSpawnerWords: 150, patternWords: 80, supervisorCharacters: 200, locale: en }.",
+      "platformMechanism": "Render per-operation output settings and retain typed analysis results.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-124",
+      "files": [
+        "prompts/runtime/auto-tag.md:1-1",
+        "prompts/runtime/tag-maintenance-synthesis.md:1-13"
+      ],
+      "decision": "Tag prompts use fixed caps and fixed supporting-evidence thresholds.",
+      "assumes": "tuned number",
+      "currentValue": "Auto-tag requires an area and at most eight distinct tags with output under 512 tokens. Maintenance proposes at most 20 changes and requires at least three active source items for a new tag.",
+      "breaksFor": "A repository with a richer classification scheme or a small project with only two strong examples of a valid tag.",
+      "proposedProjectData": "cards.tagPolicy: { maxTags: 8, maxResponseTokens: 512, maxMaintenanceProposals: 20, minimumNewTagSources: 3 }.",
+      "platformMechanism": "Provide the registry, validate returned tags and compare proposal evidence against declared thresholds.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-125",
+      "files": [
+        "prompts/runtime/adr-code-drift.md:149-153",
+        "prompts/runtime/software-architecture-drift.md:187-193",
+        "prompts/runtime/docs-marketing-drift.md:168-173",
+        "prompts/runtime/spec-task-job-drift.md:146-151"
+      ],
+      "decision": "Drift prompts apply a common fixed numeric minimum to healthy no-finding results.",
+      "assumes": "tuned number",
+      "currentValue": "Healthy score must be at least 80 when no substantive drift was found.",
+      "breaksFor": "A project whose audit scoring defines 90 as its lower healthy bound.",
+      "proposedProjectData": "drift.scoring.healthyMinimum: 90.",
+      "platformMechanism": "Render and validate the declared scoring bands with the structured findings.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-126",
+      "files": [
+        "prompts/runtime/wiki-search-expand.md:1-12"
+      ],
+      "decision": "Wiki query expansion assumes German and English technical content and a fixed term budget.",
+      "assumes": "tuned number",
+      "currentValue": "Bilingual German/English BM25 index; return at most eight lowercase synonymous or related terms.",
+      "breaksFor": "A project whose Wiki uses Japanese and English or whose terms need exact case for API symbols.",
+      "proposedProjectData": "documentation.searchExpansion: { languages: [ja, en], maximumTerms: 8, preserveCase: true }.",
+      "platformMechanism": "Render query expansions from the declared language profile and bound the output.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-127",
+      "files": [
+        "prompts/runtime/proposal-feedback-refine.md:1-4"
+      ],
+      "decision": "Proposal rejection feedback is rewritten to English by default.",
+      "assumes": "team habit",
+      "currentValue": "Translate rejection feedback into concise professional English.",
+      "breaksFor": "A team whose project decisions and feedback archive are written in French.",
+      "proposedProjectData": "prompts.proposalFeedback.locale: fr.",
+      "platformMechanism": "Rewrite the supplied text in the project-declared language.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-128",
+      "files": [
+        "backend/Policies/personas/design-lead.persona.json:8-21"
+      ],
+      "decision": "The design lead role assumes a two-theme Studio design policy and frontend review sources.",
+      "assumes": "team habit",
+      "currentValue": "Evidence scope design.hard-rules, design.themes, frontend.visual and review.visual with a charter requiring screen, theme and broken rule.",
+      "breaksFor": "A one-theme native application or a project with an external design-system package.",
+      "proposedProjectData": "roles.designLead: { evidence: [design-spec, device-captures], themes: [light] }.",
+      "platformMechanism": "Supply declared design policy and evidence to the role and validate its findings.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-129",
+      "files": [
+        "backend/Policies/personas/product-manager.persona.json:8-19"
+      ],
+      "decision": "The product manager role assumes a Studio roadmap and Dossier decisions process.",
+      "assumes": "team habit",
+      "currentValue": "Read product.roadmap, dossiers.decisions and board.backlog, and propose decisions with options and a recommendation.",
+      "breaksFor": "A team tracking roadmap and product decisions in an external issue tracker.",
+      "proposedProjectData": "roles.productManager: { evidence: [external-roadmap, decision-log, backlog], proposalTemplate: product/decision.md }.",
+      "platformMechanism": "Compose the role prompt from declared evidence sources and record proposals with permission checks.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-130",
+      "files": [
+        "contracts/TaskServer.Contracts/TaskSummaryText.cs:3-11",
+        "backend/Features/Tasks/CardBrief.cs:40-57"
+      ],
+      "decision": "Card summaries have a fixed 1,000-character limit and system card summaries truncate to it.",
+      "assumes": "tuned number",
+      "currentValue": "Limit 1,000 characters, fall back to the goal if blank, and use None recorded. if both inputs are blank.",
+      "breaksFor": "A project that uses brief summaries in a narrow dashboard or needs longer human handoffs.",
+      "proposedProjectData": "cards.summary: { maximumCharacters: 1000, emptyText: \"None recorded.\" }.",
+      "platformMechanism": "Resolve the summary, normalize or bound generated values and validate direct submissions.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-131",
+      "files": [
+        "backend/Features/Review/SummaryAssessment/SummaryPromptFit.cs:39-58"
+      ],
+      "decision": "Summary prompt assembly bounds each evidence source using fixed Studio dimensions.",
+      "assumes": "tuned number",
+      "currentValue": "Task prompt 3 KiB, status 1 KiB, deliverables 1,536 bytes, final messages 6 KiB, compact lines 400 bytes, 40 deliverables, three final messages, eight status lines and 480 bytes reserved for omission notes.",
+      "breaksFor": "A project that delivers many named benchmark artifacts or has detailed handoff status in the final message.",
+      "proposedProjectData": "prompts.summaryEvidence: { briefBytes: 3072, statusBytes: 1024, maxDeliverables: 60, maxFinalMessages: 3 }.",
+      "platformMechanism": "Fit declared evidence sources to the effective prompt budget and label omissions.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-132",
+      "files": [
+        "backend/Features/Review/SummaryAssessment/SummaryEvidenceAssembler.cs:18-21",
+        "backend/Features/Review/SummaryAssessment/SummaryEvidenceAssembler.cs:155-164",
+        "backend/Features/Review/SummaryAssessment/SummaryAssessmentParser.cs:13-17"
+      ],
+      "decision": "Run summary assessment uses fixed provenance and inconsistency limits.",
+      "assumes": "tuned number",
+      "currentValue": "12 lane transitions, 20 commits, five salvage refs, 240 characters for a reason, 12 KiB for prompt evidence, eight parsed inconsistencies and 600 characters per field.",
+      "breaksFor": "A release-train project that combines enough linked changes to exceed 20 commits.",
+      "proposedProjectData": "prompts.summaryAssessment: { maxLaneTransitions: 12, maxCommits: 30, evidenceBytes: 12288, maxInconsistencies: 8 }.",
+      "platformMechanism": "Assemble and parse bounded provenance and signal disagreements.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRO-133",
+      "files": [
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:71-77"
+      ],
+      "decision": "The fixed review-base reader caps the project check inventory at 64,000 bytes.",
+      "assumes": "tuned number",
+      "currentValue": "Inventory exceeding 64,000 bytes fails inspection.",
+      "breaksFor": "A regulated monorepo whose explicit mandatory inventory is larger than 64 kB.",
+      "proposedProjectData": "review.baseChecks.maxInventoryBytes: 64000 within a platform input cap.",
+      "platformMechanism": "Bound inventory parsing and produce an actionable compatibility refusal.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    }
+  ],
+  "alreadyProjectData": [
+    "project.yml stack -> contracts/TaskServer.Contracts/ProjectPreparation.cs:419-458",
+    "project.yml toolVersions (node .nvmrc and dotnetSdk global.json) -> contracts/TaskServer.Contracts/ProjectPreparation.cs:2044-2068",
+    "project.yml commands.prepare (.agent-studio/prepare, which owns restore, npm ci and Playwright install) -> contracts/TaskServer.Contracts/ProjectPreparation.cs:1495-1507",
+    "project.yml commands.build (solution build, release build and frontend build as declared) -> backend/Features/Pipeline/VerifyCommandPlanner.cs:284-307",
+    "project.yml commands.test (normal suite commands and their explicit --no-build and Category!=MachineBound flags) -> backend/Features/Pipeline/VerifyCommandPlanner.cs:284-307",
+    "project.yml commands.lint (frontend and repository lint) -> backend/Features/Pipeline/VerifyCommandPlanner.cs:284-307",
+    "project.yml testSuites[].{id,category,command} (including explicit base, routine, release and machine-bound suites) -> runner/PostMergeRunPlan.cs:34-44",
+    "project.yml testSuites[].expectedDurationSeconds and shards -> backend/Features/Pipeline/GateSharding/ShardedRemoteGateTransport.cs:51-59",
+    "project.yml stages[].{command,kind,memory,measuredFloor,peakMarginPercent,measurementGroup,environment} (including 16 GiB build/test reservations, a 4 GiB measured floor and 25% margin for the named suites, and GOMEMLIMIT 8GiB for the frontend build) -> contracts/TaskServer.Contracts/ProjectExecutionStage.cs:140-160 and backend/Features/Pipeline/VerifyCommandPlanner.cs:100-116",
+    "project.yml cachePaths, capabilities and environment -> contracts/TaskServer.Contracts/ProjectPreparation.cs:431-458",
+    "project.yml devServer (command, directory, health URL, 120-second startup timeout and stopWithRun) -> contracts/TaskServer.Contracts/ProjectPreparation.cs:666-682",
+    "project.yml release.identity and release.restore -> contracts/TaskServer.Contracts/ProjectPreparation.cs:684-705",
+    ".agent-studio/review-base.json checks (suite, paths, category and named classes) -> backend/Features/Pipeline/ReviewBaseChecks.cs:93-115",
+    ".agent-studio/merge-window-checks.json checks (path to suite mapping) -> runner/PostMergeRunPlan.cs:46-79",
+    ".agent-studio/prompt-rules/self-check-dotnet-guards.md (project-owned author instructions and guard filter) -> backend/Features/Runner/PromptRuleCatalogue.cs:99-120 and backend/Features/Runner/PromptRuleCatalogue.cs:183-229",
+    ".agent-studio/prepare-integration.sh (prepare logic and frontend dependency fingerprint, when selected) -> backend/Features/Pipeline/IntegrationCompilePlan.cs:30-37 and backend/Features/Pipeline/IntegrationCompilePlan.cs:40-63"
+  ],
+  "openQuestions": []
+}

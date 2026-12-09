@@ -18,6 +18,7 @@ import { boardStudio } from './board-studio.mjs';
 import { routingStudio } from './routing-studio.mjs';
 import { card, fakeToken, reviewProjection, startFakeStudio } from './fake-studio.mjs';
 import { dossierRoutes } from './dossier-fake.mjs';
+import { roleRoutes } from './roles-studio.mjs';
 
 const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'studio-op.mjs');
 const RUNNER = 'runner_0123456789abcdef0123456789abcdef';
@@ -179,6 +180,11 @@ function cases({ prompt, file, article: articleFile }) {
     'routing apply': { studio: 'board', success: ['preview-1', '--project', 'Demo', '--approval', 'approval-1'], failure: ['preview-1', '--project', 'Demo'] },
     'routing extend': { studio: 'board', success: ['preview-1', '--project', 'Demo', '--attempt', 'review-1', '--approval', 'approval-1'], failure: ['preview-1', '--project', 'Demo'] },
     'routing undo': { studio: 'board', success: ['preview-1', '--project', 'Demo', '--approval', 'approval-1'], failure: ['preview-1', '--project', 'Demo'] },
+    'role list': { studio: 'fake', success: [], failure: ['extra'] },
+    ...Object.fromEntries(['activate', 'pause', 'resume', 'deactivate', 'set'].map(command => {
+      const args = ['cost-controller', ...(command === 'set' ? ['signalThreshold=35'] : [])];
+      return [`role ${command}`, { studio: 'fake', success: [...args, '--wait'], failure: args }];
+    })),
     'post-merge lift-stop': { studio: 'fake', success: ['--project', 'Demo App', '--reason', 'Envelope gone on the host', '--approval', 'approval-1'], failure: ['--project', 'Demo App', '--reason', 'Envelope gone on the host'] },
     'post-merge run-again': { studio: 'fake', success: ['--project', 'Demo App', '--reason', 'Measure again'], failure: ['--project', 'Demo App'] },
     preflight: { studio: 'fake', success: ['restart'], failure: ['reboot'] },
@@ -240,6 +246,7 @@ test('every command prints exactly one JSON document on its success and failure 
       'DEMO-12': { card: card('DEMO-12', { state: '0-backlog' }) },
     },
     hosts: hostsScenario(),
+    roles: roleRoutes(),
     dispatch: { now: '2026-12-07T00:00:00Z', ready: [], capacity: hostsScenario().capacity, decisions: [] },
     dossiers: dossierRoutes([{ project: 'Demo App', id: 'seeded', key: 'DEMO-W1', title: 'Seeded', status: 'decision-pending',
       decisionEntries: [{ id: 'D1', status: 'open' }, { id: 'D2', status: 'assumed', assumedOption: 'A' }] }]),
