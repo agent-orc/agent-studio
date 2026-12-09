@@ -197,7 +197,7 @@ A failed JSON parse never hides the Markdown. A reviewer can always read the hum
 
 ### 7.2 In-memory projection
 
-The backend reads the directory through the same file-backed `InMemoryStore<DriftReport>` pattern as `AnalysisReportStore` and the agent-message-bus store (ADR-0023). One projection per (workspace, project) pair; the workspace-scoped variant uses the synthetic project key `_workspace`. Disk is the source of truth; the projection is a view that can always be rebuilt by re-reading the files.
+The backend reads the directory through the shared `ReportStore<DriftReport>` projection. One projection per (workspace, project) pair; the workspace-scoped variant uses the synthetic project key `_workspace`. Disk is the source of truth; the projection is a view that can always be rebuilt by re-reading the files.
 
 The projection serves:
 
@@ -228,15 +228,14 @@ The Task Access Layer (ADR-0024) is in phase 1 (contract only) at the time of wr
 | `SupervisorAdvisory` | Per-tick, mid-run | Supervisor | Health observations | `supervisor-advisory.schema.json` |
 | `AgentMessage` | Per event, continuous | All participants | The event spine | `agent-message.schema.json` |
 
-`DriftReport` is a specialised analysis report shape. It is kept separate from `AnalysisReport` today because the drift-score surface needs typed dimension and architecture-element fields the generic shape does not expose. A future cleanup may fold drift under `AnalysisReport` with a typed `topic = "drift"` if the dimension fields can move into a structured payload without losing query-ability.
+Both report shapes use the shared backend report core. Drift retains its typed dimensions and architecture-element projection in its version 1 JSON schema.
 
 ## 9. Implementation pointers
 
 - Schema: [`docs/app/schemas/drift-report.schema.json`](../schemas/drift-report.schema.json).
 - Schema index: [`docs/app/schemas/README.md`](../schemas/README.md).
 - Backend records: `AgentStudio.Drift.DriftReport`, `DriftDimension`, `DriftFinding`, `DriftScoreInputs`, `DriftArchitectureModel`, `DriftArchitectureElement`, `DriftFollowUpTaskSuggestion`.
-- Backend validator: `AgentStudio.Drift.DriftReportValidator`.
-- Disk paths: `AgentStudio.Drift.DriftReportPaths`.
+- Shared backend core: `AgentStudio.Reports.Report`, `ReportValidator`, `ReportStore<DriftReport>`, and `ReportPaths`.
 - Tests: `backend.Tests/SchemaRoundTripTests.cs` (`DriftReport_*`), `backend.Tests/DriftReportValidatorTests.cs`.
 
 ## 10. Open questions

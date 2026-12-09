@@ -2,11 +2,13 @@ using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Cli;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 using System.Text;
 using CodexRoutingPolicy = AgentStudio.TaskServer.Contracts.CodexRoutingPolicy;
 using CapabilityProtocol = AgentStudio.TaskServer.Contracts.CapabilityProtocol;
 using ClaudeCliRelease = AgentStudio.TaskServer.Contracts.ClaudeCliRelease;
 using InstalledCliVersionPolicy = AgentStudio.TaskServer.Contracts.InstalledCliVersionPolicy;
+using ProjectDefinitionIssueText = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssueText;
 
 namespace AgentStudio.Tasks;
 
@@ -43,6 +45,12 @@ public static class LeaseEndpoints
     /// without waiting. Returns null and the current holder when another writer
     /// already holds the mark for this card. Dispose the result to release it.
     /// </summary>
+    /// <summary>Escalation reason of a <c>card-definition-invalid</c> release: the runner's issue text plus the recovery.</summary>
+    internal static string CardDefinitionInvalidReason(string? detail)
+        => $"{ProjectDefinitionIssueText.CardDefinitionInvalid}: "
+           + (string.IsNullOrWhiteSpace(detail) ? ProjectDefinitionIssueText.InvalidPrefix + "." : detail.Trim().TrimEnd('.') + ".")
+           + " " + ProjectDefinitionIssueText.CardDefinitionRecovery;
+
     internal static IDisposable? TryEnterCardAdmission(TaskInfo card, string holder, out string? currentHolder)
     {
         var keys = CardAdmissionKeys(card);
@@ -393,6 +401,31 @@ public static class LeaseEndpoints
                     if (task is not null && route == RemoteLeaseReleaseRoute.LostWorker)
                         budget.Reset(task);
                     if (task is { State: TaskStates.Progress }
+                        && route == RemoteLeaseReleaseRoute.ProjectDefinitionIncompatible)
+                    {
+                        var moved = await humanReviewEscalation.EscalateAsync(
+                            task.Id, task.WatchPath, task.ProjectName, ProjectDefinitionIssueText.Incompatibility,
+                            req.Detail ?? ProjectDefinitionIssueText.CompatibilityRecovery,
+                            ct, releaseWrite, expectedSourceState: TaskStates.Progress);
+                        if (moved.Status is not (MoveJobStatus.Success or MoveJobStatus.SourceStateMismatch))
+                            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                                title: "Unable to park the incompatible project definition.", detail: moved.Message);
+                    }
+                    if (task is { State: TaskStates.Progress }
+                        && route == RemoteLeaseReleaseRoute.CardDefinitionInvalid)
+                    {
+                        // AGT-4822: a card-content fault. No budget record, so
+                        // the host's environment health is not charged for it.
+                        var moved = await humanReviewEscalation.EscalateAsync(
+                            task.Id, task.WatchPath, task.ProjectName,
+                            HumanReviewEscalationCategories.CardDefinitionInvalid,
+                            CardDefinitionInvalidReason(req.Detail),
+                            ct, releaseWrite, expectedSourceState: TaskStates.Progress);
+                        if (moved.Status is not (MoveJobStatus.Success or MoveJobStatus.SourceStateMismatch))
+                            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                                title: "Unable to park the card's invalid project definition.", detail: moved.Message);
+                    }
+                    if (task is { State: TaskStates.Progress }
                         && route == RemoteLeaseReleaseRoute.ContinuationBaseUnavailable)
                     {
                         await humanReviewEscalation.EscalateAsync(
@@ -547,6 +580,7 @@ public static class LeaseEndpoints
             PromptEnrichmentService promptEnrichment,
             DossierMaintenanceService dossierMaintenance,
             RemoteDispatchRejectionStore dispatchRejections,
+            AgentStudio.Runner.RemoteClaimDecisionLog claimDecisions,
             OverlapDispatchGuard overlapGuard,
             CliQuotaWaitPolicyService quotaWaitPolicy,
             IModelSelectionService modelSelection,
@@ -568,7 +602,12 @@ public static class LeaseEndpoints
                 loggerFactory.CreateLogger<RemoteDeliveryFailureStore>());
             var reprobeCapabilities = new HashSet<string>(StringComparer.Ordinal);
             void RecordRejection(TaskInfo task, string code, string? reason, string? capability = null,
-                string? quotaCliType = null, string? quotaWindow = null) =>
+                string? quotaCliType = null, string? quotaWindow = null, bool leaseRefused = false)
+            {
+                // AGT-4780: every refusal of a claim tick, also an unchanged one the
+                // store skips, goes to the operator's claim decision record.
+                claimDecisions.Rejected(req.RunnerId?.Trim() ?? "", req.RunnerName?.Trim() ?? "", task.ProjectName,
+                    task.Key ?? (string.IsNullOrWhiteSpace(task.TaskKey) ? task.Id : task.TaskKey), code, reason, leaseRefused);
                 dispatchRejections.Record(
                     task,
                     req.RunnerId,
@@ -578,6 +617,7 @@ public static class LeaseEndpoints
                     capability: capability,
                     quotaCliType: quotaCliType,
                     quotaWindow: quotaWindow);
+            }
             if (string.IsNullOrWhiteSpace(req.RunnerId) || string.IsNullOrWhiteSpace(req.RunnerName))
                 return Results.BadRequest(new RunnerClaimResponse(RunnerClaimStatus.Invalid, Message: "runnerId and runnerName are required."));
             if (!RunnerMatches(context, req.RunnerId, req.RunnerName))
@@ -692,6 +732,7 @@ public static class LeaseEndpoints
                     TargetLoadPercent = capacityTargets?.TargetLoadPercent,
                     RampStrategy = capacityTargets?.RampStrategy,
                     AdmissionReason = admissionReason ?? response.AdmissionReason,
+                    ClaimLoadThreshold = client is null ? null : new(client.RunnerClaimMaxLoadPerCore),
                 };
             if (securedRunner is not null && !accessSecurity.RunnerAcceptsClaims(securedRunner.Id))
                 return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
@@ -1042,15 +1083,12 @@ public static class LeaseEndpoints
                 var overlapBlocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var overlapIntegration = dependencyGitProjection.ReadDependencyIntegration(liveSnapshot);
 
-                TaskInfo? candidate = null;
-                QuotaAdmissionPlan? candidateQuotaPlan = null;
-                var candidateHostHealthFallback = false;
-                RemoteProjectRepository? repository = null;
                 TaskInfo? failedPreflightCandidate = null;
                 RemoteProjectRepository? failedPreflightRepository = null;
                 RunnerProjectPreflight? failedProjectPreflight = null;
                 string? nonRemoteCapableProject = null;
                 string? capabilityMismatch = null;
+                string? refusedAcquireMessage = null;
                 // AGT-4692: a card that waits on quota admission keeps its
                 // queue position and the scan continues to the next card in
                 // queue order, bounded so one claim cannot walk an unbounded lane.
@@ -1058,821 +1096,867 @@ public static class LeaseEndpoints
                     logger.LogInformation(
                         "remote-runner-coding-claim-scan-bounded runner={Runner} eligible={Eligible} scanned={Scanned}",
                         req.RunnerName, eligible.Count, RemoteClaimScan.MaxCandidates);
-                foreach (var task in eligible.Take(RemoteClaimScan.MaxCandidates))
+                // AGT-4774: one bounded window per claim. A card whose lease
+                // acquire is refused records the refusal and the scan resumes
+                // with the next card of the same window, so one card that cannot
+                // take a lease never empties the claim for the cards behind it.
+                var scanWindow = eligible.Take(RemoteClaimScan.MaxCandidates).ToList();
+                var scanFrom = 0;
+                while (true)
                 {
-                    var readyKey = task.Key ?? task.TaskKey ?? task.Id;
-                    var earlierRun = leases.Inspect(readyKey);
-                    if (earlierRun is { State: "active", Lease: not null })
+                    TaskInfo? candidate = null;
+                    QuotaAdmissionPlan? candidateQuotaPlan = null;
+                    var candidateHostHealthFallback = false;
+                    RemoteProjectRepository? repository = null;
+                    foreach (var task in scanWindow.Skip(scanFrom))
                     {
-                        RecordRejection(task, "earlier-run-still-leased",
-                            $"Earlier run attempt {earlierRun.Lease.AttemptId} still holds a lease until {earlierRun.Lease.ExpiresAt:O}.");
-                        continue;
-                    }
-                    var taskProjectSettings = settings.Get(task.ProjectName);
-                    if (leases.ConflictHold(task, taskProjectSettings.IntegrationBranch) is { } conflictHold)
-                    {
-                        RecordRejection(task, "linked-integration-conflict", conflictHold);
-                        continue;
-                    }
-                    var projectSlot = ProjectExecutionPolicy.EvaluateProjectSlot(
-                        occupiedByProject, task.ProjectName, taskProjectSettings);
-                    if (!projectSlot.HasSlot)
-                    {
-                        RecordRejection(task, "project-concurrency-full", projectSlot.Detail);
-                        continue;
-                    }
-                    var buildProfileGate = BuildProfileGate.Evaluate(taskProjectSettings.BuildProfile);
-                    if (!buildProfileGate.AllowsPickup)
-                    {
-                        RecordRejection(task, "build-profile-gate", buildProfileGate.Reason);
-                        logger.LogWarning(
-                            "remote-runner-coding-claim-skipped-build-profile-gate runner={Runner} task={TaskKey} reason={Reason}",
-                            req.RunnerName,
-                            task.Key ?? task.TaskKey ?? task.Id,
-                            buildProfileGate.Reason);
-                        continue;
-                    }
-                    // AGT-2751: resolve the pre-launch admission decision
-                    // BEFORE the capability check, and gate capability on the
-                    // RESOLVED cli - the same pre-launch decision the local
-                    // ProjectRunner path applies before it spawns
-                    // (QuotaAdmissionPlanner). A card whose CLI family is
-                    // capped no longer ships to the runner with its raw,
-                    // exhausted spec (AGT-2748/2749); a Wait/Throttle outcome
-                    // skips this candidate for the next one, a LaunchFallback
-                    // outcome both carries the resolved cli/model/thinking
-                    // into BuildRunSpec below AND is what the capability check
-                    // is evaluated against - a runner that only advertises the
-                    // fallback family (e.g. claude-only during a codex outage)
-                    // can still claim a codex-configured card once quota
-                    // routes it to claude.
-                    var pendingRoute = task.PendingIntent?.ModelFallback;
-                    var requestedCli = pendingRoute?.CliType ?? task.CliType;
-                    var requestedModel = pendingRoute?.To ?? task.Model;
-                    var requestedThinking = pendingRoute?.ThinkingLevel ?? task.ThinkingLevel;
-                    if (!string.IsNullOrWhiteSpace(requestedModel)
-                        && capabilityRegistry.TakeExpiredModelCapacity(req.RunnerId.Trim(),
-                            CliTypes.Normalize(requestedCli), requestedModel))
-                        RecordModelHealthEvent(selectionLedger, timeline, task, req.RunnerId,
-                            null, "health-cleared", "model-capacity",
-                            CliTypes.Normalize(requestedCli), requestedModel,
-                            $"The capacity retry window ended for {requestedModel} on this host.");
-                    // MS-5 selection remains the admission boundary; health
-                    // marks supply host facts and a pending switch supplies the
-                    // route for this fresh attempt.
-                    ModelSelectionCall SelectionCall(string? cli, string? model, string? thinking,
-                        string executionPath) => new(
-                        new AgentStudio.TaskServer.Contracts.SelectionRequest
+                        var readyKey = task.Key ?? task.TaskKey ?? task.Id;
+                        // AGT-4774: the attempt authority refuses a new lease while
+                        // the current attempt owns its completion. Skip the card
+                        // instead of offering it and emptying the claim.
+                        if (leases.PendingCompletion(readyKey) is { } pendingCompletion)
                         {
-                            Consumer = AgentStudio.TaskServer.Contracts.SelectionConsumers.Coding,
-                            Project = task.ProjectName,
-                            TaskKey = task.Key ?? (string.IsNullOrEmpty(task.TaskKey) ? task.Id : task.TaskKey),
-                            Pins = new AgentStudio.TaskServer.Contracts.SelectionPins(
-                                cli,
-                                pendingRoute is not null || executionPath == "remote-coding-claim-capacity"
-                                    ? model : task.PinMode != "hard" && task.PreferenceExpiresAt > DateTime.UtcNow
-                                    ? task.PreferenceModel ?? task.Model : task.Model,
-                                pendingRoute is not null || executionPath == "remote-coding-claim-capacity"
-                                    ? thinking : task.PinMode != "hard" && task.PreferenceExpiresAt > DateTime.UtcNow
-                                    ? task.PreferenceThinkingLevel ?? task.ThinkingLevel : task.ThinkingLevel,
-                                task.PinMode == "hard" ? AgentStudio.TaskServer.Contracts.SelectionPinMode.Hard
-                                    : AgentStudio.TaskServer.Contracts.SelectionPinMode.Preference),
-                            IsExplicitPin = task.ModelExplicit,
-                            Continuation = CodingSelectionCalls.ContinuationFor(task),
-                            PipelineType = PipelineTypes.Resolve(task),
-                            TaskMode = task.Mode,
-                            WorkClass = TaskModes.IsConcept(task.Mode) ? AgentStudio.TaskServer.Contracts.SelectionWorkClasses.Concept
-                                : AgentStudio.TaskServer.Contracts.SelectionWorkClasses.Coding,
-                            TaskType = task.TaskType,
-                            Host = new AgentStudio.TaskServer.Contracts.SelectionHost(req.RunnerName),
-                        },
-                        executionPath,
-                        hostActiveRuns,
-                        HostAccepts: (provider, candidateModel) => capabilityRegistry.AcceptsModel(
-                            req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel),
-                        HostAcceptsFallback: (provider, candidateModel) => capabilityRegistry.ModelAdmission(
-                            req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel)
-                            == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted,
-                        CorrectnessFloor: () =>
-                        {
-                            var promptPath = Path.Combine(task.FolderPath, "prompt.md");
-                            var promptText = File.Exists(promptPath)
-                                ? File.ReadAllText(promptPath) : string.Empty;
-                            return modelRouting.CorrectnessFloor(task.TaskType, task.Title, promptText);
-                        },
-                        DecisionKey: req.IdempotencyKey);
-                    var selection = modelSelection.Select(SelectionCall(
-                        requestedCli, requestedModel, requestedThinking, "remote-coding-claim"));
-                    var quotaPlan = selection.Admission;
-                    var unauthorizedOnHost = capabilityRegistry.IsProviderUnauthorized(
-                        req.RunnerId.Trim(), CliTypes.Normalize(requestedCli));
-                    var capacityOnHost = quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing
-                        && !string.IsNullOrWhiteSpace(requestedModel)
-                        && capabilityRegistry.HasModelCapacity(req.RunnerId.Trim(),
-                            CliTypes.Normalize(requestedCli), requestedModel);
-                    var hostHealthFallback = false;
-                    if (capacityOnHost || unauthorizedOnHost)
-                    {
-                        var promptPath = Path.Combine(task.FolderPath, "prompt.md");
-                        var promptText = File.Exists(promptPath) ? File.ReadAllText(promptPath) : string.Empty;
-                        var floor = modelRouting.CorrectnessFloor(task.TaskType, task.Title, promptText);
-                        var choices = RejectionCandidates(modelRouting, equivalenceCatalog,
-                            requestedCli, requestedModel, requestedThinking, unauthorizedOnHost, capacityOnHost);
-                        // The MS-7 hard pin waits for its requested route.
-                        foreach (var choice in task.PinMode == "hard" ? [] : choices)
-                        {
-                            if (!modelRouting.RouteMeetsFloor(choice.To, choice.ThinkingLevel, floor)
-                                || capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId,
-                                    choice.CliType, choice.To)
-                                    != AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted)
-                                continue;
-                            var candidatePlan = modelSelection.Select(SelectionCall(
-                                choice.CliType, choice.To, choice.ThinkingLevel,
-                                "remote-coding-claim-capacity")).Admission;
-                            if (!candidatePlan.ShouldLaunch
-                                || !modelRouting.RouteMeetsFloor(candidatePlan.Model ?? choice.To,
-                                    candidatePlan.ThinkingLevel, floor)) continue;
-                            quotaPlan = candidatePlan with
-                            {
-                                Outcome = QuotaAdmissionOutcome.LaunchFallback,
-                                IsFallback = true,
-                                Reason = unauthorizedOnHost
-                                    ? $"{requestedCli} is unauthorized on this host; switched to {candidatePlan.Model}."
-                                    : $"{requestedModel} is at capacity on this host; switched to {candidatePlan.Model}.",
-                                ModelFallback = new ModelFallbackInfo(requestedModel ?? string.Empty, candidatePlan.Model ?? choice.To,
-                                    choice.Reason, candidatePlan.CliType, candidatePlan.ThinkingLevel),
-                            };
-                            hostHealthFallback = true;
-                            break;
-                        }
-                        if (unauthorizedOnHost && !quotaPlan.IsFallback)
-                            quotaPlan = quotaPlan with
-                            {
-                                Outcome = QuotaAdmissionOutcome.HostCapabilityMissing,
-                                IsFallback = false,
-                                Reason = $"{requestedCli} is unauthorized on this host and no accepted equivalent clears the floor.",
-                            };
-                    }
-                    if (quotaPlan.IsDeferred)
-                    {
-                        if (quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
-                        {
-                            QuotaWaitMarker.Clear(task.FolderPath);
-                            var installed = capabilityRegistry.CliModelCapabilityFor(
-                                req.RunnerId.Trim(), req.CapabilityInstanceId, quotaPlan.CliType)?.InstalledVersion;
-                            if (quotaPlan.CliType == CliTypes.Claude
-                                && ClaudeCliRelease.MinimumVersionForModel(quotaPlan.Model) is { } minimum
-                                && InstalledCliVersionPolicy.IsBelow(installed, minimum))
-                            {
-                                var versionRefusal = ModelPinAdmissionPolicy.Evaluate(quotaPlan.CliType, quotaPlan.Model,
-                                    task.ModelExplicit, installed);
-                                RecordRejection(task, ModelPinAdmissionPolicy.RejectionCode, versionRefusal.Reason);
-                                continue;
-                            }
-                            var modelDecision = capabilityRegistry.ModelAdmission(
-                                req.RunnerId.Trim(), req.CapabilityInstanceId,
-                                quotaPlan.CliType, quotaPlan.Model);
-                            var key = CapabilityProtocol.ModelAcceptance(
-                                quotaPlan.CliType, quotaPlan.Model!);
-                            var reason = AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmissionPolicy.Refusal(
-                                req.RunnerName, key, modelDecision);
-                            RecordRejection(task,
-                                modelDecision == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Unavailable
-                                    ? "host-model-unavailable" : "host-capability-missing", reason, key);
+                            RecordRejection(task, RemoteDispatchRejection.CompletionPendingCode,
+                                CompletionPendingReason(pendingCompletion));
                             continue;
                         }
-                        if (quotaPlan.Outcome == QuotaAdmissionOutcome.Wait)
-                            QuotaWaitMarker.Write(task.FolderPath, new QuotaWaitRecord
+                        var earlierRun = leases.Inspect(readyKey);
+                        if (earlierRun is { State: "active", Lease: not null })
+                        {
+                            RecordRejection(task, "earlier-run-still-leased",
+                                $"Earlier run attempt {earlierRun.Lease.AttemptId} still holds a lease until {earlierRun.Lease.ExpiresAt:O}.");
+                            continue;
+                        }
+                        var taskProjectSettings = settings.Get(task.ProjectName);
+                        if (leases.ConflictHold(task, taskProjectSettings.IntegrationBranch) is { } conflictHold)
+                        {
+                            RecordRejection(task, "linked-integration-conflict", conflictHold);
+                            continue;
+                        }
+                        var projectSlot = ProjectExecutionPolicy.EvaluateProjectSlot(
+                            occupiedByProject, task.ProjectName, taskProjectSettings);
+                        if (!projectSlot.HasSlot)
+                        {
+                            RecordRejection(task, "project-concurrency-full", projectSlot.Detail);
+                            continue;
+                        }
+                        var buildProfileGate = BuildProfileGate.Evaluate(taskProjectSettings.BuildProfile);
+                        if (!buildProfileGate.AllowsPickup)
+                        {
+                            RecordRejection(task, "build-profile-gate", buildProfileGate.Reason);
+                            logger.LogWarning(
+                                "remote-runner-coding-claim-skipped-build-profile-gate runner={Runner} task={TaskKey} reason={Reason}",
+                                req.RunnerName,
+                                task.Key ?? task.TaskKey ?? task.Id,
+                                buildProfileGate.Reason);
+                            continue;
+                        }
+                        // AGT-2751: resolve the pre-launch admission decision
+                        // BEFORE the capability check, and gate capability on the
+                        // RESOLVED cli - the same pre-launch decision the local
+                        // ProjectRunner path applies before it spawns
+                        // (QuotaAdmissionPlanner). A card whose CLI family is
+                        // capped no longer ships to the runner with its raw,
+                        // exhausted spec (AGT-2748/2749); a Wait/Throttle outcome
+                        // skips this candidate for the next one, a LaunchFallback
+                        // outcome both carries the resolved cli/model/thinking
+                        // into BuildRunSpec below AND is what the capability check
+                        // is evaluated against - a runner that only advertises the
+                        // fallback family (e.g. claude-only during a codex outage)
+                        // can still claim a codex-configured card once quota
+                        // routes it to claude.
+                        var pendingRoute = task.PendingIntent?.ModelFallback;
+                        var requestedCli = pendingRoute?.CliType ?? task.CliType;
+                        var requestedModel = pendingRoute?.To ?? task.Model;
+                        var requestedThinking = pendingRoute?.ThinkingLevel ?? task.ThinkingLevel;
+                        if (!string.IsNullOrWhiteSpace(requestedModel)
+                            && capabilityRegistry.TakeExpiredModelCapacity(req.RunnerId.Trim(),
+                                CliTypes.Normalize(requestedCli), requestedModel))
+                            RecordModelHealthEvent(selectionLedger, timeline, task, req.RunnerId,
+                                null, "health-cleared", "model-capacity",
+                                CliTypes.Normalize(requestedCli), requestedModel,
+                                $"The capacity retry window ended for {requestedModel} on this host.");
+                        // MS-5 selection remains the admission boundary; health
+                        // marks supply host facts and a pending switch supplies the
+                        // route for this fresh attempt.
+                        ModelSelectionCall SelectionCall(string? cli, string? model, string? thinking,
+                            string executionPath) => new(
+                            new AgentStudio.TaskServer.Contracts.SelectionRequest
                             {
-                                CliType = task.CliType ?? "claude",
-                                StartedAt = now,
-                                ResetAt = quotaPlan.NextResetAt ?? now.AddMinutes(10),
-                                Reason = quotaPlan.Reason,
-                                Scope = "quota",
-                            });
-                        quotaAdmissionRecorder.EmitAdmissionDecision(task, quotaPlan, source: "remote-claim",
-                            host: req.RunnerId);
-                        RecordRejection(task, RemoteDispatchRejection.QuotaAdmissionCode, quotaPlan.Reason,
-                            quotaCliType: quotaPlan.Selection?.Primary.CliType ?? CliTypes.Normalize(requestedCli),
-                            quotaWindow: quotaPlan.Selection?.Quota?.Window);
-                        logger.LogInformation(
-                            "remote-runner-coding-claim-skipped-quota runner={Runner} task={TaskKey} outcome={Outcome} reason={Reason}",
-                            req.RunnerName,
-                            task.Key ?? task.TaskKey ?? task.Id,
-                            quotaPlan.Outcome,
-                            quotaPlan.Reason);
-                        continue;
-                    }
-                    var cliType = quotaPlan.CliType;
-                    var modelCapability = capabilityRegistry.CliModelCapabilityFor(
-                        req.RunnerId.Trim(),
-                        req.CapabilityInstanceId,
-                        cliType);
-                    // For version-gated Claude routes the claiming host's live acceptance
-                    // is authoritative. Claude runners do not advertise a picker model list.
-                    var supportedModels = modelCapability?.SupportedModels;
-                    if (cliType == CliTypes.Claude && quotaPlan.Model is { } claudeModel
-                        && ClaudeCliRelease.MinimumVersionForModel(claudeModel) is not null)
-                        supportedModels = capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId,
-                            cliType, claudeModel) == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted
-                            ? [claudeModel] : [];
-                    var modelAdmission = ModelPinAdmissionPolicy.Evaluate(
-                        cliType, quotaPlan.Model,
-                        explicitlyPinned: task.ModelExplicit && !quotaPlan.IsFallback,
-                        modelCapability?.InstalledVersion, supportedModels);
-                    if (!modelAdmission.IsAllowed)
-                    {
-                        RecordRejection(
-                            task,
-                            modelAdmission.Code ?? ModelPinAdmissionPolicy.RejectionCode,
-                            modelAdmission.Reason);
-                        logger.LogWarning(
-                            "remote-runner-coding-claim-skipped-model runner={Runner} task={TaskKey} cli={CliType} model={Model} reason={Reason}",
-                            req.RunnerName,
-                            task.Key ?? task.TaskKey ?? task.Id,
-                            cliType,
-                            quotaPlan.Model,
-                            modelAdmission.Reason);
-                        continue;
-                    }
-                    var requiredCapabilities = (req.RequiredCapabilities ?? [])
-                        .Concat(ExecutionLocations.RequiredClassCapability(
-                            ProjectExecutionPolicy.ResolveExecutionLocation(taskProjectSettings)) is { } hostClass
-                            ? [hostClass] : Array.Empty<string>())
-                        .Append(CapabilityProtocol.CodingExecutor)
-                        .Append(CapabilityProtocol.CliExecution(cliType))
-                        .Append(CapabilityProtocol.ProviderAuthentication(cliType))
-                        .Distinct(StringComparer.Ordinal)
-                        .ToArray();
-                    var capabilityAdmission = capabilityRegistry.EvaluateCodingAdmission(
-                        req.RunnerId.Trim(),
-                        req.CapabilityInstanceId,
-                        requiredCapabilities);
-                    if (!capabilityAdmission.Eligible)
-                    {
-                        foreach (var capability in ProviderAuthReprobeRequest(
-                                     capabilityAdmission.Eligible,
-                                     capabilityAdmission.Required) ?? [])
-                            reprobeCapabilities.Add(capability);
-                        capabilityMismatch ??= capabilityAdmission.Message;
-                        RecordRejection(task, "capability-mismatch", capabilityAdmission.Message,
-                            capabilityAdmission.Capability);
-                        logger.LogInformation(
-                            "remote-runner-coding-claim-skipped-capability runner={Runner} task={TaskKey} cli={CliType} reason={Reason}",
-                            req.RunnerName,
-                            task.Key ?? task.TaskKey ?? task.Id,
-                            cliType,
-                            capabilityAdmission.Message);
-                        continue;
-                    }
-                    var registryProject = projects.FindByStorageLocation(task.WatchPath)
-                                          ?? projects.FindByIdOrDisplayName(task.ProjectName);
-                    var targetBranch = taskProjectSettings.IntegrationBranch;
-                    repository = RemoteProjectRepositoryResolver.Resolve(
-                        registryProject,
-                        targetBranch);
-                    if (repository is not null)
-                    {
-                        var cached = string.IsNullOrWhiteSpace(clientId)
-                            ? null
-                            : clients.FindRunnerProjectPreflight(clientId, repository.ProjectId);
-                        if (cached is not null
-                            && string.Equals(cached.RegistrationFingerprint,
-                                ProjectDeliveryPreflightFingerprint.Create(repository), StringComparison.Ordinal)
-                            && ProjectDeliveryPreflightPolicy.Applies(cached, now, req.RepositoryCredentialGeneration)
-                            && !string.Equals(cached.Status, "ready", StringComparison.OrdinalIgnoreCase))
+                                Consumer = AgentStudio.TaskServer.Contracts.SelectionConsumers.Coding,
+                                Project = task.ProjectName,
+                                TaskKey = task.Key ?? (string.IsNullOrEmpty(task.TaskKey) ? task.Id : task.TaskKey),
+                                Pins = new AgentStudio.TaskServer.Contracts.SelectionPins(
+                                    cli,
+                                    pendingRoute is not null || executionPath == "remote-coding-claim-capacity"
+                                        ? model : task.PinMode != "hard" && task.PreferenceExpiresAt > DateTime.UtcNow
+                                        ? task.PreferenceModel ?? task.Model : task.Model,
+                                    pendingRoute is not null || executionPath == "remote-coding-claim-capacity"
+                                        ? thinking : task.PinMode != "hard" && task.PreferenceExpiresAt > DateTime.UtcNow
+                                        ? task.PreferenceThinkingLevel ?? task.ThinkingLevel : task.ThinkingLevel,
+                                    task.PinMode == "hard" ? AgentStudio.TaskServer.Contracts.SelectionPinMode.Hard
+                                        : AgentStudio.TaskServer.Contracts.SelectionPinMode.Preference),
+                                IsExplicitPin = task.ModelExplicit,
+                                Continuation = CodingSelectionCalls.ContinuationFor(task),
+                                PipelineType = PipelineTypes.Resolve(task),
+                                TaskMode = task.Mode,
+                                WorkClass = TaskModes.IsConcept(task.Mode) ? AgentStudio.TaskServer.Contracts.SelectionWorkClasses.Concept
+                                    : AgentStudio.TaskServer.Contracts.SelectionWorkClasses.Coding,
+                                TaskType = task.TaskType,
+                                Host = new AgentStudio.TaskServer.Contracts.SelectionHost(req.RunnerName),
+                            },
+                            executionPath,
+                            hostActiveRuns,
+                            HostAccepts: (provider, candidateModel) => capabilityRegistry.AcceptsModel(
+                                req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel),
+                            HostAcceptsFallback: (provider, candidateModel) => capabilityRegistry.ModelAdmission(
+                                req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel)
+                                == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted,
+                            CorrectnessFloor: () =>
+                            {
+                                var promptPath = Path.Combine(task.FolderPath, "prompt.md");
+                                var promptText = File.Exists(promptPath)
+                                    ? File.ReadAllText(promptPath) : string.Empty;
+                                return modelRouting.CorrectnessFloor(task.TaskType, task.Title, promptText);
+                            },
+                            DecisionKey: req.IdempotencyKey);
+                        var selection = modelSelection.Select(SelectionCall(
+                            requestedCli, requestedModel, requestedThinking, "remote-coding-claim"));
+                        var quotaPlan = selection.Admission;
+                        var unauthorizedOnHost = capabilityRegistry.IsProviderUnauthorized(
+                            req.RunnerId.Trim(), CliTypes.Normalize(requestedCli));
+                        var capacityOnHost = quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing
+                            && !string.IsNullOrWhiteSpace(requestedModel)
+                            && capabilityRegistry.HasModelCapacity(req.RunnerId.Trim(),
+                                CliTypes.Normalize(requestedCli), requestedModel);
+                        var hostHealthFallback = false;
+                        if (capacityOnHost || unauthorizedOnHost)
+                        {
+                            var promptPath = Path.Combine(task.FolderPath, "prompt.md");
+                            var promptText = File.Exists(promptPath) ? File.ReadAllText(promptPath) : string.Empty;
+                            var floor = modelRouting.CorrectnessFloor(task.TaskType, task.Title, promptText);
+                            var choices = RejectionCandidates(modelRouting, equivalenceCatalog,
+                                requestedCli, requestedModel, requestedThinking, unauthorizedOnHost, capacityOnHost);
+                            // The MS-7 hard pin waits for its requested route.
+                            foreach (var choice in task.PinMode == "hard" ? [] : choices)
+                            {
+                                if (!modelRouting.RouteMeetsFloor(choice.To, choice.ThinkingLevel, floor)
+                                    || capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId,
+                                        choice.CliType, choice.To)
+                                        != AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted)
+                                    continue;
+                                var candidatePlan = modelSelection.Select(SelectionCall(
+                                    choice.CliType, choice.To, choice.ThinkingLevel,
+                                    "remote-coding-claim-capacity")).Admission;
+                                if (!candidatePlan.ShouldLaunch
+                                    || !modelRouting.RouteMeetsFloor(candidatePlan.Model ?? choice.To,
+                                        candidatePlan.ThinkingLevel, floor)) continue;
+                                quotaPlan = candidatePlan with
+                                {
+                                    Outcome = QuotaAdmissionOutcome.LaunchFallback,
+                                    IsFallback = true,
+                                    Reason = unauthorizedOnHost
+                                        ? $"{requestedCli} is unauthorized on this host; switched to {candidatePlan.Model}."
+                                        : $"{requestedModel} is at capacity on this host; switched to {candidatePlan.Model}.",
+                                    ModelFallback = new ModelFallbackInfo(requestedModel ?? string.Empty, candidatePlan.Model ?? choice.To,
+                                        choice.Reason, candidatePlan.CliType, candidatePlan.ThinkingLevel),
+                                };
+                                hostHealthFallback = true;
+                                break;
+                            }
+                            if (unauthorizedOnHost && !quotaPlan.IsFallback)
+                                quotaPlan = quotaPlan with
+                                {
+                                    Outcome = QuotaAdmissionOutcome.HostCapabilityMissing,
+                                    IsFallback = false,
+                                    Reason = $"{requestedCli} is unauthorized on this host and no accepted equivalent clears the floor.",
+                                };
+                        }
+                        if (quotaPlan.IsDeferred)
+                        {
+                            if (quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
+                            {
+                                QuotaWaitMarker.Clear(task.FolderPath);
+                                var installed = capabilityRegistry.CliModelCapabilityFor(
+                                    req.RunnerId.Trim(), req.CapabilityInstanceId, quotaPlan.CliType)?.InstalledVersion;
+                                if (quotaPlan.CliType == CliTypes.Claude
+                                    && ClaudeCliRelease.MinimumVersionForModel(quotaPlan.Model) is { } minimum
+                                    && InstalledCliVersionPolicy.IsBelow(installed, minimum))
+                                {
+                                    var versionRefusal = ModelPinAdmissionPolicy.Evaluate(quotaPlan.CliType, quotaPlan.Model,
+                                        task.ModelExplicit, installed);
+                                    RecordRejection(task, ModelPinAdmissionPolicy.RejectionCode, versionRefusal.Reason);
+                                    continue;
+                                }
+                                var modelDecision = capabilityRegistry.ModelAdmission(
+                                    req.RunnerId.Trim(), req.CapabilityInstanceId,
+                                    quotaPlan.CliType, quotaPlan.Model);
+                                var key = CapabilityProtocol.ModelAcceptance(
+                                    quotaPlan.CliType, quotaPlan.Model!);
+                                var reason = AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmissionPolicy.Refusal(
+                                    req.RunnerName, key, modelDecision);
+                                RecordRejection(task,
+                                    modelDecision == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Unavailable
+                                        ? "host-model-unavailable" : "host-capability-missing", reason, key);
+                                continue;
+                            }
+                            if (quotaPlan.Outcome == QuotaAdmissionOutcome.Wait)
+                                QuotaWaitMarker.Write(task.FolderPath, new QuotaWaitRecord
+                                {
+                                    CliType = task.CliType ?? "claude",
+                                    StartedAt = now,
+                                    ResetAt = quotaPlan.NextResetAt ?? now.AddMinutes(10),
+                                    Reason = quotaPlan.Reason,
+                                    Scope = "quota",
+                                });
+                            quotaAdmissionRecorder.EmitAdmissionDecision(task, quotaPlan, source: "remote-claim",
+                                host: req.RunnerId);
+                            RecordRejection(task, RemoteDispatchRejection.QuotaAdmissionCode, quotaPlan.Reason,
+                                quotaCliType: quotaPlan.Selection?.Primary.CliType ?? CliTypes.Normalize(requestedCli),
+                                quotaWindow: quotaPlan.Selection?.Quota?.Window);
+                            logger.LogInformation(
+                                "remote-runner-coding-claim-skipped-quota runner={Runner} task={TaskKey} outcome={Outcome} reason={Reason}",
+                                req.RunnerName,
+                                task.Key ?? task.TaskKey ?? task.Id,
+                                quotaPlan.Outcome,
+                                quotaPlan.Reason);
+                            continue;
+                        }
+                        var cliType = quotaPlan.CliType;
+                        var modelCapability = capabilityRegistry.CliModelCapabilityFor(
+                            req.RunnerId.Trim(),
+                            req.CapabilityInstanceId,
+                            cliType);
+                        // For version-gated Claude routes the claiming host's live acceptance
+                        // is authoritative. Claude runners do not advertise a picker model list.
+                        var supportedModels = modelCapability?.SupportedModels;
+                        if (cliType == CliTypes.Claude && quotaPlan.Model is { } claudeModel
+                            && ClaudeCliRelease.MinimumVersionForModel(claudeModel) is not null)
+                            supportedModels = capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId,
+                                cliType, claudeModel) == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted
+                                ? [claudeModel] : [];
+                        var modelAdmission = ModelPinAdmissionPolicy.Evaluate(
+                            cliType, quotaPlan.Model,
+                            explicitlyPinned: task.ModelExplicit && !quotaPlan.IsFallback,
+                            modelCapability?.InstalledVersion, supportedModels);
+                        if (!modelAdmission.IsAllowed)
                         {
                             RecordRejection(
                                 task,
-                                "project-preflight-failed",
-                                $"project delivery preflight failed: {cached.Detail}");
-                            failedPreflightCandidate ??= task;
-                            failedPreflightRepository ??= repository;
-                            failedProjectPreflight ??= cached;
-                            repository = null;
+                                modelAdmission.Code ?? ModelPinAdmissionPolicy.RejectionCode,
+                                modelAdmission.Reason);
+                            logger.LogWarning(
+                                "remote-runner-coding-claim-skipped-model runner={Runner} task={TaskKey} cli={CliType} model={Model} reason={Reason}",
+                                req.RunnerName,
+                                task.Key ?? task.TaskKey ?? task.Id,
+                                cliType,
+                                quotaPlan.Model,
+                                modelAdmission.Reason);
                             continue;
                         }
-                        // DS-0 (DS-D10 B): the remote claim applies the pick-gate
-                        // scope rule as the local pickup does, against the leased
-                        // running cards of the project and, under the in-flight
-                        // window, every card that started and has not integrated.
-                        // Slots stay with the host and project checks above.
-                        var overlapWindow = OverlapWindows.Resolve(taskProjectSettings);
-                        if (!overlapSets.TryGetValue(task.ProjectName, out var overlapSet))
+                        var requiredCapabilities = (req.RequiredCapabilities ?? [])
+                            .Concat(ExecutionLocations.RequiredClassCapability(
+                                ProjectExecutionPolicy.ResolveExecutionLocation(taskProjectSettings)) is { } hostClass
+                                ? [hostClass] : Array.Empty<string>())
+                            .Append(CapabilityProtocol.CodingExecutor)
+                            .Append(CapabilityProtocol.CliExecution(cliType))
+                            .Append(CapabilityProtocol.ProviderAuthentication(cliType))
+                            .Distinct(StringComparer.Ordinal)
+                            .ToArray();
+                        var capabilityAdmission = capabilityRegistry.EvaluateCodingAdmission(
+                            req.RunnerId.Trim(),
+                            req.CapabilityInstanceId,
+                            requiredCapabilities);
+                        if (!capabilityAdmission.Eligible)
                         {
-                            overlapSet = OverlapComparisonSet.ForProject(
-                                liveSnapshot, task.ProjectName, overlapWindow, overlapGuard.Predict,
-                                overlapIntegration, repository.DefaultBranch);
-                            overlapSets[task.ProjectName] = overlapSet;
-                        }
-                        var overlap = overlapGuard.Decide(
-                            task,
-                            overlapSet.Running,
-                            OverlapComparisonSet.For(task, overlapSet.InFlight),
-                            int.MaxValue, overlapWindow, "remote-claim", repository.DefaultBranch);
-                        if (!overlap.Admitted)
-                        {
-                            RecordRejection(task, RunnerPickupWaitCodes.ParallelConflict, overlap.Reason);
-                            if (overlap.IsScopeConflict) overlapBlocked.Add(task.Id);
+                            foreach (var capability in ProviderAuthReprobeRequest(
+                                         capabilityAdmission.Eligible,
+                                         capabilityAdmission.Required) ?? [])
+                                reprobeCapabilities.Add(capability);
+                            capabilityMismatch ??= capabilityAdmission.Message;
+                            RecordRejection(task, "capability-mismatch", capabilityAdmission.Message,
+                                capabilityAdmission.Capability);
+                            logger.LogInformation(
+                                "remote-runner-coding-claim-skipped-capability runner={Runner} task={TaskKey} cli={CliType} reason={Reason}",
+                                req.RunnerName,
+                                task.Key ?? task.TaskKey ?? task.Id,
+                                cliType,
+                                capabilityAdmission.Message);
                             continue;
                         }
-                        candidate = task;
-                        candidateQuotaPlan = quotaPlan;
-                        candidateHostHealthFallback = hostHealthFallback;
-                        break;
-                    }
-
-                    nonRemoteCapableProject = task.ProjectName;
-                    RecordRejection(
-                        task,
-                        "repository-url-missing",
-                        "project has no repositoryUrl");
-                    if (registryProject is not null && !string.IsNullOrWhiteSpace(clientId))
-                    {
-                        var missingRepositoryDetail =
-                            "repository URL is not configured; add the project's Repository URL before remote delivery";
-                        var missingFingerprint = ProjectDeliveryPreflightFingerprint.CreateUnconfigured(
-                            registryProject.Id,
+                        var registryProject = projects.FindByStorageLocation(task.WatchPath)
+                                              ?? projects.FindByIdOrDisplayName(task.ProjectName);
+                        var targetBranch = taskProjectSettings.IntegrationBranch;
+                        repository = RemoteProjectRepositoryResolver.Resolve(
+                            registryProject,
                             targetBranch);
-                        var existingMissing = clients.FindRunnerProjectPreflight(clientId, registryProject.Id);
-                        if (existingMissing is null
-                            || !string.Equals(existingMissing.RegistrationFingerprint, missingFingerprint, StringComparison.Ordinal)
-                            || !string.Equals(existingMissing.Detail, missingRepositoryDetail, StringComparison.Ordinal))
+                        if (repository is not null)
                         {
-                            clients.SetRunnerProjectPreflight(clientId, new RunnerProjectPreflight
+                            var cached = string.IsNullOrWhiteSpace(clientId)
+                                ? null
+                                : clients.FindRunnerProjectPreflight(clientId, repository.ProjectId);
+                            if (cached is not null
+                                && string.Equals(cached.RegistrationFingerprint,
+                                    ProjectDeliveryPreflightFingerprint.Create(repository), StringComparison.Ordinal)
+                                && ProjectDeliveryPreflightPolicy.Applies(cached, now, req.RepositoryCredentialGeneration)
+                                && !string.Equals(cached.Status, "ready", StringComparison.OrdinalIgnoreCase))
                             {
-                                ProjectId = registryProject.Id,
-                                ProjectName = task.ProjectName,
-                                RegistrationFingerprint = missingFingerprint,
-                                TargetBranch = targetBranch,
-                                Status = "failed",
-                                Detail = missingRepositoryDetail,
-                                CheckedAt = now,
-                            });
+                                RecordRejection(
+                                    task,
+                                    "project-preflight-failed",
+                                    $"project delivery preflight failed: {cached.Detail}");
+                                failedPreflightCandidate ??= task;
+                                failedPreflightRepository ??= repository;
+                                failedProjectPreflight ??= cached;
+                                repository = null;
+                                continue;
+                            }
+                            // DS-0 (DS-D10 B): the remote claim applies the pick-gate
+                            // scope rule as the local pickup does, against the leased
+                            // running cards of the project and, under the in-flight
+                            // window, every card that started and has not integrated.
+                            // Slots stay with the host and project checks above.
+                            var overlapWindow = OverlapWindows.Resolve(taskProjectSettings);
+                            if (!overlapSets.TryGetValue(task.ProjectName, out var overlapSet))
+                            {
+                                overlapSet = OverlapComparisonSet.ForProject(
+                                    liveSnapshot, task.ProjectName, overlapWindow, overlapGuard.Predict,
+                                    overlapIntegration, repository.DefaultBranch);
+                                overlapSets[task.ProjectName] = overlapSet;
+                            }
+                            var overlap = overlapGuard.Decide(
+                                task,
+                                overlapSet.Running,
+                                OverlapComparisonSet.For(task, overlapSet.InFlight),
+                                int.MaxValue, overlapWindow, "remote-claim", repository.DefaultBranch);
+                            if (!overlap.Admitted)
+                            {
+                                RecordRejection(task, RunnerPickupWaitCodes.ParallelConflict, overlap.Reason);
+                                if (overlap.IsScopeConflict) overlapBlocked.Add(task.Id);
+                                continue;
+                            }
+                            candidate = task;
+                            candidateQuotaPlan = quotaPlan;
+                            candidateHostHealthFallback = hostHealthFallback;
+                            break;
                         }
+
+                        nonRemoteCapableProject = task.ProjectName;
+                        RecordRejection(
+                            task,
+                            "repository-url-missing",
+                            "project has no repositoryUrl");
+                        if (registryProject is not null && !string.IsNullOrWhiteSpace(clientId))
+                        {
+                            var missingRepositoryDetail =
+                                "repository URL is not configured; add the project's Repository URL before remote delivery";
+                            var missingFingerprint = ProjectDeliveryPreflightFingerprint.CreateUnconfigured(
+                                registryProject.Id,
+                                targetBranch);
+                            var existingMissing = clients.FindRunnerProjectPreflight(clientId, registryProject.Id);
+                            if (existingMissing is null
+                                || !string.Equals(existingMissing.RegistrationFingerprint, missingFingerprint, StringComparison.Ordinal)
+                                || !string.Equals(existingMissing.Detail, missingRepositoryDetail, StringComparison.Ordinal))
+                            {
+                                clients.SetRunnerProjectPreflight(clientId, new RunnerProjectPreflight
+                                {
+                                    ProjectId = registryProject.Id,
+                                    ProjectName = task.ProjectName,
+                                    RegistrationFingerprint = missingFingerprint,
+                                    TargetBranch = targetBranch,
+                                    Status = "failed",
+                                    Detail = missingRepositoryDetail,
+                                    CheckedAt = now,
+                                });
+                            }
+                        }
+                        logger.LogWarning(
+                            "remote-runner-project-not-remote-capable project={Project} task={TaskKey} reason=repository-url-not-configured",
+                            task.ProjectName,
+                            task.Key ?? task.TaskKey ?? task.Id);
                     }
-                    logger.LogWarning(
-                        "remote-runner-project-not-remote-capable project={Project} task={TaskKey} reason=repository-url-not-configured",
-                        task.ProjectName,
-                        task.Key ?? task.TaskKey ?? task.Id);
-                }
 
-                foreach (var group in eligible.GroupBy(task => task.ProjectName, StringComparer.OrdinalIgnoreCase))
-                    overlapGuard.FinishSweep(group.Key, req.AvailableSlots > (candidate is null ? 0 : 1)
-                        && !string.Equals(candidate?.ProjectName, group.Key, StringComparison.OrdinalIgnoreCase)
-                        && group.All(task => overlapBlocked.Contains(task.Id)));
+                    foreach (var group in eligible.GroupBy(task => task.ProjectName, StringComparer.OrdinalIgnoreCase))
+                        overlapGuard.FinishSweep(group.Key, req.AvailableSlots > (candidate is null ? 0 : 1)
+                            && !string.Equals(candidate?.ProjectName, group.Key, StringComparison.OrdinalIgnoreCase)
+                            && group.All(task => overlapBlocked.Contains(task.Id)));
 
-                if ((candidate is null || repository is null)
-                    && failedPreflightCandidate is not null
-                    && failedPreflightRepository is not null
-                    && failedProjectPreflight is not null)
-                {
-                    RecordRejection(
-                        failedPreflightCandidate,
-                        "project-preflight-failed",
-                        $"project delivery preflight failed: {failedProjectPreflight.Detail}");
-                    return Results.Ok(WithCapacity(new RunnerClaimResponse(
-                        RunnerClaimStatus.PreflightFailed,
-                        ProjectName: failedPreflightCandidate.ProjectName,
-                        Message: $"Project delivery preflight failed: {failedProjectPreflight.Detail}",
-                        ProjectId: failedPreflightRepository.ProjectId,
-                        RepositoryUrl: failedPreflightRepository.RepositoryUrl,
-                        DefaultBranch: failedPreflightRepository.DefaultBranch,
-                        TaskKind: failedPreflightCandidate.Kind,
-                        RegistrationFingerprint: ProjectDeliveryPreflightFingerprint.Create(failedPreflightRepository))));
-                }
-
-                if (candidate is null || repository is null)
-                    return Results.Ok(WithCapacity(new RunnerClaimResponse(
-                        RunnerClaimStatus.Empty,
-                        Message: nonRemoteCapableProject is not null
-                            ? $"project '{nonRemoteCapableProject}' is not remote-capable: repository URL is not configured"
-                            : capabilityMismatch,
-                        ReprobeCapabilities: reprobeCapabilities.Count == 0
-                            ? null
-                            : reprobeCapabilities.ToArray())));
-
-                if (string.IsNullOrWhiteSpace(clientId))
-                    return Results.Ok(WithCapacity(new RunnerClaimResponse(
-                        RunnerClaimStatus.Invalid,
-                        Message: "A registered host client identity is required for project delivery preflight.")));
-
-                var registrationFingerprint = ProjectDeliveryPreflightFingerprint.Create(repository);
-                if (req.ProjectPreflight is not null)
-                {
-                    if (!string.Equals(req.ProjectPreflight.ProjectId, repository.ProjectId, StringComparison.OrdinalIgnoreCase)
-                        || !string.Equals(req.ProjectPreflight.RegistrationFingerprint, registrationFingerprint, StringComparison.Ordinal))
+                    if ((candidate is null || repository is null)
+                        && failedPreflightCandidate is not null
+                        && failedPreflightRepository is not null
+                        && failedProjectPreflight is not null)
                     {
+                        RecordRejection(
+                            failedPreflightCandidate,
+                            "project-preflight-failed",
+                            $"project delivery preflight failed: {failedProjectPreflight.Detail}");
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(
+                            RunnerClaimStatus.PreflightFailed,
+                            ProjectName: failedPreflightCandidate.ProjectName,
+                            Message: $"Project delivery preflight failed: {failedProjectPreflight.Detail}",
+                            ProjectId: failedPreflightRepository.ProjectId,
+                            RepositoryUrl: failedPreflightRepository.RepositoryUrl,
+                            DefaultBranch: failedPreflightRepository.DefaultBranch,
+                            TaskKind: failedPreflightCandidate.Kind,
+                            RegistrationFingerprint: ProjectDeliveryPreflightFingerprint.Create(failedPreflightRepository))));
+                    }
+
+                    if (candidate is null || repository is null)
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(
+                            RunnerClaimStatus.Empty,
+                            Message: nonRemoteCapableProject is not null
+                                ? $"project '{nonRemoteCapableProject}' is not remote-capable: repository URL is not configured"
+                                : capabilityMismatch ?? refusedAcquireMessage,
+                            ReprobeCapabilities: reprobeCapabilities.Count == 0
+                                ? null
+                                : reprobeCapabilities.ToArray())));
+
+                    if (string.IsNullOrWhiteSpace(clientId))
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(
                             RunnerClaimStatus.Invalid,
+                            Message: "A registered host client identity is required for project delivery preflight.")));
+
+                    var registrationFingerprint = ProjectDeliveryPreflightFingerprint.Create(repository);
+                    // A scan that resumed after a refused acquire may reach another
+                    // project than the one this preflight report was made for. That
+                    // project then asks for its own preflight below.
+                    if (req.ProjectPreflight is not null
+                        && (scanFrom == 0 || string.Equals(req.ProjectPreflight.ProjectId, repository.ProjectId,
+                            StringComparison.OrdinalIgnoreCase)))
+                    {
+                        if (!string.Equals(req.ProjectPreflight.ProjectId, repository.ProjectId, StringComparison.OrdinalIgnoreCase)
+                            || !string.Equals(req.ProjectPreflight.RegistrationFingerprint, registrationFingerprint, StringComparison.Ordinal))
+                        {
+                            return Results.Ok(WithCapacity(new RunnerClaimResponse(
+                                RunnerClaimStatus.Invalid,
+                                ProjectName: candidate.ProjectName,
+                                Message: "The project registration changed while delivery preflight was running. Retry the claim.",
+                                ProjectId: repository.ProjectId,
+                                RepositoryUrl: repository.RepositoryUrl,
+                                DefaultBranch: repository.DefaultBranch,
+                                RegistrationFingerprint: registrationFingerprint)));
+                        }
+
+                        var urlsMatch = SameRepositoryUrl(req.ProjectPreflight.FetchUrl, repository.RepositoryUrl)
+                                        && SameRepositoryUrl(req.ProjectPreflight.PushUrl, repository.RepositoryUrl);
+                        var succeeded = req.ProjectPreflight.Succeeded && urlsMatch;
+                        var detail = urlsMatch
+                            ? OneLine(req.ProjectPreflight.Detail)
+                            : $"fetch and push URL must both match registered repository '{repository.RepositoryUrl}'";
+                        var previousPreflight = clients.FindRunnerProjectPreflight(clientId, repository.ProjectId);
+                        clients.SetRunnerProjectPreflight(clientId, new RunnerProjectPreflight
+                        {
+                            ProjectId = repository.ProjectId,
+                            ProjectName = candidate.ProjectName,
+                            RegistrationFingerprint = registrationFingerprint,
+                            RepositoryUrl = repository.RepositoryUrl,
+                            FetchUrl = req.ProjectPreflight.FetchUrl?.Trim() ?? "",
+                            PushUrl = req.ProjectPreflight.PushUrl?.Trim() ?? "",
+                            TargetBranch = repository.DefaultBranch,
+                            Status = succeeded ? "ready" : "failed",
+                            Detail = detail,
+                            // Server receipt time is the cache authority. A host
+                            // clock cannot make a stale proof live indefinitely.
+                            CheckedAt = DateTime.UtcNow,
+                            FirstFailedAt = succeeded ? null : previousPreflight is { Status: "failed" }
+                                && string.Equals(previousPreflight.Detail, detail, StringComparison.Ordinal)
+                                ? previousPreflight.FirstFailedAt ?? previousPreflight.CheckedAt
+                                : DateTime.UtcNow,
+                            CredentialGeneration = req.RepositoryCredentialGeneration,
+                        });
+                        logger.Log(succeeded ? LogLevel.Information : LogLevel.Warning,
+                            "remote-runner-project-preflight project={Project} projectId={ProjectId} runner={Runner} status={Status} detail={Detail}",
+                            candidate.ProjectName, repository.ProjectId, req.RunnerName, succeeded ? "ready" : "failed", detail);
+                    }
+
+                    var projectPreflight = clients.FindRunnerProjectPreflight(clientId, repository.ProjectId);
+                    if (projectPreflight is null
+                        || !string.Equals(projectPreflight.RegistrationFingerprint, registrationFingerprint, StringComparison.Ordinal)
+                        || !ProjectDeliveryPreflightPolicy.Applies(projectPreflight, DateTime.UtcNow, req.RepositoryCredentialGeneration))
+                    {
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(
+                            RunnerClaimStatus.PreflightRequired,
                             ProjectName: candidate.ProjectName,
-                            Message: "The project registration changed while delivery preflight was running. Retry the claim.",
+                            Message: "A fresh project delivery preflight is required before this claim.",
                             ProjectId: repository.ProjectId,
                             RepositoryUrl: repository.RepositoryUrl,
                             DefaultBranch: repository.DefaultBranch,
+                            TaskKind: candidate.Kind,
                             RegistrationFingerprint: registrationFingerprint)));
                     }
 
-                    var urlsMatch = SameRepositoryUrl(req.ProjectPreflight.FetchUrl, repository.RepositoryUrl)
-                                    && SameRepositoryUrl(req.ProjectPreflight.PushUrl, repository.RepositoryUrl);
-                    var succeeded = req.ProjectPreflight.Succeeded && urlsMatch;
-                    var detail = urlsMatch
-                        ? OneLine(req.ProjectPreflight.Detail)
-                        : $"fetch and push URL must both match registered repository '{repository.RepositoryUrl}'";
-                    var previousPreflight = clients.FindRunnerProjectPreflight(clientId, repository.ProjectId);
-                    clients.SetRunnerProjectPreflight(clientId, new RunnerProjectPreflight
+                    if (!string.Equals(projectPreflight.Status, "ready", StringComparison.OrdinalIgnoreCase))
                     {
-                        ProjectId = repository.ProjectId,
-                        ProjectName = candidate.ProjectName,
-                        RegistrationFingerprint = registrationFingerprint,
-                        RepositoryUrl = repository.RepositoryUrl,
-                        FetchUrl = req.ProjectPreflight.FetchUrl?.Trim() ?? "",
-                        PushUrl = req.ProjectPreflight.PushUrl?.Trim() ?? "",
-                        TargetBranch = repository.DefaultBranch,
-                        Status = succeeded ? "ready" : "failed",
-                        Detail = detail,
-                        // Server receipt time is the cache authority. A host
-                        // clock cannot make a stale proof live indefinitely.
-                        CheckedAt = DateTime.UtcNow,
-                        FirstFailedAt = succeeded ? null : previousPreflight is { Status: "failed" }
-                            && string.Equals(previousPreflight.Detail, detail, StringComparison.Ordinal)
-                            ? previousPreflight.FirstFailedAt ?? previousPreflight.CheckedAt
-                            : DateTime.UtcNow,
-                        CredentialGeneration = req.RepositoryCredentialGeneration,
-                    });
-                    logger.Log(succeeded ? LogLevel.Information : LogLevel.Warning,
-                        "remote-runner-project-preflight project={Project} projectId={ProjectId} runner={Runner} status={Status} detail={Detail}",
-                        candidate.ProjectName, repository.ProjectId, req.RunnerName, succeeded ? "ready" : "failed", detail);
-                }
-
-                var projectPreflight = clients.FindRunnerProjectPreflight(clientId, repository.ProjectId);
-                if (projectPreflight is null
-                    || !string.Equals(projectPreflight.RegistrationFingerprint, registrationFingerprint, StringComparison.Ordinal)
-                    || !ProjectDeliveryPreflightPolicy.Applies(projectPreflight, DateTime.UtcNow, req.RepositoryCredentialGeneration))
-                {
-                    return Results.Ok(WithCapacity(new RunnerClaimResponse(
-                        RunnerClaimStatus.PreflightRequired,
-                        ProjectName: candidate.ProjectName,
-                        Message: "A fresh project delivery preflight is required before this claim.",
-                        ProjectId: repository.ProjectId,
-                        RepositoryUrl: repository.RepositoryUrl,
-                        DefaultBranch: repository.DefaultBranch,
-                        TaskKind: candidate.Kind,
-                        RegistrationFingerprint: registrationFingerprint)));
-                }
-
-                if (!string.Equals(projectPreflight.Status, "ready", StringComparison.OrdinalIgnoreCase))
-                {
-                    RecordRejection(
-                        candidate,
-                        "project-preflight-failed",
-                        $"project delivery preflight failed: {projectPreflight.Detail}");
-                    return Results.Ok(WithCapacity(new RunnerClaimResponse(
-                        RunnerClaimStatus.PreflightFailed,
-                        ProjectName: candidate.ProjectName,
-                        Message: $"Project delivery preflight failed: {projectPreflight.Detail}",
-                        ProjectId: repository.ProjectId,
-                        RepositoryUrl: repository.RepositoryUrl,
-                        DefaultBranch: repository.DefaultBranch,
-                        TaskKind: candidate.Kind,
-                        RegistrationFingerprint: registrationFingerprint)));
-                }
-
-                var taskKey = candidate.Key ?? candidate.TaskKey;
-                if (string.IsNullOrWhiteSpace(taskKey)) taskKey = candidate.Id;
-                // From here the claim writes into the candidate's folder and
-                // moves it to Progress. Hold this card's admission mark until the
-                // claim ends so a draft deletion of this card refuses at once.
-                using var cardAdmission = TryEnterCardAdmission(candidate, $"remote claim by {req.RunnerName.Trim()}", out _);
-                if (cardAdmission is null || !Directory.Exists(candidate.FolderPath))
-                    return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
-                        Message: "The selected card is being deleted; retry the claim.")));
-                var currentRoute = FindTask(scanner, taskKey);
-                if (currentRoute is null || currentRoute.CliType != candidate.CliType ||
-                    currentRoute.Model != candidate.Model || currentRoute.ThinkingLevel != candidate.ThinkingLevel ||
-                    currentRoute.PinMode != candidate.PinMode || currentRoute.ModelExplicit != candidate.ModelExplicit ||
-                    currentRoute.ThinkingLevelExplicit != candidate.ThinkingLevelExplicit ||
-                    currentRoute.UseOwnSession != candidate.UseOwnSession)
-                    return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
-                        Message: "Card routing changed during admission. Retry the claim.")));
-                var runSpec = BuildRunSpec(candidate, settings, prompts, dossierMaintenance,
-                    candidateQuotaPlan, decisionReceipts, orchestratorDefaults);
-                runSpec = AgentStudio.Runner.MechanicalFreshRunRoutePolicy.Qualify(
-                    runSpec, candidate,
-                    AgentStudio.Runner.SessionContinuationLedgerStore.PeekFreshReason(candidate.FolderPath)
-                        ?? (AgentStudio.Runner.SessionContinuationLedgerStore.PeekDelta(candidate.FolderPath) is null
-                            ? null : "pending-mechanical-continuation"),
-                    modelRouting);
-                PromptEnrichmentPreparation? enrichmentPreparation = null;
-                try
-                {
-                    var promptPath = Path.Combine(candidate.FolderPath, "prompt.md");
-                    var authoredPrompt = File.Exists(promptPath)
-                        ? await File.ReadAllTextAsync(promptPath, ct)
-                        : string.Empty;
-                    enrichmentPreparation =
-                        promptEnrichment.Prepare(candidate, authoredPrompt, runSpec.Model);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(ex,
-                        "remote-runner-prompt-enrichment-blocked project={Project} task={TaskKey}",
-                        candidate.ProjectName,
-                        taskKey);
-                    RecordRejection(
-                        candidate,
-                        "dispatch-preparation-failed",
-                        $"prompt enrichment blocked dispatch: {ex.Message}");
-                    return Results.Ok(new RunnerClaimResponse(
-                        RunnerClaimStatus.Empty,
-                        Message: $"Prompt enrichment blocked dispatch: {ex.Message}"));
-                }
-                runSpec = AddPromptEnrichment(runSpec, enrichmentPreparation?.ContextMarkdown);
-                remoteClaimFailures.PrepareForClaim(candidate);
-                remoteDeliveryFailures.PrepareForClaim(candidate);
-                // Resolve provenance before the lane move. The scanner may
-                // still publish the source-lane snapshot immediately after a
-                // successful transition, while the folder itself has moved.
-                var priorSessionEventCount = sessions
-                    .ReadSessionEvents(candidate.Id, candidate.WatchPath)
-                    .Count;
-                var concernRound = ReviewConcernRoundStore.Read(candidate.FolderPath);
-                var claimKey = string.IsNullOrWhiteSpace(req.IdempotencyKey)
-                    ? $"claim:{taskKey}:{req.RunnerId.Trim()}:{Guid.NewGuid():N}"
-                    : req.IdempotencyKey.Trim();
-                var briefVersion = BriefVersionStore.ReadOrCreate(candidate.FolderPath);
-                runSpec = runSpec with { BriefVersion = briefVersion };
-                if (!overlapGuard.ValidateLive(candidate))
-                {
-                    RecordRejection(candidate, "dispatch-plan-refresh", "The live dispatch plan or lease changed; wait for the next claim.");
-                    return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
-                        Message: "The live dispatch plan or lease changed; retry the claim.")));
-                }
-                var acquire = leases.GuardClaim(candidate, repository.DefaultBranch,
-                    () => leases.TryAcquire(new RunLeaseAcquireRequest(
-                    taskKey, req.RunnerId.Trim(), req.RunnerName.Trim(), req.Hostname,
-                    req.Pid, req.BackendName, req.RequestedTtlSeconds,
-                    repository.RepositoryId,
-                    SourceRunAttemptId: recoveredSources.GetValueOrDefault(taskKey),
-                    IdempotencyKey: claimKey)
-                {
-                    ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
-                    LeaseInstanceId = req.CapabilityInstanceId,
-                    BriefVersion = briefVersion,
-                }));
-                if (!acquire.Granted || acquire.Lease is null)
-                {
-                    logger.LogWarning(
-                        "remote-runner-lease-acquire-refused project={Project} task={TaskKey} runner={Runner} outcome={Outcome} message={Message}",
-                        candidate.ProjectName, taskKey, req.RunnerName, acquire.Outcome, acquire.Message);
-                    RecordRejection(candidate, "lease-acquire-refused",
-                        $"Lease acquire refused: {acquire.Outcome}: {acquire.Message ?? "no detail"}");
-                    return Results.Ok(WithCapacity(new RunnerClaimResponse(
-                        RunnerClaimStatus.Empty, Message: acquire.Message ?? acquire.Outcome)));
-                }
-
-                overlapGuard.Claimed(candidate, acquire.Lease.AttemptId);
-                stops.RetireSuperseded(taskKey, acquire.Lease.AttemptId, acquire.Lease.FencingToken);
-                var stashedIntent = candidate.PendingIntent is null
-                    ? null
-                    : mutations.ReadAndStashPendingIntent(candidate.FolderPath);
-                runSpec = AddStashedFollowUp(
-                    runSpec,
-                    stashedIntent,
-                    acquire.Lease.AttemptId);
-                MoveJobOutcome move;
-                try
-                {
-                    dispatchRejections.Clear(candidate);
-                    move = await transitions.MoveAsync(
-                        candidate.Id, TaskStates.Progress, candidate.WatchPath, ct,
-                        cause: $"remote-runner:{req.RunnerName.Trim()}",
-                        authorityWrite: new AttemptWriteReference(
-                            acquire.Lease.AttemptId!,
-                            acquire.Lease.FencingToken,
-                            acquire.Lease.AuthorityEpoch,
-                            $"lane-claim:{claimKey}"),
-                        transitionCause: LaneChangeCauses.Claimed);
-                }
-                catch
-                {
-                    if (stashedIntent is not null)
-                        mutations.RollbackStashedPendingIntent(candidate.FolderPath);
-                    leases.Release(new RunLeaseReleaseRequest(
-                        taskKey, acquire.Lease.LeaseId, acquire.Lease.FencingToken, req.RunnerId.Trim(),
-                        acquire.Lease.AttemptId, acquire.Lease.AuthorityEpoch,
-                        $"claim-exception-rollback:{taskKey}:{acquire.Lease.LeaseId}"));
-                    throw;
-                }
-                if (move.Status != MoveJobStatus.Success)
-                {
-                    if (stashedIntent is not null)
-                        mutations.RollbackStashedPendingIntent(candidate.FolderPath);
-                    leases.Release(new RunLeaseReleaseRequest(
-                        taskKey, acquire.Lease.LeaseId, acquire.Lease.FencingToken, req.RunnerId.Trim(),
-                        acquire.Lease.AttemptId, acquire.Lease.AuthorityEpoch,
-                        $"claim-rollback:{taskKey}:{acquire.Lease.LeaseId}"));
-                    logger.LogWarning(
-                        "remote-runner-claim-move-failed project={Project} task={TaskKey} runner={Runner} status={Status} message={Message}",
-                        candidate.ProjectName, taskKey, req.RunnerName, move.Status, move.Message);
-                    RecordRejection(
-                        candidate,
-                        "dispatch-transition-failed",
-                        $"claim move refused: {move.Status} {move.Message}");
-                    return Results.Ok(WithCapacity(new RunnerClaimResponse(
-                        RunnerClaimStatus.Empty, Message: $"claim move refused: {move.Status} {move.Message}")));
-                }
-                // The claim immediately records and then projects its run.
-                // Publish the new lane synchronously instead of waiting for
-                // the filesystem watcher's debounce window.
-                scanner.InvalidateCache();
-                scanner.PublishCoreFromKnownFolder(candidate.FolderPath);
-                logger.LogInformation(
-                    "remote-runner-task-claimed project={Project} projectId={ProjectId} task={TaskKey} runner={Runner} lease={LeaseId} token={FencingToken} repositorySource={RepositorySource} defaultBranch={DefaultBranch}",
-                    candidate.ProjectName, repository.ProjectId, taskKey, req.RunnerName, acquire.Lease.LeaseId,
-                    acquire.Lease.FencingToken, repository.Source, repository.DefaultBranch);
-                // AGT-2751: document the admission decision this claim was
-                // actually launched with, and - when it switched CLI families -
-                // persist a durable marker (there is no long-lived ProjectRunner
-                // instance for a remote-claimed job to hold this in memory) so
-                // the card badge / status bar reflect the fallback exactly as
-                // they do for a local run.
-                var claimedFolderPath = move.NewFolderPath ?? candidate.FolderPath;
-                if (candidateQuotaPlan is not null)
-                {
-                    var claimedInfo = candidate with { FolderPath = claimedFolderPath };
-                    quotaAdmissionRecorder.EmitAdmissionDecision(claimedInfo, candidateQuotaPlan, source: "remote-claim",
-                        host: req.RunnerId, attemptId: acquire.Lease.AttemptId);
-                    QuotaWaitMarker.Clear(claimedInfo.FolderPath);
-                    if (candidateQuotaPlan.IsFallback)
-                    {
-                        if (candidateHostHealthFallback)
-                        {
-                            var switchReceipt = new ModelSelectionEvent
-                            {
-                                Kind = "switched", Consumer = "remote-claim", Host = req.RunnerId,
-                                Project = candidate.ProjectName, TaskKey = taskKey,
-                                AttemptId = acquire.Lease.AttemptId,
-                                From = new ModelSelectionRoute(candidate.CliType, candidate.Model,
-                                    candidate.ThinkingLevel),
-                                To = new ModelSelectionRoute(candidateQuotaPlan.CliType,
-                                    candidateQuotaPlan.Model, candidateQuotaPlan.ThinkingLevel),
-                                Rule = candidateQuotaPlan.ModelFallback?.Reason ?? "model-capacity",
-                                Reason = candidateQuotaPlan.Reason,
-                            };
-                            selectionLedger.Append(switchReceipt);
-                            timeline.Append(claimedFolderPath, "model.switched", TimelineActors.System,
-                                $"Model selection event {switchReceipt.Id}.",
-                                runId: acquire.Lease.AttemptId,
-                                details: new Dictionary<string, string>
-                                {
-                                    ["selectionEventId"] = switchReceipt.Id,
-                                });
-                        }
-                        QuotaFallbackMarker.Write(claimedFolderPath, new QuotaFallbackRecord
-                        {
-                            CliType = candidateQuotaPlan.CliType,
-                            Model = candidateQuotaPlan.Model,
-                            ThinkingLevel = candidateQuotaPlan.ThinkingLevel,
-                            Reason = candidateQuotaPlan.Reason,
-                            ModelFallback = candidateQuotaPlan.ModelFallback,
-                        }, logger);
-                        quotaAdmissionRecorder.EmitFallbackActivated(
-                            claimedInfo,
-                            CliTypes.Normalize(candidate.CliType),
-                            candidate.Model,
-                            new CliRouteDecision(
-                                candidateQuotaPlan.CliType, candidateQuotaPlan.Model, candidateQuotaPlan.ThinkingLevel,
-                                true, candidateQuotaPlan.Reason, CapEvaluation.NotBlocked),
-                            source: "remote-claim",
-                            modelFallback: candidateQuotaPlan.ModelFallback);
+                        RecordRejection(
+                            candidate,
+                            "project-preflight-failed",
+                            $"project delivery preflight failed: {projectPreflight.Detail}");
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(
+                            RunnerClaimStatus.PreflightFailed,
+                            ProjectName: candidate.ProjectName,
+                            Message: $"Project delivery preflight failed: {projectPreflight.Detail}",
+                            ProjectId: repository.ProjectId,
+                            RepositoryUrl: repository.RepositoryUrl,
+                            DefaultBranch: repository.DefaultBranch,
+                            TaskKind: candidate.Kind,
+                            RegistrationFingerprint: registrationFingerprint)));
                     }
-                    else
+
+                    var taskKey = candidate.Key ?? candidate.TaskKey;
+                    if (string.IsNullOrWhiteSpace(taskKey)) taskKey = candidate.Id;
+                    // From here the claim writes into the candidate's folder and
+                    // moves it to Progress. Hold this card's admission mark until the
+                    // claim ends so a draft deletion of this card refuses at once.
+                    using var cardAdmission = TryEnterCardAdmission(candidate, $"remote claim by {req.RunnerName.Trim()}", out _);
+                    if (cardAdmission is null || !Directory.Exists(candidate.FolderPath))
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
+                            Message: "The selected card is being deleted; retry the claim.")));
+                    var currentRoute = FindTask(scanner, taskKey);
+                    // AGT-4782: a park written before this mark was taken holds the card.
+                    if (currentRoute?.OperatorPark is not null)
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
+                            Message: "The selected card was parked by an operator; retry the claim.")));
+                    if (currentRoute is null || currentRoute.CliType != candidate.CliType ||
+                        currentRoute.Model != candidate.Model || currentRoute.ThinkingLevel != candidate.ThinkingLevel ||
+                        currentRoute.PinMode != candidate.PinMode || currentRoute.ModelExplicit != candidate.ModelExplicit ||
+                        currentRoute.ThinkingLevelExplicit != candidate.ThinkingLevelExplicit ||
+                        currentRoute.UseOwnSession != candidate.UseOwnSession)
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
+                            Message: "Card routing changed during admission. Retry the claim.")));
+                    var runSpec = BuildRunSpec(candidate, settings, prompts, dossierMaintenance,
+                        candidateQuotaPlan, decisionReceipts, orchestratorDefaults);
+                    runSpec = AgentStudio.Runner.MechanicalFreshRunRoutePolicy.Qualify(
+                        runSpec, candidate,
+                        AgentStudio.Runner.SessionContinuationLedgerStore.PeekFreshReason(candidate.FolderPath)
+                            ?? (AgentStudio.Runner.SessionContinuationLedgerStore.PeekDelta(candidate.FolderPath) is null
+                                ? null : "pending-mechanical-continuation"),
+                        modelRouting);
+                    PromptEnrichmentPreparation? enrichmentPreparation = null;
+                    try
                     {
-                        QuotaFallbackMarker.Clear(claimedFolderPath, logger);
+                        var promptPath = Path.Combine(candidate.FolderPath, "prompt.md");
+                        var authoredPrompt = File.Exists(promptPath)
+                            ? await File.ReadAllTextAsync(promptPath, ct)
+                            : string.Empty;
+                        enrichmentPreparation =
+                            promptEnrichment.Prepare(candidate, authoredPrompt, runSpec.Model,
+                                launchCli: runSpec.CliType);
                     }
-                }
-                var graceRunsRemaining = settings.ConsumeBuildProfileRevalidationGraceRun(candidate.ProjectName);
-                if (graceRunsRemaining is not null)
-                {
-                    logger.LogWarning(
-                        "build-profile-revalidation-grace-consumed project={Project} task={TaskKey} remainingRuns={RemainingRuns}",
-                        candidate.ProjectName, taskKey, graceRunsRemaining);
-                }
-                var remoteTrigger = BuildRemoteClaimTrigger(
-                    candidate.OwnerClientId,
-                    candidate.PendingIntent,
-                    priorSessionEventCount,
-                    concernRound,
-                    acquire.Lease.RunnerId,
-                    acquire.Lease.AttemptId ?? string.Empty);
-                sessions.AppendSessionEventToFolder(claimedFolderPath, new SessionEvent
-                {
-                    Ts = acquire.Lease.AcquiredAt,
-                    Kind = "start",
-                    Trigger = remoteTrigger.Trigger,
-                    TriggeredBy = remoteTrigger.TriggeredBy,
-                    TriggerReason = remoteTrigger.TriggerReason,
-                    TriggerSource = remoteTrigger.TriggerSource,
-                    ReviewFindingIds = remoteTrigger.ReviewFindingIds,
-                    Cli = "remote-runner",
-                    RunAttemptId = acquire.Lease.AttemptId,
-                    DispatchDecisionId = overlapGuard.TakeDecisionId(candidate),
-                    Model = runSpec.Model,
-                    ThinkingLevel = runSpec.ThinkingLevel,
-                    Cwd = candidate.FolderPath,
-                    ExecutionLocation = new TaskExecutionLocation
+                    catch (Exception ex)
                     {
-                        State = TaskExecutionStates.RemoteRunning,
-                        ExecutionKind = "remote",
-                        RunnerId = acquire.Lease.RunnerId,
-                        ClientId = acquire.Lease.ClientId ?? acquire.Lease.RunnerId,
-                        HostDisplayName = string.IsNullOrWhiteSpace(acquire.Lease.RunnerName) ? acquire.Lease.Hostname : acquire.Lease.RunnerName,
-                        ConfiguredRunnerId = ProjectExecutionPolicy.ResolveExecutionLocation(settings.Get(candidate.ProjectName)),
-                        StartedAt = acquire.Lease.AcquiredAt,
-                        LastHeartbeat = acquire.Lease.LastHeartbeatAt,
-                        LastActivityAt = acquire.Lease.LastHeartbeatAt,
-                        ProcessId = acquire.Lease.Pid > 0 ? acquire.Lease.Pid : null,
-                        Branch = candidate.Provenance?.Branch,
-                        WorktreePath = candidate.FolderPath,
-                        ConnectionState = "connected",
-                        LeaseState = "active",
-                        TrustReason = "Captured from the fenced run lease granted by the task server.",
-                    },
-                }, candidate.Id);
-                // One more lease is now held by this host. Free slots follow from
-                // the central ceiling, not from the daemon's reported headroom.
-                var occupiedAfterClaim = hostActiveRuns + 1;
-                var freeAfterClaim = capacityTargets is null
-                    ? Math.Max(0, req.AvailableSlots - 1)
-                    : HostCapacityPolicy.FreeSlots(capacityTargets.MaxParallelism, occupiedAfterClaim);
-                if (runnerPrincipal is not null)
-                    accessSecurity.RecordRunnerActivity(
-                        runnerPrincipal.RunnerId,
-                        occupiedAfterClaim,
-                        freeAfterClaim,
-                        claimed: true);
-                if (!string.IsNullOrWhiteSpace(clientId))
-                    clients.RecordRunnerActivity(
-                        clientId,
-                        occupiedAfterClaim,
-                        freeAfterClaim,
-                        claimed: true,
-                        seedMaxParallelism: seedCeiling,
-                        effectiveMaxParallelism: req.EffectiveMaxParallelism,
-                        effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt,
-                        claimProject: (projects.FindByStorageLocation(candidate.WatchPath)
-                            ?? projects.FindByIdOrDisplayName(candidate.ProjectName))?.Id,
-                        claimTask: taskKey, claimLease: acquire.Lease.LeaseId, claimAcquiredAt: acquire.Lease.AcquiredAt);
-                if (runnerPrincipal is not null)
-                {
-                    accessSecurity.AppendRunAudit(new RunSecurityAuditEvent(
-                        DateTime.UtcNow, "claim", taskKey, candidate.ProjectName,
-                        InitiatingPrincipal(candidate.OwnerClientId), runnerPrincipal.RunnerId, runnerPrincipal.CredentialId,
-                        acquire.Lease.FencingToken));
-                }
-                logger.LogInformation(
-                    "remote-runner-run-spec task={TaskKey} cli={CliType} model={Model} thinking={ThinkingLevel} permission={PermissionMode} context={ContextMode}",
-                    taskKey,
-                    runSpec.CliType,
-                    runSpec.Model ?? "<cli-default>",
-                    runSpec.ThinkingLevel ?? "<cli-default>",
-                    runSpec.PermissionMode,
-                    runSpec.ContextMode);
-                // AGT-2870: a continuation round opened for a lost worker starts
-                // its worktree on the salvage that round was opened for. The
-                // record is consumed here so a later, unrelated claim of the
-                // same card can never be prepared on a stale generation. A
-                // review fix-round base (AGT-3056) stays until its run completes.
-                var continuationBase = ContinuationBaseStore.ConsumeForClaim(claimedFolderPath);
-                if (continuationBase is not null)
-                {
+                        logger.LogError(ex,
+                            "remote-runner-prompt-enrichment-blocked project={Project} task={TaskKey}",
+                            candidate.ProjectName,
+                            taskKey);
+                        RecordRejection(
+                            candidate,
+                            "dispatch-preparation-failed",
+                            $"prompt enrichment blocked dispatch: {ex.Message}");
+                        return Results.Ok(new RunnerClaimResponse(
+                            RunnerClaimStatus.Empty,
+                            Message: $"Prompt enrichment blocked dispatch: {ex.Message}"));
+                    }
+                    runSpec = AddPromptEnrichment(runSpec, enrichmentPreparation?.ContextMarkdown);
+                    remoteClaimFailures.PrepareForClaim(candidate);
+                    remoteDeliveryFailures.PrepareForClaim(candidate);
+                    // Resolve provenance before the lane move. The scanner may
+                    // still publish the source-lane snapshot immediately after a
+                    // successful transition, while the folder itself has moved.
+                    var priorSessionEventCount = sessions
+                        .ReadSessionEvents(candidate.Id, candidate.WatchPath)
+                        .Count;
+                    var concernRound = ReviewConcernRoundStore.Read(candidate.FolderPath);
+                    var claimKey = string.IsNullOrWhiteSpace(req.IdempotencyKey)
+                        ? $"claim:{taskKey}:{req.RunnerId.Trim()}:{Guid.NewGuid():N}"
+                        : req.IdempotencyKey.Trim();
+                    var briefVersion = BriefVersionStore.ReadOrCreate(candidate.FolderPath);
+                    runSpec = runSpec with { BriefVersion = briefVersion };
+                    if (!overlapGuard.ValidateLive(candidate))
+                    {
+                        RecordRejection(candidate, "dispatch-plan-refresh", "The live dispatch plan or lease changed; wait for the next claim.");
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
+                            Message: "The live dispatch plan or lease changed; retry the claim.")));
+                    }
+                    var acquire = leases.GuardClaim(candidate, repository.DefaultBranch,
+                        () => leases.TryAcquire(new RunLeaseAcquireRequest(
+                        taskKey, req.RunnerId.Trim(), req.RunnerName.Trim(), req.Hostname,
+                        req.Pid, req.BackendName, req.RequestedTtlSeconds,
+                        repository.RepositoryId,
+                        SourceRunAttemptId: recoveredSources.GetValueOrDefault(taskKey),
+                        IdempotencyKey: claimKey)
+                    {
+                        ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
+                        LeaseInstanceId = req.CapabilityInstanceId,
+                        BriefVersion = briefVersion,
+                    }, req.Inventory));
+                    if (!acquire.Granted || acquire.Lease is null)
+                    {
+                        logger.LogWarning(
+                            "remote-runner-lease-acquire-refused project={Project} task={TaskKey} runner={Runner} outcome={Outcome} message={Message}",
+                            candidate.ProjectName, taskKey, req.RunnerName, acquire.Outcome, acquire.Message);
+                        var refusedPending = leases.PendingCompletion(taskKey);
+                        if (refusedPending is not null)
+                            RecordRejection(candidate, RemoteDispatchRejection.CompletionPendingCode,
+                                CompletionPendingReason(refusedPending), leaseRefused: true);
+                        else
+                            RecordRejection(candidate, "lease-acquire-refused",
+                                $"Lease acquire refused: {acquire.Outcome}: {acquire.Message ?? "no detail"}", leaseRefused: true);
+                        refusedAcquireMessage = acquire.Message ?? acquire.Outcome;
+                        // AGT-4774: continue with the next card of the window. A
+                        // refusal that already spent this delivery key on an
+                        // attempt (a released conflict claim) stays the answer, so
+                        // a replay of the key can never name two attempts.
+                        if (leases.TryReplayAcquire(req.RunnerId.Trim(), claimKey) is not null)
+                            return Results.Ok(WithCapacity(new RunnerClaimResponse(
+                                RunnerClaimStatus.Empty, Message: refusedAcquireMessage)));
+                        scanFrom = scanWindow.IndexOf(candidate) + 1;
+                        continue;
+                    }
+
+                    overlapGuard.Claimed(candidate, acquire.Lease.AttemptId);
+                    stops.RetireSuperseded(taskKey, acquire.Lease.AttemptId, acquire.Lease.FencingToken);
+                    var stashedIntent = candidate.PendingIntent is null
+                        ? null
+                        : mutations.ReadAndStashPendingIntent(candidate.FolderPath);
+                    runSpec = AddStashedFollowUp(
+                        runSpec,
+                        stashedIntent,
+                        acquire.Lease.AttemptId);
+                    MoveJobOutcome move;
+                    try
+                    {
+                        dispatchRejections.Clear(candidate);
+                        move = await transitions.MoveAsync(
+                            candidate.Id, TaskStates.Progress, candidate.WatchPath, ct,
+                            cause: $"remote-runner:{req.RunnerName.Trim()}",
+                            authorityWrite: new AttemptWriteReference(
+                                acquire.Lease.AttemptId!,
+                                acquire.Lease.FencingToken,
+                                acquire.Lease.AuthorityEpoch,
+                                $"lane-claim:{claimKey}"),
+                            transitionCause: LaneChangeCauses.Claimed);
+                    }
+                    catch
+                    {
+                        if (stashedIntent is not null)
+                            mutations.RollbackStashedPendingIntent(candidate.FolderPath);
+                        leases.Release(new RunLeaseReleaseRequest(
+                            taskKey, acquire.Lease.LeaseId, acquire.Lease.FencingToken, req.RunnerId.Trim(),
+                            acquire.Lease.AttemptId, acquire.Lease.AuthorityEpoch,
+                            $"claim-exception-rollback:{taskKey}:{acquire.Lease.LeaseId}"));
+                        throw;
+                    }
+                    if (move.Status != MoveJobStatus.Success)
+                    {
+                        if (stashedIntent is not null)
+                            mutations.RollbackStashedPendingIntent(candidate.FolderPath);
+                        leases.Release(new RunLeaseReleaseRequest(
+                            taskKey, acquire.Lease.LeaseId, acquire.Lease.FencingToken, req.RunnerId.Trim(),
+                            acquire.Lease.AttemptId, acquire.Lease.AuthorityEpoch,
+                            $"claim-rollback:{taskKey}:{acquire.Lease.LeaseId}"));
+                        logger.LogWarning(
+                            "remote-runner-claim-move-failed project={Project} task={TaskKey} runner={Runner} status={Status} message={Message}",
+                            candidate.ProjectName, taskKey, req.RunnerName, move.Status, move.Message);
+                        RecordRejection(
+                            candidate,
+                            "dispatch-transition-failed",
+                            $"claim move refused: {move.Status} {move.Message}");
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(
+                            RunnerClaimStatus.Empty, Message: $"claim move refused: {move.Status} {move.Message}")));
+                    }
+                    // The claim immediately records and then projects its run.
+                    // Publish the new lane synchronously instead of waiting for
+                    // the filesystem watcher's debounce window.
+                    scanner.InvalidateCache();
+                    scanner.PublishCoreFromKnownFolder(candidate.FolderPath);
                     logger.LogInformation(
-                        "remote-claim-continuation-base task={TaskKey} ref={Ref} sha={Sha} reason={Reason} priorAttempt={PriorAttempt}",
+                        "remote-runner-task-claimed project={Project} projectId={ProjectId} task={TaskKey} runner={Runner} lease={LeaseId} token={FencingToken} repositorySource={RepositorySource} defaultBranch={DefaultBranch}",
+                        candidate.ProjectName, repository.ProjectId, taskKey, req.RunnerName, acquire.Lease.LeaseId,
+                        acquire.Lease.FencingToken, repository.Source, repository.DefaultBranch);
+                    claimDecisions.Claimed(req.RunnerId.Trim(), req.RunnerName.Trim(), candidate.ProjectName, taskKey);
+                    // AGT-2751: document the admission decision this claim was
+                    // actually launched with, and - when it switched CLI families -
+                    // persist a durable marker (there is no long-lived ProjectRunner
+                    // instance for a remote-claimed job to hold this in memory) so
+                    // the card badge / status bar reflect the fallback exactly as
+                    // they do for a local run.
+                    var claimedFolderPath = move.NewFolderPath ?? candidate.FolderPath;
+                    if (candidateQuotaPlan is not null)
+                    {
+                        var claimedInfo = candidate with { FolderPath = claimedFolderPath };
+                        quotaAdmissionRecorder.EmitAdmissionDecision(claimedInfo, candidateQuotaPlan, source: "remote-claim",
+                            host: req.RunnerId, attemptId: acquire.Lease.AttemptId);
+                        QuotaWaitMarker.Clear(claimedInfo.FolderPath);
+                        if (candidateQuotaPlan.IsFallback)
+                        {
+                            if (candidateHostHealthFallback)
+                            {
+                                var switchReceipt = new ModelSelectionEvent
+                                {
+                                    Kind = "switched", Consumer = "remote-claim", Host = req.RunnerId,
+                                    Project = candidate.ProjectName, TaskKey = taskKey,
+                                    AttemptId = acquire.Lease.AttemptId,
+                                    From = new ModelSelectionRoute(candidate.CliType, candidate.Model,
+                                        candidate.ThinkingLevel),
+                                    To = new ModelSelectionRoute(candidateQuotaPlan.CliType,
+                                        candidateQuotaPlan.Model, candidateQuotaPlan.ThinkingLevel),
+                                    Rule = candidateQuotaPlan.ModelFallback?.Reason ?? "model-capacity",
+                                    Reason = candidateQuotaPlan.Reason,
+                                };
+                                selectionLedger.Append(switchReceipt);
+                                timeline.Append(claimedFolderPath, "model.switched", TimelineActors.System,
+                                    $"Model selection event {switchReceipt.Id}.",
+                                    runId: acquire.Lease.AttemptId,
+                                    details: new Dictionary<string, string>
+                                    {
+                                        ["selectionEventId"] = switchReceipt.Id,
+                                    });
+                            }
+                            QuotaFallbackMarker.Write(claimedFolderPath, new QuotaFallbackRecord
+                            {
+                                CliType = candidateQuotaPlan.CliType,
+                                Model = candidateQuotaPlan.Model,
+                                ThinkingLevel = candidateQuotaPlan.ThinkingLevel,
+                                Reason = candidateQuotaPlan.Reason,
+                                ModelFallback = candidateQuotaPlan.ModelFallback,
+                            }, logger);
+                            quotaAdmissionRecorder.EmitFallbackActivated(
+                                claimedInfo,
+                                CliTypes.Normalize(candidate.CliType),
+                                candidate.Model,
+                                new CliRouteDecision(
+                                    candidateQuotaPlan.CliType, candidateQuotaPlan.Model, candidateQuotaPlan.ThinkingLevel,
+                                    true, candidateQuotaPlan.Reason, CapEvaluation.NotBlocked),
+                                source: "remote-claim",
+                                modelFallback: candidateQuotaPlan.ModelFallback);
+                        }
+                        else
+                        {
+                            QuotaFallbackMarker.Clear(claimedFolderPath, logger);
+                        }
+                    }
+                    var graceRunsRemaining = settings.ConsumeBuildProfileRevalidationGraceRun(candidate.ProjectName);
+                    if (graceRunsRemaining is not null)
+                    {
+                        logger.LogWarning(
+                            "build-profile-revalidation-grace-consumed project={Project} task={TaskKey} remainingRuns={RemainingRuns}",
+                            candidate.ProjectName, taskKey, graceRunsRemaining);
+                    }
+                    var remoteTrigger = BuildRemoteClaimTrigger(
+                        candidate.OwnerClientId,
+                        candidate.PendingIntent,
+                        priorSessionEventCount,
+                        concernRound,
+                        acquire.Lease.RunnerId,
+                        acquire.Lease.AttemptId ?? string.Empty);
+                    sessions.AppendSessionEventToFolder(claimedFolderPath, new SessionEvent
+                    {
+                        Ts = acquire.Lease.AcquiredAt,
+                        Kind = "start",
+                        Trigger = remoteTrigger.Trigger,
+                        TriggeredBy = remoteTrigger.TriggeredBy,
+                        TriggerReason = remoteTrigger.TriggerReason,
+                        TriggerSource = remoteTrigger.TriggerSource,
+                        ReviewFindingIds = remoteTrigger.ReviewFindingIds,
+                        Cli = "remote-runner",
+                        RunAttemptId = acquire.Lease.AttemptId,
+                        DispatchDecisionId = overlapGuard.TakeDecisionId(candidate),
+                        Model = runSpec.Model,
+                        ThinkingLevel = runSpec.ThinkingLevel,
+                        Cwd = candidate.FolderPath,
+                        ExecutionLocation = new TaskExecutionLocation
+                        {
+                            State = TaskExecutionStates.RemoteRunning,
+                            ExecutionKind = "remote",
+                            RunnerId = acquire.Lease.RunnerId,
+                            ClientId = acquire.Lease.ClientId ?? acquire.Lease.RunnerId,
+                            HostDisplayName = string.IsNullOrWhiteSpace(acquire.Lease.RunnerName) ? acquire.Lease.Hostname : acquire.Lease.RunnerName,
+                            ConfiguredRunnerId = ProjectExecutionPolicy.ResolveExecutionLocation(settings.Get(candidate.ProjectName)),
+                            StartedAt = acquire.Lease.AcquiredAt,
+                            LastHeartbeat = acquire.Lease.LastHeartbeatAt,
+                            LastActivityAt = acquire.Lease.LastHeartbeatAt,
+                            ProcessId = acquire.Lease.Pid > 0 ? acquire.Lease.Pid : null,
+                            Branch = candidate.Provenance?.Branch,
+                            WorktreePath = candidate.FolderPath,
+                            ConnectionState = "connected",
+                            LeaseState = "active",
+                            TrustReason = "Captured from the fenced run lease granted by the task server.",
+                        },
+                    }, candidate.Id);
+                    // One more lease is now held by this host. Free slots follow from
+                    // the central ceiling, not from the daemon's reported headroom.
+                    var occupiedAfterClaim = hostActiveRuns + 1;
+                    var freeAfterClaim = capacityTargets is null
+                        ? Math.Max(0, req.AvailableSlots - 1)
+                        : HostCapacityPolicy.FreeSlots(capacityTargets.MaxParallelism, occupiedAfterClaim);
+                    if (runnerPrincipal is not null)
+                        accessSecurity.RecordRunnerActivity(
+                            runnerPrincipal.RunnerId,
+                            occupiedAfterClaim,
+                            freeAfterClaim,
+                            claimed: true);
+                    if (!string.IsNullOrWhiteSpace(clientId))
+                        clients.RecordRunnerActivity(
+                            clientId,
+                            occupiedAfterClaim,
+                            freeAfterClaim,
+                            claimed: true,
+                            seedMaxParallelism: seedCeiling,
+                            effectiveMaxParallelism: req.EffectiveMaxParallelism,
+                            effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt,
+                            claimProject: (projects.FindByStorageLocation(candidate.WatchPath)
+                                ?? projects.FindByIdOrDisplayName(candidate.ProjectName))?.Id,
+                            claimTask: taskKey, claimLease: acquire.Lease.LeaseId, claimAcquiredAt: acquire.Lease.AcquiredAt);
+                    if (runnerPrincipal is not null)
+                    {
+                        accessSecurity.AppendRunAudit(new RunSecurityAuditEvent(
+                            DateTime.UtcNow, "claim", taskKey, candidate.ProjectName,
+                            InitiatingPrincipal(candidate.OwnerClientId), runnerPrincipal.RunnerId, runnerPrincipal.CredentialId,
+                            acquire.Lease.FencingToken));
+                    }
+                    logger.LogInformation(
+                        "remote-runner-run-spec task={TaskKey} cli={CliType} model={Model} thinking={ThinkingLevel} permission={PermissionMode} context={ContextMode}",
                         taskKey,
-                        continuationBase.Ref,
-                        continuationBase.CommitSha,
-                        continuationBase.Reason,
-                        continuationBase.AttemptId);
+                        runSpec.CliType,
+                        runSpec.Model ?? "<cli-default>",
+                        runSpec.ThinkingLevel ?? "<cli-default>",
+                        runSpec.PermissionMode,
+                        runSpec.ContextMode);
+                    // AGT-2870: a continuation round opened for a lost worker starts
+                    // its worktree on the salvage that round was opened for. The
+                    // record is consumed here so a later, unrelated claim of the
+                    // same card can never be prepared on a stale generation. A
+                    // review fix-round base (AGT-3056) stays until its run completes.
+                    var continuationBase = ContinuationBaseStore.ConsumeForClaim(claimedFolderPath);
+                    if (continuationBase is not null)
+                    {
+                        logger.LogInformation(
+                            "remote-claim-continuation-base task={TaskKey} ref={Ref} sha={Sha} reason={Reason} priorAttempt={PriorAttempt}",
+                            taskKey,
+                            continuationBase.Ref,
+                            continuationBase.CommitSha,
+                            continuationBase.Reason,
+                            continuationBase.AttemptId);
+                    }
+                    return Results.Ok(WithCapacity(new RunnerClaimResponse(
+                        RunnerClaimStatus.Claimed,
+                        taskKey,
+                        candidate.Id,
+                        candidate.ProjectName,
+                        acquire.Lease,
+                        ProjectId: repository.ProjectId,
+                        RepositoryUrl: repository.RepositoryUrl,
+                        DefaultBranch: repository.DefaultBranch,
+                        TaskKind: candidate.Kind,
+                        LeaseInstanceId: req.CapabilityInstanceId,
+                        RunSpec: runSpec,
+                        ContinuationBaseRef: continuationBase?.Ref,
+                        ContinuationBaseSha: continuationBase?.CommitSha,
+                        ContinuationBaseReason: continuationBase?.Reason,
+                        PreviousSession: AgentStudio.Runner.SessionContinuationLedgerStore.Latest(claimedFolderPath),
+                        MechanicalDelta: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeDelta(claimedFolderPath),
+                        FreshRunReason: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeFreshReason(claimedFolderPath)), admission.ReasonCode));
                 }
-                return Results.Ok(WithCapacity(new RunnerClaimResponse(
-                    RunnerClaimStatus.Claimed,
-                    taskKey,
-                    candidate.Id,
-                    candidate.ProjectName,
-                    acquire.Lease,
-                    ProjectId: repository.ProjectId,
-                    RepositoryUrl: repository.RepositoryUrl,
-                    DefaultBranch: repository.DefaultBranch,
-                    TaskKind: candidate.Kind,
-                    LeaseInstanceId: req.CapabilityInstanceId,
-                    RunSpec: runSpec,
-                    ContinuationBaseRef: continuationBase?.Ref,
-                    ContinuationBaseSha: continuationBase?.CommitSha,
-                    ContinuationBaseReason: continuationBase?.Reason,
-                    PreviousSession: AgentStudio.Runner.SessionContinuationLedgerStore.Latest(claimedFolderPath),
-                    MechanicalDelta: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeDelta(claimedFolderPath),
-                    FreshRunReason: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeFreshReason(claimedFolderPath)), admission.ReasonCode));
             }
             catch (Exception ex) when (HostDiskWriteFailure.IsDiskFull(ex))
             {
@@ -1920,6 +2004,7 @@ public static class LeaseEndpoints
             AiOperatorDecisionGateway aiOperator,
             OrchestratorDecisionStore decisionReceipts,
             ReviewInputDecisionGateway reviewInputDecisions,
+            AgentStudio.Projects.RunTimeRecorder runTime,
             IConfiguration configuration,
             ILoggerFactory loggerFactory,
             CancellationToken ct) =>
@@ -1943,6 +2028,8 @@ public static class LeaseEndpoints
                     req.TaskKey, reportedOutcome, TaskStates.Progress, $"No task '{req.TaskKey}'."));
 
             var outcome = reportedOutcome.Trim().ToLowerInvariant();
+            var providerSignInExpired = req.OutcomeDecision?.Outcome
+                == AgentStudio.TaskServer.Contracts.ExecutionOutcomeKind.ProviderSignInExpired;
             var modelCapacity = req.OutcomeDecision?.Outcome
                 == AgentStudio.TaskServer.Contracts.ExecutionOutcomeKind.TransientModelCapacity;
             var providerRejection = req.OutcomeDecision?.Outcome
@@ -2123,6 +2210,23 @@ public static class LeaseEndpoints
             }
             if (settled.RunAttempt?.CompletionReceipt is { } receipt)
                 return Results.Ok(receipt);
+            // AGT-4790: the authority matched this replay to a settlement whose
+            // settle key was trimmed. Once the card has left Progress, the
+            // completion's lane hand-off has been overtaken: record the receipt
+            // from server evidence and never move the card. A refusal is not a
+            // displacement, so the runner keeps its completion and retries.
+            if (settled.Message == AttemptAuthorityService.SettleReplayRecovered
+                && !string.Equals(task.State, TaskStates.Progress, StringComparison.OrdinalIgnoreCase))
+            {
+                var recovered = context.RequestServices.GetRequiredService<PendingCompletionRecoveryService>()
+                    .RecoverRunnerReplay(task, attemptId, req.RunnerId);
+                return recovered.Receipt is { } recoveredReceipt
+                    ? Results.Ok(recoveredReceipt)
+                    : Results.Conflict(new RemoteRunCompletionResponse(
+                        req.TaskKey, reportedOutcome, task.State, recovered.Message,
+                        RunAttemptId: attemptId,
+                        FailureClassification: AttemptWriteStatus.InvalidState.ToString()));
+            }
 
             IResult Acknowledge(RemoteRunCompletionResponse response)
             {
@@ -2189,6 +2293,8 @@ public static class LeaseEndpoints
                     req.TaskKey,
                     attemptId);
             }
+            // AGT-4740: the run-time breakdown reads the closed session window off the request path.
+            runTime.EnqueueCodingAttempt(task, attemptId, req.RunnerId);
             // Older settlements may have committed before the receipt write.
             tokenReceipt ??= PersistReceipt();
             if (tokenReceipt is { Persisted: false, StatusCommands: not null })
@@ -2424,7 +2530,10 @@ public static class LeaseEndpoints
                             RemoteCommitAttributionGuard.CardReferencedKeys(task),
                             task.Commits,
                             parent => git.IsAncestor(repoRoot, parent, integrationRefForParents),
-                            continuationRange);
+                            continuationRange,
+                            context.RequestServices.GetService<IntegrationConflictOwnership>()
+                                ?.RepairedSource(task) is { } repairedSource
+                                ? repairedSource.Key ?? repairedSource.Id : null);
                         attributionWarning = string.Join(" ", new[]
                             { deliveryRange.Warning, remoteAttribution.Warning }
                             .Where(value => !string.IsNullOrWhiteSpace(value)));
@@ -2475,6 +2584,22 @@ public static class LeaseEndpoints
                     if (targetState == TaskStates.Escalated)
                         mutations.AddJobTag(
                             task.Id, OutOfBandStampPolicy.UnverifiedDeliveryTag, task.WatchPath);
+                }
+
+                // GP-D8 B: a Steering delivery outside its live grant, including
+                // either side of a rename or a deleted path, never reaches review.
+                if (unverifiedDelivery is null && !string.IsNullOrWhiteSpace(repoRoot)
+                    && !string.IsNullOrWhiteSpace(resultSha)
+                    && context.RequestServices.GetService<AgentStudio.Pipeline.SteeringDeliveryScope>() is { } steeringScope
+                    && steeringScope.RefuseBeforeReview(task, repoRoot,
+                        ReviewSubjectStore.IsValidResultSha(deliveryRange?.MergeBaseSha)
+                            ? deliveryRange!.MergeBaseSha!
+                            : "refs/remotes/origin/" + TaskIntegrationBranch.Name(deliveryRange?.IntegrationBranch ?? req.IntegrationBranch),
+                        resultSha) is { } steeringRefusal)
+                {
+                    unverifiedDelivery = AgentStudio.Pipeline.SteeringDeliveryScope.ParkPrefix + steeringRefusal;
+                    targetState = TaskStates.Escalated;
+                    mutations.AddJobTag(task.Id, AgentStudio.Pipeline.SteeringDeliveryScope.RefusedTag, task.WatchPath);
                 }
             }
 
@@ -2801,7 +2926,8 @@ public static class LeaseEndpoints
                 evt.Details is not null
                 && evt.Details.TryGetValue("idempotencyKey", out var recordedKey)
                 && string.Equals(recordedKey, completionKey, StringComparison.Ordinal));
-            var runSummary = providerRejection is not null
+            var runSummary = providerSignInExpired ? req.OutcomeDecision!.Detail
+                : providerRejection is not null
                              && providerRejectionPlan?.Action == ProviderRejectionContinuationAction.StartContinuation
                              && providerRejectionPlan.Fallback is { } summaryFallback
                 ? $"Provider refused the request ({ProviderRejectionContinuationPolicy.Describe(providerRejection)}); continued on {summaryFallback.ToModel}."
@@ -2830,6 +2956,14 @@ public static class LeaseEndpoints
             // to Ready and queued another continuation. Its terminal attempt and
             // timeline evidence are durable above; keep the queued prompt in
             // Ready so the next claim can consume it.
+            if (providerSignInExpired)
+            {
+                mutations.RollbackStashedPendingIntent(task.FolderPath);
+                if (mutations.ReadStashedPendingIntent(task.FolderPath) is not null)
+                    return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                        title: "Claude follow-up could not be returned to the queue",
+                        detail: "The run is settled. Retry completion to restore the reserved follow-up.");
+            }
             task = scanner.FindJob(task.Id, task.WatchPath) ?? task;
             if (task.State == TaskStates.Ready && task.PendingIntent is not null)
             {
@@ -2878,7 +3012,7 @@ public static class LeaseEndpoints
             // A remote claim reads the run-scoped fallback from the pending
             // intent. Once that run settles, remove both pending and consumed
             // forms so a later round returns to the card's own route.
-            if (activeModelFallback is not null)
+            if (activeModelFallback is not null && !providerSignInExpired)
                 mutations.DiscardPendingIntent(task.FolderPath);
 
             if (claimFailure is not null)
@@ -3372,7 +3506,7 @@ public static class LeaseEndpoints
             var hasRecoveryResult = !string.IsNullOrWhiteSpace(recoveryRef)
                 && ReviewSubjectStore.IsValidResultSha(recoverySha);
             var recoveryBaseSaved = !resolutionReported;
-            if (outcome is "mechanicalfallback" or "transientfailure"
+            if (!providerSignInExpired && outcome is ("mechanicalfallback" or "transientfailure")
                 && hasRecoveryResult)
             {
                 var ready = scanner.FindJob(task.Id, task.WatchPath) ?? task;
@@ -3668,7 +3802,13 @@ public static class LeaseEndpoints
         && !string.IsNullOrWhiteSpace(idempotencyKey);
 
     private static bool SameRepositoryUrl(string? actual, string expected) =>
-        string.Equals(actual?.Trim().TrimEnd('/'), expected.Trim().TrimEnd('/'), StringComparison.Ordinal);
+        string.Equals(actual?.Trim().TrimEnd('/'), expected.Trim().TrimEnd('/'), StringComparison.Ordinal)
+        || GitHubRepositoryName.MatchesAppCloneUrl(expected, actual);
+
+    // Stable per attempt, so a repeated refusal does not rewrite the card.
+    internal static string CompletionPendingReason(PendingRunCompletion pending) =>
+        $"Earlier run attempt {pending.AttemptId} owns a pending completion since " +
+        $"{pending.Since.ToUniversalTime():O}; the card waits until the server acknowledges that completion.";
 
     private static string OneLine(string? value)
     {

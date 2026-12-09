@@ -1,4 +1,5 @@
 using AgentStudio.Pipeline;
+using AgentStudio.Tasks;
 
 namespace AgentStudio.Docs;
 
@@ -131,7 +132,24 @@ public static class DossierBackfillPolicy
     public static IReadOnlyList<(TaskInfo Task, TaskDossier Dossier)> Plan(
         IReadOnlyList<TaskInfo> tasks, IReadOnlyList<WorkbenchListItem> dossiers,
         Func<TaskInfo, IReadOnlyList<SpawnedTaskRecord>> spawns)
+        => Plan(tasks, dossiers, spawns, folder => ConceptDossierContract.Read(folder).RepoRelativePath);
+
+    internal static IReadOnlyList<(TaskInfo Task, TaskDossier Dossier)> Plan(
+        IReadOnlyList<TaskInfo> tasks, IReadOnlyList<WorkbenchListItem> dossiers,
+        Func<TaskInfo, IReadOnlyList<SpawnedTaskRecord>> spawns, Func<string, string?> readConceptPath)
     {
+        var eligibleDossiers = dossiers.Where(item => item.Valid
+            && ConceptDossierContract.IsDossierPath(item.EntryPath)).ToArray();
+        if (eligibleDossiers.Length == 0) return [];
+
+        var conceptPaths = new Dictionary<TaskInfo, string?>(ReferenceEqualityComparer.Instance);
+        foreach (var task in tasks)
+        {
+            if (TaskModes.IsConcept(task.Mode) && !string.IsNullOrWhiteSpace(task.FolderPath)
+                && !conceptPaths.ContainsKey(task))
+                conceptPaths.Add(task, readConceptPath(task.FolderPath));
+        }
+
         var claims = new Dictionary<string, List<TaskDossier>>(StringComparer.OrdinalIgnoreCase);
         var byKey = tasks.Where(task => !string.IsNullOrWhiteSpace(task.Key))
             .GroupBy(task => task.Key!, StringComparer.OrdinalIgnoreCase)
@@ -145,8 +163,7 @@ public static class DossierBackfillPolicy
             list.Add(dossier);
         }
 
-        foreach (var item in dossiers.Where(item => item.Valid
-            && AgentStudio.Tasks.ConceptDossierContract.IsDossierPath(item.EntryPath)))
+        foreach (var item in eligibleDossiers)
         {
             var primary = new TaskDossier { Path = item.EntryPath };
             foreach (var key in item.SourceTaskKeys.Concat(item.RelatedTaskKeys)
@@ -161,10 +178,8 @@ public static class DossierBackfillPolicy
                          && task.References.Workbenches.Contains(item.Key, StringComparer.OrdinalIgnoreCase)))
                 Claim(task, primary);
 
-            foreach (var task in tasks.Where(task => TaskModes.IsConcept(task.Mode)
-                         && !string.IsNullOrWhiteSpace(task.FolderPath)
-                         && string.Equals(AgentStudio.Tasks.ConceptDossierContract.Read(task.FolderPath).RepoRelativePath,
-                             item.EntryPath, StringComparison.OrdinalIgnoreCase)))
+            foreach (var task in tasks.Where(task => conceptPaths.TryGetValue(task, out var path)
+                         && string.Equals(path, item.EntryPath, StringComparison.OrdinalIgnoreCase)))
                 Claim(task, primary);
 
             foreach (var sourceKey in item.SourceTaskKeys)

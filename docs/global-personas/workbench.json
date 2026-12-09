@@ -5,9 +5,11 @@
   "summary": "Four installation roles retain the AGT-4377 charter. A workspace Steering persona owns the versioned build and gate process of a named project through ordinary cards and measured outcomes.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-12-06T15:46:59Z",
+  "updatedAt": "2026-12-06T23:22:56Z",
   "sourceTaskKeys": [
     "AGT-4377",
     "AGT-4710"
@@ -45,7 +47,14 @@
       "recommended": "B",
       "recommendation": "B. Use exclusive host-memory admission for undeclared stages during migration",
       "rationale": "Preserve legacy command resolution and serialize undeclared gate stages on the host. A malformed declaration gets a typed refusal. Migrate known declarations in the same release as the classifier removal.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-12-06 by the Owner\u0027s acceptance of the concept (AGT-4710): option B; the stage declaration reader is on develop (AGT-4720) and keeps the central admission defaults during rollout.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4710",
+        "AGT-4720"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4710 on 2026-12-06; marked decided 2026-12-07"
     },
     {
       "id": "GP-D8",
@@ -60,7 +69,14 @@
       "recommended": "B",
       "recommendation": "B. Scoped T1 card creation and steering through the normal pipeline",
       "rationale": "Permit scoped card creation and feedback after Owner activation. Enforce path and budget limits, accountable authorship, ordinary gates and the prohibited action boundary.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-12-06 by the Owner\u0027s acceptance of the concept (AGT-4710): option B, scoped T1 card creation and steering through the normal pipeline.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4710",
+        "AGT-4720"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4710 on 2026-12-06; marked decided 2026-12-07"
     },
     {
       "id": "GP-D9",
@@ -75,7 +91,14 @@
       "recommended": "B",
       "recommendation": "B. A canary followed by comparable baseline and trial windows with stop criteria",
       "rationale": "Use adjacent seven-day windows with at least 30 eligible attempts per arm and predeclared regression tolerances. Treat insufficient evidence as inconclusive and contain attributable failures immediately.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-12-06 by the Owner\u0027s acceptance of the concept (AGT-4710): option B, a canary followed by comparable baseline and trial windows with stop criteria.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4710",
+        "AGT-4720"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4710 on 2026-12-06; marked decided 2026-12-07"
     }
   ],
   "implementationTasks": [
@@ -174,5 +197,9 @@
     }
   ],
   "key": "AGT-W3473",
-  "editedBy": "AGT-4710"
+  "editedBy": "AGT-4710",
+  "tags": [
+    "observation"
+  ],
+  "taggingStatus": "tagged"
 }

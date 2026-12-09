@@ -42,7 +42,7 @@ public static partial class DeployHostContainerObserver
 
         var now = DateTime.UtcNow;
         var run = command ?? ((string file, IReadOnlyList<string> args, CancellationToken token)
-            => ProcessRunner.RunAsync(file, args, ct: token));
+            => ProcessRunner.RunAsync(file, ["--host", DeployImageDelivery.LocalDocker, .. args], ct: token));
         async Task<ProcessResult> Docker(IReadOnlyList<string> args, CancellationToken token)
         {
             try { return await run("docker", args, token); }

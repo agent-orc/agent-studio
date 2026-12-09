@@ -1,17 +1,8 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Clients;
-
-public sealed record HostTelemetrySample(DateTime Timestamp, double? CpuPercent, double? Load1, double? Load5,
-    double? Load15, long? MemoryUsedBytes, long? MemoryTotalBytes, long? SwapInBytesPerSecond,
-    long? SwapOutBytesPerSecond, double? CpuStealPercent, double? IoWaitPercent, int CpuCores, int ActiveSlots,
-    string TaskServerConnectionStatus = "unknown", DateTime? TaskServerConnectionObservedAt = null,
-    DateTime? TaskServerConnectionFailureStartedAt = null, int TaskServerConnectionConsecutiveFailures = 0,
-    DateTime? TaskServerConnectionEscalatedAt = null, string? TaskServerConnectionLastError = null,
-    DateTime? TaskServerConnectionLastRecoveredAt = null,
-    IReadOnlyList<HostFilesystemUsageDto>? Filesystems = null,
-    long? SwapUsedBytes = null, long? SwapTotalBytes = null);
 
 public sealed record HostTelemetryFinding(
     string Kind,
@@ -24,16 +15,36 @@ public sealed record HostTelemetryFinding(
 public sealed record HostTelemetryResponse(string ClientId, string Window, IReadOnlyList<HostTelemetrySample> Points,
     IReadOnlyList<HostTelemetryFinding> Findings);
 
-/// <summary>Durable per-client telemetry series with 48h raw and 14d five-minute retention.</summary>
+/// <summary>
+/// Durable per-client telemetry series with 48h raw and 14d five-minute retention. Each sample is
+/// appended as one JSON line to <c>telemetry/&lt;client-id&gt;.jsonl</c>; recording a sample neither
+/// reads nor rewrites the series. Compaction (downsampling and expiry) rewrites the file on the first
+/// sample after a restart, then at most once per <see cref="CompactionInterval"/> or when the file
+/// has doubled since the last compaction. Legacy <c>&lt;client-id&gt;.json</c> arrays stay readable
+/// and are migrated by the first compaction.
+/// </summary>
 public sealed class HostTelemetryStore(IConfiguration config, ILogger<HostTelemetryStore> logger,
     TimeProvider? time = null)
 {
+    internal static readonly TimeSpan CompactionInterval = TimeSpan.FromHours(1);
+    internal const long MinCompactionGrowthBytes = 1024 * 1024;
+    private static readonly TimeSpan CompactionRetryDelay = TimeSpan.FromMinutes(5);
+
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly object _gate = new();
     private readonly Dictionary<string, HostDiskPressureDecision> _diskPaused = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HostDiskPressureLevel> _diskLevels = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SeriesState> _series = new(StringComparer.Ordinal);
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web) { WriteIndented = false };
+    private long _bytesRead;
+    private long _bytesWritten;
     private string Root => Path.Combine(config["TaskRepository"] ?? Path.Combine(AppContext.BaseDirectory, "workspace"), "telemetry");
+
+    /// <summary>Telemetry file bytes this store has read since it was created.</summary>
+    internal long BytesRead => Interlocked.Read(ref _bytesRead);
+
+    /// <summary>Telemetry file bytes this store has written since it was created.</summary>
+    internal long BytesWritten => Interlocked.Read(ref _bytesWritten);
 
     public void Append(string clientId, HostTelemetrySample sample)
     {
@@ -41,10 +52,11 @@ public sealed class HostTelemetryStore(IConfiguration config, ILogger<HostTeleme
         if (sample.Timestamp == default || sample.Timestamp > now.AddMinutes(5)) return;
         lock (_gate)
         {
-            var points = Read(clientId);
-            if (points.Count > 0 && sample.Timestamp <= points[^1].Timestamp) return;
-            points.Add(sample);
-            points = Compact(points, now);
+            var path = PathFor(clientId);
+            // The first sample after a restart compacts once; that also learns the last timestamp
+            // and repairs a torn last line from a crash during an append.
+            if (!_series.TryGetValue(path, out var series) && (series = CompactSeries(clientId, now)) is null) return;
+            if (series.LastTimestamp is { } last && sample.Timestamp <= last) return;
             var disk = DiskPressure(clientId, sample.Filesystems);
             if (_diskLevels.GetValueOrDefault(clientId) != disk.Level)
             {
@@ -52,11 +64,26 @@ public sealed class HostTelemetryStore(IConfiguration config, ILogger<HostTeleme
                     clientId, disk.Level, disk.Reason);
                 _diskLevels[clientId] = disk.Level;
             }
+            var line = Line(sample);
             Directory.CreateDirectory(Root);
-            var path = PathFor(clientId); var temporary = path + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(points, _json));
-            File.Move(temporary, path, true);
-            logger.LogDebug("host-telemetry-recorded clientId={ClientId} timestamp={Timestamp} points={PointCount}", clientId, sample.Timestamp, points.Count);
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
+                stream.Write(line);
+            }
+            catch
+            {
+                // A failed write may leave a torn line; the next sample compacts first and drops it.
+                _series.Remove(path);
+                throw;
+            }
+            Interlocked.Add(ref _bytesWritten, line.Length);
+            series.LastTimestamp = sample.Timestamp;
+            series.Length += line.Length;
+            logger.LogDebug("host-telemetry-recorded clientId={ClientId} timestamp={Timestamp} bytes={Bytes}", clientId, sample.Timestamp, series.Length);
+            if (now >= series.CompactAfter
+                || series.Length - series.CompactedLength >= Math.Max(MinCompactionGrowthBytes, series.CompactedLength))
+                CompactSeries(clientId, now);
         }
     }
 
@@ -96,6 +123,12 @@ public sealed class HostTelemetryStore(IConfiguration config, ILogger<HostTeleme
         lock (_gate) return Read(clientId).LastOrDefault();
     }
 
+    /// <summary>The stored samples of one client, oldest first, without findings or disk-pressure evaluation.</summary>
+    internal IReadOnlyList<HostTelemetrySample> History(string clientId)
+    {
+        lock (_gate) return Read(clientId);
+    }
+
     public HostTelemetryResponse Query(string clientId, string window, DateTime? nowUtc = null)
     {
         var duration = window switch { "1h" => TimeSpan.FromHours(1), "6h" => TimeSpan.FromHours(6), "14d" => TimeSpan.FromDays(14), _ => TimeSpan.FromHours(48) };
@@ -114,15 +147,122 @@ public sealed class HostTelemetryStore(IConfiguration config, ILogger<HostTeleme
         return new HostTelemetryResponse(clientId, window, points, findings);
     }
 
+    /// <summary>The series as the old per-sample compaction left it: compacted relative to its last sample.</summary>
     private List<HostTelemetrySample> Read(string clientId)
     {
-        var path = PathFor(clientId);
-        if (!File.Exists(path)) return [];
-        try { return JsonSerializer.Deserialize<List<HostTelemetrySample>>(File.ReadAllText(path), _json) ?? []; }
-        catch (Exception ex) { logger.LogWarning(ex, "host-telemetry-read-failed clientId={ClientId} path={Path}", clientId, path); return []; }
+        List<HostTelemetrySample> points;
+        try { points = ReadStored(clientId); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "host-telemetry-read-failed clientId={ClientId} path={Path}", clientId, PathFor(clientId));
+            return [];
+        }
+        return points.Count == 0 ? points : Compact(points, points[^1].Timestamp);
     }
 
-    private string PathFor(string clientId) => Path.Combine(Root, string.Concat(clientId.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '_')) + ".json");
+    /// <summary>
+    /// Every stored sample, oldest first: a legacy JSON array file followed by the JSON lines file.
+    /// Unparseable content (a corrupt legacy file, a torn last line) is skipped; I/O errors propagate.
+    /// </summary>
+    private List<HostTelemetrySample> ReadStored(string clientId)
+    {
+        var points = new List<HostTelemetrySample>();
+        var legacy = LegacyPathFor(clientId);
+        if (File.Exists(legacy))
+        {
+            using var stream = File.OpenRead(legacy);
+            Interlocked.Add(ref _bytesRead, stream.Length);
+            try { points.AddRange(JsonSerializer.Deserialize<List<HostTelemetrySample>>(stream, _json) ?? []); }
+            catch (JsonException ex) { logger.LogWarning(ex, "host-telemetry-read-failed clientId={ClientId} path={Path}", clientId, legacy); }
+        }
+        var path = PathFor(clientId);
+        if (!File.Exists(path)) return points;
+        var fromLines = new List<HostTelemetrySample>();
+        var skipped = 0;
+        using (var reader = new StreamReader(path))
+        {
+            Interlocked.Add(ref _bytesRead, reader.BaseStream.Length);
+            while (reader.ReadLine() is { } line)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                try
+                {
+                    if (JsonSerializer.Deserialize<HostTelemetrySample>(line, _json) is { Timestamp: var at } point && at != default) fromLines.Add(point);
+                    else skipped++;
+                }
+                catch (JsonException) { skipped++; }
+            }
+        }
+        if (skipped > 0)
+            logger.LogWarning("host-telemetry-lines-skipped clientId={ClientId} path={Path} lines={Lines}", clientId, path, skipped);
+        if (points.Count == 0) return fromLines;
+        // Both files exist only when a migration stopped before deleting the legacy file; the lines
+        // file then already holds the legacy points, so the later copy of a timestamp wins.
+        return points.Concat(fromLines).OrderBy(point => point.Timestamp)
+            .GroupBy(point => point.Timestamp).Select(group => group.Last()).ToList();
+    }
+
+    /// <summary>
+    /// Rewrites the series as compacted JSON lines, migrates a legacy file, and resets the compaction
+    /// schedule. Returns null when the series could not be read or written; the next sample retries.
+    /// </summary>
+    private SeriesState? CompactSeries(string clientId, DateTime now)
+    {
+        var path = PathFor(clientId);
+        var legacy = LegacyPathFor(clientId);
+        var current = _series.GetValueOrDefault(path);
+        try
+        {
+            var points = Compact(ReadStored(clientId), now);
+            long length = 0;
+            if (points.Count > 0 || File.Exists(path) || File.Exists(legacy))
+            {
+                Directory.CreateDirectory(Root);
+                var temporary = path + ".tmp";
+                using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    foreach (var point in points) stream.Write(Line(point));
+                    length = stream.Length;
+                }
+                File.Move(temporary, path, true);
+                Interlocked.Add(ref _bytesWritten, length);
+                if (File.Exists(legacy)) File.Delete(legacy);
+            }
+            var series = new SeriesState(points.LastOrDefault()?.Timestamp, now + CompactionInterval, length);
+            _series[path] = series;
+            logger.LogDebug("host-telemetry-compacted clientId={ClientId} points={PointCount} bytes={Bytes}", clientId, points.Count, length);
+            return series;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "host-telemetry-compaction-failed clientId={ClientId} path={Path}", clientId, path);
+            if (current is not null) current.CompactAfter = now + CompactionRetryDelay;
+            return null;
+        }
+    }
+
+    private byte[] Line(HostTelemetrySample sample)
+    {
+        var json = JsonSerializer.SerializeToUtf8Bytes(sample, _json);
+        var line = new byte[json.Length + 1];
+        json.CopyTo(line, 0);
+        line[^1] = (byte)'\n';
+        return line;
+    }
+
+    private string PathFor(string clientId) => Path.Combine(Root, FileStem(clientId) + ".jsonl");
+
+    private string LegacyPathFor(string clientId) => Path.Combine(Root, FileStem(clientId) + ".json");
+
+    private static string FileStem(string clientId) => string.Concat(clientId.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '_'));
+
+    private sealed class SeriesState(DateTime? lastTimestamp, DateTime compactAfter, long length)
+    {
+        public DateTime? LastTimestamp { get; set; } = lastTimestamp;
+        public DateTime CompactAfter { get; set; } = compactAfter;
+        public long Length { get; set; } = length;
+        public long CompactedLength { get; } = length;
+    }
 
     internal static List<HostTelemetrySample> Compact(List<HostTelemetrySample> source, DateTime now)
     {
@@ -147,7 +287,14 @@ public sealed class HostTelemetryStore(IConfiguration config, ILogger<HostTeleme
             latest.TaskServerConnectionFailureStartedAt, latest.TaskServerConnectionConsecutiveFailures,
             latest.TaskServerConnectionEscalatedAt, latest.TaskServerConnectionLastError,
             latest.TaskServerConnectionLastRecoveredAt, latest.Filesystems,
-            L(x => x.SwapUsedBytes), L(x => x.SwapTotalBytes));
+            L(x => x.SwapUsedBytes), L(x => x.SwapTotalBytes),
+            L(x => x.MemoryAvailableBytes), D(x => x.CpuPressureAvg10),
+            D(x => x.MemoryPressureAvg10), D(x => x.IoPressureAvg10))
+        {
+            Placement = latest.Placement,
+            NetworkReceiveBytesPerSecond = L(x => x.NetworkReceiveBytesPerSecond),
+            NetworkTransmitBytesPerSecond = L(x => x.NetworkTransmitBytesPerSecond),
+        };
     }
 
     internal static IReadOnlyList<HostTelemetryFinding> Findings(List<HostTelemetrySample> points)

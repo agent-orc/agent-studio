@@ -311,6 +311,7 @@
 <header class="page">
   <p class="kicker">Agent Studio · AGT-4392 · 28 November 2026</p>
   <h1>Model call ledger</h1>
+  <p class="cleanup-note"><strong>Status 6 December 2026:</strong> documented - the Owner accepted MC-D1 to MC-D7 as recommended on 28 November 2026 and slices MC-1 to MC-10 are on develop (AGT-4435, AGT-4438 to AGT-4444, AGT-4705) (AGT-4757).</p>
   <p class="lede">Every observed model response gets a traceable cost record. The owner can see what a card cost from creation to integration, which host and step incurred the cost, and which work drove it.</p>
 </header>
 <nav aria-label="Contents" class="section-nav"><a href="#owner" lang="de">Entscheidungsvorlage</a><a href="#evidence">Evidence</a><a href="#record">Call record</a><a href="#capture">Capture</a><a href="#alternatives">Alternatives</a><a href="#recommendation">Recommendation</a><a href="#cost">Cost</a><a href="#reporting">Reporting</a><a href="#explorer">Explorer</a><a href="#backfill">Backfill</a><a href="#open-decisions">Open decisions</a><a href="#implementation">Implementation</a></nav>
@@ -490,8 +491,9 @@
 <section id="open-decisions" data-concept-section="open-decisions" data-document-section="open-decisions">
   <h2>Open decisions</h2>
   <p>Recommended options serve as implementation defaults unless a recorded owner decision selects another option. The workbench descriptor carries the same options for Studio.</p>
-  <article id="MC-D1" data-decision-id="MC-D1" data-decision-kind="single" data-decision-status="pending">
+  <article id="MC-D1" data-decision-id="MC-D1" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="A">
     <h3>Storage</h3>
+    <p class="superseded-note"><strong>Decided by delivery.</strong> Option A, built by AGT-4392, AGT-4435, AGT-4438 to AGT-4444, AGT-4705; decided by delivery, working assumption confirmed 2026-12-07.</p>
     <p>Which store should own the call ledger?</p>
     <ul>
       <li data-option-id="A">Task Server SQLite with a host outbox (recommended)</li>
@@ -502,8 +504,9 @@
     </ul>
     <p><strong>Working default.</strong> One Task Server needs durable writes and arbitrary pivots at modest ingest rate. Use one local data volume and migrate when active multi-node writes or measured operational limits require it.</p>
   </article>
-  <article id="MC-D2" data-decision-id="MC-D2" data-decision-kind="single" data-decision-status="pending">
+  <article id="MC-D2" data-decision-id="MC-D2" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="A">
     <h3>Delivery durability</h3>
+    <p class="superseded-note"><strong>Decided by delivery.</strong> Option A, built by AGT-4392, AGT-4435, AGT-4438 to AGT-4444, AGT-4705; decided by delivery, working assumption confirmed 2026-12-07.</p>
     <p>How do hosts deliver usage during an outage?</p>
     <ul>
       <li data-option-id="A">Persistent outbox and durable ACK (recommended)</li>
@@ -512,8 +515,9 @@
     </ul>
     <p><strong>Working default.</strong> Persist before advancing the reader, replay after reconnect, and signal any coverage gaps.</p>
   </article>
-  <article id="MC-D3" data-decision-id="MC-D3" data-decision-kind="single" data-decision-status="pending">
+  <article id="MC-D3" data-decision-id="MC-D3" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="A">
     <h3>Cost display</h3>
+    <p class="superseded-note"><strong>Decided by delivery.</strong> Option A, built by AGT-4392, AGT-4435, AGT-4438 to AGT-4444, AGT-4705; decided by delivery, working assumption confirmed 2026-12-07.</p>
     <p>What values does the product store and display?</p>
     <ul>
       <li data-option-id="A">Dated list rates alongside attributable provider points (recommended)</li>
@@ -522,8 +526,9 @@
     </ul>
     <p><strong>Working default.</strong> Store resolved components and basis. Store recorded comparable points only where a provider reports and attributes them.</p>
   </article>
-  <article id="MC-D4" data-decision-id="MC-D4" data-decision-kind="single" data-decision-status="pending">
+  <article id="MC-D4" data-decision-id="MC-D4" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="A">
     <h3>Retention</h3>
+    <p class="superseded-note"><strong>Decided by delivery.</strong> Option A, built by AGT-4392, AGT-4435, AGT-4438 to AGT-4444, AGT-4705; decided by delivery, working assumption confirmed 2026-12-07.</p>
     <p>How long are individual calls retained?</p>
     <ul>
       <li data-option-id="A">180 days plus durable privacy-minimized rollups (recommended)</li>
@@ -532,8 +537,9 @@
     </ul>
     <p><strong>Working default.</strong> Balances detail for comparisons and diagnostics against volume and personal data.</p>
   </article>
-  <article id="MC-D5" data-decision-id="MC-D5" data-decision-kind="single" data-decision-status="pending">
+  <article id="MC-D5" data-decision-id="MC-D5" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="A">
     <h3>Finding attribution</h3>
+    <p class="superseded-note"><strong>Decided by delivery.</strong> Option A, built by AGT-4392, AGT-4435, AGT-4438 to AGT-4444, AGT-4705; decided by delivery, working assumption confirmed 2026-12-07.</p>
     <p>How is the cost of a multi-finding round assigned?</p>
     <ul>
       <li data-option-id="A">Explicit primary plus a shared bucket (recommended)</li>
@@ -542,8 +548,9 @@
     </ul>
     <p><strong>Working default.</strong> Preserves additive rankings and links every co-trigger in detail.</p>
   </article>
-  <article id="MC-D6" data-decision-id="MC-D6" data-decision-kind="single" data-decision-status="pending">
+  <article id="MC-D6" data-decision-id="MC-D6" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="A">
     <h3>Presentation</h3>
+    <p class="superseded-note"><strong>Decided by delivery.</strong> Option A, built by AGT-4392, AGT-4435, AGT-4438 to AGT-4444, AGT-4705; decided by delivery, working assumption confirmed 2026-12-07.</p>
     <p>Which reporting surfaces are product defaults?</p>
     <ul>
       <li data-option-id="A">Explorer, fixed pipeline and lifecycle, and daily/weekly Magazine (recommended)</li>
@@ -552,8 +559,9 @@
     </ul>
     <p><strong>Working default.</strong> Start with the measured night in product; promote interaction and issues on the same query contracts.</p>
   </article>
-  <article id="MC-D7" data-decision-id="MC-D7" data-decision-kind="single" data-decision-status="pending">
+  <article id="MC-D7" data-decision-id="MC-D7" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="A">
     <h3>Backfill</h3>
+    <p class="superseded-note"><strong>Decided by delivery.</strong> Option A, built by AGT-4392, AGT-4435, AGT-4438 to AGT-4444, AGT-4705; decided by delivery, working assumption confirmed 2026-12-07.</p>
     <p>How much history should be reconciled first?</p>
     <ul>
       <li data-option-id="A">Measured night then audited 30 days (recommended)</li>

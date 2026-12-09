@@ -3,7 +3,6 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Diagnostics;
 using System.Reflection;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentRunner;
 using AgentStudio.TaskServer.Contracts;
@@ -166,8 +165,13 @@ public sealed class SshDeployExecutorTests
             Assert.True(process.ExitCode == 0, error);
             var calls = File.ReadAllLines(capture).Select(line => JsonDocument.Parse(line)).ToArray();
             Assert.Equal(2, calls.Length);
-            Assert.Equal("pull", calls[0].RootElement.GetProperty("args")[6].GetString());
-            Assert.Equal("up", calls[1].RootElement.GetProperty("args")[6].GetString());
+            var pull = calls[0].RootElement.GetProperty("args").EnumerateArray().Select(arg => arg.GetString()).ToArray();
+            var up = calls[1].RootElement.GetProperty("args").EnumerateArray().Select(arg => arg.GetString()).ToArray();
+            Assert.Equal(new[] { "pull", "image@sha256:" + new string('a', 64) }, pull[^2..]);
+            Assert.Equal(new[] { "up", "-d", "--no-deps", "--no-build", "--pull", "never", "demo" }, up[^7..]);
+            Assert.Equal("--config", pull[1]);
+            Assert.Equal(pull[2], up[2]);
+            Assert.False(Directory.Exists(pull[2]));
             Assert.All(calls, call =>
             {
                 Assert.Equal(120, call.RootElement.GetProperty("timeout").GetInt32());
@@ -176,7 +180,7 @@ public sealed class SshDeployExecutorTests
                 Assert.Equal("hello", env.GetProperty("MESSAGE").GetString());
                 Assert.False(env.TryGetProperty("DOCKER_HOST", out _));
             });
-            var overrideFile = calls[0].RootElement.GetProperty("args")[5].GetString()!;
+            var overrideFile = up[9]!;
             Assert.False(File.Exists(overrideFile));
             foreach (var call in calls) call.Dispose();
         }
@@ -195,8 +199,9 @@ public sealed class SshDeployExecutorTests
             var fake = "import subprocess, json\n" +
                 "capture = " + JsonSerializer.Serialize(capture) + "\n" +
                 "def fake_run(args, **kwargs):\n" +
-                "    with open(args[5]) as override, open(capture, 'a') as out:\n" +
-                "        out.write(json.dumps({'override': override.read()}) + '\\n')\n" +
+                "    if 'compose' in args:\n" +
+                "        with open(args[9]) as override, open(capture, 'a') as out:\n" +
+                "            out.write(json.dumps({'override': override.read()}) + '\\n')\n" +
                 "    return subprocess.CompletedProcess(args, 0)\n" +
                 "subprocess.run = fake_run\n";
             var start = new ProcessStartInfo("python3")
@@ -264,6 +269,35 @@ public sealed class SshDeployExecutorTests
         Assert.Contains(value, call.Input);
         Assert.Contains("image@sha256:" + new string('a', 64), call.Input);
         Assert.DoesNotContain("/srv/apps/web/compose.yml", string.Join(' ', call.Args));
+    }
+
+    [Theory]
+    [InlineData("artifacts.example.test:8443", true)]
+    [InlineData("ghcr.io:443", false)]
+    [InlineData("", false)]
+    public async Task Ghcr_rollback_preserves_the_digest_and_uses_only_the_configured_mirror(string registry, bool routes)
+    {
+        string? input = null;
+        var executor = new SshDeployExecutor((_, _, payload, _) =>
+        {
+            input = payload;
+            return Task.FromResult(new ProcessResult(0, "", ""));
+        }, artifactRegistry: registry);
+        var step = Step("container") with { ComposeFile = "/srv/apps/web/compose.yml", Service = "web" };
+        var digest = new string('b', 64);
+        Task Deploy() => executor.ExecuteAsync("web-vm", step, "ghcr.io/team/web@sha256:" + digest,
+            "/unused", new Dictionary<string, string>(), _ => Task.CompletedTask, CancellationToken.None);
+        if (routes)
+        {
+            await Deploy();
+            using var payload = JsonDocument.Parse(input!);
+            Assert.Equal($"{registry}/team/web@sha256:{digest}", payload.RootElement.GetProperty("image").GetString());
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(Deploy);
+            Assert.Null(input);
+        }
     }
 
     [Fact]

@@ -73,12 +73,10 @@ public sealed class ProjectExecutionStageTests : IDisposable
     }
 
     [Fact]
-    public void Studio_phase_two_fixture_binds_the_live_command_lists_without_slot_caps()
+    public void Studio_declaration_binds_the_live_command_lists_without_slot_caps()
     {
         var root = RepositoryRoot.Find();
-        var yaml = File.ReadAllText(Path.Combine(root, ".agent-studio", "project.yml"));
-        var stages = File.ReadAllText(Path.Combine(root, "backend.Tests", "Fixtures", "project-stage-resources", "studio-phase-2.yml"));
-        var resolved = ProjectDefinitionReader.Parse(yaml + "\n" + stages, root);
+        var resolved = ProjectDefinitionReader.Parse(File.ReadAllText(Path.Combine(root, ".agent-studio", "project.yml")), root);
 
         Assert.True(resolved.IsValid, string.Join(" | ", resolved.Issues.Select(issue => issue.Message)));
         var definition = resolved.Definition!;
@@ -88,9 +86,13 @@ public sealed class ProjectExecutionStageTests : IDisposable
         var frontend = Assert.Single(definition.Stages, stage => stage.Id == "frontend-build");
         Assert.Equal(16 * GateHostMemory.GiB, frontend.Resources!.MemoryBytes);
         Assert.Equal("8GiB", frontend.Environment["GOMEMLIMIT"]);
-        var backend = Assert.Single(definition.Stages, stage => stage.Id == "backend-tests");
-        Assert.Equal(new ProjectStageResources(16 * GateHostMemory.GiB, MeasuredFloorBytes: 4 * GateHostMemory.GiB,
-            PeakMarginPercent: 25, MeasurementGroup: "backend-routine"), backend.Resources);
+        // backend-tests, or one backend-<area>-tests stage per area project after the split of AGT-4750.
+        var backend = definition.Stages.Where(stage => stage.Id.StartsWith("backend-", StringComparison.Ordinal)
+            && stage.Id.EndsWith("-tests", StringComparison.Ordinal) && stage.Id != "backend-isolated-tests").ToList();
+        Assert.NotEmpty(backend);
+        Assert.All(backend, stage => Assert.Equal(new ProjectStageResources(16 * GateHostMemory.GiB,
+            MeasuredFloorBytes: 4 * GateHostMemory.GiB, PeakMarginPercent: 25,
+            MeasurementGroup: stage.Id[..^"-tests".Length] + "-routine"), stage.Resources));
     }
 
     private Task<BuildTestGateResult> Run(BuildProfile? profile, bool processLaunchAllowed = false)

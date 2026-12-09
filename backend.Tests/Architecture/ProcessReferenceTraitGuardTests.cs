@@ -268,13 +268,16 @@ public sealed class ProcessReferenceTraitGuardTests
     public void Every_process_test_names_the_program_it_starts()
     {
         var root = CSharpSourceScanner.RepoRoot();
+        // backend.Tests holds one project per area once it is split (AGT-4750).
         var testProjects = Directory.EnumerateDirectories(root)
-            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.csproj", SearchOption.TopDirectoryOnly))
+            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.csproj",
+                Path.GetFileName(directory) == "backend.Tests" ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly))
             .Where(TestSelectionPlanner.IsTestProject)
             .Select(project => Path.GetRelativePath(root, project).Replace('\\', '/'))
+            .Where(project => !project.Split('/').Any(segment => segment is "bin" or "obj"))
             .Order(StringComparer.Ordinal)
             .ToList();
-        Assert.Contains("backend.Tests/OrchestratorApi.Tests.csproj", testProjects);
+        Assert.Contains(testProjects, project => project.StartsWith("backend.Tests/", StringComparison.Ordinal));
         Assert.Contains("task-server.Tests/TaskServer.Tests.csproj", testProjects);
 
         var violations = testProjects

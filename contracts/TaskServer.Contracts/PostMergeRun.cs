@@ -26,6 +26,19 @@ public sealed record PostMergeRunRecord(
     public ReviewSuiteSelectionDto? SuiteSelection { get; init; }
     /// <summary>Measured envelope checks when available. Null keeps compatibility with pre-RT-6 receipts.</summary>
     public bool? EnvelopeCanaryPassed { get; init; }
+
+    /// <summary>Set by Studio from its registered execution host on first terminal delivery.</summary>
+    public bool? HostEnvelopeUnavailable { get; init; }
+
+    public const string MissingEnvelopeReason = "Run had no reference envelope.";
+
+    public bool HasMissingEnvelopeEvidence()
+        => HostEnvelopeUnavailable == true || EnvelopeCanaryPassed == false
+            || TestEnvelope.CanaryFailed(Failure?.FailingTests ?? [])
+            || TestEnvelope.CanaryFailed(Verdicts.Where(verdict => verdict.ExitCode != 0)
+                .SelectMany(verdict => verdict.FailedTests ?? []))
+            || TestVerdicts?.Any(test => TestEnvelope.CanaryFailed([test.Test])
+                && test.Attempts.Any(attempt => attempt.Result == PostMergeTestResults.Fail)) == true;
     public bool? FingerprintMatchesReference { get; init; }
     public PostMergeEnvelopeFingerprint? ReferenceEnvelope { get; init; }
     public IReadOnlyList<string> FlakyTests => Verdicts.SelectMany(verdict => verdict.FlakyTests ?? [])
@@ -187,8 +200,18 @@ public sealed record PostMergeProjectState(
     public string? LineStop { get; init; }
     public RuntimeReaderCohort? RuntimeReaders { get; init; }
     public string? InconclusiveRunId { get; init; }
+    public string? InconclusiveReason => InconclusiveRunId is { } id
+        && Runs.Any(run => run.Id == id && run.HasMissingEnvelopeEvidence()) ? PostMergeRunRecord.MissingEnvelopeReason : null;
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
     public IReadOnlyList<TestQuarantineHoldFact> Holds { get; init; } = [];
+    /// <summary>
+    /// AGT-4760: an owner or operator asked for one more measurement of this tip. A host runs it
+    /// even when the tip already has a receipt; the first terminal receipt started after the
+    /// request consumes it.
+    /// </summary>
+    public PostMergeFreshRunRequest? FreshRun { get; init; }
+    /// <summary>AGT-4760: owner lifts of a develop stop caused by an environment fault, oldest first.</summary>
+    public IReadOnlyList<PostMergeStopLift> StopLifts { get; init; } = [];
     public int QuarantinedCount => Quarantines.Count;
     public int HeldCount => Quarantines.Count(entry => entry.Kind == "held");
     public static PostMergeProjectState Empty(string project) => new(project, "green", null, null, null, [], []);
@@ -215,6 +238,30 @@ public sealed record PostMergeIncident(string Fingerprint, string RepairCardId, 
 }
 
 /// <summary>
+/// AGT-4760: one requested measurement of <see cref="TipSha"/>. <see cref="LiftedRunId"/> names the
+/// red receipt an owner lift marked as an environment fault, when the lift made the request.
+/// </summary>
+public sealed record PostMergeFreshRunRequest(string TipSha, DateTimeOffset RequestedAtUtc, string RequestedBy,
+    string Reason)
+{
+    public string? LiftedRunId { get; init; }
+}
+
+/// <summary>
+/// AGT-4760: the audit record of "Lift develop stop: environment fault". The red receipt itself
+/// stays unchanged as evidence; this record marks it as an environment fault. <see cref="LineStop"/>
+/// is the stop text that was lifted, <see cref="ApprovedBy"/> the owner whose approval admitted an
+/// operator request, and <see cref="ResolvedIncidents"/> the incident fingerprints the lift closed.
+/// </summary>
+public sealed record PostMergeStopLift(string RunId, string TipSha, string? LineStop, string Actor, string Reason,
+    DateTimeOffset LiftedAtUtc)
+{
+    public string? ApprovedBy { get; init; }
+    public string? ApprovalId { get; init; }
+    public IReadOnlyList<string> ResolvedIncidents { get; init; } = [];
+}
+
+/// <summary>
 /// RT-1 (AGT-3988): the one owner item of an incident that stayed red for two
 /// hours. <see cref="Options"/> and <see cref="Recommended"/> are the decision
 /// library's option names; <see cref="RedRunId"/> and <see cref="RedTipSha"/>
@@ -232,6 +279,8 @@ public static class PostMergeClaimProtocol
 {
     public const string InstanceHeader = "X-Post-Merge-Instance";
     public const string GrantHeader = "X-Post-Merge-Grant";
+    public const string RefusalHeader = "X-Post-Merge-Refusal";
+    public const string EnvelopeUnavailable = "Worker resource envelope unavailable.";
     public const double MaxLoadPerCore = 0.5;
     public static readonly TimeSpan GrantDuration = TimeSpan.FromMinutes(3);
 }

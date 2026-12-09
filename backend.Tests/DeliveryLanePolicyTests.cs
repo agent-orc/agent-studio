@@ -35,6 +35,24 @@ public sealed class DeliveryLanePolicyTests
             true, IntegrationStatuses.ConflictSkipped, archiveOverride: true).Allowed);
     }
 
+    /// <summary>
+    /// AGT-4743: a queue-lane card that never delivered discards nothing when
+    /// archived. A delivered lane with no delivery stays a missing delivery.
+    /// </summary>
+    [Fact]
+    public void Archive_admits_a_never_delivered_queue_card_only()
+    {
+        foreach (var lane in new[] { TaskStates.Backlog, TaskStates.Preparation, TaskStates.OrchestratorPrep, TaskStates.Ready })
+        {
+            Assert.True(DeliveryLanePolicy.Decide(lane, TaskStates.Archive, true, IntegrationStatuses.NoBranch).Allowed);
+            Assert.False(DeliveryLanePolicy.Decide(lane, TaskStates.Archive, true, IntegrationStatuses.Pending).Allowed);
+            Assert.False(DeliveryLanePolicy.Decide(lane, TaskStates.Archive, true, null).Allowed);
+        }
+        foreach (var lane in new[] { TaskStates.Progress, TaskStates.Escalated, TaskStates.HumanReview, TaskStates.Completed })
+            Assert.False(DeliveryLanePolicy.Decide(lane, TaskStates.Archive, true, IntegrationStatuses.NoBranch).Allowed);
+        Assert.False(DeliveryLanePolicy.Decide(TaskStates.Backlog, TaskStates.Completed, true, IntegrationStatuses.NoBranch).Allowed);
+    }
+
     [Fact]
     public void Operator_decision_park_admits_pending_integration_only_into_human_review()
     {

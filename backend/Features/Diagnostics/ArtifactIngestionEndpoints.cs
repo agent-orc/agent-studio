@@ -1,3 +1,7 @@
+using AgentStudio.TaskServer.Contracts;
+using ArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
+using System.Buffers;
+using System.Buffers.Text;
 using System.Text.RegularExpressions;
 
 namespace AgentStudio.Diagnostics;
@@ -26,10 +30,11 @@ public static class ArtifactIngestionEndpoints
         {
             var task = ResolveTask(scanner, taskKey);
             if (task is null) return Results.NotFound();
-            return Results.Ok(ArtifactTransferPolicy.Resolve(
+            var limits = ArtifactTransferPolicy.Resolve(
                 requestLimits.MaxRequestBodyBytes,
                 settings.Get(task.ProjectName).ResultArtifactMaxFileBytes,
-                settings.Get(task.ProjectName).ResultArtifactMaxTotalBytes));
+                settings.Get(task.ProjectName).ResultArtifactMaxTotalBytes);
+            return Results.Ok(new { limits.MaxRequestBodyBytes, limits.MaxFileBytes, limits.MaxTotalBytes });
         });
 
         app.MapPost("/api/runner/artifacts/outcome", (
@@ -254,29 +259,83 @@ public static class ArtifactIngestionEndpoints
             if (!destination.StartsWith(resultsRoot, StringComparison.OrdinalIgnoreCase))
                 throw new ArtifactIngestException($"Artifact path escapes results/: {artifact.Path}");
 
-            byte[] bytes;
+            // AGT-4744: decode in chunks into a temporary file beside the
+            // destination, so a large upload never has a second full copy in
+            // memory; the rename publishes only a completely decoded file.
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            var temporary = Path.Combine(Path.GetDirectoryName(destination)!,
+                "." + Path.GetFileName(destination) + ".partial-" + Guid.NewGuid().ToString("N"));
             try
             {
-                bytes = Convert.FromBase64String(artifact.ContentBase64 ?? string.Empty);
+                using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                           DecodeChunkChars, FileOptions.SequentialScan))
+                    DecodeBase64(artifact.ContentBase64 ?? string.Empty, output, artifact.Path);
+                if (TextExtensions.Contains(Path.GetExtension(rel)))
+                    File.WriteAllBytes(temporary, RedactTextArtifact(rel, File.ReadAllBytes(temporary)));
+                File.Move(temporary, destination, overwrite: true);
             }
-            catch (FormatException)
+            finally
             {
-                throw new ArtifactIngestException($"Artifact content is not valid base64: {artifact.Path}");
+                if (File.Exists(temporary)) File.Delete(temporary);
             }
-
-            bytes = RedactTextArtifact(rel, bytes);
-
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.WriteAllBytes(destination, bytes);
             files.Add(rel.Replace('\\', '/'));
         }
 
         return new ArtifactIngestResponse(req.TaskKey, files.Count, files);
     }
 
+    private const int DecodeChunkChars = 64 * 1024;
+
+    /// <summary>
+    /// Decodes base64 text into <paramref name="output"/> through two pooled
+    /// chunk buffers. Whitespace is ignored and any other invalid input is
+    /// refused, as <see cref="Convert.FromBase64String"/> does.
+    /// </summary>
+    internal static void DecodeBase64(string content, Stream output, string path)
+    {
+        var input = ArrayPool<byte>.Shared.Rent(DecodeChunkChars);
+        var decoded = ArrayPool<byte>.Shared.Rent(Base64.GetMaxDecodedFromUtf8Length(input.Length));
+        try
+        {
+            var carried = 0;
+            var offset = 0;
+            while (true)
+            {
+                // The decoder leaves an incomplete quantum (and any whitespace
+                // around it) for the next chunk.
+                var take = Math.Min(input.Length - carried, content.Length - offset);
+                if (take == 0 && offset < content.Length) throw InvalidBase64(path);
+                for (var index = 0; index < take; index++)
+                {
+                    var character = content[offset + index];
+                    if (character > 0x7F) throw InvalidBase64(path);
+                    input[carried + index] = (byte)character;
+                }
+                offset += take;
+                var final = offset == content.Length;
+                var length = carried + take;
+                var status = Base64.DecodeFromUtf8(input.AsSpan(0, length), decoded,
+                    out var consumed, out var written, isFinalBlock: final);
+                if (status == OperationStatus.InvalidData || (final && status != OperationStatus.Done))
+                    throw InvalidBase64(path);
+                output.Write(decoded, 0, written);
+                carried = length - consumed;
+                input.AsSpan(consumed, carried).CopyTo(input);
+                if (final) return;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(input);
+            ArrayPool<byte>.Shared.Return(decoded);
+        }
+    }
+
+    private static ArtifactIngestException InvalidBase64(string path)
+        => new($"Artifact content is not valid base64: {path}");
+
     private static byte[] RedactTextArtifact(string path, byte[] bytes)
     {
-        if (!TextExtensions.Contains(Path.GetExtension(path))) return bytes;
         try
         {
             var utf8 = new System.Text.UTF8Encoding(false, true);

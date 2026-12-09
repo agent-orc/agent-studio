@@ -1,13 +1,15 @@
 {
   "schemaVersion": 1,
   "id": "workload-identitaet",
-  "title": "Workload-Identit\u00E4t: wie sich Auftr\u00E4ge, Hosts und Apps ausweisen",
-  "summary": "Aufbereitung von IP-D10 aus dem Dossier Integrierte Plattform (AGT-W81) f\u00FCr den Owner. Inhalt: Begriffe in einfachen Worten; heutiger Stand im Code (Bearer-Tokens fuer Hosts mit 30 Tagen, dauerhafte Modell-Logins in jedem Lauf, gespeicherte SSH-, kubeconfig- und Cloud-Zugaenge fuer Deploys, App-Passwoerter ohne eigene Identitaet; kurzlebig bereits GitHub-Installations-Tokens und SSH-Zertifikate der Host-CA; Cloud-Run-Adapter mit Foederation, aber ohne Aussteller); Option A konkret (SPIFFE-IDs, JWT- und X.509-SVIDs, OIDC-Foederation zu AWS, Google Cloud, Azure, Kubernetes, Anthropic und OpenAI, SSH-Zertifikate, was Studio betreiben muesste, was sich fuer Lauf, Deploy und App aendert); Option B mit Kosten fuer Rotation und Schutz; Vergleich von vier Alternativen (A1 Studio als Aussteller schrittweise, A2 SPIRE sofort, B gespeicherte Schluessel, C externer Aussteller) mit Ausfall des Ausstellers, Schluesseldiebstahl, Migration und Stufen W1 bis W5. Empfehlung: IP-D10 bei A belassen und als A1 schaerfen, Cloud-Deploy-Ziele zuerst, dann Modell-APIs und SSH-Zertifikate. Entscheidungen WI-D1 bis WI-D7; acht Umsetzungsscheiben WI-1 bis WI-8.",
+  "title": "Workload identity: how jobs, hosts and apps prove who they are",
+  "summary": "Explains IP-D10 from the Dossier Integrated platform (AGT-W81) for the Owner. Contents: terms in plain words; current state in the code (bearer tokens for hosts valid for 30 days, permanent model logins in every run, stored SSH, kubeconfig and cloud credentials for deploys, app passwords without an identity of their own; already short-lived: GitHub installation tokens and SSH certificates from the host CA; Cloud Run adapter with federation but without an issuer); option A in detail (SPIFFE IDs, JWT and X.509 SVIDs, OIDC federation to AWS, Google Cloud, Azure, Kubernetes, Anthropic and OpenAI, SSH certificates, what Studio would have to operate, what changes for run, deploy and app); option B with the cost of rotation and protection; comparison of four alternatives (A1 Studio as issuer step by step, A2 SPIRE right away, B stored keys, C external issuer) covering issuer outage, key theft, migration and stages W1 to W5. Recommendation: keep IP-D10 at A and sharpen it as A1, cloud deploy targets first, then model APIs and SSH certificates. Decisions WI-D1 to WI-D7; eight slices WI-1 to WI-8.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-28T05:54:01Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3876"
   ],
@@ -85,5 +87,25 @@
     }
   ],
   "key": "AGT-W3461",
-  "editedBy": "AGT-3876"
+  "editedBy": "AGT-3876",
+  "review": {
+    "verdict": "current",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Accepted on 28.11.2026 with recommendations WI-D1 to WI-D7, in line with the Owner decision of 28.11. (host identity plus GitHub App, short-lived and revocable). WI-1 delivered by AGT-4340; WI-2 to WI-8 not found on develop. On the k3s platform (AGT-W3479) cluster workloads should federate with the WI-2 issuer instead of holding stored target keys."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "current",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Accepted on 28.11.2026 with recommendations WI-D1 to WI-D7, in line with the Owner decision of 28.11. (host identity plus GitHub App, short-lived and revocable). WI-1 delivered by AGT-4340; WI-2 to WI-8 not found on develop. On the k3s platform (AGT-W3479) cluster workloads should federate with the WI-2 issuer instead of holding stored target keys."
+    }
+  ],
+  "tags": [
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

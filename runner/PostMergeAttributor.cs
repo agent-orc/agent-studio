@@ -45,7 +45,7 @@ public static partial class PostMergeAttributor
 
     public static bool SameTest(string reported, string test) => string.Equals(reported, test, StringComparison.Ordinal);
 
-    [GeneratedRegex(@"^(?<file>[A-Za-z0-9_./@-]+\.(?:spec|test)\.(?:ts|tsx|js|mjs|cjs))(?:\s+>|$)")]
+    [GeneratedRegex(@"^(?:\|[^|\r\n]+\|[ \t]+)?(?<file>[A-Za-z0-9_./@-]+\.(?:spec|test)\.(?:ts|tsx|js|mjs|cjs))(?:\s+>|$)")]
     private static partial Regex VitestTestFile();
     [GeneratedRegex(@"\bdotnet\s+test\s+(?<project>['""]?[^\s'""]+\.csproj['""]?)(?<rest>.*)$", RegexOptions.IgnoreCase)]
     private static partial Regex DotnetTestProject();
@@ -160,12 +160,20 @@ public sealed class PostMergeProjectMap
             var relative = Normalize(Path.GetRelativePath(checkout, file));
             try
             {
-                _references[relative] = XDocument.Load(file).Descendants("ProjectReference")
-                    .Select(node => node.Attribute("Include")?.Value)
-                    .Where(value => !string.IsNullOrWhiteSpace(value))
+                // Directory.Build.props and .targets above the project add references
+                // too (the backend test projects share theirs, AGT-4750).
+                var directory = Path.GetDirectoryName(file)!;
+                _references[relative] = BuildFiles(checkout, directory).Prepend(file)
+                    .SelectMany(source => XDocument.Load(source).Descendants("ProjectReference")
+                        .Select(node => node.Attribute("Include")?.Value)
+                        .Where(value => !string.IsNullOrWhiteSpace(value))
+                        .Select(value => value!
+                            .Replace("$(MSBuildThisFileDirectory)", Path.GetDirectoryName(source)! + Path.DirectorySeparatorChar,
+                                StringComparison.OrdinalIgnoreCase)
+                            .Replace("$(MSBuildProjectDirectory)", directory, StringComparison.OrdinalIgnoreCase)))
                     .Select(value => Normalize(Path.GetRelativePath(checkout,
-                        Path.GetFullPath(value!.Replace('\\', Path.DirectorySeparatorChar),
-                            Path.GetDirectoryName(file)!))))
+                        Path.GetFullPath(value.Replace('\\', Path.DirectorySeparatorChar), directory))))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToArray();
             }
             catch (Exception exception) when (exception is System.Xml.XmlException or IOException or ArgumentException)
@@ -178,6 +186,21 @@ public sealed class PostMergeProjectMap
         if (_references.Values.SelectMany(references => references)
             .Any(reference => !_references.ContainsKey(reference)))
             _references.Clear();
+    }
+
+    /// <summary>The Directory.Build.props and .targets files from the project folder up to the checkout.</summary>
+    private static IEnumerable<string> BuildFiles(string checkout, string directory)
+    {
+        var root = Path.GetFullPath(checkout).TrimEnd(Path.DirectorySeparatorChar);
+        for (var current = new DirectoryInfo(Path.GetFullPath(directory)); current is not null; current = current.Parent)
+        {
+            foreach (var name in new[] { "Directory.Build.props", "Directory.Build.targets" })
+            {
+                var path = Path.Combine(current.FullName, name);
+                if (File.Exists(path)) yield return path;
+            }
+            if (string.Equals(current.FullName.TrimEnd(Path.DirectorySeparatorChar), root, StringComparison.Ordinal)) yield break;
+        }
     }
 
     public bool CouldAffect(ProjectExecutionDefinition definition, IReadOnlyList<string> changedPaths,

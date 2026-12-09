@@ -1,12 +1,12 @@
 namespace AgentRunner;
 
 /// <summary>
-/// Sustained load/core admission invariant for a remote host. Existing slots
-/// keep running; only new claims stop while the normalized load remains high.
+/// Sustained load/core evidence for the coding host. Fresh work also passes
+/// the immediate host resource admission policy.
 /// </summary>
 public sealed class RunnerLoadGate
 {
-    private readonly double _threshold;
+    private double _threshold;
     private readonly TimeSpan _sustainedFor;
     private DateTime? _highSince;
     private DateTime? _closedSince;
@@ -20,9 +20,27 @@ public sealed class RunnerLoadGate
         _sustainedFor = sustainedFor ?? TimeSpan.FromMinutes(2);
     }
 
+    public double Threshold => _threshold;
+
+    /// <summary>
+    /// AGT-4781: adopt a changed threshold without a restart. The next
+    /// observation compares against it: a closed gate opens once load is at or
+    /// below the new value, and an open gate closes after the sustained
+    /// interval above it. Returns whether the threshold changed.
+    /// </summary>
+    public bool SetThreshold(double threshold)
+    {
+        if (!double.IsFinite(threshold) || threshold <= 0 || threshold == _threshold) return false;
+        _threshold = threshold;
+        return true;
+    }
+
     public RunnerLoadGateDecision Observe(HostTelemetrySample? sample, DateTime now)
     {
-        if (sample?.Load1 is not { } load || sample.CpuCores <= 0)
+        // Freshness belongs to the immediate claim and start admission
+        // (HostAdmissionPolicy.DecideResources); this gate tracks sustained
+        // load over minutes and keeps the last sample's evidence.
+        if (sample?.Load1 is not { } load || !double.IsFinite(load) || load < 0 || sample.CpuCores <= 0)
         {
             return Decide(now);
         }

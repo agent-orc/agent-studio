@@ -211,7 +211,7 @@ test('palette groups Dossier and Wiki results and keyboard navigation opens the 
   await expect(dossierGroup).toContainText('AGT-W48');
   await expect(dossierGroup).toContainText('testing');
   await expect(page.getByTestId('global-search-group-wiki')).toContainText('Task detail usage notes');
-  await expect(page.getByTestId('global-search-domain-dossiers')).toHaveText('Dossiers');
+  await expect(page.getByTestId('global-search-domain-dossiers')).toHaveText('Documents');
   await expect(page.getByTestId('global-search-domain-wiki')).toHaveText('Wiki');
   const domainsShot = process.env.GLOBAL_SEARCH_DOMAINS_SCREENSHOT;
   if (domainsShot) await page.screenshot({ path: domainsShot, fullPage: true });

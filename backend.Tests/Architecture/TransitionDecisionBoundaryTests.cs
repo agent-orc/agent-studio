@@ -27,10 +27,12 @@ public sealed class TransitionDecisionBoundaryTests
         "AiOperatorDecisionPolicy", "OperatorAdmissionPolicy", "RunLivenessPolicy", "SteerTimeoutPolicy", "StaleProgressPolicy",
         "GateEnvironmentRetryPolicy", "GateEnvironmentContinuationPolicy",
         "DeliveryChainPolicy", "AutoReviewStrandingPolicy", "CauseBreakerClosePolicy", "IntakeRoutingPolicy", "AcceptanceRailDecisionPolicy",
+        // AGT-4727: routing of a brief check verdict.
+        "BriefCheckRoutingPolicy",
         // AGT-3207: interventions on operational stall events.
         "StallInterventionPolicy",
         // AGT-3219: queue overrun, backlog and release rule of the batch gate.
-        "GateQueueStallPolicy", "PostMergeSchedulingPolicy",
+        "GateQueueStallPolicy", "PostMergeSchedulingPolicy", "PostMergeEnvironmentFaultPolicy",
         "LineGuardianPolicy", "RedDevelopRepairPolicy", "RedTestTriagePolicy", "TestQuarantineLifecyclePolicy", "HoldScopePolicy", "BisectVerdictPolicy",
         // AGT-3563: batch phase changes and the batch claim invariants.
         "BatchPhaseTransitionPolicy", "BatchGateInvariantPolicy", "BatchPendingRecoveryPolicy",
@@ -44,6 +46,10 @@ public sealed class TransitionDecisionBoundaryTests
         "DispatchPickupPolicy", "DispatchPlanPolicy", "DispatchConflictPolicy", "DispatchCompetitionPolicy", "DispatchRecutPolicy", "DispatchWavePolicy",
         // AGT-4656: red-develop repair priority in the integration lane.
         "IntegrationQueuePriorityPolicy",
+        // AGT-4716 (GP-D8 B): Steering case-to-card and authorized-diff rules.
+        "SteeringCardPolicy", "SteeringDiffPolicy",
+        // AGT-4717 (GP-D9 B): Steering outcome window and revert rules.
+        "SteeringOutcomePolicy", "SteeringRevertPolicy",
     ];
 
     [Fact]

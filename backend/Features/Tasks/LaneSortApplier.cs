@@ -63,4 +63,37 @@ public static class LaneSortApplier
             .Select(item => item.Job)
             .ToList();
     }
+
+    /// <summary>
+    /// AGT-4775: the Ready queue as the remote claim offers it, for reading
+    /// only. It is <see cref="PickupOrder"/> over the Ready cards. A live
+    /// project's claim plans its order afresh on every claim; this view
+    /// applies the plan's order rule
+    /// (<c>DispatchPlanPolicy.CompareOrder</c>)
+    /// to the current cards instead of the last stored plan, which can lack a
+    /// card that entered Ready after it.
+    /// </summary>
+    public static IReadOnlyList<TaskInfo> ReadyQueue(
+        IEnumerable<TaskInfo> jobs,
+        Func<string, ProjectSettings> settingsResolver)
+    {
+        var ready = jobs.Where(job => job.State == TaskStates.Ready).ToList();
+        return PickupOrder(ready, settingsResolver, project => settingsResolver(project).DispatchMode == "live"
+            ? PlannedOrder(project, ready.Where(job => string.Equals(job.ProjectName, project, StringComparison.OrdinalIgnoreCase)))
+            : null);
+    }
+
+    private static AgentStudio.OrchestrationDecisions.DispatchPlan PlannedOrder(string project, IEnumerable<TaskInfo> ready)
+    {
+        var order = ready
+            .Select(job => new AgentStudio.OrchestrationDecisions.DispatchReadyCard(job.Key ?? job.TaskKey, job.Order,
+                job.EnteredLaneAt, [], true, AgentStudio.OrchestrationDecisions.DispatchForecast.Unknown, [],
+                Urgent: job.Tags.Contains("urgent", StringComparer.OrdinalIgnoreCase)))
+            .Order(Comparer<AgentStudio.OrchestrationDecisions.DispatchReadyCard>.Create(
+                AgentStudio.Runner.MonolithTransitionAdapter.DispatchOrder))
+            .Select((card, index) => new AgentStudio.OrchestrationDecisions.DispatchOrderEntry(index + 1, card.Key,
+                card.PriorityClass, card.Pinned, card.Urgent, AgentStudio.OrchestrationDecisions.DispatchCandidateState.Eligible))
+            .ToArray();
+        return new AgentStudio.OrchestrationDecisions.DispatchPlan(project, "ready-queue-view", "", "", order, [], [], [], [], []);
+    }
 }

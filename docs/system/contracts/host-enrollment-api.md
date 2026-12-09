@@ -99,3 +99,53 @@ Enrollment errors have a JSON body with `error` and `message`. Branch on the
 | `409` | A decision requires `pending`, and redemption requires `approved`. When the current state differs, the code is `enrollment-request-<status>`, for example `enrollment-request-pending` on early redemption or `enrollment-request-used` on a second redemption. |
 | `426` | `https-required` for HTTP on networked Studio. |
 | `429` | `enrollment-queue-full` when 64 pending or approved requests already occupy the queue. |
+
+## Standalone Task Server coding role handoff
+
+`POST /api/v1/management/coding-role-handoffs` stages a coding attachment for
+the central and LAN HTTPS setup profiles. The management route requires an
+active installation Owner session with `management` scope and fresh
+second-factor verification from `POST /api/v1/studio/auth/step-up` in that
+session. Issuance consumes the verification in the enrolment transaction.
+
+Send a JSON object with the following fields. All fields are required.
+
+| Field | Accepted value |
+|---|---|
+| `serverUrl` | The HTTPS origin reachable from the host, with an optional port and trailing slash. User info, other paths, query strings, and fragments are invalid. |
+| `runnerName` | The physical host ID, 1 to 80 ASCII letters, digits, hyphens, or underscores. The issuer fixes the role to `coding`. |
+| `attachment.observedRunnerId` | The ID of an active review executor or gate runner on that physical host. The host needs a CPU and memory reservation and must be eligible for a new coding attachment. |
+| `attachment.machineFingerprint` | The 64-character lowercase hexadecimal SHA-256 digest of `agent-studio/coding-role:` followed by the lowercase Linux machine ID, with no trailing newline. |
+| `sshTarget` | A host alias or `user@host` up to 200 characters. Each part starts with an ASCII letter or digit and can also contain `.`, `_`, and `-`. |
+
+The Task Server uses the same attachment issuer as
+`POST /api/v1/management/host-join-tokens`. It checks the SSH host key and
+verifies the machine fingerprint on the same connection before streaming the
+join token over SSH stdin. The target stages it in the root-only file
+`/etc/agent-host/coding-handoffs/<runnerId>.join`.
+
+On confirmed delivery, the handler returns `201 Created` with
+`Cache-Control: no-store` and `{ runnerId, enrolmentId, expiresAt }`. The
+response contains only staging metadata. `runnerId` is `<runnerName>-coding`.
+The dialog checks it against the selected host, and the generated controller
+invocation uses that identity as `--runner-id` to find the join file. The
+join file carries the same `enrolmentId`. The native installer sends it with
+the local fingerprint and resume key in `attachment` when it calls
+`POST /api/v1/enrolments/exchange`. `expiresAt` is the first-use deadline,
+15 minutes after issuance. The coding runner credential omits the
+`repositories:write` scope. Repository access uses the GitHub App broker and
+provider sign-in uses the coding role's device login. Studio shows the role
+as connected after it observes the runner registration.
+
+| HTTP status | Refusal or recovery |
+|---|---|
+| `400` | `invalid-coding-handoff` for invalid route input such as the SSH target or fingerprint format. `invalid-request` for invalid attachment identifiers rejected by the issuer. |
+| `401` / `403` | An Owner session and management access are required. The issuer returns `403 step-up-required` when the session lacks fresh verification. |
+| `409` | `coding-attachment-host-mismatch` when the observed runner or its physical host is ineligible. `runner-host-mismatch` when the coding runner ID is assigned to another host. `coding-attachment-exists` when the coding identity already exists or its enrolment is pending or consumed. Resume the original operation if it has already been staged. |
+| `502` | `coding-handoff-delivery-unconfirmed` when SSH staging cannot be confirmed, including a wrong machine fingerprint. An issued enrolment remains pending. Resume on the intended host if the file arrived, or correct the target and authorize again after the unused enrolment expires. |
+
+The exchange rejects an unused expired handoff with `401 enrolment-denied`.
+After a successful exchange, an interrupted setup can resume with the original
+host receipt and recover the same credential. The handoff leaves the existing
+host request and one-time-code workflows available. For operating instructions,
+see [Attach coding to an observed Linux machine](../../operations/setup/linux-runner-host.md#attach-coding-to-an-observed-linux-machine).

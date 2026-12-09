@@ -28,16 +28,48 @@ else
     default_release_url=https://github.com/agent-orc/agent-studio/releases/download/v$release_version
 fi
 release_url=${AGENT_STUDIO_RELEASE_URL:-${AGENT_STUDIO_INSTALL_BASE_URL:-${AGENT_STUDIO_RELEASE_BASE:-$default_release_url}}}
-case "$release_url" in
-    https://*|http://127.0.0.1:*|http://localhost:*) ;;
-    *) fail 'AGENT_STUDIO_RELEASE_URL must use HTTPS (or local HTTP for tests).' ;;
-esac
+artifact_base=${AGENT_STUDIO_ARTIFACT_BASE_URL:-}
+if [ -n "$artifact_base" ]; then
+    case "$artifact_base" in
+        *[?\#@]*|*\\*|*[[:space:]]*) fail 'Use an internal artifact service for private releases.' ;;
+        https://?*) ;;
+        *) fail 'AGENT_STUDIO_ARTIFACT_BASE_URL must use HTTPS.' ;;
+    esac
+    authority=${artifact_base#https://}
+    authority=${authority%%/*}
+    host=$(printf '%s' "${authority%%:*}" | tr '[:upper:]' '[:lower:]')
+    case "${host%.}" in
+        ''|github.com|api.github.com|ghcr.io) fail 'Use an internal artifact service for private releases.' ;;
+    esac
+    [ -n "${AGENT_STUDIO_ARTIFACT_CLIENT_CERT:-}" ] && [ -n "${AGENT_STUDIO_ARTIFACT_CLIENT_KEY:-}" ] ||
+        fail 'Configure the artifact service workload certificate and key.'
+    release_path=v$release_version
+    [ "$release_version" != DEV ] || release_path=latest
+    release_url="${artifact_base%/}/$release_path"
+else
+    case "$release_url" in
+        *[?\#@]*|*\\*|*[[:space:]]*) fail 'Public release URLs must be anonymous.' ;;
+        https://*|http://127.0.0.1:*|http://localhost:*) ;;
+        *) fail 'AGENT_STUDIO_RELEASE_URL must use HTTPS (or local HTTP for tests).' ;;
+    esac
+fi
+
+download() {
+    if [ -n "$artifact_base" ]; then
+        # A redirect must never forward the machine identity to another origin.
+        status=$(curl -q -fsS --proto '=https' --cert "$AGENT_STUDIO_ARTIFACT_CLIENT_CERT" \
+            --key "$AGENT_STUDIO_ARTIFACT_CLIENT_KEY" "$release_url/$1" -o "$2" -w '%{http_code}') &&
+            [ "$status" = 200 ]
+    else
+        curl -q -fsSL --proto-redir '=https' "$release_url/$1" -o "$2"
+    fi
+}
 work=$(mktemp -d) || fail 'Could not create a temporary download directory.'
 trap 'rm -rf -- "$work"' EXIT HUP INT TERM
 
 printf 'Downloading Agent Studio setup for Linux x64 from %s\n' "$release_url"
-curl -fsSL "$release_url/SHA256SUMS" -o "$work/SHA256SUMS" || fail 'Could not download SHA256SUMS.'
-curl -fsSL "$release_url/agent-studio-setup" -o "$work/agent-studio-setup" || fail 'Could not download agent-studio-setup.'
+download SHA256SUMS "$work/SHA256SUMS" || fail 'Could not download SHA256SUMS. Check release availability and artifact service identity.'
+download agent-studio-setup "$work/agent-studio-setup" || fail 'Could not download agent-studio-setup.'
 (
     cd "$work"
     # Require an exact filename in the release checksum list.

@@ -57,7 +57,7 @@ Identity of a holder is a tuple, not a single id. The enforced fields are
 `ExecutorId`, `LeaseId`, `Fence`, `AuthorityEpoch` and `AttemptId`. `HostId`,
 `ProcessId` and `BackendName` are carried for diagnosis and restart
 re-adoption but are not checked on ordinary writes
-(`backend/Shared/Lease/RunLeaseWireModels.cs`). A process id is explicitly not
+(`contracts/TaskServer.Contracts/RunLeaseWireModels.cs`). A process id is explicitly not
 a takeover criterion.
 
 ## Vocabulary
@@ -114,7 +114,22 @@ Routes are asymmetric by history and worth knowing exactly:
 |---|---|---|---|---|
 | Run lease | `POST /api/runner/lease/acquire` | `POST /api/runner/lease/renew` | `POST /api/runner/lease/release` | `GET /api/runner/lease/{taskKey}` |
 | Integration lease | `.../integration-lease/acquire` | `.../integration-lease/heartbeat` | `.../integration-lease/release` | `.../{projectName}/{integrationBranch}` |
-| Attempts | `POST /api/attempts/reviews/{id}/claim` | `.../renew` | settle via `.../settle` | `GET /api/attempts/tasks/{taskKey}` |
+| Attempts | `POST /api/attempts/reviews/{id}/claim` | `.../renew` | settle via `.../settle`; a pending run completion via `POST /api/attempts/runs/{id}/recover-completion` | `GET /api/attempts/tasks/{taskKey}`, `GET /api/attempts/pending-completions` |
+
+Monolith runners can send an optional `inventory` on
+`POST /api/runner/claim` and `POST /api/runner/lease/renew`. It contains
+`observedAt` and a list of `processes`, with optional `reports` and
+`acknowledgedActionIds`. A new lease stores the inventory from the claim. An
+accepted renewal with an inventory replaces that lease's snapshot alongside the
+heartbeat. Omitted or null inventories and idempotent replays preserve the
+stored snapshot. Polls without a new lease leave lease inventory alone. The
+monolith stores the snapshot for future reconciliation and replies with the
+existing lease response.
+
+Claim `telemetry` can include `placement`, `networkReceiveBytesPerSecond`, and
+`networkTransmitBytesPerSecond`. The monolith keeps these optional values in
+host telemetry when received and exposes them in telemetry history. Historic
+buckets keep the latest placement and average the reported network rates.
 
 Revoked attempt references are recorded through
 `POST /api/runner/lease/{attemptId}/revoked-reference` on the legacy backend
@@ -259,6 +274,18 @@ Serialization has three layers:
 Idempotency keys are scoped per operation, not global: `DeliveryKey(scope, key)`
 produces `acquire:`, `renew:`, `release:`, `settle:`, `write:` and `evidence:`
 prefixes. The same raw key in two scopes is two different deliveries.
+The attempt store keeps at most 40 keys per attempt. It always keeps up to two
+`acquire:`/`create:` keys, the `settle:` key, and the latest two `release:`
+keys, then the newest of the rest in insertion order. A trimmed settle key made
+every completion replay a write-authority refusal, so the completion stayed
+pending (AGT-4774). Records trimmed before that fix are still replayable: a
+settle replay whose facts match the recorded settlement (attempt, fence, epoch,
+lease, executor, task, outcome, result SHA and envelope digest) is answered as
+a duplicate, and a completion that is still pending or holds its receipt is
+the only one that qualifies (AGT-4790). The recovery of such completions, the
+operator route `POST /api/attempts/runs/{attemptId}/recover-completion`, and
+the overdue alarm are described in the
+[runner domain](../../system/domains/runner.md).
 
 The host-side write-ahead journal is the runner's only durable delivery
 channel. `runner/DurableRunOutbox.cs` stores per run an `authority.json`

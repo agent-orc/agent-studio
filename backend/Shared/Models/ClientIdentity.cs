@@ -120,6 +120,14 @@ public record ClientIdentity
     /// <summary>Ceiling the live daemon reports as adopted. Telemetry, not policy.</summary>
     public int? RunnerEffectiveMaxParallelism { get; init; }
     public DateTime? RunnerEffectiveMaxParallelismAppliedAt { get; init; }
+
+    /// <summary>
+    /// AGT-4781: the central claim load threshold (load per core) of this
+    /// runner, set with the same authority as the capacity targets. Null means
+    /// the daemon uses its bootstrap <c>RUNNER_CLAIM_MAX_LOAD_PER_CORE</c>.
+    /// </summary>
+    public double? RunnerClaimMaxLoadPerCore { get; init; }
+    public DateTime? RunnerClaimMaxLoadPerCoreUpdatedAt { get; init; }
 }
 
 /// <summary>
@@ -156,6 +164,12 @@ public record SetRunnerCapacityRequest
     public int? MaxParallelism { get; init; }
     public int? TargetLoadPercent { get; init; }
     public string? RampStrategy { get; init; }
+
+    /// <summary>AGT-4781: the claim load threshold in load per core.</summary>
+    public double? ClaimMaxLoadPerCore { get; init; }
+
+    /// <summary>AGT-4781: true returns the runner to its bootstrap threshold.</summary>
+    public bool? ClearClaimMaxLoadPerCore { get; init; }
 }
 
 public enum ClientIdentityKind
@@ -237,6 +251,8 @@ public record ClientSummary
     public DateTime? RunnerCapacityUpdatedAt { get; init; }
     public int? RunnerEffectiveMaxParallelism { get; init; }
     public DateTime? RunnerEffectiveMaxParallelismAppliedAt { get; init; }
+    public double? RunnerClaimMaxLoadPerCore { get; init; }
+    public DateTime? RunnerClaimMaxLoadPerCoreUpdatedAt { get; init; }
     /// <summary>Present only for a synthetic registry row representing an unreadable identity file.</summary>
     public string? IdentityFileError { get; init; }
     public string? IdentityFileName { get; init; }
@@ -280,7 +296,9 @@ public record ClientSummary
         RunnerRampStrategy = i.RunnerRampStrategy,
         RunnerCapacityUpdatedAt = i.RunnerCapacityUpdatedAt,
         RunnerEffectiveMaxParallelism = i.RunnerEffectiveMaxParallelism,
-        RunnerEffectiveMaxParallelismAppliedAt = i.RunnerEffectiveMaxParallelismAppliedAt
+        RunnerEffectiveMaxParallelismAppliedAt = i.RunnerEffectiveMaxParallelismAppliedAt,
+        RunnerClaimMaxLoadPerCore = i.RunnerClaimMaxLoadPerCore,
+        RunnerClaimMaxLoadPerCoreUpdatedAt = i.RunnerClaimMaxLoadPerCoreUpdatedAt,
     };
 }
 

@@ -13,12 +13,14 @@ import { stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error'
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { OrchestratorPanelStateService } from '../../orchestrator/state/orchestrator-panel-state.service';
-import { PersonaAttributes, PersonaBudget, PersonaEntry, PersonaItem, PersonaReport, PersonaReportRating, PersonaSheet, type PersonaStatsWindow, isOpenPersonaItem, personaCards, poolTotals } from './persona-team.model';
+import { PersonaAttributes, PersonaBudget, PersonaEntry, PersonaItem, PersonaReport, PersonaReportRating, PersonaSheet, type PersonaStatsWindow, type SteeringActivationPreview, isOpenPersonaItem, personaCards, poolTotals } from './persona-team.model';
 import { GuardianReviewComponent } from '../guardian-review/guardian-review';
 import { DispatchReviewComponent } from '../dispatch-review/dispatch-review';
 import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
 import { PersonaReportCardComponent } from '../persona-report-card/persona-report-card';
+import { SteeringActivationPreviewComponent } from '../steering-activation-preview/steering-activation-preview';
 import { WeeklyIssueViewComponent } from '../weekly-issue-view/weekly-issue-view';
+import { PersonaInstructionsComponent } from '../persona-instructions/persona-instructions';
 
 interface PersonaStatsContext {
   $implicit: PersonaStatsWindow;
@@ -34,7 +36,7 @@ export class PersonaStatsTemplateDirective {
 }
 
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, SteeringActivationPreviewComponent, PersonaInstructionsComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
   readonly dispatchRoute = dispatchRoute;
@@ -56,6 +58,11 @@ export class PersonaTeamViewComponent {
   private readonly chat = inject(OrchestratorPanelStateService);
   readonly isOpenPersonaItem = isOpenPersonaItem;
   readonly workspaceId = signal('');
+  private readonly steeringPreview = signal<SteeringActivationPreview | null>(null);
+  readonly currentSteeringPreview = computed(() => {
+    const preview = this.steeringPreview();
+    return this.installationOwner() && preview?.workspaceId === this.workspaceId() ? preview : null;
+  });
   readonly researchPersona = signal<PersonaEntry | null>(null);
   protected readonly pendingResearchRequestIds = new Map<string, string>();
   readonly loading = signal(false);
@@ -124,6 +131,7 @@ export class PersonaTeamViewComponent {
       this.editedAttributes.set(active ? structuredClone(active.attributes) : null); });
   }
   changeWorkspace(id: string): void {
+    this.steeringPreview.set(null);
     this.tabs.open({ kind: 'team', personaId: null, workspaceId: id });
   }
 
@@ -230,6 +238,38 @@ export class PersonaTeamViewComponent {
       ? { ...entry, activation: { ...entry.activation, state: 'inactive' } } : entry));
     void this.action('stop-all', 'Stop all personas', () => this.entries.set(before));
   }
+  async previewSteering(): Promise<void> {
+    const workspace = this.workspaceId();
+    this.steeringPreview.set(null);
+    this.busy.set('Preview Steering activation');
+    this.error.set('');
+    try {
+      const preview = await firstValueFrom(this.http.get<SteeringActivationPreview>(
+        `/api/workspaces/${encodeURIComponent(workspace)}/personas/steering/activation-preview`));
+      if (workspace === this.workspaceId()) this.steeringPreview.set(preview);
+    } catch (failure) {
+      this.actionFailed(failure, 'The Steering preview could not be loaded.');
+    } finally { this.busy.set(''); }
+  }
+
+  async confirmSteering(): Promise<void> {
+    const preview = this.currentSteeringPreview();
+    if (!preview?.confirmation || this.busy()) return;
+    this.busy.set('Confirm Steering activation');
+    this.error.set('');
+    try {
+      await firstValueFrom(this.http.post(
+        `/api/workspaces/${encodeURIComponent(preview.workspaceId)}/personas/steering/activate`,
+        { steeringConfirmation: preview.confirmation }));
+      this.steeringPreview.set(null);
+      this.showVerification.set(true);
+      this.load();
+    } catch (failure) {
+      if (stepUpErrorCode(failure) === 'steering-preview-required') this.steeringPreview.set(null);
+      this.actionFailed(failure, 'Steering could not be activated.');
+    } finally { this.busy.set(''); }
+  }
+
   change(entry: PersonaEntry, verb: string): void {
     void this.action(`${encodeURIComponent(entry.id)}/${verb}`, verb);
   }

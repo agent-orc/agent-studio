@@ -146,6 +146,8 @@ npm start --prefix frontend
 
 (or the VS Code task "Frontend: Start"). Serves on `http://localhost:4010`, proxying `/api` and `/hubs` to the backend on `:5030` (`frontend/proxy.conf.json`). Open it in a browser - you should see the board, empty, with no projects yet.
 
+Startup skips lint. Run `npm --prefix frontend run lint` to check the frontend.
+
 ### 2.6 Optional: the self-update service
 
 Only needed if you want the in-app Update Center to work. `./update-service.sh start` runs a small standalone process on loopback port 5039 that survives backend restarts during an update. Set `window.__AGENT_STUDIO_UPDATE_SERVICE_URL__` to its reachable URL in the frontend configuration to enable polling; without this setting, the frontend makes no update-service requests. Its first start writes the trigger token to `update-service/.update-token`; the backend hands it to the Update Center. Token, allowed origins and settings: [update-service.md](./update-service.md).

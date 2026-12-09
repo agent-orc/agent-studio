@@ -73,7 +73,8 @@
     }
   </h3>
   @if (job().summary; as summary) {
-    <p class="task-card__summary" data-testid="task-card-summary">{{ summary }}</p>
+    <p class="task-card__summary" data-testid="task-card-summary"
+       [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>
   }
   @if (!showManualPickupStatus()) {
     <app-card-waiting-line [task]="job()" />
@@ -160,6 +161,10 @@
       <app-status-indicator data-testid="task-card-phase" [attr.data-phase]="pb.tone"
                             [tone]="phaseTone(pb.tone)" [label]="pb.label" [cacTooltip]="pb.tooltip"
                             [compact]="true" testId="task-card-phase-status" />
+    }
+    @if (briefCheckBadge(); as briefCheck) {
+      <app-status-indicator data-testid="task-card-brief-check" [tone]="briefCheck.tone" [label]="briefCheck.label"
+                            [cacTooltip]="briefCheck.tooltip" [compact]="true" testId="task-card-brief-check-status" />
     }
     <app-task-card-quota-wait [wait]="currentQuotaWait()" />
     @if (executionBadge(); as badge) {

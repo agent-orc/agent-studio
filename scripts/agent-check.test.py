@@ -114,8 +114,13 @@ class AgentCheckTests(unittest.TestCase):
         script.with_name("npm-frontend.sh").write_text(
             '#!/bin/sh\nif [ -n "$EDIT_INPUT" ]; then printf "\\n" >> "$EDIT_INPUT"; fi\n'
         )
+        script.with_name("lint-repository.mjs").write_text(
+            "import { existsSync } from 'node:fs';\n"
+            "if (!existsSync('agent-taskboard.sln')) process.exitCode = 1;\n"
+        )
         projects = [
-            *agent_check.PROJECTS.values(),
+            "backend.Tests/OrchestratorApi.Tests.csproj",
+            *agent_check.OTHER_PROJECTS.values(),
             "sample/Sample.csproj",
             "consumer/Consumer.csproj",
             "unrelated/Unrelated.csproj",
@@ -189,9 +194,12 @@ class AgentCheckTests(unittest.TestCase):
         self.assertEqual(receipt["buildScope"], "project-graph")
         self.assertIn("consumer/Consumer.csproj", receipt["projects"])
         self.assertNotIn("unrelated/Unrelated.csproj", receipt["projects"])
-        self.assertEqual([step["name"] for step in receipt["steps"]], ["build", *(["test"] * 5), "lint"])
-        self.assertEqual([step["matchedTests"] for step in receipt["steps"][1:-1]], [2] * 5)
-        self.assertTrue(all("--no-build" in step["command"] for step in receipt["steps"][1:-1]))
+        self.assertEqual([step["name"] for step in receipt["steps"]],
+                         ["build", *(["test"] * 5), "lint", "repository-lint"])
+        self.assertEqual(receipt["steps"][-1]["command"], ["node", "scripts/lint-repository.mjs"])
+        tests = [step for step in receipt["steps"] if step["name"] == "test"]
+        self.assertEqual([step["matchedTests"] for step in tests], [2] * 5)
+        self.assertTrue(all("--no-build" in step["command"] for step in tests))
         solution = checkout / "agent-taskboard.sln"
         solution.write_text(solution.read_text() + "\n")
         fallback = self.run_author_fixture(checkout)
@@ -202,7 +210,7 @@ class AgentCheckTests(unittest.TestCase):
     def test_author_failed_build_skips_tests_but_runs_lint(self):
         receipt = self.run_author_fixture(self.make_author_checkout(), BUILD_CODE="7")
         self.assertEqual(receipt["exitCode"], 7)
-        self.assertEqual([step["name"] for step in receipt["steps"]], ["build", "lint"])
+        self.assertEqual([step["name"] for step in receipt["steps"]], ["build", "lint", "repository-lint"])
 
     def test_author_accepts_unignored_output_inside_the_checkout(self):
         checkout = self.make_author_checkout()
@@ -312,7 +320,7 @@ class AgentCheckTests(unittest.TestCase):
         stale = self.run_author_fixture(checkout)
         self.assertEqual(stale["exitCode"], 1)
         self.assertIn("Worktree inputs changed before the result was returned.", stale["diagnostics"])
-        self.assertEqual([step["exitCode"] for step in stale["steps"]], [0] * 6)
+        self.assertEqual([step["exitCode"] for step in stale["steps"]], [0] * 7)
         retry = self.run_author_fixture(checkout)
         self.assertEqual(retry["exitCode"], 0)
         self.assertIn("--no-incremental", retry["steps"][0]["command"])
@@ -321,7 +329,8 @@ class AgentCheckTests(unittest.TestCase):
         receipt = self.run_author_fixture(self.make_author_checkout(), "--test", "backend", "NoMatch")
         self.assertEqual(receipt["exitCode"], 1)
         self.assertEqual(receipt["steps"][1]["matchedTests"], 0)
-        self.assertEqual([step["matchedTests"] for step in receipt["steps"][2:-1]], [2] * 4)
+        guards = [step for step in receipt["steps"][2:] if step["name"] == "test"]
+        self.assertEqual([step["matchedTests"] for step in guards], [2] * 4)
 
     def test_author_withholds_success_when_inputs_change_and_rebuilds_on_retry(self):
         checkout = self.make_author_checkout()
@@ -793,10 +802,104 @@ class AgentCheckTests(unittest.TestCase):
         project_config = (SCRIPT.parent.parent / ".agent-studio/project.yml").read_text()
         test_section = project_config.split("  test:\n", 1)[1].split("  lint:\n", 1)[0]
         projects = re.findall(r"(?m)^    - dotnet test (\S+) --no-build", test_section)
+        # After the split of backend.Tests (AGT-4750) its guards run in its Guards project only.
+        guards = [project for project in projects if re.fullmatch(r"backend\.Tests/Guards/[^/]+\.csproj", project)]
+        guardless = {agent_check.OTHER_PROJECTS[name] for name in agent_check.GUARDLESS_PROJECTS}
+        expected = []
+        for project in (project for project in projects if project not in guardless):
+            listed = guards if guards and project.startswith("backend.Tests/") else [project]
+            expected.extend(listed if listed[0] not in expected else [])
         _, commands = agent_check.check_commands(agent_check.parse_check(["guards"]))
-        self.assertEqual([command[2] for command in commands], projects)
+        self.assertEqual([command[2] for command in commands], expected)
         guard_filter = "(Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard)"
-        self.assertEqual([command[-1] for command in commands], [guard_filter] * len(projects))
+        self.assertEqual([command[-1] for command in commands], [guard_filter] * len(expected))
+
+    def split_checkout(self):
+        """A checkout with backend.Tests split into an area, Guards and Support (AGT-4750)."""
+        checkout = self.results / "split"
+        for name, source in (("Runner", "public sealed class LeaseTests { }"),
+                             ("Guards", "internal sealed partial class LayerTests { }"),
+                             ("Support", "public static class Builders { }")):
+            folder = checkout / "backend.Tests" / name
+            (folder / "obj").mkdir(parents=True)
+            (folder / f"OrchestratorApi.{name}.Tests.csproj").write_text("<Project />")
+            (folder / "obj" / "Stale.csproj").write_text("<Project />")
+            (folder / f"{name}.cs").write_text(f"namespace AgentStudio.Tests;\n{source}\n")
+        return checkout
+
+    def test_split_backend_projects_get_area_aliases_and_guards_run_in_the_guards_project(self):
+        checkout = self.split_checkout()
+        with patch.object(agent_check, "ROOT", checkout):
+            aliases = agent_check.project_aliases()
+            self.assertEqual([str(project) for project in aliases["backend"]], [
+                "backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj",
+                "backend.Tests/Runner/OrchestratorApi.Runner.Tests.csproj",
+                "backend.Tests/Support/OrchestratorApi.Support.Tests.csproj",
+            ])
+            self.assertEqual(aliases["backend-runner"], [Path("backend.Tests/Runner/OrchestratorApi.Runner.Tests.csproj")])
+            _, guards = agent_check.check_commands(agent_check.parse_check(["guards"]))
+            self.assertEqual([command[2] for command in guards], [
+                "backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj",
+                *(path for name, path in agent_check.OTHER_PROJECTS.items() if name not in agent_check.GUARDLESS_PROJECTS)])
+
+            # Without the solution filter every backend project runs on its own;
+            # with it one parallel run replaces them.
+            _, separate = agent_check.check_commands(agent_check.parse_check(["test", "LeaseTests", "--project", "backend"]))
+            self.assertEqual(len(separate), 3)
+            (checkout / agent_check.BACKEND_SOLUTION_FILTER).write_text("{}")
+            seconds, combined = agent_check.check_commands(agent_check.parse_check(["test", "LeaseTests", "--project", "backend"]))
+            self.assertEqual([command[2] for command in combined], ["backend.Tests/OrchestratorApi.Tests.slnf"])
+            self.assertEqual(seconds, 900)
+            _, everything = agent_check.check_commands(agent_check.parse_check(["test", "LeaseTests"]))
+            self.assertEqual([command[2] for command in everything],
+                             ["backend.Tests/OrchestratorApi.Tests.slnf", *agent_check.OTHER_PROJECTS.values()])
+
+            self.assertEqual(agent_check.declaring_project(aliases["backend"], "AgentStudio.Tests.LayerTests"),
+                             Path("backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj"))
+            with self.assertRaisesRegex(ValueError, "declared in 0 of these projects"):
+                agent_check.declaring_project(aliases["backend"], "MissingTests")
+
+            # Shared module sources need no focused test class.
+            self.assertEqual(agent_check.shared_test_sources(), set())
+            (checkout / "backend.Tests/Directory.Build.props").write_text(
+                '<Project><ItemGroup><Compile Include="$(MSBuildThisFileDirectory)Module\\BackendTestModule.cs" '
+                'Link="Module\\BackendTestModule.cs" /></ItemGroup></Project>')
+            self.assertEqual(agent_check.shared_test_sources(), {Path("backend.Tests/Module/BackendTestModule.cs")})
+
+    def test_scope_reads_references_of_directory_build_files(self):
+        checkout = self.results / "scope"
+        for path, text in {
+            "Directory.Build.props": "<Project><PropertyGroup><Version>1</Version></PropertyGroup></Project>",
+            "backend.Tests/Directory.Build.props": (
+                "<Project><Import Project=\"$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', "
+                "'$(MSBuildThisFileDirectory)../'))\" /><ItemGroup><ProjectReference "
+                "Include=\"$(MSBuildThisFileDirectory)../backend/Backend.csproj\" /></ItemGroup></Project>"),
+            "backend.Tests/Runner/Runner.Tests.csproj": "<Project />",
+            "backend/Backend.csproj": "<Project />",
+            "unrelated/Unrelated.csproj": "<Project />",
+        }.items():
+            (checkout / path).parent.mkdir(parents=True, exist_ok=True)
+            (checkout / path).write_text(text)
+        projects = {Path("backend.Tests/Runner/Runner.Tests.csproj"), Path("backend/Backend.csproj"),
+                    Path("unrelated/Unrelated.csproj")}
+        cwd = os.getcwd()
+        os.chdir(checkout)
+        try:
+            affected, references = agent_check.scope.affected_projects("", projects, set(), {Path("backend/Backend.csproj")})
+            self.assertEqual(references[Path("backend.Tests/Runner/Runner.Tests.csproj")], {Path("backend/Backend.csproj")})
+            self.assertEqual(affected, {Path("backend/Backend.csproj"), Path("backend.Tests/Runner/Runner.Tests.csproj")})
+            # A shared source of a Directory.Build file roots every project below it.
+            (checkout / "backend.Tests/Directory.Build.props").write_text(
+                "<Project><ItemGroup><Compile Include=\"$(MSBuildThisFileDirectory)Module/Init.cs\" />"
+                "</ItemGroup></Project>")
+            affected, _ = agent_check.scope.affected_projects("", projects, {Path("backend.Tests/Module/Init.cs")}, set())
+            self.assertEqual(affected, {Path("backend.Tests/Runner/Runner.Tests.csproj")})
+            # Any other import in a Directory.Build file needs the full solution.
+            (checkout / "backend.Tests/Directory.Build.props").write_text(
+                "<Project><Import Project=\"shared.props\" /></Project>")
+            self.assertIsNone(agent_check.scope.affected_projects("", projects, set(), set()))
+        finally:
+            os.chdir(cwd)
 
     def test_frontend_specs_forward_paths_to_the_existing_scripts(self):
         cases = [

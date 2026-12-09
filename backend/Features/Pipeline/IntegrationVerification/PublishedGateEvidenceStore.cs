@@ -14,6 +14,8 @@ namespace AgentStudio.Pipeline;
 /// <param name="GateVerdict">The gate verdict; only <see cref="BuildTestGateVerdict.Ok"/> is recorded or read.</param>
 /// <param name="GateReason">The verdict line the source card recorded.</param>
 /// <param name="PublishedSha">The published branch tip that carried the tree when it was recorded.</param>
+/// <param name="RecordedAtUtc">When the push recorded the gate. For a backfilled entry, when the gate
+/// receipt was written (AGT-4744), so the per-branch bound orders it among the pushed entries.</param>
 /// <param name="Backfilled">AGT-3747: added later from the source card's own gate receipt, not by its push.</param>
 /// <param name="GateLog">For a backfilled entry, the source card's gate receipt the entry was read from.</param>
 public sealed record PublishedGateEvidence(
@@ -84,6 +86,8 @@ public static class PublishedGateEvidenceStore
     /// the branch and gate step are refused. AGT-3756: entries are keyed by
     /// published SHA and gate step, not by tree or card, so each publication of
     /// a card keeps its own entry. The newest entries per branch are kept.
+    /// AGT-4744: an entry older than every kept entry of a full branch is
+    /// refused without a write; storing it would drop it again at once.
     /// </summary>
     public static bool Append(string projectFolder, PublishedGateEvidence record)
     {
@@ -94,6 +98,7 @@ public static class PublishedGateEvidenceStore
             var records = Read(projectFolder);
             if (records.Any(existing => SamePublication(existing, record))) return false;
             var kept = Bound(records.Append(record));
+            if (!kept.Contains(record)) return false;
             var path = Path.Combine(projectFolder, FileName);
             var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
             try

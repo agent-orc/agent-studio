@@ -921,7 +921,12 @@ public class TaskRunnerPromptTests
         Assert.Contains("sourceTaskKeys", framing);
         Assert.Contains("results/deliverables.md", framing);
         Assert.Contains("status.md", framing);
+        Assert.Contains("docs/app/templates/article-document-v3.html", framing);
+        Assert.Contains("docs/app/templates/article-document-v3-example.html", framing);
         Assert.Contains("docs/app/templates/article-document-v2.html", framing);
+        Assert.Contains("header band", framing);
+        Assert.Contains("key figures", framing);
+        Assert.Contains("no web fonts", framing);
         Assert.Contains("docs/operations/haertung-verteilte-ausfuehrung/index.html", framing);
         Assert.Contains("plain nouns", framing);
         Assert.Contains("light and dark themes", framing);
@@ -941,6 +946,19 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    public void RenderModeFraming_Concept_StatesTheSmallStoryRuleWithItsThreshold()
+    {
+        var framing = Prompts().RenderModeFraming("concept", allowWebAccess: false);
+
+        Assert.Equal(5, AgentStudio.Pipeline.ConceptSmallStoryContract.MaxCards);
+        Assert.Contains("single UI wish that needs at most five cards and has no open decision", framing);
+        Assert.Contains(AgentStudio.Pipeline.ConceptSmallStoryContract.DeclarationRelativePath, framing);
+        Assert.Contains($"records \"{AgentStudio.Pipeline.ConceptSmallStoryContract.Reason}\"", framing);
+        Assert.Contains("creates the cards as children of this card", framing);
+        Assert.Contains("create no `docs/` directory", framing);
+    }
+
+    [Fact]
     public void RenderDossierMaintenanceFraming_CarriesTargetsAndAppendOnlyContract()
     {
         var framing = Prompts().RenderDossierMaintenanceFraming(
@@ -955,6 +973,7 @@ public class TaskRunnerPromptTests
         Assert.Contains(DossierImplementationContract.LogStartMarker, framing);
         Assert.Contains("append-only", framing);
         Assert.Contains("YYYY-MM-DD", framing);
+        Assert.Contains("Do not restyle the page in this update", framing);
         Assert.DoesNotContain('\u2014', framing);
     }
 

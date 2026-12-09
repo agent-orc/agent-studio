@@ -60,6 +60,14 @@ public sealed record CheckoutReadProbeResponse(string Token);
 /// Exact fenced authority retained by a runner while the Task Server was
 /// unavailable. Registration reports only attempts whose process generation or
 /// durable terminal handoff is still positively present on the runner host.
+/// <para>
+/// AGT-4805: <see cref="WorkerRelease"/> names the release of the detached
+/// worker process the reporting instance adopted. A worker handed off by an
+/// earlier daemon generation can run an older release than the daemon that
+/// reports it. Studio records it on the lease together with the adopting
+/// instance, so the runtime compatibility cohort resolves the worker by its
+/// own release. Null when the reporter does not know the worker release.
+/// </para>
 /// </summary>
 public sealed record RunnerActiveAttempt(
     string Kind,
@@ -68,7 +76,8 @@ public sealed record RunnerActiveAttempt(
     string LeaseId,
     long Fence,
     long AuthorityEpoch = 0,
-    string? LeaseInstanceId = null);
+    string? LeaseInstanceId = null,
+    RunnerReleaseIdentityDto? WorkerRelease = null);
 
 public sealed record RunnerAttemptAdoption(
     string Kind,

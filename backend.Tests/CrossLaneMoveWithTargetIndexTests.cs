@@ -160,12 +160,78 @@ public class CrossLaneMoveWithTargetIndexTests : IDisposable
         Assert.Equal(10, orders["alpha"]);
     }
 
-    private void WriteJob(string state, string slug, int order)
+    [Fact]
+    public async Task MoveAsync_AddressedByCardKey_PinsCrossLaneDropAtChosenSlot()
+    {
+        // AGT-4775: studio-op addresses cards by key. The move resolved the
+        // key, but the slot write matched lane rows by card id only, so it
+        // returned false and the card kept its old order (the Backlog round
+        // trip that left two cards at positions 24 and 25).
+        WriteJob(TaskStates.Ready, "alpha", order: 1, key: "XL-1");
+        WriteJob(TaskStates.Ready, "beta", order: 2, key: "XL-2");
+        WriteJob(TaskStates.Backlog, "delta", order: 999, key: "XL-4");
+
+        var outcome = await BuildTransitionService().MoveAsync(
+            "XL-4", TaskStates.Ready, _watchPath, CancellationToken.None, targetIndex: 0);
+
+        Assert.Equal(MoveJobStatus.Success, outcome.Status);
+        var orders = ReadOrders(TaskStates.Ready);
+        Assert.Equal(1, orders["delta"]);
+        Assert.True(orders["delta"] < orders["alpha"]);
+    }
+
+    [Fact]
+    public void SetOrderInLane_AddressedByCardKey_PlacesTheCard()
+    {
+        WriteJob(TaskStates.Ready, "alpha", order: 1, key: "XL-1");
+        WriteJob(TaskStates.Ready, "delta", order: 2, key: "XL-4");
+
+        Assert.True(BuildMachine().SetOrderInLane("XL-4", _watchPath, targetIndex: 0));
+
+        var orders = ReadOrders(TaskStates.Ready);
+        Assert.True(orders["delta"] < orders["alpha"]);
+    }
+
+    [Fact]
+    public void PromoteToReadyTop_AddressedByCardKey_PutsTheReadyCardFirstOnce()
+    {
+        // The move-to-top route passes the route value through. With a key,
+        // the target used to match neither filter and was written twice.
+        WriteJob(TaskStates.Ready, "alpha", order: 10, key: "XL-1");
+        WriteJob(TaskStates.Ready, "beta", order: 20, key: "XL-2");
+        WriteJob(TaskStates.Ready, "delta", order: 30, key: "XL-4");
+
+        Assert.Equal(1, BuildMachine().PromoteToReadyTop("XL-4", _watchPath));
+
+        var orders = ReadOrders(TaskStates.Ready);
+        Assert.True(orders["delta"] < orders["alpha"]);
+        Assert.True(orders["alpha"] < orders["beta"]);
+    }
+
+    [Fact]
+    public void ReorderJobs_AcceptsCardKeys()
+    {
+        WriteJob(TaskStates.Ready, "alpha", order: 1, key: "XL-1");
+        WriteJob(TaskStates.Ready, "beta", order: 2, key: "XL-2");
+
+        Assert.True(BuildMachine().ReorderJobs(
+        [
+            new TaskOrderItem { JobId = "XL-2", WatchPath = _watchPath },
+            new TaskOrderItem { JobId = "XL-1", WatchPath = _watchPath },
+        ]));
+
+        var orders = ReadOrders(TaskStates.Ready);
+        Assert.Equal(1, orders["beta"]);
+        Assert.Equal(2, orders["alpha"]);
+    }
+
+    private void WriteJob(string state, string slug, int order, string? key = null)
     {
         var dir = Path.Combine(_watchPath, state, slug);
         Directory.CreateDirectory(dir);
+        var keyField = key is null ? "" : $",\"key\":\"{key}\"";
         File.WriteAllText(Path.Combine(dir, "task.json"),
-            $"{{\"id\":\"{slug}\",\"title\":\"{slug}\",\"state\":\"{state}\",\"order\":{order},\"agent\":\"copilot\"}}");
+            $"{{\"id\":\"{slug}\"{keyField},\"title\":\"{slug}\",\"state\":\"{state}\",\"order\":{order},\"agent\":\"copilot\"}}");
     }
 
     private Dictionary<string, int> ReadOrders(string state)

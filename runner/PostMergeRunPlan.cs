@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -7,6 +9,14 @@ public sealed record PostMergeWindowDecision(bool Close, string Reason);
 /// <summary>Pure T3 admission and command selection for one fetched develop tip.</summary>
 public static class PostMergeRunPlan
 {
+    private const string ChecksPath = RuntimeAssetContracts.MergeWindowChecksPath;
+    private static readonly JsonSerializerOptions ChecksJson = new(JsonSerializerDefaults.Web)
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+    };
+
+    private sealed record Check(string[] Paths, string[] Suites);
+
     public const int DefaultMaxMerges = 6;
     public static readonly TimeSpan DefaultWindow = TimeSpan.FromMinutes(30);
 
@@ -31,6 +41,47 @@ public static class PostMergeRunPlan
 
     public static IReadOnlyList<string> Build(ProjectExecutionDefinition definition,
         string kind, IReadOnlyList<string> changedPaths, string? windowSuites = null)
+        => Plan(definition, kind, changedPaths, windowSuites, []).Commands;
+
+    internal static IReadOnlyList<ProjectTestSuite> ReadChecks(string checkout,
+        ProjectExecutionDefinition definition, IReadOnlyList<string> changedPaths)
+    {
+        var path = Path.Combine(checkout, ChecksPath);
+        Check[] checks;
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path),
+                new JsonDocumentOptions { AllowDuplicateProperties = false });
+            RuntimeAssetContracts.MergeWindowChecks.ValidateJsonObject(document.RootElement, "checks");
+            checks = document.RootElement.TryGetProperty("checks", out var rows)
+                && rows.ValueKind == JsonValueKind.Array
+                ? rows.Deserialize<Check[]>(ChecksJson)!
+                : throw new InvalidDataException($"{ChecksPath} requires a checks array.");
+        }
+        catch (FileNotFoundException) { return []; }
+        catch (DirectoryNotFoundException) { return []; }
+
+        var suites = definition.TestSuites.Where(suite => suite.Category is
+            ProjectTestSuiteCategories.Routine or ProjectTestSuiteCategories.MergeWindow)
+            .ToDictionary(suite => suite.Id, StringComparer.Ordinal);
+        var selected = new List<ProjectTestSuite>();
+        foreach (var check in checks)
+        {
+            if (check?.Paths is not { Length: > 0 } paths || paths.Any(path => string.IsNullOrWhiteSpace(path)
+                    || path.StartsWith('/') || path.Contains('\\') || path.Split('/').Contains(".."))
+                || check.Suites is not { Length: > 0 } ids
+                || ids.Any(id => id is null || !suites.ContainsKey(id)))
+                throw new InvalidDataException($"{ChecksPath} requires safe paths and declared routine or merge-window suite IDs.");
+
+            if (changedPaths.Any(changed => paths.Any(prefix => ProjectTestSelectionPolicy.Matches(changed, prefix))))
+                selected.AddRange(ids.Select(id => suites[id]));
+        }
+        return selected.DistinctBy(suite => suite.Id).ToArray();
+    }
+
+    internal static (IReadOnlyList<string> Commands, ReviewSuiteSelectionDto Selection) Plan(
+        ProjectExecutionDefinition definition, string kind, IReadOnlyList<string> changedPaths, string? windowSuites,
+        IReadOnlyList<ProjectTestSuite> checks)
     {
         var full = kind == "nightly" || windowSuites == PostMergeWindowSuiteModes.Routine;
         var selection = ProjectTestSelectionPolicy.Select(definition, changedPaths, full);
@@ -41,6 +92,8 @@ public static class PostMergeRunPlan
             commands.Add(definition.Commands.Prepare);
         if (!selection.Full) commands.AddRange(selection.Prepare);
         commands.AddRange(selection.Build.Select(index => definition.Commands.Build[index]));
+        // Run checks against the pinned tree before an unrelated failure can end the window.
+        commands.AddRange(checks.Select(suite => suite.Command));
         commands.AddRange(selection.Lint.Select(index => definition.Commands.Lint[index]));
         var routine = Suites(definition, ProjectTestSuiteCategories.Routine);
         if (selection.Full && kind != "nightly")
@@ -49,7 +102,11 @@ public static class PostMergeRunPlan
             commands.Add("echo 'No routine test suites are configured' >&2; exit 2");
         else commands.AddRange(routine.Where(suite => selection.Suites.Contains(suite.Id)).Select(suite => suite.Command));
         if (selection.Full) commands.AddRange(definition.Commands.Test);
-        return commands.Distinct(StringComparer.Ordinal).ToArray();
+        var checkedIds = checks.Select(suite => suite.Id).ToArray();
+        IReadOnlyList<string> reasons = checks.Count == 0 ? selection.Reasons
+            : [.. selection.Reasons, $"Changed paths select merge-window checks: {string.Join(", ", checkedIds)}."];
+        return (commands.Distinct(StringComparer.Ordinal).ToArray(),
+            new(checkedIds.Union(selection.Suites).ToArray(), selection.OmittedSuites.Except(checkedIds).ToArray(), reasons));
     }
 
     private static IReadOnlyList<ProjectTestSuite> Suites(ProjectExecutionDefinition definition, string category)

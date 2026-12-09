@@ -43,8 +43,21 @@ public sealed class PostWorkDaemonTests : IDisposable
         Assert.Equal("2g", argv[argv.ToList().IndexOf("--memory") + 1]);
         Assert.Equal("none", argv[argv.ToList().IndexOf("--network") + 1]);
         Assert.Contains("agent-studio.post-work.attempt=pwa_1", argv);
+        Assert.Contains("GIT_ALLOW_PROTOCOL=file", argv);
         Assert.DoesNotContain(argv, item => item.Contains("docker.sock", StringComparison.Ordinal));
         Assert.Equal(["registry/post@sha256:abc", "npm", "run", "lint"], argv.TakeLast(4));
+    }
+
+    [Fact]
+    public async Task Process_step_cannot_use_git_https_transport()
+    {
+        Directory.CreateDirectory(_root);
+        var result = await new ProcessPostWorkStepExecutor(_ => { }).RunAsync(Lease(),
+            new PostWorkStep("source", "git", ["ls-remote", "https://example.invalid/owner/repo.git"], 10),
+            _root, default);
+
+        Assert.Equal(128, result.ExitCode);
+        Assert.Contains("transport 'https' not allowed", result.OutputTail, StringComparison.Ordinal);
     }
 
     [Theory]

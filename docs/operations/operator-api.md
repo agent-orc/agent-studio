@@ -28,11 +28,16 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 | Continue round from the card's result ref | `studio-op continue <card> --prompt-file <file>` |
 | Lane moves and acceptance | `studio-op move <card> <lane>`, `studio-op accept <card>` (green evidence and no open decision, OA-D5) |
 | Create cards in Ready, repair titles | `studio-op create --ready`, `studio-op title` |
-| Review step models of all projects | `studio-op routing set-step ... --all` |
+| One card's run and review attempts, park, brief, delete a draft, summary | `studio-op attempts`, `studio-op park --reason`, `studio-op unpark`, `studio-op brief [--file]`, `studio-op delete --yes`, `studio-op summary` ([single-card operations](setup/studio-op.md#single-card-operations)) |
+| Pin the route of cards that are not running, append a prompt section | `studio-op route <cli> <model> <level> <card>...`, `studio-op prompt append <card>... --file <section.md>` |
+| Set or undo review step models per project and category | `studio-op routing set-step --project <project> --match <regex> --cli <cli> --model <model> --thinking <level>`, `studio-op routing undo <id> --project <project>` |
+| Prefer one provider for new and waiting cards | `studio-op routing prefer claude --until <time\|N%>`, `studio-op routing prefer --off` |
 | Quota and fallback | `studio-op capacity`, `studio-op routing` |
+| Why Ready cards are not claimed, recent claim decisions | `studio-op queue`, `studio-op claims --runner <name> --since 15m` |
+| Runner slots, load gate, threshold and model acceptance | `studio-op hosts`, `studio-op host set <runner> --load-threshold <x>`, `studio-op host reprobe <runner> --cli <name>` |
 | Check before restart or deploy, server-first plan | `studio-op preflight restart\|deploy`, `studio-op deploy plan` |
 | Write down why | `studio-op log append`, `studio-op log` |
-| Know what it may do | `studio-op auth status` |
+| Know what it may do and what waits for the Owner | `studio-op auth status` |
 
 Both watch modes use a local lock and the server's watcher lease. See the
 [decision watcher](setup/studio-op.md#decision-watcher) for resume options.
@@ -41,9 +46,28 @@ Card writes take the attention lease and send `If-Match` as described below.
 `studio-op move` refuses the accepted lanes. `studio-op accept <card>` reads the
 card and its fresh review projection at `GET /api/tasks/{id}/review-projection`
 before requesting completion. Red, missing or disputed evidence, decision
-cards and open decisions return `accept-refused` with exit 4. A missing card
-returns exit 3. Studio enforces its completion checks on the move. See the
+cards and open decisions return `accept-refused` with exit 7. A missing card
+returns exit 5. Studio enforces its completion checks on the move. See the
 [CLI exit codes](setup/studio-op.md#exit-codes) for other outcomes.
+
+## Access and confirmation levels
+
+Owner decision 06.12.2026 (AGT-4747): an API token with a role is enough; the
+role decides what is possible, and the Owner's confirmation level per
+catalogued operation (`free`, `click`, `second-factor`) decides what waits.
+The full contract, defaults and refusals are in the
+[security overview](security/overview.md#operator-access-by-token-role-and-confirmation-level-owner-decision-06122026).
+
+| Route | Answer |
+|---|---|
+| `GET /api/operator/access` (`workspace.read`) | The caller: `actor`, `kind` (`api-token`, `operator-session`, `user`, `local`), `delegatedBy`, `roles` (`role`, `scope`, `project`), `levels` (`operation`, `title`, `tier`, `level`, `defaultLevel`, `changeable`, `floor`, `refusedToOperatorSessions`, `changedAt`, `changedBy`) and `switch`. |
+| `GET /api/operator/approvals/{id}` (`workspace.read`) | The caller's own approval request: `id`, `operation`, `level`, `state` (`pending`, `approved`, `rejected`, `used`, `expired`, `cancelled`), `link`, `requestedAt`, `expiresAt`, `decidedBy`, `decidedAt`, `decisionNote`, `approvalExpiresAt`. Another principal's id answers 404 `approval-not-found`; a human session 403 `operator-principal-required`. |
+
+A request at `click` or `second-factor` answers 403 `approval-required` with
+`approvalId`, `operation`, `tier`, `level`, `levelSwitch` and the absolute
+confirmation `link`. Repeat the exact request (method, path, query and body)
+with `X-Operator-Approval: <approvalId>` once the approval's state is
+`approved`; `studio-op --wait` does both.
 
 ## Capacity
 
@@ -151,6 +175,12 @@ Each `fleet` and `projects[]` row also carries four admission fields:
 - `lastProgressAt`: the latest claim progress on the row's hosts, or null.
 - `allocations[]`: per runner `runnerId`, `bootstrapSlots`, `configuredSlots`,
   `adoptedSlots` and `state` (`adopted` or `pending adoption`).
+- `runners[]` (AGT-4780): per runner on the row's hosts `runnerId`,
+  `runnerName`, `totalSlots`, `usedSlots`, `freeSlots` and `admissibleSlots`.
+- `projectLimit` (AGT-4780, project rows only): `used`, `limit` and `cards`,
+  the readable Progress cards that count against the project concurrency
+  limit. `limit` is null when the project has no project limit, which is the
+  case for every project that is not class-placed.
 
 Used slots on a shared physical host include every coding role on that host,
 draining peers included. A class-routed project row is bounded by both its
@@ -201,6 +231,133 @@ an in-scope review claim follows the matching receipt. Otherwise it reports
 is retained in memory for up to 24 hours, subject to the evidence count bounds.
 Persisted watcher and checkout-recovery receipts can still appear after a
 server restart with an unconfirmed claim outcome.
+
+## Claim decisions
+
+`GET /api/operator/claim-decisions[?runner=<name or id>][&card=<key>][&sinceSeconds=<n>][&limit=<n>]`
+(AGT-4780) lists the recent decisions the remote claim took, oldest first, so
+nobody reads the API log for them. It needs `project.read` (declared in
+`RoutePermissionCatalog`) and leaves out decisions about cards of projects the
+caller cannot read.
+
+Each item has `kind`, `runnerId`, `runnerName`, `project`, `taskKey`, `code`,
+`reason`, `firstAtUtc`, `lastAtUtc` and `count`:
+
+- `claimed`: the runner claimed the card.
+- `rejected`: the claim skipped the card with a refusal `code` and `reason`,
+  the same values the card's `remoteDispatchRejection` records (for example
+  `completion-pending`, `earlier-run-still-leased`, `host-capability-missing`,
+  `quota-admission`, `project-concurrency-full`, `parallel-conflict`).
+- `lease-refused`: the scan chose the card and the lease authority refused the
+  lease (`completion-pending` or `lease-acquire-refused`).
+- `starvation`: a fleet-wide summary of the starvation watchdog, written when
+  it emits its `remote-ready-starvation` warning. `runnerId`, `runnerName`,
+  `project` and `taskKey` are null; `waitingTasks`, `availableSlots` and
+  `causes[]` (`project`, `taskKey`, `cause`) carry the summary, and `reason`
+  the operator action if any. `starvation-recovered` follows when it clears.
+
+Identical repeats coalesce into one item: a card refused every 7 seconds for
+7 minutes is one item with `count` 60 between `firstAtUtc` and `lastAtUtc`.
+`runner` keeps that runner's items and the fleet summaries; `card` keeps the
+card's items and the summaries naming it; `sinceSeconds` keeps items whose
+`lastAtUtc` is in the window; `limit` (1 to 2000, default 200) keeps the
+newest items and sets `truncated`. The response also carries `observedAtUtc`,
+`retentionMinutes` and `capacityPerRunner`.
+
+The record is in memory and bounded: per runner at most 500 distinct items and
+nothing older than 60 minutes, at most 64 runners. A restart starts it empty.
+
+## Runner hosts
+
+`GET /api/operator/hosts` (AGT-4781) lists every runner role the Studio
+registry knows, with the facts `/api/clients` and the coding capacity read do
+not carry. It needs `workspace.operate`, declared in `RoutePermissionCatalog`
+like the rest of the installation-wide runner facts. The answer is
+`{ observedAtUtc, runners[] }`; each runner has:
+
+- `runnerId`, `name`, `hostId`, `kind` (`coding`, `review`, `gate`,
+  `integration`, `post` or `runner`, from its advertised capabilities),
+  `instanceId`, `runnerVersion`, `registeredAt` and `lastSeenAt` of the
+  current instance;
+- `activeSlots` from the last heartbeat and `roleMaxParallelism`, the role
+  ceiling the runner adopted;
+- `centralClaimMaxLoadPerCore`, the runner record's threshold, or null;
+- `loadGate`: `state` (`open`, `closed`, or null when the runner reports no
+  gate), `loadPerCore`, `threshold`, `thresholdSource` (`central` or
+  `bootstrap`), `since`, `sustainedSeconds` and `observedAt` of the heartbeat,
+  and `reason`, what closed a closed gate: `load`, `memory-available` or
+  `memory-pressure` (AGT-4234; null while open or from an older runner);
+- `acceptance[]`: `cli`, `model`, `status` (`ready`, `unavailable` or
+  `unknown`), `detail`, `probedAt` (when the runner's probe ran), `advertisedAt`
+  and `fresh`. A stale advertisement reads `unknown`; a provider refusal or
+  health drain Studio holds reads `unavailable`.
+
+The read is in memory: a restart lists runners again from their next
+registration and advertisement.
+
+### Central claim load threshold
+
+The claim load threshold is a field of the runner record beside the capacity
+targets. `PUT /api/clients/{id}/runner-capacity` takes
+`claimMaxLoadPerCore` (0.1 to 100) or `clearClaimMaxLoadPerCore: true`, alone
+or with the capacity fields, and answers the client summary with
+`runnerClaimMaxLoadPerCore` and `runnerClaimMaxLoadPerCoreUpdatedAt`.
+`GET /api/clients/{id}/runner-capacity` and `GET /api/clients` return the same
+fields. A threshold-only write leaves the capacity revision unchanged. The
+route keeps the permission of the slots, `workspace.settings.write`; it is not
+an operator-session operation.
+
+Every legacy claim poll answer (`POST /api/runner/claim`) and every capability
+advertisement answer (`PUT /api/v1/runners/{id}/capabilities`) carries
+`claimLoadThreshold: { maxLoadPerCore }`. A null value means the record has no
+central value and the runner uses its bootstrap
+`RUNNER_CLAIM_MAX_LOAD_PER_CORE`. An answer without the object, from an older
+server or the standalone Task Server, leaves the runner's current value. The
+runner reports the threshold it applies, with `thresholdSource`, in its
+heartbeat's `claimLoadGate`.
+
+### Re-probe one capability
+
+`POST /api/clients/{id}/capabilities/reprobe` with `{ "capability": "<key>" }`
+queues a re-probe of one capability of a runner identity, the request the
+Execution Hosts page sends through `/api/v1/management/remote-hosts/{id}/capabilities/reprobe`.
+Bearer credentials do not reach the `/api/v1/` plane, so `studio-op host
+reprobe` uses this route. It is the `host.inspect` operation (T0) of an operator
+session. The key must be one the runner registered or one that claims withhold
+from it; the runner refreshes it on its next claim answer. Answers: 202,
+400 `invalid-capability` or `unknown-capability`, 404 `runner-not-registered`,
+429 `reprobe-queue-full`.
+
+## Ready queue order
+
+`GET /api/tasks/ready-queue[?project=<name>]` lists Ready cards in the order
+the remote claim scan offers them (AGT-4775). It needs `project.read` and lists
+only visible projects. It reads the workspace index that the claim reads and
+plans or records nothing. Within a project, the cards follow the project's
+Ready sort strategy: cards with an `order` value come first by that value,
+then unplaced cards (`order` 999) with the newest lane entry first. A
+`dispatch.mode: live` project follows the dispatch plan's rule instead,
+which places urgent unplaced cards before other unplaced cards. Across projects,
+the cards interleave by their rank in their own project, so every project's
+head comes before any project's second card.
+
+Each item has `position` (1-based, overall), `projectPosition`, `key`, `id`,
+`project`, `watchPath`, `order`, `enteredLaneAt`, `cliType`, `model`,
+`thinkingLevel` and `waitingForEngineDecision`. The claim then skips cards that
+are not eligible for the asking runner, for example because of an open
+dependency, a missing assignment or a quota wait. Those cards keep their
+position.
+
+The board (`GET /api/tasks/grouped`) shows each project's Ready lane one
+project after the other in alphabetical order. A card can therefore be first
+in its project and still appear far down a board list that spans projects.
+
+To change the order, `POST /api/tasks/reorder` with
+`{ "jobs": [{ "jobId": "<id or key>", "watchPath": "<path>" }, ...] }` writes
+`order` 1..N in the given sequence. This is the call a drag and drop within a
+board lane sends. A move with `targetIndex` applies the slot only when the lane
+changes. The move routes, `move-to-top` and the reorder accept a card key or
+its `id`.
 
 ## Attention
 
@@ -292,6 +449,13 @@ ends an operator lease and appends a `handoff` entry to the log. An operator
 cannot replace another actor's active lease.
 Operator API tokens use the single-card move route; the batch move route
 cannot carry a separate revision for each card and refuses API tokens.
+
+`POST /api/tasks/{id}/park` with `{ "reason" }` holds a card out of dispatch
+in its lane, and `POST /api/tasks/{id}/unpark` releases it (AGT-4782). Both are
+card writes under the attention lease; an operator session uses them as
+`card.requeue` (T1, `free` by default). A park of a card with a live run
+returns 409 `run-live`. The contract is in
+[Operator park](../system/domains/tasks.md#operator-park).
 
 ## Decide one delivery from Needs you
 

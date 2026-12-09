@@ -261,6 +261,33 @@ public sealed class RunnerSlotWiringTests : IDisposable
     }
 
     [Fact]
+    public void RenderPrompt_Places_rules_after_the_card_summary_and_brief()
+    {
+        const string brief = "## Summary\n\nExplain the change.\n\nImplement the task.";
+        var (runner, _) = BuildRunner();
+        var folder = Path.Combine(_watchPath, TaskStates.Ready, "card-summary-rules");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "prompt.md"), brief);
+        var info = new TaskInfo
+        {
+            Id = "card-summary-rules", Title = "Task", FolderPath = folder,
+            Summary = "Explain the change.", Mode = TaskModes.Coding,
+        };
+        var service = new PromptEnrichmentService(
+            TokenTestServices.Pricing(), NullLogger<PromptEnrichmentService>.Instance);
+        var enrichment = service.Prepare(info, brief, null, launchCli: CliTypes.Codex);
+        var plan = new RunPlan(RuntimePromptService.RunnerFreshStart, new Dictionary<string, string?>(),
+            null, null, false, "start", null, null, false, false, false, null, null, false);
+
+        var launch = InvokeRenderPrompt(runner, plan, info, _repoRoot, enrichment);
+
+        Assert.StartsWith(brief, launch);
+        Assert.Contains("### Waiting for builds and tests", launch);
+        Assert.Contains("### Check your own diff before you deliver", launch);
+        Assert.Contains("### Waiting inside the tool script", launch);
+    }
+
+    [Fact]
     public void RenderPrompt_ForWorktreeRun_RewritesMainCheckoutPathsAndAddsContainmentNotice()
     {
         var (runner, _) = BuildRunner();

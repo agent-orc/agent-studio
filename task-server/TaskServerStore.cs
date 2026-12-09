@@ -810,13 +810,18 @@ public sealed partial class TaskServerStore
                     ORDER BY cursor DESC LIMIT 1),
                    (SELECT json_extract(payload_json, '$.text') FROM events
                     WHERE run_id = r.id AND kind = $statusKind AND json_valid(payload_json)
-                    ORDER BY cursor DESC LIMIT 1)
+                    ORDER BY cursor DESC LIMIT 1),
+                   r.result_sha, r.repository_id
               FROM runs r WHERE r.task_id = $task ORDER BY r.created_at, r.id;
             """, ("$task", taskId), ("$statusKind", StatusCommandRunSummary.EventKind));
         await using var reader = await runCommand.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            var run = ReadRun(reader);
+            var run = ReadRun(reader) with
+            {
+                ResultSha = reader.IsDBNull(11) ? null : reader.GetString(11),
+                RepositoryId = reader.IsDBNull(12) ? null : reader.GetString(12),
+            };
             var outcomePayload = reader.IsDBNull(9) ? null : reader.GetString(9);
             var decision = string.IsNullOrWhiteSpace(outcomePayload) ? null
                 : JsonSerializer.Deserialize<ExecutionOutcomeDecision>(outcomePayload, OutcomeJson);
@@ -1823,6 +1828,10 @@ public sealed partial class TaskServerStore
             }
             if (modelSelection is not null && configuredRoute.CleanContext)
                 modelSelection = modelSelection with { RequiresCleanContext = true };
+            var providerCapability = CapabilityProtocol.ProviderAuthentication(modelSelection?.Route.CliType ?? configuredRoute.Provider);
+            if (!capabilityAdmission.Required.Contains(providerCapability, StringComparer.Ordinal)
+                && await ReadCapabilityRowAsync(connection, transaction, request.RunnerId, providerCapability, ct) is not null)
+                capabilityAdmission = capabilityAdmission with { Required = [.. capabilityAdmission.Required, providerCapability] };
             var fence = Convert.ToInt64(await ScalarAsync(connection,
                 "SELECT last_fence FROM fence_counters WHERE task_id = $task;", ct, transaction, ("$task", task.TaskId))
                 ?? 0L, CultureInfo.InvariantCulture) + 1;
@@ -2113,6 +2122,16 @@ public sealed partial class TaskServerStore
             var lease = await ReadLeaseAsync(connection, transaction, runId, ct)
                 ?? throw new KeyNotFoundException("Run lease was not found.");
             ValidateLeaseReference(lease, request.RunnerId, request.InstanceId, request.LeaseId, request.Fence);
+            var definitionRefusal = ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(request.Outcome);
+            var cardDefinitionRefusal = ProjectDefinitionCompatibilityPolicy.ParksCardDefinitionRelease(request.Outcome);
+            if ((definitionRefusal || cardDefinitionRefusal) && lease.Status == "released"
+                && string.Equals((string?)await ScalarAsync(connection,
+                    "SELECT status FROM runs WHERE id = $run;", ct, transaction, ("$run", runId)),
+                    request.Outcome, StringComparison.Ordinal))
+            {
+                released = lease;
+                return;
+            }
             if (string.Equals(lease.Status, "completed", StringComparison.Ordinal))
             {
                 released = lease;
@@ -2133,6 +2152,10 @@ public sealed partial class TaskServerStore
             var infrastructureFailure = typedInfrastructureFailure && taskInProgress;
             var continuationBaseUnavailable = taskInProgress
                 && ContinuationBaseReasons.IsUnavailable(request.Outcome);
+            var incompatibleDefinition = taskInProgress && definitionRefusal;
+            // AGT-4822: a card-content fault parks at once and never enters
+            // runner_infrastructure_failures, the host's environment budget.
+            var invalidCardDefinition = taskInProgress && cardDefinitionRefusal;
             var diagnostic = (request.Detail ?? request.Outcome).Replace('\r', ' ').Replace('\n', ' ').Trim();
             if (diagnostic.Length > 1000) diagnostic = diagnostic[..1000];
             var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
@@ -2166,7 +2189,7 @@ public sealed partial class TaskServerStore
                 await ExecuteAsync(connection,
                     "DELETE FROM runner_infrastructure_failures WHERE task_id = $task;",
                     ct, transaction, ("$task", lease.TaskId));
-            var targetState = continuationBaseUnavailable || (infrastructureFailure
+            var targetState = incompatibleDefinition || invalidCardDefinition || continuationBaseUnavailable || (infrastructureFailure
                 && attempts >= Math.Clamp(_options.RunnerInfrastructureFailureBudget, 1, 20))
                 ? "5e-escalated" : "2-ready";
             await ExecuteAsync(connection, """
@@ -2214,7 +2237,34 @@ public sealed partial class TaskServerStore
                         recoveryHint = "Repair the runner environment or results ownership, then move the card to Ready.",
                     } : null,
                 }), ct);
-            if (continuationBaseUnavailable)
+            if (incompatibleDefinition)
+            {
+                var evidence = new
+                {
+                    reasonCode = ProjectDefinitionIssueText.Incompatibility,
+                    detail = diagnostic,
+                    recoveryHint = ProjectDefinitionIssueText.CompatibilityRecovery,
+                };
+                await AuditAsync(connection, transaction, actorId, request.Outcome, "task", lease.TaskId,
+                    JsonSerializer.Serialize(evidence), ct);
+                await AppendLifecycleEventAsync(connection, transaction, runId, lease.TaskId,
+                    request.Fence, "runner.project-definition.incompatible", evidence, ct);
+            }
+            else if (invalidCardDefinition)
+            {
+                var evidence = new
+                {
+                    category = ProjectDefinitionIssueText.CardDefinitionInvalid,
+                    reasonCode = ProjectDefinitionIssueText.CardDefinitionInvalid,
+                    detail = diagnostic,
+                    recoveryHint = ProjectDefinitionIssueText.CardDefinitionRecovery,
+                };
+                await AuditAsync(connection, transaction, actorId, request.Outcome, "task", lease.TaskId,
+                    JsonSerializer.Serialize(evidence), ct);
+                await AppendLifecycleEventAsync(connection, transaction, runId, lease.TaskId,
+                    request.Fence, "runner.card-definition.invalid", evidence, ct);
+            }
+            else if (continuationBaseUnavailable)
             {
                 var evidence = new
                 {
@@ -2418,6 +2468,7 @@ public sealed partial class TaskServerStore
             request.Outcome, ExecutionOutcomeKind.MechanicalFallback.ToString(),
             StringComparison.OrdinalIgnoreCase);
         var transientModelCapacity = request.OutcomeDecision?.Outcome == ExecutionOutcomeKind.TransientModelCapacity;
+        var providerSignInExpired = request.OutcomeDecision?.Outcome == ExecutionOutcomeKind.ProviderSignInExpired;
         if (mechanicalFallback
             && (request.OutcomeDecision?.Outcome != ExecutionOutcomeKind.MechanicalFallback
                 || request.SessionContinuation is not
@@ -2431,7 +2482,7 @@ public sealed partial class TaskServerStore
         var gateItems = NormalizeGateItems(request.GateItems);
         var needsInput = !string.IsNullOrWhiteSpace(request.NeedsInputMessage);
         var providerRejected = request.OutcomeDecision?.Outcome == ExecutionOutcomeKind.ProviderRejectedRequest;
-        var nextState = mechanicalFallback || transientModelCapacity ? "2-ready"
+        var nextState = mechanicalFallback || transientModelCapacity || providerSignInExpired ? "2-ready"
             : needsInput || providerRejected ? "5-human-review" : "4-auto-review";
         var effectiveSummary = request.Summary;
         if (mechanicalFallback)
@@ -2649,8 +2700,10 @@ public sealed partial class TaskServerStore
                 effectiveSummary = providerRecovery.EscalationReason;
             }
             // A claim with no spawn acknowledgement has not consumed its round.
-            // It remains first in order for the next admitted run.
-            await RequeueClaimedContinuationAsync(connection, transaction, runId, ct);
+            // Claude can reject authentication after spawn, before consuming the prompt.
+            // That failure returns even an acknowledged round to its original queue position.
+            await RequeueClaimedContinuationAsync(connection, transaction, runId, ct,
+                includeConsumed: providerSignInExpired);
             var waitingRound = Convert.ToInt64(await ScalarAsync(connection, """
                 SELECT count(*) FROM continuation_intents
                  WHERE task_id = $task AND status = 'queued';
@@ -2665,7 +2718,7 @@ public sealed partial class TaskServerStore
             var currentBriefVersion = FollowUpPromptDigest.Compute(currentBody);
             var olderBrief = !string.IsNullOrWhiteSpace(claimedBriefVersion)
                 && !string.Equals(claimedBriefVersion, currentBriefVersion, StringComparison.OrdinalIgnoreCase);
-            if (olderBrief && !transientModelCapacity)
+            if (olderBrief && !transientModelCapacity && !providerSignInExpired)
             {
                 nextState = "5e-escalated";
                 effectiveSummary = "Delivered against an older brief; choose accept, use as a starting point, or discard.";
@@ -2726,7 +2779,7 @@ public sealed partial class TaskServerStore
                 ("$repositoryUrl", resultHandoff?.Envelope.RepositoryUrl),
                 ("$resultRef", resultHandoff?.Envelope.ImmutableRemoteRef),
                 ("$bundleSha", resultHandoff?.Envelope.SourceBundleDigest));
-            if (olderBrief && !transientModelCapacity)
+            if (olderBrief && !transientModelCapacity && !providerSignInExpired)
                 await ExecuteAsync(connection, """
                     INSERT INTO older_brief_deliveries(
                         task_id, run_id, brief_version, current_brief_version,

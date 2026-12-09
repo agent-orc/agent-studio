@@ -45,13 +45,46 @@ public sealed class RedTestTriagePolicyTests
     }
 
     [Fact]
+    public void An_incident_that_holds_nothing_closes_after_two_standard_passes()
+    {
+        // AGT-4760: no quarantine and no stop, so no repair integration is required to close it.
+        var open = new RedTestTriageFacts("Test.Method", "backend-routine", RedTestCategory.Routine)
+        {
+            FirstResult = RedTestResult.Pass, IncidentOpen = true, EnvelopeCanary = RedTestResult.Pass,
+            LiftRuns = [new(RedTestResult.Fail, true, false), new(RedTestResult.Pass, true, false), new(RedTestResult.Pass, true, false)],
+        };
+        Assert.Contains(RedTestTriagePolicy.Decide(open).Decisions, d => d.Action == RedTestAction.ResolveIncident);
+        Assert.DoesNotContain(RedTestTriagePolicy.Decide(open with { LiftRuns = [new(RedTestResult.Pass, true, false),
+            new(RedTestResult.Pass, false, false)] }).Decisions, d => d.Action == RedTestAction.ResolveIncident);
+        Assert.DoesNotContain(RedTestTriagePolicy.Decide(open with { LineStopActive = true }).Decisions,
+            d => d.Action == RedTestAction.ResolveIncident);
+        Assert.DoesNotContain(RedTestTriagePolicy.Decide(open with { IncidentOpen = false }).Decisions,
+            d => d.Action == RedTestAction.ResolveIncident);
+        Assert.DoesNotContain(RedTestTriagePolicy.Decide(open with
+            { ActiveQuarantine = new(RedTestQuarantineKind.Held, TimeSpan.FromHours(1), 0) }).Decisions,
+            d => d.Action == RedTestAction.ResolveIncident);
+    }
+
+    [Fact]
+    public void A_line_stop_names_the_reference_envelope_only_when_it_was_confirmed()
+    {
+        var baseFailure = Regression with { Category = RedTestCategory.Base };
+        Assert.Contains("in the reference envelope", RedTestTriagePolicy.Decide(baseFailure).Decisions
+            .Single(d => d.Action == RedTestAction.LineStop).Reason);
+        var unmeasured = RedTestTriagePolicy.Decide(baseFailure with { BuildOrPrepareFailure = true,
+            FingerprintMatchesReference = null }).Decisions.Single(d => d.Action == RedTestAction.LineStop);
+        Assert.DoesNotContain("in the reference envelope", unmeasured.Reason);
+    }
+
+    [Fact]
     public void Failed_canary_precedes_attribution_and_never_stops_the_line()
     {
         var decision = RedTestTriagePolicy.Decide(Regression with { Category = RedTestCategory.Base,
             EnvelopeCanary = RedTestResult.Fail, EarlierSuspectRevertIntegrated = true });
         Assert.Equal(RedTestClassification.Environment, decision.Classification);
-        Assert.Contains(decision.Decisions, item => item.Action == RedTestAction.MarkInconclusive);
-        Assert.DoesNotContain(decision.Decisions, item => item.Action == RedTestAction.LineStop);
+        var action = Assert.Single(decision.Decisions);
+        Assert.Equal(RedTestAction.MarkInconclusive, action.Action);
+        Assert.Equal("Run had no reference envelope.", action.Reason);
     }
 
     [Theory]
@@ -138,7 +171,7 @@ public sealed class RedTestTriagePolicyTests
     public void Environment_is_inconclusive_and_recurring_environment_is_report_only(int occurrences, bool report)
     {
         var decision = RedTestTriagePolicy.Decide(Confirmed with
-        { EnvelopeCanary = RedTestResult.Fail, EnvironmentOccurrences = occurrences });
+        { LastGreenControlResults = [RedTestResult.Fail], EnvironmentOccurrences = occurrences });
         Assert.Contains(decision.Decisions, d => d.Action == RedTestAction.MarkInconclusive);
         Assert.Equal(report, decision.Decisions.Any(d => d.Action == RedTestAction.StartReportOnly));
         Assert.DoesNotContain(decision.Decisions, d => d.Action == RedTestAction.StartHeld);
@@ -290,7 +323,7 @@ public sealed class RedTestTriagePolicyTests
             .Append(new(Confirmed.TestId, Confirmed.IncidentFingerprint, RedTestQuarantineKind.Held)).ToArray();
         var decision = RedTestTriagePolicy.Decide(Confirmed with { ProjectQuarantines = quarantines,
             ActiveQuarantine = new(RedTestQuarantineKind.Held, TimeSpan.FromHours(10), 0),
-            EnvelopeCanary = RedTestResult.Fail, EnvironmentOccurrences = 2 });
+            LastGreenControlResults = [RedTestResult.Fail], EnvironmentOccurrences = 2 });
         Assert.Contains(decision.Decisions, d => d.Action == RedTestAction.StartReportOnly);
         Assert.DoesNotContain(decision.Decisions, d => d.Action == RedTestAction.LineStop);
     }

@@ -4,9 +4,11 @@
   "title": "Header usage cockpit",
   "summary": "Responsive usage-first Studio header, shared visual rhythm and seven bounded implementation slices. Five operator decisions settled; reconstructed before/after evidence and human sight review pending.",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
-  "updatedAt": "2026-09-25T15:18:17.135023Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-2913"
   ],
@@ -117,5 +119,27 @@
       }
     }
   ],
-  "key": "AGT-W66"
+  "key": "AGT-W66",
+  "statusReason": "Built (usage chips, detail, alarms in frontend/src/app/features/usage-cockpit); header placement superseded on 2026-11-01 when the Owner moved usage to the Studio footer (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "historical",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Archived on 2026-12-06 (AGT-4757). Slices HUC-S1 to HUC-S5 are on develop; the usage display now lives in the Studio footer (Owner, 2026-11-01), so the header row decision HUC-04 is historical. The feature README is the current reference."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "historical",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Archived on 2026-12-06 (AGT-4757). Slices HUC-S1 to HUC-S5 are on develop; the usage display now lives in the Studio footer (Owner, 2026-11-01), so the header row decision HUC-04 is historical. The feature README is the current reference."
+    }
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux"
+  ],
+  "taggingStatus": "tagged"
 }

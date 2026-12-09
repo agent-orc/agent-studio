@@ -63,6 +63,7 @@ async function installFixture(page: Page, synthesis = false) {
   await page.route('**/api/auth/iam/operator-catalogue', route => json(route, {
     operations: [], defaultGrantDays: 1, maxGrantDays: 7, defaultRatePerHour: 1, maxRatePerHour: 10,
   }));
+  await page.route('**/api/auth/iam/operator-confirmation-levels', route => json(route, []));
   await page.route('**/api/auth/iam/operator-kill-switch', route => json(route, {
     kills: [], drills: [], nextDrillAt: null, drillIntervalHours: 24, operationsServerConfigured: false, outOfBandRequestPending: false,
   }));

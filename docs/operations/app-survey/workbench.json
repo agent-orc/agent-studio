@@ -5,6 +5,8 @@
   "summary": "Dated visual survey of 137 real Stable captures, with per-image findings across product surfaces and themes.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "research",
+  "state": "outdated",
   "statusReason": "AGT-2073 delivered the 2026-07-11 application survey; its original report remains the dated evidence artefact.",
   "phase": "decision-ready",
   "updatedAt": "2026-09-25T10:19:01Z",
@@ -26,5 +28,11 @@
       "note": "AGT-2073 delivered this fixed 11 July visual survey as a 137-capture evidence report; it does not describe the current product state or an open Dossier decision."
     }
   ],
-  "key": "AGT-W61"
+  "key": "AGT-W61",
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux",
+    "evidence"
+  ],
+  "taggingStatus": "tagged"
 }

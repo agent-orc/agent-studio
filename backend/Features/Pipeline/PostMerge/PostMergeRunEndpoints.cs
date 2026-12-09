@@ -32,6 +32,7 @@ public static class PostMergeRunEndpoints
                     {
                         Quarantines = incidents.ActiveQuarantines(project), LineStop = state.LineStop,
                         ClosedWindow = state.ClosedWindow, GateSubjectId = state.GateSubjectId,
+                        InconclusiveReason = state.InconclusiveReason,
                     };
                 }).ToArray());
         });
@@ -68,23 +69,30 @@ public static class PostMergeRunEndpoints
             var record = registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project);
             if (record is null || PostMergeWindowClaims.Target(record, settings) is not { } target) return Results.NotFound();
             if (PostMergeWindowClaims.Instance(context) is null
-                || await PostMergeWindowClaims.HostAsync(context) is not { } host
-                || !PostMergeWindowClaims.Allows(context, registry, record, host)) return Results.NoContent();
-            return await PostMergeWindowClaims.ClaimAsync(record, target, request, host, store, clock, gates, ct);
+                || await PostMergeWindowClaims.HostAsync(context) is not { } host)
+                return PostMergeWindowClaims.RefuseClaim(context, "The coding instance is missing or its registration is stale.");
+            if (!PostMergeWindowClaims.Allows(context, registry, record, host))
+                return PostMergeWindowClaims.RefuseClaim(context, "Host project policy excludes this project.");
+            return await PostMergeWindowClaims.ClaimAsync(record, target, request, host, store, clock, gates, context, ct);
         }).AddEndpointFilter(PostMergeWindowClaims.SerializeAsync);
-        app.MapPost("/api/runner/post-merge/projects/{project}/grant", (string project, bool? release, HttpContext context,
+        app.MapPost("/api/runner/post-merge/projects/{project}/grant", async (string project, bool? release, HttpContext context,
             ProjectRegistry registry, PostMergeRunStore store, TimeProvider clock) =>
         {
             var record = (registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project))!;
             var now = clock.GetUtcNow();
             var current = store.ReadGrant(record.Id);
             if (!PostMergeWindowClaims.Owns(context, current, now))
-                return release == true ? Results.NoContent() : Results.Conflict();
+                return release == true ? Results.NoContent()
+                    : PostMergeWindowClaims.Refuse(context, PostMergeWindowClaims.GrantRefusal(context, current, now));
             if (release == true)
             {
                 store.WriteGrant(record.Id, null);
                 return Results.NoContent();
             }
+            if (await PostMergeWindowClaims.HostAsync(context) is not { } host)
+                return PostMergeWindowClaims.Refuse(context, "The coding instance is missing or its registration is stale.");
+            if (PostMergeWindowClaims.EnvelopeUnavailable(host))
+                return PostMergeWindowClaims.Refuse(context, PostMergeClaimProtocol.EnvelopeUnavailable);
             var grant = current!.Lease with { ExpiresAtUtc = now + PostMergeClaimProtocol.GrantDuration };
             store.WriteGrant(record.Id, current with { Lease = grant });
             return Results.Ok(grant);
@@ -132,9 +140,10 @@ public static class PostMergeRunEndpoints
         {
             var record = registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project);
             if (record is null || !PostMergeWindowClaims.Allows(context, registry, record)) return Results.NotFound();
-            if (PostMergeWindowClaims.Instance(context) is not null
-                && !PostMergeWindowClaims.Owns(context, store.ReadGrant(record.Id), clock.GetUtcNow()))
-                return Results.Conflict();
+            var grant = store.ReadGrant(record.Id);
+            var now = clock.GetUtcNow();
+            if (PostMergeWindowClaims.Instance(context) is not null && !PostMergeWindowClaims.Owns(context, grant, now))
+                return PostMergeWindowClaims.Refuse(context, PostMergeWindowClaims.GrantRefusal(context, grant, now));
             var state = store.Read(record.Id);
             var projectSettings = settings.Get(record.DisplayName);
             var strategy = TestingStrategies.Resolve(projectSettings);
@@ -213,6 +222,10 @@ public static class PostMergeRunEndpoints
                     || gate.Subject.Plan.PostMerge?.Kind != run.Kind
                     || gate.ActiveHost is null || gate.Attempts.LastOrDefault()?.ExecutorId != runner.RunnerId))
                 return Results.Conflict(new { error = "A current post-merge assignment is required." });
+            var hostEnvelopeUnavailable = grant is not null
+                && await PostMergeWindowClaims.HostAsync(context) is { } host && PostMergeWindowClaims.EnvelopeUnavailable(host);
+            if (hostEnvelopeUnavailable && run.Status == "running")
+                return PostMergeWindowClaims.Refuse(context, PostMergeClaimProtocol.EnvelopeUnavailable);
             var operation = context.Request.Headers["X-Post-Merge-Operation"].FirstOrDefault();
             if (operation is not null)
             {
@@ -222,11 +235,12 @@ public static class PostMergeRunEndpoints
                     return Results.BadRequest();
                 var renewedCustody = store.RenewCustody(record.Id, run.Id, owner, fence, clock.GetUtcNow(),
                     operation == "recover", recovery);
-                return renewedCustody is null ? Results.Conflict() : Results.Ok(renewedCustody);
+                return renewedCustody is null ? PostMergeWindowClaims.Refuse(context, "Run custody is stale.") : Results.Ok(renewedCustody);
             }
-            var safe = run with
+            var redacted = run with
             {
                 ExecutionHost = grant?.HostId ?? run.ExecutionHost,
+                HostEnvelopeUnavailable = null,
                 Verdicts = run.Verdicts.Select(verdict => verdict with
                 { OutputTail = verdict.OutputTail is null ? null : CredentialRedactor.Redact(verdict.OutputTail),
                     FailureMessages = verdict.FailureMessages?.ToDictionary(pair => pair.Key,
@@ -234,12 +248,24 @@ public static class PostMergeRunEndpoints
                 Failure = run.Failure is null ? null : run.Failure with
                 { LogExcerpt = CredentialRedactor.Redact(run.Failure.LogExcerpt) },
             };
-            var state = store.Record(record.Id, safe, owner, fence, clock.GetUtcNow());
+            // AGT-4760: a red receipt without the reference envelope is environment evidence.
+            var safe = PostMergeEnvironmentFault.Normalize(redacted);
+            var state = store.Record(record.Id, safe, owner, fence, clock.GetUtcNow(), hostEnvelopeUnavailable);
+            // A receipt stored before that rule may be delivered again after a lost acknowledgement.
+            // AGT-4738: compare the stored receipt as reported, without the read projection or the host flag.
+            if (state is null && !ReferenceEquals(safe, redacted)
+                && store.ReadReceiptEvidence(record.Id).Runs.FirstOrDefault(stored => stored.Id == run.Id) is { } prior
+                && System.Text.Json.JsonSerializer.Serialize(prior with { HostEnvelopeUnavailable = null })
+                    == System.Text.Json.JsonSerializer.Serialize(redacted))
+                return Results.Ok(store.Read(record.Id) with { Quarantines = incidents.ActiveQuarantines(record), Holds = incidents.ActiveHolds(record) });
             if (state is null && PostMergeRunStore.HasBlankCommandEvidence(safe))
                 return Results.BadRequest(new { error = "invalid post-merge run" });
             if (state is not null && owner is not null && store.ReadCustody(record.Id) is { } custody)
                 context.Response.Headers["X-Post-Merge-Fence"] = custody.Fence.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if (state is not null) incidents.Apply(record, safe);
+            if (state is not null)
+                incidents.Apply(record, state.Runs.LastOrDefault(receipt => receipt.Id == safe.Id) ?? safe);
+            if (state is null)
+                context.Response.Headers[PostMergeClaimProtocol.RefusalHeader] = "Run receipt does not match active or recorded custody.";
             return state is null ? Results.Conflict(new { error = "post-merge run already claimed or stale" })
                 : Results.Ok(store.Read(record.Id) with { Quarantines = incidents.ActiveQuarantines(record), Holds = incidents.ActiveHolds(record) });
         }).AddEndpointFilter(PostMergeWindowClaims.SerializeAsync)
@@ -309,6 +335,7 @@ public sealed record DevelopStateSummary(string Project, string? DevelopState, s
     public int QuarantinedCount => Quarantines.Count;
     public int HeldCount => Quarantines.Count(entry => entry.Kind == "held");
     public string? LineStop { get; init; }
+    public string? InconclusiveReason { get; init; }
     public PostMergeWindowClosure? ClosedWindow { get; init; }
     public string? GateSubjectId { get; init; }
 }

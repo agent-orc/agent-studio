@@ -1571,17 +1571,20 @@ public sealed class TaskIntegrationStatusService
             // 2 November 2026: a fetch refused for a missing credential is the
             // same kind of host fault and waits on the same bounded replay.
             // Integration command timeouts already spent their automatic retries.
+            // AGT-4802: a rolled-back attribution write is a store fault too.
             if (failure.Code is AcceptedIntegrationFailureCodes.GateEnvironmentFailure
                 or AcceptedIntegrationFailureCodes.GateInterrupted
                 or AcceptedIntegrationFailureCodes.GitCredentialUnavailable
                 or AcceptedIntegrationFailureCodes.GitCommandTimeout
-                or AcceptedIntegrationFailureCodes.ReviewedAttributionPending)
+                or AcceptedIntegrationFailureCodes.ReviewedAttributionPending
+                || failure is { Code: AcceptedIntegrationFailureCodes.RebaseAttributionFailed, ReplayAvailable: true })
             {
                 var prefix = failure.Code switch
                 {
                     AcceptedIntegrationFailureCodes.GateInterrupted => "gate interrupted",
                     AcceptedIntegrationFailureCodes.GitCredentialUnavailable => "git credential unavailable",
                     AcceptedIntegrationFailureCodes.GitCommandTimeout => "integration environment",
+                    AcceptedIntegrationFailureCodes.RebaseAttributionFailed => "rebase attribution",
                     AcceptedIntegrationFailureCodes.ReviewedAttributionPending => "reviewed attribution pending",
                     _ => "gate environment",
                 };

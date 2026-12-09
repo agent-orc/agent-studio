@@ -191,7 +191,7 @@
                       @for (action of data.permittedActions; track action.id) {
                         @if (action.id === 'open-decision') {
                           <ng-container *ngTemplateOutlet="evidenceLink; context: { $implicit: action.owner, label: 'Open linked decision' }" />
-                        }
+                        } @else if (action.id === 'lift-develop-stop') { <app-develop-stop-lift [route]="action.owner" (lifted)="refresh()" /> }
                       }
                     </div>
                   }

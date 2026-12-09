@@ -29,6 +29,59 @@ public static class AttemptAuthorityEndpoints
         group.MapGet("/reviews/{attemptId}", (string attemptId, AttemptAuthorityService authority) =>
             authority.GetReview(attemptId) is { } review ? Results.Ok(review) : Results.NotFound());
 
+        // AGT-4790: current attempts whose completion the server has not acknowledged.
+        group.MapGet("/pending-completions", (AttemptAuthorityService authority,
+            PendingCompletionRecoveryService recovery) =>
+        {
+            var now = DateTime.UtcNow;
+            var threshold = recovery.Threshold;
+            return Results.Ok(new
+            {
+                thresholdMinutes = (int)threshold.TotalMinutes,
+                attempts = authority.PendingCompletions()
+                    .Select(run => new
+                    {
+                        attemptId = run.AttemptId,
+                        taskKey = run.TaskKey,
+                        state = run.State,
+                        terminalOutcome = run.TerminalOutcome,
+                        resultSha = run.ResultSha,
+                        resultRef = run.ResultEnvelope?.ImmutableRemoteRef,
+                        executorId = run.Lease?.ExecutorId,
+                        leaseExpiresAt = run.Lease?.ExpiresAt,
+                        pendingSince = PendingCompletionRecoveryPolicy.PendingSince(run),
+                        overdue = PendingCompletionRecoveryPolicy.IsOverdue(run, now, threshold),
+                    })
+                    .OrderBy(item => item.pendingSince)
+                    .ToList(),
+            });
+        });
+
+        // AGT-4790: settle a completion pending longer than the threshold from
+        // server evidence, or close a never-terminal attempt whose lease expired.
+        group.MapPost("/runs/{attemptId}/recover-completion", (
+            string attemptId,
+            RecoverPendingCompletionRequest? request,
+            HttpContext context,
+            PendingCompletionRecoveryService recovery) =>
+        {
+            var result = recovery.RecoverForOperator(
+                attemptId, TaskCrudEndpoints.OperatorActor(context), request?.Reason);
+            var body = new
+            {
+                action = result.Action.ToString().ToLowerInvariant(),
+                code = result.Code,
+                message = result.Message,
+                reviewSubject = result.ReviewSubject,
+                receipt = result.Receipt,
+                runAttempt = result.RunAttempt,
+            };
+            return result.Recovered ? Results.Ok(body)
+                : result.Code == PendingCompletionRecoveryCodes.NotFound ? Results.NotFound(body)
+                : result.Code == PendingCompletionRecoveryCodes.ReasonRequired ? Results.BadRequest(body)
+                : Results.Conflict(body);
+        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep);
+
         group.MapPost("/reviews", (CreateReviewAttemptRequest request, AttemptAuthorityService authority) =>
             ToHttp(authority.CreateReviewAttempt(request)))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Review);
@@ -73,3 +126,6 @@ public static class AttemptAuthorityEndpoints
         _ => Results.Conflict(result),
     };
 }
+
+/// <summary>AGT-4790: body of <c>POST /api/attempts/runs/{attemptId}/recover-completion</c>.</summary>
+public sealed record RecoverPendingCompletionRequest(string? Reason);

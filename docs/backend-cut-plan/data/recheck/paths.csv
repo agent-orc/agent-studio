@@ -1,0 +1,29 @@
+path,at_subject,at_recheck,state,named_in
+AGENTS.md,1,1,exists,workbench.json
+agent-taskboard.sln,1,1,exists,analysis/README.md index.html
+backend.Tests/Directory.Build.props,0,0,not in the repository (planned),index.html workbench.json
+backend.Tests/Module,0,1,exists,index.html
+backend.Tests/OrchestratorApi.Tests.csproj,1,1,exists,analysis/run.sh
+backend/Directory.Build.props,0,0,not in the repository (planned),index.html workbench.json
+backend/Directory.Build.targets,0,0,not in the repository (planned),workbench.json
+backend/Features,1,1,exists,analysis/README.md
+backend/Features/AgentStudio.Features.csproj,0,0,not in the repository (planned),index.html workbench.json
+backend/Features/Drift,1,1,exists,workbench.json
+backend/Features/Git/AgentStudio.Git.csproj,0,0,not in the repository (planned),index.html
+backend/Features/Supervisor,1,1,exists,workbench.json
+backend/Features/Watcher,1,1,exists,workbench.json
+backend/Host,1,1,exists,analysis/README.md
+backend/OrchestratorApi.csproj,1,1,exists,analysis/README.md analysis/run.sh index.html
+backend/Policies,1,1,exists,analysis/README.md index.html
+backend/Properties,1,1,exists,analysis/README.md index.html
+backend/Shared,1,1,exists,analysis/README.md
+backend/Shared/AgentStudio.Shared.csproj,0,0,not in the repository (planned),index.html workbench.json
+docs/system/architecture/backend-structure,1,1,exists,workbench.json
+runner.Tests/AgentRunner.Tests.csproj,1,1,exists,analysis/run.sh workbench.json
+runner/AgentRunner.csproj,1,1,exists,index.html workbench.json
+scripts/agent-check.sh,1,1,exists,workbench.json
+scripts/split-backend-tests.py,0,1,exists,index.html workbench.json
+tools/dependency-map,0,1,exists,analysis/README.md index.html workbench.json
+tools/dependency-map/backend-tests-split.json,0,1,exists,index.html workbench.json
+tools/dependency-map/backend-tests.plan.json,0,1,exists,workbench.json
+tools/dependency-map/templates/backend-tests.props.template,0,1,exists,index.html

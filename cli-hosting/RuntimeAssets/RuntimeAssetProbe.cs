@@ -7,7 +7,11 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentStudio.CliHosting.RuntimeAssets;
 
 public sealed record RuntimeAssetProbeRequest(string Fixture, bool Project, bool Review, bool Quality);
-public sealed record RuntimeAssetProbeResult(bool Compatible, string? Detail);
+public sealed record RuntimeAssetProbeResult(bool Compatible, string? Detail)
+{
+    public bool ProjectCheckedStrictly { get; init; }
+    public bool ProjectDefinitionIncompatible { get; init; }
+}
 
 /// <summary>Runs production readers over a private fixture without starting a service or executing project commands.</summary>
 public static class RuntimeAssetProbe
@@ -40,10 +44,20 @@ public static class RuntimeAssetProbe
     public static RuntimeAssetProbeResult Check(RuntimeAssetProbeRequest request, Assembly reader)
     {
         var path = RuntimeAssetTree.Definition;
+        var projectChecked = false;
         try
         {
             if (request.Project && File.Exists(Path.Combine(request.Fixture, path)))
-                CheckProject(request.Fixture, reader);
+            {
+                var issues = ReadProjectIssues(request.Fixture, reader);
+                if (issues.Length > 0)
+                    return new(false, ProjectDefinitionIssueText.RefusalReason(issues))
+                    {
+                        ProjectCheckedStrictly = true,
+                        ProjectDefinitionIncompatible = issues.Any(ProjectDefinitionIssueText.IsCompatibilityIssue),
+                    };
+                projectChecked = true;
+            }
 
             path = RuntimeAssetContracts.ReviewPath;
             if (request.Review && File.Exists(Path.Combine(request.Fixture, path)))
@@ -53,7 +67,7 @@ public static class RuntimeAssetProbe
             if (request.Quality)
                 Invoke(RequiredType(reader, "AgentStudio.Pipeline.QualityAnalysisPolicy"), "Resolve",
                     request.Fixture, new[] { "backend/RuntimeAssetFixture.cs" });
-            return new(true, null);
+            return new(true, null) { ProjectCheckedStrictly = projectChecked };
         }
         catch (TargetInvocationException ex) when (ex.InnerException is JsonException
             or InvalidDataException or InvalidOperationException or ArgumentException)
@@ -66,16 +80,33 @@ public static class RuntimeAssetProbe
         }
     }
 
-    private static void CheckProject(string root, Assembly reader)
+    private static ProjectDefinitionIssue[] ReadProjectIssues(string root, Assembly reader)
     {
         var contracts = reader.GetName().Name == typeof(ProjectDefinitionReader).Assembly.GetName().Name
             ? reader : (AssemblyLoadContext.GetLoadContext(reader) ?? AssemblyLoadContext.Default)
                 .LoadFromAssemblyName(typeof(ProjectDefinitionReader).Assembly.GetName());
-        var result = Invoke(RequiredType(contracts, typeof(ProjectDefinitionReader).FullName!), "ReadWorkspace", root)!;
-        if (Property(result, "IsValid") is true) return;
-        var issues = ((IEnumerable)Property(result, "Issues")!).Cast<object>().Take(4)
-            .Select(issue => $"{Property(issue, "Path")}: {Property(issue, "Message")}");
-        throw new InvalidDataException(string.Join(" ", issues));
+        var type = RequiredType(contracts, typeof(ProjectDefinitionReader).FullName!);
+        // Historical releases also expose the strict authoring parser, even
+        // when their workspace reader treats unknown fields as warnings.
+        var parse = type.GetMethods(BindingFlags.Static | BindingFlags.Public)
+            .SingleOrDefault(method => method.Name == "Parse" && method.GetParameters() is [_, var workspace, ..]
+                && workspace.ParameterType == typeof(string))
+            ?? throw new MissingMethodException(type.FullName, "Parse(string, string, ...)");
+        var yaml = File.ReadAllText(Path.Combine(root, ProjectPreparationPaths.Definition));
+        var result = parse.Invoke(null, WithDefaults(parse, yaml, root))!;
+        if (Property(result, "IsValid") is true) return [];
+        var parsed = Property(result, "Parsed");
+        var schemaVersion = parsed is null ? null : Property(parsed, "SchemaVersion") as int?;
+        var issues = ((IEnumerable)Property(result, "Issues")!).Cast<object>()
+            .Select(issue => new ProjectDefinitionIssue(
+                (string)Property(issue, "Path")!, (string)Property(issue, "Code")!,
+                (string)Property(issue, "Message")!, (int?)Property(issue, "Line")))
+            .Select(issue => issue is { Path: "schemaVersion", Code: "unsupported-version" } && schemaVersion > 0
+                ? issue with { Code = ProjectDefinitionIssueText.RequiresPlatform }
+                : issue)
+            .ToArray();
+        return issues.Length > 0 ? issues
+            : throw new InvalidDataException("The released project reader supplied no reason for its refusal.");
     }
 
     private static void CheckReview(string root, Assembly reader)

@@ -1,12 +1,14 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
+import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY, of } from 'rxjs';
 import type { WorkbenchDocument } from '../../../../models/project-docs.model';
 import {
+  ISOLATED_HTML_ANCHORS_READY_MESSAGE,
   ISOLATED_HTML_LINK_MESSAGE,
+  ISOLATED_HTML_SCROLL_ANCHOR_MESSAGE,
   WORKBENCH_DECISION_CHANGE_MESSAGE,
   WORKBENCH_DECISION_FOCUS_ACTION_MESSAGE,
 } from '../../../../services/sandboxed-html.util';
@@ -17,6 +19,7 @@ import { TaskReferenceNavigationService } from '../../../../services/task-refere
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { WorkbenchDecisionDraftStore } from '../../state/workbench-decision-draft.store';
 import { WorkbenchViewerComponent } from './workbench-viewer.component';
+import { DossierAnchorRequestService } from '../../../../services/dossier-anchor-request.service';
 import { preserveOwnProperty } from '../../../../../testing/preserve-own-property';
 
 const DOCUMENT: WorkbenchDocument = {
@@ -41,6 +44,25 @@ const DOCUMENT: WorkbenchDocument = {
   workingTreeModified: true,
   fingerprint: null,
 };
+
+/**
+ * The page header reads the product state of the open Dossier once
+ * (AGT-4785); answer it so `verify()` still proves no other request is open.
+ */
+function answerProductState(http: HttpTestingController, fixture: ComponentFixture<WorkbenchViewerComponent>) {
+  const request = http.expectOne(candidate => candidate.url === '/api/product-state');
+  expect([request.request.params.get('project'), request.request.params.get('documents')])
+    .toEqual(['Demo', DOCUMENT.workbench.id]);
+  request.flush({
+    project: 'Demo', availability: 'complete', detail: null, computedAtUtc: '2026-12-08T09:00:00Z',
+    branch: 'develop', tip: 'a'.repeat(40), environments: [], releases: [], cards: [], paths: [],
+    documents: [{ subject: DOCUMENT.workbench.id, kind: 'document', state: 'on-develop', release: null,
+      changedAfterRelease: false, environments: [], plannedNotDeployed: [] }],
+  });
+  fixture.detectChanges();
+  expect(fixture.nativeElement.querySelector('[data-testid="workbench-viewer-product-state"]')?.textContent?.trim())
+    .toBe('On develop');
+}
 
 describe('WorkbenchViewerComponent', () => {
   preserveOwnProperty(navigator, 'clipboard');
@@ -128,6 +150,86 @@ describe('WorkbenchViewerComponent', () => {
       legacyTaskKeys: [],
       items: [],
     }));
+  });
+
+  it('renders an index.md entrypoint with the wiki Markdown renderer instead of the frame (AGT-4761)', async () => {
+    await TestBed.configureTestingModule({
+      imports: [WorkbenchViewerComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: TaskService, useValue: { getReferenceStatuses: () => of([]), getCliModelCatalog: () => of({ models: [], source: 'test' }), refresh: vi.fn() } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(WorkbenchViewerComponent);
+    fixture.componentRef.setInput('projectName', 'Demo');
+    fixture.componentRef.setInput('workbenchId', 'retry-budget');
+    const opened = vi.fn();
+    fixture.componentInstance.openWiki.subscribe(opened);
+    fixture.detectChanges();
+    const markdown: WorkbenchDocument = {
+      ...DOCUMENT,
+      workbench: {
+        ...DOCUMENT.workbench, id: 'retry-budget', key: 'DEM-W9', status: 'draft', kind: 'decision',
+        entryPath: 'docs/retry-budget/index.md', entryFormat: 'markdown',
+      },
+      html: '# Retry budget\n\nSee [the guide](../guide/index.md).\n',
+    };
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/projects/Demo/workbenches/retry-budget').flush(markdown);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    http.match('/api/projects/Demo/workbenches/DEM-W9/references').forEach(request => request.flush({
+      projectName: 'Demo', workbenchKey: 'DEM-W9', workbenchId: 'retry-budget', legacyTaskKeys: [], items: [],
+    }));
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('[data-testid="workbench-viewer-frame"]')).toBeNull();
+    const rendered = host.querySelector('[data-testid="workbench-viewer-markdown"]') as HTMLElement;
+    expect(rendered.querySelector('h1')?.textContent).toContain('Retry budget');
+    const link = rendered.querySelector('a') as HTMLAnchorElement;
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(opened).toHaveBeenCalledWith({ relPath: 'guide/index.md', reuse: 'replace-current' });
+  });
+
+  it('scrolls to the anchor a decision link asked for once the frame reports it (AGT-4756)', async () => {
+    await TestBed.configureTestingModule({
+      imports: [WorkbenchViewerComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: TaskService, useValue: { getReferenceStatuses: () => of([]), getCliModelCatalog: () => of({ models: [], source: 'test' }), refresh: vi.fn() } },
+      ],
+    }).compileComponents();
+    const anchors = TestBed.inject(DossierAnchorRequestService);
+    anchors.ask('Demo', 'boundary', 'd12');
+    const fixture = TestBed.createComponent(WorkbenchViewerComponent);
+    fixture.componentRef.setInput('projectName', 'Demo');
+    fixture.componentRef.setInput('workbenchId', 'boundary');
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/projects/Demo/workbenches/boundary').flush(DOCUMENT);
+    fixture.detectChanges();
+    http.match('/api/projects/Demo/workbenches/DEM-W4/references').forEach(request => request.flush({
+      projectName: 'Demo', workbenchKey: 'DEM-W4', workbenchId: 'boundary', legacyTaskKeys: [], items: [],
+    }));
+    const frame = fixture.nativeElement.querySelector('[data-testid="workbench-viewer-frame"]') as HTMLIFrameElement;
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+    const report = (ids: string[]) => window.dispatchEvent(new MessageEvent('message', {
+      source: frame.contentWindow,
+      data: { type: ISOLATED_HTML_ANCHORS_READY_MESSAGE, anchors: ids },
+    }));
+
+    report(['scope']);
+    await fixture.whenStable();
+    expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ type: ISOLATED_HTML_SCROLL_ANCHOR_MESSAGE }), '*');
+
+    report(['scope', 'd12']);
+    await fixture.whenStable();
+    expect(post).toHaveBeenCalledWith({ type: ISOLATED_HTML_SCROLL_ANCHOR_MESSAGE, id: 'd12' }, '*');
+    expect(anchors.wanted('Demo', 'boundary')).toBeNull();
   });
 
   it('normalises artifact HTML behind a policy-first fixed wrapper', async () => {
@@ -330,6 +432,7 @@ describe('WorkbenchViewerComponent', () => {
     expect(fixture.componentInstance.document()?.workbench.summary).toBe(
       'Updated through the live viewer path.',
     );
+    answerProductState(http, fixture);
     http.verify();
   });
 
@@ -385,6 +488,7 @@ describe('WorkbenchViewerComponent', () => {
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-documentation-confirm"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-documentation-blocked"]')?.textContent)
       .toContain('Still open: AGT-3');
+    answerProductState(http, fixture);
     http.verify();
   });
 
@@ -550,6 +654,7 @@ describe('WorkbenchViewerComponent', () => {
 
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-documentation-ready"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('.decision-panel__stage')?.textContent).toContain('Documented');
+    answerProductState(http, fixture);
     http.verify();
   });
 

@@ -4,9 +4,11 @@
   "title": "Operations Server backchannel beside the Task Server",
   "summary": "Decision dossier for a central, browser-independent Operations Server that exposes host and developer-seat operations to multiple frontend backends while the Task Server remains the durable authority for tasks, runs, reviews, orchestration state, and workspaces. It reconciles the loopback Connector boundary with one-box Docker and distributed deployments, compares four architecture alternatives, recommends a new service plus outbound Operations Agents, and records the staged effect on AGT-2736 and dependent work.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
-  "updatedAt": "2026-10-11T12:00:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-2777"
   ],
@@ -46,11 +48,13 @@
   ],
   "key": "AGT-W49",
   "review": {
-    "verdict": "current",
-    "supersededBy": [],
-    "reviewedAt": "2026-09-25T05:22:58Z",
-    "reviewedBy": "AGT-2894",
-    "note": "AGT-W55 retains this target-set Dossier; no Operations Server runtime exists, D1 to D4 and five delivery slices remain open, and the route and runner-link status is now current."
+    "verdict": "superseded",
+    "supersededBy": [
+      "AGT-W3479"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "D1 (a separate Operations Server beside the Task Server) is replaced in direction by the Owner decision that deploy, operations and access are areas of the one application and by the any-host decision of 28.11.2026; D2 (one-box Docker as the standard form) is replaced by the k3s decision of 06.12.2026 (AGT-W3479, AGT-4731). D4 (sessions in the Task Server) still holds. The built foundation is documented in the operations backchannel contract."
   },
   "reviewHistory": [
     {
@@ -66,6 +70,15 @@
       "reviewedAt": "2026-09-25T05:22:58Z",
       "reviewedBy": "AGT-2894",
       "note": "AGT-W55 retains this target-set Dossier; no Operations Server runtime exists, D1 to D4 and five delivery slices remain open, and the route and runner-link status is now current."
+    },
+    {
+      "verdict": "superseded",
+      "supersededBy": [
+        "AGT-W3479"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "D1 (a separate Operations Server beside the Task Server) is replaced in direction by the Owner decision that deploy, operations and access are areas of the one application and by the any-host decision of 28.11.2026; D2 (one-box Docker as the standard form) is replaced by the k3s decision of 06.12.2026 (AGT-W3479, AGT-4731). D4 (sessions in the Task Server) still holds. The built foundation is documented in the operations backchannel contract."
     }
   ],
   "decision": {
@@ -150,5 +163,12 @@
       "taskType": "feature"
     }
   },
-  "editedBy": "Operator"
+  "editedBy": "Operator",
+  "statusReason": "The Operations Server foundation is built and documented (AGT-2907, AGT-3377, ADR-0076, docs/system/contracts/operations-backchannel.md); the separate-service programme and the one-box Docker standard (D2) are replaced by the one-application decision and the k3s platform AGT-W3479 (2026-12-06, AGT-4757)",
+  "tags": [
+    "execution-and-runner",
+    "architecture",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

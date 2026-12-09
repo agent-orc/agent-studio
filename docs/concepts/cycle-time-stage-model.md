@@ -125,7 +125,7 @@ overlap them and are reported separately.
 | `queueWait` | Time in `2-ready` (first wait and every re-queue wait) | `lane_changed` | - |
 | `coding` | Time in `3-progress` (plus `3a-failed-pickup`, `3b-code-not-complete`), all runs | `lane_changed` | - |
 | `reviewWait` | Time in `4-auto-review` not covered by a review attempt | stay minus review activity (below) | whole stay when no activity is recorded (`review-start-unknown`) |
-| `testGate` | Build/test gate executions inside the review run | `post_step_finished` rows with `pipelineStepId = post-build-test-gate` (`durationMs`, else finished minus started) | `pipeline-execution.json` step `post-build-test-gate` (`durationMs`, current and previous attempts) |
+| `testGate` | Build/test gate executions inside the review run | `post_step_finished` rows with `pipelineStepId = post-build-test-gate` (`durationMs`, else finished minus started) | `pipeline-execution.json` step `post-build-test-gate` (`durationMs`, current and previous attempts); else, for remote reviews that run build and tests inside the attempt, the build plus tests seconds of the stored [run-time breakdown](#run-time) of each review attempt that started in the stay (since AGT-4740; it was 0 for every remote review before) |
 | `reviewOther` | Remainder of the review run: aspect reviews, grade, decision, step overhead, idle time inside one attempt | review run minus `testGate` minus integration inside the stay | - |
 | `integration` | Delivery integration spans, wherever they occur | `integration_started` to `integration_succeeded` / `integration_failed` / `integration_overridden`; else the `post-merge-into-develop` (+ `-push`) step whose end lies within three minutes of the outcome row (each step pairs with one outcome). An acceptance outcome recorded after the completion move still belongs to the final stay when its start does; the span is clipped at completion | unknown duration is reported as `integration-duration-unknown`, the attempt still counts |
 | `humanReview` | Time in `5-human-review` and `5e-escalated`, minus integration spans inside them | `lane_changed` | - |
@@ -240,6 +240,180 @@ reopens (163, 12 min) are frequent but cheap; runner lease recovery (263) costs
 seconds. Over all time the July pickup flapping shows as thousands of
 `runner-requeue` moves on a few cards.
 
+## Run time
+
+`GET /api/projects/{project}/cycle-time/run-time?window=1d|7d|30d|all[&until=ISO]`
+answers where the time inside coding runs, reviews and the integration check
+goes (AGT-4740). It never reads a task folder or a log: each attempt's
+breakdown is computed once and kept in a local store, and the request only
+aggregates the window's stored rows. A 7-day request over 1,344 stored
+attempts answers in about 100 ms cold (`ProjectRunTimeServiceTests`).
+
+**When a breakdown is computed.** `RunTimeRecorder` (a hosted background
+worker) computes one breakdown per attempt and appends it to
+`RunTimeStore`:
+
+| Attempt | Trigger | Input |
+|---|---|---|
+| Coding run | `POST /api/runner/completion` after the session closeout | the attempt's fenced session window from `logs/session-events.jsonl` (start, finish, host, model, thinking) and the lines of `logs/cli-output.log` (and its rotated `.1`) inside that window: `[runner] Started <cli> CLI ...`, `[runner] CLI exited ...; typedOutcome=...`, `project-prepare completed ... durationMs=`, `worker-envelope attempt=... cpuSeconds=... cpuQuota=...%`, Codex `command_execution` items and Claude `Bash` tool calls with their results |
+| Review | every accepted settlement handed to the evidence projection queue (`RunTimeReviewQueue` decorates `IRemoteReviewEvidenceProjectionQueue`) | `report.commands[]` and `report.outcome` |
+| Integration check | `PipelineExecutionLog.RecordStep` of a passed or failed `post-merge-into-develop` step (`PipelineStepRecordedRelay`) | the step's `startedAt`, `durationMs`, status and host |
+
+The runner does not report command events in a structured form (it ships CLI
+lines and only a status-command count), so the coding breakdown parses the
+log once, at completion. A completion or settlement request never waits for
+it: the work goes through a bounded channel; a dropped or failed item is
+logged and recovered by the backfill.
+
+**Store.** One JSON line per breakdown in a per-day file
+(`<local state>/agentstudio/instances/<installation>/run-time/yyyy-MM-dd.jsonl`, the UTC day
+the attempt started; root from `BatchGateStorageRoot.ForInstance(..., "run-time")`).
+A recomputation appends a newer line; readers keep the newest line per kind and
+attempt id. Files are memoised by length and write time.
+
+**Backfill.** `POST /api/projects/{project}/cycle-time/run-time/backfill?window=7d[&until=ISO][&recompute=true]`
+computes the breakdowns missing for attempts that started in the window,
+reading each task folder once: coding attempts from session events and the
+CLI log, reviews from `logs/remote-review-settlement-<attemptId>.json`
+(verified entries only), integration checks from `pipeline-execution.json`
+(current and archived attempts, including earlier runs of the step).
+`recompute=true` also replaces rows written by an older classifier version.
+It answers counts (`codingRecorded`, `reviewsRecorded`,
+`integrationChecksRecorded`, `alreadyRecorded`, `skippedInFlight`). The
+latest attempt of a card that is not terminal and has no recorded finish is
+still running and is skipped. Example against the stable backend
+(`127.0.0.1:5031`, see the Task API skill for access):
+
+```sh
+curl -X POST "http://127.0.0.1:5031/api/projects/Agent%20Studio/cycle-time/run-time/backfill?window=30d"
+curl "http://127.0.0.1:5031/api/projects/Agent%20Studio/cycle-time/run-time?window=7d&until=2026-12-06T12:00:00Z"
+```
+
+**Classifier** (`RunTimeClassifier`, `Version = 1`; raise the version with
+every rule change and backfill with `recompute=true`). Rules in order:
+
+1. An `agent-check.sh` (or `.py`) subcommand decides: `build`,
+   `release-build`, `frontend-build`, `verify` are build (`verify` builds the
+   affected graph and runs the required classes on it); `test`,
+   `frontend-specs` are tests; `frontend-lint`, `guards` are lint and guards;
+   `frontend-e2e` is end-to-end; any other subcommand (`docs`, `self-test`)
+   is other. The check name is `agent-check <subcommand>`.
+2. `dotnet build|msbuild` is build, `dotnet test` is tests.
+3. `playwright test` and npm scripts containing `e2e` are end-to-end; npm
+   scripts starting with `lint` are lint, `test` or `spec` are tests, `build`
+   is build (also through `scripts/npm-frontend.sh run`); `ng build|test|lint`
+   and `eslint` likewise.
+4. Everything else is other.
+
+For a review, an `agent-aspect` command is model time, a `preparation` phase
+command is workspace preparation, and every tool command (`sh -lc <command>`)
+goes through the rules above.
+
+**Breakdown per coding attempt.** Wall time runs from each `Started` line to
+the following `CLI exited` line (several segments when the CLI is relaunched
+inside one attempt); an attempt without those lines (older runner) falls back
+to its session window. Commands are clipped to the wall time; every instant
+is attributed to exactly one category, the first active one in the order
+build, tests, lint and guards, end-to-end, other, workspace preparation, model;
+time no command covers is model time. So overlapping commands are never
+counted twice and the categories sum to the wall time. The record also keeps
+the union and the sum of the command intervals, preparation seconds, CPU
+seconds and quota from the `worker-envelope` line, host, CLI, model and
+thinking level, the typed outcome, and every check (build, tests, lint and
+guards, end-to-end) with name, start, duration, exit code, finished flag and
+timeout flag. A check timed out when it exited 124, 137, 143 or 144, when its
+output carries the `agent-check ... | TIMEOUT after` summary or Claude's
+"timed out" result, or when it was still running when the runner ended the
+attempt with `typedOutcome=Timeout`. A failed check finished with another
+non-zero exit; an unfinished check is neither. An attempt without command
+events (older logs) keeps its wall time but stays out of the shares
+(`hasCommandEvents = false`, counted in `coverage.codingWithoutCommandEvents`).
+An attempt that never wrote its exit line is `finished = false`; its window
+ends at its session finish, at the next attempt's start, or now.
+
+**Breakdown per review.** Wall time is the first command start to the last
+command finish. The record keeps the union and the sum of the tool commands,
+the union of the agent aspects, the exclusive category split (uncovered time
+inside the span is other), the summed duration per category (`categorySums`,
+the parallel view), every aspect with its model and duration, the checks,
+host and outcome.
+
+**Host load.** Each check carries the run host's `load1` and thread count
+while it ran (the mean over the check rather than one sample at its start or
+end, so a check that started on a quiet host and ran into a busy one counts
+as busy): the mean of the samples inside the check from
+`HostTelemetryStore` (48 h raw, 14 days at five minutes, keyed by the
+runner's client id), else the sample nearest its midpoint within ten minutes.
+No new collector exists; older checks have no load. Load buckets are the
+load divided by the thread count: below 1x, 1x to 2x, 2x to 4x, 4x to 8x,
+above 8x (on a 12-thread host: below 12, 12 to 24, 24 to 48, 48 to 96, above
+96), plus `unknown`.
+
+**Response** (aggregates only): `coverage`; `composition` per kind (coding,
+review) with attempts, wall time, median and p90 wall time and category
+shares; `days` (seconds per UTC day, kind and category); `checks` (per
+source, check name and category: count, median, p90, timeout and failure
+share and counts, hours; one row over all hosts, then one per host);
+`loadBuckets` (per check category and bucket); `loadPressure` (waiting for
+CPU: per source, over all checks and per check category, the check hours, the
+hours with a recorded host load, the hours at a load of two per thread or
+more, which is exactly the 2x-4x, 4x-8x and above-8x buckets, and that share
+of the measured hours); `cpu` (CPU seconds per coding run); `review` (median wall time, mean and median aspect union, mean summed
+time per category, outcome counts); `integration` (count, median, p90,
+failed); `groups` (wall time and shares per host, CLI and model).
+`GET .../cycle-time/run-time/tasks/{taskKey}` returns one card's stored
+breakdowns; the card detail Timeline tab and the drill-down rows of the
+cycle-time page show them.
+
+**Builds and waits per card.** `GET /api/projects/{project}/cycle-time/run-time/cards?window=1d|7d|30d|all[&until=ISO]`
+joins the completed cards of the cycle-time report for the same window (the
+`GET .../cycle-time` read model with its memoised per-task rows; the cards
+are its evidenced rows) with the stored breakdowns of each card's attempts
+that started inside the card's latest completion episode (`flow.start` to
+`flow.end`, else creation to completion). The waits are never computed a
+second time: `waits` is the cycle-time `resources` list and `flow` the
+cycle-time `flow` totals, passed through unchanged, and each card's wait
+seconds are read off its own cycle-time episode segments. The main run-time
+route stays free of task-folder reads; this route costs what the cycle-time
+report costs (memoised, warm when the cycle-time page loaded it).
+
+| Field | Meaning |
+|---|---|
+| `builds[]` per stage (`coding`, `review`, `integration`) | completed cards, cards with at least one build, builds, median, p90, max and mean per card (over cards with builds), wall hours. Coding: every build-category check of the coding attempts (`agent-check build`, `verify`, `release-build`, `frontend-build`, `dotnet build`, npm and ng builds). Review: one build per review attempt that reached a build check. Integration: one per `post-merge-into-develop` run, its hours the step's wall time. |
+| `reviewsPerCard` | review attempts per completed card (cards with a review): median, p90, mean |
+| `rows[]` per card | task id, key, title, completion; coding runs, reviews, coding builds, review builds, integration checks; `runSeconds` (`build`, `tests`, `lintGuards`, `e2e`, `model`, `other` (other commands and preparation), `integration`), summed over coding and review attempts from their exclusive category split; `waitSeconds` (`codingSlot`, `reviewSlot`, `integration` = integration lane, gate host and batch gate queues, `human` = the cycle-time human wait); check seconds at high load and with a measured load; machine cycle |
+| `days[]` | the same run and wait seconds summed per UTC completion day, with the card count |
+
+The Run time section shows the builds table, a stacked bar of run time and
+waits per completion day with its table, the wait table and the per-card
+table (25 rows, then "Show all"; a card key opens the card).
+
+**Documentation-only cards (AGT-4771).** `GET /api/projects/{project}/cycle-time/run-time/docs-only?window=1d|7d|30d|all[&limit=20][&since=ISO][&until=ISO]`
+uses the same read model as the cards route. `window` defaults to `all`, `limit` to 20
+(1 to 200), `since` keeps only cards completed at or after the instant. A card
+is documentation-only when the latest review inside its completion episode
+judged a delivery whose every changed path satisfies `DocsOnlyDeliveryPolicy`.
+The class comes from the review's stored breakdown (`docsOnly`,
+`deliveryPathCount`), which the recorder copies from the settlement's change
+size. A settlement written before the class existed keeps its merge base and
+result, and the backfill classifies it with one Git diff. Run
+`POST .../run-time/backfill?window=all&recompute=true` once after the deploy so
+older reviews are classified. A latest review without a class leaves the card
+unclassified, and a delivery with a non-docs path is excluded. The route
+reads no log and no Git; it costs what the cards route costs.
+
+| Field | Meaning |
+|---|---|
+| `completedCards`, `docsOnlyCards`, `excludedCards`, `unclassifiedCards` | completed cards of the window, docs-only cards before the limit, cards with a non-docs path, cards without a class |
+| `rows[]` (newest first, at most `limit`) | changed paths; Ready before claim (`codingSlot` wait); coding runs, wall, preparation and check seconds; review wait, rounds, steps (aspects plus tool commands), aspects, models, wall and check seconds; integration wait, checks and wall; human wait; claim to integrated (first coding run start to the end of the last integration check); episode model cost, tokens and unpriced calls |
+| `stages[]` | per time sink (`ready`, `coding`, `reviewWait`, `review`, `integrationWait`, `integration`, `human`): median, p90, total and share over the rows, largest total first |
+| `largestTimeSinks` | the keys of the two largest totals |
+| `p50ClaimToIntegratedSeconds`, `p90ClaimToIntegratedSeconds`, `cardsWithinTarget`, `targetSeconds` | claim to integrated against the 15-minute target |
+| `p50CostUsd`, `totalCostUsd` | episode model cost over the rows |
+
+The Run time section shows it below the per-card table as "Documentation-only
+cards", with the page window and a limit of 20.
+
 ## Performance
 
 The service enumerates tasks through the index-cache-backed scanner
@@ -314,6 +488,15 @@ AGT-3114 synthetic-store measurement is in that task's `results/` report.
   backward moves over all time).
 
 ## Living knowledge log
+
+- 2026-12-06 (AGT-4740): run-time report. `testGate` was 0 for every card
+  because remote reviews run build and tests inside the attempt and write no
+  `post-build-test-gate` step; it now falls back to the stored review
+  breakdowns. The page section, the classifier and the backfill are described
+  under [Run time](#run-time). Owner follow-up the same day: builds per card
+  by stage, run time next to the cycle-time waits per card and day (the
+  `cards` route reuses the cycle-time rows instead of recomputing waits), and
+  the share of check time at a load of two per thread or more.
 
 - 2026-10-13 (AGT-3114 review follow-up): bounded integration pairing and
   batch evidence to their lane stays, with regressions for repeated outcomes,

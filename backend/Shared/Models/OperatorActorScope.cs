@@ -9,7 +9,20 @@ namespace AgentStudio.Shared;
 /// </summary>
 public sealed record OperatorActor(string OperatorAgentId, string SessionId, string OwnerId, string? PersonaId = null)
 {
-    public string Actor => PersonaId is null ? TimelineActors.OperatorAgent(OperatorAgentId, SessionId)
+    /// <summary>
+    /// An operator API token (AGT-4747): <see cref="OperatorAgentId"/> is the
+    /// token's service account, <see cref="SessionId"/> the token id, and
+    /// <see cref="OwnerId"/> the Owner who created it. Its actor stays
+    /// <c>service-account:&lt;id&gt;</c>, as every token request names it.
+    /// </summary>
+    public bool ApiToken { get; init; }
+
+    /// <summary>The actor scope of an operator API token.</summary>
+    public static OperatorActor ForApiToken(string accountId, string tokenId, string ownerId)
+        => new(accountId, tokenId, ownerId) { ApiToken = true };
+
+    public string Actor => ApiToken ? TimelineActors.ServiceAccount(OperatorAgentId)
+        : PersonaId is null ? TimelineActors.OperatorAgent(OperatorAgentId, SessionId)
         : TimelineActors.Persona(PersonaId, SessionId);
     public string DelegatedBy => TimelineActors.Human(OwnerId);
 
@@ -27,7 +40,7 @@ public sealed record OperatorActor(string OperatorAgentId, string SessionId, str
 
 /// <summary>
 /// Ambient operator attribution for the current request. The access middleware
-/// opens it for an operator session token; the timeline writer and the control
+/// opens it for an operator session token and an API token; the timeline writer and the control
 /// plane audit writer read it, so an event a handler writes during that request
 /// is attributed to the session even when the handler passes another actor.
 /// </summary>

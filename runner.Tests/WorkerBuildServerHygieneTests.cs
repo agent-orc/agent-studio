@@ -28,11 +28,15 @@ public sealed class WorkerBuildServerHygieneTests
     [InlineData(null)]
     public void A_coding_worker_is_started_without_reusable_build_servers(string? cliType)
     {
-        var environment = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var environment = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["UseSharedCompilation"] = "true",
+        };
 
         DurableAgentProcess.ApplyWorkerEnvironment(environment, cliType);
 
         Assert.True(WorkerBuildServerHygiene.IsFenced(environment));
+        Assert.Equal("false", environment["UseSharedCompilation"]);
     }
 
     [Fact]

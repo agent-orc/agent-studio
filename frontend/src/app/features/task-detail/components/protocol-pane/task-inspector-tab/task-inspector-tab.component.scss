@@ -234,6 +234,7 @@
 .enrichment-report__block small,
 .enrichment-report__block p,
 .enrichment-report__quiet {
+  overflow-wrap: anywhere;
   color: var(--studio-fg-muted);
   font-size: var(--studio-compat-type-63);
 }

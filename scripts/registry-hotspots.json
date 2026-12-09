@@ -52,6 +52,13 @@
       "bytes": 37353
     },
     {
+      "path": "backend.Tests/PersonaEndpointsTests.cs",
+      "status": "split-by-feature",
+      "strategy": "Keep Steering activation and grant admission tests in PersonaEndpointsTests.Steering.cs. Put future persona-specific scenarios in feature partials and share the existing workspace, Owner session and host fixtures.",
+      "lines": 1831,
+      "bytes": 119854
+    },
+    {
       "path": "backend/Features/Dispatch/DispatchRegistration.cs",
       "status": "measured-backlog",
       "strategy": "Extract ordered registration partials per dispatch feature.",
@@ -248,6 +255,13 @@
       "bytes": 130924
     },
     {
+      "path": "docs/global-personas/index.html",
+      "status": "bounded-union",
+      "strategy": "Register add/add-only union inside the existing implementation log's comment bounds. Recommendation, evidence and decision edits outside the log use normal merge handling.",
+      "lines": 798,
+      "bytes": 93000
+    },
+    {
       "path": "docs/operations/security/overview.md",
       "status": "bounded-union",
       "strategy": "Registered add/add-only union inside comment bounds.",
@@ -267,6 +281,13 @@
       "strategy": "Registered add/add-only union inside comment bounds.",
       "lines": 657,
       "bytes": 37421
+    },
+    {
+      "path": "docs/operations/setup/studio-op.md",
+      "status": "measured-backlog",
+      "strategy": "Move each command reference section under Commands (working set, hosts, login, watcher, accept, archive, overrides, magazine, routing, provider preference) into its own page under docs/operations/setup/studio-op/. Keep install, token setup, confirmation levels, exit codes and the command table in this page and preserve existing anchor targets.",
+      "lines": 994,
+      "bytes": 69220
     },
     {
       "path": "docs/operator-elevated-session/index.html",
@@ -365,6 +386,20 @@
       "strategy": "Extract route mappings for project and task intake, runner and permit lifecycle, and run completion into feature-owned extensions. Preserve the shared API group, route order, and per-endpoint authorization and protocol metadata.",
       "lines": 1708,
       "bytes": 109418
+    },
+    {
+      "path": "docs/operations/setup/studio-op.md",
+      "status": "measured-backlog",
+      "strategy": "Split the command reference by feature into pages beside it (board working set, single-card operations, login and session, decision watcher, batches, routing, hosts), linked from this page. Keep install, credentials and the one exit code table here as the single entry point that tools/studio-op/README.md points to.",
+      "lines": 975,
+      "bytes": 67649
+    },
+    {
+      "path": "CHANGELOG.md",
+      "status": "measured-backlog",
+      "strategy": "Released sections are already generated from the release record (AGT-4788, scripts/release/changelog-section.sh). Move the hand-written [Unreleased] entries into the Studio's release notes so that section is generated the same way. Until then each card adds its own bullet at the top of its subsection and never rewrites another card's bullet, so integration conflicts stay add/add.",
+      "lines": 663,
+      "bytes": 58166
     }
   ]
 }

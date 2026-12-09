@@ -1045,6 +1045,7 @@ public class TaskScannerService : ITaskScanner
                     ? AgentStudio.QualityStudio.QualityChangeReviewStore.LatestVerdict(jobDir) : null,
                 IntegrationRecords = ReadIntegrationRecords(raw),
                 CompletionClaim = ReadCompletionClaim(raw),
+                ArchiveRequest = ReadArchiveRequest(raw, laneEntry),
                 IntegrationBranch = raw.TryGetProperty("integrationBranch", out var integrationBranch)
                     && integrationBranch.ValueKind == JsonValueKind.String
                     ? TaskIntegrationBranch.NormalizeRef(integrationBranch.GetString())
@@ -1054,6 +1055,7 @@ public class TaskScannerService : ITaskScanner
                 PendingIntent = ReadPendingIntent(jobDir),
                 WaitingForEngineDecision = IsWaitingForEngine(jobDir, entry.Name, resolvedId, resolvedState),
                 OlderBriefDelivery = OlderBriefDeliveryStore.Read(jobDir),
+                BriefCheck = BriefCheckGate.Read(raw),
                 OutcomeIssue = isArchive ? null : ResolveOutcomeIssue(jobDir, resolvedState),
                 Fixture = raw.TryGetProperty("fixture", out var fix)
                     && fix.ValueKind is JsonValueKind.True,
@@ -1076,6 +1078,7 @@ public class TaskScannerService : ITaskScanner
                 Provenance = ReadProvenance(raw),
                 ExternalCompletion = ReadExternalCompletion(raw),
                 RemoteDispatchRejection = ReadRemoteDispatchRejection(raw),
+                OperatorPark = ReadOperatorPark(raw),
                 Decision = ReadDecision(raw),
                 Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview
             };
@@ -1299,6 +1302,24 @@ public class TaskScannerService : ITaskScanner
         }
     }
 
+    /// <summary>The card's archive request; one made before the card entered its current lane is stale and dropped.</summary>
+    private static TaskArchiveRequest? ReadArchiveRequest(JsonElement raw, DateTime? laneEntry)
+    {
+        if (!raw.TryGetProperty("archiveRequest", out var request) || request.ValueKind != JsonValueKind.Object)
+            return null;
+        try
+        {
+            var parsed = request.Deserialize<TaskArchiveRequest>(TaskJsonFile.ReadOpts);
+            return parsed is { RequestedBy.Length: > 0, Reason.Length: > 0 }
+                   && (laneEntry is not { } entered || parsed.RequestedAt >= entered) ? parsed : null;
+        }
+        catch (JsonException ex)
+        {
+            SilentCatch.Note(ex, "TaskScannerService: malformed archive request");
+            return null;
+        }
+    }
+
     private static TaskCompletionClaim? ReadCompletionClaim(JsonElement raw)
     {
         if (!raw.TryGetProperty("completionClaim", out var claim)
@@ -1351,6 +1372,21 @@ public class TaskScannerService : ITaskScanner
             }
         }
         return result;
+    }
+
+    private static OperatorPark? ReadOperatorPark(JsonElement raw)
+    {
+        if (!raw.TryGetProperty(OperatorPark.FieldName, out var park) || park.ValueKind != JsonValueKind.Object)
+            return null;
+        try
+        {
+            // An unreadable park still holds the card: dispatch fails closed until it is unparked.
+            return park.Deserialize<OperatorPark>(TaskJsonFile.ReadOpts) ?? new OperatorPark();
+        }
+        catch (JsonException)
+        {
+            return new OperatorPark { Reason = "The operator park record is unreadable; unpark the card to release it." };
+        }
     }
 
     private static RemoteDispatchRejection? ReadRemoteDispatchRejection(JsonElement raw)

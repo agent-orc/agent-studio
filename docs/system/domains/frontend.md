@@ -1097,8 +1097,21 @@ occur. It is not a claim about tunnel transfer time.
   transition section (backward moves by cause with rework, from x to matrix,
   dwell per lane, tasks with the most backward moves), and a sortable per-task
   drill-down that opens the task and expands its lane change history from
-  `GET .../cycle-time/tasks/{taskKey}`. The stage model, the transition
-  taxonomy, and their data sources are documented in
+  `GET .../cycle-time/tasks/{taskKey}`. Its Run time section reads
+  `GET .../cycle-time/run-time?window=` (share bars for coding runs and
+  reviews, hours per day, the check table by host, check duration by host
+  load, check time at a load of two per thread or more, groups by host, CLI
+  and model, each chart with a table under it) and
+  `GET .../cycle-time/run-time/cards?window=` (builds per card by stage, run
+  time and waits per completion day, the cycle-time waits, and a per-card
+  table whose key opens the card) and
+  `GET .../cycle-time/run-time/docs-only?window=&limit=20` (AGT-4771: claim to
+  integrated against the 15-minute target, time sinks with the two largest
+  tinted, and the accepted documentation-only cards); the
+  drill-down rows and the card detail Timeline tab (collapsed "Run time
+  breakdown") read `GET .../cycle-time/run-time/tasks/{taskKey}`. The stage
+  model, the run-time classifier, the transition taxonomy, and their data
+  sources are documented in
   [concepts/cycle-time-stage-model.md](../../concepts/cycle-time-stage-model.md).
 - `frontend/src/app/features/flow-health/`: the Flow health view of the project
   Deploy area (tab next to Pipeline, also linked from Pipeline health on Run
@@ -1236,8 +1249,21 @@ occur. It is not a claim about tunnel transfer time.
   clipping in the viewer, lists, and Wiki surfaces. Pulse reuses the same
   catalogue as a thinking inbox. The Explorer projects that catalogue into a first-class Dossiers
   branch rather than exposing the descriptor's physical `operations/` path.
-  Current entries are grouped as `Needs a decision` and `In implementation`;
-  `Documented` and `Discarded` stay under a History branch. Every
+  Current entries are grouped as `Needs a decision` and `Draft and in delivery`;
+  documents in the Current and Archived columns stay under a `Current and
+  archived` branch. Since AGT-4766 the branch, the list page, its filters and
+  the tab are named Documents, and every label of a stored state comes from the
+  backend's document lifecycle map (`stateLabel`, `column`): the list groups
+  Proposed, In delivery, Draft and Current and archived by `column`, shows the
+  kind label, the owner and a `check` badge with `derivedReason` as tooltip
+  where `stateCheck` is set, and filters by kind. The viewer header's
+  `app-document-state-menu` shows the kind, the state button whose dialog lists
+  the kind's `states`, asks for a reason, calls
+  `POST /api/projects/{projectName}/workbenches/{id}/state` and shows the last
+  three `lifecycleHistory` entries; it replaces the client-side
+  `In implementation` chip. `documentColumn()` in `dossier-presentation.ts`
+  places a payload without `column` (an older server or a recorded fixture) by
+  its system status, the way the server reads a record without a kind. Every
   lifecycle header and leaf uses one compact 32 px tree row: its pattern icon
   aligns with every sibling at that depth, its title receives the flexible
   width, and only a quiet status dot or compact open-decision count trails it.
@@ -1349,6 +1375,33 @@ occur. It is not a claim about tunnel transfer time.
   to `reviewHistory`, and commits `workbench.json`. Review age becomes due at
   the configurable `Workbenches:ReviewDueDays` threshold (90 by default), or
   when all related cards entered Completed after the recorded review.
+
+  Documents offers List and Board in both the workspace and project overview.
+  `GET /api/workbenches` (optionally scoped by `project`) adds ordered
+  `columns` entries with `id` and `label`, ordered `kinds` with `id`,
+  `label`, and `states`, and `unsetKindStates` for documents without a kind.
+  Both state lists use the detail route's `state`, `label`, `column`, and
+  `columnLabel` fields. Existing overview clients can ignore these fields.
+  Decision documents use both `decided` and `assumed` in Current, with
+  `decided` still the default for older descriptors. Board cards use the
+  catalogue's stored column and count existing card references
+  (`documentation.totalCount - documentation.missingCount`), with
+  `documentation.terminalCount` as completed. Archived starts collapsed.
+  Rows by kind mark unused cells, and a single kind filter uses that kind's state
+  labels on column headers. Chip counts apply search, Only check, and the other
+  chip groups. Choices within a group are alternatives.
+
+  Drops and the card's state button use the viewer's reason form and existing
+  `POST /api/projects/{projectName}/workbenches/{id}/state`. The form sends the
+  selected state id from the catalogue, a trimmed reason of 1 to 500 characters,
+  and `actor: "Operator"`. A group without a state for that kind shows a local
+  hint, and a group with several states requires a choice. The route validates
+  the descriptor and kind against the current source, rejects stale writes and
+  unsupported descriptors, and appends the reason to `lifecycleHistory` on
+  change. After a successful response, the board reloads the overview, and a
+  refusal keeps the reason available for retry. The shareable view is described
+  in [stable view URLs](../contracts/stable-view-urls.md#documents-board).
+
 - `frontend/src/app/features/project-detail/components/project-overview-dashboard/`:
   the operator-first Project Overview composition. It presents project outcomes,
   important runtime entry points, deployment readiness, and work requiring
@@ -1482,11 +1535,20 @@ occur. It is not a claim about tunnel transfer time.
   `GET /api/auth/iam/standing-grants`, and issues, renews, and revokes through
   `POST /api/auth/iam/standing-grants`, `.../{id}/renew`, and
   `.../{id}/revoke` (security model SM-4), stepping up before an issue or
-  renewal. Its Approval requests panel reads
+  renewal. Its Confirmation levels section (AGT-4748) reads
+  `GET /api/auth/iam/operator-confirmation-levels`, keeps changed switches as
+  a draft, and saves them with one second factor through one bulk
+  `PUT /api/auth/iam/operator-confirmation-levels`; `?section=confirmation-levels`
+  opens the page there. Its Waiting requests panel reads
   `GET /api/auth/iam/operator-approvals` and decides through
-  `.../{id}/approve` and `.../{id}/reject` (security model SM-5), stepping up
-  before each decision; a `?approval=<id>` query, the target of the push link,
-  puts that request in focus. The rights model is described in
+  `.../{id}/approve` and `.../{id}/reject` (security model SM-5), or several
+  selected requests through `.../decide`; a request at `second-factor` asks
+  for the factor when the Owner confirms or denies it, and one verification
+  covers the whole selection. A `?approval=<id>` query, the target of the push
+  link, puts that request in focus. The API tokens section creates a token
+  through `POST /api/auth/api-tokens`, explains each role in one line, and
+  shows the secret once with a studio-op setup line that reads the token from
+  standard input. The rights model is described in
   [docs/operations/security/overview.md](../../operations/security/overview.md).
   Since AGT-4029 the page is the pilot of the UI standard: an outline with
   counts, one section per kind of principal (People, Groups, Service accounts,

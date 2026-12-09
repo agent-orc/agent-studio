@@ -24,6 +24,11 @@ public static class HumanReviewEscalationCategories
     public const string RemoteClaimEnvironment = "remote-claim-environment";
     public const string RunnerEnvironmentBroken = "runner-environment-broken";
 
+    /// <summary>The card's own branch carries an invalid project definition
+    /// and no valid integration target definition could stand in (AGT-4822).
+    /// A delivery defect of the card, not a runner environment fault.</summary>
+    public const string CardDefinitionInvalid = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssueText.CardDefinitionInvalid;
+
     /// <summary>The agent explicitly reported that it could not proceed.</summary>
     public const string AgentBlocked = "agent-blocked";
 
