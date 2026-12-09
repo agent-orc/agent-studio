@@ -562,17 +562,8 @@ The installer and issuer above wrap these Task Server contracts
   `<runnerName>-coding`, `runnerName` is the physical host ID, and the enrolment
   never grants repository write. The response adds `enrolmentId`, which the
   join token also carries for resume.
-- `POST /api/v1/management/coding-role-handoffs` uses that same Owner,
-  fresh step-up and attachment contract. Send `serverUrl`, `runnerName`,
-  `attachment` and `sshTarget`. The role is always coding. The Task Server
-  checks the SSH host key and fingerprint on the same connection before
-  supplying the join file over stdin. The no-store `201` response contains
-  `runnerId`, `enrolmentId` and `expiresAt`. The controller uses `runnerId`
-  to locate the staged file. An invalid target or fingerprint format returns
-  `400 invalid-coding-handoff`. An unconfirmed transfer returns
-  `502 coding-handoff-delivery-unconfirmed`. A pending issuance remains
-  eligible for first use for 15 minutes. A consumed attachment can only
-  resume with its original host receipt.
+- The [standalone coding role handoff API](../../system/contracts/host-enrollment-api.md#standalone-task-server-coding-role-handoff)
+  wraps the same issuer and stages the join file directly on the verified host.
 - Issuance fails with `coding-attachment-host-mismatch` unless the observed
   runner is an active review executor or gate principal on the same physical
   host, the host has a CPU and memory reservation, and no other coding executor
