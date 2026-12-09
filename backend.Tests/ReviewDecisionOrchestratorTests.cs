@@ -23,6 +23,25 @@ namespace AgentStudio.Tests;
 public partial class ReviewDecisionOrchestratorTests : IDisposable
 {
     [Fact]
+    public async Task Control_plane_keeps_legacy_code_reviews_off_the_api_host()
+    {
+        const string slug = "remote-review-only";
+        SeedReviewJobWithNeedsInput(slug, "Which option should the task use?");
+        var cliCalls = 0;
+        var orchestrator = BuildOrchestrator(
+            "[[ORCHESTRATOR_DECISION: action=reissue; reason=Use the recorded option.]]\n[[TASK_DONE]]",
+            onCall: () => cliCalls++, controlPlaneOnly: true);
+
+        await orchestrator.TickOnceAsync(_workspace, CancellationToken.None);
+        var result = await orchestrator.ProcessCardAsync(_workspace, Project, slug, _watchPath, CancellationToken.None);
+
+        Assert.Equal(PostProcessingCardStatus.Deferred, result.Status);
+        Assert.Equal("remote-review-required", result.Reason);
+        Assert.Equal(0, cliCalls);
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.AutoReview, slug)));
+    }
+
+    [Fact]
     public void RecentLogTruncation_PreservesTerminalAndDropsEarlyFailure()
     {
         var log = "Build FAILED.\n" + new string('x', 7_000) +
@@ -507,12 +526,14 @@ public partial class ReviewDecisionOrchestratorTests : IDisposable
         AttemptAuthorityService? attemptAuthority = null,
         bool withDecisionRequests = false,
         CliOneShotRegistry? oneShots = null,
-        string? decisionEffort = null)
+        string? decisionEffort = null,
+        bool controlPlaneOnly = false)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _workspace,
+                ["Security:ControlPlaneOnly"] = controlPlaneOnly.ToString(),
                 ["WatchPaths:0:Name"] = Project,
                 ["WatchPaths:0:Path"] = _watchPath,
                 ["WatchPaths:0:RootPath"] = _watchPath,

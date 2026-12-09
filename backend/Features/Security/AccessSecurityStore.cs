@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -1485,6 +1486,36 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
     }
 
     private static string TotpIdentity(string userId) => "studio-user-totp:" + userId;
+
+    internal static void RewrapStagedTotp(string path, KeyEncryptionKey previous, KeyEncryptionKey next)
+    {
+        var state = JsonNode.Parse(File.ReadAllText(path), new JsonNodeOptions { PropertyNameCaseInsensitive = true });
+        if (state is not JsonObject || state["Users"] is not JsonArray users)
+            throw new SecretIntegrityException("The staged access state has no user list.");
+        foreach (var node in users)
+        {
+            if (node is not JsonObject user || user["TotpSecret"]?.GetValue<string>() is not { Length: > 0 } value)
+                continue;
+            var userId = user["Id"]?.GetValue<string>()
+                ?? throw new SecretIntegrityException("An authenticator seed has no user id.");
+            var identity = TotpIdentity(userId);
+            SealedSecretVersion rewrapped;
+            if (value.StartsWith(TotpPrefix, StringComparison.Ordinal))
+            {
+                var sealedValue = JsonSerializer.Deserialize<SealedSecretVersion>(Convert.FromBase64String(value[TotpPrefix.Length..]))
+                    ?? throw new SecretIntegrityException("A staged authenticator seed is empty.");
+                rewrapped = SecretEnvelope.Rewrap(previous, next, sealedValue, identity, 1);
+            }
+            else
+            {
+                var bytes = Encoding.UTF8.GetBytes(value);
+                try { rewrapped = SecretEnvelope.Seal(next, identity, 1, bytes); }
+                finally { CryptographicOperations.ZeroMemory(bytes); }
+            }
+            user["TotpSecret"] = TotpPrefix + Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(rewrapped));
+        }
+        BuiltInSecretStore.WriteAtomically(path, JsonSerializer.SerializeToUtf8Bytes(state, Json));
+    }
 
     private bool CanCreateTotpKey()
     {

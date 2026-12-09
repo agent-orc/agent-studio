@@ -103,24 +103,47 @@ public sealed class SecretBackendSettings
     }
 }
 
-public sealed class ScopedSecretStore : ISecretStore
+public sealed class ScopedSecretStore : ISecretStore, IDisposable
 {
     private readonly BuiltInSecretStore _builtin;
     private readonly SecretBackendSettings _settings;
     private readonly IHttpClientFactory _http;
     private readonly TimeProvider _clock;
     private readonly SecretAuditLog _audit;
+    private readonly VaultKvSecretStore? _controlPlane;
     private readonly Dictionary<SecretBackendBinding, IExternalSecretStore> _stores = [];
     private readonly object _gate = new();
 
     public ScopedSecretStore(BuiltInSecretStore builtin, SecretBackendSettings settings,
-        IHttpClientFactory http, TimeProvider clock, SecretAuditLog audit)
-        => (_builtin, _settings, _http, _clock, _audit) = (builtin, settings, http, clock, audit);
-
-    public string StoreId => _settings.All().Count == 0 ? BuiltInSecretStore.Id : "scoped";
-
-    private ISecretStore Select(SecretScope scope)
+        IHttpClientFactory http, TimeProvider clock, SecretAuditLog audit, IConfiguration? configuration = null)
     {
+        (_builtin, _settings, _http, _clock, _audit) = (builtin, settings, http, clock, audit);
+        if (configuration is not null && SecurityProfiles.IsControlPlaneOnly(configuration))
+            _controlPlane = new ControlPlaneSecretBackend(configuration).Open(http.CreateClient("secret-external"), clock);
+    }
+
+    public string StoreId => _controlPlane is null && _settings.All().Count == 0 ? BuiltInSecretStore.Id : "scoped";
+
+    internal async Task VerifyControlPlanePlacementAsync(CancellationToken ct)
+    {
+        if (_controlPlane is null) return;
+        var listing = await _builtin.ListAsync(ct);
+        if (listing.Unreadable.Any(record => record.Problem == UnreadableSecret.KeyUnavailable))
+            throw new SecretKeyUnavailableException("The configured Vault key cannot open the built-in secret store.");
+        if (listing.Records.Any(record => ControlPlaneSecretBackend.AppNames.Contains(record.Name))
+            || listing.Unreadable.Any(record => ControlPlaneSecretBackend.AppNames.Contains(record.Name))
+            || _builtin.ContainsWorkspaceItemFiles(ControlPlaneSecretBackend.AppNames))
+            throw new InvalidOperationException("Remove the old GitHub App items from the built-in store before starting the control plane.");
+    }
+
+    private ISecretStore Select(SecretScope scope, string? name = null)
+    {
+        if (_controlPlane is not null && ControlPlaneSecretBackend.AppNames.Contains(name))
+        {
+            if (scope != SecretScope.Workspace)
+                throw new SecretValidationException("invalid-scope", "The control plane GitHub App credentials use workspace scope.");
+            return _controlPlane;
+        }
         var binding = _settings.For(scope);
         lock (_gate)
         {
@@ -175,6 +198,18 @@ public sealed class ScopedSecretStore : ISecretStore
                 states.Add(new(binding.Scope, binding.Kind, "unavailable", ex is SecretBackendException backend ? backend.Message : "The backend cannot be reached."));
             }
         }
+        if (_controlPlane is not null)
+        {
+            try
+            {
+                await _controlPlane.EnsureMountAsync(ct);
+                states.Add(new(SecretScope.Workspace.Key, "vault", "healthy", null));
+            }
+            catch (SecretBackendException ex)
+            {
+                states.Add(new(SecretScope.Workspace.Key, "vault", "unavailable", ex.Message));
+            }
+        }
         return states;
     }
 
@@ -190,7 +225,8 @@ public sealed class ScopedSecretStore : ISecretStore
             try
             {
                 var listing = await Select(SecretScope.Parse(binding.Scope)).ListAsync(ct);
-                records.AddRange(listing.Records);
+                records.AddRange(listing.Records.Where(record =>
+                    _controlPlane is null || !ControlPlaneSecretBackend.AppNames.Contains(record.Name)));
                 unreadable.AddRange(listing.Unreadable);
             }
             catch (Exception ex) when (ex is SecretBackendException or HttpRequestException or TaskCanceledException)
@@ -199,19 +235,40 @@ public sealed class ScopedSecretStore : ISecretStore
                     ex is SecretBackendException backend ? backend.Message : "The backend cannot be reached."));
             }
         }
+        if (_controlPlane is not null)
+        {
+            foreach (var name in ControlPlaneSecretBackend.AppNames)
+            {
+                try
+                {
+                    if (await _controlPlane.FindAsync(SecretScope.Workspace, name, ct) is { } record)
+                        records.Add(record);
+                }
+                catch (SecretBackendException ex)
+                {
+                    unreadable.Add(new("control-plane:" + name, SecretScope.Workspace.Key, name,
+                        UnreadableSecret.ReadFailed, ex.Message));
+                }
+            }
+        }
         return new(records, unreadable);
     }
 
-    public Task<SecretRecord?> FindAsync(SecretScope scope, string name, CancellationToken ct) => Select(scope).FindAsync(scope, name, ct);
+    public Task<SecretRecord?> FindAsync(SecretScope scope, string name, CancellationToken ct) => Select(scope, name).FindAsync(scope, name, ct);
     public Task<SecretRecord> AppendVersionAsync(SecretScope scope, string name, ReadOnlyMemory<byte> value,
         Func<SecretRecord?, SecretRecord> transition, CancellationToken ct)
-        => Select(scope).AppendVersionAsync(scope, name, value, transition, ct);
+        => Select(scope, name).AppendVersionAsync(scope, name, value, transition, ct);
     public Task<SecretRecord> UpdateAsync(SecretScope scope, string name, Func<SecretRecord, SecretRecord> transition, CancellationToken ct)
-        => Select(scope).UpdateAsync(scope, name, transition, ct);
+        => Select(scope, name).UpdateAsync(scope, name, transition, ct);
     public Task<byte[]> ReadValueAsync(SecretScope scope, string name, int version, CancellationToken ct)
-        => Select(scope).ReadValueAsync(scope, name, version, ct);
-    public Task<bool> DeleteAsync(SecretScope scope, string name, CancellationToken ct) => Select(scope).DeleteAsync(scope, name, ct);
-    public Task EnsureWritableAsync(SecretScope scope, CancellationToken ct) => Select(scope).EnsureWritableAsync(scope, ct);
+        => Select(scope, name).ReadValueAsync(scope, name, version, ct);
+    public Task<bool> DeleteAsync(SecretScope scope, string name, CancellationToken ct) => Select(scope, name).DeleteAsync(scope, name, ct);
+    public Task EnsureWritableAsync(SecretScope scope, CancellationToken ct) =>
+        scope == SecretScope.Workspace && _controlPlane is not null
+            ? _controlPlane.EnsureMountAsync(ct)
+            : Select(scope).EnsureWritableAsync(scope, ct);
+
+    public void Dispose() => _controlPlane?.Dispose();
 }
 
 public interface IExternalSecretStore : ISecretStore

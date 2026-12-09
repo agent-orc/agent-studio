@@ -1,6 +1,6 @@
 # Studio website
 
-The operator owns the host, DNS, TLS, backups, and access to it. At Stage 0 the owner must pass an identity-aware access layer with a second factor before reaching any Studio path, then sign in to Studio. The monolith, static frontend, and Caddy edge run in one Compose stack. The release workflow publishes `agent-studio-api` and `agent-studio-web` images with matching `v<version>` tags. Application lifecycle D15 selected option B: Studio runs on the designated runner host with repository-managed resource containment.
+The operator owns the host, DNS, TLS, backups, and access to it. At Stage 0 the owner must pass an identity-aware access layer with a second factor before reaching any Studio path, then sign in to Studio. The monolith, static frontend, and Caddy edge run in one Compose stack. The release workflow publishes `agent-studio-api` and `agent-studio-web` images with matching `v<version>` tags. Application lifecycle D15 option B covers the co-located installation through Stage 1. Stage 2 uses the [dedicated control plane](#stage-2-dedicated-control-plane-sm-d6-h3).
 
 ## Stage 0 access and image prerequisites
 
@@ -164,6 +164,185 @@ An existing installation already has `.env`, so do not rerun `setup.sh`: it refu
 4. Run `docker compose config --quiet` to catch missing variables and `bash check-edge-config.sh <matching-release-stack-directory>` to check the release baseline. For a public stack, install and apply the updated Docker firewall before Compose starts; the firewall must cover the Operations services on the website subnet and the website unit must check its rule before starting the edge. Stage the two pinned Operations images from the internal registry and start with `docker compose up -d --pull never`. Confirm `operations-bootstrap` completed successfully, `operations-server` and `operations-agent` are running, port 5081 is bound to loopback, Studio sign-in works, and a typed host inspection produces a matching central attempt and host journal receipt.
 
 The Compose file supplies `Operations__Url`, `Operations__ServiceTokenFile`, `Operations__Agents__local`, `HostCertificates__CaPrivateKeyFile`, `HostCertificates__StateDirectory`, and the Operations Server and Agent settings. They do not belong in `.env` for this stack. Remote host agents require the separate enrollment and private tunnel in [host access migration](operator-agent.md#host-access-migration-sm-6). Rollback uses the previous stack files and `.env` with the backup. Keep the CA and `$STUDIO_DATA_DIR/operations/` untouched so a later retry can use the same principal identities; never use `docker compose down -v` while the old volumes are still needed for migration.
+
+## Stage 2 dedicated control plane (SM-D6 H3)
+
+Use a dedicated control-plane machine before admitting the second user. Run
+the API, frontend, edge, Operations Server, and its local administration
+agent there. Put coding, review, gate and hosted deployment executors on
+enrolled work hosts. The Operations Agent applies allowlisted host
+administration and certificate updates. It is separate from the work-plane
+executors. Keep the optional checkout-mounted Quality Studio service and the
+`compose.runner-host.yaml` override on their existing co-located installations.
+
+### Prepare and move
+
+1. Provision the new host with the current pinned images and the website's
+   access layer, firewall, origin authentication, backup target and off-host
+   audit sink. Give the work hosts continued access through the authenticated
+   Studio URL and the Operations backchannel where needed. Place each coding,
+   review and gate role on a different physical machine from the control
+   plane. Verify the gate's SSH identity against its enrollment inventory and
+   compare its machine ID to the control-plane machine ID. Keep the work
+   container proof required by [SM-11](../security/overview.md#per-attempt-containment-sm-11).
+2. Record current runner IDs and route each project to its enrolled remote
+   coding and review executors. Resolve legacy code reviews before moving.
+   The H3 API leaves a legacy code review in Auto Review with
+   `remote-review-required`. Canonical attempts remain available to remote
+   review roles. Build and test gate transport must target the approved
+   remote gate. Keep the gate SSH client configuration and pinned host keys
+   in the administration boundary used by the API, separate from provider
+   CLI login state.
+3. Use a dedicated Vault or OpenBao KV v2 mount reachable over HTTPS.
+   Load the **existing** KEK from its escrowed 32-byte base64 file before
+   changing machines, so existing sealed items and TOTP seeds can open.
+   Compare the escrowed fingerprint with the Operations page.
+
+   ```bash
+   vault kv put -mount="$vault_mount" studio-control-plane-kek "value=@${escrowed_kek}"
+   ```
+
+   The Studio token needs `read` on
+   `<mount>/data/studio-control-plane-kek` and `<mount>/config`.
+   Give it `read`, `create` and `update` on the App namespace's data
+   and metadata-sidecar paths, `read` and `delete` on its metadata paths,
+   and `update` on its delete-version paths. The App namespace consists of
+   `workspace/<name>` and the sidecar `workspace/__studio_metadata__/<name>`,
+   with one allowlist entry per fixed name below. Allow `delete` on the
+   sidecar's metadata path for disconnect. Use a separate Vault administration
+   identity to write the KEK, destroy retired versions and manage the Studio
+   token. Rotate that token by replacing the file inside its bind-mounted
+   directory with an atomic rename. The API reads the file on each Vault request.
+4. On the new machine, keep the stack directory, API data directory, Vault
+   token directory and CLI login directory disjoint. Give both credential
+   directories UID 10001 and mode 0700. Give the Vault token file (named
+   `token`) UID 10001 and mode 0400 or 0600. Set the following in the installed
+   stack's `.env` and install the override from the same release.
+
+   ```dotenv
+   STUDIO_CONTROL_PLANE_ONLY=true
+   STUDIO_CONTROL_PLANE_VAULT_URL=https://vault.example.test
+   STUDIO_CONTROL_PLANE_VAULT_MOUNT=studio
+   STUDIO_CONTROL_PLANE_VAULT_AUTH_DIR=/srv/studio-control-vault
+   STUDIO_CONTROL_PLANE_CLI_HOME=/srv/studio-control-cli
+   ```
+
+   ```bash
+   cp compose.control-plane.yaml compose.override.yaml
+   bash check-control-plane.sh
+   ```
+
+   Keep the override in every Compose invocation. With default file discovery
+   Compose reads `compose.override.yaml` automatically. With explicit files
+   pass `-f compose.yaml -f compose.override.yaml`. Keep the old
+   `STUDIO_SECRETS_KEY_FILE` path in `.env` for base-file interpolation and
+   remove any KEK staged there once it is in Vault and escrow. The old path
+   is detached from the H3 API. The API refuses to start on H3 with a key file
+   setting or a KEK environment value. Use the external CLI directory to
+   establish fresh control-plane-only logins before enabling one-shots.
+   `HOME` points there. Machine state still uses `/data/home/.local/share`.
+   Exclude old provider login files from the transferred API home. Keep only
+   required machine state and the separate remote gate SSH client material
+   there. Preserve the SSH host key pin during the move.
+5. Rehearse the move with a disposable copy using its own Vault mount,
+   App, runner principals, edge and backup target. Use [cold-host
+   restore](./studio-backup-restore.md#restore-onto-a-new-host) or the
+   [migration guide](./move-studio-to-server.md) to stage state, preserve
+   checkout refs and task storage, and fence restored Operations principals.
+   For final transfer drain the work hosts, freeze writes, record the
+   acknowledged audit head, take the final encrypted backup and stop the old
+   website. Keep the origin in maintenance and start only one writer.
+6. Preserve the connection metadata. Remove the built-in records for
+   `AGENT_STUDIO_GITHUB_APP_PRIVATE_KEY`, `AGENT_STUDIO_GITHUB_APP_CLIENT_SECRET`
+   and any `AGENT_STUDIO_GITHUB_PUBLISH_APP_PRIVATE_KEY` before starting H3.
+   On a maintenance-only legacy instance, an Owner deletes each via
+   `DELETE /api/secrets/workspace/{name}`. If working on a restored, stopped
+   copy instead, remove the corresponding item directories in
+   `workspace/.security/secrets/items`, including any tombstone directories.
+   Match the item ID using the exact name and the first 32 hex characters of
+   SHA-256 over `workspace`, a newline and the name without a trailing newline.
+   Check for copies from other scopes and old snapshots in the data tree.
+   Retire or restrict pre-move backup copies as sensitive archives. H3
+   refuses to boot with recognized legacy App items.
+7. With the new origin still private, run `bash check-control-plane.sh` and
+   `docker compose up -d --pull never`. Verify the container becomes healthy
+   and sign in with the second factor. Use the Owner's workspace secret
+   operations to put the replacement App key and client secret under the same
+   names. The API stores only the connection metadata in the workspace.
+   Check Settings > Credentials and request a short-lived repository token
+   through an enrolled scratch runner before resuming the roles. Check
+   the code, review and gate receipts for their executor IDs. Switch the
+   edge origin, verify access-layer refusal and origin authentication,
+   then resume the work hosts. Review the audit chain against the sink.
+
+If a pre-cutover check fails, keep the new origin closed and the new writer
+stopped. Resume the old writer from its fenced state with valid credentials
+under its own trust boundary. After cutover, drain and freeze again before
+any rollback. Restore the last accepted snapshot or move the new state
+back through the same procedure with a single writer. Reissue any credentials
+revoked during the move. Keep the Stage 2 admission closed if the rollback
+returns to a shared host.
+
+On H3 updates, copy the new release's `compose.control-plane.yaml` to
+`compose.override.yaml` and update `check-control-plane.sh` together with
+the base stack files. Check the composed model and host inventory before
+recreating containers.
+
+The offline `preflight-start.sh` and shadow copy tools use no external
+network or a private container network. For H3 release preflight, start the
+candidate with the installed H3 Compose contract in a scratch stack that
+has access to a scratch Vault and dedicated credentials. Use the scratch
+container health check and sign-in proof before swapping releases.
+
+### Takeover rehearsals
+
+Use a disposable installation and issuer-specific test credentials. Record
+UTC time, old and replacement credential IDs or fingerprints, revocation
+and issuance receipts, old-credential refusal, new-credential success and
+the related audit sequences. Keep raw tokens, keys, provider account names
+and host addresses out of the evidence. Run each case in the Dossier's order
+of contain, revoke, rotate, verify and review.
+
+| Execution host step | Evidence to record |
+|---|---|
+| Revoke the host identity in Settings > Access, drain or fence its leases, and isolate its network. If Studio fronts a standalone Task Server, apply revocation at that authority as well. | Revocation and lease receipts, refused old enrollment bearer and network-isolation check. |
+| Re-enroll a replacement using a new host credential. Revoke active attempt repository and provider tokens at their issuers and wait for any tokens that only support expiry. | Each lease/token receipt and old-token refusal. A new attempt gets its own token. |
+| Renew each provider login held by the old broker. Revoke the old provider sessions through the issuer before authorizing the replacement. | Old and new generations for each provider, provider refusal and successful probe from the replacement. |
+| Remove the old host's repository access for every reachable repository. Remove old SSH/deploy credentials and revoke or expire installation tokens. Restore only project-bound access on the replacement. | Repository inventory, old fetch refusal and scoped fetch from the new host. |
+| Rebuild from the approved image, run `agent-host work-container probe`, then enable claims. Reconcile the incident window against the audit sink. | Containment proof, first claim and completion receipts, and signed review of the window. |
+
+| Control plane step | Evidence to record |
+|---|---|
+| Switch the edge to maintenance, run `bash end-operator-access.sh --reason takeover-drill`, and revoke all browser and terminal sessions. Keep private recovery access and isolate the old host. | Edge check, kill record, session refusals and first suspicious off-host audit sequence. |
+| Rotate the GitHub App private key and client secret at GitHub, including the publication App if configured. Revoke previous keys and any still-live installation tokens. Replace the Vault Studio bearer and write the new App values through the Owner workspace secret operations. Restart the API before opening the edge to clear its broker cache. | GitHub and Vault key/version IDs, old key denial and newly minted repository token. |
+| Stage KEK rotation on a trusted offline copy. Rotate every secret value with its issuer, including values in any scoped external backend. Revoke former values at their issuers. | The two KEK fingerprints, a read of pre-existing versions and the replacement-only probes for every secret reference. |
+| Replace every service-account, Studio API and runner bearer. Fence Operations principals and any Task Server credentials restored from backup. Re-enroll the runner or rotate its credential at the authority that authenticates it. | Issuance and revoke receipts and refused old requests at each authority. |
+| Refresh session state. Studio browser sessions use persisted bearer hashes. Revoke the restored sessions as well, then issue fresh sessions and replace any configured federation or access-layer signer used for sessions. | Old cookie/terminal bearer refusal, new Owner sign-in, and old signer refusal where configured. |
+| Rotate the edge's origin authentication. For origin-pull mTLS rotate the trust anchor and leaf so the old leaf fails. For an access-layer origin secret replace it in both verifier and edge. | Old peer rejected, new peer admitted through the access layer. |
+| Rebuild from the approved image and restore a backup older than the first suspicious sink entry. Before opening the edge, finish the rotations against the restored authority and verify the restored state cannot resurrect old credentials. | Archive timestamp and checksum, audit reconciliation, healthy stack, fresh sign-in and token issuance. |
+
+Use the new KEK only after the staging command succeeds. This command runs
+against the stopped scratch workspace with two owner-only key files in a
+separate bind. It writes a new directory and prints only the old and new
+fingerprints. Run it as the API UID.
+
+```bash
+docker run --rm --pull=never --network none --read-only --cap-drop ALL --user 10001:1654 \
+  --mount "type=bind,source=$scratch_workspace,target=/workspace" \
+  --mount "type=bind,source=$rotation_key_directory,target=/rotation-keys,readonly" \
+  "$pinned_api_image" --studio-backup stage-secret-key-rotation /workspace /workspace/.security-staged \
+  /rotation-keys/old.kek /rotation-keys/new.kek
+```
+
+While the API remains stopped, move the original `.security` into protected
+rollback custody outside the backup sources and rename `.security-staged`
+to `.security` on the same filesystem. Set the matching new KEK in the
+scratch or recovery Vault and start privately. Verify restored TOTP sign-in
+and open a pre-existing, non-replaced secret version. A staging failure
+leaves the source in place. If a later check fails, keep the origin closed
+and restore the original state and its matching KEK together. Retain the old
+escrow only for the corresponding restricted backup generation. After a
+takeover, finish value rotation even if rewrapping succeeds.
 
 ## Studio on a runner host
 

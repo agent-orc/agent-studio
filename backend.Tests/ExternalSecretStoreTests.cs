@@ -1,12 +1,17 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using AgentStudio.GitHubApp;
 using AgentStudio.Secrets;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -21,6 +26,162 @@ public sealed class ExternalSecretStoreTests
     private static readonly SecretActor Owner = SecretActor.Human("owner");
     private static readonly SecretScope Scope = SecretScope.Workspace;
     private static string Value() => "value-" + Guid.NewGuid().ToString("N");
+
+    [Theory]
+    [InlineData(SecretAccessPolicy.GitHubAppPrivateKeyName)]
+    [InlineData(SecretAccessPolicy.GitHubAppClientSecretName)]
+    public async Task Control_plane_routes_app_material_to_vault_and_never_falls_back_to_disk(string name)
+    {
+        using var remote = new FakeRemote("vault");
+        var root = Path.Combine(Path.GetTempPath(), "control-plane-vault-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var tokenFile = Path.Combine(root, "vault-token");
+            await File.WriteAllTextAsync(tokenFile, remote.Token);
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(tokenFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = Path.Combine(root, "workspace"),
+                ["Security:ControlPlaneOnly"] = "true",
+                ["Secrets:ControlPlane:VaultUrl"] = "https://vault.example.test",
+                ["Secrets:ControlPlane:VaultMount"] = "secret",
+                ["Secrets:ControlPlane:VaultTokenFile"] = tokenFile,
+            }).Build();
+            var oldConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = config["TaskRepository"],
+                ["Secrets:KeyFile"] = Path.Combine(root, "secrets.kek"),
+            }).Build();
+            var builtin = new BuiltInSecretStore(oldConfig, new ConfiguredKeyEncryptionKeySource(oldConfig, _ => null, _ => { }));
+            var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 8, 0, 0, TimeSpan.Zero));
+            using var services = new ServiceCollection()
+                .AddSingleton<IConfiguration>(config)
+                .AddSingleton(builtin)
+                .AddSingleton(new SecretBackendSettings(Path.Combine(root, "backends.json")))
+                .AddSingleton<IHttpClientFactory>(new SingleClientFactory(remote.Client))
+                .AddSingleton<TimeProvider>(clock)
+                .AddSingleton(new SecretAuditLog(Path.Combine(root, "audit")))
+                .AddSingleton<ScopedSecretStore>()
+                .BuildServiceProvider();
+            var routed = services.GetRequiredService<ScopedSecretStore>();
+            var provider = Provider(routed, clock);
+            var value = Value();
+
+            await Provider(builtin, clock).PutAsync(Scope, name, Value(), Owner);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => routed.VerifyControlPlanePlacementAsync(default));
+            await builtin.DeleteAsync(Scope, name, default);
+            await provider.PutAsync(Scope, name, value, Owner);
+
+            Assert.Null(await builtin.FindAsync(Scope, name, default));
+            await routed.VerifyControlPlanePlacementAsync(default);
+            Assert.Equal(value, (await provider.GetForPlatformAsync(new SecretReference(Scope, name), "github-app-token-issue")).Value);
+            File.Delete(tokenFile);
+            await Assert.ThrowsAsync<SecretBackendException>(() => provider.PutAsync(Scope, name, Value(), Owner));
+            Assert.Null(await builtin.FindAsync(Scope, name, default));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task Control_plane_starts_with_vault_key_and_issues_a_token_with_the_external_app_key()
+    {
+        using var remote = new FakeRemote("vault")
+        {
+            Key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(KeyEncryptionKey.Size)),
+        };
+        var root = Path.Combine(Path.GetTempPath(), "control-plane-start-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var tokenFile = Path.Combine(root, "vault-token");
+            await File.WriteAllTextAsync(tokenFile, remote.Token);
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(tokenFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var workspace = Path.Combine(root, "workspace");
+            using var rsa = RSA.Create(2048);
+            var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 8, 0, 0, TimeSpan.Zero));
+            using var github = new AppTokenIssuer(rsa, clock);
+            await using var host = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Test");
+                builder.UseTestSettings(new Dictionary<string, string?>
+                {
+                    ["TaskRepository"] = workspace,
+                    ["Security:Profile"] = "networked",
+                    ["Security:ControlPlaneOnly"] = "true",
+                    ["Secrets:ControlPlane:VaultUrl"] = "https://vault.example.test",
+                    ["Secrets:ControlPlane:VaultMount"] = "secret",
+                    ["Secrets:ControlPlane:VaultTokenFile"] = tokenFile,
+                });
+                builder.ConfigureTestServices(services =>
+                {
+                    services.AddSingleton<TimeProvider>(clock);
+                    services.AddHttpClient("secret-external").ConfigurePrimaryHttpMessageHandler(remote.CreateHandler);
+                    services.AddHttpClient("github-app").ConfigurePrimaryHttpMessageHandler(() => github);
+                });
+            });
+            using var client = host.CreateClient();
+            var services = host.Services;
+            var keys = services.GetRequiredService<IKeyEncryptionKeySource>();
+            Assert.Equal("vault", keys.Load(createIfMissing: false).Source);
+            var vault = services.GetRequiredService<IGitHubAppVault>();
+            var value = new GitHubAppSecrets(rsa.ExportRSAPrivateKeyPem(), Value());
+            await vault.WriteSecretsAsync(value, "owner", default);
+            await vault.SaveConnectionAsync(new GitHubAppConnection(1, "fixture", "Fixture", "client", "example",
+                "https://github.com/apps/fixture", DateTime.UnixEpoch, "owner", ["contents"],
+                [new GitHubAppInstallation(11, "example", "User", DateTime.UnixEpoch, "owner")]), default);
+
+            var result = await services.GetRequiredService<GitHubAppBroker>().IssueDedicatedAsync(
+                "https://github.com/example/example.git", RepositoryAccess.Read, default, contentsOnly: true);
+
+            Assert.Equal(github.Token, result?.Value);
+            using var replacementKey = RSA.Create(2048);
+            github.ExpectedKey = replacementKey;
+            await vault.WriteSecretsAsync(new GitHubAppSecrets(replacementKey.ExportRSAPrivateKeyPem(), Value()), "owner", default);
+            clock.Advance(TimeSpan.FromMinutes(16));
+            Assert.NotNull(await services.GetRequiredService<GitHubAppBroker>().IssueDedicatedAsync(
+                "https://github.com/example/example.git", RepositoryAccess.Read, default, contentsOnly: true));
+            await Assert.ThrowsAsync<SecretRevokedException>(() => services.GetRequiredService<ISecretProvider>().GetForPlatformAsync(
+                new SecretReference(Scope, SecretAccessPolicy.GitHubAppClientSecretName, 1), "github-app-token-issue"));
+            Assert.Equal(1, remote.Requests.Count(request => request == "GET /v1/secret/data/studio-control-plane-kek"));
+            var builtin = services.GetRequiredService<BuiltInSecretStore>();
+            Assert.False(builtin.ContainsWorkspaceItemFiles(ControlPlaneSecretBackend.AppNames));
+            Assert.DoesNotContain(Directory.EnumerateFiles(workspace, "*", SearchOption.AllDirectories),
+                path => path.EndsWith(".kek", StringComparison.Ordinal));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private sealed class AppTokenIssuer(RSA signingKey, TimeProvider clock) : HttpMessageHandler
+    {
+        public string Token { get; } = Value();
+        public RSA ExpectedKey { get; set; } = signingKey;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var jwt = request.Headers.Authorization?.Parameter?.Split('.');
+            Assert.NotNull(jwt);
+            Assert.Equal(3, jwt.Length);
+            Assert.True(ExpectedKey.VerifyData(Encoding.ASCII.GetBytes(jwt[0] + "." + jwt[1]),
+                Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlDecode(jwt[2]), HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1));
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/installation", StringComparison.Ordinal))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { id = 11 }) });
+            Assert.Equal("/app/installations/11/access_tokens", path);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+            {
+                Content = JsonContent.Create(new
+                {
+                    token = Token,
+                    expires_at = clock.GetUtcNow().AddMinutes(40),
+                    permissions = new { contents = "read", metadata = "read" },
+                }),
+            });
+        }
+    }
 
     [Fact]
     public async Task Vault_uses_token_native_versions_rotation_revocation_and_bounded_cache()
@@ -333,10 +494,7 @@ public sealed class ExternalSecretStoreTests
     private sealed class FakeRemote : IDisposable
     {
         private readonly TestServer _server;
-        private readonly Dictionary<int, string> _values = [];
-        private readonly Dictionary<int, string> _embeddedRecords = [];
-        private readonly HashSet<int> _deleted = [];
-        private string? _record;
+        private readonly Dictionary<string, VaultItem> _vaultItems = [];
         private JsonElement? _item;
         private int _itemVersion;
         public string Token { get; } = "token-" + Guid.NewGuid().ToString("N");
@@ -348,13 +506,24 @@ public sealed class ExternalSecretStoreTests
         public string LastPatchBody { get; private set; } = string.Empty;
         public bool FailPatches { get; set; }
         public bool FailMetadataWrites { get; set; }
-        public int ValueVersions => _values.Count;
+        public int ValueVersions => _vaultItems.Values.Sum(item => item.Values.Count);
+        public string? Key { get; init; }
         public List<string> Requests { get; } = [];
 
         public FakeRemote(string kind)
         {
             _server = new TestServer(new WebHostBuilder().Configure(app => app.Run(context => Handle(context, kind))));
             Client = _server.CreateClient();
+        }
+
+        public HttpMessageHandler CreateHandler() => _server.CreateHandler();
+
+        private sealed class VaultItem
+        {
+            public Dictionary<int, string> Values { get; } = [];
+            public Dictionary<int, string> EmbeddedRecords { get; } = [];
+            public HashSet<int> Deleted { get; } = [];
+            public string? Record { get; set; }
         }
 
         private async Task Handle(HttpContext context, string kind)
@@ -379,21 +548,29 @@ public sealed class ExternalSecretStoreTests
             }
             if (context.Request.Method == "LIST")
             {
-                if (_values.Count == 0) { context.Response.StatusCode = 404; return; }
-                await context.Response.WriteAsJsonAsync(new { data = new { keys = new[] { "API_KEY", "__studio_metadata__/" } } });
+                if (ValueVersions == 0) { context.Response.StatusCode = 404; return; }
+                await context.Response.WriteAsJsonAsync(new { data = new { keys = _vaultItems.Where(pair => pair.Value.Values.Count > 0)
+                    .Select(pair => pair.Key).Append("__studio_metadata__/").ToArray() } });
                 return;
             }
+            if (path == "/v1/secret/data/studio-control-plane-kek" && context.Request.Method == "GET" && Key is not null)
+            {
+                await context.Response.WriteAsJsonAsync(new { data = new { data = new { value = Key } } });
+                return;
+            }
+            var name = path.Split('/')[^1];
+            if (!_vaultItems.TryGetValue(name, out var item)) _vaultItems[name] = item = new VaultItem();
             if (path.Contains("/metadata/", StringComparison.Ordinal))
             {
                 if (context.Request.Method == "GET")
                 {
-                    if (_values.Count == 0) { context.Response.StatusCode = 404; return; }
-                    var versions = _values.Keys.ToDictionary(version => version.ToString(),
-                        version => new { destroyed = false, deletion_time = _deleted.Contains(version) ? "2026-10-20T09:00:00Z" : "" });
-                    await context.Response.WriteAsJsonAsync(new { data = new { current_version = _values.Count, versions } });
+                    if (item.Values.Count == 0) { context.Response.StatusCode = 404; return; }
+                    var versions = item.Values.Keys.ToDictionary(version => version.ToString(),
+                        version => new { destroyed = false, deletion_time = item.Deleted.Contains(version) ? "2026-10-20T09:00:00Z" : "" });
+                    await context.Response.WriteAsJsonAsync(new { data = new { current_version = item.Values.Count, versions } });
                     return;
                 }
-                if (context.Request.Method == "DELETE") { _record = null; _values.Clear(); _embeddedRecords.Clear(); context.Response.StatusCode = 204; return; }
+                if (context.Request.Method == "DELETE") { _vaultItems.Remove(name); context.Response.StatusCode = 204; return; }
             }
             if (path.Contains("/data/", StringComparison.Ordinal))
             {
@@ -401,15 +578,15 @@ public sealed class ExternalSecretStoreTests
                 {
                     if (context.Request.Method == "GET")
                     {
-                        if (_record is null) { context.Response.StatusCode = 404; return; }
-                        await context.Response.WriteAsJsonAsync(new { data = new { data = new { record = _record } } });
+                        if (item.Record is null) { context.Response.StatusCode = 404; return; }
+                        await context.Response.WriteAsJsonAsync(new { data = new { data = new { record = item.Record } } });
                         return;
                     }
                     if (context.Request.Method == "POST")
                     {
                         if (FailMetadataWrites) { context.Response.StatusCode = 500; return; }
                         using var document = await JsonDocument.ParseAsync(context.Request.Body);
-                        _record = document.RootElement.GetProperty("data").GetProperty("record").GetString();
+                        item.Record = document.RootElement.GetProperty("data").GetProperty("record").GetString();
                         await context.Response.WriteAsJsonAsync(new { data = new { version = 1 } });
                         return;
                     }
@@ -418,27 +595,27 @@ public sealed class ExternalSecretStoreTests
                 {
                     using var document = await JsonDocument.ParseAsync(context.Request.Body);
                     var cas = document.RootElement.GetProperty("options").GetProperty("cas").GetInt32();
-                    if (cas != _values.Count) { context.Response.StatusCode = 400; return; }
-                    var version = _values.Count + 1;
-                    _values[version] = document.RootElement.GetProperty("data").GetProperty("value").GetString()!;
-                    _embeddedRecords[version] = document.RootElement.GetProperty("data").GetProperty("record").GetString()!;
+                    if (cas != item.Values.Count) { context.Response.StatusCode = 400; return; }
+                    var version = item.Values.Count + 1;
+                    item.Values[version] = document.RootElement.GetProperty("data").GetProperty("value").GetString()!;
+                    item.EmbeddedRecords[version] = document.RootElement.GetProperty("data").GetProperty("record").GetString()!;
                     await context.Response.WriteAsJsonAsync(new { data = new { version } });
                     return;
                 }
                 if (context.Request.Method == "GET")
                 {
                     var version = int.Parse(context.Request.Query["version"]!);
-                    if (!_values.TryGetValue(version, out var value) || _deleted.Contains(version))
+                    if (!item.Values.TryGetValue(version, out var value) || item.Deleted.Contains(version))
                     { context.Response.StatusCode = 404; return; }
                     ValueReads++;
-                    await context.Response.WriteAsJsonAsync(new { data = new { data = new { value, record = _embeddedRecords[version] } } });
+                    await context.Response.WriteAsJsonAsync(new { data = new { data = new { value, record = item.EmbeddedRecords[version] } } });
                     return;
                 }
             }
             if (path.Contains("/delete/", StringComparison.Ordinal))
             {
                 using var document = await JsonDocument.ParseAsync(context.Request.Body);
-                foreach (var version in document.RootElement.GetProperty("versions").EnumerateArray()) _deleted.Add(version.GetInt32());
+                foreach (var version in document.RootElement.GetProperty("versions").EnumerateArray()) item.Deleted.Add(version.GetInt32());
                 context.Response.StatusCode = 204;
                 return;
             }

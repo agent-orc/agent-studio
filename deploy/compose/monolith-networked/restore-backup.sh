@@ -142,7 +142,11 @@ docker run --pull=never --rm --user 1654:1654 --network none -v "$data_dir/opera
   "$operations_image" recover /data/operations /recovery/required "$backup_id" \
   || fail 'Operations credentials could not be fenced; the recovery marker blocks Operations Server. Do not start the stack.'
 
-bash "$stack_dir/secret-key.sh" install "$data_dir" "$secret_key"
+if [ "$(env_value STUDIO_CONTROL_PLANE_ONLY)" = true ]; then
+  echo 'Provision the matching restore KEK in the isolated recovery Vault mount before starting the API.'
+else
+  bash "$stack_dir/secret-key.sh" install "$data_dir" "$secret_key"
+fi
 bash "$stack_dir/backup-key.sh" install "$key"
 if [ -n "$host_ca" ]; then
   if [ -f "$data_dir/host-certificates/ca-fingerprint" ]; then

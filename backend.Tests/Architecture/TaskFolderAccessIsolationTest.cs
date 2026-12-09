@@ -210,6 +210,8 @@ public class TaskFolderAccessIsolationTest
                 "AGT-3574 removes the restore-verification staging host below the backup directory.",
             ["backend/Features/Secrets/BuiltIn/BuiltInSecretStore.cs"] =
                 "AGT-3222 removes a revoked or replaced secret item directory under the secret store root (tombstone move, then delete), never a lane or task folder.",
+            ["backend/Features/Secrets/BuiltIn/SecretKeyRotation.cs"] =
+                "Publishes or removes a private staging copy of the offline security directory.",
             ["backend/Features/Cli/Execution/RunLogStore.cs"] =
                 "Owns the per-run log directory lifecycle (run-context dirs), not lane folders.",
             ["backend/Features/Cli/Execution/BackendCarExecution.cs"] =

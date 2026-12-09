@@ -5,6 +5,9 @@ namespace AgentStudio.Security;
 
 public static class SecurityProfiles
 {
+    public static bool IsControlPlaneOnly(IConfiguration configuration)
+        => configuration.GetValue<bool>("Security:ControlPlaneOnly");
+
     public const string Local = "local";
     public const string Networked = "networked";
     public const string PublicDemo = ExecutionAdmissionPolicy.PublicDemoProfile;

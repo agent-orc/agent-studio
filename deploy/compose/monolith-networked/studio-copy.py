@@ -117,6 +117,8 @@ def environment(service, shadow):
     env = service.get("environment") or {}
     if not env:
         raise Failure("Empty API service environment")
+    if str(env.get("Security__ControlPlaneOnly", "")).lower() == "true":
+        raise Failure("A control plane copy requires a scratch stack with its own Vault mount and credentials.")
     values = {}
     for key, value in env.items():
         if value is None or "\n" in str(value) or "\r" in str(value):

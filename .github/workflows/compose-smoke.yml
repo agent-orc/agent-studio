@@ -48,6 +48,7 @@ jobs:
           bash scripts/container-image-contracts.test.sh
           bash scripts/docker-scenario-images.test.sh
           bash scripts/monolith-networked-compose-render.test.sh
+          bash scripts/monolith-control-plane-render.test.sh
           bash scripts/monolith-networked-edge.test.sh
           bash scripts/monolith-networked-ca.test.sh
           bash scripts/monolith-networked-firewall.test.sh

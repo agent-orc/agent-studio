@@ -54,6 +54,14 @@ public sealed class BuiltInSecretStore : ISecretStore
     public static string VersionFileName(int version)
         => "v" + version.ToString("D6", CultureInfo.InvariantCulture) + ".sealed.json";
 
+    internal bool ContainsWorkspaceItemFiles(IEnumerable<string> names)
+    {
+        if (!Directory.Exists(ItemsRoot)) return false;
+        var ids = names.Select(name => SecretId(SecretScope.Workspace, name)).ToHashSet(StringComparer.Ordinal);
+        return Directory.EnumerateFileSystemEntries(ItemsRoot)
+            .Any(path => ids.Contains(Path.GetFileName(path).Split('.', 2)[0]));
+    }
+
     public async Task<SecretListing> ListAsync(CancellationToken ct)
     {
         await _gate.WaitAsync(ct);
@@ -148,16 +156,57 @@ public sealed class BuiltInSecretStore : ISecretStore
                          ?? throw new SecretNotFoundException(new SecretReference(scope, name, version).ToString());
             // Checked under the store lock: a revocation that won the race since the caller picked the version stops issuance.
             if (!stored.Active) throw new SecretRevokedException(new SecretReference(scope, name, version).ToString());
-            var path = Path.Combine(ItemsRoot, id, VersionFileName(version));
-            if (!File.Exists(path))
-                throw new SecretIntegrityException($"Version {version} is named by the metadata but its sealed file is missing.");
-            SealedSecretVersion? sealedVersion;
-            try { sealedVersion = JsonSerializer.Deserialize<SealedSecretVersion>(File.ReadAllBytes(path), Json); }
-            catch (JsonException ex) { throw new SecretIntegrityException("The sealed version file is not valid: " + ex.Message); }
-            if (sealedVersion is null) throw new SecretIntegrityException("The sealed version file is empty.");
+            var sealedVersion = ReadSealedVersion(Path.Combine(ItemsRoot, id, VersionFileName(version)), version);
             return SecretEnvelope.Open(_keys.Load(createIfMissing: false), sealedVersion, id, version);
         }
         finally { _gate.Release(); }
+    }
+
+    internal void RewrapStagedItems(KeyEncryptionKey next)
+    {
+        if (!Directory.Exists(ItemsRoot)) return;
+        // A staged copy must not retain old ciphertext from interrupted writes or deletions.
+        foreach (var debris in Directory.EnumerateFileSystemEntries(ItemsRoot).Where(path => Path.GetFileName(path).Contains('.')))
+        {
+            if (Directory.Exists(debris)) Directory.Delete(debris, recursive: true);
+            else File.Delete(debris);
+        }
+        foreach (var id in ItemIds())
+        {
+            var directory = Path.Combine(ItemsRoot, id);
+            var record = ReadMetadata(id);
+            if (record is null)
+            {
+                // A failed first write can leave a version with no committed metadata.
+                Directory.Delete(directory, recursive: true);
+                continue;
+            }
+            var previous = _keys.Load(createIfMissing: false);
+            var retained = new HashSet<string>(StringComparer.Ordinal) { "metadata.json" };
+            foreach (var version in record.Versions.Where(version => version.Active))
+            {
+                var name = VersionFileName(version.Version);
+                var path = Path.Combine(directory, name);
+                var rewrapped = SecretEnvelope.Rewrap(previous, next, ReadSealedVersion(path, version.Version), id, version.Version);
+                WriteAtomically(path, JsonSerializer.SerializeToUtf8Bytes(rewrapped, Json));
+                retained.Add(name);
+            }
+            foreach (var path in Directory.EnumerateFiles(directory))
+                if (!retained.Contains(Path.GetFileName(path))) File.Delete(path);
+            WriteMetadata(next, record);
+        }
+    }
+
+    private static SealedSecretVersion ReadSealedVersion(string path, int version)
+    {
+        if (!File.Exists(path))
+            throw new SecretIntegrityException($"Version {version} is named by the metadata but its sealed file is missing.");
+        try
+        {
+            return JsonSerializer.Deserialize<SealedSecretVersion>(File.ReadAllBytes(path), Json)
+                ?? throw new SecretIntegrityException("The sealed version file is empty.");
+        }
+        catch (JsonException ex) { throw new SecretIntegrityException("The sealed version file is not valid: " + ex.Message); }
     }
 
     public async Task<bool> DeleteAsync(SecretScope scope, string name, CancellationToken ct)

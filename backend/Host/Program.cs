@@ -2081,7 +2081,7 @@ startupPhases.Attach(app.Services.GetRequiredService<ILoggerFactory>().CreateLog
 // Capture the secrets key-encryption key now, before any hosted service starts
 // a child process: the source removes the variable from the process
 // environment so CLI runs, build gates and project processes never inherit it.
-app.Services.GetRequiredService<IKeyEncryptionKeySource>();
+await ControlPlaneSecretBackend.InitializeKeysAsync(app.Services, app.Configuration);
 
 if (underTestHost)
 {

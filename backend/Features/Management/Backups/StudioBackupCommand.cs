@@ -41,6 +41,7 @@ public static class StudioBackupCommand
             {
                 ["key-create", var path] => KeyCreate(path, output),
                 ["key-id", var path] => Print(output, BackupKey.Load(path).Id),
+                [SecretKeyRotation.Command, .. var rest] => SecretKeyRotation.Run(rest, output, error),
                 ["inspect", .. var rest] => Inspect(Options(rest), output),
                 ["decrypt", .. var rest] => Audited(BackupAudit.Decrypt, Options(rest), output, error, configuration, Decrypt),
                 ["restore", .. var rest] => Audited(BackupAudit.Restore, Options(rest), output, error, configuration,
@@ -304,6 +305,7 @@ public static class StudioBackupCommand
         error.WriteLine("       | decrypt --key <file> --archive <file> --output <file> [--actor <name>] [--audit-workspace <dir>]");
         error.WriteLine("       | restore --key <file> --archive <file> --target <source>=<dir>... [--secret-key <file> --secret-key-target <path>]");
         error.WriteLine("         [--restored-by <name>] [--no-clone] [--actor <name>] [--audit-workspace <dir>]");
+        error.WriteLine("       | stage-secret-key-rotation <offline-workspace> <new-security-directory> <old-key-file> <new-key-file>");
         return 2;
     }
 

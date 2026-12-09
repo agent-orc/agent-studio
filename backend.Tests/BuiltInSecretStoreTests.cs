@@ -5,8 +5,10 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using AgentStudio.Security;
 using AgentStudio.Secrets;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -50,6 +52,82 @@ public sealed class BuiltInSecretStoreTests : IDisposable
         Assert.False(File.Exists(Path.Combine(store.Root, "secrets.kek")));
         Assert.DoesNotContain(Directory.EnumerateFiles(Workspace, "*", SearchOption.AllDirectories),
             file => File.ReadAllText(file).Contains(File.ReadAllText(KeyFile).Trim(), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Offline_rotation_stages_a_new_key_for_existing_versions_and_owner_factor()
+    {
+        var store = Store();
+        await Append(store, SecretScope.Workspace, "MAIL", _value);
+        await Append(store, SecretScope.Workspace, "MAIL", _value + "-current");
+        await store.UpdateAsync(SecretScope.Workspace, "MAIL",
+            record => SecretVersionPolicy.Revoke(record, 1, SecretActor.Human("owner"), _clock.GetUtcNow().UtcDateTime), default);
+        var currentFile = VersionPath(store, SecretScope.Workspace, "MAIL", 2);
+        File.Copy(currentFile, currentFile + ".interrupted.tmp");
+        var deleted = Path.Combine(store.Root, "items", "old-item.deleted-fixture");
+        Directory.CreateDirectory(deleted);
+        File.Copy(currentFile, Path.Combine(deleted, "v000001.sealed.json"));
+        var password = "phrase " + Guid.NewGuid().ToString("N");
+        var access = new AccessSecurityStore(Configuration(), NullLogger<AccessSecurityStore>.Instance, _clock);
+        var owner = access.Bootstrap(new BootstrapRequest("owner", password, null));
+        var principal = access.AuthenticateSession(owner.SessionToken)!;
+        var seed = access.BeginTotpEnrollment(principal);
+        access.ConfirmTotpEnrollment(principal, SecondFactorCodes.CurrentTotp(seed, _clock.GetUtcNow().UtcDateTime));
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        var oldSession = access.Login("owner", password, "before-recovery",
+            SecondFactorCodes.CurrentTotp(seed, _clock.GetUtcNow().UtcDateTime), requireSecondFactor: true);
+        var account = access.CreateServiceAccount(new CreateServiceAccountRequest("fixture-service", null), owner.User.Id);
+        var serviceToken = access.CreateServiceAccountToken(account.Id, new CreateServiceAccountTokenRequest("old", null));
+        var apiToken = access.CreateApiToken(new CreateApiTokenRequest("old", StudioRoles.Viewer, ["*"]), owner.User.Id);
+        var enrollment = new RunnerEnrollmentRequest("fixture-runner", RunnerScopes.Minimum, null, null);
+        var runner = access.EnrollRunner(access.CreateEnrollment(enrollment).Code);
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        var recovered = Path.Combine(_root, "recovered-workspace");
+        Directory.CreateDirectory(recovered);
+        var stage = Path.Combine(recovered, ".security");
+        var newKeyPath = Path.Combine(_root, "new.kek");
+        using (var file = OwnerOnlyAccess.CreateNewFile(newKeyPath))
+            file.Write(Encoding.ASCII.GetBytes(Convert.ToBase64String(RandomNumberGenerator.GetBytes(KeyEncryptionKey.Size))));
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+
+        Assert.Equal(0, AgentStudio.Management.StudioBackupCommand.Run(
+            [SecretKeyRotation.Command, Workspace, stage, KeyFile, newKeyPath], output, error));
+        Assert.Equal(1, AgentStudio.Management.StudioBackupCommand.Run(
+            [SecretKeyRotation.Command, Workspace, stage, KeyFile, newKeyPath], output, error));
+        var next = Configuration(("TaskRepository", recovered), ("Secrets:KeyFile", newKeyPath));
+        var restored = new BuiltInSecretStore(next, new ConfiguredKeyEncryptionKeySource(next, _ => null, _ => { }));
+        Assert.False(File.Exists(VersionPath(restored, SecretScope.Workspace, "MAIL", 2) + ".interrupted.tmp"));
+        Assert.False(Directory.Exists(Path.Combine(restored.Root, "items", "old-item.deleted-fixture")));
+        await Assert.ThrowsAsync<SecretRevokedException>(() => restored.ReadValueAsync(SecretScope.Workspace, "MAIL", 1, default));
+        Assert.Equal(_value + "-current", Encoding.UTF8.GetString(await restored.ReadValueAsync(SecretScope.Workspace, "MAIL", 2, default)));
+        Assert.Equal(Sealed(store, SecretScope.Workspace, "MAIL", 2)["ciphertext"]!.ToString(),
+            Sealed(restored, SecretScope.Workspace, "MAIL", 2)["ciphertext"]!.ToString());
+        var oldKeys = new ConfiguredKeyEncryptionKeySource(Configuration(), _ => null, _ => { });
+        await Assert.ThrowsAsync<SecretKeyUnavailableException>(() =>
+            new BuiltInSecretStore(restored.Root, oldKeys).ReadValueAsync(SecretScope.Workspace, "MAIL", 2, default));
+        var recoveredAccess = new AccessSecurityStore(next, NullLogger<AccessSecurityStore>.Instance, _clock);
+        var login = recoveredAccess.Login("owner", password, "recovery",
+            SecondFactorCodes.CurrentTotp(seed, _clock.GetUtcNow().UtcDateTime), requireSecondFactor: true);
+        Assert.Equal(owner.User.Id, login.User.Id);
+
+        recoveredAccess.RevokeOtherSessions(recoveredAccess.AuthenticateSession(login.SessionToken)!);
+        recoveredAccess.RevokeServiceAccountToken(account.Id, serviceToken.Token.Id);
+        var replacementService = recoveredAccess.CreateServiceAccountToken(account.Id, new CreateServiceAccountTokenRequest("replacement", null));
+        recoveredAccess.RevokeApiToken(apiToken.Token.Id);
+        var replacementApi = recoveredAccess.CreateApiToken(new CreateApiTokenRequest("replacement", StudioRoles.Viewer, ["*"]), owner.User.Id);
+        recoveredAccess.RevokeRunner(runner.Runner.Id);
+        var replacementRunner = recoveredAccess.EnrollRunner(recoveredAccess.CreateEnrollment(enrollment).Code);
+
+        var restarted = new AccessSecurityStore(next, NullLogger<AccessSecurityStore>.Instance, _clock);
+        Assert.Null(restarted.AuthenticateSession(oldSession.SessionToken));
+        Assert.NotNull(restarted.AuthenticateSession(login.SessionToken));
+        Assert.Null(restarted.AuthenticateServiceAccount(serviceToken.Secret));
+        Assert.NotNull(restarted.AuthenticateServiceAccount(replacementService.Secret));
+        Assert.Null(restarted.AuthenticateServiceAccount(apiToken.Secret));
+        Assert.NotNull(restarted.AuthenticateServiceAccount(replacementApi.Secret));
+        Assert.Null(restarted.AuthenticateRunner(runner.Secret));
+        Assert.NotNull(restarted.AuthenticateRunner(replacementRunner.Secret));
     }
 
     [Fact]

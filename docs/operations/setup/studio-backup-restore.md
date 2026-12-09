@@ -104,6 +104,18 @@ Without the key file the Operations page shows `backup-key-missing` and no backu
 
 ### Secret store key
 
+On the [Stage 2 dedicated control plane](./studio-website.md#stage-2-dedicated-control-plane-sm-d6-h3),
+the API loads the KEK from the dedicated Vault mount. Preserve an escrowed
+copy and its fingerprint for each retained archive generation. The restored
+KEK copy is still used to check the backup manifest. With
+`STUDIO_CONTROL_PLANE_ONLY=true`, `restore-backup.sh` skips installing
+that copy on disk. Set the matching copy in the recovery Vault before first
+start. Use the scheduled encrypted backup path on H3. The host-level
+`backup.sh` is the legacy key-file path. The H3 provider logins and Vault
+App items are outside the API backup sources. Recover those from their
+issuer or separately governed Vault backup. Older archives can hold former
+provider or sealed App credentials.
+
 The API seals secrets with the key-encryption key at `STUDIO_SECRETS_KEY_FILE`, mounted read-only and named by `Secrets__KeyFile`. `setup.sh` creates it outside the data directory, by default at `keys/secrets.kek` in the stack directory. No backup contains it in any form: a stolen archive together with the backup key still does not open the sealed secrets.
 
 Escrow its own copy apart from the backups and apart from the backup key copy, for example as a second password manager entry, with the same Docker access as above:
@@ -245,6 +257,14 @@ dotnet OrchestratorApi.dll --studio-backup key-create <file> | key-id <file>
 `decrypt` and `restore` take `--actor <name>` and `--audit-workspace <dir>`. A successful restore records into the restored `workspace` target, otherwise the record goes to `--audit-workspace` or to the configured `TaskRepository` when that exists. A failed restore never writes into one of its targets, which must stay empty for the next attempt; it then only prints that the run was not recorded.
 
 A decrypted `tar.gz` holds credential material; delete it when done.
+
+The [Stage 2 takeover procedure](./studio-website.md#takeover-rehearsals)
+documents `--studio-backup stage-secret-key-rotation`. It reads the stopped workspace's
+security state and both owner-only KEK files. The staged directory preserves
+access and audit records, rewraps active versions and TOTP seeds, and
+reauthenticates secret metadata under the replacement key. The source remains
+available until the replacement state and matching Vault key pass recovery
+checks.
 
 ### Tested restore
 

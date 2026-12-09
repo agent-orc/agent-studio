@@ -1,0 +1,29 @@
+# Install as compose.override.yaml on the dedicated Stage 2 host.
+services:
+  api:
+    environment:
+      Security__ControlPlaneOnly: 'true'
+      Secrets__KeyFile: ''
+      Secrets__ControlPlane__VaultUrl: ${STUDIO_CONTROL_PLANE_VAULT_URL:?Set the control plane Vault HTTPS URL}
+      Secrets__ControlPlane__VaultMount: ${STUDIO_CONTROL_PLANE_VAULT_MOUNT:?Set the control plane Vault KV v2 mount}
+      Secrets__ControlPlane__VaultTokenFile: /run/control-plane-vault/token
+      HOME: /run/studio-one-shots
+      XDG_DATA_HOME: /data/home/.local/share
+    volumes:
+      # Compose merges volumes by target. This replaces the legacy KEK bind.
+      - type: tmpfs
+        target: /run/secrets/studio-secrets.kek
+      - type: bind
+        source: ${STUDIO_CONTROL_PLANE_VAULT_AUTH_DIR:?Set the external Vault auth directory}
+        target: /run/control-plane-vault
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${STUDIO_CONTROL_PLANE_CLI_HOME:?Set the external CLI login directory}
+        target: /run/studio-one-shots
+        bind:
+          create_host_path: false
+  quality-studio:
+    # This profile mounts runner checkouts. It is reserved for co-located installs.
+    profiles: [legacy-quality]

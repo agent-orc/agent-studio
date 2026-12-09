@@ -942,7 +942,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
     /// </summary>
     private static PostProcessingCardResult ClassifySkip(string skipReason) =>
         PostProcessingCardResult.IsCanonicalReviewWait(skipReason)
-        || skipReason is "no-unresolved-terminal-sentinel" or "fixture-card"
+        || skipReason is "no-unresolved-terminal-sentinel" or "fixture-card" or "remote-review-required"
             ? PostProcessingCardResult.Deferred(skipReason)
             : PostProcessingCardResult.Blocked(skipReason);
 
@@ -8241,36 +8241,6 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         return string.Join('\n', records.Select(r => $"- {r.CreatedAt:u} [{r.Kind}] {r.Reason}"));
     }
 
-    /// <summary>
-    /// Names what a canonical remote-review card is actually waiting for
-    /// (AGT-2860). The single old token said "executor" for every one of these,
-    /// which was wrong for the two states that matter most after a restart: a
-    /// review that already passed and an integration that already landed. Both
-    /// are resumable by this backend, and <see cref="AutoReviewDeliveryResumeService"/>
-    /// keys off exactly these reasons.
-    /// </summary>
-    private string ClassifyCanonicalReviewWait(TaskInfo info, string authorityKey)
-    {
-        var review = _attemptAuthority!.GetTaskProjection(authorityKey).CurrentReviewAttempt;
-        var settlement = RemoteDeliverySettlementStore.Read(info.FolderPath);
-        if (!RemoteDeliverySettlementStore.MatchesAttempt(settlement, review?.AttemptId))
-            settlement = null;
-
-        var integration = _integrationStatus?
-            .BuildLookup([info])
-            .GetValueOrDefault(info.TaskKey);
-        var decision = AutoReviewResumePolicy.Decide(
-            info.State,
-            info.Fixture,
-            review?.State,
-            review?.Outcome,
-            IntegrationStatuses.IsMerged(integration?.Status),
-            settlement?.Stage,
-            settlement?.ShouldIntegrate ?? false);
-
-        return AutoReviewResumePolicy.ClassifyPostProcessingWait(decision);
-    }
-
     /// <param name="onSkipped">
     /// Optional probe invoked as <c>(jobId, reason)</c> whenever a card in the
     /// lane is passed over. The workspace sweep ignores it; the per-card path
@@ -8352,6 +8322,12 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                     authorityKey,
                     canonicalWait);
                 onSkipped(info.Id, canonicalWait);
+                continue;
+            }
+
+            if (SecurityProfiles.IsControlPlaneOnly(_configuration) && !TaskModes.IsReportOnly(info.Mode))
+            {
+                onSkipped?.Invoke(info.Id, "remote-review-required");
                 continue;
             }
 

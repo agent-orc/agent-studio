@@ -10,7 +10,7 @@ backend/Features/Projects/ProjectEnvironmentService.cs	2040
 backend/Features/Projects/ProjectSettingsEndpoints.cs	2276
 backend/Features/Projects/ProjectSettingsService.cs	2167
 backend/Features/Review/AttemptAuthorityService.cs	5337
-backend/Features/Review/ReviewDecisionOrchestrator.cs	9136
+backend/Features/Review/ReviewDecisionOrchestrator.cs	9112
 backend/Features/Review/V1ReviewPlaneEndpoints.cs	6474
 backend/Features/Runner/OrchestratorChat.cs	2133
 backend/Features/Runner/ProjectRunner.cs	11165

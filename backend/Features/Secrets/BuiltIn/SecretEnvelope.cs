@@ -64,6 +64,34 @@ public static class SecretEnvelope
 
     public static byte[] Open(KeyEncryptionKey kek, SealedSecretVersion sealedVersion, string secretId, int version)
     {
+        var dataKey = Unwrap(kek, sealedVersion, secretId, version);
+        try { return Decrypt(dataKey, Decode(sealedVersion.Nonce), Decode(sealedVersion.Ciphertext), Context(secretId, version, "value")); }
+        finally { CryptographicOperations.ZeroMemory(dataKey); }
+    }
+
+    internal static SealedSecretVersion Rewrap(KeyEncryptionKey previous, KeyEncryptionKey next,
+        SealedSecretVersion sealedVersion, string secretId, int version)
+    {
+        var dataKey = Unwrap(previous, sealedVersion, secretId, version);
+        try
+        {
+            // Validate the value seal before publishing a replacement.
+            CryptographicOperations.ZeroMemory(Decrypt(dataKey, Decode(sealedVersion.Nonce),
+                Decode(sealedVersion.Ciphertext), Context(secretId, version, "value")));
+            var nonce = RandomNumberGenerator.GetBytes(NonceSize);
+            var wrapped = WithWrapKey(next, wrapKey => Encrypt(wrapKey, nonce, dataKey, Context(secretId, version, "data-key")));
+            return sealedVersion with
+            {
+                KeyId = next.Id,
+                WrapNonce = Convert.ToBase64String(nonce),
+                WrappedKey = Convert.ToBase64String(wrapped),
+            };
+        }
+        finally { CryptographicOperations.ZeroMemory(dataKey); }
+    }
+
+    private static byte[] Unwrap(KeyEncryptionKey kek, SealedSecretVersion sealedVersion, string secretId, int version)
+    {
         if (sealedVersion.Format != SealedSecretVersion.CurrentFormat)
             throw new SecretIntegrityException($"Unsupported sealed version format {sealedVersion.Format}.");
         if (!string.Equals(sealedVersion.SecretId, secretId, StringComparison.Ordinal) || sealedVersion.Version != version)
@@ -72,17 +100,8 @@ public static class SecretEnvelope
             throw new SecretKeyUnavailableException(
                 $"The version was sealed with key-encryption key {sealedVersion.KeyId}; the configured key is {kek.Id}.");
 
-        byte[]? dataKey = null;
-        try
-        {
-            dataKey = WithWrapKey(kek, wrapKey => Decrypt(wrapKey, Decode(sealedVersion.WrapNonce), Decode(sealedVersion.WrappedKey),
-                Context(secretId, version, "data-key")));
-            return Decrypt(dataKey, Decode(sealedVersion.Nonce), Decode(sealedVersion.Ciphertext), Context(secretId, version, "value"));
-        }
-        finally
-        {
-            if (dataKey is not null) CryptographicOperations.ZeroMemory(dataKey);
-        }
+        return WithWrapKey(kek, wrapKey => Decrypt(wrapKey, Decode(sealedVersion.WrapNonce), Decode(sealedVersion.WrappedKey),
+            Context(secretId, version, "data-key")));
     }
 
     private static T WithWrapKey<T>(KeyEncryptionKey kek, Func<byte[], T> operation)

@@ -1753,6 +1753,37 @@ dynamic placement S5 concurrency proof. The policy records
 `worker=process` in `executor-shadow.json`. Gate attempts need no repository
 token; they receive their source as a bundle.
 
+### Dedicated control plane (SM-12)
+
+Stage 2 uses SM-D6 option H3. The networked website stack runs on a
+dedicated control-plane machine. Coding, review, gate and hosted deployment
+roles run on enrolled work hosts. The control plane keeps its orchestration,
+Operations administration agent and limited CLI one-shots. The networked
+API already refuses local task runs. H3 also leaves a legacy code review
+waiting for remote review instead of starting local review processes.
+
+`compose.control-plane.yaml` enables `Security:ControlPlaneOnly`. The API
+requires the networked security profile, captures the KEK from the
+`value` field at Vault KV v2 path `<mount>/data/studio-control-plane-kek`
+before serving, and refuses file or environment key configuration. A
+missing key, a denied Vault read or a key that cannot open existing built-in
+items prevents startup. The old KEK bind is detached.
+
+On H3, the workspace names `AGENT_STUDIO_GITHUB_APP_PRIVATE_KEY`,
+`AGENT_STUDIO_GITHUB_APP_CLIENT_SECRET` and
+`AGENT_STUDIO_GITHUB_PUBLISH_APP_PRIVATE_KEY` use the installation's
+Vault mount for reads, writes, version management and deletion. An editable
+scope binding cannot override those names. Other secrets keep their existing
+scope binding. The GitHub App broker still reads through the platform
+vault and issues short-lived tokens using the same API. A denied Vault
+request fails closed. Connection metadata remains in the workspace.
+
+The Vault bearer and one-shot login home live in dedicated host directories
+outside the API data tree and the stack backup source. Vault escrow and
+archives are kept separately. Upgrade, backup recovery, credential
+rotation and takeover evidence are covered in the
+[dedicated control plane guide](../setup/studio-website.md#stage-2-dedicated-control-plane-sm-d6-h3).
+
 ## Transport and exposed surfaces
 
 ### Stage 0 website access and deployment baseline (SM-D5 C)

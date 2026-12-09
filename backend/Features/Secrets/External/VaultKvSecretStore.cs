@@ -18,7 +18,15 @@ public sealed class VaultKvSecretStore(SecretBackendBinding binding, HttpClient 
     private string MetadataSidecar(SecretScope scope, string name)
         => Prefix("data") + ScopePath(scope) + "/__studio_metadata__/" + Uri.EscapeDataString(name);
 
-    private async Task EnsureMountAsync(CancellationToken ct)
+    internal async Task<string> ReadControlPlaneKeyAsync(CancellationToken ct)
+    {
+        using var response = await RequestAsync(HttpMethod.Get, Prefix("data") + "studio-control-plane-kek", null, ct);
+        if (response is null)
+            throw new SecretBackendException("backend-response-invalid", "Vault returned no control plane key.");
+        return RequiredString(Required(Required(response.RootElement, "data"), "data"), "value");
+    }
+
+    internal async Task EnsureMountAsync(CancellationToken ct)
     {
         using var response = await RequestAsync(HttpMethod.Get, "v1/" + Binding.Mount!.Trim('/') + "/config",
             null, ct, missingIsNull: true)

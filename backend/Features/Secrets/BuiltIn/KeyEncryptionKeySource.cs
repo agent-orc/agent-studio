@@ -22,7 +22,7 @@ public sealed class KeyEncryptionKey
     /// <summary>A short public fingerprint recorded with every sealed version.</summary>
     public string Id { get; }
 
-    /// <summary><c>environment</c> or <c>key-file</c>; never a path or value.</summary>
+    /// <summary><c>environment</c>, <c>key-file</c>, or <c>vault</c>; never a path or value.</summary>
     public string Source { get; }
 
     /// <summary>Derived key that wraps data keys. The raw KEK is only ever key-derivation input.</summary>
@@ -72,6 +72,8 @@ public sealed class ConfiguredKeyEncryptionKeySource : IKeyEncryptionKeySource
     private readonly string _environmentVariable;
     private readonly bool _fromEnvironment;
     private readonly string? _environmentProblem;
+    private readonly ControlPlaneSecretBackend? _controlPlane;
+    private readonly IHttpClientFactory? _http;
     private readonly object _gate = new();
     private KeyEncryptionKey? _loaded;
 
@@ -80,11 +82,24 @@ public sealed class ConfiguredKeyEncryptionKeySource : IKeyEncryptionKeySource
     {
     }
 
+    public ConfiguredKeyEncryptionKeySource(IConfiguration configuration, IHttpClientFactory http)
+        : this(configuration)
+    {
+        _http = http;
+    }
+
     /// <summary>Captures the environment key now and removes it through <paramref name="removeEnvironment"/>.</summary>
     public ConfiguredKeyEncryptionKeySource(IConfiguration configuration, Func<string, string?> readEnvironment, Action<string> removeEnvironment)
     {
         _configuration = configuration;
         _environmentVariable = configuration["Secrets:KeyEnvironmentVariable"] is { Length: > 0 } name ? name : DefaultEnvironmentVariable;
+        if (SecurityProfiles.IsControlPlaneOnly(configuration))
+        {
+            if (ExplicitKeyFile || readEnvironment(_environmentVariable) is { Length: > 0 })
+                throw new SecretKeyUnavailableException("The control plane requires the Vault key without a file or environment key.");
+            _controlPlane = new ControlPlaneSecretBackend(configuration);
+            return;
+        }
         if (readEnvironment(_environmentVariable) is not { Length: > 0 } encoded) return;
 
         _fromEnvironment = true;
@@ -102,13 +117,15 @@ public sealed class ConfiguredKeyEncryptionKeySource : IKeyEncryptionKeySource
         ? Path.GetFullPath(configured)
         : DefaultKeyFilePath();
 
-    public string Describe() => _fromEnvironment ? "environment" : "key-file";
+    public string Describe() => _controlPlane is not null ? "vault" : _fromEnvironment ? "environment" : "key-file";
 
     public KeyEncryptionKey Load(bool createIfMissing)
     {
         lock (_gate)
         {
             if (_loaded is not null) return _loaded;
+            if (_controlPlane is not null)
+                return _loaded = LoadVaultKey();
             if (_environmentProblem is not null) throw new SecretKeyUnavailableException(_environmentProblem);
             if (!SecurityProfiles.IsLocal(_configuration) && !ExplicitKeyFile)
                 throw new SecretKeyUnavailableException(
@@ -129,6 +146,27 @@ public sealed class ConfiguredKeyEncryptionKeySource : IKeyEncryptionKeySource
             var encoded = File.ReadAllText(path).Trim();
             CredentialRedactor.RegisterLiteral(encoded, pinned: true);
             return _loaded = new KeyEncryptionKey(DecodeKey(encoded, "the key file"), "key-file");
+        }
+    }
+
+    private KeyEncryptionKey LoadVaultKey()
+    {
+        using var client = _http?.CreateClient("secret-external") ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+        {
+            Timeout = TimeSpan.FromSeconds(10),
+        };
+        using var store = _controlPlane!.Open(client, TimeProvider.System);
+        try
+        {
+            var encoded = store.ReadControlPlaneKeyAsync(CancellationToken.None).GetAwaiter().GetResult();
+            CredentialRedactor.RegisterLiteral(encoded.Trim(), pinned: true);
+            var material = DecodeKey(encoded, "Vault");
+            try { return new KeyEncryptionKey(material, "vault"); }
+            finally { CryptographicOperations.ZeroMemory(material); }
+        }
+        catch (SecretBackendException ex)
+        {
+            throw new SecretKeyUnavailableException($"The control plane key could not be loaded from Vault ({ex.Code}).");
         }
     }
 
