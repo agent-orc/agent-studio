@@ -197,6 +197,7 @@ function cases({ prompt, file, article: articleFile }) {
     ready: { studio: 'board', success: [], failure: ['--project'] },
     deps: { studio: 'board', success: ['ready'], failure: ['--frobnicate'] },
     top: { studio: 'board', success: ['DEMO-1'], failure: ['DEMO-404'] },
+    reoffer: { studio: 'board', success: ['DEMO-1'], failure: ['DEMO-404'] },
     reroute: { studio: 'board', success: ['claude', 'new-model', 'high', 'DEMO-1', '--project', 'Demo'], failure: ['gpt', 'new-model', 'high', 'DEMO-1'] },
     depends: { studio: 'board', success: ['DEMO-1', 'DEMO-3'], failure: ['DEMO-404', 'DEMO-3'] },
     'accept-with-reason': { studio: 'board', success: ['DEMO-4', 'A code-free delivery accepted by the authorized owner.'], failure: ['DEMO-404', 'A code-free delivery accepted by the authorized owner.'] },
