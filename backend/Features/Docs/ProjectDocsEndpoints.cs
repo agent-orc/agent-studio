@@ -155,6 +155,7 @@ public static class ProjectDocsEndpoints
                     RevisionCard = revisions.Target(projectName, document.Workbench.SourceTaskKeys),
                     RevisionRound = revisions.SettledRound(projectName, document),
                     Promotion = promotions.Resolve(projectName, document.Workbench),
+                    States = DocumentLifecycleMap.StatesFor((item ?? document.Workbench).Kind),
                 });
         });
 
@@ -260,6 +261,42 @@ public static class ProjectDocsEndpoints
                 var result = lifecycle.Document(projectName, id, body);
                 if (result.Success) docs.InvalidateWikiContent(projectName);
                 return WorkbenchLifecycleHttpResult(result);
+            });
+
+        // The hand-set state of record (Owner decisions E2 and E14): a state of
+        // the document's kind with a one-line reason. The system status of the
+        // state's column is written with it and the move lands in
+        // lifecycleHistory. A state the kind does not have is refused with the
+        // allowed states. Nothing else changes the state on its own.
+        app.MapPost("/api/projects/{projectName}/workbenches/{id}/state",
+            (string projectName, string id, MoveDocumentStateRequest body,
+                DocumentStateService states, ProjectDocsService docs) =>
+            {
+                var result = states.Move(projectName, id, body);
+                if (result.Success && !result.Idempotent) docs.InvalidateWikiContent(projectName);
+                return DocumentStateHttpResult(result);
+            });
+
+        // The document kind. A kind change maps the state (Research becomes a
+        // Plan in proposed or a Decision in open) and records who, when and why.
+        app.MapPut("/api/projects/{projectName}/workbenches/{id}/kind",
+            (string projectName, string id, SetDocumentKindRequest body,
+                DocumentStateService states, ProjectDocsService docs) =>
+            {
+                var result = states.SetKind(projectName, id, body);
+                if (result.Success && !result.Idempotent) docs.InvalidateWikiContent(projectName);
+                return DocumentStateHttpResult(result);
+            });
+
+        // Replace-all write of the owner persona and the contributor personas,
+        // validated against the persona catalogue (Owner decision E8).
+        app.MapPut("/api/projects/{projectName}/workbenches/{id}/people",
+            (string projectName, string id, SetDocumentPeopleRequest body,
+                DocumentStateService states, ProjectDocsService docs) =>
+            {
+                var result = states.SetPeople(projectName, id, body);
+                if (result.Success && !result.Idempotent) docs.InvalidateWikiContent(projectName);
+                return DocumentStateHttpResult(result);
             });
 
         // Replace-all write of the Dossier's tags[]. Unknown tag ids are refused
@@ -653,6 +690,12 @@ public static class ProjectDocsEndpoints
             _ => Results.Json(result, statusCode: StatusCodes.Status500InternalServerError),
         };
     }
+
+    internal static IResult DocumentStateHttpResult(DocumentStateResult result) =>
+        result.Success ? Results.Ok(result)
+        : result.ErrorCode == "not-found" ? Results.NotFound(result)
+        : result.ErrorCode is "stale-revision" or "write-failed" or "unsupported-schema" ? Results.Conflict(result)
+        : Results.BadRequest(result);
 
     internal static IResult WorkbenchLifecycleHttpResult(DocumentWorkbenchResult result)
     {

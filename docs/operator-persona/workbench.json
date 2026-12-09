@@ -5,6 +5,8 @@
   "summary": "A bounded fleet operator in the existing persona team: 25 journal-derived situations with current code and gap evidence, explicit role and permission boundaries, a paired human/shadow record before operational effects, measured promotion, and thirteen dependency-ordered implementation slices.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-07T12:00:00Z",

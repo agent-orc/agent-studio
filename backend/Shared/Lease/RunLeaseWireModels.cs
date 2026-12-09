@@ -49,7 +49,8 @@ public sealed record RunLeaseHeartbeatRequest(
     long? AuthorityEpoch = null,
     string? IdempotencyKey = null,
     string? StartedPromptSha256 = null,
-    bool Finalizing = false);
+    bool Finalizing = false,
+    AgentStudio.TaskServer.Contracts.RunnerProcessInventory? Inventory = null);
 
 /// <summary>
 /// Release: drops the lease only for the matching current holder; the fencing
@@ -153,7 +154,8 @@ public sealed record RunnerClaimRequest(
     IReadOnlyList<string>? RequiredCapabilities = null,
     // Changes whenever the host's repository credential files change. A failed
     // delivery preflight from another generation no longer refuses the claim.
-    string? RepositoryCredentialGeneration = null);
+    string? RepositoryCredentialGeneration = null,
+    AgentStudio.TaskServer.Contracts.RunnerProcessInventory? Inventory = null);
 
 /// <summary>Host result for the unleased project offered by the previous claim poll.</summary>
 public sealed record RunnerProjectPreflightReport(

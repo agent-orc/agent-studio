@@ -5,9 +5,10 @@
   "summary": "A periodic Watcher analysis profile detects repeated delivery, review, capacity and operations friction, then writes attributed proposals into Dossiers with visible per-operator updates.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
-  "kind": "improvement",
   "origin": "AGT-3020 concept task",
   "updatedAt": "2026-12-07T12:00:00Z",
   "sourceTaskKeys": [

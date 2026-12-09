@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tasks;
@@ -113,11 +114,16 @@ public static class BriefCheckGate
     }
 
     /// <summary>
-    /// Cards that the platform writes from its own templates (CardBrief) skip
-    /// the check; tests cover their form.
+    /// Cards that the platform writes from its own templates, including
+    /// integration conflict repairs, skip the check.
     /// </summary>
-    public static bool IsExempt(string? creationSource) =>
-        creationSource is not null && CardBrief.SystemCreationSources.Contains(creationSource.Trim());
+    public static bool IsExempt(string? creationSource)
+    {
+        var source = creationSource?.Trim();
+        return source is not null
+            && (CardBrief.SystemCreationSources.Contains(source)
+                || source.StartsWith(IntegrationConflictOwnership.RepairSourcePrefix, StringComparison.Ordinal));
+    }
 
     public static BriefCheckRecord? Read(JsonElement taskJson)
     {

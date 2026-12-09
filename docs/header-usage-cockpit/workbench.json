@@ -5,6 +5,8 @@
   "summary": "Responsive usage-first Studio header, shared visual rhythm and seven bounded implementation slices. Five operator decisions settled; reconstructed before/after evidence and human sight review pending.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [

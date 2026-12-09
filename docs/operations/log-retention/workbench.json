@@ -5,6 +5,8 @@
   "summary": "Nachhaltige Log-Retention-Politik nach dem Workspace-Push-Block vom 27.07. (170-MB-cli-output.log sprengt GitHubs 100-MB-Limit, blockiert die ganze Welle). Belegt: HEAD-Baum bereits sauber, Block nur aus Zwischen-Commits der unpushed Historie; Log-Inhalt = roher CLI-Transkript (564k Zeilen, stdout+stderr timestamp-praefixiert). Prinzip: Log bleibt relevant + sichtbar, nur die Groesse wird an der Quelle gedeckelt. Politik deckt Roberts Punkte A-E: Archiv-Logs ab 10 Tagen stark reduzieren, konfigurierbarer transparenter Tail-Cap (25MB aktiv / 90MB Cleanup / 100MB Hard), Tail-Einheit letzte 50 Messages, komprimiertes rollierendes Runner-Backup, History-Reparatur bei Live-Input (Collapse lock-sicher, Backup-Ref). Plus Hochbubbeln der Push-Failures als sichtbarer Health-Alert. Vier offene Entscheidungen E1-E4, Schnitt in 5 Tickets (Quell-Cap, Archiv-Sweep, Runner-Backup, Push-Sichtbarkeit, Altlast-Repair). Abgeloest am 06.09.2026 durch das Dossier Aufbewahrung und Archiv (retention-und-archiv).",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "informational",
   "updatedAt": "2026-09-06T20:45:00Z",
   "editedBy": "Orchestrator (Claude), 06.09.2026",

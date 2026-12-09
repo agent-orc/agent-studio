@@ -18,5 +18,5 @@ export class WorkspaceOverlaysHostComponent {
   readonly watchPaths = input<readonly WatchPathEntry[]>([]);
   readonly openTask = output<TaskScreenshot>();
   readonly openProjectSettings = output<string>();
-  readonly openJobDetail = output<{ jobId: string; watchPath: string }>();
+  readonly openJobDetail = output<{ jobId: string; watchPath: string; projectId?: string }>();
 }

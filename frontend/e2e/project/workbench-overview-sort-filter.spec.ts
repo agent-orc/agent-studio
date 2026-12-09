@@ -2,6 +2,8 @@ import { expect, test, type Page, type Route, type TestInfo } from '@playwright/
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { serverDocumentState } from '../../src/app/models/testing/document-lifecycle.fixtures';
+import type { WorkbenchStatus } from '../../src/app/models/project-docs.model';
 
 const PROJECT = 'Dossier Demo';
 const PROJECT_ID = 'project-dossier-demo';
@@ -68,6 +70,7 @@ function dossier(
         note: 'The delivery boundary remains current.',
       } : null,
       reviewDue: id === 'archived',
+      ...serverDocumentState(status as WorkbenchStatus),
     },
   };
 }
@@ -268,11 +271,11 @@ test('Dossier sort and live filter share URL and session state across both overv
   await direction.click();
   await expect(direction).toHaveAttribute('aria-label', /descending/i);
 
-  await page.getByTestId('workbench-overview-filter').fill('Decision pending');
+  await page.getByTestId('workbench-overview-filter').fill('Proposed');
   await expect(page.locator('[data-testid^="workbench-overview-item-"]')).toHaveCount(2);
-  await expect(page.getByTestId('workbench-overview-current-count')).toHaveText('2 current');
+  await expect(page.getByTestId('workbench-overview-current-count')).toHaveText('2 in work');
   await expect.poll(() => decodeURIComponent(new URL(page.url()).hash))
-    .toContain('dossier=q=Decision+pending&sort=openDecisions&dir=desc');
+    .toContain('dossier=q=Proposed&sort=openDecisions&dir=desc');
 
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
@@ -283,7 +286,7 @@ test('Dossier sort and live filter share URL and session state across both overv
   }
 
   await page.reload();
-  await expect(page.getByTestId('workbench-overview-filter')).toHaveValue('Decision pending');
+  await expect(page.getByTestId('workbench-overview-filter')).toHaveValue('Proposed');
   await expect(decisionSort).toHaveValue('openDecisions');
 
   const projectRoute = `/#/projects/${PROJECT_ID}/workbenches`;

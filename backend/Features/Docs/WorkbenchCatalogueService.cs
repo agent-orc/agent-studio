@@ -29,6 +29,7 @@ public sealed class WorkbenchCatalogueService
     private readonly ManagedRepositoryMutationService _repositoryMutations;
     private readonly IAtomicJsonFileWriter _fileWriter;
     private readonly TaskMutationService? _taskMutations;
+    private readonly AgentStudio.Personas.PersonaCatalogue? _personas;
     private readonly ConcurrentDictionary<string, DecisionCountSnapshot> _decisionCounts =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CreatedDateSnapshot> _createdDates =
@@ -75,7 +76,8 @@ public sealed class WorkbenchCatalogueService
         ManagedRepositoryMutationService? repositoryMutations = null,
         IConfiguration? configuration = null,
         WikiPublicationService? publication = null,
-        TaskMutationService? taskMutations = null)
+        TaskMutationService? taskMutations = null,
+        AgentStudio.Personas.PersonaCatalogue? personas = null)
     {
         _scanner = scanner;
         _registry = registry;
@@ -86,6 +88,7 @@ public sealed class WorkbenchCatalogueService
         _reviewDueDays = Math.Clamp(configuration?.GetValue<int?>("Workbenches:ReviewDueDays") ?? 90, 1, 3650);
         _publication = publication;
         _taskMutations = taskMutations;
+        _personas = personas;
     }
 
     public WorkbenchCatalogue? List(string projectName, bool includeHistory = false)
@@ -597,6 +600,11 @@ public sealed class WorkbenchCatalogueService
                     ? StatusFromDecision(lifecycleState!, decision)
                     : RequiredString(obj, "status");
                 var phase = OptionalString(obj, "phase");
+                // AGT-4761: a kind outside the shared map reads as absent instead
+                // of invalidating the Dossier. The board column is derived, never stored.
+                var kind = OptionalString(obj, "kind") is { } storedKind && DossierKinds.IsKind(storedKind) ? storedKind : null;
+                var owner = OptionalString(obj, "owner");
+                var contributors = StringArray(obj, "contributors");
                 if (!SafeId(id) || id != folder) throw new InvalidDataException("id must match the containing folder.");
                 if (project != null && requireKey && string.IsNullOrWhiteSpace(key))
                     throw new InvalidDataException("key is required after project discovery.");
@@ -614,18 +622,10 @@ public sealed class WorkbenchCatalogueService
                 if (!IsHtmlWithinLimit(full))
                     throw new InvalidDataException($"HTML exceeds the {MaxHtmlBytes / (1024 * 1024)} MiB Dossier limit.");
                 var repoRel = Path.GetRelativePath(root, full).Replace('\\', '/');
-                // AGT-4761: kind and per-kind state are read null-safe; a value
-                // outside the shared map reads as absent instead of invalidating
-                // the Dossier. The board column is derived, never stored.
-                var kind = OptionalString(obj, "kind") is { } storedKind && DossierKinds.IsKind(storedKind) ? storedKind : null;
-                var kindState = DossierKinds.State(kind, OptionalString(obj, "state"))?.State;
                 result.Add(new WorkbenchListItem(id, title, summary, status, phase,
                     updated.UtcDateTime, repoRel, true, null, DescriptorTaskKeys(obj))
                 {
                     Key = key,
-                    Kind = kind,
-                    State = kindState,
-                    Column = DossierKinds.Column(kind, kindState, status),
                     EntryFormat = entryFormat,
                     CreatedAtUtc = created,
                     Pattern = ArticlePatterns.Normalize(OptionalString(obj, "pattern")),
@@ -654,6 +654,12 @@ public sealed class WorkbenchCatalogueService
                     LifecycleState = lifecycleState ?? LifecycleFromStatus(status, phase),
                     EditedBy = editedBy,
                     LifecycleHistory = lifecycleHistory,
+                    Kind = kind,
+                    State = DocumentLifecycleMap.Resolve(kind, OptionalString(obj, "state"), status)?.State,
+                    Owner = owner,
+                    OwnerTitle = owner == null ? null : PersonaTitle(owner),
+                    Contributors = contributors,
+                    ContributorTitles = contributors.Select(PersonaTitle).ToArray(),
                     Decision = decision,
                     DecisionStage = DecisionStage(decision),
                     OpenDecisionCount = OpenDecisionCount(full, status, phase,
@@ -1549,12 +1555,24 @@ public sealed class WorkbenchCatalogueService
             }
         }
 
+        var documentation = WorkbenchDocumentationPolicy.Evaluate(item.Status, references.Values);
+        var stored = item.State == null ? null : DocumentLifecycleMap.Find(item.Kind, item.State);
         return item with
         {
-            Documentation = WorkbenchDocumentationPolicy.Evaluate(item.Status, references.Values),
+            Documentation = documentation,
             ReviewDue = ReviewDue(item.Review, references, referenceIndex),
+            Derived = stored == null ? null : DocumentLifecycleMap.Derive(
+                item.Kind,
+                stored,
+                item.Status,
+                item.Review?.Verdict,
+                documentation.TotalCount - documentation.MissingCount,
+                documentation.TerminalCount),
         };
     }
+
+    /// <summary>The persona's title; the id when the persona is not in the catalogue.</summary>
+    private string PersonaTitle(string id) => _personas?.Find(id)?.Descriptor.Title ?? id;
 
     private bool ReviewDue(
         WorkbenchReviewProjection? review,
@@ -1589,12 +1607,6 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
 {
     public DateTime? CreatedAtUtc { get; init; }
     public string? Key { get; init; }
-    /// <summary>AGT-4761: plan, decision, research, guide or story from <see cref="DossierKinds"/>; null when unset.</summary>
-    public string? Kind { get; init; }
-    /// <summary>The stored per-kind state when the kind has it (E14); null otherwise.</summary>
-    public string? State { get; init; }
-    /// <summary>The board column derived from the kind and state, or from the status.</summary>
-    public string? Column { get; init; }
     /// <summary><c>html</c> or <c>markdown</c>: how the Studio renders the entrypoint.</summary>
     public string EntryFormat { get; init; } = DossierEntryFormats.Html;
     public string Pattern { get; init; } = ArticlePatterns.Concept;
@@ -1630,6 +1642,29 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     public WorkbenchDocumentationProjection? Documentation { get; init; }
     public WorkbenchReviewProjection? Review { get; init; }
     public bool ReviewDue { get; init; }
+    /// <summary>Document kind (plan, decision, research, guide, story) from <see cref="DossierKinds"/>; null when unset or unknown.</summary>
+    public string? Kind { get; init; }
+    public string? KindLabel => DocumentLifecycleMap.KindLabel(Kind);
+    /// <summary>The stored state in the kind's vocabulary; null for an invalid descriptor.</summary>
+    public string? State { get; init; }
+    public string? StateLabel => State == null ? null : DocumentLifecycleMap.StateLabel(Kind, State);
+    /// <summary>The board column of the stored state.</summary>
+    public string? Column => State == null ? null : DocumentLifecycleMap.Find(Kind, State)?.Column;
+    public string? ColumnLabel => Column == null ? null : DocumentLifecycleMap.ColumnLabel(Column);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DocumentStateDerivation? Derived { get; init; }
+    /// <summary>The state the cards, decisions and review suggest; a hint, never written.</summary>
+    public string? DerivedState => Derived?.State;
+    public string? DerivedStateLabel => Derived?.Label;
+    public string? DerivedColumn => Derived?.Column;
+    public string? DerivedReason => Derived?.Reason;
+    /// <summary>True when the stored and the derived state differ: the Studio shows <c>check</c>.</summary>
+    public bool StateCheck => State != null && Derived != null && Derived.State != State;
+    /// <summary>Owner persona id and the persona's title.</summary>
+    public string? Owner { get; init; }
+    public string? OwnerTitle { get; init; }
+    public string[] Contributors { get; init; } = [];
+    public string[] ContributorTitles { get; init; } = [];
 }
 public sealed record WorkbenchReviewProjection(
     string Verdict,
@@ -1649,7 +1684,12 @@ public sealed record WorkbenchOverview(
     int Count,
     int CurrentCount,
     int HistoryCount,
-    List<WorkbenchOverviewItem> Items);
+    List<WorkbenchOverviewItem> Items)
+{
+    public IReadOnlyList<DocumentColumn> Columns => DocumentLifecycleMap.Columns;
+    public IReadOnlyList<DocumentKindDefinition> Kinds => DocumentLifecycleMap.Kinds;
+    public IReadOnlyList<DocumentStateOption> UnsetKindStates => DocumentLifecycleMap.StatesFor(null);
+}
 public record WorkbenchDocument(WorkbenchListItem Workbench, string Html, string? Branch, string? Revision,
     bool WorkingTreeModified, string? Fingerprint, string? EntryFingerprint)
 {
@@ -1659,6 +1699,8 @@ public record WorkbenchDocument(WorkbenchListItem Workbench, string Html, string
     public WorkbenchRevisionRoundResult? RevisionRound { get; init; }
     /// <summary>Whether Create implementation cards can work for this Dossier (AGT-3875).</summary>
     public WorkbenchPromotion? Promotion { get; init; }
+    /// <summary>The states the document's kind allows, for the state menu.</summary>
+    public IReadOnlyList<DocumentStateOption>? States { get; init; }
 }
 
 public sealed record WorkbenchDecisionProjection(

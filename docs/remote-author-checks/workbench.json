@@ -5,6 +5,8 @@
   "summary": "An opt-in pilot sends a named solution build from a running coding session to spare KORI capacity using a fenced snapshot and a model-free wait. An advisory receipt and card log identify the checked source.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",

@@ -288,7 +288,6 @@ public sealed record TelemetryIngestToken
     public DateTime? RevokedAt { get; init; }
 }
 
-public sealed record ApiTokenPrincipal(StudioApiToken Token, StudioUser User);
 /// <summary><see cref="ExpiresAt"/> is optional: without it a token lives 30 days, at most 365 (OP-1).</summary>
 public sealed record CreateApiTokenRequest(string Name, string Role, IReadOnlyList<string>? Projects, DateTime? ExpiresAt = null);
 public sealed record ApiTokenResponse(string Id, string Name, string Role, IReadOnlyList<string> Projects,
