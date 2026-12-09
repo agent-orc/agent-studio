@@ -5,6 +5,8 @@
   "summary": "Documented decision and delivery record for the Deck navigation icon. The operator confirmed Round 2 option A, Project facets, on 11 August 2026; AGT-2619 implemented the 24 by 24 currentColor icon at the identified Explorer seam with light and dark proof.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "story",
+  "state": "done",
   "phase": "decision-ready",
   "pattern": "ui",
   "updatedAt": "2026-12-06T12:00:00Z",

@@ -5,6 +5,8 @@
   "summary": "Explains IP-D10 from the Dossier Integrated platform (AGT-W81) for the Owner. Contents: terms in plain words; current state in the code (bearer tokens for hosts valid for 30 days, permanent model logins in every run, stored SSH, kubeconfig and cloud credentials for deploys, app passwords without an identity of their own; already short-lived: GitHub installation tokens and SSH certificates from the host CA; Cloud Run adapter with federation but without an issuer); option A in detail (SPIFFE IDs, JWT and X.509 SVIDs, OIDC federation to AWS, Google Cloud, Azure, Kubernetes, Anthropic and OpenAI, SSH certificates, what Studio would have to operate, what changes for run, deploy and app); option B with the cost of rotation and protection; comparison of four alternatives (A1 Studio as issuer step by step, A2 SPIRE right away, B stored keys, C external issuer) covering issuer outage, key theft, migration and stages W1 to W5. Recommendation: keep IP-D10 at A and sharpen it as A1, cloud deploy targets first, then model APIs and SSH certificates. Decisions WI-D1 to WI-D7; eight slices WI-1 to WI-8.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",

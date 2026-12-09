@@ -154,6 +154,17 @@ drain alarm (no card left the lane for an hour) is still raised separately.
 3. No reason recorded: no executor has polled. Check that the review unit is
    running, registered, and not paused (`executor-paused`).
 
+- Check the review step route for each project pipeline type after a change.
+  Task, bug, feature and planning settings each choose their own review CLI
+  and model. The card's coding route does not select them.
+- Use a fresh attempt to apply a new step route to waiting review. The
+  attempt seals its plan at creation and infrastructure retries copy it.
+  Leave leased attempts to finish (AGT-2760).
+- Treat `unparsed failure in verify-N`, a gate budget overrun or a fetch
+  timeout as infrastructure triage. Requeue after the host recovers. If
+  moving to Auto Review does not create an attempt, submit a short round
+  on the same delivery rather than asking for a code fix (AGT-2995).
+
 ## Review capability blockers
 
 Pipeline settings check model routes for remote review steps against the eligible

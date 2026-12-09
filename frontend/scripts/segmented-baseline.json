@@ -1,5 +1,12 @@
 {
   "documented": {
+    "src/app/features/project-detail/components/document-board/document-board.component.html": {
+      "reason": "Each filter chip toggles an independent selection. Multiple choices can stay pressed within the same filter group.",
+      "controls": [
+        "testid:'document-filter-' + group.group + '-' + chip.id:pressed",
+        "testid:document-only-check:pressed"
+      ]
+    },
     "src/app/app.html": {
       "reason": "Studio navigation and independent pane controls keep their own semantics.",
       "controls": [

@@ -158,7 +158,7 @@ public static partial class DossierItemReferenceIndexBuilder
         return slices;
     }
 
-    private static bool IsCurrent(string status) => status is "active" or "decision-pending" or "decided";
+    private static bool IsCurrent(string status) => status is "draft" or "active" or "decision-pending" or "decided";
 
     [GeneratedRegex(@"^([A-Za-z][A-Za-z0-9]{0,5})-\d+$")]
     private static partial Regex SliceIdPattern();
@@ -187,6 +187,12 @@ public static partial class DossierDecisionReferenceReader
             .GroupBy(response => response.DecisionId, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Last(), StringComparer.Ordinal);
         var decided = dossier.Status is "decided" or "documented" or "archived";
+        var entries = new Dictionary<string, DocumentDecisionEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in dossier.DecisionEntries ?? [])
+        {
+            entries.TryAdd(entry.Id, entry);
+            if (entry.DecisionId is { } alias) entries.TryAdd(alias, entry);
+        }
         var accepted = new List<IElement>();
         var result = new List<DossierDecisionReference>();
         var seen = new HashSet<(string?, int)>();
@@ -206,9 +212,28 @@ public static partial class DossierDecisionReferenceReader
             if (!seen.Add((code.Value.Prefix, code.Value.Number))) continue;
             var label = Clean(block.GetAttribute("data-decision-label") ?? heading ?? code.Value.Code);
             var (chosen, chosenBy) = Chosen(block, responses);
+            var status = Status(block, heading, chosenBy == "operator", decided);
+            if (entries.TryGetValue(code.Value.Code, out var structured)
+                || entries.TryGetValue(block.GetAttribute("data-decision-id") ?? "", out structured))
+            {
+                status = structured.Status;
+                var option = status switch
+                {
+                    "assumed" => structured.AssumedOption,
+                    "decided" or "superseded" => structured.SelectedOption,
+                    _ => structured.Recommended,
+                };
+                chosen = option is null ? null : structured.Options.GetValueOrDefault(option, option);
+                chosenBy = option is null ? null : status switch
+                {
+                    "assumed" => "implementation",
+                    "open" => "recommendation",
+                    _ => structured.ConfirmedBy is null ? "document" : "operator",
+                };
+            }
             result.Add(new DossierDecisionReference(code.Value.Code, code.Value.Prefix, code.Value.Number,
                 label, string.IsNullOrWhiteSpace(block.Id) ? null : block.Id,
-                Status(block, heading, chosenBy == "operator", decided), chosen, chosenBy));
+                status, chosen, chosenBy));
         }
         return result;
     }

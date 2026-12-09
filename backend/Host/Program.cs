@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.Dispatch;
@@ -1201,11 +1202,11 @@ builder.Services.AddSingleton<AgentStudio.DemoReplay.DemoReplayEpochLedger>();
 builder.Services.AddSingleton<AgentStudio.Runtime.ProductRuntimeEventStore>();
 builder.Services.AddSingleton<AgentStudio.State.SupervisorAdvisoryStore>();
 builder.Services.AddSingleton<AgentStudio.State.SupervisorInterventionStore>();
-builder.Services.AddSingleton<AgentStudio.Analysis.AnalysisReportStore>();
+builder.Services.AddSingleton<ReportStore<AnalysisReport>>();
 builder.Services.AddSingleton<AgentStudio.Analysis.RoadmapAlignmentReviewService>();
 builder.Services.AddSingleton<AgentStudio.Analysis.SteeringDocsSummaryDriftService>();
 builder.Services.AddSingleton<AgentStudio.RegressionRadar.RegressionRadarService>();
-builder.Services.AddSingleton<AgentStudio.Drift.DriftReportStore>();
+builder.Services.AddSingleton<ReportStore<DriftReport>>();
 builder.Services.AddSingleton<AgentStudio.Drift.AdrCodeDriftAnalysisService>();
 builder.Services.AddSingleton<AgentStudio.Drift.DocsMarketingDriftAnalysisService>();
 builder.Services.AddSingleton<AgentStudio.Drift.SpecTaskDriftAnalysisService>();
@@ -1895,7 +1896,11 @@ builder.Services.AddSingleton<AgentStudio.Areas.AreaRegistryService>();
 builder.Services.AddSingleton<AgentStudio.Areas.AreaGlossaryService>();
 builder.Services.AddSingleton<WorkbenchTagService>();
 builder.Services.AddSingleton<WorkbenchLifecycleService>();
+builder.Services.AddSingleton<DocumentStateService>();
 builder.Services.AddSingleton<DossierAuthoringService>();
+builder.Services.AddSingleton<DocumentDecisionAcceptance>();
+if (!underTestHost && !publicDemoExecutionProfile)
+    builder.Services.AddHostedService(services => services.GetRequiredService<DocumentDecisionAcceptance>());
 builder.Services.AddSingleton<AgentStudio.Proposals.ProjectProposalService>();
 builder.Services.AddSingleton<AgentStudio.Proposals.ProjectProposalDraftingService>();
 // Wiki-grading maintenance run (AGT-2051): the maintenance-model default (its own
@@ -1983,13 +1988,6 @@ builder.Services.AddSingleton<IConversationEventSource, SystemEventSource>();
 builder.Services.AddSingleton<ConversationProjector>();
 builder.Services.AddSingleton<SourceWatcher>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SourceWatcher>());
-// Companion app sync (ADR-0018). Default-off; the HostedService loop exits
-// immediately when Companion:Enabled is false. Bound from appsettings*.json.
-builder.Services.Configure<CompanionSyncOptions>(builder.Configuration.GetSection(CompanionSyncOptions.SectionName));
-builder.Services.AddSingleton<CompanionCommandDispatcher>();
-builder.Services.AddHttpClient("companion-relay");
-if (!publicDemoExecutionProfile)
-    builder.Services.AddHostedService<CompanionSyncService>();
 // Serialise enums as camelCase strings so the frontend can use string-literal
 // unions (e.g. TaskSummaryStatus = 'none' | 'generating' | 'ready' | 'failed')
 // instead of numeric values.

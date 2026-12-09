@@ -47,7 +47,8 @@ public sealed class HostCliSecurityGuardTests
         var directClaudeLaunchers = BackendSources(root)
             .Where(file => File.ReadAllText(file).Contains("HostOneShotIsolation.Workspace", StringComparison.Ordinal))
             .ToArray();
-        Assert.True(directClaudeLaunchers.Length >= 7, "The host Claude launcher inventory unexpectedly shrank.");
+        // Title generation and prompt enhancement share one launcher.
+        Assert.True(directClaudeLaunchers.Length >= 6, "The host Claude launcher inventory unexpectedly shrank.");
         foreach (var file in directClaudeLaunchers)
         {
             var source = File.ReadAllText(file);
@@ -227,9 +228,8 @@ public sealed class HostCliSecurityGuardTests
             ["backend/Features/Cli/Routing/OneShot/ClaudeOneShot.cs"] = (1, 1, 2),
             ["backend/Features/Cli/Routing/OneShot/CodexOneShot.cs"] = (1, 1, 1),
             ["backend/Features/Git/GitService.cs"] = (2, 1, 2),
-            ["backend/Features/Prompts/PromptEnhancementService.cs"] = (1, 1, 1),
+            ["backend/Features/Prompts/TaskTextGeneration.cs"] = (1, 1, 1),
             ["backend/Features/Review/SummaryGenerationService.cs"] = (1, 1, 1),
-            ["backend/Features/Tasks/TitleGenerationService.cs"] = (1, 1, 1),
         };
         var sources = BackendSources(root)
             .Where(file =>

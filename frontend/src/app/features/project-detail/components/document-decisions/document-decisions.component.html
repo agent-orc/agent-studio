@@ -1,0 +1,149 @@
+<section class="decision-register" [attr.aria-label]="waiting() ? 'Waiting for me' : 'Decisions'">
+  <header class="decision-register__bar">
+    <h2>{{ waiting() ? 'Waiting for me' : 'Decisions' }}</h2>
+    @if (writable() && selectable().length) {
+      <div class="decision-register__actions">
+        <button type="button" class="studio-button studio-button--ghost"
+          [disabled]="busy()" (click)="selectAll()">
+          {{ selectedCount() === selectable().length ? 'Clear selection' : 'Select all' }}
+        </button>
+        @if (selectedCount()) {
+          <button type="button" class="studio-button studio-button--primary"
+            [disabled]="busy()" (click)="confirmSelected()">Confirm selected ({{ selectedCount() }})</button>
+        }
+      </div>
+    }
+  </header>
+  @if (error()) { <p class="decision-register__error" role="alert">{{ error() }}</p> }
+  @if (busy()) { <p role="status">Saving decisions…</p> }
+  @if (!groups().length) {
+    <p class="decision-register__muted">No decisions are waiting for confirmation.</p>
+  }
+  @for (group of groups(); track groupKey(group.document)) {
+    @if (waiting()) {
+      <header class="decision-register__group">
+        <h3><button type="button" class="studio-button studio-button--ghost"
+          (click)="documentOpened.emit(group.document)">{{ group.document.workbench.title }}</button></h3>
+        <span>{{ group.document.projectName }} · {{ group.decisions.length }} Assumed</span>
+      </header>
+    }
+    @for (decision of group.decisions; track decision.id) {
+      <article class="decision-register__row">
+        <div class="decision-register__main">
+          <div class="decision-register__identity">
+            @if (decision.status === 'assumed' && decision.assumedOption && writable() && group.document.workbench.decisionRevision) {
+              <input #checkbox type="checkbox" [attr.aria-label]="'Select ' + decision.id"
+                [checked]="isSelected(group.document, decision.id)" [disabled]="busy()"
+                (change)="toggle(group.document, decision.id, checkbox.checked)" />
+            }
+            <span class="decision-register__id">{{ decision.id }}</span>
+            <sui-status-indicator [tone]="tones[decision.status]" [label]="labels[decision.status]" [compact]="true" />
+          </div>
+          <div class="decision-register__description">
+            <h4>{{ decision.title }}</h4>
+            @if (decision.question && decision.question !== decision.title) { <p>{{ decision.question }}</p> }
+            @if (decision.status === 'assumed' && decision.assumedOption; as option) {
+              <p><strong>Built option {{ option }}</strong>@if (decision.options[option]; as label) { · {{ label }} }</p>
+            } @else if (decision.selectedOption; as option) {
+              <p><strong>Chosen option {{ option }}</strong>@if (decision.options[option]; as label) { · {{ label }} }
+                @if (decision.confirmedBy) { · {{ decision.confirmedBy }} }</p>
+            } @else if (decision.recommended; as option) {
+              <p><strong>Recommended option {{ option }}</strong>@if (decision.options[option]; as label) { · {{ label }} }</p>
+            }
+            @if (decision.supersedes) { <p>Supersedes {{ decision.supersedes }}</p> }
+            @if (decision.supersededBy) { <p>Superseded by {{ decision.supersededBy }}</p> }
+          </div>
+          @if (writable() && group.document.workbench.decisionRevision) {
+            <div class="decision-register__actions">
+              @if (decision.status === 'assumed' && decision.assumedOption) {
+                <button type="button" class="studio-button studio-button--primary" [disabled]="busy()"
+                  [attr.aria-label]="'Confirm ' + decision.id" (click)="confirm(group.document, decision)">Confirm</button>
+              }
+              @if (!waiting() && decision.status !== 'superseded') {
+                <button type="button" class="studio-button studio-button--ghost" [disabled]="busy()"
+                  (click)="beginEdit(decision, 'edit')">Edit</button>
+                @if (decision.status === 'open' || decision.status === 'assumed') {
+                  <button type="button" class="studio-button studio-button--ghost" [disabled]="busy()"
+                    (click)="beginEdit(decision, 'decide')">Decide…</button>
+                }
+                @if (decision.status === 'decided') {
+                  <button type="button" class="studio-button studio-button--ghost" [disabled]="busy()"
+                    (click)="beginEdit(decision, 'reopen')">Reopen…</button>
+                  <button type="button" class="studio-button studio-button--ghost" [disabled]="busy()"
+                    (click)="beginEdit(decision, 'supersede')">Supersede…</button>
+                }
+              }
+            </div>
+          }
+        </div>
+        @if (editing(); as edit) {
+          @if (edit.decision.id === decision.id) {
+            <form #editor class="decision-register__editor" (submit)="$event.preventDefault(); saveEdit(group.document, editor)">
+              @switch (edit.action) {
+                @case ('edit') {
+                  <label>Title <input name="title" [value]="decision.title" required /></label>
+                  <label>Question <textarea name="question" [value]="decision.question ?? ''"></textarea></label>
+                  <label>Rationale <textarea name="rationale" [value]="decision.rationale ?? ''"></textarea></label>
+                  <fieldset>
+                    <legend>Options</legend>
+                    @if (decision.optionNotes) { <p>{{ decision.optionNotes }}</p> }
+                    @for (option of edit.options; track $index; let index = $index) {
+                      <div class="decision-register__option">
+                        <label>Id <input #optionId name="option-id" [value]="option.id" required
+                          (input)="updateOption(index, 'id', optionId.value)" /></label>
+                        <label>Label <input #optionLabel name="option-label" [value]="option.label" required
+                          (input)="updateOption(index, 'label', optionLabel.value)" /></label>
+                        <button type="button" class="studio-button studio-button--ghost" (click)="removeOption(index)">Remove</button>
+                      </div>
+                    }
+                    <button type="button" class="studio-button studio-button--ghost" (click)="addOption()">Add option</button>
+                  </fieldset>
+                }
+                @case ('decide') {
+                  <label>Option
+                    <select name="choice">
+                      <option value="">Use the assumed or recommended option</option>
+                      @for (option of decision.options | keyvalue; track option.key) {
+                        <option [value]="option.key">{{ option.key }} · {{ option.value }}</option>
+                      }
+                    </select>
+                  </label>
+                }
+                @case ('supersede') { <label>New decision id <input name="replacement" required /></label> }
+              }
+              <label>Reason <input name="reason" maxlength="500" /></label>
+              <div class="decision-register__actions">
+                <button type="submit" class="studio-button studio-button--primary" [disabled]="busy()">Save</button>
+                <button type="button" class="studio-button studio-button--ghost" (click)="editing.set(null)">Cancel</button>
+              </div>
+            </form>
+          }
+        }
+        @if (!waiting() && (decision.history?.length || decision.rationale || decision.optionNotes || decision.resolution || (decision.options | keyvalue).length > 1)) {
+          <details class="decision-register__details">
+            <summary>Decision details</summary>
+            @if ((decision.options | keyvalue).length > 1) {
+              <ul>
+                @for (option of decision.options | keyvalue; track option.key) {
+                  <li>{{ option.key }} · {{ option.value }}</li>
+                }
+              </ul>
+            }
+            @if (decision.rationale) { <p>{{ decision.rationale }}</p> }
+            @if (decision.resolution) { <p>{{ decision.resolution }}</p> }
+            @if (decision.optionNotes) { <p>{{ decision.optionNotes }}</p> }
+            @for (event of decision.history ?? []; track $index) {
+              <p><strong>{{ event.state }}</strong> · {{ event.editedBy }} · {{ event.editedAt }}
+                @if (event.card) { · {{ event.card }} }
+                @if (event.cards?.length) { · {{ event.cards?.join(', ') }} }
+                @if (event.note) { · {{ event.note }} }</p>
+              @for (change of event.changes | keyvalue; track change.key) {
+                <p>{{ change.key }}<code>{{ change.value | json }}</code></p>
+              }
+            }
+          </details>
+        }
+      </article>
+    }
+  }
+</section>

@@ -355,14 +355,18 @@ Component size is a lint gate, not a review preference. `npm run lint:components
 
 The same guard requires external `templateUrl` files and rejects inline `template`, `style`, and `styles` metadata. This is intentionally redundant with the `@angular-eslint/component-max-inline-declarations` lint rule so generated or LLM-authored components fail even before template-specific lint has to reason about the markup.
 
-CSS linting runs with `npm run lint:css` (Stylelint, configured in `.stylelintrc.json`). CSS, component-size, and structure checks all run as part of `npm run lint`.
+App SCSS linting runs with `npm run lint:scss` (Stylelint, configured in `.stylelintrc.json`). Stylelint, component-size, and structure checks all run as part of `npm run lint`.
 
 ### Lint and the tools contract (AGT-2819, AGT-4563)
 
-`npm run lint` is the frontend lint contract, including the component budget.
-The release workflow runs frontend lint and the studio-op `tools-contract`
-as separate required steps. The existing `npm run lint:ci` command still runs
-both checks for callers that use it as an aggregate.
+`npm run lint` runs the frontend checks in parallel using the manifest in
+[`scripts/lint/run.mjs`](scripts/lint/run.mjs), with a duration and result for
+each step. It covers the app, Studio UI, and the catalogue. `npm start` starts
+the dev server without running lint.
+
+The gates and release workflow also run `node scripts/lint-repository.mjs`
+from the repository root and check the studio-op tools contract separately.
+`npm run lint:ci` runs all three checks as an aggregate.
 
 ### Lint toolchain: Oxlint and the template checker (AGT-4754)
 

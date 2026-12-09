@@ -22,7 +22,9 @@ The entry hook (`BriefCheckEntry`) applies while the worker
 `BriefCheckService` runs on a host with `BriefCheck:Enabled` enabled (default
 `true`) and the project has `briefCheck.enabled` enabled (default `true`).
 Cards marked `skipped` or created from a platform template listed in
-`CardBrief.SystemCreationSources` are exempt.
+`CardBrief.SystemCreationSources` are exempt. Studio-generated integration
+repair cards are also exempt because their creation source starts with
+`integration-conflict-repair:`, followed by the conflict hash.
 
 It writes a `pending` record in two cases.
 

@@ -65,6 +65,7 @@ export type HostRampStrategy = 'conservative' | 'balanced' | 'aggressive';
  */
 export interface RuntimeCapacitySettings {
   hostId: string;
+  physicalHostId?: string | null;
   maxParallelism: number;
   targetLoadPercent: number;
   rampStrategy: HostRampStrategy;

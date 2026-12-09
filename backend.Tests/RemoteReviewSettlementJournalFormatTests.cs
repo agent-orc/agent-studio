@@ -337,6 +337,63 @@ public sealed class RemoteReviewSettlementJournalFormatTests : IDisposable
     }
 
     [Fact]
+    public void Large_nested_command_tails_leave_a_bounded_journal_with_proof_and_truncation_flags()
+    {
+        var (task, _, attemptId) = SettledReview();
+        var original = RemoteReviewSettlementJournal.Read(task.FolderPath, attemptId).Entry!;
+        var sha = original.Report.Workspace.ActualHead;
+        var command = new Contract.ReviewCommandEvidenceDto(
+            "verify", "build-tests", "dotnet", ["test"], sha, sha, "tree",
+            DateTime.UnixEpoch, DateTime.UnixEpoch.AddSeconds(1), 1, null, "stdout", "stderr");
+        var nested = command with
+        {
+            ExitCode = 1,
+            OutputTail = new(string.Concat(Enumerable.Repeat("🧪", 150_000)) + "last line", "", false, false),
+        };
+        var verdict = Assert.Single(original.Report.Verdicts) with
+        {
+            NonBlockingReview = new("review-model", "concerns", "SecondaryReview", "Secondary review.",
+                null, null, nested),
+        };
+        var report = original.Report with
+        {
+            Commands = [command with { AssertionEvidence = [new("Example.Test", "filter", "fingerprint",
+                "repeat-fingerprint", nested, null, null)] }],
+            Verdicts = [verdict],
+        };
+        var hash = RemoteReviewSettlementJournal.Hash(report);
+
+        RemoteReviewSettlementJournal.Write(task.FolderPath, original with
+        {
+            Report = report,
+            ReportSha256 = hash,
+            AcceptedReportSha256 = null,
+        });
+
+        var path = RemoteReviewSettlementJournal.PathFor(task.FolderPath, attemptId);
+        Assert.InRange(new FileInfo(path).Length, 1, RemoteReviewSettlementJournal.MaximumFileBytes);
+        var read = RemoteReviewSettlementJournal.Read(task.FolderPath, attemptId);
+        Assert.Equal(RemoteReviewSettlementReadStatus.Ready, read.Status);
+        Assert.Equal(hash, RemoteReviewSettlementJournal.ReportHash(read.Entry!));
+        var stored = read.Entry!.Report;
+        var assertion = Assert.Single(Assert.Single(stored.Commands).AssertionEvidence);
+        Assert.Equal("Example.Test", assertion.Test);
+        Assert.Equal("repeat-fingerprint", assertion.RepeatFingerprint);
+        Assert.Equal(report.Outcome, stored.Outcome);
+        foreach (var bounded in new[] { assertion.Repeat!, Assert.Single(stored.Verdicts).NonBlockingReview!.Command! })
+        {
+            Assert.Equal(nested.ExitCode, bounded.ExitCode);
+            Assert.Equal(nested.StdoutSha256, bounded.StdoutSha256);
+            var tail = Assert.IsType<Contract.ReviewCommandOutputTailDto>(bounded.OutputTail);
+            Assert.True(tail.StdoutTruncated);
+            Assert.EndsWith("last line", tail.Stdout, StringComparison.Ordinal);
+            Assert.DoesNotContain("�", tail.Stdout, StringComparison.Ordinal);
+            Assert.InRange(Encoding.UTF8.GetByteCount(tail.Stdout), 1,
+                RemoteReviewSettlementJournal.MaximumStepTailBytes / 2);
+        }
+    }
+
+    [Fact]
     public void Unbounded_metadata_is_refused_without_replacing_a_valid_journal()
     {
         var (task, _, attemptId) = SettledReview();

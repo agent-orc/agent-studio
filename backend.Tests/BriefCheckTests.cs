@@ -479,10 +479,27 @@ public sealed class BriefCheckTests : IDisposable
         var section = guide[guide.IndexOf("## System card builder", StringComparison.Ordinal)..];
         section = section[..section.IndexOf("\n## ", 5, StringComparison.Ordinal)];
         foreach (var source in CardBrief.SystemCreationSources)
+        {
             Assert.Contains($"`{source}`", section);
-        Assert.True(BriefCheckGate.IsExempt("deployment"));
+            Assert.True(BriefCheckGate.IsExempt(source), source);
+        }
         Assert.False(BriefCheckGate.IsExempt("human"));
         Assert.False(BriefCheckGate.IsExempt(null));
+    }
+
+    [Theory]
+    [InlineData("integration-conflict-repair:abc123", true)]
+    [InlineData("integration-conflict-repairX", false)]
+    [InlineData("operator-agent", false)]
+    public void Ready_creation_holds_only_cards_that_need_a_brief_check(string source, bool exempt)
+    {
+        var h = Build(FindingsReply);
+        var id = h.Create(TaskStates.Ready, source);
+        var card = h.Card(id);
+
+        Assert.Equal(exempt, BriefCheckGate.IsExempt(card.CreationSource));
+        Assert.Equal(exempt ? null : BriefCheckStatuses.Pending, card.BriefCheck?.Status);
+        Assert.Equal(!exempt, BriefCheckGate.Holds(card));
     }
 
     private static readonly ProjectSettings RemoteProject = new()

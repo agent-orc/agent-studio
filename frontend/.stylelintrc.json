@@ -472,6 +472,7 @@
       "comment": "AGT-4029 UI standard pilot: the shared page components and the reworked Access sections read colour and spacing only from tokens.",
       "files": [
         "src/app/components/chip/*.scss",
+        "src/app/features/project-detail/components/document-state-menu/*.scss",
         "src/app/components/data-grid/*.scss",
         "src/app/components/detail-layout/*.scss",
         "src/app/components/inline-confirm/*.scss",

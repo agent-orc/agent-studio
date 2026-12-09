@@ -5,6 +5,8 @@
   "summary": "One zoomable canvas for hosts, VMs, containers and links with combinable layers (performance and network, storage, backup, construction sites and warnings, health, version, drift), motion bound to causes, live deltas batched to one update a second, and persona assessments drawn on top of facts as schema-validated view specifications. Measured on 500 nodes and 2,000 links: own Canvas 2D engine recommended over PixiJS and Cytoscape.js; uPlot recommended as the hosting area\u0027s chart library. Backup inventory checked against the code: five of six must-keep locations have no off-host copy. Ten slices, first the canvas with semantic zoom and the Performance and network layer on live data.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-07T12:00:00Z",
