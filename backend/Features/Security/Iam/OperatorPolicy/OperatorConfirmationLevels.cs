@@ -67,6 +67,7 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.DossierPublish] = Free,
         [OperatorOperationIds.DossierSet] = Free,
         [OperatorOperationIds.DossierMove] = Free,
+        [OperatorOperationIds.DossierDecision] = Free,
         [OperatorOperationIds.ServiceRestart] = Free,
         [OperatorOperationIds.HostDrain] = Free,
         [OperatorOperationIds.HostResume] = Free,

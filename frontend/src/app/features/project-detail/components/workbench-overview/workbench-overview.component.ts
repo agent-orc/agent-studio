@@ -1,3 +1,4 @@
+import { DocumentDecisionsComponent } from '../document-decisions/document-decisions.component';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -41,6 +42,7 @@ import { ProductStateService } from '../../../../services/product-state.service'
     WorkbenchOverviewCardComponent,
     WorkbenchOverviewControlsComponent,
     TagFiltersComponent,
+    DocumentDecisionsComponent,
   ],
   providers: [WorkbenchOverviewViewStateService],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -62,6 +64,14 @@ export class WorkbenchOverviewComponent {
   readonly viewState = inject(WorkbenchOverviewViewStateService);
   private refreshHandle: ReturnType<typeof setTimeout> | null = null;
   private requestGeneration = 0;
+
+  readonly showWaiting = signal(false);
+  readonly assumedCount = computed(() => (this.overview()?.items ?? [])
+    .reduce((count, item) => count + (item.workbench.assumedDecisionCount ?? 0), 0));
+
+  refreshDecisions(): void {
+    this.load(this.projectName(), false);
+  }
 
   readonly overview = signal<WorkbenchOverview | null>(null);
   readonly loading = signal(false);

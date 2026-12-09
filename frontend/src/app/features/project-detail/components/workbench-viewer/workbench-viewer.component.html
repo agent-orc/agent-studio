@@ -58,6 +58,19 @@
         <p class="workbench-viewer__documentation-error" role="alert">{{ message }}</p>
       }
     </div>
+    @if (doc.workbench.decisionEntries?.length) {
+      <div class="workbench-viewer__views">
+        <button type="button" class="studio-button studio-button--ghost"
+          (click)="showingDecisions.set(!showingDecisions())">
+          {{ showingDecisions() ? 'Show document' : 'View decisions' }}
+        </button>
+      </div>
+      @if (showingDecisions()) {
+        <app-document-decisions [documents]="decisionDocuments()"
+          [readOnly]="readOnly() || doc.workingTreeModified" (changed)="refreshDecision()" />
+      }
+    }
+    <div class="workbench-viewer__content" [hidden]="showingDecisions() && !!doc.workbench.decisionEntries?.length">
     @if (doc.cards) {
       <app-dossier-card-list [list]="doc.cards" />
     }
@@ -138,6 +151,7 @@
           }
         </div>
       }
+    </div>
     </div>
   }
 </section>

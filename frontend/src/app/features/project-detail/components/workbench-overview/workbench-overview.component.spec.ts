@@ -509,8 +509,6 @@ describe('WorkbenchOverviewComponent', () => {
     const http = TestBed.inject(HttpTestingController);
     http.expectOne(request => request.url === '/api/workbenches' && request.params.get('project') === 'Demo')
       .flush(overview([draft, item('plain', 'active')], 'Demo'));
-    http.expectOne(request => request.url === '/api/product-state' && request.params.get('project') === 'Demo')
-      .flush(productStateResponse('Demo', []));
     fixture.detectChanges();
     await fixture.whenStable();
 

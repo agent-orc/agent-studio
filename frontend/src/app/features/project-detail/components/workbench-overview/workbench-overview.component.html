@@ -18,6 +18,13 @@
         </p>
       </div>
     </div>
+    @if (!projectName()) {
+      <button type="button" class="studio-button studio-button--ghost workbench-overview__view-switch"
+        (click)="showWaiting.set(!showWaiting())">
+        {{ showWaiting() ? 'All documents' : 'Waiting for me (' + assumedCount() + ')' }}
+      </button>
+    }
+    @if (!showWaiting() || projectName()) {
     <app-workbench-overview-controls
       [query]="viewState.query()"
       [sortKey]="viewState.sortKey()"
@@ -36,13 +43,17 @@
       (resetView)="resetView()">
       <app-tag-filters [projectName]="projectName()" [compact]="true" />
     </app-workbench-overview-controls>
+    }
   </header>
   @if (loading() && !overview()) {
     <app-loading-surface kind="list" label="Loading documents…" />
   } @else if (error()) {
     <p class="workbench-overview__state" role="alert">Documents could not be loaded.</p>
   } @else if (overview(); as value) {
-    @if (value.count === 0) {
+    @if (showWaiting() && !projectName()) {
+      <app-document-decisions [documents]="value.items" [waiting]="true"
+        (documentOpened)="open($event)" (changed)="refreshDecisions()" />
+    } @else if (value.count === 0) {
       <div class="workbench-overview__empty" data-testid="workbench-overview-empty">
         <strong>No documents yet</strong>
         <span>Repository-owned documents appear here when a descriptor is added.</span>
