@@ -25,7 +25,7 @@ internal sealed class RunnerCleanContexts(
                 var hashes = homes.Select(home => home.TaskIdentityHash)
                     .OfType<string>().Where(hash => hash != ProbeHash).Distinct();
                 var terminal = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var batch in hashes.Chunk(512))
+                foreach (var batch in hashes.Chunk(CleanContextLifecycle.MaxHashes))
                 {
                     try { terminal.UnionWith(await terminalHashes(batch, stop)); }
                     catch (Exception ex) when (ex is HttpRequestException or TaskServerException or System.Text.Json.JsonException

@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TaskServer.AttemptCredentials;
@@ -434,7 +435,7 @@ public static class TaskServerEndpoints
                 { Kind: TaskServerPrincipalKinds.Runner, RunnerId: { } bound } || bound != runnerId)
                 return Results.Json(new ApiError("runner-identity-mismatch", "A runner can check only its own task contexts."),
                     statusCode: StatusCodes.Status403Forbidden);
-            if (hashes.Length > 512 || hashes.Any(hash => hash is not { Length: 64 } || !hash.All(char.IsAsciiHexDigit)))
+            if (!CleanContextLifecycle.ValidHashes(hashes))
                 return Results.BadRequest(new ApiError("clean-context-hashes-invalid", "Expected at most 512 task hashes."));
             return Results.Ok(await store.GetTerminalCleanContextHashesAsync(runnerId, hashes, ct));
         });

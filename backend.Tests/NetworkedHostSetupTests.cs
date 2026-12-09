@@ -2,6 +2,8 @@ extern alias Runner;
 
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
+using AgentStudio.CliHosting;
 using AgentStudio.Runner;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
@@ -137,6 +139,120 @@ public sealed class NetworkedHostSetupTests : IDisposable
         }.Order(StringComparer.Ordinal), routes);
     }
 
+    [Fact]
+    public async Task Runner_clean_context_lookup_returns_only_terminal_cards_it_ran()
+    {
+        const string project = "Clean contexts";
+        var watch = Path.Combine(_workspace, "context-project");
+        SeedCleanContextCard(watch, "CTX-1", TaskStates.Completed);
+        SeedCleanContextCard(watch, "CTX-2", TaskStates.Archive);
+        SeedCleanContextCard(watch, "CTX-3", TaskStates.Ready);
+        SeedCleanContextCard(watch, "CTX-4", TaskStates.Completed);
+        SeedCleanContextCard(watch, "CTX-5", TaskStates.Completed);
+
+        await using var factory = BuildFactory(watch);
+        using var runnerHttp = factory.CreateClient(new WebApplicationFactoryClientOptions
+        { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await factory.Services.GetRequiredService<TaskIndexCache>().WaitForFirstPublicationAsync(timeout.Token);
+        var cards = factory.Services.GetRequiredService<TaskScannerService>().ScanAllJobsWithArchive();
+        Assert.Contains(cards, card => card.Key == "CTX-1" && card.State == TaskStates.Completed);
+        Assert.Contains(cards, card => card.Key == "CTX-2" && card.State == TaskStates.Archive);
+        var projectId = factory.Services.GetRequiredService<ProjectRegistry>().FindByStorageLocation(watch)!.Id;
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var host = store.EnrollRunner(store.CreateEnrollment(
+            new RunnerEnrollmentRequest("context-coder", null, null, null, [projectId])).Code);
+        var other = store.EnrollRunner(store.CreateEnrollment(
+            new RunnerEnrollmentRequest("other-coder", null, null, null, [projectId])).Code);
+        var attempts = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        foreach (var (key, executor) in new[]
+        {
+            ("CTX-1", host.Runner.Id), ("CTX-2", host.Runner.Id),
+            ("CTX-3", host.Runner.Id), ("CTX-4", other.Runner.Id),
+        })
+        {
+            var run = attempts.AcquireRun(key, project, null, executor, "test-host", 60, key).RunAttempt!;
+            var settled = attempts.SettleRun(new SettleRunAttemptRequest
+            {
+                Write = new AttemptWriteReference(run.AttemptId, run.LastFence, run.AuthorityEpoch, $"{key}-settle"),
+                Outcome = "done",
+                ResultSha = "fixture-result",
+            });
+            Assert.Equal(AttemptLifecycleState.Completed, settled.RunAttempt!.State);
+        }
+
+        using var runner = new RClient(runnerHttp, host.Runner.Id, authToken: host.Secret);
+        var hashes = Enumerable.Range(1, 5).Select(i =>
+            TaskCleanContextStore.TaskIdentityHash($"CTX-{i}")).ToArray();
+        var result = await runner.GetTerminalCleanContextHashesAsync(
+            [.. hashes, hashes[0], hashes[1].ToUpperInvariant()], CancellationToken.None);
+        Assert.Equal(hashes[..2].Order(), result.Order());
+        Assert.Empty(await runner.GetTerminalCleanContextHashesAsync([], CancellationToken.None));
+
+        if (OperatingSystem.IsLinux())
+        {
+            var root = Path.Combine(_workspace, "clean-context");
+            var now = new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero);
+            string home;
+            using (var context = TaskCleanContextStore.Acquire("codex", "CTX-1",
+                userHome: Path.Combine(_workspace, "user"), rootOverride: root, nowUtc: now, runnerManaged: true))
+                home = context.HomePath;
+            Assert.True(Directory.Exists(home));
+            var sweep = new Runner::AgentRunner.RunnerCleanContexts(root, () => [],
+                runner.GetTerminalCleanContextHashesAsync, _ => { });
+            await sweep.SweepAsync(now, timeout.Token);
+            Assert.False(Directory.Exists(home));
+        }
+
+        var path = $"/api/v1/runners/{host.Runner.Id}/clean-context/terminal";
+        using var invalid = await runnerHttp.PostAsJsonAsync(path, new[] { "invalid-hash" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal("clean-context-hashes-invalid", (await invalid.Content.ReadFromJsonAsync<ApiError>())?.Code);
+        using var mismatched = await runnerHttp.PostAsJsonAsync(
+            $"/api/v1/runners/{other.Runner.Id}/clean-context/terminal", hashes);
+        Assert.Equal(HttpStatusCode.Forbidden, mismatched.StatusCode);
+    }
+
+    [Fact]
+    public async Task Versioned_attachment_read_uses_the_current_card_lease()
+    {
+        const string key = "CTX-1";
+        var watch = Path.Combine(_workspace, "context-project");
+        SeedCleanContextCard(watch, key, TaskStates.Progress);
+        var attachments = Path.Combine(TaskStorageLayout.JobDir(watch, 1, key), "attachments");
+        Directory.CreateDirectory(attachments);
+        await File.WriteAllTextAsync(Path.Combine(attachments, "feedback.txt"), "feedback");
+
+        await using var factory = BuildFactory(watch);
+        using var http = factory.CreateClient(new WebApplicationFactoryClientOptions
+        { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await factory.Services.GetRequiredService<TaskIndexCache>().WaitForFirstPublicationAsync(timeout.Token);
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var host = store.EnrollRunner(store.CreateEnrollment(new RunnerEnrollmentRequest("context-coder", null, null, null)).Code);
+        using var runner = new RClient(http, host.Runner.Id, authToken: host.Secret, usesDurableTaskServer: true);
+        var refusal = await Assert.ThrowsAsync<Runner::AgentRunner.TaskServerException>(() =>
+            runner.ReadTaskAttachmentAsync(key, "feedback.txt", 1024, timeout.Token));
+        Assert.Equal(403, refusal.StatusCode);
+
+        var attempts = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        Assert.NotNull(attempts.AcquireRun(key, "Clean contexts", null, host.Runner.Id, "test-host", 60, key).RunAttempt);
+        var bytes = await runner.ReadTaskAttachmentAsync(key, "feedback.txt", 1024, timeout.Token);
+        Assert.Equal("feedback", System.Text.Encoding.UTF8.GetString(bytes));
+    }
+
+    private static void SeedCleanContextCard(string watch, string key, string lane)
+    {
+        Assert.True(TaskStorageLayout.TryParseKeyNumber(key, out var number));
+        var folder = TaskStorageLayout.JobDir(watch, number, key);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
+        {
+            id = key, key, title = key, state = lane,
+        }));
+        File.WriteAllText(Path.Combine(folder, "prompt.md"), "Clean context fixture.");
+    }
+
     private static async Task<HttpResponseMessage> OwnerPostAsync<T>(HttpClient http,
         (StudioUser User, string SessionToken, string CsrfToken) owner, string path, T body,
         string? deviceLoginSession = null)
@@ -157,7 +273,7 @@ public sealed class NetworkedHostSetupTests : IDisposable
         return response.StatusCode;
     }
 
-    private WebApplicationFactory<Program> BuildFactory() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+    private WebApplicationFactory<Program> BuildFactory(string? watch = null) => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
     {
         builder.UseEnvironment("Test");
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -168,6 +284,9 @@ public sealed class NetworkedHostSetupTests : IDisposable
             ["Security:TrustedProxyAddresses"] = "172.30.83.3",
             ["Security:PublicCloudflareEdge"] = "false",
             ["AllowedHosts"] = "studio.test",
+            ["WatchPaths:0:Name"] = watch is null ? null : "Clean contexts",
+            ["WatchPaths:0:Path"] = watch,
+            ["WatchPaths:0:RootPath"] = watch,
         }));
     });
 
