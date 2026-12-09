@@ -26,7 +26,7 @@ internal sealed class RunnerCleanContexts(
                 var hashes = homes.Select(home => home.TaskIdentityHash)
                     .OfType<string>().Where(hash => hash != ProbeHash).Distinct();
                 var terminal = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var batch in hashes.Chunk(512))
+                foreach (var batch in hashes.Chunk(CleanContextLifecycle.MaxHashes))
                 {
                     stop.ThrowIfCancellationRequested();
                     try { terminal.UnionWith(await terminalHashes(batch, stop)); }

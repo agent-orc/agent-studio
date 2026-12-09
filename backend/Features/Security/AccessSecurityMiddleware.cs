@@ -123,7 +123,8 @@ public sealed class AccessSecurityMiddleware
         {
             if (await HandleTaskServerModelRoutingAsync(context, path)) return;
             if (HttpMethods.IsPost(context.Request.Method)
-                && path.Equals(RoutePermissionCatalog.ModelSelectionEventsPath, StringComparison.OrdinalIgnoreCase))
+                && (path.Equals(RoutePermissionCatalog.ModelSelectionEventsPath, StringComparison.OrdinalIgnoreCase)
+                    || IsRunnerCleanContextLookup(path)))
             {
                 var localBearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
                 if (_store.AuthenticateRunner(localBearer) is { } localRunner)
@@ -1447,6 +1448,10 @@ public sealed class AccessSecurityMiddleware
                || path.Equals("/api/runner/integration-lease/heartbeat", StringComparison.OrdinalIgnoreCase)
                || path.Equals("/api/runner/integration-lease/release", StringComparison.OrdinalIgnoreCase));
 
+    private static bool IsRunnerCleanContextLookup(string path)
+        => path.StartsWith("/api/v1/runners/", StringComparison.OrdinalIgnoreCase)
+           && path.EndsWith("/clean-context/terminal", StringComparison.OrdinalIgnoreCase);
+
     private static string? RequiredRunnerScope(string method, string path)
     {
         if (IsIntegrationLeaseWrite(method, path)) return RunnerScopes.Lease;
@@ -1489,6 +1494,7 @@ public sealed class AccessSecurityMiddleware
                 || path.EndsWith("/review-claims", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/review-package-claims", StringComparison.OrdinalIgnoreCase))) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/repository-credentials", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+            if (HttpMethods.IsPost(method) && IsRunnerCleanContextLookup(path)) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/reports", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsPost(method) && path.EndsWith("/capability-failures", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsPost(method) && path.EndsWith("/cli-update/result", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
