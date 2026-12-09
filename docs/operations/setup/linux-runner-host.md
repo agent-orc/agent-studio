@@ -314,7 +314,7 @@ routes forward.
 
 AGT-3059 adds a separate Compose service profile at
 [`deploy/compose/monolith-engine/compose.yaml`](../../../deploy/compose/monolith-engine/compose.yaml).
-Run it on `agent-runner-01`, apart from the coding and review daemons. Set
+Run it on the central run host, apart from the coding and review daemons. Set
 `ENGINE_SERVER_URL` to the installation's HTTPS origin. The loopback runner
 link remains an interim `local`-profile route only.
 Enroll a separate `engine_` principal with only `orchestration.write` on the
@@ -342,7 +342,7 @@ routing and the acceptance rail). It defaults to `Monolith`: the monolith
 decides in process through the shared decision library. With `Engine` the
 deciders only record pending `OperatorDecision` occurrences until the engine
 decides; set it back to `Monolith` to roll back. While any profile selects the
-engine, `curl -fsS http://127.0.0.1:<port>/healthz/orchestration-engine`
+engine, `curl -fsS http://localhost:<port>/healthz/orchestration-engine`
 answers `ready` once an engine instance contacted `/api/v1/orchestration` within
 `Orchestration:EngineReadiness:ContactWindowSeconds` (default 30) and
 `engine-not-live` (HTTP 503) otherwise; with every profile on `Monolith` it
@@ -382,10 +382,10 @@ The waiting host receives its own credential. See
 | Topology | URL entered in setup | Required proof |
 |---|---|---|
 | Central | Authenticated TLS URL, for example `https://tasks.example.com` | Remote `curl --max-time 10 <url>/healthz` succeeds. Do not expose the workstation with only `X-Client-Id`; it is attribution, not authentication. |
-| Tunnel | Remote listener, normally `http://127.0.0.1:15031` | The supervised reverse-tunnel unit from [remote-runner-persistent-connection.md](./remote-runner-persistent-connection.md) is active and the remote health probe succeeds. |
+| Tunnel | Remote listener, normally `http://localhost:15031` | The supervised reverse-tunnel unit from [remote-runner-persistent-connection.md](./remote-runner-persistent-connection.md) is active and the remote health probe succeeds. |
 | LAN | Protected HTTPS workstation LAN address and bound Task Server port | Firewall and access controls are explicit, and the remote health probe succeeds. |
 
-`http://localhost:5031` and `http://127.0.0.1:5031` name the remote host itself
+A loopback URL on port 5031 names the remote host itself
 when evaluated there. Setup rejects them for central and LAN modes. Tunnel mode
 must name the listener that actually exists on the remote host. A failed probe
 stops before package installation and prints central URL, tunnel, and LAN
@@ -439,6 +439,12 @@ below remains a troubleshooting and development fallback, not the product
 onboarding path.
 
 ### Host enrolment and capacity record
+
+- Set coding slots on the runner's central capacity record with
+  `PUT /api/clients/<runner-id>/runner-capacity` and check
+  `effectiveMaxParallelism`. The claim response carries the persisted value
+  in place of the environment seed. The daemon adopts it at the next claim
+  poll, which can be delayed by a closed load gate.
 
 #### Attach coding to an observed Linux machine
 
@@ -501,7 +507,7 @@ agent-studio-setup join-token --runner-name "$PHYSICAL_HOST" \
   --join-token-file "$JOIN_FILE"
 ```
 
-Use `--route reverse-tunnel --server-url http://127.0.0.1:15031` if that is the
+Use `--route reverse-tunnel --server-url http://localhost:15031` if that is the
 approved existing tunnel endpoint. The attachment issuer leaves its keeper in place.
 Transfer the protected join file to the Linux host and use the native installer.
 
@@ -597,7 +603,7 @@ facts once:
   "schemaVersion": 1,
   "hostId": "build-02",
   "hostClass": "linux",
-  "serverUrl": "http://127.0.0.1:15031",
+  "serverUrl": "http://localhost:15031",
   "gitRemote": "git@example.invalid:team/project.git",
   "envelope": { "totalSlots": 3, "codingSlots": 2, "reviewSlots": 1 },
   "roles": [
@@ -817,6 +823,17 @@ sudo npm install --global --prefix /usr/local \
   @anthropic-ai/claude-code@2.1.332 @openai/codex@0.172.0
 npx playwright install --with-deps chromium
 ```
+
+- Check `~/.bash_logout` for the execution account on a fresh Ubuntu gate
+  host. If its `clear_console` command fails without a console, append
+  `|| true` to that line. A non-interactive login shell running the gate
+  under `set -e` can otherwise return exit 1. Confirm this command prints
+  zero (QS-122).
+
+  ```bash
+  env SHLVL=0 bash -lc "set -euo pipefail; exit 0" </dev/null
+  echo $?
+  ```
 
 ### Kernel limits for parallel test suites
 
@@ -1039,7 +1056,7 @@ line:
 ```bash
 read -rsp 'Claude setup token: ' claude_setup_token && printf '\n'
 printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$claude_setup_token" |
-  ssh agent-runner-01 '
+  ssh example-runner '
     set -eu
     umask 077
     auth_tmp=$(mktemp)
@@ -1057,7 +1074,7 @@ atomic stdin provisioning command, then replace every installed runner role.
 Coding still accepts an ordinary restart. Review must use the guarded helper:
 
 ```bash
-ssh agent-runner-01 '
+ssh example-runner '
   sudo systemctl restart agent-runner.service
   sudo /usr/local/sbin/agent-runner-deploy restart-review
 '
@@ -1074,7 +1091,7 @@ through the same stdin path so this remains the single provider-auth source.
 Verify without printing the secret:
 
 ```bash
-ssh agent-runner-01 '
+ssh example-runner '
   set -eu
   sudo stat -c "%a %U:%G %n" /etc/agent-runner/provider-auth.env
   for unit in agent-runner.service agent-runner-review.service; do
@@ -1363,15 +1380,15 @@ list.
 `RUNNER_*` remains the bootstrap-compatible canonical prefix. Every variable
 also accepts the matching `AGENT_HOST_*` alias, for example
 `AGENT_HOST_SERVER_URL`; when both forms are set, `RUNNER_*` wins. Stable
-identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
+identity values such as `RUNNER_ID=example-runner` are not renamed.
 
 | Env var | Flag | Default | Meaning |
 |---|---|---|---|
-| `RUNNER_SERVER_URL` | `--server` | `http://127.0.0.1:5030` | Task Server base URL (or the tunnelled address). |
+| `RUNNER_SERVER_URL` | `--server` | `http://localhost:5030` | Task Server base URL (or the tunnelled address). |
 | `RUNNER_POST_MERGE_STATE_URL` | `--post-merge-state-url` | `RUNNER_SERVER_URL` | Studio API URL for T3 containment facts. Set it when the integration host connects directly to the Task Server. |
 | `RUNNER_POST_MERGE_ENABLED` | `--post-merge` | `true` | Set to `false` in a coding role to keep after-merge claims off that role. |
 | `RUNNER_ID` | `--runner-id` | `agent-runner-<host>` | Stable lease owner identity. Fencing is per task, not per pid. |
-| `RUNNER_NAME` | `--runner-name` | `agent-runner-01` | Board-facing runner/project name. |
+| `RUNNER_NAME` | `--runner-name` | `example-runner` | Board-facing runner/project name. |
 | `RUNNER_CLIENT_ID` | `--client-id` | (none) | Optional attribution label. It is not authentication and grants no access. |
 | `RUNNER_GIT_REMOTE` | `--git-remote` | (none) | Startup push-probe repository and legacy one-shot fallback. It is never inherited by a project clone. |
 | `RUNNER_WORKSPACE_GIT_REMOTE` | `--workspace-git-remote` | (none) | Exact private workspace origin to check independently at daemon startup. Use a credential-free GitHub URL. |
@@ -1427,7 +1444,7 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 | `RUNNER_SALVAGE_MAX_PER_CARD` | none | `3` | Newest tarballs kept per card regardless of card state; for refs, applies only to eligible refs. |
 | `RUNNER_SALVAGE_SWEEP_HOURS` | none | `6` | Hours between retention sweeps. The first sweep runs five minutes after the daemon starts. |
 
-The SSH build/test worker on kori-gate is configured through the dispatching
+The SSH build/test worker on the gate host is configured through the dispatching
 API's `RemoteGate__GateSlots=3` and `RemoteGate__ProcessorCount=6`. Its 24-core,
 48 GB Docker VM then admits three suites with a six-processor dispatch
 budget each. RT-6 project commands use `TEST_ENVELOPE_CORES` for their actual
@@ -1604,6 +1621,12 @@ and in the admission line of the journal:
 coding slot admission closed, memory-available: 7.5GiB available is below 9.3GiB (15% of the host's memory), sample age 0.012s, envelope 1.00 cores/slot, occupiedSlots=10
 ```
 
+- Check both load gates when free slots and claimable work coexist. Read the
+  daemon's effective load-per-core threshold (the environment variable above
+  is its bootstrap) and the Task Server capacity record's `targetLoadPercent`
+  for balanced or conservative ramping. Check the server debug log for that
+  hold. Keep both limits in place while a gate is saturating the host.
+
 ### Review parallelism and build-server isolation
 
 Review slots used to be limited by a resource the workspace fence did not cover.
@@ -1775,7 +1798,7 @@ recommendation, cooldowns and duration reference (AGT-4653). A saturated host
 holds or lowers only itself; before AGT-4653 one global number was read from
 the host with the smallest review plane and applied to every executor. The
 queue depth and stagnation flag stay shared. To raise review capacity on a
-shared VM such as KORI, raise the bootstrap of one container by one
+shared review VM, raise the bootstrap of one container by one
 (`sudo agent-runner-deploy config review RUNNER_MAX_PARALLELISM <n+1>`), watch
 the gate merge-check duration for 24 hours, then take the next container. The
 advisor stops below the gate reserve whatever the bootstraps allow.
@@ -1939,15 +1962,17 @@ unit, between 1.7 and 20 days old. No worker owned them any more, and
 on a host that had run anything before. Three changes close that, in the order
 a leftover would have to get past them:
 
-1. *No build server is started in the first place.* Every detached coding and
+1. *Build workers disable MSBuild server reuse.* Every detached coding and
    review worker is launched with `MSBUILDDISABLENODEREUSE=1` and
    `DOTNET_CLI_USE_MSBUILD_SERVER=0`, which every build the agent starts
    inherits. This is the only place the runner can fence it: the agent writes
-   its own `dotnet` command lines. The worker additionally runs
-   `dotnet build-server shutdown` once its work is done and before it writes its
-   result file, because that file is what releases the cgroup below. A fenced
-   review plan keeps its own stricter isolation on top (see *Review parallelism
-   and build-server isolation*).
+   its own `dotnet` command lines. Coding workers also set
+   `UseSharedCompilation=false` (AGT-4745), so compiler processes run in the
+   build's own cgroup. They use a private temp directory and run
+   `dotnet build-server shutdown --msbuild --razor` before writing their result.
+   See [coding worker temp and compiler accounting](../temp-and-cache-hygiene.md#2a-coding-workers-private-temp-and-compiler-cpu-accounting-agt-4745).
+   Review workers keep their existing shutdown and plan isolation (see
+   *Review parallelism and build-server isolation*).
 2. *Worker teardown kills the worker's cgroup.* A worker's process tree is its
    cgroup, so whatever is still in `worker-<attempt>/` when the run ends is a
    leftover by definition: test fixtures, dev servers, and watchers cannot
@@ -2105,7 +2130,7 @@ describe receipts, canary handling and confirmation repeats.
 
 ### Stale MSBuild nodes and preparation hangs
 
-AGT-3005. On 2026-09-29 `agent-runner-01` carried 89 `MSBuild.dll` and
+AGT-3005. Measured 29.09.2026, the central run host carried 89 `MSBuild.dll` and
 `VBCSCompiler` reuse nodes, 101 hours old and idle, and every repository
 preparation sat in `Determining projects to restore...` until
 `prepare:timeout`. Killing the nodes made the same restore finish in four
@@ -2172,7 +2197,7 @@ restart (AGT-2750); the hygiene above is what bounds the shared root instead.
 Every `scripts/scenario.sh --target compose` run builds four images named
 `<project>-{task-server,studio-bff,orchestrator-engine,agent-host}:local`
 (about 2.6 GB), and `scripts/compose-smoke-test.sh` builds its `-dev` images.
-Before AGT-2993 nothing removed them: on 2026-09-28 agent-runner-01 carried
+Before AGT-2993 nothing removed them: on 28.09.2026 the central run host carried
 257 images (159 GB) and 143 GB of BuildKit cache, the disk reached 95-96 %
 twice, and the operator pruned by hand.
 
@@ -2243,6 +2268,14 @@ there the Review executor refuses compose scenarios. At the alert, check that
 the timer ran and that `docker system df` shows no reclaimable scenario
 images, then look for other residue.
 
+- Include unused BuildKit entries when pruning a build cache under disk
+  pressure. For the age-based emergency cleanup, use
+  `docker builder prune -af --filter until=48h`. Without `-a`, the prune can
+  reclaim nothing even when the cache is large. Check the installation's
+  scheduled retention before adding another job. Dispatch can hold claims
+  at the configured disk threshold (example from November 2026: 85 %).
+  Get the Owner's approval before removing salvage tarballs or rehearsal data.
+
 ### Scheduled coverage run
 
 Review and integration gates run the .NET suites without a coverage collector
@@ -2298,7 +2331,7 @@ root path first, then add the coverage sensor:
 git clone --branch develop https://github.com/agent-orc/agent-studio.git \
   /var/lib/agent-runner/coverage/agent-studio
 cd /var/lib/agent-runner/coverage/agent-studio
-node scripts/register-quality-studio-coverage.mjs http://127.0.0.1:5127 agent-studio-coverage
+node scripts/register-quality-studio-coverage.mjs http://localhost:5127 agent-studio-coverage
 cd -
 sudo install -m 0640 -o root -g agent-runner deploy/systemd/agent-coverage-run.env.example \
   /etc/agent-runner/coverage-run.env      # then edit the values
@@ -2492,7 +2525,7 @@ Each sweep writes one journal line per deletion and one summary:
 
 ```text
 salvage-retention deleted kind=tarball entry=PROJ-002-AGT-2177-1430.tgz card=AGT-2177 bytes=40033694 reason=retention-elapsed
-salvage-retention deleted kind=ref ref=agent-studio/salvage/agent-runner-01/AGT-2869/attempt-1/fence-2/8c3c943... card=AGT-2869 sha=8c3c943... integration=main reason=over-per-card-limit
+salvage-retention deleted kind=ref ref=agent-studio/salvage/example-runner/AGT-2869/attempt-1/fence-2/8c3c943... card=AGT-2869 sha=8c3c943... integration=main reason=over-per-card-limit
 salvage-retention sweep mode=apply status=completed tarballs=2050 tarballsEligible=... tarballsDeleted=... bytesDeleted=... refs=... refsDeleted=... protectedByActiveRun=... failures=0 kept=[active-run:..,card-open:..,within-retention:..]
 ```
 
@@ -2795,7 +2828,7 @@ public key leaves the host:
 
 ```bash
 install -d -m 0700 ~/.ssh
-ssh-keygen -t ed25519 -f ~/.ssh/agent-studio-deploy -C 'agent-runner-01:agent-studio' -N ''
+ssh-keygen -t ed25519 -f ~/.ssh/agent-studio-deploy -C 'example-runner:agent-studio' -N ''
 cat ~/.ssh/agent-studio-deploy.pub
 ```
 
@@ -2992,14 +3025,14 @@ back to the local runner:
 curl -X PUT "$RUNNER_SERVER_URL/api/projects/my-project/execution-runner" \
   -H 'Content-Type: application/json' \
   -H 'X-Client-Id: <registered-operator-client-id>' \
-  -d '{"executionRunner":"agent-runner-01","remoteExecutionEnabled":true}'
+  -d '{"executionRunner":"example-runner","remoteExecutionEnabled":true}'
 ```
 
 Start the foreground daemon with no task argument or with `--poll`:
 
 ```bash
 export RUNNER_SERVER_URL=http://<studio-host>:5030
-export RUNNER_NAME=agent-runner-01
+export RUNNER_NAME=example-runner
 export RUNNER_MAX_PARALLELISM=2
 /opt/agent-host/current/agent-host --poll
 ```
@@ -3096,7 +3129,7 @@ bash scripts/remote-runner-onboard.sh \
   --host <ssh-target> \
   --server <task-server-url> \
   --topology central \
-  --runner-name agent-runner-01 \
+  --runner-name example-runner \
   --role coding \
   --project PROJ-001 \
   --git-remote <fetch-url> \
@@ -3814,7 +3847,7 @@ fails, drain its role with `host-agent drain-role`, confirm zero in-flight
 claims, restore the previous admission and process executor mode, and
 reconcile the pilot lease before retrying.
 
-The first proof ran on agent-runner-01 on 28 October 2026: 100 attempts per
+The first proof ran on the central run host on 28 October 2026: 100 attempts per
 executor, parallelism 4, grant 3 half-cores, Docker 29 with the containerd
 snapshotter. All 100 container attempts succeeded with verified cleanup and no
 residue. Three over-budget launches were denied before any runtime call, the
@@ -3872,7 +3905,7 @@ runs agents.
    when the container saw none of the paths, no runtime socket, no
    secret-shaped variable and no other repository mirror, could not connect
    to the blocked addresses, ran as an attempt UID, and was cleaned up. Use
-   a documentation address such as one from 192.0.2.0/24 for the blocked
+   a reserved IPv4 documentation address for the blocked
    probe. Keep `containment-probe.json` with the host's evidence.
    `scripts/work-container-containment-probe.sh <report-dir> <host-id>
    <paths> <addresses>` wraps both commands for a checkout of this repository.
@@ -4222,7 +4255,7 @@ Leave the knob unset for the default behaviour, which keeps today's throughput.
 
 ## 5. Run one task end-to-end for diagnostics
 
-1. On the **local board**, assign the ready task to project **`agent-runner-01`**
+1. On the **local board**, assign the ready task to project **`example-runner`**
    (the project the remote runner serves) and note its task key.
 2. On the **runner host**:
 
@@ -4409,7 +4442,7 @@ The task passes RM-5 acceptance when, after the runner exits `0`:
 
 - a successful sentinel has moved the card on the **local** board to
   `4-auto-review` with an `agent_run_finished` timeline entry sourced from
-  `agent-runner-01`, and no `external_completion` provenance;
+  `example-runner`, and no `external_completion` provenance;
 - `logs/cli-output.log` on the server shows the remote CLI output; and
 - the uploaded evidence is present under the task's `results/` folder and in the
   workspace evidence commit.
@@ -4436,7 +4469,7 @@ proof.
   ```bash
   curl -fsS -X POST "$RUNNER_SERVER_URL/api/clients/register" \
     -H 'Content-Type: application/json' \
-    -d '{"displayName":"agent-runner-01","kind":"service"}'
+    -d '{"displayName":"example-runner","kind":"service"}'
   ```
 
   Registration is idempotent on `displayName`; verify that the returned `id`
@@ -4518,6 +4551,21 @@ proof.
   claim poll within `RUNNER_IDLE_WATCHDOG_MINUTES`. It exits deliberately so
   the service failure-restart policy can replace a process whose main loop is
   no longer making progress.
+- Identify the remote process by PID and check its command before sending
+  a signal. A broad `pkill -f` or `pgrep -f` pattern can match the SSH shell
+  that carries the command. Use an anchored pattern if needed. Copy with
+  `scp` and compare the file size on both ends because a piped copy can leave
+  an empty file.
+- Keep uncommitted changes out of the server project checkout. The server
+  can include a stopgap edit in a card's commit and leave its review plan
+  with `PlanCommitUnavailable`. If an Owner-approved repair must keep a local
+  edit, mark that path with `git update-index --skip-worktree` and restore
+  ownership to the configured container service UID (AGT-4690).
+- Leave `feature.manyFiles` and `index.skipHash` disabled on the workspace
+  repository. Test index changes on a copy and compare
+  `git ls-files | wc -l` before and after. Git 2.43 with split index once
+  reported an empty index, which could have emptied the committed tree.
+
 ## Reading host telemetry
 
 The runner samples the host every 30 seconds and piggybacks the sample on its existing Task Server claim poll. The Execution Hosts view keeps CPU, memory, Linux load averages, swap traffic, CPU steal time, I/O wait, core count, active runner slots, and the last locally observed Task Server connection state together. Use the 1h, 6h, 48h, and 14d controls to compare load with concurrency. For example, `6 active slots · load 6.4 of 12 cores` is direct evidence for whether the current slot limit leaves headroom.

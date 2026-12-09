@@ -2167,7 +2167,11 @@ export class App implements OnInit, OnDestroy {
   onOpenProjectSettingsFromUsage(name: string): void {
     if (!name) return;
     this.workspaceOverlays.close();
-    this.openProjectShell(name, 'settings');
+    if (this.featureFlags.vsCodeLayout()) {
+      this.studioTabState.open({ kind: 'hub', projectName: name, section: 'settings' });
+    } else {
+      this.openProjectShell(name, 'settings');
+    }
   }
 
   /**

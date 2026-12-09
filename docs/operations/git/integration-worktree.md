@@ -211,6 +211,52 @@ branch when Git allows it, otherwise leave its ref and files untouched.
   without a commit), the merge step fails visibly with the reason. Integration
   never falls back to the developer checkout.
 
+### Operator integration checks
+
+- Confirm `integration.status == "integrated"` before archiving a delivered
+  card. The Completed label also covers cards whose integration is pending
+  or skipped. Inspect cards individually before a bulk archive.
+- Check integration-branch divergence first when many cards report
+  `conflict-skipped`. Ahead-and-behind refs can block every merge. Preserve
+  local unpublished commits and recover by merging through the approved
+  integration path. Competing publishers can commit the same content twice.
+- Leave integration branch publication to the server's integration push
+  worker. A competing push between merge and gate settlement can strand the
+  lane. Before an approved exceptional push, verify the local lane has no
+  unpublished commits with `git log origin/<branch>..refs/agent-studio/integration/<branch>`.
+- Use `git ls-remote origin refs/heads/<branch>` to read the remote tip. A
+  manual fetch in a server checkout or linked worktree shares its ref database
+  with integration. If the server still reports a lock failure, check
+  `git-ref-lock-blocked`. AGT-3337 made the fetch path clean up stale unowned
+  ref locks before and after a failed fetch.
+- Keep `agent-studio/results/*` refs after merge. The delivery resolver,
+  verification sweep and Git graph read them by name. Remove salvage refs
+  manually only with the Owner's approval.
+- Use the project's configured integration branch in scripts, steer messages
+  and follow-up prompts. Naming a branch the project does not use causes
+  repeat failures even when the delivery is otherwise valid.
+- Capture the exit status of `git merge-tree --write-tree` separately from
+  shell variable declaration and inspect the resulting tree with
+  `git grep -lE '^<<<<<<< ' <tree>` before publishing. A shell `local`
+  declaration can hide the merge status. Any marker match needs inspection.
+- Remove runner artifacts during an approved manual integration. Inspect
+  `git diff --name-status origin/<branch>..HEAD` before publication for
+  additions under `results/` or `logs/`, build output and secrets.
+- Read a waiting Auto Review card's `liveStatus.queue` for its review host,
+  start time, or integration position and last merge failure. Investigate an
+  old review without a settlement (operator example from 08.12.2026: more
+  than an hour) or a delivery waiting for integration with idle gate slots.
+- Check integration health when waiting deliveries share paths with a
+  conflict recovery. Compare the recorded reservation paths with queued
+  delivery diffs. AGT-4701 limits which reservations can block and recovers
+  an eligible unqueued owner. AGT-4700 and AGT-4701 cover recovery of stale
+  review applications. Use the reported owner and its lane to diagnose any
+  remaining hold before considering a restart.
+- Check the owning card when claims say a linked integration conflict is
+  owned by another card. Confirm whether its repair is still active, since
+  the claim message can outlive integration and acceptance (measured
+  08.12.2026: eight hours).
+
 ## Related
 
 - [Commit / Push doctrine](commit-push-doctrine.md)

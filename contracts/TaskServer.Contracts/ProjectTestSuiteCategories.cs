@@ -15,4 +15,7 @@ public static class ProjectTestSuiteCategories
 
     /// <summary>A suite that a merge window selects when its area changed, and that the nightly run always executes.</summary>
     public const string Routine = "routine";
+
+    /// <summary>A check selected by a matching repository merge-window rule.</summary>
+    public const string MergeWindow = "merge-window";
 }

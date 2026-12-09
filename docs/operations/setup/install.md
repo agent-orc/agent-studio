@@ -40,6 +40,19 @@ pass, this guide can document the release download commands. The script will
 download the matching setup executable and `SHA256SUMS`, verify the executable,
 and start setup.
 
+The Linux bootstrap and setup executable download public release assets
+anonymously and check their published SHA-256 values before use. For private
+release files, use the internal artifact service. Set
+`AGENT_STUDIO_ARTIFACT_BASE_URL` to its HTTPS release path and
+`AGENT_STUDIO_ARTIFACT_CLIENT_CERT` and `AGENT_STUDIO_ARTIFACT_CLIENT_KEY` to
+the PEM paths for the host's read-only workload identity. Trust the issuer
+through the host trust store. The service supplies the original assets and
+`SHA256SUMS` under `v<version>/`. The unversioned Linux bootstrap uses
+`latest/`. Keep the identity scoped to that service. It must return the file
+from the requested origin in a successful response. The private download path
+refuses redirects. An offline setup directory with the matching checksums
+also works through `--release-dir`.
+
 The Release workflow also accepts `workflow_dispatch` with
 `mode=release-candidate`. It runs the same Linux Docker and native and Windows
 native and connector install smoke tests, then uploads a
@@ -60,8 +73,9 @@ records the previous `v<version>` and `latest` digests, then promotes those
 tags. A failed copy restores touched tags to their previous digests and removes
 new tags before the job fails. The GitHub Release is created only after every
 tag is promoted. Anonymous pulls are checked afterward and reported in the
-workflow summary. If a package is private, an organization operator must make
-that GHCR package public before unauthenticated installs can pull it.
+workflow summary. The networked install stages private images from the
+identity-authenticated internal OCI registry by digest.
+[Networked artifact delivery](./networked-deploy.md#internal-artifact-delivery) covers the host settings.
 
 On Windows PowerShell, download `agent-studio-setup.exe` and `SHA256SUMS` from
 the same release. Compare the SHA-256 value for the executable:

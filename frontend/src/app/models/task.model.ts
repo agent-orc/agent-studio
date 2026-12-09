@@ -2124,9 +2124,6 @@ export interface ProjectUrlSuggestion {
   source: string;
 }
 
-/** Compatibility name retained for existing start-only consumers. */
-export type ProjectUrlStartResponse = ProjectUrlProcessSnapshot;
-
 /** AGT-2180 — stable classification vocabulary for URL Preview diagnostics. */
 export type ProjectUrlDiagnosisClass =
   | 'not-started' | 'starting' | 'command-unavailable' | 'invalid-cwd'
@@ -2502,20 +2499,6 @@ export interface ProviderLimitStatus {
   limitedUntil: string;
   reason: string;
   resetTimeReported: boolean;
-}
-
-/**
- * Response body for `PUT /api/runner/{project}/mode` (ADR-0044).
- * `applied: true` means the live mode moved immediately; `applied: false`
- * means the change is queued behind the request-time active task set, in which case
- * {@link pendingMode} + {@link willApplyAfterJobId} carry the deferred
- * value. `willApplyAfterJobId` is populated only when one snapshot task remains.
- */
-export interface SetRunnerModeResponse {
-  applied: boolean;
-  mode: string;
-  pendingMode?: string | null;
-  willApplyAfterJobId?: string | null;
 }
 
 export interface RunnerStatus {

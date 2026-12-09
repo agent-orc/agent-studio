@@ -14,6 +14,7 @@ public sealed class RuntimeAssetReadGuardTests
         ["ProjectDefinitionReader"] = RuntimeAssetContracts.Project,
         ["AuthorCheckPlanResolver"] = RuntimeAssetContracts.Project,
         ["ReviewBaseChecks"] = RuntimeAssetContracts.Review,
+        ["PostMergeRunPlan"] = RuntimeAssetContracts.MergeWindowChecks,
         ["QualityAnalysisPolicy"] = RuntimeAssetContracts.Quality,
         ["PersonaCatalogue"] = RuntimeAssetContracts.Persona,
     };
