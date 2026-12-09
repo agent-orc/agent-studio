@@ -3,12 +3,125 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.TaskServer.AttemptCredentials;
+using AgentStudio.TaskServer.RootKeys;
 using Xunit;
 
 namespace TaskServer.Tests;
 
 public sealed class AttemptRootSecretStoreTests
 {
+    [Fact]
+    public void Rotation_refuses_to_overlap_a_running_service_or_another_rotation()
+    {
+        using var temp = new TempDirectory();
+        using (RootKeyRotation.Lock(temp.Path, exclusive: false))
+        {
+            using var secondReader = RootKeyRotation.Lock(temp.Path, exclusive: false);
+            Assert.Throws<IOException>(() => RootKeyRotation.Lock(temp.Path));
+        }
+        using var rotation = RootKeyRotation.Lock(temp.Path);
+        Assert.Throws<IOException>(() => RootKeyRotation.Lock(temp.Path, exclusive: false));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Key_rotation_resumes_after_each_checkpoint_and_rewraps_legacy_envelopes(bool finish)
+    {
+        for (var stopAt = 1; ; stopAt++)
+        {
+            using var temp = new TempDirectory();
+            Directory.CreateDirectory(temp.Path);
+            var active = GenerateKey(temp.Path, "active.key");
+            var replacement = GenerateKey(temp.Path, "next.key");
+            var expected = EncryptedAttemptRootSecretStore.FingerprintFile(replacement);
+            var directory = EncryptedAttemptRootSecretStore.DirectoryFor(temp.Path);
+            var store = new EncryptedAttemptRootSecretStore(directory, active);
+            var next = new EncryptedAttemptRootSecretStore(directory, replacement);
+            var values = new Dictionary<string, string>
+            {
+                ["legacy"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(36)),
+                ["current"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(36)),
+            };
+            await store.WriteAsync("current", values["current"], default);
+            var currentPath = Path.Combine(directory, "current.enc");
+            var originalEnvelope = await File.ReadAllBytesAsync(currentPath);
+            WriteLegacy(Path.Combine(directory, "legacy.enc"), active, values["legacy"]);
+            async Task CheckValues(EncryptedAttemptRootSecretStore reader)
+            {
+                foreach (var (name, value) in values)
+                    Assert.True(string.Equals(value, await reader.ReadAsync(name, default), StringComparison.Ordinal),
+                        $"{name} did not survive rotation.");
+            }
+
+            var count = 0;
+            void Interrupt()
+            {
+                if (++count == stopAt) throw new OperationCanceledException();
+            }
+            await CheckValues(store);
+            Assert.Throws<InvalidOperationException>(() => store.PrepareRotation(active, expected));
+            if (!finish)
+            {
+                try { store.PrepareRotation(replacement, expected, Interrupt); }
+                catch (OperationCanceledException) { await CheckValues(store); }
+            }
+            store.PrepareRotation(replacement, expected);
+            await CheckValues(store);
+            var replacedAt = DateTimeOffset.UnixEpoch;
+            Assert.Throws<InvalidOperationException>(() => store.FinishRotation(expected, replacedAt));
+            await CheckValues(next);
+            if (finish)
+            {
+                try { next.FinishRotation(expected, replacedAt, Interrupt); }
+                catch (OperationCanceledException) { await CheckValues(next); }
+            }
+            next.FinishRotation(expected, replacedAt);
+            await CheckValues(next);
+            Assert.Equal(2, (await File.ReadAllBytesAsync(Path.Combine(directory, "legacy.enc")))[0]);
+            var currentEnvelope = await File.ReadAllBytesAsync(currentPath);
+            Assert.True(originalEnvelope.AsSpan(61).SequenceEqual(currentEnvelope.AsSpan(61)));
+            Assert.Equal(replacedAt, next.Status().GenerationAt);
+            await Assert.ThrowsAsync<AuthenticationTagMismatchException>(async () => await store.ReadAsync("current", default));
+            if (count < stopAt) break;
+        }
+    }
+
+    private static void WriteLegacy(string path, string keyPath, string value)
+    {
+        var key = EncryptedAttemptRootSecretStore.LoadKey(keyPath);
+        var bytes = Encoding.UTF8.GetBytes(value);
+        try
+        {
+            var envelope = new byte[29 + bytes.Length];
+            envelope[0] = 1;
+            RandomNumberGenerator.Fill(envelope.AsSpan(1, 12));
+            using var aes = new AesGcm(key, 16);
+            aes.Encrypt(envelope.AsSpan(1, 12), bytes, envelope.AsSpan(29), envelope.AsSpan(13, 16), "legacy"u8);
+            File.WriteAllBytes(path, envelope);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
+    internal static string GenerateKey(string directory, string name)
+    {
+        var path = Path.Combine(directory, name);
+        var bytes = RandomNumberGenerator.GetBytes(32);
+        try
+        {
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using var stream = new FileStream(path, options);
+            stream.Write(Encoding.ASCII.GetBytes(Convert.ToBase64String(bytes)));
+        }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+        return path;
+    }
+
     [Fact]
     public async Task Root_secret_is_encrypted_with_external_key_and_rejects_tampering()
     {

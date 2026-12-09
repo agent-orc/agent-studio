@@ -791,7 +791,7 @@ public static partial class TaskCrudEndpoints
         group.MapPost("/{jobId}/content-review", async (string jobId, string? project,
             string? watchPath, string? scope, HttpContext context, TaskScannerService scanner,
             TaskTransitionService transitions, AttemptAuthorityService authority,
-            AgentStudio.Runner.RemoteReviewPlanBuilder plans,
+            AgentStudio.Review.RemoteReviewPlanBuilder plans,
             AgentStudio.Projects.ProjectSettingsService projectSettings,
             AgentStudio.Git.GitService git, TimelineLog timeline,
             AgentStudio.Registry.ProjectRegistry projects, CancellationToken ct) =>

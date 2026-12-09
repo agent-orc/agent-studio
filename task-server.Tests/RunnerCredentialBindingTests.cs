@@ -758,10 +758,13 @@ public sealed class RunnerCredentialBindingTests
         await server.SetPolicyAsync("host-a", alpha);
         var coder = await server.EnrolRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
         var unbound = await server.EnrolRunnerAsync("idle", RunnerCredentialRoles.Coding, "host-idle");
+        var reviewer = await server.EnrolRunnerAsync("reviewer", RunnerCredentialRoles.Review);
         using var runner = server.Client(coder.Credential);
         using var idle = server.Client(unbound.Credential);
+        using var review = server.Client(reviewer.Credential);
         await RegisterAsync(runner, Coding("coder", "host-a"));
         await RegisterAsync(idle, Coding("idle", "host-idle"));
+        await RegisterAsync(review, Reviewer("reviewer", "host-a"));
 
         var issued = await runner.PostAsJsonAsync("/api/v1/runners/coder/repository-credentials",
             new RepositoryCredentialsRequest(RepositoryAccess.Write));
@@ -773,6 +776,14 @@ public sealed class RunnerCredentialBindingTests
         Assert.Equal(["https://github.com/owner/alpha.git"], credentials.Select(item => item.RepositoryUrl));
         Assert.Equal(["alpha"], github.TokenRepositories);
         Assert.Equal(HttpStatusCode.NoContent, none.StatusCode);
+
+        using var writeDenied = await review.PostAsJsonAsync("/api/v1/runners/reviewer/repository-credentials",
+            new RepositoryCredentialsRequest(RepositoryAccess.Write));
+        Assert.Equal(HttpStatusCode.Forbidden, writeDenied.StatusCode);
+        Assert.Contains(RepositoryCredentialErrors.WriteDenied, await writeDenied.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        using var identityDenied = await runner.PostAsJsonAsync("/api/v1/runners/idle/repository-credentials",
+            new RepositoryCredentialsRequest(RepositoryAccess.Read));
+        Assert.Equal(HttpStatusCode.Forbidden, identityDenied.StatusCode);
     }
 
     [Theory]

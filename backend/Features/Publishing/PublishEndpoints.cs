@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.Publishing;
 
 /// <summary>
@@ -30,7 +32,7 @@ public static class PublishEndpoints
             var target = targets.GetProjectPublishStatus(project).Targets
                 .FirstOrDefault(x => string.Equals(x.Id, request.TargetId, StringComparison.OrdinalIgnoreCase));
             if (target is null) return Results.NotFound(new { error = $"Unknown publish target '{request.TargetId}'." });
-            if (!PublishAutomationModes.All.Contains(request.Mode, StringComparer.OrdinalIgnoreCase))
+            if (request.Mode is null || !PublishAutomationModes.All.Contains(request.Mode, StringComparer.OrdinalIgnoreCase))
                 return Results.BadRequest(new { error = $"Unsupported automation mode '{request.Mode}'." });
             settings.SetPublishAutomation(project, target.Id, request.Mode);
             var resolved = PublishAutomationModes.Normalize(target.Id, request.Mode);

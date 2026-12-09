@@ -10,6 +10,7 @@ using AgentStudio.TaskServer.Contracts;
 using ArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 using AgentRunner.WorkContainers;
 using Contract = AgentStudio.TaskServer.Contracts;
+using VersionedArtifactIngestRequest = AgentStudio.TaskServer.Contracts.ArtifactIngestRequest;
 
 namespace AgentRunner;
 
@@ -413,6 +414,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
 
     public bool UsesDurableTaskServer => _useV1;
     internal bool UsesStandaloneTaskServer { get; private set; }
+
+    internal bool UsesEnrolledRepositoryIdentity => UsesStandaloneTaskServer || _usesServiceCredential;
     internal bool SupportsHostPlacementObservation { get; private set; }
 
     internal long AcknowledgedWorkAllocationVersion => _restoredCapacityFromCache
@@ -2294,9 +2297,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     public async Task<ArtifactIngestResponse?> UploadArtifactsAsync(ArtifactIngestRequest req, CancellationToken ct)
     {
         if (!_useV1) return await PostJsonAsync<ArtifactIngestRequest, ArtifactIngestResponse>("/api/runner/artifacts", req, ct);
-        // Result evidence is uploaded before the fenced completion. The exact
-        // runner, instance, lease, and fence still bind every write so a stale
-        // host cannot add evidence to a successor attempt.
+        // The runner, instance, lease, and fence bind each upload to its attempt
+        // before completion.
         var authority = OutboxAuthority(req.TaskKey);
         var files = new List<string>();
         foreach (var artifact in req.Artifacts)
@@ -2310,9 +2312,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             }
             else
             {
-                await PostJsonAsync<Contract.ArtifactIngestRequest, Contract.ArtifactDto>(
+                await PostJsonAsync<VersionedArtifactIngestRequest, Contract.ArtifactDto>(
                     $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/artifacts",
-                    new Contract.ArtifactIngestRequest(
+                    new VersionedArtifactIngestRequest(
                         $"art_{Guid.NewGuid():N}",
                         artifact.Path,
                         MediaType(artifact.Path),
@@ -2549,10 +2551,10 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                         $"art_{HashId(item.IdempotencyKey)}");
                     return;
                 }
-                await SendJsonAsync<Contract.ArtifactIngestRequest, Contract.ArtifactDto>(
+                await SendJsonAsync<VersionedArtifactIngestRequest, Contract.ArtifactDto>(
                     HttpMethod.Post,
                     $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/artifacts",
-                    new Contract.ArtifactIngestRequest(
+                    new VersionedArtifactIngestRequest(
                         $"art_{HashId(item.IdempotencyKey)}",
                         payload.Name,
                         payload.MediaType,
