@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Security;
+namespace AgentStudio.SecurityReview;
 
 /// <summary>
 /// Pure parser for the structured block in a security review Markdown file.

@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Security;
+namespace AgentStudio.SecurityReview;
 
 /// <summary>
 /// Read surface for the project Security panel (slice 1 of the

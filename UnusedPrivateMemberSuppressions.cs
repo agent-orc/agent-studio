@@ -57,7 +57,7 @@ using System.Diagnostics.CodeAnalysis;
     Target = "~F:AgentStudio.Secrets.ScopedSecretStore._audit",
     Justification = "Existing finding recorded by AGT-4846.")]
 [assembly: SuppressMessage("Style", "IDE0052", Scope = "member",
-    Target = "~F:AgentStudio.Security.SecurityReviewParser.JsonParseOptions",
+    Target = "~F:AgentStudio.SecurityReview.SecurityReviewParser.JsonParseOptions",
     Justification = "Existing finding recorded by AGT-4846.")]
 [assembly: SuppressMessage("Style", "IDE0052", Scope = "member",
     Target = "~F:AgentStudio.Supervisor.AutoInterventionHostedService._observe",

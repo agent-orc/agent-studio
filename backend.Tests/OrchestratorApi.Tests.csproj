@@ -140,6 +140,8 @@
     <Using Include="AgentStudio.RunnerProtocol" />
     <Using Include="AgentStudio.Runtime" />
     <Using Include="AgentStudio.Security" />
+    <Using Include="AgentStudio.PublicDemo" />
+    <Using Include="AgentStudio.SecurityReview" />
     <Using Include="AgentStudio.Shared" />
     <Using Include="AgentStudio.State" />
     <Using Include="AgentStudio.Supervisor" />

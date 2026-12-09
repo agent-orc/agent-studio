@@ -1,4 +1,4 @@
-namespace AgentStudio.Security;
+namespace AgentStudio.SecurityReview;
 
 /// <summary>
 /// One row in the security review history. Slice 1 of the quality-system

@@ -1,6 +1,6 @@
 
 
-namespace AgentStudio.Security;
+namespace AgentStudio.SecurityReview;
 
 /// <summary>
 /// Read + manual-trigger surface for the project Security panel (slice 1

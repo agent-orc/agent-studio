@@ -2,7 +2,7 @@ using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Routing;
 
-namespace AgentStudio.Security;
+namespace AgentStudio.PublicDemo;
 
 public sealed record ExecutionRouteMetadata(ExecutionAdmissionPath Path);
 
