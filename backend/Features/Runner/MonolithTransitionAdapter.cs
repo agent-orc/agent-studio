@@ -64,8 +64,8 @@ public static class MonolithTransitionAdapter
         => AutomaticAcceptancePolicy.Permits(autonomyLevel);
 
     public static Contract.ReviewReportRequest ReviewMeasurements(
-        Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
-        => ReviewMeasurementPolicy.NormalizeReport(request, plan);
+        Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan, bool replayInfrastructureOutcome = false)
+        => ReviewMeasurementPolicy.NormalizeReport(request, plan, replayInfrastructureOutcome);
 
     internal static bool ReviewPlanReaderMayBuild(
         ReviewPlanReaderHold hold, int readerVersion, string? inputRevision)
