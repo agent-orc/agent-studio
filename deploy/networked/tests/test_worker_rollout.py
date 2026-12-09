@@ -118,6 +118,8 @@ class WorkerRolloutTests(unittest.TestCase):
                 self.assertTrue(all(not path.exists() for path in remote.worker_controls(candidate, "requested").values()))
                 self.candidate_claims.update(candidate["controls"])
             return result
+        if action == "integration_switch_window":
+            return {"supported": True, "gateBusy": False}
         if action == "server_switch":
             return {"switched": True}
         if action == "server_health":

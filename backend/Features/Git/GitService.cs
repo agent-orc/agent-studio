@@ -3860,16 +3860,16 @@ public partial class GitService : IApiBudgetedCache
             return Task.FromResult(new GitPushResult(false, sha, "remote-rejected",
                 "The integration branch changed on origin after the gate was dispatched."));
 
-        if (target is not null && !IsAncestor(repoRoot, target, sha))
-            return Task.FromResult(new GitPushResult(false, sha, "remote-rejected",
-                "The candidate does not descend from the remote integration tip."));
-
         if (candidateParent is not null
             && !string.Equals(target, candidateParent, StringComparison.OrdinalIgnoreCase))
         {
             return Task.FromResult(new GitPushResult(false, sha, "candidate-base-moved",
                 "The published branch no longer matches the stacked candidate's first parent."));
         }
+
+        if (target is not null && !IsAncestor(repoRoot, target, sha))
+            return Task.FromResult(new GitPushResult(false, sha, "remote-rejected",
+                "The candidate does not descend from the remote integration tip."));
 
         var compatibility = VerifyRuntimeAssetPublicationAsync(repoRoot, branch, target, sha, ct)
             .GetAwaiter().GetResult();

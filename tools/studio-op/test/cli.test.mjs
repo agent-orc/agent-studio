@@ -614,6 +614,16 @@ test('a Studio 401 exits 15, a missing card 5, and only a local credential refus
   assert.equal(refused.code, 3);
 });
 
+test('deploy integration switch window sends its expiry and preserves the busy result', async () => {
+  const expiry = '2026-12-10T00:00:00Z';
+  const result = await run(['deploy', 'integration-switch-window', '--until', expiry, '--json'], { home: makeHome() });
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.equal(result.json.supported, true);
+  assert.equal(result.json.gateBusy, true);
+  assert.deepEqual(studio.requests.findLast(request => request.path === '/api/operator/deploy/integration-switch-window').body,
+    { untilUtc: expiry });
+});
+
 // AGT-4734 item 7.
 test('deploy plan refuses an operator request file that is not JSON with a usage error', async () => {
   const file = path.join(promptFolder, 'operator-request.json');

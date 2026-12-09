@@ -7,9 +7,11 @@ public static class CauseBreakerSettingsDefaults
     public const int WindowHours = 24;
 }
 
-public sealed record StackedIntegrationQueueSettings(bool Enabled = false, int Width = 4)
+public sealed record StackedIntegrationQueueSettings(bool Enabled = true, int Width = 2)
 {
+    // Retain the accepted range for existing project settings and API clients.
     public const int MaxWidth = 64;
+    internal bool AllowsLookAhead => Enabled && Width >= 2;
 }
 
 public record ProjectSettings
@@ -26,7 +28,7 @@ public record ProjectSettings
     /// <summary>AGT-4746: the latest operator step route changes, oldest first, for undo.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public List<StepRouteChange>? StepRouteChanges { get; init; }
-    /// <summary>Opt-in exact-candidate gating for reviewed deliveries to develop.</summary>
+    /// <summary>Exact-candidate lookahead for reviewed deliveries to develop.</summary>
     public StackedIntegrationQueueSettings? StackedIntegrationQueue { get; init; }
 
     /// <summary>Null uses the default dispatch hubs; an empty list excludes no files.</summary>

@@ -584,6 +584,7 @@ has a stable `code`, `project`, `subject`, and `detail`:
 | `pending-push` | An integration push is still pending, regardless of its age. |
 | `flight-publishing` | A batch flight is in its publishing phase. |
 | `card-mid-commit` | A card pipeline has a running commit or merge step. |
+| `integration-gate-busy` | The coordinator is running or settling integration, including a speculative gate. The associated `facts.integrationGateBusy` is a boolean. |
 
 Read preflight again immediately before acting. A clear response is an
 observation, not a reservation. `POST /api/operator/deploy/plan` accepts
@@ -593,6 +594,14 @@ the Task Server's reported current version and protocol (or the local release
 in a single-process installation), target version, and observed host versions.
 The steps are `drain`, `task-server`, `readiness`, `engine`, `hosts` in one
 window. A plan expires at `expiresAtUtc`; no route here executes a host update.
+
+`POST /api/operator/deploy/integration-switch-window` requires installation
+scope and `workspace.operate`. It accepts `untilUtc`, a future timestamp no
+more than two hours away, and returns 200 with `gateBusy`. An invalid expiry
+returns 400 with `invalid-integration-switch-window`. The outgoing coordinator
+holds speculative admission until the requested expiry or its replacement.
+Repeating the call may extend the hold. The networked deploy polls while
+`gateBusy` is true and rechecks the read-only preflight before switching.
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

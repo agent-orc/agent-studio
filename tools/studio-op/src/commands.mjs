@@ -614,6 +614,23 @@ export const COMMANDS = {
     },
   },
 
+  'deploy integration-switch-window': {
+    summary: 'Hold speculative integration admission through a coordinator switch and report active integration.',
+    spec: { until: 'string' },
+    async run(ctx, _positionals, options) {
+      const untilUtc = required(options, 'until', 'until');
+      if (!Number.isFinite(Date.parse(untilUtc))) throw usage('invalid-switch-window', 'Provide a UTC timestamp for --until.');
+      const path = '/api/operator/deploy/integration-switch-window';
+      const answer = await ctx.client.send('POST', path, { body: { untilUtc } });
+      if (answer.status === 404)
+        return { data: { supported: false }, text: 'This coordinator uses the existing deploy preflight.' };
+      if (answer.status < 200 || answer.status >= 300 || typeof answer.body?.gateBusy !== 'boolean')
+        throw failure('POST', path, answer);
+      return { data: { supported: true, gateBusy: answer.body.gateBusy },
+        text: answer.body.gateBusy ? 'Waiting for integration to settle.' : 'Integration has settled.' };
+    },
+  },
+
   'deploy plan': {
     summary: 'An ordered, expiring server-first deploy plan: drain, Task Server, readiness, Engine, hosts.',
     spec: { targetVersion: 'string', window: 'string', operatorRequest: 'string' },

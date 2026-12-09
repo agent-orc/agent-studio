@@ -132,8 +132,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
     private readonly Func<RemoteDeliveryIntegrationRequest, bool> _isAdmissibleDelivery;
     private readonly Action<RemoteDeliveryIntegrationRequest> _reclaimAfterIntegration;
     private readonly Func<IReadOnlyList<RemoteDeliveryIntegrationRequest>, Task>? _planTrain;
-    private readonly Func<IReadOnlyList<StackedIntegrationItem>, Task<StackedIntegrationBatch?>>? _planStack;
-    private readonly Func<RemoteDeliveryIntegrationRequest, StackedIntegrationCandidate, Task<MergeIntoIntegrationResult>>? _integrateCandidate;
+    private readonly Func<RemoteDeliveryIntegrationRequest, StackedIntegrationCandidate?, IntegrationLookAhead?, Task<MergeIntoIntegrationResult>>? _integrateWithLookAhead;
     private readonly DeliveryIntegrationQueueBoard _board;
     private long _sequence;
     private readonly IntegrationConflictRecovery? _conflictRecovery;
@@ -171,7 +170,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         BatchGateStore? batches = null)
         : this(
             request => IntegrateWithRunnerAsync(request, runner, scanner, provenance, timeline,
-                authority, configuration, conceptDelivery, null),
+                authority, configuration, conceptDelivery, null, null),
             logger,
             (request, failureCode, summary, detail) => RecordPreReviewFailure(
                 request,
@@ -194,9 +193,8 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             conflictRecovery: git is null ? null : new IntegrationConflictRecovery(git, scanner, timeline),
             redDevelop: request => ReadRedDevelop(request, postMergeRuns, projects),
             precheck: git is null ? null : (request, tip) => PrecheckDelivery(git, request, tip),
-            planStack: runner.PlanStackedIntegrationAsync,
-            integrateCandidate: (request, candidate) => IntegrateWithRunnerAsync(request, runner, scanner,
-                provenance, timeline, authority, configuration, conceptDelivery, candidate),
+            integrateWithLookAhead: (request, candidate, lookAhead) => IntegrateWithRunnerAsync(request, runner, scanner,
+                provenance, timeline, authority, configuration, conceptDelivery, candidate, lookAhead),
             pendingIntegration: settings is null || batches is null ? null : card =>
                 AutoReviewStrandingWatchdog.PendingIntegration(card, authority, batches, settings,
                     configuration is not null && MonolithTransitionSwitch.OwnsAutoReview(configuration)))
@@ -257,14 +255,14 @@ public sealed class RemoteDeliveryIntegrationCoordinator
     private static Task<MergeIntoIntegrationResult> IntegrateWithRunnerAsync(
         RemoteDeliveryIntegrationRequest request, MergeIntoDevelopRunner runner, TaskScannerService scanner,
         TaskProvenanceService provenance, TimelineLog timeline, AttemptAuthorityService authority,
-        IConfiguration? configuration, ConceptDeliveryPostSteps? conceptDelivery, StackedIntegrationCandidate? candidate)
+        IConfiguration? configuration, ConceptDeliveryPostSteps? conceptDelivery, StackedIntegrationCandidate? candidate, IntegrationLookAhead? lookAhead)
         => IntegrateDeliveryAsync(request, conceptDelivery,
             () => IntegrateAndRecordAsync(request, runner, scanner, provenance, timeline,
                 request.ReviewAttemptId is { } reviewAttemptId
                     ? apply => OwnsRequest(request, configuration)
                         && authority.TryApplyForCurrentReviewedDelivery(reviewAttemptId, apply)
                     : null,
-                candidate));
+                candidate, lookAhead));
 
     /// <summary>
     /// A concept card takes the same task-branch merge, bracketed by its
@@ -313,12 +311,10 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         IntegrationConflictRecovery? conflictRecovery = null,
         Func<RemoteDeliveryIntegrationRequest, IntegrationRedDevelopFacts>? redDevelop = null,
         Func<RemoteDeliveryIntegrationRequest, string, QueuedDeliveryPrecheck>? precheck = null,
-        Func<IReadOnlyList<StackedIntegrationItem>, Task<StackedIntegrationBatch?>>? planStack = null,
-        Func<RemoteDeliveryIntegrationRequest, StackedIntegrationCandidate, Task<MergeIntoIntegrationResult>>? integrateCandidate = null,
+        Func<RemoteDeliveryIntegrationRequest, StackedIntegrationCandidate?, IntegrationLookAhead?, Task<MergeIntoIntegrationResult>>? integrateWithLookAhead = null,
         Func<TaskInfo, (RemoteDeliveryIntegrationRequest Request, RemoteDeliverySettlementRecord Settlement)?>? pendingIntegration = null)
     {
-        _planStack = planStack;
-        _integrateCandidate = integrateCandidate;
+        _integrateWithLookAhead = integrateWithLookAhead;
         _conflictRecovery = conflictRecovery;
         _pendingIntegration = pendingIntegration;
         _redDevelop = redDevelop ?? (_ => IntegrationRedDevelopFacts.None);
@@ -571,7 +567,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
     private async Task DrainProjectAsync(string project, ProjectQueue projectQueue)
     {
         await WaitForStartupRecoveryAsync(project).ConfigureAwait(false);
-        StackedIntegrationBatch? stack = null;
+        IntegrationLookAhead? incoming = null;
         var loggedHolds = new Dictionary<ConflictHoldKey, DateTimeOffset>();
         while (true)
         {
@@ -649,16 +645,21 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             loggedHolds = holdStarts;
             if (delivery is null)
             {
-                if (stack is not null) await stack.DisposeAsync().ConfigureAwait(false);
-                stack = null;
+                if (incoming is not null)
+                    await incoming.FinishAsync("The speculative delivery is no longer next in the queue.").ConfigureAwait(false);
+                incoming = null;
                 using var timer = new CancellationTokenSource();
                 await Task.WhenAny(queueChanged, Task.Delay(wait, timer.Token)).ConfigureAwait(false);
                 timer.Cancel();
                 continue;
             }
 
+            var prior = incoming;
+            incoming = null;
+            IntegrationLookAhead? outgoing = null;
             StackedIntegrationCandidate? candidate = null;
-            var keepStack = false;
+            var dispositionReason = "The speculative delivery was superseded or its base changed.";
+            var used = false;
             try
             {
                 if (!_isCurrentReview(delivery.Request))
@@ -687,12 +688,13 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                     AppendSuperseded(delivery);
                     continue;
                 }
+                var queueWait = Math.Max(0, (long)(DateTimeOffset.UtcNow - delivery.Request.DeliveredAtUtc).TotalMilliseconds);
                 _logger.LogInformation(
-                    "remote-delivery-integration started project={Project} job={JobId} sequence={Sequence} deliveredAt={DeliveredAt}",
+                    "remote-delivery-integration started project={Project} job={JobId} sequence={Sequence} deliveredAt={DeliveredAt} queueWaitMs={QueueWaitMs}",
                     delivery.Request.Project,
                     delivery.Request.JobId,
                     delivery.Sequence,
-                    delivery.Request.DeliveredAtUtc);
+                    delivery.Request.DeliveredAtUtc, queueWait);
                 var reordered = PriorityReason(delivery, candidates, eligible, placements);
                 if (reordered is not null)
                     _logger.LogInformation(
@@ -703,7 +705,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                         reordered);
                 IntegrationLaneEvents.Append(delivery.Request.JobFolderPath,
                     delivery.Request.Project, delivery.Request.JobId, "dequeued",
-                    sequence: delivery.Sequence, reason: reordered);
+                    sequence: delivery.Sequence, reason: reordered, queueWaitMs: queueWait);
                 MergeIntoIntegrationResult result;
                 using (IntegrationLaneEvents.BeginDelivery(delivery.Sequence))
                 {
@@ -712,41 +714,52 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                         result = replay;
                     else
                     {
-                        if (_planStack is not null && (stack is null || !stack.TryTake(delivery.Request, out candidate)))
+                        if (prior is not null && ReferenceEquals(prior.Item?.Request, delivery.Request))
                         {
-                            if (stack is not null)
+                            candidate = await prior.Candidate!.ConfigureAwait(false);
+                            if (!_isCurrentReview(delivery.Request) || !_isAdmissibleDelivery(delivery.Request))
                             {
-                                var invalidated = stack;
-                                stack = null;
-                                await invalidated.DisposeAsync().ConfigureAwait(false);
+                                CompleteDelivery(delivery, MergeIntoIntegrationResult.Failed(
+                                    AcceptedIntegrationFailureCodes.StaleAttempt, ReviewedDeliverySupersededError));
+                                AppendSuperseded(delivery);
+                                continue;
                             }
-                            var ordered = new List<StackedIntegrationItem> { new(delivery.Request, delivery.Sequence) };
-                            var byRequest = candidates.ToDictionary(item => item.Request,
-                                (IEqualityComparer<RemoteDeliveryIntegrationRequest>)ReferenceEqualityComparer.Instance);
-                            foreach (var request in eligible.Skip(1))
-                            {
-                                if (!_isCurrentReview(request) || !_isAdmissibleDelivery(request)) break;
-                                ordered.Add(new(request, byRequest[request].Sequence));
-                            }
-                            stack = await _planStack(ordered).ConfigureAwait(false);
-                            stack?.TryTake(delivery.Request, out candidate);
                         }
                         if (candidate is null)
                         {
+                            if (prior is not null)
+                                await prior.FinishAsync(dispositionReason).ConfigureAwait(false);
+                            prior = null;
                             await PlanTrainBehindAsync(project, projectQueue, delivery).ConfigureAwait(false);
-                            result = await _integrate(delivery.Request).ConfigureAwait(false);
+                            if (_integrateWithLookAhead is not null)
+                                outgoing = new(() => NextSpeculativeDelivery(project, projectQueue));
                         }
-                        else
-                        {
-                            if (candidate.Gate is { } gate) await gate.ConfigureAwait(false);
-                            result = _isCurrentReview(delivery.Request) && _isAdmissibleDelivery(delivery.Request)
-                                ? await _integrateCandidate!(delivery.Request, candidate).ConfigureAwait(false)
-                                : MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.StaleAttempt,
-                                    ReviewedDeliverySupersededError);
-                        }
+                        result = _integrateWithLookAhead is null
+                            ? await _integrate(delivery.Request).ConfigureAwait(false)
+                            : await _integrateWithLookAhead(delivery.Request, candidate, outgoing).ConfigureAwait(false);
+                        used = candidate is { VerdictApplied: true }
+                            && result.FailureCode is not (MergeIntoDevelopRunner.StackedCandidateInvalidated
+                                or AcceptedIntegrationFailureCodes.StaleAttempt);
+                        if (used) dispositionReason = "The preceding delivery published the exact base.";
                         if (result.FailureCode != MergeIntoDevelopRunner.StackedCandidateInvalidated)
                             result = RecordConflictReceipt(delivery.Request, result);
                     }
+                }
+                if (prior is not null)
+                {
+                    await prior.FinishAsync(dispositionReason, used).ConfigureAwait(false);
+                    prior = null;
+                }
+                if (outgoing?.Candidate is not null && result.Outcome.IsFreshMerge()
+                    && string.Equals(result.MergedSha, outgoing.Parent, StringComparison.OrdinalIgnoreCase))
+                {
+                    incoming = outgoing;
+                    outgoing = null;
+                }
+                if (outgoing is not null)
+                {
+                    await outgoing.FinishAsync("The preceding delivery did not publish the tested base.").ConfigureAwait(false);
+                    outgoing = null;
                 }
                 var rebuild = result.FailureCode == MergeIntoDevelopRunner.StackedCandidateInvalidated;
                 var outcome = rebuild ? Contract.IntegrationOutcomeKinds.StaleBase : result.Outcome.ToString();
@@ -776,8 +789,6 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                     result = result with { FailureCode = AcceptedIntegrationFailureCodes.IntegrationPushBlocked };
                 }
                 await ConcludeAsync(project, delivery, result).ConfigureAwait(false);
-                keepStack = stack is { HasRemaining: true } && candidate is not null
-                    && result.Outcome.IsFreshMerge() && result.MergedSha == candidate.Merge.MergedSha;
             }
             catch (Exception ex)
             {
@@ -785,14 +796,35 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             }
             finally
             {
-                if (stack is not null && !keepStack)
-                {
-                    await stack.DisposeAsync().ConfigureAwait(false);
-                    stack = null;
-                }
+                if (prior is not null) await prior.FinishAsync(dispositionReason, used).ConfigureAwait(false);
+                if (outgoing is not null)
+                    await outgoing.FinishAsync("The preceding delivery did not publish the tested base.").ConfigureAwait(false);
             }
         }
-        if (stack is not null) await stack.DisposeAsync().ConfigureAwait(false);
+        if (incoming is not null)
+            await incoming.FinishAsync("The speculative delivery left the queue.").ConfigureAwait(false);
+    }
+
+    private StackedIntegrationItem? NextSpeculativeDelivery(string project, ProjectQueue queue)
+    {
+        QueuedDelivery[] pending;
+        RemoteDeliveryIntegrationRequest[] active;
+        long revision;
+        lock (_gate)
+        {
+            revision = queue.Revision;
+            active = ActiveDeliveries(project);
+            pending = queue.Pending.Where(item => item.NotBeforeUtc <= DateTimeOffset.UtcNow)
+                .OrderBy(item => item, QueuedDeliveryComparer.Instance).ToArray();
+        }
+        var requests = pending.Select(item => item.Request).ToArray();
+        var next = ReadQueueAdmission(requests, active, Tiering(requests)).Eligible.FirstOrDefault();
+        if (next is null || !_isCurrentReview(next) || !_isAdmissibleDelivery(next)) return null;
+        lock (_gate)
+        {
+            if (queue.Revision != revision) return null;
+            return new(next, pending.First(item => ReferenceEquals(next, item.Request)).Sequence);
+        }
     }
 
     /// <summary>
@@ -1459,7 +1491,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         TaskProvenanceService provenance,
         TimelineLog timeline,
         Func<Action, bool>? publicationFence,
-        StackedIntegrationCandidate? candidate)
+        StackedIntegrationCandidate? candidate, IntegrationLookAhead? lookAhead)
     {
         // The start row pairs with the outcome row below, so the integration
         // span is read from the ledger instead of from the merge step whose
@@ -1489,7 +1521,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             request.PipelineType,
             publicationFence,
             request.ReviewedResultSha,
-            candidate, request).ConfigureAwait(false);
+            candidate, request, lookAhead).ConfigureAwait(false);
 
         if (result.FailureCode == MergeIntoDevelopRunner.StackedCandidateInvalidated) return result;
         var job = scanner.FindJob(request.JobId, request.WatchPath);

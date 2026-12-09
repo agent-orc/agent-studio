@@ -188,6 +188,7 @@ function cases({ prompt, file, article: articleFile }) {
     'post-merge lift-stop': { studio: 'fake', success: ['--project', 'Demo App', '--reason', 'Envelope gone on the host', '--approval', 'approval-1'], failure: ['--project', 'Demo App', '--reason', 'Envelope gone on the host'] },
     'post-merge run-again': { studio: 'fake', success: ['--project', 'Demo App', '--reason', 'Measure again'], failure: ['--project', 'Demo App'] },
     preflight: { studio: 'fake', success: ['restart'], failure: ['reboot'] },
+    'deploy integration-switch-window': { studio: 'fake', success: ['--until', '2026-12-10T00:00:00Z'], failure: [] },
     'deploy plan': { studio: 'fake', success: ['--target-version', '1.2.3'], failure: [] },
     hosts: { studio: 'fake', success: [], failure: ['extra'] },
     'host drain': { studio: 'fake', success: ['demo-coding'], failure: ['nobody'] },
