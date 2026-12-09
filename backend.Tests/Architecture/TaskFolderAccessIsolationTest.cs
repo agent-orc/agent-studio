@@ -120,12 +120,12 @@ public class TaskFolderAccessIsolationTest
             ["backend/Features/Management/ManagementService.cs"] =
                 "Deletes isolated restore-verification staging outside the task store, never task folders.",
 
-            ["backend/Features/Pipeline/BatchGate/BatchGateStorageRoot.cs"] =
+            ["backend/Features/Gates/BatchGate/BatchGateStorageRoot.cs"] =
                 "Moves only local instance state below the application data root, never task folders.",
 
-            ["backend/Features/Pipeline/BatchGate/HostStorageRetention.cs"] =
+            ["backend/Features/Gates/BatchGate/HostStorageRetention.cs"] =
                 "Deletes only inspected empty sibling instances below the local state root, never task folders.",
-            ["backend/Features/Pipeline/BatchGate/HostStorageRetention.Directory.cs"] =
+            ["backend/Features/Gates/BatchGate/HostStorageRetention.Directory.cs"] =
                 "Removes inspected empty local-state directories through pinned parents, never task folders.",
 
             // One-shot Claude removes only its GUID-named scratch folder under the system temp root, never a job folder.
@@ -148,7 +148,7 @@ public class TaskFolderAccessIsolationTest
             // clone it just failed to finish under repository-checkouts.
             ["backend/Features/Registry/ProjectServerCheckout.cs"] =
                 "Deletes only its own failed fresh clone under repository-checkouts, never task storage.",
-            ["backend/Features/Pipeline/BatchGate/GateRunLedger.cs"] =
+            ["backend/Features/Gates/BatchGate/GateRunLedger.cs"] =
                 "Prunes expired instance-local gate ledger day folders outside the task repository.",
 
             // The readiness commit-tree probe creates a GUID-named repository
@@ -164,32 +164,32 @@ public class TaskFolderAccessIsolationTest
                 "Boot-time recovery; runs before ITaskAccess could be available.",
             ["backend/Features/Runner/WorktreeTaskLifecycle.cs"] =
                 "Git worktree cleanup under configured worktree roots, not task storage.",
-            ["backend/Features/Pipeline/GateDependencyCache.cs"] =
+            ["backend/Features/Gates/GateDependencyCache.cs"] =
                 "Moves and replaces dependency caches under the OS review-workspace temp root, never task storage.",
-            ["backend/Features/Pipeline/GateResultCache.cs"] =
+            ["backend/Features/Gates/GateResultCache.cs"] =
                 "Deletes only the hashed per-project gate-result cache under local application data, never task storage.",
             // AGT-3401 moves only the API's own legacy local state into its durable root.
             ["backend/Features/State/LocalStateStartup.cs"] =
                 "Moves only API-owned legacy local state into the durable local state root, never task folders.",
-            ["backend/Features/Pipeline/GateSourceCacheRetention.cs"] =
+            ["backend/Features/Gates/GateSourceCacheRetention.cs"] =
                 "Evicts only SHA-keyed host gate source caches under local application data, never task folders.",
-            ["backend/Features/Pipeline/BuildTestGateRunner.cs"] =
+            ["backend/Features/Gates/BuildTestGateRunner.cs"] =
                 "Deletes only disposable diagnostic clones and cache entries under the gate's temp roots, never task folders.",
-            ["backend/Features/Pipeline/RemoteGateTransport.cs"] =
+            ["backend/Features/Gates/RemoteGateTransport.cs"] =
                 "Deletes only its generated GUID directory and sweeps abandoned GUID-named run folders under the fixed OS-temp transport root, never task storage.",
-            ["backend/Features/Pipeline/GateHostCachePruner.cs"] =
+            ["backend/Features/Gates/GateHostCachePruner.cs"] =
                 "AGT-3866: prunes only the gate host's Node compile cache and gate workspaces under OS temp, never task storage.",
-            ["backend/Features/Pipeline/RemoteGateWorker.cs"] =
+            ["backend/Features/Gates/RemoteGateWorker.cs"] =
                 "Deletes only source.git, the private clone inside the transport-created GUID invocation directory, never task storage.",
             // AGT-3209 pull gate: the store, the Studio-side transport, and the
             // worker daemon each delete only their own run staging directories.
-            ["backend/Features/Pipeline/ClaimedGates/ClaimedGateTransport.cs"] =
+            ["backend/Features/Gates/ClaimedGates/ClaimedGateTransport.cs"] =
                 "Deletes only its GUID-named bundle staging folder under the OS temp root, never task storage.",
-            ["backend/Features/Pipeline/PullGateStore.cs"] =
+            ["backend/Features/Gates/PullGateStore.cs"] =
                 "Deletes only a re-claimed run's stale artifacts folder under the pull-gate storage root, never task storage.",
-            ["backend/Features/Pipeline/PullGateTransport.cs"] =
+            ["backend/Features/Gates/PullGateTransport.cs"] =
                 "Deletes only its per-run staging directory under the OS-temp agentstudio-pull-gate root, never task storage.",
-            ["backend/Features/Pipeline/PullGateDaemon.cs"] =
+            ["backend/Features/Gates/PullGateDaemon.cs"] =
                 "Deletes only its per-run directory under the OS-temp agentstudio-pull-gate-worker root after the run, never task storage.",
 
             // Re-added after the structure migration folded the src/ executor

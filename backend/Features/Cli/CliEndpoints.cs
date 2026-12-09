@@ -64,7 +64,7 @@ public static class CliEndpoints
             .WithMetadata(ModelSelectionServiceEndpoint.Instance);
         app.MapPost(RoutePermissionCatalog.ModelSelectionPlanPath, (HttpContext context,
             AgentStudio.TaskServer.Contracts.ModelRouteAdmissionRequest input,
-            IModelSelectionService selection, TaskScannerService scanner, AgentStudio.Pipeline.ModelRoutingPolicyRegistry routing) =>
+            IModelSelectionService selection, TaskScannerService scanner, AgentStudio.ModelRouting.ModelRoutingPolicyRegistry routing) =>
         {
             if (!context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -216,7 +216,7 @@ public static class CliEndpoints
         // and Workspace CLI Management all look a pinned model id up against
         // this list client-side to decide whether to show "update available" -
         // no per-card backend computation needed.
-        cliGroup.MapGet("/model-migrations", (AgentStudio.Pipeline.ModelMigrationCatalogRegistry registry) =>
+        cliGroup.MapGet("/model-migrations", (AgentStudio.ModelRouting.ModelMigrationCatalogRegistry registry) =>
         {
             return Results.Ok(new
             {

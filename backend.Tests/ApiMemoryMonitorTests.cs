@@ -230,10 +230,10 @@ public sealed class ApiMemoryMonitorTests : IDisposable
             ["/sys/fs/cgroup/memory.max"] = [(62 * GiB).ToString()],
         };
 
-        var limit = AgentStudio.Pipeline.GateHostMemory.ReadProcessLimit(path => files.GetValueOrDefault(path) ?? []);
+        var limit = AgentStudio.Gates.GateHostMemory.ReadProcessLimit(path => files.GetValueOrDefault(path) ?? []);
 
         Assert.Equal((20 * GiB, (long?)(16 * GiB)), limit);
-        Assert.Null(AgentStudio.Pipeline.GateHostMemory.ReadProcessLimit(_ => []));
+        Assert.Null(AgentStudio.Gates.GateHostMemory.ReadProcessLimit(_ => []));
     }
 
     /// <summary>AGT-4799: the reading lists every bounded cache with its entries, bytes and limit.</summary>
