@@ -553,8 +553,10 @@ The existing advanced operator commands remain available:
 | `doc publish <file> --project <p> (--new --title <t> [--kind] [--area] [--tag]... [--summary] [--slug] \| --id <id> [--revision <r>])` | `POST /api/projects/{p}/dossiers`; with `--id` also `GET /api/projects/{p}/dossiers/{id}` and `PUT /api/projects/{p}/dossiers/{id}/page` | A local `.html` or `.md` page (at most 2 MiB) as a new draft or as the page of an existing Dossier. Operations `dossier.create` and `dossier.publish`. |
 | `doc set <id> --project <p> [--kind <k> [--state <s>] [--reason <r>]] [--area <a>] [--tag <t>]... [--clear-tags] [--title <t>] [--summary <s>] [--revision <r>]` | `GET /api/projects/{p}/dossiers/{id}`, `PUT /api/projects/{p}/dossiers/{id}/fields` | Kind, area, tags, title and summary. Operation `dossier.set`. |
 | `doc move <id> --to <state> --reason <text> --project <p> [--revision <r>]` | `GET /api/projects/{p}/dossiers/{id}`, `POST /api/projects/{p}/dossiers/{id}/move` | A state of the Dossier's kind, or a status without a kind; the reason goes into its history. Operation `dossier.move`. |
+| `doc decide <key> <decision-id> [--project <p>] [--option <id>] [--reason <text>]` | `GET /api/workbenches`, `POST /api/projects/{p}/dossiers/{id}/decisions` | Record a choice for an Open or Assumed decision. Operation `dossier.decision`. |
+| `doc confirm-assumed <key> [--project <p>] [--all]` | `GET /api/workbenches`, `POST /api/projects/{p}/dossiers/{id}/decisions` | Confirm a document's sole Assumed decision, or use `--all` for several. Operation `dossier.decision`. |
 | `doc list [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/workbenches` | One line per Dossier: key, kind and state (or status), title, tags. |
-| `doc show <id> --project <p> [--page]` | `GET /api/projects/{p}/dossiers/{id}` (with `--page` `?page=true`) | Fields, revision, cards done of total, open decisions and history; `--page` prints the page. |
+| `doc show <id> --project <p> [--page]` | `GET /api/projects/{p}/dossiers/{id}` (with `--page` `?page=true`) | Fields, revision, cards done of total, Open and Assumed counts, decisions and history; `--page` prints the page. |
 | `doc board [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/dossiers/kinds`, `GET /api/workbenches` | The Dossiers grouped by the five board columns, each with its count, cards done of total and open decisions. |
 | `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--persona <name>]` | `GET` and `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
 
@@ -955,6 +957,50 @@ studio-op doc board --project PROJ-002 --area token-economy
 studio-op doc list --project PROJ-002 --kind decision --status open --json
 ```
 
+Use the document key or id for its decisions. `--project` narrows the lookup
+when a document id is shared across projects. `doc show ID --project P` lists the
+decision ids. `doc decide` defaults to the built option on an Assumed decision,
+then to the recommendation. Pass `--option` to choose another listed option
+and `--reason` to record a one-line reason up to 500 characters.
+`doc confirm-assumed` confirms the sole Assumed decision. If several are waiting,
+it exits 2 and lists their ids. Use `--all` for the whole document or
+`doc decide KEY DECISION-ID` for an individual choice. A document with zero
+Assumed entries needs no write.
+
+Embedded decisions live in `workbench.json` under `openDecisions` or
+`decisions`. An explicit `status` wins. The array supplies the default for
+older entries, with `resolved` read as Decided and a legacy supersession note
+read as Superseded where no explicit status exists. Accepting a linked
+implementation card moves an Open decision with a recommendation to Assumed
+and records the card and `assumedOption`. Studio retries from the accepted card’s
+lane history after a failed write or restart. Studio's Decisions view shows the
+document's entries. The workspace Documents list has **Waiting for me**,
+grouped by document. Select individual decisions or use Select all, then confirm
+the selection. Confirming records `selectedOption`, `confirmedBy`,
+`confirmedAt` and history.
+
+Studio and the CLI post to `/api/projects/{p}/dossiers/{id}/decisions` with
+`expectedRevision` from the document's `decisionRevision`. Both reads
+(`GET /api/workbenches` and the document detail) expose `decisionEntries`,
+`openDecisionCount` and `assumedDecisionCount`. The write requires
+`project.dossiers.write` and records the authenticated actor. Its `action`
+is one of these values.
+
+| Action | Body fields and result |
+|---|---|
+| `decide` | `decisionId`, optional `option` and `reason`. Records the chosen option. Repeating the same choice on a Decided entry is a no-op. |
+| `confirm-assumed` | `decisionIds` or `all: true`, optional `reason`. Confirms the recorded built option. A refused selection leaves the whole document unchanged. A cross-document selection sends one request per document. |
+| `edit` | `decisionId`, any of `title`, `question`, `options` (an object mapping ids to labels) and `rationale`, and optional `reason`. A changed Decided entry appends the previous and new values with the actor and time. Open and Assumed edits omit that history entry. |
+| `reopen` | `decisionId` and optional `reason`. Clears the Decided entry's active choice, records it in history and returns the entry to Open. |
+| `supersede` | `decisionId`, new `replacementId` and optional `reason`. Creates an Open copy and records reciprocal `supersedes` and `supersededBy` links. |
+
+A successful write returns the managed write result with `changed` and the
+new descriptor `revision`. A missing revision returns 428. A changed
+revision, a dirty checkout or a decision that changed state returns 409
+(exit 6). A missing document or decision returns 404 (exit 5). Invalid
+options and requests return 400 (exit 2). Refresh the document before retrying
+after a conflict.
+
 - **Where it lands.** `doc new` and `doc publish --new` write
   `docs/<slug>/workbench.json` (status `draft`) and the page, `index.md` or
   `index.html`, in the project checkout and commit both in one managed commit
@@ -1015,7 +1061,7 @@ API limits:
   Dossier page and renders an `index.md` page with the wiki Markdown renderer.
 - The routes need `project.dossiers.write`, which the `operator-agent` and
   `developer` roles hold. The operations `dossier.create`, `dossier.publish`,
-  `dossier.set` and `dossier.move` run at level `free` by default.
+  `dossier.set`, `dossier.move` and `dossier.decision` run at level `free` by default.
 - A Dossier with descriptor schema 2 follows its decision gate: `doc move`
   and a kind change refuse it with `schema-unsupported` (exit 6).
 - Deriving the status from the cards, a board in Studio and goals are not

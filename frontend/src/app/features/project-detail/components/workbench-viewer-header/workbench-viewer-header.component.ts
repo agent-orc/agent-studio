@@ -98,6 +98,7 @@ export class WorkbenchViewerHeaderComponent {
   );
   readonly openDecisionCount = computed(() => {
     const workbench = this.document().workbench;
+    if (workbench.decisionEntries) return workbench.openDecisionCount ?? 0;
     if (
       workbench.decision?.state === 'succeeded' ||
       workbench.status === 'decided' ||

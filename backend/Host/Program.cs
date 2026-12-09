@@ -1898,6 +1898,9 @@ builder.Services.AddSingleton<WorkbenchTagService>();
 builder.Services.AddSingleton<WorkbenchLifecycleService>();
 builder.Services.AddSingleton<DocumentStateService>();
 builder.Services.AddSingleton<DossierAuthoringService>();
+builder.Services.AddSingleton<DocumentDecisionAcceptance>();
+if (!underTestHost && !publicDemoExecutionProfile)
+    builder.Services.AddHostedService(services => services.GetRequiredService<DocumentDecisionAcceptance>());
 builder.Services.AddSingleton<AgentStudio.Proposals.ProjectProposalService>();
 builder.Services.AddSingleton<AgentStudio.Proposals.ProjectProposalDraftingService>();
 // Wiki-grading maintenance run (AGT-2051): the maintenance-model default (its own

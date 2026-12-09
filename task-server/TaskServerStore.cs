@@ -810,13 +810,18 @@ public sealed partial class TaskServerStore
                     ORDER BY cursor DESC LIMIT 1),
                    (SELECT json_extract(payload_json, '$.text') FROM events
                     WHERE run_id = r.id AND kind = $statusKind AND json_valid(payload_json)
-                    ORDER BY cursor DESC LIMIT 1)
+                    ORDER BY cursor DESC LIMIT 1),
+                   r.result_sha, r.repository_id
               FROM runs r WHERE r.task_id = $task ORDER BY r.created_at, r.id;
             """, ("$task", taskId), ("$statusKind", StatusCommandRunSummary.EventKind));
         await using var reader = await runCommand.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            var run = ReadRun(reader);
+            var run = ReadRun(reader) with
+            {
+                ResultSha = reader.IsDBNull(11) ? null : reader.GetString(11),
+                RepositoryId = reader.IsDBNull(12) ? null : reader.GetString(12),
+            };
             var outcomePayload = reader.IsDBNull(9) ? null : reader.GetString(9);
             var decision = string.IsNullOrWhiteSpace(outcomePayload) ? null
                 : JsonSerializer.Deserialize<ExecutionOutcomeDecision>(outcomePayload, OutcomeJson);

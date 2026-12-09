@@ -51,6 +51,7 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
     [InlineData(OperatorOperationIds.DossierPublish, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.DossierSet, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.DossierMove, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.DossierDecision, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardAcceptOverride, OperatorConfirmationLevels.Click)]
     [InlineData(OperatorOperationIds.CardArchiveOverride, OperatorConfirmationLevels.Click)]
     [InlineData(OperatorOperationIds.ProductionPromote, OperatorConfirmationLevels.Click)]
