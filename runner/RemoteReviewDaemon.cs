@@ -335,7 +335,8 @@ public sealed class RemoteReviewDaemon
                 // its credential answered a real ls-remote. The probe bounds
                 // each proof by its own timeout, outside the request deadline.
                 await ReviewRepositoryReadProbe.Shared.RefreshDueAsync(
-                    _options.ReviewGitCredentialsFile, _log, operation.Token, _options.StateDir);
+                    _options.ReviewGitCredentialsFile, _log, operation.Token, _options.StateDir,
+                    _options.EnrolledRepositoryIdentity);
                 // The App can gain a repository while this daemon runs. Claim
                 // admission reads the keys named at registration.
                 var repositoryKeys = RunnerCapabilityProbe.ReviewRepositoryReadCapabilities(_options);

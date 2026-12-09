@@ -35,6 +35,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
             pending.extend(self.dependencies(dependency))
         return found
 
+    def test_release_workflow_pins_every_remote_action_to_a_commit(self):
+        for action in re.findall(r"(?m)^\s*(?:- )?uses: (\S+)", self.source):
+            if action.startswith("./"):
+                continue
+            with self.subTest(action=action):
+                self.assertRegex(action, r"@[a-f0-9]{40}$")
+
     def test_publication_depends_on_every_install_smoke(self):
         smokes = {
             "install-smoke-linux",
@@ -45,6 +52,16 @@ class ReleaseWorkflowTests(unittest.TestCase):
             with self.subTest(publisher=publisher):
                 self.assertTrue(smokes <= self.ancestors(publisher))
                 self.assertIn("if: github.event_name == 'push'", self.jobs[publisher])
+
+    def test_signed_tag_and_security_posture_precede_release_publication(self):
+        for publisher in ("publish-images", "publish-release", "promote-images"):
+            self.assertTrue({"security-posture", "version"} <= self.ancestors(publisher))
+        self.assertIn('verify-tag "$GITHUB_REF"', self.jobs["version"])
+        security_workflow = WORKFLOW.with_name("security-posture.yml").read_text()
+        self.assertIn("workflow_call:", security_workflow)
+        self.assertIn("schedule:", security_workflow)
+        self.assertIn("RoutePermissionInventoryTests.Every_route_declares_a_known_permission", security_workflow)
+        self.assertIn("security-posture-${{ github.sha }}", security_workflow)
 
     def test_candidate_is_downloadable_before_publication(self):
         self.assertIn("test-build-release", self.dependencies("build-images"))

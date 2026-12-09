@@ -11,7 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 using Contract = AgentStudio.TaskServer.Contracts;
-using RClaim = Runner::AgentRunner.RunnerClaimRequest;
+using RClaim = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimRequest;
 using RClient = Runner::AgentRunner.TaskServerClient;
 
 namespace AgentStudio.Tests;

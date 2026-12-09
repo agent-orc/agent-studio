@@ -11,11 +11,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 using Contract = AgentStudio.TaskServer.Contracts;
-using RAcquire = Runner::AgentRunner.RunLeaseAcquireRequest;
+using RAcquire = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest;
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RClaim = Runner::AgentRunner.RunnerClaimRequest;
-using RClaimStatus = Runner::AgentRunner.RunnerClaimStatus;
-using RLease = Runner::AgentRunner.RunLeaseResponse;
+using RClaim = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimRequest;
+using RClaimStatus = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimStatus;
+using RLease = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseResponse;
 
 namespace AgentStudio.Tests;
 
@@ -344,14 +344,14 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
     }
 
-    private static async Task<Runner::AgentRunner.RunnerClaimResponse> ClaimWithSuccessfulPreflightAsync(
+    private static async Task<AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimResponse> ClaimWithSuccessfulPreflightAsync(
         RClient client, RClaim request)
     {
         var offered = await client.ClaimAsync(request, CancellationToken.None);
         Assert.Equal(RClaimStatus.PreflightRequired, offered.Status);
         return await client.ClaimAsync(request with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 offered.ProjectId!, offered.RegistrationFingerprint!, true,
                 "clone/fetch URLs match registration; write probe succeeded",
                 DateTime.UtcNow, offered.RepositoryUrl!, offered.RepositoryUrl!),

@@ -1162,7 +1162,10 @@ public sealed partial class TaskServerStore
                 subject.Plan.Commands
                     .Where(command => ReviewCommandKinds.IsAgent(command.ExecutionKind))
                     .Select(command => command.Aspect), subject.Plan);
-            request = TaskServerTransitionAdapter.ReviewMeasurements(request, subject.Plan);
+            request = TaskServerTransitionAdapter.ReviewMeasurements(request, subject.Plan,
+                replayInfrastructureOutcome: attempt.ReportIdempotencyKey == request.IdempotencyKey
+                    && attempt.Outcome == ReviewOutcomeKinds.ReviewInfra
+                    && attempt.FailureClassification == ReviewRequiredTestPolicy.Incomplete);
             var payloadJson = JsonSerializer.Serialize(request, ReviewJson);
             var payloadHash = Hash(payloadJson);
             if (!string.IsNullOrWhiteSpace(attempt.ReportIdempotencyKey))
@@ -1608,11 +1611,7 @@ public sealed partial class TaskServerStore
             return ReviewTargetMergeConflictDto.IsValid(request, subject.Plan)
                 ? (ReviewOutcomeKinds.DeliveryMergeConflict, null)
                 : ("ReviewInfra", "InvalidTargetMergeConflictEvidence");
-        if (string.Equals(request.Outcome, ReviewOutcomeKinds.DeliveryPredatesReviewPlan,
-                StringComparison.Ordinal)
-            && request.Commands.Count == 0 && request.Verdicts.Count == 0
-            && !string.IsNullOrWhiteSpace(subject.Plan.IntegrationRef)
-            && !string.IsNullOrWhiteSpace(request.Summary))
+        if (ReviewOutcomeKinds.IsPlanSkewReport(request, subject.Plan))
             return (ReviewOutcomeKinds.DeliveryPredatesReviewPlan,
                 ReviewOutcomeKinds.DeliveryPredatesReviewPlan);
         if (string.Equals(request.Outcome, "ReviewInfra", StringComparison.Ordinal)

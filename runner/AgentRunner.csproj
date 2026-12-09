@@ -9,9 +9,8 @@
     external-completion endpoints. See docs/operations/setup/linux-runner-host.md.
 
     Deliberately independent of OrchestratorApi: the runner ships to a different
-    host and consumes the versioned TaskServer.Contracts package. WireModels.cs
-    retains only the protocol-v0 declarations needed by the local compatibility
-    fallback while mixed installations upgrade.
+    host and consumes the versioned TaskServer.Contracts package for both the
+    versioned API and the monolith lease protocol.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -34,6 +33,10 @@
     HttpClient test-seam constructor via this grant. Nothing in the shipped
     runner binary changes.
   -->
+  <ItemGroup>
+    <Using Include="AgentStudio.TaskServer.Contracts.RunnerWire" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="OrchestratorApi.Tests" />
     <InternalsVisibleTo Include="AgentRunner.Tests" />

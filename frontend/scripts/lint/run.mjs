@@ -21,6 +21,7 @@ const steps = [
   { name: 'lint-parity', groups: ['parity'], args: ['--test', 'scripts/lint/parity/lint-parity.test.mjs'] },
   { name: 'stylelint', groups: ['scss', 'ui'], args: ['node_modules/stylelint/bin/stylelint.mjs', ...stylePaths] },
   { name: 'component-size', groups: ['components'], args: ['scripts/check-component-size.mjs'] },
+  { name: 'unused-code', groups: ['unused'], args: ['scripts/lint/check-unused-code.mjs'] },
   { name: 'status-chips', groups: ['structure'], args: ['scripts/check-status-chips.mjs'] },
   { name: 'component-folders', groups: ['structure'], args: ['scripts/check-component-folders.mjs'] },
   { name: 'lane-strings', groups: ['structure'], args: ['scripts/check-lane-strings.mjs'] },
