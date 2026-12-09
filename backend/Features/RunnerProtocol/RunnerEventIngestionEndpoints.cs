@@ -1,4 +1,4 @@
-namespace AgentStudio.Diagnostics;
+namespace AgentStudio.RunnerProtocol;
 
 public sealed record RunnerEventIngestRequest(
     string TaskKey,

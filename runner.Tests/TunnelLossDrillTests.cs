@@ -6,6 +6,8 @@ using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport.TunnelDrill;
 using Xunit;
 
+using VersionedArtifactIngestRequest = AgentStudio.TaskServer.Contracts.ArtifactIngestRequest;
+
 namespace AgentRunner.Tests;
 
 /// <summary>
@@ -495,7 +497,7 @@ public sealed class TunnelLossDrillTests
             }
             if (path.EndsWith("/artifacts", StringComparison.Ordinal))
             {
-                var artifact = JsonSerializer.Deserialize<AgentStudio.TaskServer.Contracts.ArtifactIngestRequest>(
+                var artifact = JsonSerializer.Deserialize<VersionedArtifactIngestRequest>(
                     await request.Content!.ReadAsStringAsync(cancellationToken), Json)!;
                 ReportDeliveries++;
                 if (artifact.Fence != Fence)

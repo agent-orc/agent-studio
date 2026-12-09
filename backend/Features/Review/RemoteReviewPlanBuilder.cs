@@ -369,10 +369,10 @@ public sealed partial class RemoteReviewPlanBuilder
         var subject = task is null ? null : ReviewSubjectStore.Read(task.FolderPath);
         var resultRef = immutableResultRef ?? subject?.ImmutableResultRef;
         var resultSha = expectedResultSha ?? subject?.ResultSha;
-        var (changedPaths, deliveryBase, docsOnly) = ResolveReviewPaths(
+        var (changedPaths, deliveryBase, docsOnly, reverify) = ResolveReviewPaths(
             task, repositoryPath, planRevision, resultSha, resultRef, changedFiles);
         var plan = WithVerifyDefinition(task, BuildPlan(task, repositoryPath, projectSettings, planRevision,
-                resultSha, resultRef, changedPaths, deliveryBase, docsOnly, changedFiles,
+                resultSha, resultRef, changedPaths, deliveryBase, docsOnly, reverify, changedFiles,
                 inventory, hold is not null, fixedCheckWarnings) with
             {
                 Quarantines = task is null ? [] : _postMergeMode?.ReadState(task.ProjectName)?.Quarantines ?? [],
@@ -475,7 +475,7 @@ public sealed partial class RemoteReviewPlanBuilder
         };
     }
 
-    private (IReadOnlyList<string>? Paths, string? Base, bool DocsOnly) ResolveReviewPaths(
+    private (IReadOnlyList<string>? Paths, string? Base, bool DocsOnly, bool Reverify) ResolveReviewPaths(
         TaskInfo? task, string? repositoryPath, string? integrationRef, string? resultSha,
         string? resultRef, IReadOnlyList<string>? changedFiles)
     {
@@ -486,20 +486,23 @@ public sealed partial class RemoteReviewPlanBuilder
         if (task is null || TaskModes.Normalize(task.Mode) != TaskModes.Coding
             || _git is null || repositoryPath is null || integrationRef is null
             || !ReviewSubjectStore.IsValidResultSha(resultSha))
-            return (OrdinaryPaths(), null, false);
+            return (OrdinaryPaths(), null, false, false);
 
         var deliveryBase = _git.GetMergeBase(repositoryPath, integrationRef, resultSha!);
         var fullPaths = deliveryBase is null ? null
             : _git.ChangedPathsAgainstMergeBase(repositoryPath, deliveryBase, resultSha!);
         if (fullPaths is { Count: > 0 })
-            return (fullPaths, deliveryBase, DocsOnlyDeliveryPolicy.IsDocsOnly(fullPaths));
+            return (fullPaths, deliveryBase, DocsOnlyDeliveryPolicy.IsDocsOnly(fullPaths), false);
+        if (fullPaths is { Count: 0 } && !string.IsNullOrWhiteSpace(resultRef)
+            && RedeliveryVerificationScope(_git, task, repositoryPath, integrationRef, resultSha!) is { } reviewed)
+            return (reviewed.Paths, reviewed.Base, false, true);
 
         // A pickup diff can omit changes from earlier rounds. It cannot
         // establish a docs-only or contained delivery if the full diff failed.
         var ordinaryPaths = OrdinaryPaths();
         if (fullPaths is null && (ordinaryPaths is { Count: 0 } || DocsOnlyDeliveryPolicy.IsDocsOnly(ordinaryPaths)))
-            return (null, null, false);
-        return (ordinaryPaths, fullPaths is null ? null : deliveryBase, false);
+            return (null, null, false, false);
+        return (ordinaryPaths, fullPaths is null ? null : deliveryBase, false, false);
     }
 
     private Contract.ReviewPlanDto BuildPlan(
@@ -512,6 +515,7 @@ public sealed partial class RemoteReviewPlanBuilder
         IReadOnlyList<string>? changedPaths,
         string? deliveryBase,
         bool docsOnly,
+        bool reverify,
         IReadOnlyList<string>? changedFiles,
         ReviewBaseChecks.InventorySnapshot? inventory, bool resumingHold, List<ReviewBaseChecks.Warning> warnings)
     {
@@ -554,6 +558,7 @@ public sealed partial class RemoteReviewPlanBuilder
             : null;
         var deferralDisabledReason = conceptDossier is not null
             ? ConceptDossierSkipReason(conceptDossier)
+            : reverify ? "This delivery repeats the card's reviewed change and needs fresh build and test evidence."
             : BatchDeferralBlocker(
                 projectSettings?.BatchGate.Enabled == true,
                 projectSettings is not null
@@ -772,6 +777,7 @@ public sealed partial class RemoteReviewPlanBuilder
             commands.RemoveAll(Skipped);
         }
         var isConcept = TaskModes.IsConcept(task.Mode);
+        var reviewPaths = reverify ? [] : changedPaths;
         PipelineStep[] aspectSteps = isConcept
             ? [PipelineCatalogue.RemoteConceptFitStep]
             : pipeline.Post.Where(step => step.Kind == StepKind.Aspect).ToArray();
@@ -812,8 +818,8 @@ public sealed partial class RemoteReviewPlanBuilder
                 skipped.Add(new(aspectId, "The documentation-only requirement-fit review covers this delivery."));
                 continue;
             }
-            if (aspectId == "visual-review" && changedPaths is not null
-                && !Contract.VisualReviewEvidence.IsFrontendVisualChange(changedPaths))
+            if (aspectId == "visual-review" && reviewPaths is not null
+                && !Contract.VisualReviewEvidence.IsFrontendVisualChange(reviewPaths))
             {
                 skipped.Add(new(aspectId, "No frontend template or style changed."));
                 continue;
@@ -886,8 +892,9 @@ public sealed partial class RemoteReviewPlanBuilder
             }
         }
 
-        var deepDecision = isConcept || documentationReview ? null : DecideDeepReview(task, inputs.TaskBody, projectSettings, changedPaths,
-            noChange ? 0 : _git is null || string.IsNullOrWhiteSpace(repositoryPath)
+        var deepDecision = isConcept || documentationReview ? null : DecideDeepReview(task, inputs.TaskBody, projectSettings,
+            reviewPaths,
+            noChange || reverify ? 0 : _git is null || string.IsNullOrWhiteSpace(repositoryPath)
                 || string.IsNullOrWhiteSpace(integrationRef) || !ReviewSubjectStore.IsValidResultSha(resultSha)
                     ? -1 : _git.ChangedLinesAgainstMergeBase(repositoryPath, integrationRef, resultSha!) ?? -1,
             resultSha ?? string.Empty);

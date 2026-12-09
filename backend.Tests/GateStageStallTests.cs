@@ -61,14 +61,29 @@ public sealed class GateStageStallTests : IDisposable
     }
 
     [Fact]
-    public async Task A_stage_that_keeps_printing_is_not_killed_while_its_cpu_is_flat()
+    public void A_stage_that_keeps_printing_is_not_killed_while_its_cpu_is_flat()
     {
-        var runner = Runner(() => new FlatResources());
-        var result = await Run(runner, "for i in 1 2 3 4 5 6 7 8 9 10; do echo step $i; sleep 0.3; done",
-            TimeSpan.FromMinutes(10));
+        long now = 0;
+        var watch = new GateStageStallWatch("print progress", TimeSpan.FromSeconds(1), () => now);
+        var flatCpu = Sample(250);
+        Assert.Null(watch.Check(flatCpu));
 
-        Assert.Equal(BuildTestGateVerdict.Ok, result.Verdict);
-        Assert.Null(Assert.Single(result.Processes).StageStall);
+        // The runner test above verifies that a real shell line reaches the watch.
+        // Give each line a check near the deadline without relying on process scheduling.
+        for (var step = 1; step <= 10; step++)
+        {
+            now += 900;
+            watch.Observe($"step {step}");
+            Assert.Null(watch.Check(flatCpu));
+        }
+
+        now += 999;
+        Assert.Null(watch.Check(flatCpu));
+        now++;
+        var stall = Assert.IsType<GateStageStallEvidence>(watch.Check(flatCpu));
+        Assert.Equal(1_000, stall.StalledMs);
+        Assert.Equal(0d, stall.CpuMsInWindow);
+        Assert.Equal("step 10", stall.LastOutputLine);
     }
 
     [Fact]

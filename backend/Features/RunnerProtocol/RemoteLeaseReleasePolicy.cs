@@ -1,4 +1,4 @@
-namespace AgentStudio.Runner;
+namespace AgentStudio.RunnerProtocol;
 
 /// <summary>Which server-side handling a remote lease release receives.</summary>
 public enum RemoteLeaseReleaseRoute
