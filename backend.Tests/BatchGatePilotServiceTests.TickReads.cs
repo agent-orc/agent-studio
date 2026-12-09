@@ -39,7 +39,7 @@ public sealed class BatchGatePilotTickReadTests(ITestOutputHelper output) : Batc
     {
         using var factory = BuildFactory();
         using var client = factory.CreateClient();
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
         settings.SetIntegrationBranch(ProjectName, "develop");
         settings.SetBatchGate(ProjectName, new BatchGateFormationOptions(
             Enabled: true, Scope: "code", CloseSize: 8, MaximumSize: 8, PressureSize: 8));

@@ -105,7 +105,7 @@ public sealed class ModelFamilyResolverTests : IDisposable
     public void RuntimeDefaultsThatUsedToHardcodeHaiku_NowResolveViaTheFamily()
     {
         Assert.Equal(ModelIds.ClaudeHaiku55, OrchestratorRunner.DefaultModel);
-        Assert.Equal(ModelIds.ClaudeSonnet55, AgentStudio.Docs.WikiMaintenanceModelService.DefaultModel);
+        Assert.Equal(ModelIds.ClaudeSonnet55, AgentStudio.Docs.Wiki.Grading.WikiMaintenanceModelService.DefaultModel);
         Assert.Equal(ModelIds.ClaudeOpus55, AgentStudio.Cli.GenericCliExecutionService.DefaultOpusModel);
         Assert.Equal(ModelIds.Gpt62Sol, AgentStudio.Pipeline.PipelineStepModelDefaults.SupportModel);
         Assert.Equal(ModelIds.Gpt62Sol, AgentStudio.Drift.DriftPostStepRunner.DefaultModel);

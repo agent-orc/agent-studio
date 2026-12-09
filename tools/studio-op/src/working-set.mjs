@@ -8,7 +8,7 @@ import { EXIT } from './exit-codes.mjs';
 import { acquireLocalLock, keepLease } from './watch.mjs';
 import { isTokenShaped } from './credential.mjs';
 import { claimsText, queueText, readClaims, readQueue } from './queue.mjs';
-import { checkedSummary, readAttempts } from './card-ops.mjs';
+import { briefFindingLines, checkedSummary, readAttempts } from './card-ops.mjs';
 
 const enc = encodeURIComponent;
 const lanes = {
@@ -17,6 +17,8 @@ const lanes = {
   codeNotComplete: '3b-code-not-complete', autoReview: '4-auto-review',
   humanReview: '5-human-review', escalated: '5e-escalated', completed: '6-completed', archive: '7-archive',
 };
+const BRIEF_CHECK_WAIT_MS = 15_000;
+const BRIEF_CHECK_POLL_MS = 2_000;
 const keyOf = card => card.key ?? card.taskKey ?? card.id;
 const firstLine = value => String(value ?? '').split(/\r?\n/, 1)[0];
 const oneLine = value => value.replace(/\s*[\r\n]+\s*/g, ' ').trim();
@@ -61,10 +63,11 @@ function summary(card) {
     // AGT-4782: an operator park holds a card in its lane; a lane park waits for a decision.
     parkedReason: card.operatorPark?.reason ?? card.parkedBlocker?.reason ?? null,
     reviewVerdict: card.orchestratorVerdict ?? card.reviewProjection?.latestOutcome ?? null,
-    integration: card.integration ?? null };
+    integration: card.integration ?? null, briefCheck: card.briefCheck ?? null };
 }
 function cardLine(card) {
-  return `${card.key} ${card.lane} cli=${card.cli ?? '-'} model=${card.model ?? '-'} level=${card.level ?? '-'} parked=${firstLine(card.parkedReason) || '-'} review=${card.reviewVerdict ?? '-'} integration=${card.integration?.status ?? '-'}`;
+  return `${card.key} ${card.lane} cli=${card.cli ?? '-'} model=${card.model ?? '-'} level=${card.level ?? '-'} parked=${firstLine(card.parkedReason) || '-'} review=${card.reviewVerdict ?? '-'} integration=${card.integration?.status ?? '-'}`
+    + ` brief=${card.briefCheck?.status ?? '-'}(${card.briefCheck?.findings?.length ?? 0})`;
 }
 function result(data, text) { return { data, text }; }
 function command(summary, run, spec = {}) { return { summary, run, spec, taskProtocol: true }; }
@@ -81,6 +84,42 @@ async function batch(keys, act) {
     }
   }
   return result({ items }, items.map(item => `${item.key} done`).join('\n'));
+}
+
+async function observeReadyMove(ctx, move, project) {
+  const signal = AbortSignal.timeout(BRIEF_CHECK_WAIT_MS);
+  let latest = { ...move, briefCheck: null };
+  try {
+    for (;;) {
+      const current = await readCard(ctx, move.card, project, { signal });
+      latest = { ...move, lane: current.state, briefCheck: current.briefCheck ?? null };
+      const status = latest.briefCheck?.status;
+      // Canonical lane names sort in board order by their numeric prefixes.
+      if (latest.lane === lanes.preparation
+          || (latest.lane >= lanes.ready && status !== 'pending' && status !== 'running'))
+        return { ...latest, briefCheckUnresolved: false };
+      await delay(BRIEF_CHECK_POLL_MS, undefined, { signal });
+    }
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    return { ...latest, briefCheckUnresolved: true };
+  }
+}
+
+function briefCheckHeld(move) {
+  return move.lane === lanes.preparation && move.briefCheck?.status === 'findings';
+}
+
+function readyMoveLines(move) {
+  const lane = `${move.card} is in ${move.lane}.`;
+  if (move.briefCheckUnresolved) {
+    const status = move.briefCheck?.status;
+    const detail = status ? ` (${status})` : '';
+    return [`Last known lane for ${move.card} is ${move.lane}. The brief check is unresolved after 15 seconds${detail}.`];
+  }
+  if (briefCheckHeld(move))
+    return [`${lane} The brief check held the card.`, ...briefFindingLines(move.briefCheck)];
+  return [lane];
 }
 
 async function reoffer(ctx, keys, project) {
@@ -661,10 +700,10 @@ export function workingSetCommands(existing) {
         ...data.gates.map(gate => `gate ${gate.project} slots=${textOf(gate.slots)} pending=${gate.pending.length}`),
         ...data.batches.map(flight => `batch ${flight.project} ${flight.batchId} ${flight.phase}`)].join('\n'));
     }),
-    card: command('card KEY...: lane, route, parked reason, review and integration.', async (ctx, keys, options) => {
+    card: command('card KEY...: lane, route, parked reason, review, integration and brief check.', async (ctx, keys, options) => {
       const cards = [];
       for (const key of needKeys(keys)) cards.push(summary(await readCard(ctx, key, options.project)));
-      return result({ cards }, cards.map(cardLine).join('\n'));
+      return result({ cards }, cards.flatMap(card => [cardLine(card), ...briefFindingLines(card.briefCheck)]).join('\n'));
     }, { project: 'string' }),
     ready: command('Ready cards in the order the remote claim scan offers them, with model and level.', async (ctx, args, options) => {
       if (args.length) throw usage('unexpected-argument', 'ready [--project PROJECT]');
@@ -698,13 +737,22 @@ export function workingSetCommands(existing) {
           thinking: options.thinking ?? level, cli: options.cli ?? cli, model: options.model ?? model });
       } },
     move: { ...existing.move, taskProtocol: true,
+      summary: 'Move a card to another lane and report Ready brief-check outcomes. Use accept for completion. Archive needs --reason.',
       async run(ctx, args, options) {
         // Keep the existing KEY LANE spelling too.
         const laneFirst = Object.entries(lanes).some(([name, lane]) => sameKey(args[0], name) || sameKey(args[0], lane));
         const lane = laneOf(laneFirst ? args[0] : args[1]);
         const keys = laneFirst ? args.slice(1) : [args[0]];
         if (!laneFirst && args.length !== 2) throw usage('unexpected-argument', 'move LANE KEY...');
-        return batch(keys, key => existing.move.run(ctx, [key, lane], options).then(answer => answer.data));
+        const moved = await batch(keys, async key => {
+          const { data } = await existing.move.run(ctx, [key, lane], options);
+          return lane === lanes.ready ? observeReadyMove(ctx, data, options.project) : data;
+        });
+        if (lane !== lanes.ready) return moved;
+        const outcomes = moved.data.items.map(item => item.answer);
+        const held = outcomes.some(briefCheckHeld);
+        return { data: moved.data, text: outcomes.flatMap(readyMoveLines).join('\n'),
+          ok: !held, exitCode: held ? EXIT.BRIEF_CHECK_HELD : EXIT.OK };
       } },
     top: command('top KEY... [--force]: put cards first in Ready. Refuses cards outside Backlog or Ready, with a live run lease, or with pending completion unless forced.',
       (ctx, keys, options) => top(ctx, keys, options.project, options.force), { project: 'string', force: 'boolean' }),

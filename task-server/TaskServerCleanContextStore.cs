@@ -1,5 +1,4 @@
-using System.Security.Cryptography;
-using System.Text;
+using AgentStudio.CliHosting;
 using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
 
@@ -23,8 +22,8 @@ public sealed partial class TaskServerStore
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(reader.GetString(0)))).ToLowerInvariant();
-            if (requested.Remove(hash)) terminal.Add(hash);
+            if (CleanContextLifecycle.MatchTask(reader.GetString(0), requested) is { } hash && requested.Remove(hash))
+                terminal.Add(hash);
             if (requested.Count == 0) break;
         }
         return terminal;

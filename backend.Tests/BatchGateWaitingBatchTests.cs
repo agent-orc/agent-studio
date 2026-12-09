@@ -187,7 +187,7 @@ public abstract partial class BatchGatePilotServiceTests
     private protected static void ConfigureThresholdWaiting(
         Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory)
     {
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
         settings.SetIntegrationBranch(ProjectName, "develop");
         settings.SetBatchGate(ProjectName, new BatchGateFormationOptions(
             Enabled: true, Scope: "code", Planner: "threshold", CloseSize: 6,

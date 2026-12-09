@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using AgentStudio.Telemetry;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.HealthChecks;
 
 /// <summary>Golden-signal rules for a production environment. Values use shares, seconds and counts.</summary>
 public sealed record TelemetryAlertDefinition(string Id, double Threshold, int WindowMinutes, int RecoveryEvaluations = 2);

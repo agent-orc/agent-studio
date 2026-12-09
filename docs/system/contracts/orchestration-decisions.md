@@ -546,6 +546,12 @@ can complete. Every row except `BatchPlan` also owes a cleared wait marker
 (`WaitMarkerCleared`) and a completed occurrence that holds the engine receipt
 and its stage result (`DecisionReceipt`).
 
+A coding completion in Backlog is abandoned with its recorded result ref
+retained for reference. Studio settles that disposition before creating an
+engine occurrence. When applying an older `CodingCompletion` occurrence,
+Studio checks the current lane again and cancels the occurrence in Backlog
+before applying any review or lane effects.
+
 | Action | Profiles | Lane | Effect the applier owes |
 |---|---|---|---|
 | CreateReview | CodingCompletion | payload lane (Auto Review) | Lane move; a review request creates the review attempt and the review subject |

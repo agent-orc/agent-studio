@@ -51,7 +51,7 @@ const platformSkips = process.platform === 'win32' ? {
     'socket directory choice budgets the complete UTF-8 path',
   ],
 } : {
-  'credential.test.mjs': ['refuses Windows ACLs that grant access to Users or Authenticated Users'],
+  'credential.test.mjs': ['Windows ACL inspection accepts a private file and detects extra read grants'],
 };
 
 function inputDigest() {

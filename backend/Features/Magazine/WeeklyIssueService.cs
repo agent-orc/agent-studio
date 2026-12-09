@@ -157,12 +157,11 @@ public sealed class WeeklyIssueService(
         if (localDate == date && local.TimeOfDay < TimeSpan.FromHours(7)) return null;
         var id = WeeklyIssueComposer.Id(date, daily);
         if (store.Get(workspaceId, id) is { } prior) return prior;
-        var entries = activations.List(workspaceId).Personas.Where(p => p.Activation is not null)
-            .Select(p => new IssuePersona(p.Id, p.Title, p.Activation!.RoleId ?? p.Id,
-                p.Activation.State == PersonaStates.Active)).ToArray();
+        var active = activations.Instances(workspaceId);
+        var entries = active.Select(instance => new IssuePersona(instance.PersonaId,
+            instance.DisplayName ?? instance.Descriptor.Title, instance.RoleId ?? instance.Descriptor.Id,
+            instance.State == PersonaStates.Active)).ToArray();
         var sourceItems = items.List(workspaceId);
-        var active = activations.List(workspaceId).Personas.Select(p => p.Activation)
-            .Where(a => a is not null).Cast<PersonaActivationV1>().ToArray();
         var budget = scheduling.Budget(workspaceId, nowUtc,
             quota.Snapshot(workspaceId).Limits?.ModelTokensPerWeek, active);
         var scope = new MagazineScope(MagazineScopeKind.Workspace, workspaceId);
@@ -196,7 +195,7 @@ public sealed class WeeklyIssueService(
                     .Select(a => new IssueMonthlyReview(a.PersonaId,
                         entries.First(e => e.Id == a.PersonaId).Name, a.RoleId ?? a.Descriptor.Id,
                         PersonaValueProjection.Build(workspaceId, a, active, sourceItems, receipts,
-                            recorded, cards, issue.PublishedAtUtc, monthStart, monthEnd, pricing))).ToArray() };
+                            recorded, cards, issue.PublishedAtUtc, monthStart, monthEnd, pricing, activations.ProjectName(a)))).ToArray() };
         }
         // Other workspace articles stay cited at the revision current at publication, by that revision's author.
         var reported = reportArticles.Select(article => article.Slug).ToHashSet(StringComparer.Ordinal);

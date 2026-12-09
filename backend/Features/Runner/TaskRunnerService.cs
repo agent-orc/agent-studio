@@ -108,7 +108,7 @@ public class TaskRunnerService : BackgroundService
     private readonly StartupExecutionAdmission? _executionAdmission;
     private readonly RemoteDispatchRejectionStore? _dispatchRejections;
     private readonly AgentStudio.Gates.FailureInterventionService? _failureInterventions;
-    private readonly AgentStudio.Registry.IProjectUrlPortInspector? _projectUrlPortInspector;
+    private readonly AgentStudio.ProjectPreview.IProjectUrlPortInspector? _projectUrlPortInspector;
     private readonly ILocalCodingAdmissionPolicy? _localCodingAdmission;
     private readonly ConcurrentDictionary<string, ProjectRunner> _runners = new();
 
@@ -181,7 +181,7 @@ public class TaskRunnerService : BackgroundService
         ProviderLimitRegistry? providerLimits = null,
         QuotaAdmissionService? quotaAdmission = null,
         AgentStudio.Gates.FailureInterventionService? failureInterventions = null,
-        AgentStudio.Registry.IProjectUrlPortInspector? projectUrlPortInspector = null,
+        AgentStudio.ProjectPreview.IProjectUrlPortInspector? projectUrlPortInspector = null,
         RemoteDispatchRejectionStore? dispatchRejections = null,
         ILocalCodingAdmissionPolicy? localCodingAdmission = null,
         AttemptAuthorityService? attemptAuthority = null,

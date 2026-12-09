@@ -300,7 +300,7 @@ internal static class CarWorkerExecution
             };
 
             captureResume = request.ResumeSessionId;
-            var (run, error) = await driver.StartAsync(request, CancellationToken.None);
+            var (run, error) = await driver.StartAsync(request, stopToken);
             if (run is null)
             {
                 if (borrowedCleanContext is null && cleanContext is { Reused: false })

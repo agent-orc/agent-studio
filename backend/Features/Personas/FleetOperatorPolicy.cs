@@ -27,7 +27,6 @@ internal static class FleetOperatorPolicy
     internal static int InputLimit(bool investigation) => investigation ? 8_000 : 6_000;
     internal static int OutputLimit(bool investigation) => investigation ? 2_000 : 1_000;
     internal static int TokenEnvelope(bool investigation) => InputLimit(investigation) + OutputLimit(investigation);
-    internal static string Model(bool investigation) => investigation ? "claude-opus-5" : "claude-sonnet-4-5";
 
     internal static string? EventArea(string type) => type switch
     {

@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.HealthChecks;
 
 /// <summary>
 /// Ticks <see cref="EnvironmentHealthService.RunDueAsync"/>, where each check keeps its own interval,

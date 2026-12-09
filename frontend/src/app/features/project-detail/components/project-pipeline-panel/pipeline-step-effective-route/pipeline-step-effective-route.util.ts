@@ -16,6 +16,7 @@ export interface EffectiveRouteView {
 
 const RULE_LABELS: Readonly<Record<EffectiveModelSelection['rule'], string>> = {
   'consumer-default': 'Consumer policy',
+  'persona-category': 'Persona category',
   'operator-switch': 'Operator switch',
   'quota-cap': 'Quota cap',
   pin: 'Step pin',
@@ -24,6 +25,7 @@ const RULE_LABELS: Readonly<Record<EffectiveModelSelection['rule'], string>> = {
 /** A quota fallback or a wait is the current, acute state; a policy route is informational. */
 const RULE_TONES: Readonly<Record<EffectiveModelSelection['rule'], StatusTone>> = {
   'consumer-default': 'info',
+  'persona-category': 'info',
   'operator-switch': 'info',
   'quota-cap': 'warning',
   pin: 'neutral',

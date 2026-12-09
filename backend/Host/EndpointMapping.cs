@@ -10,6 +10,7 @@ using AgentStudio.Proposals;
 using AgentStudio.Quota;
 using AgentStudio.Telemetry;
 using AgentStudio.Review;
+using AgentStudio.Runner;
 using AgentStudio.QualityStudio;
 
 namespace AgentStudio.Host;
@@ -104,6 +105,7 @@ public static class EndpointMapping
         if (mapsLocalV1)
         {
             app.MapV1ReviewPlaneEndpoints();
+            app.MapRunnerCleanContextEndpoints();
             app.MapReviewVerifyReceiptEndpoints();
             app.MapCombinedOneShotJobEndpoints();
             app.MapReviewPackagePlaneEndpoints();

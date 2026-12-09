@@ -44,10 +44,11 @@ public interface IMonolithOrchestrationApplier
         CompleteOrchestrationStageRequest completion, CancellationToken ct);
 }
 
-public sealed class OrchestrationSourceStateMismatchException(string? observedState)
+public sealed class OrchestrationSourceStateMismatchException(string? observedState, string reason = "source-state-mismatch")
     : InvalidOperationException("orchestration-source-state-mismatch")
 {
     public string? ObservedState { get; } = observedState;
+    public string Reason { get; } = reason;
 }
 
 public interface IOrchestrationSupersessionAudit
@@ -862,7 +863,7 @@ public sealed class MonolithOrchestrationStore
             }
             catch (OrchestrationSourceStateMismatchException exception)
             {
-                Supersede(runId, exception.ObservedState);
+                Supersede(runId, exception.ObservedState, reason: exception.Reason);
                 return Get(runId)!;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

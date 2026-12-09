@@ -1,5 +1,6 @@
 using AgentRunner;
 using System.Net;
+using System.Text.Json;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -75,6 +76,58 @@ public sealed class PersonaLeaseRunnerTests
         Assert.NotNull(metered.TokenUsage);
         Assert.Equal((10, 3, 7, 2), (metered.TokenUsage.InputTokens, metered.TokenUsage.OutputTokens,
             metered.TokenUsage.CacheReadTokens, metered.TokenUsage.CacheCreationTokens));
+    }
+
+    [Fact]
+    public async Task Routed_codex_lease_invokes_codex_and_reports_normalized_usage()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var directory = Directory.CreateTempSubdirectory("persona-runner-fixture-");
+        try
+        {
+            var binary = Path.Combine(directory.FullName, "codex-fixture");
+            await File.WriteAllTextAsync(binary, """
+                #!/bin/sh
+                if [ "$1" != "exec" ]; then exit 2; fi
+                case "$*" in *--ignore-user-config*default_permissions*shell_tool*) ;; *) exit 3;; esac
+                cat >/dev/null
+                printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{}"}}'
+                printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":3}}'
+                """);
+            File.SetUnixFileMode(binary, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var handler = new CompletionHandler();
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
+            using var client = new TaskServerClient(http, "persona-runner");
+            var options = new RunnerOptions
+            {
+                ServerUrl = "http://task-server", RunnerId = "persona-runner", RunnerName = "Persona runner",
+                Hostname = "host", BackendName = "test", WorkDir = directory.FullName,
+                StateDir = directory.FullName, BaseBranch = "main", ClaudeCliBin = "unused", CodexCliBin = binary,
+            };
+            await new PersonaLeaseRunner(options, client, _ => { }).RunAsync(new("role-key", Guid.NewGuid().ToString("N"),
+                "workspace", "persona", "role", "Report evidence.", "gpt-6-sol", "low", 10, 6_000, 1_000,
+                Investigation: false, SessionId: null, RepositoryPaths: null, EvidenceOnly: true, CliType: "codex"), CancellationToken.None);
+
+            var completion = Assert.IsType<PersonaLeaseCompletionWire>(handler.Completion);
+            Assert.True(completion.Success, completion.Error);
+            Assert.True(completion.UsageMetered);
+            Assert.Equal((6L, 3L, 4L, 0L), (completion.InputTokens, completion.OutputTokens,
+                completion.CacheReadTokens, completion.CacheWriteTokens));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private sealed class CompletionHandler : HttpMessageHandler
+    {
+        public PersonaLeaseCompletionWire? Completion { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("/api/runner/personas/complete", request.RequestUri?.AbsolutePath);
+            Completion = JsonSerializer.Deserialize<PersonaLeaseCompletionWire>(
+                await request.Content!.ReadAsStringAsync(ct), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            return new(HttpStatusCode.OK) { Content = new StringContent("{\"accepted\":true}") };
+        }
     }
 
     [Fact]

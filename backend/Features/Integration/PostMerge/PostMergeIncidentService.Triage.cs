@@ -273,7 +273,7 @@ public sealed partial class PostMergeIncidentService
         => MonolithTransitionAdapter.ActiveQuarantineHolds(ActiveQuarantines(project), _clock.GetUtcNow());
 
     private string? Repository(ProjectRecord project)
-        => AgentStudio.Docs.ProjectRepoResolver.Resolve(project,
+        => AgentStudio.Docs.ProjectDocs.ProjectRepoResolver.Resolve(project,
             _scanner.GetWatchPaths().FirstOrDefault(entry => string.Equals(entry.Path, project.StorageLocation,
                 StringComparison.OrdinalIgnoreCase)));
 

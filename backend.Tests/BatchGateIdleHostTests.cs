@@ -76,7 +76,7 @@ public abstract partial class BatchGatePilotServiceTests
         });
         _ = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 2);
-        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(
                 Enabled: true, Planner: "look-ahead", MinimumSize: 2,
                 MaximumSize: 2, DeadlineMinutes: 20));

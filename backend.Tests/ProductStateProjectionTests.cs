@@ -1,5 +1,4 @@
 using AgentStudio.Deploy;
-using AgentStudio.Docs;
 using AgentStudio.Git;
 using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;

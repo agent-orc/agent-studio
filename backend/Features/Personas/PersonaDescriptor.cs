@@ -6,11 +6,12 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Cli;
 
 namespace AgentStudio.Personas;
 
 /// <summary>
-/// One persona descriptor (persona team PT-D1). Mirrors
+/// One versioned Agent role descriptor. Mirrors
 /// <c>docs/app/schemas/persona.schema.json</c>; <see cref="PersonaDescriptorValidator"/>
 /// enforces the schema in code plus the rules a schema cannot state (focus
 /// weights sum to 100, A2 and manager operations only for managers).
@@ -36,9 +37,23 @@ public sealed record PersonaDescriptorV1(
     PersonaDispatchV1? Dispatch = null)
 {
     [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Places { get; init; }
+    [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxPerPlace { get; init; }
+
+    public bool AllowsPlace(string kind) => Places?.Contains(kind, StringComparer.Ordinal) ?? kind == PersonaPlaces.Workspace;
+
+    [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? RequiredCapabilities { get; init; }
     [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, JsonElement>? Extensions { get; init; }
+}
+
+public static class PersonaPlaces
+{
+    public const string Installation = "installation";
+    public const string Workspace = "workspace";
+    public const string Project = "project";
 }
 
 public sealed record PersonaDispatchStrategyV1(string Id, string Revision);
@@ -58,7 +73,7 @@ public sealed record PersonaAttributesV1(
     int SignalThreshold,
     IReadOnlyDictionary<string, int>? Focus = null);
 
-public sealed record PersonaModelV1(string CapabilityClass, string Thinking);
+public sealed record PersonaModelV1(string Thinking, string? CapabilityClass = null);
 
 public sealed record PersonaCadenceV1(
     string Report,
@@ -184,7 +199,6 @@ public static partial class PersonaDescriptorValidator
     private static readonly string[] Kinds = [PersonaKinds.Persona, PersonaKinds.Presenter, PersonaKinds.Manager, PersonaKinds.Dispatcher];
     private static readonly string[] Autonomies = [PersonaAutonomy.Observe, PersonaAutonomy.Propose, PersonaAutonomy.Decide];
     private static readonly string[] RiskAppetites = ["low", "medium", "high"];
-    private static readonly string[] CapabilityClasses = ["balanced", "frontier"];
     private static readonly string[] ThinkingLevels = ["low", "medium", "high", "xhigh"];
     private static readonly string[] Weekdays = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
@@ -215,6 +229,11 @@ public static partial class PersonaDescriptorValidator
         Check(d.Kind != PersonaKinds.Manager || d.Aspect == "management", "a manager has aspect management.");
         Check(d.Kind != PersonaKinds.Presenter || d.Aspect == "presentation", "a presenter has aspect presentation.");
         Check(d.Charter is { Length: >= 1 and <= MaxCharterLength }, $"charter must have 1 to {MaxCharterLength} characters.");
+        if (d.Places is { } places)
+            Check(places.Count > 0 && places.Distinct(StringComparer.Ordinal).Count() == places.Count
+                && places.All(place => place is PersonaPlaces.Installation or PersonaPlaces.Workspace or PersonaPlaces.Project),
+                "places must be a non-empty list of distinct installation, workspace, or project values.");
+        Check(d.MaxPerPlace is null or >= 1, "maxPerPlace must be a positive integer.");
         ValidateScope(d.Scope, errors);
         ValidateAttributes(d.Kind, d.Attributes, errors);
         Check(d.Operations is { Count: > 0 } && d.Operations.Distinct().Count() == d.Operations.Count
@@ -223,8 +242,9 @@ public static partial class PersonaDescriptorValidator
                   || (d.Kind == PersonaKinds.Dispatcher && AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(op))), "operations must be distinct catalogued persona operations.");
         Check(d.Kind == PersonaKinds.Manager || d.Operations?.Any(PersonaAutonomy.ManagerOperations.Contains) != true,
             "only a manager holds manager operations.");
-        Check(d.Model is not null && CapabilityClasses.Contains(d.Model.CapabilityClass) && ThinkingLevels.Contains(d.Model.Thinking),
-            "model needs capability class balanced or frontier and a thinking level.");
+        Check(d.Model is not null && ThinkingLevels.Contains(d.Model.Thinking)
+              && (d.Model.CapabilityClass is null || PersonaModelCategory.IsValid(d.Model.CapabilityClass)),
+            "model needs a thinking level and may name a published Token Economy capability tier.");
         ValidateCadence(d.Cadence, errors);
         Check(d.Triggers is not null && d.Triggers.Distinct().Count() == d.Triggers.Count
               && d.Triggers.All(t => t.Length <= 80 && DottedName().IsMatch(t)), "triggers must be distinct dotted event names.");

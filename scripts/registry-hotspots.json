@@ -122,7 +122,7 @@
       "bytes": 20109
     },
     {
-      "path": "backend/Features/Projects/ProjectSettingsEndpoints.cs",
+      "path": "backend/Features/Projects/Settings/ProjectSettingsEndpoints.cs",
       "status": "measured-backlog",
       "strategy": "Extract endpoint mapping partials per settings feature; preserve mapping order.",
       "lines": 2141,

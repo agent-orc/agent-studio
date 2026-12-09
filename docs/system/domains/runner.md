@@ -166,11 +166,10 @@ release without spending another retry.
 ## Clean context storage
 
 The coding daemon's startup and five-minute storage sweep inventories task
-homes under the host's clean-context root. The Task Server returns only matching
-hashes for completed or archived cards the runner has run through the
+homes under the host's clean-context root. Studio and the standalone Task Server
+return matching hashes for completed or archived cards the runner has run through the
 [runner clean-context lifecycle lookup](../../concepts/platform-architecture/task-server-topology.md#runner-clean-context-lifecycle-lookup).
-Idle homes expire
-after two days, allowing an overnight continuation and a working-day delay.
+Idle homes expire after two days, allowing an overnight continuation and a working-day delay.
 The sweep preserves reserved slots and checks Linux process bindings and worker
 launch locks before moving a home out of circulation. The detached worker
 checks the session under its clean-home lease before applying the compact
@@ -290,11 +289,23 @@ publication resumes on the Watcher sweep or a repeat delivery of the same
 lease. Team Reports shows both records. Only completed reports count toward
 punctuality, and the weekly issue keeps refusal notices in the colophon.
 The persona instance id and role id remain separate in the lease,
-receipt, item and bus participant.
+receipt, item and bus participant. The claim rechecks the host's provider and
+model acceptance and current quota. The receipt records the selected `cliType`,
+`model`, `thinkingLevel` and `modelRouting` evidence (tier, release date, list
+price and reason) in the same write as the claim token. Older receipts can
+load with these evidence fields absent.
+
+Provider-aware hosts advertise `executor:persona-routed` and send
+`routedProviderSupported: true` in the claim. New leases carry `cliType`.
+Older runners remain eligible for their original provider, and newer runners
+can read leases from an older server without `cliType`.
+
 Weekly investigation leases require thoroughness 4 or 5, one in-scope local
 repository checkout and a 15-minute cap. The runner clones into a fresh
-read-only directory, exposes only read tools, disables MCP with a strict empty
-configuration, and removes runner and deploy credential variables. A missing
+read-only directory, disables MCP and removes runner and deploy credential
+variables. Claude receives read, glob and grep tools. Codex uses a filesystem
+permissions profile with read access to the prepared checkout and minimal
+system paths. The profile disables tool network access. A missing
 local repository ends the lease with a failed receipt.
 Standalone Task Server runner hosts use `RUNNER_POST_MERGE_STATE_URL` as the Studio
 API authority for persona claim and completion, with the same service identity
@@ -307,11 +318,13 @@ from older servers as idle, and back off after failed polls.
 The runner advertises `fleetDiagnosisSupported: true` in `POST /api/runner/personas/claim`.
 The Studio offers fleet leases only to runners that advertise this capability.
 Fleet leases set `evidenceOnly: true`, carry scoped case excerpts and have empty
-`repositoryPaths`. The runner makes one bounded Claude turn in a fresh directory
-with tools and MCP disabled and runner and deploy credentials removed. Both the
-ordinary lease and the investigation use this same isolation. The prompt is
-checked against `maxInputTokens` before launch, and `maxOutputTokens` sets the
-Claude output limit. Case excerpts are evidence data. The Studio accepts only
+`repositoryPaths`. The runner makes one bounded turn on the provider selected
+from the role's configured category. It uses a fresh directory with tools and
+MCP disabled and runner and deploy credentials removed. Both the ordinary lease
+and the investigation use this isolation. The prompt is checked against
+`maxInputTokens` before launch. The runner passes `maxOutputTokens` to Claude as
+a provider limit. For Codex, the runner bounds the output stream and the
+Studio checks the metered token limit at completion. Case excerpts are evidence data. The Studio accepts only
 diagnosis lines that cite the leased cases with the matching project and area.
 
 The Studio holds the token reservation before issuing the lease. Ordinary
@@ -319,10 +332,12 @@ leases allow five minutes, 6,000 input tokens and 1,000 output tokens.
 Investigations allow 15 minutes, 8,000 input tokens and 2,000 output tokens.
 The input envelope covers uncached input, cache reads and cache writes.
 Completion posts to `/api/runner/personas/complete` with the runner ID, workspace,
-occurrence key and claim token. The runner sets `usageMetered: true` only when the
-Claude result supplies all four nonnegative counts. It maps `input_tokens`,
-`output_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens` to
-`inputTokens`, `outputTokens`, `cacheReadTokens` and `cacheWriteTokens`.
+occurrence key and claim token. The runner sets `usageMetered: true` when the
+provider supplies complete nonnegative counts. It maps Claude's four usage
+counts directly. For Codex it subtracts `cached_input_tokens` from total
+`input_tokens` for `inputTokens`, records the cached count in `cacheReadTokens`
+and records zero in `cacheWriteTokens`. Both parsers record `output_tokens`
+as `outputTokens`.
 Missing or invalid metering keeps the reservation, including after lease expiry.
 A late metered completion of an expired lease settles the charge and leaves the
 diagnosis failed. A metered result over either token limit is charged and refused.
@@ -1013,10 +1028,14 @@ Task Server remains the sole claim, lease, and report authority.
 
 For a claimed continuation, `RemoteTaskRunner` reads attachment references from
 the claimed follow-up prompt, downloads each task attachment through the
-task-key-based `/api/v1/runner/tasks/{taskKey}/attachments/{fileName}` read (or
-the local runner API in the legacy profile), and places it under `attachments/`
-in the prepared worktree
-before starting the CLI. The runner adds exact paths to the checkout's Git
+task-key-based `GET /api/v1/runner/tasks/{taskKey}/attachments/{fileName}` read,
+and places it under `attachments/` in the prepared worktree before starting the
+CLI. Studio resolves the versioned URL through the same file handler and active
+lease check as the legacy `GET /api/tasks/{taskKey}/attachments/{fileName}` read.
+The response contains the attachment bytes and media type. A missing attachment
+returns HTTP 404. In networked Studio, a runner needs `runner.claim` and the
+card's current lease. The standalone Task Server continues to serve the
+versioned route directly. The runner adds exact paths to the checkout's Git
 exclude file so feedback crops remain available during the run without entering
 the result commit. A missing attachment fails preparation rather than launching
 an agent with an unreadable reference.
@@ -3202,7 +3221,7 @@ a matching green local or remote validation clears it, while exhaustion closes
 the gate loudly.
 
 `RemoteQueueStarvationWatchdog` independently detects remotely routed Ready
-cards while a live Runner reports free slots. A durable claim rejection is
+cards while a live runner reports free slots or a current claim hold. A durable claim rejection is
 acute evidence immediately. Without a rejection, a card must be older than
 `RemoteQueueStarvation:ThresholdMinutes` (30 by default) and the live Runner
 fleet's latest successful claim must also be at least that old. This claim
@@ -3213,6 +3232,11 @@ the stalled-progress verdict, and whether any returned card has rejection
 evidence. The board mentions a latest rejection only when that evidence exists.
 The watchdog emits the rate-limited `remote-ready-starvation` warning event and
 clears the acute signal when claim progress, the queue, or capacity recovers.
+For aged Ready cards without a more specific refusal, a current coding
+heartbeat hold from an assigned runner is a block with code
+`runner-claim-hold`. The `causes=` line names the held runner, hold code,
+reason and start time. A held runner contributes zero available slots, and
+its hold can explain starvation even when the fleet reports zero free slots.
 A recorded `completion-pending` refusal is a block cause like host disk
 pressure: the card's `causes=` entry reads `completion-pending: <reason>`.
 A claim refusal that holds on the next poll (`linked-integration-conflict`,
