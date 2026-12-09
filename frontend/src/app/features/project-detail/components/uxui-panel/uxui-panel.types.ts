@@ -73,13 +73,6 @@ export interface DesignActionQueueResponse {
   title: string;
 }
 
-export interface DesignActionConflictResponse {
-  error: string;
-  message: string;
-  jobId?: string;
-  state?: string;
-}
-
 export interface AcceptCouncilNoteResponse {
   fileName: string;
   acceptedAt: string;
