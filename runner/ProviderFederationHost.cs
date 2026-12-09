@@ -183,8 +183,9 @@ internal sealed class ProviderFederationHost : IAsyncDisposable
     }
 
     private static bool IsDeliveryFailure(Exception exception, CancellationToken ct)
-        => exception is IOException or SocketException or InvalidOperationException or HttpRequestException
-            or System.Text.Json.JsonException || exception is OperationCanceledException && !ct.IsCancellationRequested;
+        => exception is IOException or SocketException or InvalidDataException or InvalidOperationException
+            or HttpRequestException or System.Text.Json.JsonException
+            || exception is OperationCanceledException && !ct.IsCancellationRequested;
 
     internal static bool IsAttemptDirectory(string? path)
         => path is not null && Path.GetFullPath(path) == path && Path.GetDirectoryName(path) == MemoryRoot

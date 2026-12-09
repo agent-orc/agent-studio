@@ -40,7 +40,7 @@ public sealed class ProviderFederationTests
 
     [Fact]
     [Trait("Category", "MachineBound")]
-    public async Task Native_Claude_identity_path_delivers_a_fresh_assertion_per_read()
+    public async Task Native_Claude_identity_path_recovers_after_invalid_issuance_and_delivers_fresh_assertions()
     {
         if (!OperatingSystem.IsLinux() || !ProviderFederationHost.IsAvailable()) return;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -52,12 +52,14 @@ public sealed class ProviderFederationTests
         {
             Assert.Equal(ModelProviderAuthentication.IssueRoute, request.RequestUri!.AbsolutePath);
             var token = Guid.NewGuid().ToString("N");
-            Interlocked.Increment(ref count);
-            return Task.FromResult(JsonResponse(new ModelIdentity(token, _clock.GetUtcNow().AddMinutes(10))));
+            var now = _clock.GetUtcNow();
+            var expiresAt = Interlocked.Increment(ref count) == 1 ? now : now.AddMinutes(10);
+            return Task.FromResult(JsonResponse(new ModelIdentity(token, expiresAt)));
         })) { BaseAddress = new Uri("https://studio.test") };
         var client = new ProviderFederationClient(studio, new("task-run", "WI-1", "attempt", "lease"), _clock);
+        var diagnostics = new List<string>();
         await using var host = new ProviderFederationHost("anthropic", mode, client, _clock, ct,
-            CancellationToken.None, _ => { });
+            CancellationToken.None, diagnostics.Add);
         var environment = new Dictionary<string, string?> { ["ANTHROPIC_API_KEY"] = Guid.NewGuid().ToString("N") };
         var arguments = new List<string>();
         ProviderAuthEnvironment.ConfigureFederation(environment, arguments, host.Launch);
@@ -82,12 +84,59 @@ public sealed class ProviderFederationTests
             return await read;
         }
 
+        var rejected = await ReadAssertionAsync();
+        Assert.Equal(0, rejected.Length);
+        Assert.Equal(["Provider federation could not deliver an Anthropic identity."], diagnostics);
         var first = await ReadAssertionAsync();
         var second = await ReadAssertionAsync();
-        Assert.Equal(2, count);
+        Assert.Equal(3, count);
         Assert.True(Guid.TryParseExact(first, "N", out _));
         Assert.True(Guid.TryParseExact(second, "N", out _));
         Assert.True(first != second);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Category", "MachineBound")]
+    public async Task Coding_helper_recovers_after_invalid_exchange_or_mode_reply(bool invalidModeReply)
+    {
+        if (!ProviderFederationHost.IsAvailable()) return;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = deadline.Token;
+        var rejectFirstRequest = true;
+        var access = Guid.NewGuid().ToString("N");
+        using var studio = new HttpClient(new Handler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == ModelProviderAuthentication.IssueRoute)
+            {
+                var identity = new ModelIdentity(Guid.NewGuid().ToString("N"), _clock.GetUtcNow().AddMinutes(10));
+                return Task.FromResult(JsonResponse(identity));
+            }
+            Assert.Equal(ModelProviderAuthentication.Route + "/openai", request.RequestUri.AbsolutePath);
+            return Task.FromResult(JsonResponse(rejectFirstRequest && invalidModeReply ? Mode with { LifetimeSeconds = 0 } : Mode));
+        })) { BaseAddress = new Uri("https://studio.test") };
+        using var provider = new HttpClient(new Handler(_ =>
+        {
+            var lifetime = Mode.LifetimeSeconds + (rejectFirstRequest && !invalidModeReply ? 1 : 0);
+            return Task.FromResult(JsonResponse(new { access_token = access, token_type = "Bearer", expires_in = lifetime }));
+        }));
+        var client = new ProviderFederationClient(studio, new("task-run", "WI-1", "attempt", "lease"), _clock);
+        var diagnostics = new List<string>();
+        await using var host = new ProviderFederationHost("openai", Mode, client, _clock, ct,
+            CancellationToken.None, diagnostics.Add, exchangeClient: provider);
+        var socket = ProviderFederationHost.SocketPath(host.Launch);
+
+        using var rejected = new StringWriter();
+        Assert.Equal(1, await ProviderFederationHost.RunHelperAsync(socket, rejected, ct));
+        Assert.Equal(0, rejected.GetStringBuilder().Length);
+        Assert.Equal(["Provider federation could not deliver an OpenAI API access token."], diagnostics);
+        Assert.False(File.Exists(ProviderFederationHost.AssertionPath(host.Launch)));
+
+        rejectFirstRequest = false;
+        using var recovered = new StringWriter();
+        Assert.Equal(0, await ProviderFederationHost.RunHelperAsync(socket, recovered, ct));
+        Assert.True(recovered.ToString() == access + "\n");
     }
 
     [Fact]
