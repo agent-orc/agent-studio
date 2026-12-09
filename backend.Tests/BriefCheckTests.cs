@@ -16,7 +16,7 @@ namespace AgentStudio.Tests;
 /// an unchanged brief makes no second call, and "run anyway" and "skip" are
 /// recorded.
 /// </summary>
-public sealed class BriefCheckTests : IDisposable
+public sealed partial class BriefCheckTests : IDisposable
 {
     private const string ProjectName = "brief-check";
     private const string PassReply = """{"verdict":"pass","findings":[]}""";
@@ -205,6 +205,24 @@ public sealed class BriefCheckTests : IDisposable
         var move = timeline.Last(item => item.Kind == TimelineEventKinds.LaneChanged);
         Assert.Equal((LaneChangeCauses.SystemMove, BriefCheckService.ReturnDetail),
             (move.Details![LaneChangeCauses.DetailKey], move.Details[LaneChangeCauses.DetailQualifierKey]));
+    }
+
+    [Fact]
+    public async Task An_edited_card_promoted_by_a_service_account_records_why_it_was_not_rechecked()
+    {
+        var h = Build(FindingsReply);
+        var id = h.CreateInPreparation();
+        h.Move(id, TaskStates.Ready);
+        await h.TickAsync();
+        Assert.True(h.Mutations.UpdateJobFile(id, "prompt.md", Brief + "\n- Export as CSV.", WatchPath));
+
+        h.Move(id, TaskStates.Ready, TimelineActors.ServiceAccount("automation"));
+        await h.TickAsync();
+
+        Assert.Equal((TaskStates.Preparation, 1), (h.Card(id).State, h.Model.Calls));
+        var promotion = h.Timeline(id).Last(item => item.Kind == TimelineEventKinds.LaneChanged
+            && item.Details?["to"] == TaskStates.Ready);
+        Assert.Equal(BriefCheckEntry.IneligibleActorDetail, promotion.Details![LaneChangeCauses.DetailQualifierKey]);
     }
 
     [Theory]
@@ -425,6 +443,13 @@ public sealed class BriefCheckTests : IDisposable
         Assert.Equal(TaskStates.Ready, h.Card(id).State);
         await effect.ApplyAsync(Application(id, payload, decision), CancellationToken.None);
         Assert.Equal(TaskStates.Preparation, h.Card(id).State);
+
+        Assert.True(h.Mutations.UpdateJobFile(id, "prompt.md", Brief + "\n- Export as CSV.", WatchPath));
+        Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.Ready, TimelineActors.Human("owner")).Status);
+        BriefCheckService.ReturnToPreparation(h.States, h.Card(id) with { BriefCheck = record }, facts,
+            NullLogger<BriefCheckService>.Instance);
+        var edited = h.Card(id);
+        Assert.Equal((TaskStates.Ready, BriefCheckStatuses.Pending), (edited.State, edited.BriefCheck!.Status));
     }
 
     [Fact]
@@ -594,6 +619,7 @@ public sealed class BriefCheckTests : IDisposable
     private sealed class FakeModel(string cli, string reply) : ICliOneShot
     {
         public string CliType => cli;
+        public string Reply { get; set; } = reply;
         public int Calls;
         public CliOneShotRequest? Last;
 
@@ -601,7 +627,7 @@ public sealed class BriefCheckTests : IDisposable
         {
             Interlocked.Increment(ref Calls);
             Last = request;
-            switch (reply)
+            switch (Reply)
             {
                 case "timeout":
                     await Task.Delay(Timeout.Infinite, ct);
@@ -610,7 +636,7 @@ public sealed class BriefCheckTests : IDisposable
                     return new CliOneShotResult(false, 1, "", "provider error", TimeSpan.Zero, "", null, null, new(null, null),
                         "provider error");
             }
-            return new CliOneShotResult(true, 0, reply, "", TimeSpan.Zero, reply,
+            return new CliOneShotResult(true, 0, Reply, "", TimeSpan.Zero, Reply,
                 new OrchestratorTokenUsage { Model = request.Model, InputTokens = 25, OutputTokens = 7 }, null,
                 new(null, null), null);
         }
