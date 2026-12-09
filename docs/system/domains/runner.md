@@ -289,11 +289,23 @@ publication resumes on the Watcher sweep or a repeat delivery of the same
 lease. Team Reports shows both records. Only completed reports count toward
 punctuality, and the weekly issue keeps refusal notices in the colophon.
 The persona instance id and role id remain separate in the lease,
-receipt, item and bus participant.
+receipt, item and bus participant. The claim rechecks the host's provider and
+model acceptance and current quota. The receipt records the selected `cliType`,
+`model`, `thinkingLevel` and `modelRouting` evidence (tier, release date, list
+price and reason) in the same write as the claim token. Older receipts can
+load with these evidence fields absent.
+
+Provider-aware hosts advertise `executor:persona-routed` and send
+`routedProviderSupported: true` in the claim. New leases carry `cliType`.
+Older runners remain eligible for their original provider, and newer runners
+can read leases from an older server without `cliType`.
+
 Weekly investigation leases require thoroughness 4 or 5, one in-scope local
 repository checkout and a 15-minute cap. The runner clones into a fresh
-read-only directory, exposes only read tools, disables MCP with a strict empty
-configuration, and removes runner and deploy credential variables. A missing
+read-only directory, disables MCP and removes runner and deploy credential
+variables. Claude receives read, glob and grep tools. Codex uses a filesystem
+permissions profile with read access to the prepared checkout and minimal
+system paths. The profile disables tool network access. A missing
 local repository ends the lease with a failed receipt.
 Standalone Task Server runner hosts use `RUNNER_POST_MERGE_STATE_URL` as the Studio
 API authority for persona claim and completion, with the same service identity
@@ -306,11 +318,13 @@ from older servers as idle, and back off after failed polls.
 The runner advertises `fleetDiagnosisSupported: true` in `POST /api/runner/personas/claim`.
 The Studio offers fleet leases only to runners that advertise this capability.
 Fleet leases set `evidenceOnly: true`, carry scoped case excerpts and have empty
-`repositoryPaths`. The runner makes one bounded Claude turn in a fresh directory
-with tools and MCP disabled and runner and deploy credentials removed. Both the
-ordinary lease and the investigation use this same isolation. The prompt is
-checked against `maxInputTokens` before launch, and `maxOutputTokens` sets the
-Claude output limit. Case excerpts are evidence data. The Studio accepts only
+`repositoryPaths`. The runner makes one bounded turn on the provider selected
+from the role's configured category. It uses a fresh directory with tools and
+MCP disabled and runner and deploy credentials removed. Both the ordinary lease
+and the investigation use this isolation. The prompt is checked against
+`maxInputTokens` before launch. The runner passes `maxOutputTokens` to Claude as
+a provider limit. For Codex, the runner bounds the output stream and the
+Studio checks the metered token limit at completion. Case excerpts are evidence data. The Studio accepts only
 diagnosis lines that cite the leased cases with the matching project and area.
 
 The Studio holds the token reservation before issuing the lease. Ordinary
@@ -318,10 +332,12 @@ leases allow five minutes, 6,000 input tokens and 1,000 output tokens.
 Investigations allow 15 minutes, 8,000 input tokens and 2,000 output tokens.
 The input envelope covers uncached input, cache reads and cache writes.
 Completion posts to `/api/runner/personas/complete` with the runner ID, workspace,
-occurrence key and claim token. The runner sets `usageMetered: true` only when the
-Claude result supplies all four nonnegative counts. It maps `input_tokens`,
-`output_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens` to
-`inputTokens`, `outputTokens`, `cacheReadTokens` and `cacheWriteTokens`.
+occurrence key and claim token. The runner sets `usageMetered: true` when the
+provider supplies complete nonnegative counts. It maps Claude's four usage
+counts directly. For Codex it subtracts `cached_input_tokens` from total
+`input_tokens` for `inputTokens`, records the cached count in `cacheReadTokens`
+and records zero in `cacheWriteTokens`. Both parsers record `output_tokens`
+as `outputTokens`.
 Missing or invalid metering keeps the reservation, including after lease expiry.
 A late metered completion of an expired lease settles the charge and leaves the
 diagnosis failed. A metered result over either token limit is charged and refused.

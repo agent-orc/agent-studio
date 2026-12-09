@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "steering",
-  "revision": "2026.12.1",
+  "revision": "2026.12.2",
   "title": "Steering",
   "aspect": "delivery",
   "kind": "persona",
@@ -23,7 +23,7 @@
     "steering.card.create",
     "steering.card.steer"
   ],
-  "model": { "capabilityClass": "balanced", "thinking": "medium" },
+  "model": { "thinking": "medium" },
   "cadence": { "report": "P1D", "window": "P7D" },
   "triggers": [],
   "budget": {

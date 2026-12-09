@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "fleet-operator",
-  "revision": "2026.11.1",
+  "revision": "2026.12.1",
   "title": "Fleet operator",
   "aspect": "operations",
   "kind": "persona",
@@ -31,7 +31,7 @@
   },
   "operations": ["observe", "persona.report.publish"],
   "model": {
-    "capabilityClass": "balanced",
+    "capabilityClass": "Balanced",
     "thinking": "low"
   },
   "cadence": {

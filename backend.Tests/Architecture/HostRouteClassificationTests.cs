@@ -21,7 +21,7 @@ namespace AgentStudio.Tests.Architecture;
 [Trait("Category", "Guard")]
 public sealed class HostRouteClassificationTests : IDisposable
 {
-    /// <summary>The host's Task Server client and the work-container calls it hands its bearer to.</summary>
+    /// <summary>Runner HTTP clients, including partial clients such as TaskServerClient.Persona.cs.</summary>
     private static IEnumerable<string> Sources()
         => Directory.EnumerateFiles(Path.Combine(RepoRoot(), "runner"), "*.cs", SearchOption.AllDirectories)
             .Where(file => !Path.GetRelativePath(Path.Combine(RepoRoot(), "runner"), file)
