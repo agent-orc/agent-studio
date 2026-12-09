@@ -41,6 +41,11 @@ public sealed record ReviewAttempt
     /// </summary>
     public string? Outcome { get; init; }
 
+    public string? FailureClassification { get; init; }
+
+    /// <summary>Settled detail for remote infrastructure or pre-verification plan skew.</summary>
+    public string? Summary { get; init; }
+
     /// <summary>Quality grade A-D for a local grade attempt; null otherwise.</summary>
     public string? Grade { get; init; }
 
@@ -225,6 +230,8 @@ public static class ReviewProjectionReader
         AttemptId = fact.AttemptId,
         ReceivedAt = fact.ObservedAt,
         Outcome = fact.Outcome,
+        FailureClassification = fact.FailureClassification,
+        Summary = fact.Summary,
         Grade = null,
         BuildTestsResult = fact.BuildResult,
         BuildTestsReason = fact.BuildReason,

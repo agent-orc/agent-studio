@@ -325,6 +325,10 @@ an automatic preparation round whose prompt names the full immutable result
 ref and exact plan commit. Git and workspace preparation remain platform-owned;
 the run resolves content conflicts and submits the prepared delivery. The skew
 attempt runs no review commands and spends no review infrastructure retry.
+Settlement keeps the `DeliveryPredatesReviewPlan` outcome and the worker's
+missing-file message even if the frozen plan contains required tests. Those
+tests run when the prepared delivery reaches review. The established required
+test evidence checks still apply to that review.
 A shell exit 127 with no such Git-tree skew remains
 `ReviewInfra/ToolUnavailable` when the host lacks the declared binary. A delivery
 that contains the file runs its plan as before.
