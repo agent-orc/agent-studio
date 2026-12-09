@@ -702,11 +702,16 @@ public sealed partial class AttemptAuthorityService
     public AttemptWriteResult ReleaseRun(
         AttemptWriteReference write,
         string executorId,
-        string? leaseId = null)
+        string? leaseId = null,
+        string? expectedTaskKey = null,
+        Action? beforeActiveRelease = null)
     {
         lock (_gate)
         {
             var existing = FindRun(write.AttemptId);
+            if (existing is not null && expectedTaskKey is not null && !Same(existing.TaskKey, expectedTaskKey))
+                return new AttemptWriteResult(AttemptWriteStatus.SubjectMismatch, existing.AttemptId,
+                    "RunAttempt does not belong to the requested task.", RunAttempt: ToDto(existing));
             var deliveryKey = DeliveryKey("release", write.IdempotencyKey);
             if (existing is not null && existing.IdempotencyKeys.Contains(deliveryKey))
             {
@@ -746,6 +751,7 @@ public sealed partial class AttemptAuthorityService
             if (run.CompletionPending)
                 return new AttemptWriteResult(AttemptWriteStatus.InvalidState, run.AttemptId,
                     "The current attempt owns pending completion.", RunAttempt: ToDto(run));
+            beforeActiveRelease?.Invoke();
             run.IdempotencyKeys.Add(deliveryKey);
             if (!Terminal(run.State)) run.State = AttemptLifecycleState.Pending;
             PersistLocked();
