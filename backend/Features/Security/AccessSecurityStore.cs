@@ -80,10 +80,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
     /// <summary>The control plane audit chain in <see cref="SecurityFolder"/> (security model SM-1).</summary>
     public ControlPlaneAuditLog ControlPlaneAudit { get; }
 
-    public string SecurityFolder => Path.Combine(
-        string.IsNullOrWhiteSpace(_configuration["TaskRepository"])
-            ? Path.Combine(AppContext.BaseDirectory, "workspace")
-            : _configuration["TaskRepository"]!, ".security");
+    public string SecurityFolder => SecretStorePaths.SecurityRoot(_configuration);
     private string StatePath => Path.Combine(SecurityFolder, "access-state.json");
     private DateTime Now => _clock.GetUtcNow().UtcDateTime;
     private int MaxTrackedClients => Math.Clamp(_configuration.GetValue("Security:LoginThrottle:MaxTrackedClients", 8192), 1, 65536);
@@ -1459,10 +1456,57 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
     {
         if (string.IsNullOrEmpty(user.TotpSecret) || user.TotpSecret.StartsWith(TotpPrefix, StringComparison.Ordinal))
             return user.TotpSecret;
-        var sealedValue = SecretEnvelope.Seal(_totpKeys.Load(createIfMissing: CanCreateTotpKey()), TotpIdentity(user.Id), 1,
-            Encoding.UTF8.GetBytes(user.TotpSecret));
-        return TotpPrefix + Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(sealedValue));
+        return SealTotpValue(user.TotpSecret, user.Id, _totpKeys.Load(createIfMissing: CanCreateTotpKey()));
     }
+
+    private static string SealTotpValue(string value, string userId, KeyEncryptionKey key)
+    {
+        var bytes = Encoding.UTF8.GetBytes(value);
+        try { return EncodeTotp(SecretEnvelope.Seal(key, TotpIdentity(userId), 1, bytes)); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private static string EncodeTotp(SealedSecretVersion envelope) =>
+        TotpPrefix + Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(envelope));
+
+    private static SealedSecretVersion DecodeTotp(string value) =>
+        JsonSerializer.Deserialize<SealedSecretVersion>(Convert.FromBase64String(value[TotpPrefix.Length..]))
+        ?? throw new SecretIntegrityException("The stored authenticator seed is empty.");
+
+    internal static IEnumerable<string> TotpRotationFiles(string securityRoot)
+    {
+        var active = Path.Combine(securityRoot, "access-state.json");
+        if (File.Exists(active)) yield return active;
+        foreach (var path in Directory.EnumerateFiles(securityRoot, "access-state.v*.json").Order(StringComparer.Ordinal))
+            yield return path;
+    }
+
+    internal static byte[] RewrapTotpFile(string path, KeyEncryptionKey current, KeyEncryptionKey replacement)
+    {
+        var snapshot = DecodeTotpState(File.ReadAllBytes(path));
+        var users = snapshot.Users.Select(user => user.TotpSecret is not { Length: > 0 } value ? user : user with
+        {
+            TotpSecret = value.StartsWith(TotpPrefix, StringComparison.Ordinal)
+                ? EncodeTotp(SecretEnvelope.Rewrap(current, replacement, DecodeTotp(value), TotpIdentity(user.Id), 1))
+                : SealTotpValue(value, user.Id, replacement),
+        }).ToList();
+        return JsonSerializer.SerializeToUtf8Bytes(snapshot with { Users = users }, Json);
+    }
+
+    internal static void VerifyTotpFile(byte[] bytes, KeyEncryptionKey key)
+    {
+        foreach (var user in DecodeTotpState(bytes).Users)
+        {
+            if (user.TotpSecret is not { Length: > 0 } value) continue;
+            if (!value.StartsWith(TotpPrefix, StringComparison.Ordinal))
+                throw new SecretIntegrityException("An authenticator seed was not sealed during rotation.");
+            SecretEnvelope.Verify(key, DecodeTotp(value), TotpIdentity(user.Id), 1);
+        }
+    }
+
+    private static SecurityState DecodeTotpState(byte[] bytes) =>
+        JsonSerializer.Deserialize<SecurityState>(bytes, Json)
+        ?? throw new SecretIntegrityException("The access state is empty.");
 
     private string? OpenTotp(StudioUser user)
     {
@@ -1470,11 +1514,8 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         if (!value.StartsWith(TotpPrefix, StringComparison.Ordinal)) return value;
         try
         {
-            var sealedValue = JsonSerializer.Deserialize<SealedSecretVersion>(
-                Convert.FromBase64String(value[TotpPrefix.Length..]))
-                ?? throw new SecretIntegrityException("The stored authenticator seed is empty.");
             var plaintext = SecretEnvelope.Open(_totpKeys.Load(createIfMissing: false),
-                sealedValue, TotpIdentity(user.Id), 1);
+                DecodeTotp(value), TotpIdentity(user.Id), 1);
             try { return Encoding.UTF8.GetString(plaintext); }
             finally { CryptographicOperations.ZeroMemory(plaintext); }
         }

@@ -1,10 +1,44 @@
 using AgentStudio.Diagnostics;
 using AgentStudio.Security;
+using AgentStudio.TaskServer.RootKeys;
 
 namespace AgentStudio.Host;
 
 internal static class HostStartupConfiguration
 {
+    internal static bool TryRunBackupOrRootKeyCommand(string[] args)
+    {
+        if (args is [StudioBackupCommand.Flag, .. var backupArgs])
+        {
+            Environment.ExitCode = StudioBackupCommand.Run(backupArgs, Console.Out, Console.Error);
+            return true;
+        }
+
+        if (args is not [StudioRootKeyCommand.Flag, .. var rootKeyArgs]) return false;
+        var builder = WebApplication.CreateBuilder([]);
+        LoadLocalSettings(builder, [], underTestHost: false);
+        Environment.ExitCode = StudioRootKeyCommand.Run(builder.Configuration, rootKeyArgs, Console.Out, Console.Error);
+        return true;
+    }
+
+    internal static FileStream? AcquireRootKeyLease(IConfiguration configuration, bool connectorProfile)
+    {
+        if (connectorProfile || SecurityProfiles.IsPublicDemo(configuration)) return null;
+        var directory = SecretStorePaths.SecurityRoot(configuration);
+        OwnerOnlyAccess.CreateDirectory(directory);
+        var lease = RootKeyRotation.Lock(directory, exclusive: false);
+        try
+        {
+            new RootKeyRotation(directory).RequireIdle();
+            return lease;
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
     internal static void LoadLocalSettings(WebApplicationBuilder builder, string[] args, bool underTestHost)
     {
         // Test hosts must not inherit machine-specific settings, including

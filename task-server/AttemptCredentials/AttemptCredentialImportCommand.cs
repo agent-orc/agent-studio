@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.TaskServer.RootKeys;
 
 namespace AgentStudio.TaskServer.AttemptCredentials;
 
@@ -36,8 +37,9 @@ public static class AttemptCredentialImportCommand
             rsa.ImportFromPem(root.PrivateKeyPem);
             var name = "github-app-" + Convert.ToHexString(
                 SHA256.HashData(Encoding.UTF8.GetBytes(repositoryKey))).ToLowerInvariant();
+            using var lease = RootKeyRotation.Lock(storeDirectory);
             var store = new EncryptedAttemptRootSecretStore(
-                Path.Combine(storeDirectory, "attempt-root-secrets"), keyFile);
+                EncryptedAttemptRootSecretStore.DirectoryFor(storeDirectory), keyFile);
             await store.WriteAsync(name, json, ct);
             Console.WriteLine($"Imported GitHub App root for repository key {repositoryKey}.");
             return 0;

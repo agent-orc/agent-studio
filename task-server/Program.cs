@@ -4,6 +4,8 @@ using AgentStudio.TaskServer.Diagnostics;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TaskServer.Recovery;
+using AgentStudio.TaskServer.AttemptCredentials;
+using AgentStudio.TaskServer.RootKeys;
 using AgentStudio.Tokens;
 using Microsoft.Extensions.Options;
 using System.Text.Json;
@@ -13,6 +15,9 @@ if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAsse
 
 if (args.Length > 0 && args[0] == "attempt-credentials")
     return await AgentStudio.TaskServer.AttemptCredentials.AttemptCredentialImportCommand.RunAsync(args[1..], default);
+
+if (args is ["root-key", .. var rootKeyArgs])
+    return AttemptRootKeyCommand.Run(rootKeyArgs, Console.Out, Console.Error);
 
 TaskServerCommandLine command;
 try
@@ -96,14 +101,8 @@ builder.Services.AddSingleton<ITokenPricing, TokenEconomyPriceProvider>();
 builder.Services.AddSingleton<ModelCallStore>();
 builder.Services.AddHostedService<ModelCallRetentionService>();
 builder.Services.AddSingleton<ArtifactChunkStore>();
-builder.Services.AddSingleton<AgentStudio.TaskServer.AttemptCredentials.IAttemptRootSecretStore>(services =>
-{
-    var options = services.GetRequiredService<Microsoft.Extensions.Options.IOptions<TaskServerOptions>>().Value;
-    var keyFile = options.AttemptCredentialWrappingKeyFile
-        ?? Path.Combine(options.ResolveDataDirectory(), "unconfigured-attempt-wrap-key");
-    return new AgentStudio.TaskServer.AttemptCredentials.EncryptedAttemptRootSecretStore(
-        Path.Combine(options.ResolveDataDirectory(), "attempt-root-secrets"), keyFile);
-});
+builder.Services.AddSingleton<IAttemptRootSecretStore>(services =>
+    services.GetRequiredService<TaskServerStore>().AttemptRoots);
 builder.Services.AddHttpClient<AgentStudio.TaskServer.AttemptCredentials.IRepositoryTokenIssuer,
     AgentStudio.TaskServer.AttemptCredentials.GitHubAppTokenIssuer>(client => client.Timeout = TimeSpan.FromSeconds(20));
 // SM-11: tokens of finished attempts are revoked even when their host never tears down.
@@ -154,7 +153,7 @@ builder.Services.AddSingleton(services =>
     var options = services.GetRequiredService<IOptions<TaskServerOptions>>().Value;
     var broker = services.GetRequiredService<GitHubAppBroker>();
     return new GitHubRepositoryGit(options.GitCommand,
-        (repository, access, ct) => broker.IssueDedicatedAsync(repository.CloneUrl, access, ct, contentsOnly: true));
+        (repository, access, ct) => broker.IssueDedicatedAsync(repository.CloneUrl, access, ct));
 });
 builder.Services.AddSingleton(services =>
 {
@@ -176,6 +175,9 @@ if (!string.IsNullOrWhiteSpace(configuredUrl)
 builder.Services.AddSingleton<ICodingRoleHandoff, SshCodingRoleHandoff>();
 
 await using var app = builder.Build();
+var attemptKeyDataDirectory = app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ResolveDataDirectory();
+using var attemptKeyLease = RootKeyRotation.Lock(attemptKeyDataDirectory, exclusive: false);
+new RootKeyRotation(EncryptedAttemptRootSecretStore.DirectoryFor(attemptKeyDataDirectory)).RequireIdle();
 if (command.Kind == TaskServerCommandKind.Serve && modelRouteAdmissionEnabled)
     app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ValidateModelRouteAdmission();
 if (command.Kind == TaskServerCommandKind.WorkspaceGit)

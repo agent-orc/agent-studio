@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Security.Cryptography;
 using AgentStudio.Secrets;
+using AgentStudio.Security;
 using AgentStudio.Deploy;
 using AgentStudio.TaskServer.Contracts;
 
@@ -97,6 +98,14 @@ public sealed record DeployJob(string Id, string Project, string EnvironmentId, 
     public IReadOnlyDictionary<string, string> SecretVariableRefs { get; init; } = new Dictionary<string, string>();
     public HostedDataDeclaration Data { get; init; } = HostedDataDeclaration.Empty;
     public IReadOnlyList<ProjectDeployStep> SshSteps { get; init; } = [];
+    public string? SshCredentialMode { get; init; }
+    public string? SshCredentialLifetime => SshCredentialMode switch
+    {
+        SshDeployCredentials.Certificate => "short-lived",
+        SshDeployCredentials.StoredKey => "long-lived",
+        null when SshSteps.Count > 0 && !IsStop && RetryStep is null => "long-lived",
+        _ => null
+    };
     public IReadOnlyList<ProjectVariableDefinition> Variables { get; init; } = [];
     public IReadOnlyList<ProjectArtifactDefinition> Artifacts { get; init; } = [];
 
@@ -184,7 +193,7 @@ public sealed record DeployReportRequest(string LeaseToken, bool Healthy, string
 public sealed record DeployStepLogRequest(string LeaseToken, string Step, string Message);
 public sealed record DeployLeaseRequest(string LeaseToken);
 public sealed record DeployClaimRequest(string HostId, string? JobId = null,
-    string? RunbookCapability = null, HostBinaryIdentity? HostBinary = null);
+    string? RunbookCapability = null, HostBinaryIdentity? HostBinary = null, string? SshCredentialCapability = null);
 public sealed record ReleaseArtifactRequest(string Artifact, string Commit, string? VersionTag = null,
     string? Branch = null, string? Channel = null);
 public sealed record PromotionDecisionRequest(string Artifact, bool ConfirmMissingSecrets = false);
@@ -1221,7 +1230,8 @@ public sealed partial class ProjectEnvironmentService
     /// </param>
     /// <param name="jobId">When supplied, only this job can receive a lease.</param>
     public DeployJob? Claim(string hostId, bool requireVerifiedRelease = false, Func<string, bool>? projectAllowed = null,
-        string? jobId = null, string? runbookCapability = null, HostBinaryIdentity? hostBinary = null)
+        string? jobId = null, string? runbookCapability = null, HostBinaryIdentity? hostBinary = null,
+        string? sshCredentialCapability = null)
     {
         lock (_gate)
         {
@@ -1296,6 +1306,12 @@ public sealed partial class ProjectEnvironmentService
                         Save(project, state);
                         continue;
                     }
+                    var sshMode = verified.SshSteps.Count == 0 || verified.RetryStep is not null || verified.IsStop
+                        ? null
+                        : verified.SshCredentialMode == SshDeployCredentials.Certificate
+                            ? SshDeployCredentials.Certificate : SshDeployTargetSettings.Mode(_configuration, verified.HostId);
+                    if (sshMode is not (null or SshDeployCredentials.StoredKey)
+                        && sshCredentialCapability != SshDeployCredentials.CertificateCapability) continue;
                     var reserved = false;
                     if (!verified.IsStop && verified.Kind != "preview-remove" && verified.RunbookName is null
                         && !TryAdmitClaim(project, verified, out reserved)) continue;
@@ -1321,6 +1337,7 @@ public sealed partial class ProjectEnvironmentService
                         Status = "claimed", ClaimedAt = now, LeaseToken = Guid.NewGuid().ToString("N"),
                         Claims = job.Claims + 1, ReservedSlot = job.ReservedSlot || reserved,
                         EnvironmentKind = SnapshotKind(verified, state),
+                        SshCredentialMode = sshMode,
                         RunbookHostAttempts = verified.RunbookName is null ? verified.RunbookHostAttempts
                             : [.. job.RunbookHostAttempts, new(job.Claims + 1, now, hostBinary!)],
                     };
@@ -1435,7 +1452,7 @@ public sealed partial class ProjectEnvironmentService
             var job = state.Jobs.FirstOrDefault(item => item.Id == jobId && item.Status == "claimed"
                 && item.LeaseToken is not null && CryptographicOperations.FixedTimeEquals(
                     System.Text.Encoding.UTF8.GetBytes(item.LeaseToken), System.Text.Encoding.UTF8.GetBytes(leaseToken)));
-            if (job is null || job.ClaimedAt < _clock.GetUtcNow().UtcDateTime - LeaseFor(job))
+            if (job?.ClaimedAt is not { } claimedAt || claimedAt <= _clock.GetUtcNow().UtcDateTime - LeaseFor(job))
                 return (null, false);
             var verification = job.IsStop || job.RunbookName is not null ? new ReleaseVerification(job)
                 : VerifyRelease(project, job, state, requireVerifiedRelease);

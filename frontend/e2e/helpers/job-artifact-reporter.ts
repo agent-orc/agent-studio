@@ -13,8 +13,10 @@ import { Reporter, TestCase, TestResult } from '@playwright/test';
  *
  * Designed for use by the agent task orchestrator to make Playwright artifacts
  * available in the job protocol alongside the activity log.
+ *
+ * @public Loaded by Playwright through the reporter path.
  */
-export class JobArtifactReporter implements Reporter {
+export default class JobArtifactReporter implements Reporter {
   private readonly jobResultsDir = process.env.JOB_RESULTS_DIR;
   private readonly testResultsDir = 'test-results';
   private readonly artifacts = new Map<string, {
@@ -104,5 +106,3 @@ export class JobArtifactReporter implements Reporter {
     fs.writeFileSync(indexPath, JSON.stringify(summary, null, 2));
   }
 }
-
-export default JobArtifactReporter;
