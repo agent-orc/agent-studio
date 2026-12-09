@@ -343,7 +343,9 @@ public sealed partial class PostMergeIncidentService
                     actions.Any(action => action.Action == RedTestAction.ProposeRevert), principal);
                 incident = new(fingerprint, card, actions.Any(action => action.Action == RedTestAction.ProposeRevert)
                     ? "Revert" : "FixForward", run.FinishedAtUtc ?? _clock.GetUtcNow(), null,
-                    decision.AttributedMerge, [test.Test], test.CoveringFolders ?? [])
+                    decision.AttributedMerge, [test.Test], test.CoveringFolders ?? [],
+                    OriginalTaskId: decision.AttributedMerge is not null && decision.AttributedMerge == run.Failure?.AttributedMerge
+                        ? run.Failure.AttributedTaskId : null)
                 { TestId = test.Test, SuiteId = test.SuiteId, SuiteCategory = test.SuiteCategory, ModelRung = nameof(RedTestModelRung.Medium), LatestEvidenceRunId = run.Id };
                 _store.UpdateIncidents(project.Id, items => [.. items, incident]);
             }
@@ -501,7 +503,7 @@ public sealed partial class PostMergeIncidentService
             case RedTestAction.WithdrawAttribution when incident is not null:
                 _store.UpdateIncidents(project.Id, items => items.Select(item => item.Fingerprint == fingerprint
                     && item.TestId == test.Test && item.ResolvedAtUtc is null
-                        ? item with { AttributedMerge = null, FailingPaths = test.CoveringFolders ?? [] } : item).ToArray());
+                        ? item with { AttributedMerge = null, OriginalTaskId = null, FailingPaths = test.CoveringFolders ?? [] } : item).ToArray());
                 break;
             case RedTestAction.ResolveLineStop when incident is not null:
             case RedTestAction.ResolveIncident when incident is not null:

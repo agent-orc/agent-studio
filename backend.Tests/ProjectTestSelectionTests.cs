@@ -54,7 +54,7 @@ public sealed class ProjectTestSelectionTests : IDisposable
         {
             Assert.Equal([Definition.Commands.Build[2]], result.Commands.Where(command => command.Kind == VerifyCommandKind.Build)
                 .Select(command => command.Command));
-            Assert.Equal(Definition.Commands.Lint, result.Commands.Where(command => command.Kind == VerifyCommandKind.Lint)
+            Assert.Equal([Definition.Commands.Lint[0]], result.Commands.Where(command => command.Kind == VerifyCommandKind.Lint)
                 .Select(command => command.Command));
             Assert.DoesNotContain(result.Commands, command => command.Command.Contains("dotnet"));
         }
