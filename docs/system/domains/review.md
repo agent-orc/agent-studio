@@ -1979,6 +1979,16 @@ marker wins. Within that marker the first value for a key is canonical;
 duplicates are preserved as detail and classified `malformed: duplicate-key`,
 so a repeated `summary` cannot silently replace the original conclusion.
 
+`AspectVerdictMarkerParser.NormalizeStatusToken` maps case-insensitive
+`pass`, `concerns` or `concern`, and `block` or `blocked` to the canonical
+report values `pass`, `concerns`, and `block`. A token can be quoted or bold.
+A comma followed by a field assignment ends the status token. Comma-delimited
+`summary`, `classification`, `evidence_checked`, and `missing` values
+supply fields absent from the semicolon form. Other status tokens, including
+literal template placeholders, make the marker unparseable. The remote
+runner reports `concerns` with classification `review:unparseable` and
+includes the raw status in the summary.
+
 `contracts/TaskServer.Contracts/ReviewContracts.cs` owns the shared
 `ReviewVerdictCitationPolicy`. A semantic block without both meaningful
 `evidence_checked` and `missing` values becomes `concerns` with classification
@@ -2646,6 +2656,15 @@ diff unchanged. The review retry scheduler and the settings-edit replan diff
 the Result-SHA against the integration ref directly, so all three freeze the
 same no-change decision. The replan no longer diffs the result ref, which
 usually exists only under `refs/remotes/origin` in the Studio checkout.
+
+When a card delivers again with an empty round or a clean merge of the
+integration branch, the current integration diff can be empty because it
+already contains the card's changes. If a prior settled review supplies a
+non-empty range for that same work, Remote Review selects the build and
+affected tests from those paths using the current integration branch's
+verification plan. The per-card gate runs again even when batch deferral is
+enabled. Earlier agent verdicts can still carry over under the existing
+rules.
 
 The operator decision stream reports one installation-wide
 `review-retry.scheduler-stalled` fact when a scheduled retry is more than two

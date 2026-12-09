@@ -40,7 +40,7 @@ if (args is ["--downgrade-attempt-authority-schema6", var taskRepository])
 {
     if (ServingGeneration.IsManaged(taskRepository))
         throw new InvalidOperationException("Managed serving generations require rollback by verified transfer.");
-    AgentStudio.Runner.AttemptAuthorityService.DowngradeToSchema6(taskRepository);
+    AgentStudio.Review.AttemptAuthorityService.DowngradeToSchema6(taskRepository);
     return;
 }
 
@@ -75,12 +75,7 @@ if (args is [AgentStudio.Security.BreakGlassWindowCommand.RecordFlag, .. var bre
     return;
 }
 
-// AGT-3574: restore, decrypt and key creation for installation backups, without starting the host.
-if (args is [AgentStudio.Management.StudioBackupCommand.Flag, .. var backupArgs])
-{
-    Environment.ExitCode = AgentStudio.Management.StudioBackupCommand.Run(backupArgs, Console.Out, Console.Error);
-    return;
-}
+if (HostStartupConfiguration.TryRunBackupOrRootKeyCommand(args)) return;
 
 if (args is [AgentStudio.Pipeline.BatchGateInstanceInspection.Command, .. var inspectionArgs])
 {
@@ -1847,7 +1842,7 @@ if (!publicDemoExecutionProfile)
 // exactly that way). The AI Operator decides a bounded watchdog recall.
 builder.Services.AddSingleton<AgentStudio.Tasks.IParkedBlockerProbe>(sp =>
     new AgentStudio.Tasks.ParkedBlockerProbe(sp.GetService<AgentStudio.Git.GitService>(),
-        sp.GetService<AgentStudio.Runner.AttemptAuthorityService>()));
+        sp.GetService<AgentStudio.Review.AttemptAuthorityService>()));
 builder.Services.AddSingleton<AgentStudio.Tasks.ParkedCardRecallSweep>();
 builder.Services.AddSingleton<IAiOperatorEffect>(sp =>
     sp.GetRequiredService<AgentStudio.Tasks.ParkedCardRecallSweep>());
@@ -2072,6 +2067,7 @@ if (builder.Environment.IsEnvironment("Test"))
 // Fail before accepting work if the installed mandatory rule catalogue is incomplete.
 _ = PromptRuleCatalogue.Default;
 var app = builder.Build();
+using var rootKeyLease = HostStartupConfiguration.AcquireRootKeyLease(app.Configuration, connectorProfile);
 // Test-host overrides and deployment configuration are final only after Build().
 // Reject a mistyped public-edge setting before the host accepts requests.
 _ = SecurityProfiles.PublicCloudflareEdgeEnabled(app.Configuration);
@@ -2265,7 +2261,7 @@ if (SecurityProfiles.IsLocal(app.Configuration)) app.UseCors();
 // credential. Local development retains the legacy attribution middleware.
 app.UseOperatorListener();
 app.UseAccessSecurity();
-app.UseMiddleware<AgentStudio.Diagnostics.ArtifactRequestLimitMiddleware>();
+app.UseMiddleware<ArtifactRequestLimitMiddleware>();
 
 // The local profile's X-Client-Id registration boundary rejects mutations from
 // unregistered identities and stamps lastSeenAt on known ones. This is local
