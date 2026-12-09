@@ -465,7 +465,7 @@ public static class RoutePermissionCatalog
         // working memory, quota and model probes are installation-wide.
         Add("R", IamPermissions.WorkspaceRead,
             "/api/cli/types", "/api/cli/contracts", "/api/cli/model-migrations");
-        Add("R", IamPermissions.WorkspaceOperate, "/api/model-selection/effective", "/api/model-selection/drill");
+        Add("R", IamPermissions.WorkspaceOperate, "/api/model-selection", "/api/model-selection/effective", "/api/model-selection/drill");
         Add("R", IamPermissions.WorkspaceOperate, "/api/model-selection/active");
         Add("R", IamPermissions.WorkspaceRead, "/api/model-selection/policy");
         Add("R", IamPermissions.WorkspaceOperate, "/api/model-selection/events", "/api/model-selection/active");

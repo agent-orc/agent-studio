@@ -114,7 +114,7 @@ public sealed partial class PersonaEndpointsTests : IDisposable
                         CredentialObservedAt: due, ProbeSequence: 1),
                 ]));
             services.GetRequiredService<ModelSelectionPolicyStore>().SetConsumer(SelectionConsumers.Persona,
-                new ConsumerModelPolicy(new ConsumerPolicyRoute(CliTypes.Claude, ClaudeCliRelease.Haiku55, "low")));
+                new ConsumerModelPolicy(Category: "Light"));
             services.GetRequiredService<QuotaService>().IngestHostReading(new HostQuotaReadingDto(
                 CliTypes.Claude, new string('a', 64), "report-host", due, "2.1.293", "Max",
                 [new HostQuotaWindowDto("Weekly", 10, due.AddDays(1), null)], null));
@@ -332,6 +332,82 @@ public sealed partial class PersonaEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Persona_override_reaches_codex_when_claude_is_capped()
+    {
+        using var factory = BuildFactory();
+        var services = factory.Services;
+        var security = services.GetRequiredService<AccessSecurityStore>();
+        var runner = security.EnrollRunner(security.CreateEnrollment(
+            new RunnerEnrollmentRequest("persona-runner", [RunnerScopes.Claim], null, null)).Code);
+        var runnerId = runner.Runner.Id;
+        const string instanceId = "codex-instance";
+        var workspace = services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock).Id;
+        using var owner = await OwnerClientAsync(factory);
+        var personaPath = $"/api/workspaces/{workspace}/personas/operations-warden";
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync($"{personaPath}/activate", new { }));
+        var edit = new { attributes = new { modelCategory = "Frontier" } };
+        using (var unconfirmed = await owner.PutAsJsonAsync($"{personaPath}/attributes", edit))
+            Assert.Equal(HttpStatusCode.Forbidden, unconfirmed.StatusCode);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        var activation = await ReadOk(owner.PutAsJsonAsync($"{personaPath}/attributes", edit));
+        Assert.Equal("Frontier", activation.GetProperty("settings").GetProperty("attributes")
+            .GetProperty("modelCategory").GetString());
+
+        var clients = services.GetRequiredService<ClientIdentityStore>();
+        clients.EnsureEnrolledRunner(runnerId, "persona-runner");
+        clients.RecordRunnerActivity(runnerId, activeSlots: 0, availableSlots: 1, claimed: false);
+        var registry = services.GetRequiredService<V1ReviewExecutorRegistry>();
+        registry.Register(runnerId, new RegisterRunnerRequest("persona-runner", "host-a", instanceId, "test",
+            TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]));
+        var now = _clock.GetUtcNow().UtcDateTime;
+        registry.AdvertiseCapabilities(runnerId, new CapabilityAdvertisementRequest(
+            runnerId, instanceId, CapabilityProtocol.CurrentSchemaVersion, now, 180, 1,
+            [
+                new(PersonaLeaseProtocol.RoutedExecutor, "executor"),
+                new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution"),
+                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, "gpt-6-sol"), "model-acceptance", "ready",
+                    CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
+                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, "gpt-5.6-terra"), "model-acceptance", "ready",
+                    CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
+                new(CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", Version: "2.1.293"),
+                new(CapabilityProtocol.ModelAcceptance(CliTypes.Claude, "claude-sonnet-5-5"), "model-acceptance", "ready",
+                    CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
+            ]));
+        foreach (var (cli, used, account) in new[] { (CliTypes.Claude, 100, 'a'), (CliTypes.Codex, 10, 'b') })
+            services.GetRequiredService<QuotaService>().IngestHostReading(new HostQuotaReadingDto(
+                cli, new string(account, 64), "host-a", now, "2.1.293", "Max",
+                [new HostQuotaWindowDto("Weekly", used, now.AddDays(1), null)], null));
+
+        using var routing = JsonDocument.Parse(await owner.GetStringAsync("/api/model-selection"));
+        var modelRoute = Assert.Single(routing.RootElement.GetProperty("routes").EnumerateArray(),
+            row => row.GetProperty("consumer").GetString() == SelectionConsumers.Persona);
+        Assert.Equal("gpt-5.6-terra", modelRoute.GetProperty("effective").GetProperty("model").GetString());
+        Assert.Equal("Balanced", modelRoute.GetProperty("personaRouting").GetProperty("category").GetString());
+        Assert.Contains("Newest eligible release", modelRoute.GetProperty("reason").GetString());
+
+        var sweeps = services.GetRequiredService<PersonaSweepCoordinator>();
+        Assert.True(sweeps.RequestRun(workspace, "operations-warden", now));
+        var admitted = Assert.Single(await sweeps.SweepAsync(now, [], default), row =>
+            row.PersonaId == "operations-warden" && row.TriggerRefs.Any(trigger => trigger.StartsWith("run-now:")));
+        Assert.Equal(PersonaOccurrenceStates.Admitted, admitted.State);
+        using var runnerClient = factory.CreateClient(new WebApplicationFactoryClientOptions
+        { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+        runnerClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", runner.Secret);
+        using (var legacy = await runnerClient.PostAsJsonAsync("/api/runner/personas/claim", new { runnerId, instanceId }))
+            Assert.Equal(HttpStatusCode.NoContent, legacy.StatusCode);
+        var lease = await ReadOk(runnerClient.PostAsJsonAsync("/api/runner/personas/claim",
+            new { runnerId, instanceId, routedProviderSupported = true }));
+        Assert.Equal("codex", lease.GetProperty("cliType").GetString());
+        Assert.Equal("gpt-6-sol", lease.GetProperty("model").GetString());
+        var receipt = Assert.Single(services.GetRequiredService<PersonaSchedulingService>().Receipts(workspace),
+            row => row.Key == admitted.Key);
+        Assert.Equal(("codex", "gpt-6-sol", "high"), (receipt.CliType, receipt.Model, receipt.ThinkingLevel));
+        Assert.Equal("Frontier", receipt.ModelRouting?.Category);
+        Assert.NotNull(receipt.ModelRouting?.PricePerMillion);
+    }
+
+    [Fact]
     public async Task Persona_admission_and_claim_require_current_acceptance_of_the_configured_model()
     {
         using var factory = BuildFactory();
@@ -353,7 +429,7 @@ public sealed partial class PersonaEndpointsTests : IDisposable
         await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
         await ReadOk(owner.PostAsJsonAsync($"{persona}/activate", new { }));
         services.GetRequiredService<ModelSelectionPolicyStore>().SetConsumer(SelectionConsumers.Persona,
-            new ConsumerModelPolicy(new ConsumerPolicyRoute(CliTypes.Claude, ClaudeCliRelease.Haiku55, "low")));
+            new ConsumerModelPolicy(Category: "Light"));
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
         { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", runner.Secret);
@@ -398,7 +474,7 @@ public sealed partial class PersonaEndpointsTests : IDisposable
         var lease = await ReadOk(client.PostAsJsonAsync("/api/runner/personas/claim", new { runnerId, instanceId }));
         Assert.Equal(admitted.Key, lease.GetProperty("key").GetString());
         Assert.Equal(ClaudeCliRelease.Haiku55, lease.GetProperty("model").GetString());
-        Assert.Equal("low", lease.GetProperty("thinking").GetString());
+        Assert.Equal("high", lease.GetProperty("thinking").GetString());
     }
 
     [Fact]
@@ -530,7 +606,7 @@ public sealed partial class PersonaEndpointsTests : IDisposable
         await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
         var activation = await ReadOk(owner.PostAsJsonAsync($"{personas}/operations-warden/activate",
             new { allowance = new { tokensPerWeek = 120_000 }, reason = "Start in shadow" }));
-        Assert.Equal(("shadow", "2026.11.1", 120_000), (activation.GetProperty("state").GetString(),
+        Assert.Equal(("shadow", "2026.12.1", 120_000), (activation.GetProperty("state").GetString(),
             activation.GetProperty("descriptorRevision").GetString(), activation.GetProperty("allowance").GetProperty("tokensPerWeek").GetInt32()));
         Assert.StartsWith("sha256:", activation.GetProperty("descriptorDigest").GetString());
 

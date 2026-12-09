@@ -4064,6 +4064,13 @@
           <td>The daemon had no delegated worker envelope. Triage accepted the other failures as reference-envelope evidence.</td>
           <td>The patched triage reaches an inconclusive disposition. The next planning tick withdraws stops based only on that evidence.</td>
         </tr>
+        <tr id="case-agt-4896-coding-preparation-loop">
+          <td>2026-12-09</td>
+          <td><code>AGT-4896</code><br><span class="small">coding-preparation-loop</span></td>
+          <td>No CLI started. The runner on <code>kori-coding</code> claimed AGT-4809 over 40 times. Repository restore stopped at staged conflict markers on each claim.</td>
+          <td>The retained checkout's HEAD matched the delivery, and the runner did not inspect its unfinished Git merge before resuming it.</td>
+          <td>The operator moved the checkout aside and pruned its old registration. The card returned to Ready. Coding pickup now preserves unfinished checkouts when it cannot abort at the starting commit, and the server holds the failing host after two delayed retries.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
@@ -4479,6 +4486,13 @@
           <td>Review workers stopped before preparation. The server settled the attempts as <code>ReviewInfra / RequiredTestEvidenceIncomplete</code>. Terminal at discovery: Escalated after two retries.</td>
           <td>The new plan referenced <code>scripts/lint-repository.mjs</code>, absent from the older delivery trees. The worker returned <code>DeliveryPredatesReviewPlan</code>. Required-test settlement replaced the outcome and discarded the missing-file message.</td>
           <td>Settlement keeps the plan-skew outcome and opens the existing preparation round. The review projection includes the worker's explanation. The operator re-reviews the affected cards after deployment.</td>
+        </tr>
+        <tr id="case-agt-4877-backlog-revoke">
+          <td>2026-12-09</td>
+          <td><code>AGT-4871</code><br><span class="small">backlog-revoke (fix <code>AGT-4877</code>)</span></td>
+          <td>No CLI crashed. The operator revoked the claim at 02:26Z. The run delivered at 02:43Z, moved from Backlog to Auto Review, and was integrated. It reached Human Review at 03:25Z.</td>
+          <td>The Studio move route looked up the storage key while the claim used the visible card key. The completion path then used Backlog as the source lane for <code>CreateReview</code>.</td>
+          <td>The Backlog revoke fences the claim and the next heartbeat stops the worker. A late coding completion is abandoned in Backlog with its result ref retained.</td>
         </tr>
       </tbody>
     </table>
