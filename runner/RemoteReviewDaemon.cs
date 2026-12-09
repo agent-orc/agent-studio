@@ -75,6 +75,7 @@ public sealed class RemoteReviewDaemon
             shutdown,
             idleWatchdog.AbortToken);
         shutdown = daemonStop.Token;
+        using var claimAcknowledgement = new DaemonClaimAcknowledgement(shutdown, _log);
         CodexReviewSandboxProbe? codexReviewSandbox = null;
         string? probedCheckoutReadToken = null;
         long lastCheckoutReadProbe = 0;
@@ -729,15 +730,13 @@ public sealed class RemoteReviewDaemon
                         // observation. Persisted continuations above do not pass
                         // through this gate and never lose completed test time.
                         shutdown.ThrowIfCancellationRequested();
-                        var claim = await _client.ClaimReviewAsync(
+                        var claim = await claimAcknowledgement.WaitAsync("review claim", ct => _client.ClaimReviewAsync(
                             new ReviewClaimRequest(
                                 _options.RunnerId,
                                 _client.RunnerInstanceId,
                                 _options.TtlSeconds,
                                 AvailableSlots: 1),
-                            // A claim is an atomic authority mutation. Once sent,
-                            // shutdown must not hide a successfully minted fence.
-                            CancellationToken.None);
+                            ct));
                         observedServer = true;
                         if (emptyClaimWarning.Next(claim, DateTime.UtcNow) is { } warning)
                             _log(warning);

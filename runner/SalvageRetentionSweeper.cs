@@ -79,7 +79,7 @@ internal sealed class SalvageRetentionSweeper
         _log(
             $"salvage-retention started mode={_mode} path={_salvageDir} retentionDays={_settings.RetentionDays} " +
             $"maxPerCard={_settings.MaxPerCard} sweepHours={_sweepInterval.TotalHours:0} refs={(_refs is null ? "off" : "on")}");
-        RefreshInventory();
+        UpdateInventory(shutdown);
         var nextSweep = _utcNow() + InitialDelay;
         while (!shutdown.IsCancellationRequested)
         {
@@ -114,18 +114,26 @@ internal sealed class SalvageRetentionSweeper
                 }
                 nextSweep = _utcNow() + _sweepInterval;
             }
-            RefreshInventory();
+            UpdateInventory(shutdown);
         }
     }
 
-    public SalvageStoreDto RefreshInventory()
+    private void UpdateInventory(CancellationToken shutdown)
+    {
+        try { RefreshInventory(shutdown); }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
+    }
+
+    public SalvageStoreDto RefreshInventory() => RefreshInventory(CancellationToken.None);
+
+    private SalvageStoreDto RefreshInventory(CancellationToken ct)
     {
         SalvageStoreDto store;
         try
         {
-            store = ToStore(SalvageTarballStore.Inventory(_salvageDir));
+            store = ToStore(SalvageTarballStore.Inventory(_salvageDir, ct));
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Measurement is diagnostics only; it must never end the daemon's timer.
             _log($"salvage-retention inventory failed path={_salvageDir}: {exception.Message}");
@@ -139,7 +147,7 @@ internal sealed class SalvageRetentionSweeper
     public async Task<SalvageSweepDto> SweepOnceAsync(CancellationToken ct)
     {
         var startedAt = _utcNow();
-        var inventory = SalvageTarballStore.Inventory(_salvageDir);
+        var inventory = SalvageTarballStore.Inventory(_salvageDir, ct);
         IReadOnlyList<SalvageRefRepository> repositories = _refs is null ? [] : await _refs.CollectAsync(ct);
         var failures = 0;
         foreach (var failed in repositories.Where(repository => repository.Error is not null))

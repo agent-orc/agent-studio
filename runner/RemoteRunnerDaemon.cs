@@ -24,6 +24,8 @@ namespace AgentRunner;
 /// </summary>
 public sealed class RemoteRunnerDaemon
 {
+    private static readonly TimeSpan SlotFlushTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan AuxiliaryShutdownTimeout = TimeSpan.FromSeconds(40);
     private const string HostPermitReleaseFailed = "the exact local slot could not be released";
 
     private readonly RunnerOptions _options;
@@ -107,6 +109,7 @@ public sealed class RemoteRunnerDaemon
             shutdown,
             idleWatchdog.AbortToken);
         shutdown = daemonStop.Token;
+        using var claimAcknowledgement = new DaemonClaimAcknowledgement(shutdown, _log);
         var connectivity = new TaskServerConnectivityMonitor(_log);
         var state = new RunnerStateStore(_options.StateDir);
         var preparationCopies = new RunnerPreparationCopies(_options, state, _log,
@@ -914,11 +917,9 @@ public sealed class RemoteRunnerDaemon
                                         OccupiedCodingSlots() + hostJournal.QueuedCount);
                                     if (!admission.Admitted) break;
                                     shutdown.ThrowIfCancellationRequested();
-                                    var acceptance = await _client.AcceptWorkPermitAsync(
-                                        permit,
-                                        hostReport.AcceptedSequence,
-                                        hostReport.PolicyVersion,
-                                        CancellationToken.None);
+                                    var acceptance = await claimAcknowledgement.WaitAsync(
+                                        "host permit", ct => _client.AcceptWorkPermitAsync(
+                                            permit, hostReport.AcceptedSequence, hostReport.PolicyVersion, ct));
                                     hostJournal.Enqueue(acceptance);
                                     admittedCardKeys.TryAdd(acceptance.Task.TaskKey, 0);
                                     claimedAny = true;
@@ -1011,14 +1012,14 @@ public sealed class RemoteRunnerDaemon
                             IdempotencyKey: $"claim:{_options.RunnerId}:{Guid.NewGuid():N}",
                             ActiveTaskKeys: activeTaskKeys,
                             Inventory: inventorySnapshot);
-                        // Once a claim can mint authority, shutdown must not hide the response.
+                        // Give an in-flight authority mutation a grace period to return its fence.
                         var claim = admission.Admitted
                             ? await ClaimWithProjectPreflightAsync(claimRequest,
                                 () => (admission, sample) = CheckCodingCapacity(OccupiedCodingSlots()),
-                                shutdown)
+                                claimAcknowledgement, shutdown)
                             : await _client.ClaimAsync(claimRequest, shutdown);
                         AcknowledgeInventory(inventory, inventorySnapshot, claim);
-                        if (claim.ReprobeCapabilities is { Count: > 0 })
+                        if (!shutdown.IsCancellationRequested && claim.ReprobeCapabilities is { Count: > 0 })
                         {
                             await ProviderAuthReprobe.RefreshAsync(_options, claim.ReprobeCapabilities, _log, shutdown);
                             // Publish the forced verdict before the next claim poll,
@@ -1057,10 +1058,16 @@ public sealed class RemoteRunnerDaemon
                                 claim.RunSpec);
                             const string reason = "planned daemon shutdown completed an in-flight claim before worker start";
                             _log($"releasing claim completed during shutdown task={claim.TaskKey} lease={claim.Lease.LeaseId}");
-                            if (!await taskRunner.ReleaseDeadAsync(slot, reason))
-                                throw new InvalidOperationException(
-                                    $"Claim '{claim.Lease.LeaseId}' completed during shutdown but could not be released. " +
-                                    "Durable state was retained for replacement startup.");
+                            using var releaseDeadline = new CancellationTokenSource(SlotFlushTimeout);
+                            try
+                            {
+                                if (!await taskRunner.ReleaseDeadAsync(slot, reason, releaseDeadline.Token))
+                                    _log($"shutdown could not release task={slot.TaskKey}; retained slot for startup recovery");
+                            }
+                            catch (OperationCanceledException) when (releaseDeadline.IsCancellationRequested)
+                            {
+                                _log($"shutdown skipped remaining lease release for task={slot.TaskKey}; retained slot for startup recovery");
+                            }
                             break;
                         }
 
@@ -1137,40 +1144,76 @@ public sealed class RemoteRunnerDaemon
             }
         }
 
-        // Planned restart is a handoff, not job cancellation. Slot state was
-        // atomically flushed at claim/process/output boundaries and detached
-        // workers are intentionally left alive for the replacement daemon.
-        state.Flush();
         auxiliaryStop.Cancel();
         postMergeStop.Cancel();
+        using var auxiliaryDeadline = new CancellationTokenSource(AuxiliaryShutdownTimeout);
+
+        // Detached workers stay alive while their owners persist the handoff.
+        // Slot and journal writes are synchronous and atomic at each boundary.
         var codingHandoffs = active
             .Where(slot => slot.TaskKey is not null)
             .Select(slot => slot.Execution)
             .ToArray();
         if (codingHandoffs.Length > 0)
             await Task.WhenAll(codingHandoffs);
-        await interactivePoll;
-        await decisionPoll;
-        await invocationPoll;
-        await personaPoll;
-        await oneShotPoll;
-        await repositoryProbePoll;
-        await gitSetupPoll;
-        await sourceFactsPoll;
-        await quotaPoll;
-        await modelCalls;
-        await preparationSweep;
-        await salvageSweep;
-        await postMergePoll;
-        try { await interactiveChat.DrainAsync(); }
-        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-        catch (Exception ex) { _log($"interactive chat drain ended with error: {ex.Message}"); }
+        await ConfirmDurableWritesAsync(state, hostJournal);
+
+        var hostedLoops = new (string Name, Task Completion)[]
+        {
+            ("interactive chat poll", interactivePoll),
+            ("orchestrator decision poll", decisionPoll),
+            ("model-call invocation delivery", invocationPoll),
+            ("persona poll", personaPoll),
+            ("one-shot poll", oneShotPoll),
+            ("repository probe", repositoryProbePoll),
+            ("Git setup poll", gitSetupPoll),
+            ("source facts poll", sourceFactsPoll),
+            ("quota poll", quotaPoll),
+            ("Codex call delivery", modelCalls),
+            ("preparation and clean-context sweep", preparationSweep),
+            ("salvage retention", salvageSweep),
+            ("post-merge scheduler", postMergePoll),
+        };
+        try
+        {
+            await JoinHostedLoopsAsync().WaitAsync(auxiliaryDeadline.Token);
+        }
+        catch (OperationCanceledException) when (auxiliaryDeadline.IsCancellationRequested)
+        {
+            var pending = hostedLoops.Where(loop => !loop.Completion.IsCompleted).Select(loop => loop.Name).ToArray();
+            _log($"shutdown skipped waiting for {(pending.Length > 0 ? string.Join(", ", pending) : "interactive chat drain")}");
+        }
         if (completedDrain is not null)
             HostRoleDrainControl.Acknowledge(_options.StateDir, "coding", completedDrain, 0);
-        _log($"daemon drain complete; leaving {active.Count} detached job(s) for startup reattach");
+        if (!shutdown.IsCancellationRequested)
+            _log($"daemon drain complete; leaving {active.Count} detached job(s) for startup reattach");
         if (idleWatchdog.Tripped)
             throw new InvalidOperationException(
                 "The slot-free daemon stopped polling and was terminated by its idle watchdog.");
+
+        async Task JoinHostedLoopsAsync()
+        {
+            try { await Task.WhenAll(hostedLoops.Select(loop => loop.Completion)); }
+            catch (OperationCanceledException) when (auxiliaryStop.IsCancellationRequested) { }
+            try { await interactiveChat.DrainAsync(); }
+            catch (OperationCanceledException) when (auxiliaryStop.IsCancellationRequested) { }
+            catch (Exception ex) { _log($"interactive chat drain ended with error: {ex.Message}"); }
+        }
+    }
+
+    private async Task ConfirmDurableWritesAsync(RunnerStateStore state, HostOrchestratorJournal journal)
+    {
+        using var deadline = new CancellationTokenSource(SlotFlushTimeout);
+        var slots = Task.Run(state.WaitForPendingWrites);
+        var permits = Task.Run(journal.WaitForPendingWrites);
+        try { await Task.WhenAll(slots, permits).WaitAsync(deadline.Token); }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            if (!slots.IsCompleted)
+                _log("shutdown slot-state flush timed out; skipped waiting for in-progress slot writes");
+            if (!permits.IsCompleted)
+                _log("shutdown slot-state flush timed out; skipped waiting for in-progress host journal writes");
+        }
     }
 
     private bool CanOwnPermit(HostJournalWork item)
@@ -1475,9 +1518,10 @@ public sealed class RemoteRunnerDaemon
     private async Task<RunnerClaimResponse> ClaimWithProjectPreflightAsync(
         RunnerClaimRequest request,
         Func<(HostResourceAdmissionDecision Decision, HostTelemetrySample? Sample)> checkCapacity,
+        DaemonClaimAcknowledgement acknowledgement,
         CancellationToken preflightCancellation)
     {
-        var claim = await _client.ClaimAsync(request, CancellationToken.None);
+        var claim = await acknowledgement.WaitAsync("coding claim", ct => _client.ClaimAsync(request, ct));
         if (claim.Status != RunnerClaimStatus.PreflightRequired) return claim;
         if (string.IsNullOrWhiteSpace(claim.ProjectId)
             || string.IsNullOrWhiteSpace(claim.RepositoryUrl)
@@ -1499,7 +1543,7 @@ public sealed class RemoteRunnerDaemon
         if (!admission.Admitted)
             return claim with { Status = RunnerClaimStatus.Empty, Message = admission.Reason };
 
-        return await _client.ClaimAsync(request with
+        return await acknowledgement.WaitAsync("coding claim after preflight", ct => _client.ClaimAsync(request with
         {
             Telemetry = sample,
             AvailableSlots = admission.AvailableSlots,
@@ -1511,7 +1555,7 @@ public sealed class RemoteRunnerDaemon
                 DateTime.UtcNow,
                 result.FetchUrl,
                 result.PushUrl),
-        }, CancellationToken.None);
+        }, ct));
     }
 
     private static async Task DelayThroughShutdown(TimeSpan delay, CancellationToken shutdown)

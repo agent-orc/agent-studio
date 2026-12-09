@@ -19,6 +19,7 @@ internal sealed class RunnerCleanContexts(
     {
         try
         {
+            stop.ThrowIfCancellationRequested();
             var homes = TaskCleanContextStore.Inventory(root);
             if (OperatingSystem.IsLinux() && homes.Count > 0)
             {
@@ -27,6 +28,7 @@ internal sealed class RunnerCleanContexts(
                 var terminal = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var batch in hashes.Chunk(512))
                 {
+                    stop.ThrowIfCancellationRequested();
                     try { terminal.UnionWith(await terminalHashes(batch, stop)); }
                     catch (Exception ex) when (ex is HttpRequestException or TaskServerException or System.Text.Json.JsonException
                         || ex is OperationCanceledException && !stop.IsCancellationRequested)
@@ -52,8 +54,9 @@ internal sealed class RunnerCleanContexts(
                     log($"clean-context-swept removed={sweep.Deleted} candidates={candidates.Length}");
                 if (candidates.Length > 0) homes = TaskCleanContextStore.Inventory(root);
             }
+            stop.ThrowIfCancellationRequested();
             Volatile.Write(ref _usage, new CleanContextUsage(root, homes.Sum(home =>
-                RunnerPreparationCopies.Measure(new DirectoryInfo(home.Path))), homes.Count));
+                RunnerPreparationCopies.Measure(new DirectoryInfo(home.Path), stop)), homes.Count));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
