@@ -3,10 +3,17 @@
   "targetEnvironment": "SET_INSTALLATION_ENVIRONMENT",
   "repository": "SET_LOCAL_OPERATOR_CHECKOUT",
   "artifactDirectory": "SET_LOCAL_PRIVATE_ARTIFACT_DIRECTORY",
+  "artifactRegistry": "artifacts.example.test",
+  "artifactBuilder": {
+    "address": "tcp://builder.example.test:1234",
+    "ca": "/path/to/workload-ca.pem",
+    "certificate": "/path/to/workload-client.pem",
+    "key": "/path/to/workload-client-key.pem"
+  },
   "images": {
-    "api": "SET_API_IMAGE_REPOSITORY",
-    "web": "SET_WEB_IMAGE_REPOSITORY",
-    "engine": "SET_ENGINE_IMAGE_REPOSITORY"
+    "api": "artifacts.example.test/studio/agent-studio-api",
+    "web": "artifacts.example.test/studio/agent-studio-web",
+    "engine": "artifacts.example.test/studio/agent-studio-orchestrator-engine"
   },
   "hosts": [
     {
@@ -74,7 +81,7 @@
       "runnerReleaseRoot": "SET_REVIEW_RELEASE_DIRECTORY",
       "runnerCurrent": "SET_REVIEW_CURRENT_LINK",
       "reviewBaseImage": "SET_PINNED_REVIEW_BASE_IMAGE",
-      "reviewImageRepository": "SET_REVIEW_IMAGE_REPOSITORY",
+      "reviewImageRepository": "artifacts.example.test/studio/review",
       "reviewEnvFile": "SET_REVIEW_ENV_FILE",
       "reviewComposeDir": "SET_REVIEW_COMPOSE_DIR",
       "reviewServices": [
@@ -189,6 +196,15 @@
       "deploy",
       "--json"
     ],
+    "prepare_images": [
+      "python3",
+      "{adapter}",
+      "--config",
+      "{manifest}",
+      "prepare-images",
+      "{host_id}",
+      "{image_plan}"
+    ],
     "work_state": [
       "python3",
       "{adapter}",
@@ -281,7 +297,8 @@
       "{manifest}",
       "engine-switch",
       "{host_id}",
-      "{engine_ref}"
+      "{engine_ref}",
+      "{commit}"
     ],
     "engine_health": [
       "python3",
@@ -340,7 +357,8 @@
       "{host_id}",
       "{commit}",
       "{agent_host_sha256}",
-      "{built_at}"
+      "{built_at}",
+      "{agent_host_ref}"
     ],
     "runtime_catalog": [
       "python3",
@@ -372,7 +390,8 @@
       "{host_id}",
       "{review_image_ref}",
       "{review_plan_digest}",
-      "{agent_host_sha256}"
+      "{agent_host_sha256}",
+      "{previous}"
     ],
     "review_verify": [
       "python3",

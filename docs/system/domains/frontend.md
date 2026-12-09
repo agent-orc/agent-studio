@@ -1375,6 +1375,33 @@ occur. It is not a claim about tunnel transfer time.
   to `reviewHistory`, and commits `workbench.json`. Review age becomes due at
   the configurable `Workbenches:ReviewDueDays` threshold (90 by default), or
   when all related cards entered Completed after the recorded review.
+
+  Documents offers List and Board in both the workspace and project overview.
+  `GET /api/workbenches` (optionally scoped by `project`) adds ordered
+  `columns` entries with `id` and `label`, ordered `kinds` with `id`,
+  `label`, and `states`, and `unsetKindStates` for documents without a kind.
+  Both state lists use the detail route's `state`, `label`, `column`, and
+  `columnLabel` fields. Existing overview clients can ignore these fields.
+  Decision documents use both `decided` and `assumed` in Current, with
+  `decided` still the default for older descriptors. Board cards use the
+  catalogue's stored column and count existing card references
+  (`documentation.totalCount - documentation.missingCount`), with
+  `documentation.terminalCount` as completed. Archived starts collapsed.
+  Rows by kind mark unused cells, and a single kind filter uses that kind's state
+  labels on column headers. Chip counts apply search, Only check, and the other
+  chip groups. Choices within a group are alternatives.
+
+  Drops and the card's state button use the viewer's reason form and existing
+  `POST /api/projects/{projectName}/workbenches/{id}/state`. The form sends the
+  selected state id from the catalogue, a trimmed reason of 1 to 500 characters,
+  and `actor: "Operator"`. A group without a state for that kind shows a local
+  hint, and a group with several states requires a choice. The route validates
+  the descriptor and kind against the current source, rejects stale writes and
+  unsupported descriptors, and appends the reason to `lifecycleHistory` on
+  change. After a successful response, the board reloads the overview, and a
+  refusal keeps the reason available for retry. The shareable view is described
+  in [stable view URLs](../contracts/stable-view-urls.md#documents-board).
+
 - `frontend/src/app/features/project-detail/components/project-overview-dashboard/`:
   the operator-first Project Overview composition. It presents project outcomes,
   important runtime entry points, deployment readiness, and work requiring

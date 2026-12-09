@@ -1,3 +1,4 @@
+import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { finalize, map } from 'rxjs';
 import { TaskService } from '../../../services/task.service';
@@ -6,9 +7,10 @@ import type { VisibleCliTaskCreated, VisibleCliTaskRequest } from '../models/vis
 /** Starts small, observable CLI actions on the existing durable task substrate. */
 @Injectable({ providedIn: 'root' })
 export class VisibleCliTaskService {
+  private readonly http = inject(HttpClient);
   private readonly tasks = inject(TaskService);
 
-  start(request: VisibleCliTaskRequest, watchPath: string) {
+  start(request: VisibleCliTaskRequest, watchPath: string, projectId?: string) {
     const startedAt = performance.now();
     console.info('[visible-cli-task] start', {
       event: 'visible-cli-task.start',
@@ -16,16 +18,20 @@ export class VisibleCliTaskService {
       command: request.command,
       watchPath,
     });
-    return this.tasks.createJob({
+    const promptMarkdown = buildVisibleCliTaskPrompt(request);
+    const create = projectId ? this.http.post<{ id: string }>('/api/v1/studio/tasks', {
+      projectId, title: request.title, targetState: '2-ready', mode: 'coding', promptMarkdown,
+    }) : this.tasks.createJob({
       title: request.title,
       agent: request.cliType ?? 'codex',
       cliType: request.cliType ?? 'codex',
       watchPath,
       targetState: '2-ready',
       taskType: 'chore',
-      promptMarkdown: buildVisibleCliTaskPrompt(request),
-    }).pipe(
-      map(({ id }): VisibleCliTaskCreated => ({ jobId: id, watchPath })),
+      promptMarkdown,
+    });
+    return create.pipe(
+      map(({ id }): VisibleCliTaskCreated => ({ jobId: id, watchPath, ...(projectId ? { projectId } : {}) })),
       finalize(() => console.info('[visible-cli-task] settled', {
         event: 'visible-cli-task.settled',
         title: request.title,

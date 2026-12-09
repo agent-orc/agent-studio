@@ -8,12 +8,12 @@ namespace AgentTaskboard.UpdateService;
 /// </summary>
 public sealed class GitProbe : IGitProbe
 {
-    private readonly string _checkoutDir;
+    private readonly UpdateServiceOptions _options;
     private readonly ILogger<GitProbe> _logger;
 
-    public GitProbe(string checkoutDir, ILogger<GitProbe> logger)
+    public GitProbe(UpdateServiceOptions options, ILogger<GitProbe> logger)
     {
-        _checkoutDir = checkoutDir;
+        _options = options;
         _logger = logger;
     }
 
@@ -28,7 +28,7 @@ public sealed class GitProbe : IGitProbe
     /// </summary>
     public (string Origin, int BehindBy) FetchAndCompare()
     {
-        Run("fetch", "--quiet", "origin", "main");
+        if (!FetchBranch("main")) return ("", 0);
         var origin = Run("rev-parse", "--short", "origin/main").Trim();
         var listing = Run("rev-list", "--count", "HEAD..origin/main").Trim();
         if (!int.TryParse(listing, out var behindBy)) behindBy = 0;
@@ -69,8 +69,17 @@ public sealed class GitProbe : IGitProbe
         // main was fetched by FetchAndCompare immediately before this call.
         // Fetch develop independently so a missing develop ref cannot erase
         // the already-valid main comparison.
-        Run("fetch", "--quiet", "origin", "develop");
-        return new VersionTopology(ReadBranch("main", runningCommit), ReadBranch("develop", runningCommit));
+        var develop = FetchBranch("develop");
+        return new VersionTopology(ReadBranch("main", runningCommit), develop ? ReadBranch("develop", runningCommit) : new BranchVersion("develop", "", null, 0, 0));
+    }
+
+    private bool FetchBranch(string branch)
+    {
+        var fetch = ReleaseGitReader.FetchAsync(_options, $"+refs/heads/{branch}:refs/remotes/origin/{branch}", CancellationToken.None)
+            .GetAwaiter().GetResult();
+        if (fetch.ExitCode == 0) return true;
+        _logger.LogWarning("Stable release source fetch of {Branch} failed: {Error}", branch, fetch.Error);
+        return false;
     }
 
     private BranchVersion ReadBranch(string branch, string runningCommit)
@@ -92,7 +101,7 @@ public sealed class GitProbe : IGitProbe
     {
         var psi = new ProcessStartInfo("git")
         {
-            WorkingDirectory = _checkoutDir,
+            WorkingDirectory = _options.StableCheckoutDir,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,

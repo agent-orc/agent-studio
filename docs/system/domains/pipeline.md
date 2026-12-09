@@ -5703,6 +5703,12 @@ for claims and publication approval. An unpublished owner carries forward to the
 successor, and its previous resolution and gate approval expire with the
 predecessor.
 
+AGT-4835: ownership ends when the owner settles or replaces the delivery. The
+admission path reconciles previously persisted owners and audits each release.
+An active source recovery round defers repair creation and takes priority over
+a repair whose attempt has retired. See the [operator contract for linked conflict
+ownership](../../operations/git/merge-and-integration.md#linked-conflict-ownership).
+
 The individual integration lane requires matching gate evidence and a durable
 candidate before it can publish the resolution. After a restart it can confirm
 that candidate from the remote target. An already contained resolution requires

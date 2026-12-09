@@ -198,6 +198,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | RunLivenessMonitorHostedService | !PD | decide, operator | AI Operator decider `run-liveness` (`RunLivenessPolicy`). Effect: `RunLivenessMonitor`. The boot adoption scan submits the same facts. |
 | SteerTimeoutMonitorHostedService | !PD | decide, operator | AI Operator decider `steer-timeout` (`SteerTimeoutPolicy`). Effect: `SteerTimeoutMonitor`. |
 | ParkedCardRecallSweepHostedService | always | decide, operator | AI Operator decider `parked-review-recall`. The authority rechecks proof and applies the fenced review retry through `ParkedCardRecallSweep`. |
+| DocumentDecisionAcceptance | !PD, not Test | infra | Replays linked Accepted card evidence into document decisions. |
 | WikiCacheWarmupService | always | infra | Authority host |
 | WikiPublicationSyncService | always | infra | Authority host |
 | CliVersionMonitorHostedService | not Test | infra | Authority host |

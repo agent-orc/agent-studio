@@ -1,4 +1,5 @@
 using AgentStudio.Pipeline;
+using RunnerProcessInventory = AgentStudio.TaskServer.Contracts.RunnerProcessInventory;
 
 namespace AgentStudio.Runner;
 
@@ -66,6 +67,9 @@ public sealed class RunLeaseService
             ?? acquire();
 
     public RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request)
+        => TryAcquire(request, null);
+
+    internal RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request, RunnerProcessInventory? inventory)
     {
         if (Blank(request.TaskKey) || Blank(request.RunnerId))
             return new RunLeaseResponse("Invalid", false, null, "TaskKey and RunnerId are required.");
@@ -83,7 +87,8 @@ public sealed class RunLeaseService
             request.Pid,
             request.ClientId,
             request.LeaseInstanceId,
-            request.BriefVersion);
+            request.BriefVersion,
+            inventory);
 
         return result.Status switch
         {
@@ -129,7 +134,7 @@ public sealed class RunLeaseService
 
         var result = _authority.RenewRun(
             reference, request.RunnerId, request.RequestedTtlSeconds, request.LeaseId, beforeRenew,
-            expectedTaskKey: request.TaskKey, finalizing: request.Finalizing);
+            expectedTaskKey: request.TaskKey, finalizing: request.Finalizing, inventory: request.Inventory);
         return MapMutation(result, "Renewed");
     }
 

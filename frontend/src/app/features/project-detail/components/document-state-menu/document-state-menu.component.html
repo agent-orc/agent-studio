@@ -9,31 +9,10 @@
           [disabled]="readOnly() || options().length === 0"
           (click)="toggle()">{{ label() }}</button>
   @if (open()) {
-    <form class="document-state__form" data-testid="workbench-state-form" role="dialog" aria-label="Set state"
-          (submit)="$event.preventDefault(); save()">
-      <header><strong>Set state</strong><button type="button" aria-label="Close state menu" (click)="open.set(false)">×</button></header>
-      <fieldset class="document-state__options">
-        <legend>State</legend>
-        @for (option of options(); track option.state) {
-          <label class="document-state__option">
-            <input type="radio" name="workbench-document-state" [value]="option.state"
-                   [checked]="choice() === option.state"
-                   [attr.data-testid]="'workbench-state-option-' + option.state"
-                   (change)="choice.set(option.state)" />
-            <span>{{ option.label }}</span>
-            @if (option.label !== option.columnLabel) { <small>{{ option.columnLabel }}</small> }
-          </label>
-        }
-      </fieldset>
-      <label class="document-state__reason">Reason
-        <input data-testid="workbench-state-reason" maxlength="500" required [value]="reason()" (input)="setReason($event)" />
-      </label>
-      @if (error(); as message) { <p role="alert">{{ message }}</p> }
-      <footer>
-        <button type="button" (click)="open.set(false)">Cancel</button>
-        <button type="submit" data-testid="workbench-state-save"
-                [disabled]="saving() || !reason().trim() || !choice() || choice() === document().workbench.state">{{ saving() ? 'Saving…' : 'Save state' }}</button>
-      </footer>
+    <app-document-state-form class="document-state__popover" [projectName]="projectName()"
+      [id]="document().workbench.id" [currentState]="document().workbench.state ?? null" [options]="options()"
+      [readOnly]="readOnly()" [inline]="true" (busyChange)="saving.set($event)" (cancelled)="close()"
+      (saved)="onSaved()">
       @if (recentHistory().length > 0) {
         <section class="document-state__history" aria-label="Recent state changes" data-testid="workbench-state-history">
           <strong>Recent changes</strong>
@@ -49,7 +28,7 @@
           </ol>
         </section>
       }
-    </form>
+    </app-document-state-form>
   }
 </div>
 

@@ -560,7 +560,8 @@ public sealed class WorkbenchCatalogueService
             }
             try
             {
-                using var json = JsonDocument.Parse(File.ReadAllText(descriptor));
+                var descriptorText = File.ReadAllText(descriptor);
+                using var json = JsonDocument.Parse(descriptorText);
                 var obj = json.RootElement;
                 var schema = RequiredInt(obj, "schemaVersion");
                 if (schema is not (1 or 2)) throw new InvalidDataException("schemaVersion must be 1 or 2.");
@@ -622,6 +623,7 @@ public sealed class WorkbenchCatalogueService
                 if (!IsHtmlWithinLimit(full))
                     throw new InvalidDataException($"HTML exceeds the {MaxHtmlBytes / (1024 * 1024)} MiB Dossier limit.");
                 var repoRel = Path.GetRelativePath(root, full).Replace('\\', '/');
+                var decisions = DocumentDecisionEntries.Read(obj);
                 result.Add(new WorkbenchListItem(id, title, summary, status, phase,
                     updated.UtcDateTime, repoRel, true, null, DescriptorTaskKeys(obj))
                 {
@@ -662,7 +664,10 @@ public sealed class WorkbenchCatalogueService
                     ContributorTitles = contributors.Select(PersonaTitle).ToArray(),
                     Decision = decision,
                     DecisionStage = DecisionStage(decision),
-                    OpenDecisionCount = OpenDecisionCount(full, status, phase,
+                    DecisionEntries = decisions,
+                    DecisionRevision = decisions is { Count: > 0 } ? ComputeDescriptorFingerprint(descriptorText) : null,
+                    AssumedDecisionCount = decisions?.Count(entry => entry.Status == "assumed") ?? 0,
+                    OpenDecisionCount = decisions?.Count(entry => entry.Status == "open") ?? OpenDecisionCount(full, status, phase,
                         lifecycleState ?? LifecycleFromStatus(status, phase)),
                     RecordedResponses = ReadRecordedResponses(obj),
                     Review = review,
@@ -1633,11 +1638,13 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     public WorkbenchDecisionProjection? Decision { get; init; }
     public string? DecisionStage { get; init; }
     /// <summary>
-    /// Open operator decisions discovered from valid inline decision-point
-    /// markup. Pending legacy documents without points retain one Workbench-
-    /// level gate so the queue never hides required operator action.
+    /// Open entries in the descriptor. Older documents use the inline
+    /// decision points or the document's pending lifecycle gate.
     /// </summary>
     public int OpenDecisionCount { get; init; }
+    public int AssumedDecisionCount { get; init; }
+    public IReadOnlyList<DocumentDecisionEntry>? DecisionEntries { get; init; }
+    public string? DecisionRevision { get; init; }
     public List<WorkbenchDecisionResponse> RecordedResponses { get; init; } = [];
     public WorkbenchDocumentationProjection? Documentation { get; init; }
     public WorkbenchReviewProjection? Review { get; init; }
@@ -1684,7 +1691,12 @@ public sealed record WorkbenchOverview(
     int Count,
     int CurrentCount,
     int HistoryCount,
-    List<WorkbenchOverviewItem> Items);
+    List<WorkbenchOverviewItem> Items)
+{
+    public IReadOnlyList<DocumentColumn> Columns => DocumentLifecycleMap.Columns;
+    public IReadOnlyList<DocumentKindDefinition> Kinds => DocumentLifecycleMap.Kinds;
+    public IReadOnlyList<DocumentStateOption> UnsetKindStates => DocumentLifecycleMap.StatesFor(null);
+}
 public record WorkbenchDocument(WorkbenchListItem Workbench, string Html, string? Branch, string? Revision,
     bool WorkingTreeModified, string? Fingerprint, string? EntryFingerprint)
 {

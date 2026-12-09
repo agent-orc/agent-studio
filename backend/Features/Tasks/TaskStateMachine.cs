@@ -355,6 +355,7 @@ public class TaskStateMachine
                     EnqueueEvidence(recheck.WatchPath, recheck.ProjectName, recheck.Id, recheck.State, targetState);
                     ClearReviewPriorityOnExit(recheck, targetState);
                     UpdateCompletionGateCancellation(recheck, targetState);
+                    ReleaseSettledConflict(recheck, targetState, recheck.FolderPath);
                 }
                 return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: recheck.FolderPath);
             }
@@ -456,6 +457,7 @@ public class TaskStateMachine
             EnqueueEvidence(recheck.WatchPath, recheck.ProjectName, targetSlug, recheck.State, targetState);
             ClearReviewPriorityOnExit(recheck, targetState);
             UpdateCompletionGateCancellation(recheck, targetState);
+            ReleaseSettledConflict(recheck, targetState, targetDir);
             // Hand the post-move path back to the caller so chat-log writes
             // and follow-up files cannot land in the now-vanished source
             // folder via a stale FindJob result (see MoveJobOutcome docs).
@@ -515,6 +517,15 @@ public class TaskStateMachine
         if (card.State == TaskStates.AutoReview && targetState != TaskStates.AutoReview)
             _attemptAuthority?.ClearReviewPriority(card.Key ?? card.TaskKey ?? card.Id);
     }
+
+    private void ReleaseSettledConflict(TaskInfo card, string targetState, string folder)
+    {
+        if (targetState is TaskStates.Completed or TaskStates.Archive)
+            new AgentStudio.Pipeline.IntegrationConflictOwnership(_scanner)
+                .ReleaseSettledOwner(card with { State = targetState, FolderPath = folder });
+    }
+
+    internal IDisposable? TryAcquireLaneMutation(string watchPath) => _laneMutex.TryAcquireStrict(watchPath);
 
     /// <summary>Apply a review side effect while holding the same lane mutex as operator moves.</summary>
     public async Task<bool> ApplyIfCurrentAsync(

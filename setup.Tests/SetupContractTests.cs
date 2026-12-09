@@ -250,6 +250,19 @@ public sealed class SetupContractTests
     }
 
     [Theory]
+    [InlineData("http://artifacts.example.test/releases")]
+    [InlineData("https://GITHUB.COM:443/releases")]
+    [InlineData("https://ghcr.io./releases")]
+    [InlineData("https://user@artifacts.example.test/releases")]
+    [InlineData("https://artifacts.example.test/releases?grant=sample")]
+    public void Private_release_identity_is_only_configured_for_an_internal_https_origin(string url)
+    {
+        Assert.Throws<InvalidOperationException>(() => ReleaseArtifacts.PrivateArtifactBase(url));
+        Assert.Equal("https://artifacts.example.test/releases",
+            ReleaseArtifacts.PrivateArtifactBase("https://artifacts.example.test/releases"));
+    }
+
+    [Theory]
     [InlineData("ready", "ready", "ready")]
     [InlineData("ready", "ready-no-workflow-scope", "ready-no-workflow-scope")]
     [InlineData("unavailable", "unavailable", "read-only")]

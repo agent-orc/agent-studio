@@ -52,6 +52,7 @@ public sealed class IntegrationCompilePlanTests
     [InlineData(".nvmrc")]
     [InlineData("scripts/npm-frontend.sh")]
     [InlineData("backend/a.cs")]
+    [InlineData("gate-slots/MachineGateSlots.cs")]
     [InlineData("Directory.Build.props")]
     [InlineData("tools/SilentCatchAnalyzer/Analyzer.cs")]
     public void Absent_map_uses_the_same_scope_for_the_known_repository_layout(string path)

@@ -14,10 +14,10 @@ that origin.
 | Task or epic card | `/?task=AGT-1234` | Public task key |
 | All Projects Board | `/#/board` | Global workspace scope |
 | Activity Feed | `/#/feed` | Global workspace scope |
-| Dossier overview | `/#/workbenches[?dossier=<encoded-view-state>]` | Global workspace scope plus optional view state |
+| Dossier overview | `/#/workbenches[?<document-view-query>]` | Global workspace scope plus optional view state |
 | Project Hub overview | `/#/projects/PROJ-002` | Immutable project registry id |
 | Project Hub rail | `/#/projects/PROJ-002/<rail-key>` | Project id plus documented rail key |
-| Project Dossier overview | `/#/projects/PROJ-002/workbenches[?dossier=<encoded-view-state>]` | Project id plus optional view state |
+| Project Dossier overview | `/#/projects/PROJ-002/workbenches[?<document-view-query>]` | Project id plus optional view state |
 | Project Dossier detail | `/#/projects/PROJ-002/workbenches/<dossier-id>` | Project id plus catalogued Dossier id |
 | Project Wiki page | `/#/projects/PROJ-002/wiki?page=concepts%2Foverview.md` | Project id plus repository-relative page path |
 | Project Wiki folder | `/#/projects/PROJ-002/wiki?folder=concepts` | Project id plus repository-relative folder path |
@@ -31,13 +31,29 @@ use the shorter form. Current Project Hub rail keys are the `key` values in
 Common examples are `project-urls`, `deployment`, `git`, `wiki`, `pipeline`,
 `workflow`, `prompts`, and `settings`.
 
-Dossier overview state uses one route-local `dossier` query value so it cannot
+Documents list state uses one route-local `dossier` query value so it cannot
 collide with sibling hash segments. Its decoded payload is a query string with
 optional `q`, `sort`, and `dir` fields. Supported sort values are `status`,
 `updatedAt`, `project`, `key`, and `openDecisions`; direction is `asc` or
 `desc`. The default decision-first order omits `sort` and `dir`. A URL carrying
 `dossier` wins over browser session state. Without it, each global or project
 scope restores its own session state and writes that state back into the URL.
+
+### Documents board
+
+A `board` query parameter selects the board on either Documents overview
+route. Use `board=1` for the default board, or percent-encode an inner query.
+Its keys are `q` for title or key, `check=1` for Only check, and `rows=kind`
+for one row per kind. Repeat `kind`, `area`, `facet`, or `owner` for
+multiple selections. Use kind, tag, and persona ids. `none` selects documents
+without a kind or owner in the respective group. The board and the list can
+carry their query parameters together, joined by `&`. Without `board`,
+Documents opens the list with its existing `dossier` query or session state.
+
+For example, the workspace board filtered to plans and research is
+`/#/workbenches?board=kind%3Dplan%26kind%3Dresearch`.
+
+### Project Chat
 
 Opening a project also opens the existing Orchestrator Chat push-side-sheet by
 default, after the project route resolves. This does not create a `/chat` route:

@@ -39,6 +39,68 @@ public sealed class DossierAuthoringServiceTests : IDisposable
         catch { /* best-effort */ }
     }
 
+    [Fact]
+    public void Embedded_decisions_use_explicit_state_and_apply_audited_changes()
+    {
+        WriteDossier("review", "PRO-W1", descriptor =>
+        {
+            descriptor["openDecisions"] = JsonNode.Parse("""
+                [
+                  {"id":"D1","title":"Retry","options":{"A":"Once","B":"Twice"},"recommended":"A"},
+                  {"id":"D2","status":"assumed","assumedOption":"B"},
+                  {"id":"D3","status":"superseded"}
+                ]
+                """);
+            descriptor["decisions"] = JsonNode.Parse("""[{"id":"D2"}, {"id":"D4","selectedOption":"A"}]""");
+        });
+        var (catalogue, dossiers) = Services();
+        WorkbenchListItem Read() => catalogue.List("Project", includeHistory: true)!.Items.Single();
+        DocumentDecisionEntry Entry(string id) => Read().DecisionEntries!.Single(entry => entry.Id == id);
+        DossierWriteResult Change(DocumentDecisionChange request) =>
+            dossiers.ChangeDecision("Project", "review", request with { ExpectedRevision = Read().DecisionRevision }, Actor);
+
+        Assert.Equal((1, 1), (Read().OpenDecisionCount, Read().AssumedDecisionCount));
+        Assert.Equal("superseded", Entry("D3").Status);
+        Assert.Equal("decided", Entry("D4").Status);
+        Assert.True(Change(new() { Action = "edit", DecisionId = "D1", Title = "Retry budget" }).Success);
+        Assert.Equal("Retry budget", Entry("D1").Title);
+        Assert.Null(Entry("D1").History);
+        Assert.True(Change(new() { Action = "edit", DecisionId = "D2", Question = "Which budget?" }).Success);
+        Assert.Null(Entry("D2").History);
+        var before = Read().DecisionRevision;
+        Assert.False(Change(new() { Action = "confirm-assumed", DecisionIds = ["D2", "D4"] }).Success);
+        Assert.Equal(before, Read().DecisionRevision);
+
+        Assert.True(Change(new() { Action = "confirm-assumed", DecisionIds = ["D2"] }).Success);
+        Assert.Equal(("decided", "B", Actor), (Entry("D2").Status, Entry("D2").SelectedOption, Entry("D2").ConfirmedBy));
+        Assert.True(Change(new() { Action = "decide", DecisionId = "D1" }).Success);
+        Assert.Equal("A", Entry("D1").SelectedOption);
+        Assert.False(Change(new() { Action = "decide", DecisionId = "D1", Option = "B" }).Success);
+
+        Assert.True(Change(new() { Action = "edit", DecisionId = "D1", Title = "Retry limit", Reason = "Use product terminology." }).Success);
+        var edit = Entry("D1").History![1]!;
+        Assert.Equal(("edited", Actor, "Use product terminology."),
+            ((string?)edit["state"], (string?)edit["editedBy"], (string?)edit["note"]));
+        Assert.Equal("Retry budget", (string?)edit["changes"]!["title"]!["from"]);
+        Assert.Equal("Retry limit", (string?)edit["changes"]!["title"]!["to"]);
+        Assert.NotEmpty((string?)edit["editedAt"] ?? "");
+        Assert.True(Change(new() { Action = "reopen", DecisionId = "D1", Reason = "Reconsider." }).Success);
+        Assert.Equal("open", Entry("D1").Status);
+        Assert.Null(Entry("D1").SelectedOption);
+        Assert.Equal("reopened", (string?)Entry("D1").History![2]!["state"]);
+        var replay = dossiers.AssumeFromAcceptedCard(new TaskInfo
+        {
+            ProjectName = "Project", Key = "PRO-4", State = TaskStates.Completed,
+            Dossier = new() { Path = "docs/review/index.html", Decision = "D1" },
+        }, Actor, DateTime.UnixEpoch);
+        Assert.True(replay is { Success: true, Changed: false }, replay?.Error);
+        Assert.Equal("open", Entry("D1").Status);
+        Assert.True(Change(new() { Action = "decide", DecisionId = "D1", Option = "B" }).Success);
+        Assert.True(Change(new() { Action = "supersede", DecisionId = "D1", ReplacementId = "D5" }).Success);
+        Assert.Equal(("superseded", "D5", "B"), (Entry("D1").Status, Entry("D1").SupersededBy, Entry("D1").SelectedOption));
+        Assert.Equal(("open", "D1", null), (Entry("D5").Status, Entry("D5").Supersedes, Entry("D5").SelectedOption));
+    }
+
     // --- create ---------------------------------------------------------------
 
     [Fact]
