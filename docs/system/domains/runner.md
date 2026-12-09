@@ -295,6 +295,27 @@ model acceptance and current quota. The receipt records the selected `cliType`,
 price and reason) in the same write as the claim token. Older receipts can
 load with these evidence fields absent.
 
+PT-18 adds `decisions` to runner grounds when entries fit. The builder
+selects open decisions belonging to this persona and within its scope first,
+then up to ten decided entries in descending decision time. Each entry
+contains its ID, kind, title, state or outcome, and the reason when decided.
+The field and its entries are charged by serialized UTF-8 bytes against a
+10 percent share of the grounds budget. Standard and fleet source selection uses the reduced byte budget. Packer
+recut drafting uses the same decision share and keeps its full-wave size limit. Decision context is data and does not create
+evidence references or grant actions. Older saved grounds omit the field and
+retain their original digest when read.
+
+The application appends `PersonaLogEntryV1` events to the persona instance's
+chain in `TaskRepository/.metadata/persona-scheduling/{scope}.json`. A claim
+and its start entry commit together. Successful runner ends include report
+and item IDs and any decision record IDs written by the run, and commit when
+the pending publication clears. Failures and expiry record an end with the
+receipt. Model-free duties and recut drafting also record run events. The log
+holds source and output references, trigger metadata, model and token counts.
+A SHA-256 digest covers each entry's sequence, instance, event and previous
+digest, with the chain length and head stored alongside it. Older scheduler
+files open with an empty chain. See the [Owner read API](tasks.md#persona-catalogue-and-workspace-activation-pt-1).
+
 Provider-aware hosts advertise `executor:persona-routed` and send
 `routedProviderSupported: true` in the claim. New leases carry `cliType`.
 Older runners remain eligible for their original provider, and newer runners

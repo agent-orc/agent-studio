@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using AgentStudio.Personas;
 using AgentStudio.Registry;
 using AgentStudio.Security;
@@ -113,4 +114,75 @@ public sealed partial class PersonaEndpointsTests
         Assert.Null(legacy.Personas.Single(entry => entry.Id == "quality-lead").Activation);
         Assert.Equal(2, legacy.Instances.Count);
     }
+
+    [Fact]
+    public async Task Run_logs_are_isolated_paged_and_report_the_first_tampered_entry()
+    {
+        using var factory = BuildFactory();
+        var services = factory.Services;
+        var projects = services.GetRequiredService<ProjectRegistry>();
+        var firstProject = RegisterAlpha(factory);
+        var secondProject = projects.EnsureProjectForStorage(Path.Combine(_workspace, "projects", "website"),
+            "Website", firstProject.WorkspaceId, _clock);
+        var workspace = firstProject.WorkspaceId;
+        var path = $"/api/workspaces/{workspace}/personas/instances";
+        var scheduling = services.GetRequiredService<PersonaSchedulingService>();
+        using var owner = await OwnerClientAsync(factory);
+
+        async Task<string> Run(ProjectRecord project)
+        {
+            await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+            var created = await ReadOk(owner.PostAsJsonAsync(path,
+                new PersonaCreateRequest("quality-lead", new(PersonaPlaces.Project, project.Id))));
+            var instance = created.Deserialize<PersonaActivationV1>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            var id = instance.InstanceId!;
+            var now = instance.ActivatedAt.AddMinutes(1);
+            var source = "card:" + project.Id;
+            var receipt = Assert.Single(scheduling.Sweep(workspace, now, null, [instance],
+                new Dictionary<string, IReadOnlyList<PersonaTrigger>>
+                {
+                    [id] = [new(now, PersonaSchedulingService.ManualRunTrigger, source)],
+                }, _ => new("ok", true, ["runner-a"], false, true)), row => row.TriggerRefs.Contains(source));
+            var claim = scheduling.Claim(workspace, receipt.Key, "runner-a", now, "digest", "model",
+                sourceIds: [source])!;
+            Assert.NotNull(scheduling.Finish(workspace, receipt.Key, "runner-a", claim.ClaimToken!, false,
+                "test-failure", 15, 2, null, finishedAt: now.AddMinutes(1)));
+            return id;
+        }
+
+        var first = await Run(firstProject);
+        var second = await Run(secondProject);
+        foreach (var (id, project) in new[] { (first, firstProject), (second, secondProject) })
+        {
+            var page = (await owner.GetFromJsonAsync<PersonaLogPageV1>($"{path}/{id}/log?limit=1"))!;
+            var end = Assert.Single(page.Entries);
+            Assert.Equal((id, 2L, "run-end"), (end.InstanceId, end.Sequence, end.Event.Kind));
+            Assert.Equal(2L, page.NextBefore);
+            var older = (await owner.GetFromJsonAsync<PersonaLogPageV1>($"{path}/{id}/log?before={page.NextBefore}&limit=1"))!;
+            var start = Assert.Single(older.Entries);
+            Assert.Null(older.NextBefore);
+            Assert.Equal(start.Digest, end.PreviousDigest);
+            Assert.Equal(["card:" + project.Id], start.Event.SourceIds);
+            Assert.True((await owner.GetFromJsonAsync<PersonaLogVerificationV1>($"{path}/{id}/log/verify"))!.Valid);
+        }
+
+        var file = Path.Combine(_workspace, ".metadata", "persona-scheduling", workspace + ".json");
+        var state = JsonNode.Parse(File.ReadAllText(file))!;
+        var entries = state["logs"]![first]!["entries"]!.AsArray();
+        var originalModel = entries[0]!["event"]!["model"]!.GetValue<string>();
+        entries[0]!["event"]!["model"] = "tampered";
+        File.WriteAllText(file, state.ToJsonString());
+        var invalid = (await owner.GetFromJsonAsync<PersonaLogVerificationV1>($"{path}/{first}/log/verify"))!;
+        Assert.False(invalid.Valid);
+        Assert.Equal(1L, invalid.FirstBrokenSequence);
+        Assert.Equal(entries[0]!["event"]!["occurrenceKey"]!.GetValue<string>(), invalid.OccurrenceKey);
+        Assert.True((await owner.GetFromJsonAsync<PersonaLogVerificationV1>($"{path}/{second}/log/verify"))!.Valid);
+
+        entries[0]!["event"]!["model"] = originalModel;
+        entries.RemoveAt(1);
+        File.WriteAllText(file, state.ToJsonString());
+        var truncated = (await owner.GetFromJsonAsync<PersonaLogVerificationV1>($"{path}/{first}/log/verify"))!;
+        Assert.Equal(new PersonaLogVerificationV1(false, 2, null), truncated);
+    }
+
 }

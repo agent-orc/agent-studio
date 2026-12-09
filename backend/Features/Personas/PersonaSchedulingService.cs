@@ -24,6 +24,7 @@ public sealed record PersonaOccurrenceReceipt(
     long OutputTokens = 0, long CacheReadTokens = 0, long CacheWriteTokens = 0,
     string? Project = null)
 {
+    public IReadOnlyList<string> TriggerKinds { get; init; } = [];
     public string InstanceId => PersonaActivationStore.InstanceKey(WorkspaceId, PersonaId);
     public long Tokens => WorkspaceQuotaPolicy.ModelTokens(InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens);
     public IReadOnlyList<PersonaNoCallAttempt> NoCalls { get; init; } = [];
@@ -76,7 +77,7 @@ public sealed record PersonaAdmissionFacts(string QuotaStatus, bool MeterComplet
 /// weekly receipts. All decisions happen under one lock and persist atomically,
 /// so repeated sweeps and restarts cannot admit a second copy of a key.
 /// </summary>
-public sealed class PersonaSchedulingService
+public sealed partial class PersonaSchedulingService
 {
     /// <summary>Owner "Run now" trigger; it needs no descriptor opt-in and its window ends at the request.</summary>
     public const string ManualRunTrigger = "manual.run";
@@ -85,6 +86,7 @@ public sealed class PersonaSchedulingService
         IReadOnlyList<PersonaOccurrenceReceipt> Receipts,
         IReadOnlyDictionary<string, PersonaReportPublication>? PendingReports = null)
     {
+        public IReadOnlyDictionary<string, LogChain> Logs { get; init; } = new Dictionary<string, LogChain>();
         public IReadOnlyList<InstallationAssignment> Assignments { get; init; } = [];
         public IReadOnlyList<PendingAssignment> AssignmentDrafts { get; init; } = [];
     }
@@ -144,7 +146,14 @@ public sealed class PersonaSchedulingService
                 CostUsd = 0,
                 PriceStatus = "not-metered",
                 ModelWatch = observation,
+                TriggerKinds = ["model-watch.cadence"],
             };
+            state = RecordFactRun(state, receipt, observedAt,
+                observation.Releases.Select(release => release.Source)
+                    .Concat(observation.Hosts.Select(host => host.Instance))
+                    .Concat(observation.Routes.Select(route => route.Id))
+                    .Concat(new[] { observation.BaselineKey }.OfType<string>()).Distinct().ToArray(),
+                observation.Findings.Select(finding => finding.Id).ToArray());
             Save(scope, state with { Receipts = [.. state.Receipts, receipt] });
             return receipt;
         }
@@ -172,7 +181,11 @@ public sealed class PersonaSchedulingService
                 CostUsd = 0,
                 PriceStatus = "not-metered",
                 InstallationDuty = snapshot,
+                TriggerKinds = [snapshot.Trigger],
             };
+            state = RecordFactRun(state, row, observedAt,
+                snapshot.Goals.SelectMany(goal => goal.Evidence).Distinct().ToArray(),
+                snapshot.Findings.Select(finding => finding.Condition).ToArray());
             Save(scope, state with { Receipts = [.. state.Receipts, row] });
             return row;
         }
@@ -188,6 +201,8 @@ public sealed class PersonaSchedulingService
             var duty = current.InstallationDuty!;
             var actions = duty.Research.Where(row => row.Id != research.Id).Append(research).ToArray();
             var updated = current with { InstallationDuty = duty with { Research = actions } };
+            if (!duty.Research.Contains(research))
+                state = AppendRunEvent(state, updated, "research-recorded", research.AtUtc, outputs: [research.Id]);
             Save(scope, state with { Receipts = state.Receipts.Select(row => row.Key == key ? updated : row).ToArray() });
         }
     }
@@ -215,7 +230,8 @@ public sealed class PersonaSchedulingService
     /// <summary>Reserve one Packer text call in the same weekly ledger as persona sessions.
     /// An interrupted call keeps its reservation; retrying the receipt never spends twice.</summary>
     public bool ReserveRecut(string workspaceId, string key, string project, DateTime now,
-        IReadOnlyList<PersonaActivationV1> activations, long envelope, string personaId = "packer")
+        IReadOnlyList<PersonaActivationV1> activations, long envelope, string personaId = "packer",
+        string? model = null, IReadOnlyList<string>? sourceIds = null)
     {
         lock (_gate)
         {
@@ -232,7 +248,12 @@ public sealed class PersonaSchedulingService
                 || allowance.UsedSessions >= allowance.AllowanceSessions) return false;
             var row = new PersonaOccurrenceReceipt(key, workspaceId, activation.PersonaId, "dispatcher",
                 activation.DescriptorRevision, now, now, PersonaOccurrenceStates.Admitted, "dispatch.recut.text",
-                [project], null, InputTokens: envelope, Project: project);
+                [key], null, InputTokens: envelope, Project: project)
+            {
+                Model = model, TriggerKinds = ["dispatch.recut.text"],
+            };
+            state = AppendRunEvent(state, row with { State = PersonaOccurrenceStates.Claimed },
+                "run-start", now, sourceIds);
             Save(workspaceId, state with { Receipts = [.. state.Receipts, row] });
             return true;
         }
@@ -275,6 +296,8 @@ public sealed class PersonaSchedulingService
                         UsageMetered = claimed.ReservedTokens > 0 ? null : claimed.UsageMetered,
                         NoCalls = [.. claimed.NoCalls,
                             new PersonaNoCallAttempt(now, "runner-lease-unclaimed")] };
+                    if (claimed.Reason == "dispatch.recut.text" && claimed.TriggerKinds.Count != 0)
+                        state = AppendRunEvent(state, receipts[n], "run-end", now);
                     changed.Add(receipts[n]);
                     continue;
                 }
@@ -283,7 +306,8 @@ public sealed class PersonaSchedulingService
                     claimed.ClaimedAtUtc.Value.AddMinutes(Duration(claimed)) > now)
                     continue;
                 receipts[n] = claimed with { State = PersonaOccurrenceStates.Failed,
-                    Reason = "persona-lease-expired" };
+                    Reason = "persona-lease-expired", FinishedAtUtc = now };
+                state = AppendRunEvent(state, receipts[n], "run-end", now);
                 changed.Add(receipts[n]);
             }
             foreach (var activation in activations.Where(a => a.State is PersonaStates.Active or PersonaStates.Shadow))
@@ -321,9 +345,11 @@ public sealed class PersonaSchedulingService
                         var mergedFloors = current.FactFloors.Concat(floors)
                             .GroupBy(pair => pair.Key, StringComparer.Ordinal)
                             .ToDictionary(g => g.Key, g => g.Max(pair => pair.Value), StringComparer.Ordinal);
-                        var updated = joined.SequenceEqual(current.TriggerRefs) && mergedFloors.Count == current.FactFloors.Count
+                        var triggerKinds = current.TriggerKinds.Concat(TriggerKinds(instanceTriggers, joined)).Distinct().ToArray();
+                        var updated = joined.SequenceEqual(current.TriggerRefs) && triggerKinds.SequenceEqual(current.TriggerKinds)
+                            && mergedFloors.Count == current.FactFloors.Count
                             && mergedFloors.All(pair => current.FactFloors.GetValueOrDefault(pair.Key) == pair.Value)
-                            ? current : current with { TriggerRefs = joined, FactFloors = mergedFloors };
+                            ? current : current with { TriggerRefs = joined, FactFloors = mergedFloors, TriggerKinds = triggerKinds };
                         if (current.State == PersonaOccurrenceStates.Waiting)
                         {
                             updated = updated with { ActivationRevision = activation.ActivationRevision };
@@ -358,6 +384,7 @@ public sealed class PersonaSchedulingService
                     {
                         NoCalls = reason is null ? [] : [new PersonaNoCallAttempt(now, reason)],
                         FactFloors = floors,
+                        TriggerKinds = TriggerKinds(instanceTriggers, refs).Distinct().ToArray(),
                         DescriptorDigest = activation.DescriptorDigest,
                         ActivationRevision = activation.ActivationRevision,
                         FirstTriggerAtUtc = instanceTriggers
@@ -430,6 +457,7 @@ public sealed class PersonaSchedulingService
             {
                 ActivationRevision = activation.ActivationRevision,
                 DescriptorDigest = activation.DescriptorDigest,
+                TriggerKinds = [strong ? "investigation" : FleetOperatorPolicy.DiagnosisTrigger],
                 ReservedTokens = reason is null ? envelope : 0,
                 UsageMetered = reason is null ? false : null,
                 SessionMinutes = strong ? 15 : Math.Min(5, activation.Allowance.MinutesPerSession),
@@ -462,7 +490,8 @@ public sealed class PersonaSchedulingService
 
     /// <summary>PT-4 records a completed call; this is idempotent for a replayed receipt.</summary>
     public PersonaOccurrenceReceipt Complete(string workspaceId, string key, long input, long output,
-        long cacheRead, long cacheWrite, string? project)
+        long cacheRead, long cacheWrite, string? project, DateTime? finishedAt = null,
+        IReadOnlyList<string>? outputIds = null, bool success = true)
     {
         if (input < 0 || output < 0 || cacheRead < 0 || cacheWrite < 0)
             throw new ArgumentException("Token counts cannot be negative.");
@@ -478,6 +507,8 @@ public sealed class PersonaSchedulingService
             var completed = current with { State = PersonaOccurrenceStates.Completed,
                 InputTokens = input, OutputTokens = output, CacheReadTokens = cacheRead,
                 CacheWriteTokens = cacheWrite, Project = project };
+            state = AppendRunEvent(state, success ? completed : completed with { State = PersonaOccurrenceStates.Failed },
+                "run-end", finishedAt ?? DateTime.UtcNow, outputs: outputIds);
             Save(workspaceId, state with { Receipts = state.Receipts.Select(r => r.Key == key ? completed : r).ToList() });
             return completed;
         }
@@ -485,7 +516,8 @@ public sealed class PersonaSchedulingService
 
     public PersonaOccurrenceReceipt? Claim(string workspaceId, string key, string hostId, DateTime now,
         string groundsDigest, string model, string? project = null, string? cliType = null,
-        string? thinkingLevel = null, PersonaRouteEvidence? modelRouting = null)
+        string? thinkingLevel = null, PersonaRouteEvidence? modelRouting = null,
+        IReadOnlyList<string>? sourceIds = null)
     {
         lock (_gate)
         {
@@ -497,6 +529,7 @@ public sealed class PersonaSchedulingService
                 ClaimToken = Guid.NewGuid().ToString("N"), ClaimedAtUtc = now,
                 GroundsDigest = groundsDigest, Model = model, Project = project ?? current.Project,
                 CliType = cliType, ThinkingLevel = thinkingLevel, ModelRouting = modelRouting };
+            state = AppendRunEvent(state, claimed, "run-start", now, sourceIds);
             Save(workspaceId, state with { Receipts = state.Receipts.Select(r => r.Key == key ? claimed : r).ToArray() });
             return claimed;
         }
@@ -572,6 +605,9 @@ public sealed class PersonaSchedulingService
                 next.Add(key, publication);
                 pending = next;
             }
+            if (preparePublication is null && publication is null)
+                state = AppendRunEvent(state, finished,
+                    current.State == PersonaOccurrenceStates.Failed ? "usage-settled" : "run-end", finishedAt);
             Save(workspaceId, state with
             {
                 Receipts = state.Receipts.Select(r => r.Key == key ? finished : r).ToArray(),
@@ -586,19 +622,23 @@ public sealed class PersonaSchedulingService
         lock (_gate) return Load(workspaceId).PendingReports ?? new Dictionary<string, PersonaReportPublication>();
     }
 
-    internal void MarkReportPublished(string workspaceId, string key)
+    internal void MarkReportPublished(PersonaOccurrenceReceipt receipt, IReadOnlyList<string> outputs,
+        IReadOnlyList<string> memoryWrites)
     {
         lock (_gate)
         {
-            var state = Load(workspaceId);
-            if (state.PendingReports is not { } pending || !pending.ContainsKey(key)) return;
+            var state = Load(receipt.WorkspaceId);
+            if (state.PendingReports is not { } pending || !pending.ContainsKey(receipt.Key)) return;
             var remaining = pending.ToDictionary();
-            remaining.Remove(key);
-            Save(workspaceId, state with { PendingReports = remaining.Count == 0 ? null : remaining });
+            remaining.Remove(receipt.Key);
+            state = AppendRunEvent(state, receipt, "run-end", receipt.FinishedAtUtc!.Value,
+                outputs: outputs, memoryWrites: memoryWrites);
+            Save(receipt.WorkspaceId, state with { PendingReports = remaining.Count == 0 ? null : remaining });
         }
     }
 
-    internal void FinishFleetPublication(PersonaOccurrenceReceipt receipt)
+    internal void FinishFleetPublication(PersonaOccurrenceReceipt receipt, IReadOnlyList<string>? outputs = null,
+        IReadOnlyList<string>? memoryWrites = null)
     {
         lock (_gate)
         {
@@ -608,6 +648,8 @@ public sealed class PersonaSchedulingService
                 throw new InvalidOperationException("Fleet report publication changed before completion.");
             var finished = current with { State = PersonaOccurrenceStates.Completed,
                 FinishedAtUtc = pending.Report.PublishedAtUtc, PendingFleetReport = null };
+            state = AppendRunEvent(state, finished, "run-end", pending.Report.PublishedAtUtc,
+                outputs: outputs, memoryWrites: memoryWrites);
             Save(receipt.WorkspaceId, state with
                 { Receipts = state.Receipts.Select(row => row.Key == receipt.Key ? finished : row).ToArray() });
         }
@@ -676,6 +718,10 @@ public sealed class PersonaSchedulingService
     private static bool UsesSession(PersonaOccurrenceReceipt receipt)
         => receipt.State != PersonaOccurrenceStates.Waiting &&
            (receipt.RoleId != FleetOperatorPolicy.RoleId || receipt.ReservedTokens > 0 || receipt.ClaimedAtUtc is not null);
+
+    private static IEnumerable<string> TriggerKinds(IReadOnlyList<PersonaTrigger> triggers, IReadOnlyList<string> refs)
+        => triggers.Where(trigger => refs.Contains(trigger.Ref)).Select(trigger => trigger.Type)
+            .Concat(refs.Where(reference => reference is "cadence" or "investigation"));
 
     private static IReadOnlyList<(DateTime WindowEnd, IReadOnlyList<string> Refs)> Due(
         PersonaActivationV1 activation, DateTime now, IReadOnlyList<PersonaTrigger> triggers,

@@ -1,0 +1,72 @@
+@use '../team-controls' as controls;
+
+.memory {
+  min-width: 0;
+  color: var(--studio-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.memory-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.memory-row {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  padding-block: var(--studio-spacing-4);
+  border-bottom: 1px solid var(--studio-card-muted-border);
+  overflow-wrap: anywhere;
+}
+
+.memory-row h2,
+.memory-row p,
+.memory-facts,
+.memory-facts dd {
+  margin: 0;
+}
+
+.memory-row h2 {
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}
+
+.memory-meta,
+.memory-heading,
+.memory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+}
+
+.memory-meta,
+.memory-row small,
+.memory-row summary,
+.memory-facts dt {
+  color: var(--studio-text-muted);
+}
+
+.memory-facts {
+  display: grid;
+  grid-template-columns: min(8rem, 27%) minmax(0, 1fr);
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  font-size: var(--studio-font-size-sm);
+}
+
+.memory-actions {
+  margin-block: var(--studio-spacing-3);
+}
+
+.memory-row summary {
+  cursor: pointer;
+}
+
+.memory-row details[open] summary {
+  margin-bottom: var(--studio-spacing-2);
+}
+
+.memory-button {
+  @include controls.control;
+}

@@ -2358,6 +2358,40 @@ records the Owner's decisions for PT-14.
   `instanceId`. Each instance includes `roleId`, `descriptorRevision`,
   `descriptorDigest`, `place: { kind, id }`, `displayName`, `handle`, the
   effective settings, state and activation history.
+- **Persona memory routes (PT-18).** The Owner can read memory under
+  `{collection}/{instanceId}` on either instance collection above, including
+  retired instances. An unknown instance in the requested scope returns 404.
+  `GET .../decisions` returns the instance's `PersonaDecisionV1` array, newest
+  by outcome time or creation time. Each record has `id`, `instanceId`, `kind`,
+  `title`, `text`, `links`, `createdAtUtc`, `state`, nullable `ownerDecision`
+  and optional `measuredResult`. The outcome object has `outcome`, `reason`,
+  `actor` (nullable for older records) and `atUtc`. A card-shaped proposal has
+  kind `draft-card`. Its links are evidence references, its Dossier and any
+  promoted card. Other decision kinds are `proposal`, `decision-request` and
+  `objection`. The feed projection keeps the original persona item kind.
+  `GET .../log?limit=50&before={sequence}` returns `entries` in descending
+  sequence order and a nullable `nextBefore` to pass as `before` on the next
+  request. Omit `before` for the newest page. A non-positive cursor or limit
+  outside 1 to 100 returns `400 invalid-persona-log-page`. Each entry includes
+  its schema version, instance ID, sequence, previous digest, event metadata
+  and digest. `GET .../log/verify` reports `valid`, `firstBrokenSequence` and
+  `occurrenceKey` from the saved chain. The last two fields are null on a valid
+  chain. If an entry is missing or unreadable its occurrence key may be null.
+  Both views are read-only and use the same instance ID as the instance page.
+- **Persona decision writes (PT-18).** The existing Owner operation
+  `POST /api/workspaces/{id}/personas/items/{itemId}/decision` records the actor,
+  reason and time with the item state. `accepted` still promotes eligible
+  proposals, and `rejected` still records the proposal fingerprint suppression.
+  `deferred` with optional `reviewAtUtc` keeps a proposal open. Decision
+  requests and objections can take `accepted`, `rejected` or `changed` without
+  promoting a card. Legacy `resolved` requests still work and project as
+  `changed`. Findings still take `resolved`. Explicit `changed` is also
+  available for proposals and requires a reason describing the change.
+  Optional `measuredResult` accepts up to 1,200 characters. A missing reason
+  for other outcomes keeps the existing `owner-decision` fallback. Invalid
+  decisions return `400 invalid-persona-item-decision`. A retired persona or
+  already closed item returns 409. Older accepted, rejected and resolved
+  records project their reason and time from item history.
 - **Create and rename.** `POST {collection}` takes `roleId` and `place`, plus
   optional `displayName`, `handle`, `attributes`, `allowance`, `scope`,
   `reason` and `steeringConfirmation`. The workspace route takes its own

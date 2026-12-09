@@ -593,20 +593,20 @@
     },
     {
       "id": "PT-18",
-      "title": "PT-18 \u00B7 Usage records, append-only persona log and timeline API",
+      "title": "PT-18 \u00b7 Studio-held persona memory",
       "section": "cards",
       "decisionId": "PT-D19",
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
         "slice": "PT-18",
         "criteria": [
-          "Usage totals for a replayed week equal the sum of the occurrence records",
-          "Editing or removing a log line makes verification report the first broken entry",
-          "No log entry or usage record contains an item body or a secret value",
-          "A retired persona\u0027s log stays readable and refuses appends"
+          "Two persona instances write separate hash chains and verification reports the first changed entry.",
+          "A rejected proposal within the latest ten outcomes and the budget appears with its reason in the next run.",
+          "Decision context stays within ten percent of the grounds budget, even with 200 decided entries.",
+          "The Owner can read the newest decisions and page the log from the persona page."
         ]
       },
-      "promptMarkdown": "# Usage records, append-only persona log and timeline API\n\nSource: docs/persona-team/index.html (AGT-3573, Persona capabilities addendum of 10 November 2026), decisions PT-D19. Read that Dossier\u0027s Persona capabilities section and its workbench.json first, then AGENTS.md, docs/start/contribution-and-style-guide.html, docs/security-model/index.html and docs/operations/security/overview.md (SM-1, SM-4, SM-5). Use the Dossier\u0027s recommended option for each named decision unless a recorded owner decision selects another, and record in results/status.md which option you implemented.\n\nDependencies: PT-4, PT-15. Resolve card ids (PT-n) to promoted task keys before starting dependent work.\n\nEntry points: the PT-4 occurrence receipt, the persona store, backend/Features/Security/Audit/ControlPlaneAuditLog.cs (chain pattern).\n\n## Deliver\nWrite one \u0060PersonaUsageRecordV1\u0060 per occurrence (trigger, reads, actions, outputs, counts, tokens, refusals). Append \u0060PersonaLogEntryV1\u0060 entries for every persona event to \u0060.metadata/personas/\u003Cprs id\u003E/log/\u003Cyyyy-mm\u003E.jsonl\u0060 through the application store, each with the previous entry\u0027s digest. Store ids, counts, capability ids and refusal codes only. Add read routes for the timeline (grouped by occurrence), usage over a window, configuration history and chain verification, all scoped by the persona\u0027s assignment.\n\n## Out of scope\nUI (PT-20).\n\n## Acceptance\n- Usage totals for a replayed week equal the sum of the occurrence records\n- Editing or removing a log line makes verification report the first broken entry\n- No log entry or usage record contains an item body or a secret value\n- A retired persona\u0027s log stays readable and refuses appends\n\nThis is one bounded slice. Keep changes to its scope, update the owning docs, and add the Playwright or unit coverage named in Acceptance."
+      "promptMarkdown": "# Studio-held persona memory\n\nDelivery card AGT-4906. Source: PT-D19 option B and Owner decisions E4 and E5 on 09.12.2026. Dependencies: PT-4 and PT-14.\n\n## Delivered by this slice\nAppend per-instance PersonaLogEntryV1 events in the Studio with SHA-256 links and an Owner read and verify API. Project PersonaDecisionV1 records from persona items and record the actor, outcome, reason and time on the existing decision path. Pack open decisions first, followed by up to ten recent decisions with reasons, in a hard ten percent grounds share. Show read-only Decisions and Log tabs on the persona page.\n\n## Follow-up\nAGT-4907 adds project notes. Usage records, the full timeline and the grants matrix remain follow-up work after the Owner decides PT-D15, PT-D16 and PT-D20.\n"
     },
     {
       "id": "PT-19",

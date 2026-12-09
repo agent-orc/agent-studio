@@ -9,9 +9,10 @@ public static class PersonaItemKinds
     public const string Finding = "finding";
     public const string Proposal = "proposal";
     public const string DecisionRequest = "decision-request";
+    public const string Objection = "objection";
     public const string ReportLine = "report-line";
     public static readonly IReadOnlySet<string> All = new HashSet<string>(
-        [Finding, Proposal, DecisionRequest, ReportLine], StringComparer.Ordinal);
+        [Finding, Proposal, DecisionRequest, Objection, ReportLine], StringComparer.Ordinal);
 }
 
 /// <summary>Item states. Open, draft and deferred items still take an owner decision.</summary>
@@ -50,6 +51,10 @@ public sealed record PersonaItemV1(string Id, string PersonaId, string RoleId, s
     public string? Summary { get; init; }
     public int ActivationRevision { get; init; }
     public DateTime? FirstPublishedAtUtc { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PersonaDecisionOutcomeV1? DecisionOutcome { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MeasuredResult { get; init; }
 }
 
 public static class PersonaImportanceService
@@ -146,7 +151,7 @@ public sealed class PersonaItemStore
             var confidence = PersonaImportanceService.CapConfidence(draft.Confidence, draft.Evidence);
             if (replaySafe)
             {
-                foreach (var delivered in items.Where(i => i.InstanceId == instanceId && i.Fingerprint == fingerprint))
+                foreach (var delivered in items.Where(i => i.InstanceId == instanceId && i.Kind == draft.Kind && i.Fingerprint == fingerprint))
                 {
                     var change = delivered.History.FirstOrDefault(c => c.OccurrenceKey == occurrenceKey &&
                         (c.AtUtc == now || roleId == FleetOperatorPolicy.RoleId));
@@ -163,7 +168,7 @@ public sealed class PersonaItemStore
                     };
                 }
             }
-            var priorIndex = items.FindIndex(i => i.InstanceId == instanceId && i.Fingerprint == fingerprint
+            var priorIndex = items.FindIndex(i => i.InstanceId == instanceId && i.Kind == draft.Kind && i.Fingerprint == fingerprint
                 && PersonaItemStates.IsDecidable(i.State));
             var score = PersonaImportanceService.Score(draft.Impact, draft.Urgency, confidence, floor);
             PersonaItemV1 item;
@@ -208,6 +213,8 @@ public sealed class PersonaItemStore
         Impact = draft.Impact, Urgency = draft.Urgency, Confidence = confidence,
         DossierKey = draft.DossierKey, DossierSection = draft.DossierSection, DraftTitle = draft.DraftTitle,
         DraftPrompt = draft.DraftPrompt, Area = draft.Area, Summary = draft.Summary,
+        DraftCard = draft.DraftCard, Options = draft.Options, RecommendedOption = draft.RecommendedOption,
+        DeadlineUtc = draft.DeadlineUtc,
     };
 
     public PersonaItemV1? Find(string workspaceId, string itemId)
@@ -266,6 +273,8 @@ public sealed class PersonaItemStore
             if (score < old.Floor) throw new PersonaManagerRefusal("importance-floor-or-ceiling");
             var next = old with { Importance = score,
                 State = unaccept ? "draft" : unexpire ? "open" : old.State,
+                DecisionOutcome = unaccept ? null : old.DecisionOutcome,
+                MeasuredResult = unaccept ? null : old.MeasuredResult,
                 PromotedTaskKey = unaccept ? null : old.PromotedTaskKey,
                 UpdatedAtUtc = now,
                 History = [.. old.History, new PersonaItemChangeV1(now, old.Importance,
@@ -283,21 +292,26 @@ public sealed class PersonaItemStore
     /// Returns null when another decision closed the item first.
     /// </summary>
     public PersonaItemV1? RecordDecision(string workspaceId, string itemId, string outcome, string reason,
-        DateTime now, DateTime? deferredUntil = null, string? promotedTaskKey = null)
+        DateTime now, DateTime? deferredUntil = null, string? promotedTaskKey = null,
+        string? actor = null, string? measuredResult = null)
     {
         lock (_gate)
         {
-            var items = Load(workspaceId);
+            var items = Load(workspaceId).ToList();
             var index = items.FindIndex(item => item.Id == itemId);
             if (index < 0) throw new KeyNotFoundException("Persona item not found.");
             var current = items[index];
             if (!PersonaItemStates.IsDecidable(current.State)) return null;
             var updated = current with { State = outcome, UpdatedAtUtc = now,
                 DeferredUntilUtc = deferredUntil, PromotedTaskKey = promotedTaskKey ?? current.PromotedTaskKey,
+                DecisionOutcome = PersonaDecisionV1.Includes(current) && outcome != "deferred"
+                    ? new(outcome == "resolved" ? "changed" : outcome, reason, actor, now) : null,
+                MeasuredResult = PersonaDecisionV1.Includes(current) && outcome != "deferred" ? measuredResult : null,
                 History = [.. current.History, new PersonaItemChangeV1(now, current.Importance,
                     current.Importance, "owner-" + outcome, reason)] };
             items[index] = updated;
             Save(workspaceId, items);
+            _states[workspaceId] = items;
             return updated;
         }
     }
