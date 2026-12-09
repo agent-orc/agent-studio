@@ -11,7 +11,7 @@ export interface RunnerSetupConfig {
   clientId: string;
   gitRemote: string;
   gitPushRemote: string;
-  requestedProjects?: string;
+  attachment?: { hostId: string; observedRunnerId: string };
 }
 
 /** Validate the operator-owned values before a provisioning task can be queued. */
@@ -23,18 +23,22 @@ export function runnerSetupIssues(config: RunnerSetupConfig): string[] {
   } else if (!isHttpUrl(config.taskServerUrl)) {
     issues.push('Task Server URL must be an absolute HTTP or HTTPS URL.');
   }
-  if (config.connectionMode && config.connectionMode !== 'tunnel' && isHttpUrl(config.taskServerUrl)
-      && new URL(config.taskServerUrl).protocol !== 'https:') {
-    issues.push('A central or LAN Task Server URL must use HTTPS.');
-  }
-  const projects = projectIds(config);
-  if (projects.length > 64 || projects.some(project => !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(project))) {
-    issues.push('Enter up to 64 explicit project IDs separated by commas or spaces.');
+  const networked = isNetworkedSetup(config.connectionMode);
+  if (networked) {
+    if (!runnerSetupOrigin(config.taskServerUrl)) {
+      issues.push('A central or LAN Task Server URL must be an HTTPS origin without credentials.');
+    }
+    if (!/^(?:[a-z0-9][a-z0-9._-]*@)?[a-z0-9][a-z0-9._-]*$/i.test(config.sshTarget.trim())) {
+      issues.push('Enter a configured SSH alias or user@host.');
+    }
+    if (!config.attachment || !/^[a-z0-9_-]{1,80}$/i.test(config.attachment.hostId)) {
+      issues.push('Choose an observed review or gate role on the approved physical host.');
+    }
   }
   if (!config.connectionMode) issues.push('Choose how the remote host reaches the Task Server.');
-  if (!config.clientId.trim()) issues.push('Client identity is required.');
-  if (!config.gitRemote.trim()) issues.push('Git remote URL is required.');
-  if (!config.gitPushRemote.trim()) issues.push('Git push URL is required.');
+  if (!networked && !config.clientId.trim()) issues.push('Client identity is required.');
+  if (!networked && !config.gitRemote.trim()) issues.push('Git remote URL is required.');
+  if (!networked && !config.gitPushRemote.trim()) issues.push('Git push URL is required.');
   if (config.taskServerUrl.trim() && isLocalUrl(config.taskServerUrl) && config.connectionMode !== 'tunnel') {
     issues.push('A remote host cannot reach this loopback URL. Choose Tunnel or enter a central or LAN URL.');
   }
@@ -44,13 +48,38 @@ export function runnerSetupIssues(config: RunnerSetupConfig): string[] {
 /** Build the durable CLI task that owns progress, operator input, and history. */
 export function buildRunnerSetupRequest(host: RemoteHost, config: RunnerSetupConfig): VisibleCliTaskRequest {
   const sshTarget = config.sshTarget.trim();
-  const taskServerUrl = config.taskServerUrl.trim().replace(/\/+$/, '');
+  const taskServerUrl = isNetworkedSetup(config.connectionMode)
+    ? runnerSetupOrigin(config.taskServerUrl) ?? ''
+    : config.taskServerUrl.trim().replace(/\/+$/, '');
   const clientId = config.clientId.trim();
   const gitRemote = config.gitRemote.trim();
   const gitPushRemote = config.gitPushRemote.trim();
   const connectionMode = config.connectionMode || 'not selected';
-  const projects = projectIds(config);
-  const networked = config.connectionMode === 'central' || config.connectionMode === 'lan';
+  if (isNetworkedSetup(config.connectionMode)) {
+    const runnerId = `${config.attachment?.hostId}-coding`;
+    const command = [
+      'bash scripts/remote-runner-onboard.sh --coding-handoff',
+      `--host ${shellArg(sshTarget)}`,
+      `--server ${shellArg(taskServerUrl)}`,
+      `--topology ${shellArg(connectionMode)}`,
+      `--runner-id ${shellArg(runnerId)}`,
+    ].join(' ');
+    return {
+      title: `Attach coding role on ${config.attachment?.hostId}`,
+      scope: `Install coding role ${runnerId}`,
+      reason: 'Redeem the Owner-approved coding attachment and verify registration.',
+      command,
+      expectedDuration: '5 to 15 minutes',
+      cliType: 'codex',
+      context: { runnerId, sshTarget, taskServerUrl, connectionMode },
+      prompt: [
+        `Run the product controller exactly as recorded in the Execution contract: \`${command}\`.`,
+        'Use the staged join file on the target through the native setup command. Keep its contents on the host.',
+        'Report any refusal with its recovery instructions. A pending enrolment, issued credential, or active service alone does not establish a connection.',
+        'After the role registers, the Owner can authorize repository access through the GitHub App broker and sign in to the provider on the coding role.',
+      ].join('\n'),
+    };
+  }
   const healthUrl = `${taskServerUrl}/healthz`;
   const controllerCommand = [
     'bash scripts/remote-runner-onboard.sh',
@@ -61,7 +90,6 @@ export function buildRunnerSetupRequest(host: RemoteHost, config: RunnerSetupCon
     `--runner-name ${shellArg(host.name)}`,
     `--git-remote ${shellArg(gitRemote)}`,
     `--git-push-remote ${shellArg(gitPushRemote)}`,
-    ...projects.map(project => `--project ${shellArg(project)}`),
   ].join(' ');
 
   return {
@@ -79,7 +107,6 @@ export function buildRunnerSetupRequest(host: RemoteHost, config: RunnerSetupCon
       clientId,
       gitRemote,
       gitPushRemote,
-      projects: projects.join(', '),
       executionBoundary: 'Run the controller agent locally; perform every host operation through SSH.',
     },
     prompt: [
@@ -98,9 +125,7 @@ export function buildRunnerSetupRequest(host: RemoteHost, config: RunnerSetupCon
       '- Install or update the NuGet global tool `CodingAgentRunner` with a version range of `[0.5.0,)`; verify the resolved version is at least 0.5.0.',
       '- The controller intentionally fails if the published NuGet package is not a DotnetTool. Report that packaging failure; do not bypass it with a session process or copied binary.',
       `- Configure agent-host with Task Server URL \`${taskServerUrl}\` and client identity \`${clientId}\` so every request sends that exact X-Client-Id.`,
-      networked
-        ? '- For fresh networked enrollment, the controller prints the host’s comparison code and waits for the Owner to approve in Studio Access. Leave the command running and keep credentials on the host.'
-        : `- Preserve the existing runner identity \`${host.name}\`; do not rename historical runner ids during the daemon migration.`,
+      `- Preserve the existing runner identity \`${host.name}\`; do not rename historical runner ids during the daemon migration.`,
       `- Configure fetches from \`${gitRemote}\` and pushes through the host-owned write identity at \`${gitPushRemote}\`; do not transfer workstation credentials.`,
       '- Create or update `agent-host.service`, keep the `agent-runner.service` compatibility alias, run daemon-reload, enable it, and start it through systemd. Never leave agent-host as a shell, tmux, nohup, or user-session process.',
       '',
@@ -121,9 +146,29 @@ export function buildRunnerSetupRequest(host: RemoteHost, config: RunnerSetupCon
   };
 }
 
-function projectIds(config: RunnerSetupConfig): string[] {
-  if (config.connectionMode === 'tunnel') return [];
-  return (config.requestedProjects ?? '').split(/[,\s]+/).filter(Boolean);
+/** Task Server validates the role and approved physical allocation on issuance. */
+export function codingAttachmentTarget(host: RemoteHost) {
+  const hostId = host.runtimeCapacity?.physicalHostId ?? host.capacityHostId;
+  return host.role === 'remote' && (host.serviceRole === 'review' || host.serviceRole === 'integration')
+    && host.status !== 'retired' && host.runnerInstanceId && hostId
+    ? { hostId, observedRunnerId: host.clientId }
+    : null;
+}
+
+export function isNetworkedSetup(mode: RunnerSetupConfig['connectionMode']): boolean {
+  return mode === 'central' || mode === 'lan';
+}
+
+export function runnerSetupOrigin(value: string): string | null {
+  value = value.trim();
+  try {
+    const url = new URL(value);
+    return /^https:\/\/[^/?#]+\/?$/i.test(value)
+      && url.protocol === 'https:' && !url.username && !url.password && url.pathname === '/'
+      ? url.origin : null;
+  } catch {
+    return null;
+  }
 }
 
 function isHttpUrl(value: string): boolean {

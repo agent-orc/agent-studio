@@ -20,7 +20,7 @@ commands:
     - bash scripts/npm-frontend.sh run test:ci
   lint:
     - bash scripts/npm-frontend.sh run lint
-    - node scripts/check-doc-index.mjs
+    - node scripts/lint-repository.mjs
 testSuites:
   # Base suite (AGT-3966): every merge-window run executes these after
   # commands.build (solution build, release build check, frontend build); a
@@ -178,10 +178,10 @@ stages:
   - id: frontend-lint
     kind: lint
     command: bash scripts/npm-frontend.sh run lint
-    memory: 1 GiB
-  - id: docs-index
+    memory: 2 GiB
+  - id: repository-lint
     kind: lint
-    command: node scripts/check-doc-index.mjs
+    command: node scripts/lint-repository.mjs
     memory: 1 GiB
 cachePaths:
   - frontend/node_modules

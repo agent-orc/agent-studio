@@ -5,12 +5,19 @@
 No GitHub Release is published yet. To install now, use the source checkout and
 the one-box Compose commands in [Install](#install).
 
+The [runtime inventory](docs/operations/runtime-inventory.md) maps the
+solution projects to the production installation, execution hosts, and
+development and target stacks.
+
 **Management layers on top of coding work.** Agents (Claude Code, Codex, GitHub Copilot, Gemini) write the code; this repository is the Studio: a task board, agent pipelines, and project wikis that assign, gate, review, and account for it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/architecture-dark.svg">
-  <img alt="Architecture: a browser Studio and a central Task Server on one HTTPS origin (authority channel); Runner-Hosts execute on any host over outbound-only claim/lease/results channels; code travels separately over git origin." src="docs/media/architecture-light.svg" width="760">
+  <img alt="Target architecture with a central Task Server and remote runner hosts." src="docs/media/architecture-light.svg" width="760">
 </picture>
+
+The diagram shows the distributed target architecture. The production Studio
+uses OrchestratorApi as its task authority.
 
 ## What you see
 
@@ -27,24 +34,19 @@ the one-box Compose commands in [Install](#install).
 - Runs fully local or distributed, your choice per project. Project chat follows
   the project's execution location and shows its host, repository checkout,
   branch, and revision.
-- Keeps the Task Server as the durable control plane while separately fenced
-  Remote Review Executors inspect immutable result revisions.
-- Runs review decisions, council reactions, post-processing, gate dispatch, and
-  completion judging in the separate API-only Orchestrator Engine. Flow
-  definitions and in-flight runs remain durable Task Server data, so restarting
-  the Engine does not orphan work.
-- Routes operator host inspection, allowlisted restarts, drains, log collection,
-  and reviewed configuration apply through the Operations Server and outbound
-  host agents in the networked deployment. Short OpenSSH certificates cover a
-  fixed command allowlist during migration away from standing operator keys.
+- Uses fenced Remote Review Executors to inspect immutable result revisions.
+- Supports a separate API-only Orchestrator Engine for selected decisions.
 
 ## Install
 
 No GitHub Release has been published yet, so the release installer
 (`releases/latest/download/install.sh`) returns 404 for now. Until the first
 release, the recommended path for one machine is the source-built one-box
-stack. It needs Docker Engine with Compose v2 (or Docker Desktop) that your
-user can reach without `sudo`, Git, and about 8 GB of disk:
+stack. The root `docker-compose.yml` provides this distributed target for
+evaluation and development. For the production Studio, see the
+[networked deploy runbook](docs/operations/setup/networked-deploy.md).
+The one-box stack needs Docker Engine with Compose v2 (or Docker Desktop) that
+your user can reach without `sudo`, Git, and about 8 GB of disk:
 
 ```bash
 git clone https://github.com/agent-orc/agent-studio.git && cd agent-studio

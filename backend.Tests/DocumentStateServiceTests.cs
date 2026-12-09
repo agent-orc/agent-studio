@@ -123,16 +123,21 @@ public sealed class DocumentStateServiceTests : IDisposable
         Assert.Equal("Cards: 17 of 17 done", Assert.Single(item.LifecycleHistory!).Note);
     }
 
-    [Fact]
-    public void Move_UsesTheKindsVocabulary()
+    [Theory]
+    [InlineData("open", "decision-pending", "proposed")]
+    [InlineData("assumed", "documented", "current")]
+    public void Move_UsesTheKindsVocabulary(string state, string status, string column)
     {
         WriteDocument("question", "decided", kind: "decision");
-        var (_, states) = Services();
+        var (catalogue, states) = Services();
 
-        var result = states.Move("Project", "question", Move("open", "The choice is reopened."));
+        var result = states.Move("Project", "question", Move(state, "The choice changed."));
 
         Assert.True(result.Success, result.Error);
-        Assert.Equal("decision-pending", result.Status);
+        Assert.Equal(status, result.Status);
+        var document = Assert.Single(catalogue.List("Project", includeHistory: true)!.Items);
+        Assert.Equal(state, document.State);
+        Assert.Equal(column, document.Column);
     }
 
     [Fact]
