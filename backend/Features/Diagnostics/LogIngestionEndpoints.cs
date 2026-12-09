@@ -1,4 +1,5 @@
 using AgentStudio.Pipeline;
+using LocalCliOutputLine = CodingAgentRunner.Model.CliOutputLine;
 
 namespace AgentStudio.Diagnostics;
 
@@ -116,7 +117,7 @@ public static class LogIngestionEndpoints
             // their tool-use lines only after the durable, fenced append succeeds.
             try
             {
-                wikiReads.ProcessOutput(req.TaskKey, req.Lines.Select(line => new CliOutputLine
+                wikiReads.ProcessOutput(req.TaskKey, req.Lines.Select(line => new LocalCliOutputLine
                 {
                     Timestamp = line.Timestamp,
                     Stream = line.Stream,
