@@ -15,6 +15,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Using Include="AgentStudio.Concept" />
+    <Using Include="AgentStudio.Gates" />
+    <Using Include="AgentStudio.Integration" />
+    <Using Include="AgentStudio.ModelRouting" />
+    <Using Include="AgentStudio.TaskServer.Contracts.RunnerWire" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.9" />
     <PackageReference Include="Microsoft.OpenApi" Version="2.10.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
@@ -140,6 +148,7 @@
     <Using Include="AgentStudio.RegressionRadar" />
     <Using Include="AgentStudio.Review" />
     <Using Include="AgentStudio.Runner" />
+    <Using Include="AgentStudio.RunnerProtocol" />
     <Using Include="AgentStudio.Runtime" />
     <Using Include="AgentStudio.Secrets" />
     <Using Include="AgentStudio.Security" />
@@ -152,6 +161,7 @@
     <Using Include="AgentStudio.Tasks" />
     <Using Include="AgentStudio.TestRuns" />
     <Using Include="AgentStudio.Tokens" />
+    <Using Include="AgentStudio.Wiki" />
     <Using Include="AgentStudio.Watcher" />
   </ItemGroup>
 

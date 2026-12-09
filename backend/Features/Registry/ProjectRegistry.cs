@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.Security;
 using AgentStudio.Tasks;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Registry;
 
@@ -865,7 +866,7 @@ public sealed partial class ProjectRegistry
     /// http/https address. A stable per-project id (<c>url-N</c>) is allocated
     /// and the new row is placed last. Returns the updated project record.
     /// </summary>
-    public ProjectRecord AddUrl(string id, string label, string url, ProjectUrlStartRule? startRule = null,
+    public ProjectRecord AddUrl(string id, string? label, string? url, ProjectUrlStartRule? startRule = null,
         StudioUser? actor = null)
     {
         var cleanLabel = (label ?? "").Trim();
@@ -893,7 +894,7 @@ public sealed partial class ProjectRegistry
     /// sort order are preserved. Throws <see cref="KeyNotFoundException"/>
     /// when the project or the url id is unknown.
     /// </summary>
-    public ProjectRecord UpdateUrl(string id, string urlId, string label, string url, ProjectUrlStartRule? startRule,
+    public ProjectRecord UpdateUrl(string id, string urlId, string? label, string? url, ProjectUrlStartRule? startRule,
         StudioUser? actor = null)
     {
         var cleanLabel = (label ?? "").Trim();

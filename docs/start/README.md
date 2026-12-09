@@ -36,7 +36,9 @@ Use this page as the first stop when you need the right document quickly.
 |---|---|
 | [.drift/](../.drift/) | Generated findings on documentation drift. |
 | [backend-class-seams/](../backend-class-seams/index.html) | Refactoring seams for large backend classes, with extraction order and verification. |
+| [backend-cross-cutting-concepts/](../backend-cross-cutting-concepts/index.html) | Proposed backend ownership for hosts, credentials, quota, usage and tokens, watchers, and atomic file writes. |
 | [backend-cut-plan/](../backend-cut-plan/index.html) | Measured backend dependency cycles and the proposed project boundaries. |
+| [backend-cross-cutting-concepts/](../backend-cross-cutting-concepts/index.html) | Proposed backend ownership for six cross-cutting concepts. |
 | [codex-only-installation/](../codex-only-installation/index.html) | Coding, review and integration with only a Codex sign-in across supported installations. |
 | [deployment-dashboard-charts/](../deployment-dashboard-charts/index.html) | Deployment dashboard chart designs and interactive prototypes. |
 | [deployment-structure-view/](../deployment-structure-view/index.html) | Graphical deployment inventory and topology across hosts, workloads and stores. |
@@ -107,15 +109,17 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Deployment attempt history, chain reports and historical import | [operations/deploy-records.md](../operations/deploy-records.md) |
 | Route usage counter: per-route call counts by caller class, audit-log seed, retention and the Owner report to read before a route removal card (AGT-4739) | [operations/route-usage.md](../operations/route-usage.md) |
 | Report Studio deploys to the Studio: deploy reporter token, `curl` recipe for start, steps and end, live release and "integrated, not live yet" in Bereitstellung (AGT-3879) | [operations/instance-deploy-records.md](../operations/instance-deploy-records.md) |
-| Studio website scheduled encrypted backups, off-host copy (SFTP, S3, mounted directory), Operations page state, backup and secret store key escrow, restore onto a new host (AGT-3574), and the host-level timer (AGT-3365) | [operations/setup/studio-backup-restore.md](../operations/setup/studio-backup-restore.md) |
+| Studio website scheduled encrypted backups, off-host copy (SFTP, S3, mounted directory), Operations page state, root key escrow and rotation, restore onto a new host (AGT-3574), and the host-level timer (AGT-3365) | [operations/setup/studio-backup-restore.md](../operations/setup/studio-backup-restore.md) |
 | Contribution and style conventions for all agents | [contribution-and-style-guide.html](contribution-and-style-guide.html) |
 | Windows process spawn safety and repository guards | [operations/windows-process-spawn-safety.md](../operations/windows-process-spawn-safety.md) |
 | Access page pilot of the UI standard: section, outline, grid, row detail, action placement, chips, confirm in place, empty state, secret reveal, and the shared components (AGT-4029) | [system/ui-standard/access-page-pilot.md](../system/ui-standard/access-page-pilot.md) |
 | Runner | [domains/runner.md](../system/domains/runner.md) |
+| Backend cross-cutting concepts Dossier (AGT-4866) | [backend-cross-cutting-concepts/index.html](../backend-cross-cutting-concepts/index.html) |
 | Pipeline, including post-merge gate placement, window deadlines and measurement coverage (AGT-4075) | [domains/pipeline.md](../system/domains/pipeline.md) |
 | After-merge host API, including project discovery, window grants, placement and run history (AGT-4433) | [contracts/post-merge-api.md](../system/contracts/post-merge-api.md) |
 | Host enrollment by Owner approval, including host proof, project grants, and one-time credential redemption (AGT-4482) | [contracts/host-enrollment-api.md](../system/contracts/host-enrollment-api.md) |
 | Dispatcher personas: admission role, replay evidence and testing strategy boundaries | [decision Dossier](../dispatcher-personas/index.html) |
+| Project data boundary: ranked inventory and proposed follow-up cards for the Owner (AGT-4890) | [global-personas/boundary-inventory/index.html](../global-personas/boundary-inventory/index.html) |
 | Steering frontend pilot: Owner readiness, frontend cap and esbuild service-death card briefs, GP-D9 B plan and canary dry run (AGT-4718) | [global-personas/frontend-pilot/README.md](../global-personas/frontend-pilot/README.md) |
 | Integration conflict history, record version 1, rates and selection evidence (AGT-3969) | [contract](../system/contracts/integration-conflicts.md) |
 | Orchestrator | [domains/orchestrator.md](../system/domains/orchestrator.md) |
@@ -141,6 +145,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | `localhost` costs 0.2 to 2 s per new connection: Studio ports serve both loopbacks, backend 5030/5031 stays on `127.0.0.1`, API clients spell `127.0.0.1` (AGT-3092) | [operations/common-problems/localhost-ipv6-connect-delay/](../operations/common-problems/localhost-ipv6-connect-delay/README.md) |
 | Stale git `index.lock` or ref lock: what the lock means, how the Task Server clears it before a write, and the `evidence-flush-stalled` alarm (AGT-3000) | [operations/common-problems/stale-git-lock/](../operations/common-problems/stale-git-lock/README.md) |
 | Integration worktree: where delivery merges run, why the developer checkout is never used, when the developer checkout's `develop` moves (only after the gated push, AGT-2996), and how to clean the slot up (AGT-2832) | [operations/git/integration-worktree.md](../operations/git/integration-worktree.md) |
+| Linked integration conflicts, repair-card ownership, recovery priority, and release audit | [operations/git/merge-and-integration.md](../operations/git/merge-and-integration.md) |
 | Human co-author on Studio commits: the owner-only project setting that adds one `Co-authored-by` trailer to every Studio and runner commit, and GitHub's default-branch counting rule (AGT-4784) | [operations/git/commit-co-author.md](../operations/git/commit-co-author.md) |
 | Interrupted integration gate: the in-flight gate record, restart rollback-or-resume, and why `integrated` requires the pushed remote branch (AGT-2849) | [operations/git/interrupted-integration-gate.md](../operations/git/interrupted-integration-gate.md) |
 | Branch lifecycle and automatic reclamation (AGT-2793) | [concepts/task-integration-and-merge-workflow.md#branch-cleanup-agt-2009-agt-2793](../concepts/task-integration-and-merge-workflow.md#branch-cleanup-agt-2009-agt-2793) |

@@ -69,10 +69,6 @@ export function generationCost(meta: FileGenerationMeta, price: TokenPriceBasis 
   return formatTokenCostUsd(usd);
 }
 
-export function formatGeneratedFileTokens(tokens: number | null | undefined): string {
-  return tokens && tokens > 0 ? `${formatCount(tokens)} tokens` : 'tokens not recorded';
-}
-
 function formatCount(n: number): string {
   if (n >= 1_000_000) return `${trimOneDecimal(n / 1_000_000)}M`;
   if (n >= 1_000) return `${trimOneDecimal(n / 1_000)}k`;

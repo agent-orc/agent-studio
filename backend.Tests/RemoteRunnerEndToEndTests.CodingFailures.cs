@@ -21,32 +21,28 @@ using Microsoft.Extensions.Time.Testing;
 
 using Xunit;
 
-// The standalone runner's wire types, aliased so its re-declared WireModels
-// (RunLeaseAcquireRequest, LogIngestRequest, ArtifactIngestRequest, ...) never
-// collide with the backend's own same-named server records, which this test
-// project imports globally. The whole point of the test is that these two
-// independently-declared shapes are wire-compatible.
+// Exercise the real runner client against the monolith lease and ingestion routes.
 using Contract = AgentStudio.TaskServer.Contracts;
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RAcquire = Runner::AgentRunner.RunLeaseAcquireRequest;
-using RHeartbeat = Runner::AgentRunner.RunLeaseHeartbeatRequest;
-using RRelease = Runner::AgentRunner.RunLeaseReleaseRequest;
-using RClaim = Runner::AgentRunner.RunnerClaimRequest;
-using RTelemetry = Runner::AgentRunner.HostTelemetrySample;
-using RClaimStatus = Runner::AgentRunner.RunnerClaimStatus;
+using RAcquire = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest;
+using RHeartbeat = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseHeartbeatRequest;
+using RRelease = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseReleaseRequest;
+using RClaim = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimRequest;
+using RTelemetry = AgentStudio.TaskServer.Contracts.RunnerWire.HostTelemetrySample;
+using RClaimStatus = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimStatus;
 using RGitCapability = Runner::AgentRunner.RunnerGitCapabilityRequest;
-using RLogIngest = Runner::AgentRunner.LogIngestRequest;
+using RLogIngest = AgentStudio.TaskServer.Contracts.RunnerWire.LogIngestRequest;
 using RResultPushOutbox = Runner::AgentRunner.MonolithResultPushOutbox;
-using RCliLine = Runner::AgentRunner.CliOutputLine;
-using RArtifactIngest = Runner::AgentRunner.ArtifactIngestRequest;
-using RArtifact = Runner::AgentRunner.RunnerArtifactUpload;
-using RArtifactIssue = Runner::AgentRunner.ArtifactTransferIssue;
-using RArtifactReport = Runner::AgentRunner.ArtifactTransferReportRequest;
-using RRemoteComplete = Runner::AgentRunner.RemoteRunCompletionRequest;
+using RCliLine = AgentStudio.TaskServer.Contracts.RunnerWire.CliOutputLine;
+using RArtifactIngest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
+using RArtifact = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerArtifactUpload;
+using RArtifactIssue = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactTransferIssue;
+using RArtifactReport = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactTransferReportRequest;
+using RRemoteComplete = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionRequest;
 using ROptions = Runner::AgentRunner.RunnerOptions;
 using RTaskRunner = Runner::AgentRunner.RemoteTaskRunner;
 using RDurableAgentProcess = Runner::AgentRunner.DurableAgentProcess;
-using RRemoteCompletionResponse = Runner::AgentRunner.RemoteRunCompletionResponse;
+using RRemoteCompletionResponse = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionResponse;
 using RReviewDaemon = Runner::AgentRunner.RemoteReviewDaemon;
 using RReviewStateStore = Runner::AgentRunner.ReviewStateStore;
 using RReviewWorkspace = Runner::AgentRunner.RemoteReviewWorkspace;
@@ -102,6 +98,71 @@ public sealed partial class RemoteRunnerEndToEndTests
         var decision = Assert.Single(ReviewDecisionLog.ReadAll(_workspace, ProjectName));
         Assert.Equal(ReviewDecisionKind.Escalate, decision.Kind);
         Assert.Contains("[agent-blocked]", decision.Reason);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Repository_preparation_failures_hold_only_the_failed_host(bool legacyCompletion)
+    {
+        SeedTask(TaskStates.Ready, TaskKey, "Repository preparation failed", "Implement the task.");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 11, 18, 0, TimeSpan.Zero));
+        using var factory = BuildFactory(clock: clock);
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, advertisedAt: clock.GetUtcNow().UtcDateTime);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/preparation.git");
+
+        var ct = CancellationToken.None;
+        var request = new RClaim(RunnerId, ProjectName, "failing-host", 1, "remote-runner", ActiveTaskKeys: []);
+        var ready = Path.Combine(_watchPath, TaskStates.Ready, TaskKey);
+        Task RefreshCapabilitiesAsync() => AdvertiseCodingCapabilitiesAsync(http,
+            new Dictionary<string, string> { ["claude"] = "ready", ["codex"] = "ready" },
+            advertisedAt: clock.GetUtcNow().UtcDateTime, ct: ct);
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            var claim = attempt == 1
+                ? await ClaimWithSuccessfulPreflightAsync(client, request)
+                : await client.ClaimAsync(request, ct);
+            Assert.Equal(RClaimStatus.Claimed, claim.Status);
+            var lease = claim.Lease!;
+            var reason = $"Repository preparation failed (command:1:attempt-{attempt}): restore failed.";
+            if (legacyCompletion)
+            {
+                var completion = new RRemoteComplete(claim.TaskKey!, lease.LeaseId, lease.FencingToken, RunnerId,
+                    "EnvironmentFailure", Reason: reason, Source: "failing-host", AttemptId: lease.AttemptId,
+                    AuthorityEpoch: lease.AuthorityEpoch, IdempotencyKey: $"prepare-completion:{attempt}");
+                Assert.Equal(TaskStates.Ready, (await client.CompleteRunAsync(completion, ct))!.TargetState);
+                Assert.Equal(TaskStates.Ready, (await client.CompleteRunAsync(completion, ct))!.TargetState);
+            }
+            else
+            {
+                var release = new RRelease(claim.TaskKey!, lease.LeaseId, lease.FencingToken, RunnerId, lease.AttemptId,
+                    lease.AuthorityEpoch, $"prepare-release:{attempt}", Outcome: "runner-environment-preparation-failed",
+                    Detail: reason);
+                Assert.Equal("Released", (await client.ReleaseLeaseAsync(release, ct)).Outcome);
+                Assert.Equal("Released", (await client.ReleaseLeaseAsync(release, ct)).Outcome);
+            }
+            Assert.True(Directory.Exists(ready));
+            Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(request, ct)).Status);
+
+            clock.Advance(TimeSpan.FromSeconds(attempt == 1 ? 59 : 299));
+            await RefreshCapabilitiesAsync();
+            Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(request, ct)).Status);
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        clock.Advance(TimeSpan.FromDays(1));
+        await RefreshCapabilitiesAsync();
+        Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(request, ct)).Status);
+        var held = Assert.Single(ReadTimelineAt(ready), evt =>
+            evt.GetProperty("kind").GetString() == TimelineEventKinds.CodingPreparationHeld);
+        Assert.Equal("failing-host", held.GetProperty("details").GetProperty("host").GetString());
+        Assert.Equal("3", held.GetProperty("details").GetProperty("attempts").GetString());
+
+        var alternate = await client.ClaimAsync(request with { Hostname = "healthy-host" }, ct);
+        Assert.Equal(RClaimStatus.Claimed, alternate.Status);
     }
 
     [Fact]

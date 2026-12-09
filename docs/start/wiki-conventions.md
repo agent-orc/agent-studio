@@ -22,9 +22,10 @@ Add new top-level areas only when they exist as real directories with real pages
 
 Link new Markdown documents from a documentation index. The coverage check
 reads the repository README and `README.md`, `index.md` and `index.html`
-under `docs/`. A document needs a link to the file. A root folder needs an
-incoming link from outside that folder to the directory or a page inside it.
-Add a short description for a new root folder in the [Documentation Index](README.md).
+under `docs/`. A document needs a link to the file. A root Dossier folder with
+its own `workbench.json` file counts as listed automatically. For other root
+folders, add an incoming link from outside the folder to the directory or a page
+inside it and include a short description in the [Documentation Index](README.md).
 
 Run `scripts/agent-check.sh docs` to check index coverage and public documentation.
 Run `node scripts/check-doc-index.mjs --list` to print all gaps in the current

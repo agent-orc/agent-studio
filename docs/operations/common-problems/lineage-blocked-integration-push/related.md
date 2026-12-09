@@ -15,12 +15,12 @@
 - `docs/operations/develop-main-promotion.md` - the separate, operator-run
   promotion train; a different mechanism with its own lineage/candidate
   contract, out of scope for this fix.
-- Code: [`MergeIntoDevelopRunner.cs`](../../../../backend/Features/Pipeline/MergeIntoDevelopRunner.cs),
-  [`ImmediateIntegrationLineagePolicy.cs`](../../../../backend/Features/Pipeline/ImmediateIntegrationLineagePolicy.cs),
-  [`AcceptedIntegrationFailurePolicy.cs`](../../../../backend/Features/Pipeline/AcceptedIntegrationFailurePolicy.cs),
+- Code: [`MergeIntoDevelopRunner.cs`](../../../../backend/Features/Integration/MergeIntoDevelopRunner.cs),
+  [`ImmediateIntegrationLineagePolicy.cs`](../../../../backend/Features/Integration/ImmediateIntegrationLineagePolicy.cs),
+  [`AcceptedIntegrationFailurePolicy.cs`](../../../../backend/Features/Integration/AcceptedIntegrationFailurePolicy.cs),
   [`TaskIntegrationStatusService.cs`](../../../../backend/Features/Tasks/TaskIntegrationStatusService.cs),
-  [`IntegrationPushBackstopHostedService.cs`](../../../../backend/Features/Pipeline/IntegrationPushBackstopHostedService.cs),
-  [`AcceptedIntegrationBackstopHostedService.cs`](../../../../backend/Features/Pipeline/AcceptedIntegrationBackstopHostedService.cs).
+  [`IntegrationPushBackstopHostedService.cs`](../../../../backend/Features/Integration/IntegrationPushBackstopHostedService.cs),
+  [`AcceptedIntegrationBackstopHostedService.cs`](../../../../backend/Features/Integration/AcceptedIntegrationBackstopHostedService.cs).
 - Tests: [`MergeIntoDevelopRunnerTests.cs`](../../../../backend.Tests/MergeIntoDevelopRunnerTests.cs),
   [`TaskIntegrationStatusServiceTests.cs`](../../../../backend.Tests/TaskIntegrationStatusServiceTests.cs),
   [`AcceptedIntegrationFailurePolicyTests.cs`](../../../../backend.Tests/AcceptedIntegrationFailurePolicyTests.cs).

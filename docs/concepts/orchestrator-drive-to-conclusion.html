@@ -3980,6 +3980,13 @@
           <td>A stale claim could be granted alongside the successor's claim, or a stale approval could release a push.</td>
           <td>The conflict record lock fences claims and approvals against supersession. A refused claim releases its lease. The linked cards use the successor once its predecessor records the link.</td>
         </tr>
+        <tr id="case-agt-4835-settled-conflict-owner">
+          <td>2026-12-08</td>
+          <td><code>AGT-4835</code><br><span class="small">settled-conflict-owner</span></td>
+          <td>AGT-4811 reached Completed at 13:17Z after integration and acceptance. The Ready source AGT-4797 was still refused across both coding runners at 21:49Z.</td>
+          <td>The completed repair's fence remained in the conflict record. A second repair, AGT-4830, was queued while its source AGT-4766 was in its own integration recovery round.</td>
+          <td>Claims release and audit settled ownership from existing records. A queued or running source recovery defers repair creation and takes ownership after a repair's attempt retires. AGT-4797 was still Ready at the reported incident.</td>
+        </tr>
         <tr id="case-agt-4478-author-check-checkpoint">
           <td>2026-11-30</td>
           <td><code>AGT-4478</code><br><span class="small">author-check-checkpoint</span></td>
@@ -4056,6 +4063,13 @@
           <td>A KORI coding run reached red develop after its envelope canary failed. Integration stopped.</td>
           <td>The daemon had no delegated worker envelope. Triage accepted the other failures as reference-envelope evidence.</td>
           <td>The patched triage reaches an inconclusive disposition. The next planning tick withdraws stops based only on that evidence.</td>
+        </tr>
+        <tr id="case-agt-4896-coding-preparation-loop">
+          <td>2026-12-09</td>
+          <td><code>AGT-4896</code><br><span class="small">coding-preparation-loop</span></td>
+          <td>No CLI started. The runner on <code>kori-coding</code> claimed AGT-4809 over 40 times. Repository restore stopped at staged conflict markers on each claim.</td>
+          <td>The retained checkout's HEAD matched the delivery, and the runner did not inspect its unfinished Git merge before resuming it.</td>
+          <td>The operator moved the checkout aside and pruned its old registration. The card returned to Ready. Coding pickup now preserves unfinished checkouts when it cannot abort at the starting commit, and the server holds the failing host after two delayed retries.</td>
         </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
@@ -4465,6 +4479,13 @@
           <td>No CLI crashed. The live API build <code>18a104666</code> returned 503 on each submission of <code>review_0ccc7fd8fe8f4d53988c39f02627658d</code>. About 800 resubmissions occupied one of three review slots on kori-review-2.</td>
           <td>The journal exceeded 512 KiB. The submitted payload was unavailable to identify the exact fields. Develop already included AGT-4826 and still allowed nested command tails to bypass compaction and invalid workspace hashes to inflate the fallback receipt.</td>
           <td>Regression fixtures settle with a compacted journal or reach terminal <code>ReviewInfra / ReviewReportOversize</code> and accept cleanup. The runner fixture removes the slot after one acknowledged report. The live attempt awaits deployment.</td>
+        </tr>
+        <tr id="case-agt-4872-required-test-evidence-plan-skew">
+          <td>2026-12-09</td>
+          <td><code>AGT-4837</code>, <code>AGT-4846</code>, <code>AGT-4847</code>, <code>AGT-4860</code>, <code>AGT-4463</code><br><span class="small">required-test-evidence-plan-skew (fix <code>AGT-4872</code>)</span></td>
+          <td>Review workers stopped before preparation. The server settled the attempts as <code>ReviewInfra / RequiredTestEvidenceIncomplete</code>. Terminal at discovery: Escalated after two retries.</td>
+          <td>The new plan referenced <code>scripts/lint-repository.mjs</code>, absent from the older delivery trees. The worker returned <code>DeliveryPredatesReviewPlan</code>. Required-test settlement replaced the outcome and discarded the missing-file message.</td>
+          <td>Settlement keeps the plan-skew outcome and opens the existing preparation round. The review projection includes the worker's explanation. The operator re-reviews the affected cards after deployment.</td>
         </tr>
       </tbody>
     </table>

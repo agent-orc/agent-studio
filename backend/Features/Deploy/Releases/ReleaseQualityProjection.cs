@@ -72,7 +72,7 @@ public static class ReleaseQualityProjection
         var latest = QualityChangeReviewStore.Read(task.FolderPath).LastOrDefault();
         if (latest is not null)
         {
-            var head = AgentStudio.Pipeline.ReviewSubjectStore.Read(task.FolderPath)?.ResultSha;
+            var head = AgentStudio.Review.ReviewSubjectStore.Read(task.FolderPath)?.ResultSha;
             var state = QualityChangeReviewProjection.State(latest.RepositoryId, head, latest, task.State);
             if (state is "pass" or "concerns" or "block") return new(key, state, "quality-studio");
         }

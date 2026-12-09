@@ -1,7 +1,7 @@
 # Agent Studio frontend: production Angular build served statically by Caddy,
 # Versioned API calls reverse-proxied to the configured Studio BFF.
 # Build context is the repository root: docker build -f frontend/Dockerfile .
-FROM node:22-alpine AS build
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS build
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./
 # postinstall runs scripts/patch-coding-agent-chat-model-selector.mjs, so the
@@ -14,7 +14,7 @@ COPY frontend/ ./
 RUN corepack npm exec -- ng build frontend \
  && (test -d dist/frontend/browser && mv dist/frontend/browser /studio-dist || mv dist/frontend /studio-dist)
 
-FROM caddy:2-alpine
+FROM caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 ARG VERSION=0.0.0-dev
 ARG SHA=unknown
 LABEL org.opencontainers.image.title="agent-studio-web" \

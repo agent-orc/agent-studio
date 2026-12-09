@@ -312,6 +312,9 @@ proxied management surfaces are not interchangeable for link health.
 
 Neither of these has a `/api/v1` equivalent, and `studio-bff` forwards neither.
 
+Remote coding releases, legacy completions, and work permit offers and
+acceptances follow the [repository preparation and host hold contract](../../system/domains/runner.md#coding-repository-preparation-and-host-holds).
+
 ## Git model
 
 Git is the code and evidence channel. It is not the task truth channel.

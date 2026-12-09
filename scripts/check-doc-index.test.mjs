@@ -129,3 +129,22 @@ test('counts actual index links to documents and incoming links to root folders'
     'docs/topic/unlisted.md',
   ]);
 });
+
+test('counts a root Dossier folder as listed without an incoming link', (t) => {
+  const { write, run } = fixture(t);
+  write('README.md', '[Start](docs/start/README.md)\n');
+  write('docs/dossier/workbench.json', '{}\n');
+  write('docs/dossier/index.html');
+
+  const dossier = run();
+  assert.equal(dossier.status, 0, dossier.stderr);
+
+  write('docs/dossier/notes.md');
+  write('docs/plain/index.html');
+  const unlisted = run();
+  assert.equal(unlisted.status, 1, unlisted.stderr);
+  assert.deepEqual(unlisted.stderr.trim().split('\n').slice(1), [
+    'Unlisted path: docs/dossier/notes.md',
+    'Unlisted path: docs/plain/',
+  ]);
+});

@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 namespace AgentRunner;
 
 public static class ArtifactTransferOutcomes

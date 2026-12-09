@@ -56,6 +56,8 @@ public static class TimelineEventKinds
     /// bounded retry count.
     /// </summary>
     public const string WorktreePreparationFailed = "worktree_preparation_failed";
+    /// <summary>A coding host exhausted the repository preparation retries for this card.</summary>
+    public const string CodingPreparationHeld = "coding_preparation_held";
     /// <summary>
     /// ADR-0052 multi-system follow-up: the Task Server granted, rejected, or
     /// released the fenced integration lease that serializes direct merges into
@@ -178,6 +180,8 @@ public static class TimelineEventKinds
     public const string HumanReviewDecided = "human_review_decided";
     /// <summary>A scoped integration quarantine wait began or ended.</summary>
     public const string IntegrationQuarantineWait = "integration_quarantine_wait";
+
+    public const string IntegrationConflictOwnerReleased = "integration_conflict_owner_released";
 
     /// <summary>
     /// Human acceptance started the transactional delivery integration while
