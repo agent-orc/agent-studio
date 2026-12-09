@@ -36,7 +36,8 @@ export class VisibleCliTaskCardComponent {
     if (!watchPath || this.running()) return;
     this.running.set(true);
     this.error.set(null);
-    this.starter.start(this.request(), watchPath).subscribe({
+    const projectId = this.workspaces().find(workspace => workspace.path === watchPath)?.projectId;
+    this.starter.start(this.request(), watchPath, projectId).subscribe({
       next: task => {
         this.created.set(task);
         this.taskCreated.emit(task);
