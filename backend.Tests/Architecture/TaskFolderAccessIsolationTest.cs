@@ -243,7 +243,7 @@ public class TaskFolderAccessIsolationTest
 
             // Hosted wiki publication (AGT-2278): snapshot retention prunes
             // superseded SHA-addressed docs snapshots under the OS temp root.
-            ["backend/Features/Docs/Publication/WikiPublicationService.cs"] =
+            ["backend/Features/Docs/Wiki/Publication/WikiPublicationService.cs"] =
                 "Prunes superseded wiki snapshots under the OS temp snapshot root, never task storage.",
 
             // Tier 3 migration complete. All former MIGRATION TARGET

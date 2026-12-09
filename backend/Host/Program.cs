@@ -1901,12 +1901,12 @@ builder.Services.AddSingleton<AgentStudio.Proposals.ProjectProposalDraftingServi
 // Wiki-grading maintenance run (AGT-2051): the maintenance-model default (its own
 // config class in the CLI-management area), the companion sidecar writer, the
 // grader seam (production = the one-shot CLI rail), and the run orchestrator.
-builder.Services.AddSingleton<AgentStudio.Docs.WikiMaintenanceModelService>();
-builder.Services.AddSingleton<AgentStudio.Docs.WikiAgentReadStore>();
-builder.Services.AddSingleton<AgentStudio.Docs.WikiCompanionStore>();
-builder.Services.AddSingleton<AgentStudio.Docs.WikiAgentReadService>();
-builder.Services.AddSingleton<AgentStudio.Docs.IWikiPageGrader, AgentStudio.Docs.CliWikiPageGrader>();
-builder.Services.AddSingleton<AgentStudio.Docs.WikiGradingService>();
+builder.Services.AddSingleton<AgentStudio.Docs.Wiki.Grading.WikiMaintenanceModelService>();
+builder.Services.AddSingleton<AgentStudio.Docs.Wiki.WikiAgentReadStore>();
+builder.Services.AddSingleton<AgentStudio.Docs.Wiki.Grading.WikiCompanionStore>();
+builder.Services.AddSingleton<AgentStudio.Docs.Wiki.WikiAgentReadService>();
+builder.Services.AddSingleton<AgentStudio.Docs.Wiki.Grading.IWikiPageGrader, AgentStudio.Docs.Wiki.Grading.CliWikiPageGrader>();
+builder.Services.AddSingleton<AgentStudio.Docs.Wiki.Grading.WikiGradingService>();
 builder.Services.AddSingleton<ProjectSteeringDocsService>();
 builder.Services.AddSingleton<AgentDocsReadAnalyticsService>();
 builder.Services.AddSingleton<SkillReadinessService>();
@@ -2387,7 +2387,7 @@ catch (Exception ex)
 if (runRepairSweeps) try
 {
     startupPhases.Run("WikiAgentReadBackfill",
-        () => app.Services.GetRequiredService<AgentStudio.Docs.WikiAgentReadService>().EnsureBackfilled());
+        () => app.Services.GetRequiredService<AgentStudio.Docs.Wiki.WikiAgentReadService>().EnsureBackfilled());
 }
 catch (Exception ex)
 {
@@ -2859,7 +2859,7 @@ watcher.OnJobChanged += path => runnerForTransitions.ReconcileRunnerForPath(path
 
 // Wire up CLI events → SignalR push (across all CLI backends via the router)
 var cliRouter = app.Services.GetRequiredService<CliRouter>();
-var wikiAgentReads = app.Services.GetRequiredService<AgentStudio.Docs.WikiAgentReadService>();
+var wikiAgentReads = app.Services.GetRequiredService<AgentStudio.Docs.Wiki.WikiAgentReadService>();
 cliRouter.OnOutput += (cliType, jobId, line) =>
 {
     try { wikiAgentReads.ProcessOutput(jobId, new[] { line }); }

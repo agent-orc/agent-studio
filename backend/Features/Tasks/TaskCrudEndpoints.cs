@@ -1319,7 +1319,7 @@ public static class TaskCrudEndpoints
 
         group.MapPut("/{jobId}/dossier", (string jobId, string? project, string? watchPath,
             TaskDossier? req, TaskScannerService scanner, TaskMutationService mutations,
-            AgentStudio.Registry.ProjectRegistry projects, AgentStudio.Docs.WorkbenchCatalogueService workbenches) =>
+            AgentStudio.Registry.ProjectRegistry projects, AgentStudio.Docs.Dossier.WorkbenchCatalogueService workbenches) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var info = scanner.FindJob(jobId, watchPath);
@@ -1505,7 +1505,7 @@ public static class TaskCrudEndpoints
         // back as `warnings` for the FE to surface as an open dependency chip.
         group.MapPut("/{jobId}/references", (string jobId, string? project, string? watchPath, SetTaskReferencesRequest req,
             TaskScannerService scanner, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects,
-            AgentStudio.Docs.WorkbenchCatalogueService workbenches) =>
+            AgentStudio.Docs.Dossier.WorkbenchCatalogueService workbenches) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var info = scanner.FindJob(jobId, watchPath);

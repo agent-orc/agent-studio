@@ -20,7 +20,7 @@ const CONTENT = JSON.parse(
   readFileSync(fileURLToPath(new URL('./presentation-capture/pinned-demo-content.json', import.meta.url)), 'utf8'));
 
 // Mirrored from the descriptor contract in
-// backend/Features/Docs/WorkbenchCatalogueService.cs. A JS test cannot import
+// backend/Features/Docs/Dossier/WorkbenchCatalogueService.cs. A JS test cannot import
 // the C# allowlists, so a change there has to land here in the same review.
 const ALLOWED_STATUSES = ['active', 'decision-pending', 'decided', 'documented', 'archived'];
 const ALLOWED_PHASES = ['informational', 'shaping', 'testing', 'decision-ready'];

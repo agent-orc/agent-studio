@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using AgentStudio.Deploy;
-using AgentStudio.Docs;
 using AgentStudio.Git;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;

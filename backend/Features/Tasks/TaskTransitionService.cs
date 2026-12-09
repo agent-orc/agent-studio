@@ -775,7 +775,7 @@ public sealed class TaskTransitionService
 
             if ((fromState == TaskStates.HumanReview || queuedAcceptance) && targetState == TaskStates.Completed
                 && info.Dossier is not null)
-                _services?.GetService<AgentStudio.Docs.DocumentDecisionAcceptance>()
+                _services?.GetService<AgentStudio.Docs.Dossier.DocumentDecisionAcceptance>()
                     ?.Record(info, cause, _time.GetUtcNow().UtcDateTime);
 
             if (fromState == TaskStates.HumanReview && targetState == TaskStates.Completed)
