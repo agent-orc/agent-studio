@@ -2314,16 +2314,23 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         var seed = Path.Combine(_root, "seed");
         await GitAsync(seed, "checkout", "main");
         Directory.CreateDirectory(Path.Combine(seed, "scripts"));
-        await File.WriteAllTextAsync(Path.Combine(seed, "scripts", "check-release-build.sh"),
-            "#!/bin/sh\nprintf 'plan script ran\\n'\n");
-        await GitAsync(seed, "add", "scripts/check-release-build.sh");
+        const string script = "scripts/lint-repository.mjs";
+        await File.WriteAllTextAsync(Path.Combine(seed, script), "console.log('plan script ran');\n");
+        await GitAsync(seed, "add", script);
         await GitAsync(seed, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
             "commit", "-m", "add target review script");
         await GitAsync(seed, "push", "origin", "main");
         var planSha = (await GitAsync(seed, "rev-parse", "HEAD")).StdOut.Trim();
-        var command = new ReviewCommandDto("verify-2", "build-tests", PosixShell.RequirePath(),
-            ["-lc", "bash scripts/check-release-build.sh"]);
-        var (workspace, _) = Workspace("plan-skew", deliverySha, [command], 26441,
+        const string testClass = "Example.RequiredTests";
+        const string filter = "FullyQualifiedName~" + testClass + ".";
+        var commands = new ReviewCommandDto[]
+        {
+            new("verify-1", "build-tests", "sh", ["-lc", "printf 'build ran\\n'"]),
+            new("verify-2", "lint", "sh", ["-lc", $"node {script}"]),
+            new("verify-required", "build-tests", "sh", ["-lc", $"dotnet test --no-build --filter \"{filter}\""],
+                RequiredTests: new(filter, [testClass])),
+        };
+        var (workspace, subject) = Workspace("plan-skew", deliverySha, commands, 26441,
             resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main",
             planCommitSha: planSha);
         await workspace.PrepareAsync(null!, default);
@@ -2331,9 +2338,19 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         var evidence = await workspace.ExecutePlanAsync(default);
 
         Assert.Equal(ReviewOutcomeKinds.DeliveryPredatesReviewPlan, evidence.Outcome);
-        Assert.Contains("scripts/check-release-build.sh", evidence.Summary, StringComparison.Ordinal);
+        Assert.Contains(script, evidence.Summary, StringComparison.Ordinal);
         Assert.Empty(evidence.Commands);
         Assert.False(evidence.Workspace.DirtyAfter);
+
+        var report = Report(evidence, workspace) with { Summary = evidence.Summary };
+        var settled = ReviewMeasurementPolicy.NormalizeReport(report, subject.Plan);
+        Assert.Same(report, settled);
+        var oldSettlement = ReviewMeasurementPolicy.NormalizeReport(report, subject.Plan, replayInfrastructureOutcome: true);
+        Assert.Equal(ReviewOutcomeKinds.ReviewInfra, oldSettlement.Outcome);
+        Assert.Equal(ReviewRequiredTestPolicy.Incomplete, oldSettlement.FailureClassification);
+        Assert.Equal("verify-required: The planned command needs one candidate result.", oldSettlement.Summary);
+        Assert.Equal(ReviewOutcomeKinds.ReviewInfra,
+            ReviewMeasurementPolicy.NormalizeReport(report with { Summary = null }, subject.Plan).Outcome);
     }
 
     [Fact]

@@ -1,4 +1,6 @@
-namespace AgentStudio.Shared;
+using System.Text.Json.Serialization;
+
+namespace AgentStudio.TaskServer.Contracts.RunnerWire;
 
 /// <summary>
 /// Wire contracts for the fenced Runner ↔ Task Server run lease
@@ -7,7 +9,7 @@ namespace AgentStudio.Shared;
 /// releases when done. The server is the lease authority: on acquire it mints a
 /// <see cref="RunLeaseInfoDto.LeaseId"/> and a monotonic
 /// <see cref="RunLeaseInfoDto.FencingToken"/> per task, and every heartbeat /
-/// release / state-affecting write must present the current token — a stale token
+/// release / state-affecting write must present the current token and a stale token
 /// (after a TTL takeover raised the fence) is rejected. This is the productive
 /// successor to the disk-backed <c>.pickup-lock.json</c> lease (ADR-0044), which
 /// remains the same-machine pickup guard until the runner split cuts over.
@@ -28,13 +30,14 @@ public sealed record RunLeaseAcquireRequest(
     int? RequestedTtlSeconds = null,
     string? RepositoryId = null,
     string? SourceRunAttemptId = null,
-    string? IdempotencyKey = null)
+    string? IdempotencyKey = null,
+    string? LeaseInstanceId = null)
 {
     /// <summary>Authenticated task API client identity when acquisition came through a daemon claim.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ClientId { get; init; }
-    /// <summary>Daemon generation that originally received this lease.</summary>
-    public string? LeaseInstanceId { get; init; }
     /// <summary>SHA-256 version of the authored brief captured when this attempt was claimed.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? BriefVersion { get; init; }
 }
 
@@ -50,7 +53,7 @@ public sealed record RunLeaseHeartbeatRequest(
     string? IdempotencyKey = null,
     string? StartedPromptSha256 = null,
     bool Finalizing = false,
-    AgentStudio.TaskServer.Contracts.RunnerProcessInventory? Inventory = null);
+    RunnerProcessInventory? Inventory = null);
 
 /// <summary>
 /// Release: drops the lease only for the matching current holder; the fencing
@@ -125,7 +128,9 @@ public sealed record RunLeaseResponse(
     string? Message = null,
     // AGT-2870: a granted renewal that also carries an operator stop for this
     // card. The runner still owns the attempt and ends it itself.
-    RunStopDirectiveDto? StopRequest = null);
+    RunStopDirectiveDto? StopRequest = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<RunnerReconciliationAction>? ReconciliationActions = null);
 
 /// <summary>
 /// Remote daemon request for the next server-assigned, pickup-eligible card.
@@ -138,7 +143,7 @@ public sealed record RunnerClaimRequest(
     int Pid,
     string BackendName,
     int? RequestedTtlSeconds = null,
-    AgentStudio.Clients.HostTelemetrySample? Telemetry = null,
+    HostTelemetrySample? Telemetry = null,
     int AvailableSlots = 1,
     int? ActiveSlots = null,
     string? IdempotencyKey = null,
@@ -155,7 +160,7 @@ public sealed record RunnerClaimRequest(
     // Changes whenever the host's repository credential files change. A failed
     // delivery preflight from another generation no longer refuses the claim.
     string? RepositoryCredentialGeneration = null,
-    AgentStudio.TaskServer.Contracts.RunnerProcessInventory? Inventory = null);
+    RunnerProcessInventory? Inventory = null);
 
 /// <summary>Host result for the unleased project offered by the previous claim poll.</summary>
 public sealed record RunnerProjectPreflightReport(
@@ -178,12 +183,11 @@ public enum RunnerClaimStatus
 }
 
 /// <summary>
-/// T0b — the execution specification of the claimed card, carried on the claim
+/// T0b, the execution specification of the claimed card, carried on the claim
 /// (CAR migration plan §3 T0b / §7 AP3). Before this existed, a remote run took
 /// its CLI, model, and reasoning level from the runner host's
-/// <c>RUNNER_CLI_*</c> environment, so the card's choice was silently ignored
-/// while the local path honoured it — the claim is the only place the server can
-/// state it, because it is the only message that names the card.
+/// <c>RUNNER_CLI_*</c> environment, so the card's choice was silently ignored while the local path honoured it. The claim names the
+/// card and carries its execution settings.
 ///
 /// <para>
 /// Every field is optional by contract: a runner built before T0b ignores the
@@ -207,7 +211,7 @@ public sealed record RunSpecDto(
     string? PermissionMode = null,
     string? ContextMode = null,
     string? ModeFraming = null,
-    AgentStudio.TaskServer.Contracts.FollowUpDeliveryDto? FollowUp = null,
+    FollowUpDeliveryDto? FollowUp = null,
     string? BriefVersion = null,
     int? RunTimeoutSeconds = null,
     string? RunTimeoutSource = null,
@@ -215,7 +219,11 @@ public sealed record RunSpecDto(
     bool AllowWebAccess = false,
     int? StatusCommandIntervalSeconds = null,
     string? TaskSummary = null,
-    AgentStudio.TaskServer.Contracts.CommitCoAuthor? CommitCoAuthor = null);
+    CommitCoAuthor? CommitCoAuthor = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? LedgerProjectId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? CardMode = null);
 
 /// <summary>Result of one daemon pickup poll.</summary>
 public sealed record RunnerClaimResponse(
@@ -248,8 +256,8 @@ public sealed record RunnerClaimResponse(
     string? ContinuationBaseRef = null,
     string? ContinuationBaseSha = null,
     IReadOnlyList<string>? ReprobeCapabilities = null,
-    AgentStudio.TaskServer.Contracts.SessionContinuationLedgerEntry? PreviousSession = null,
-    AgentStudio.TaskServer.Contracts.MechanicalRoundDelta? MechanicalDelta = null,
+    SessionContinuationLedgerEntry? PreviousSession = null,
+    MechanicalRoundDelta? MechanicalDelta = null,
     string? FreshRunReason = null,
     // AGT-3056: why the base was recorded. A runner treats a
     // "review-fix-round" base as the only correct start of the round and fails
@@ -257,7 +265,15 @@ public sealed record RunnerClaimResponse(
     string? ContinuationBaseReason = null,
     // AGT-4781: the runner record's claim load threshold, echoed on every poll
     // so the daemon adopts a change without a restart.
-    AgentStudio.TaskServer.Contracts.CentralClaimLoadThresholdDto? ClaimLoadThreshold = null);
+    CentralClaimLoadThresholdDto? ClaimLoadThreshold = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? RunId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<RunnerReconciliationAction>? ReconciliationActions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? RequiredCapabilities = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    PhysicalHostGrant? PhysicalGrant = null);
 
 /// <summary>
 /// Fenced handoff from a standalone runner after its CLI exits. This is a
@@ -290,13 +306,13 @@ public sealed record RemoteRunCompletionRequest(
     long? AuthorityEpoch = null,
     string? IdempotencyKey = null,
     IReadOnlyList<string>? GateItems = null,
-    AgentStudio.TaskServer.Contracts.ExecutionOutcomeDecision? OutcomeDecision = null,
+    ExecutionOutcomeDecision? OutcomeDecision = null,
     string? BaseSha = null,
     string? ImmutableResultRef = null,
     string? ArtifactManifestDigest = null,
     string? IntegrationBranch = null,
     string? NeedsInputMessage = null,
-    AgentStudio.TaskServer.Contracts.SessionContinuationLedgerEntry? SessionContinuation = null);
+    SessionContinuationLedgerEntry? SessionContinuation = null);
 
 public sealed record RemoteRunCompletionResponse(
     string TaskKey,
@@ -307,3 +323,40 @@ public sealed record RemoteRunCompletionResponse(
     string? ReviewAttemptId = null,
     string? ReviewSubjectId = null,
     string? FailureClassification = null);
+
+/// <summary>Thirty-second host snapshot piggybacked on the daemon claim poll.</summary>
+public sealed record HostTelemetrySample(
+    DateTime Timestamp,
+    double? CpuPercent,
+    double? Load1,
+    double? Load5,
+    double? Load15,
+    long? MemoryUsedBytes,
+    long? MemoryTotalBytes,
+    long? SwapInBytesPerSecond,
+    long? SwapOutBytesPerSecond,
+    double? CpuStealPercent,
+    double? IoWaitPercent,
+    int CpuCores,
+    int ActiveSlots,
+    string TaskServerConnectionStatus = "unknown",
+    DateTime? TaskServerConnectionObservedAt = null,
+    DateTime? TaskServerConnectionFailureStartedAt = null,
+    int TaskServerConnectionConsecutiveFailures = 0,
+    DateTime? TaskServerConnectionEscalatedAt = null,
+    string? TaskServerConnectionLastError = null,
+    DateTime? TaskServerConnectionLastRecoveredAt = null,
+    IReadOnlyList<HostFilesystemUsageDto>? Filesystems = null,
+    long? SwapUsedBytes = null,
+    long? SwapTotalBytes = null,
+    // AGT-4234: MemAvailable and the "some avg10" percentages of /proc/pressure.
+    long? MemoryAvailableBytes = null,
+    double? CpuPressureAvg10 = null,
+    double? MemoryPressureAvg10 = null,
+    double? IoPressureAvg10 = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    HostPlacementDto? Placement = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    long? NetworkReceiveBytesPerSecond = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    long? NetworkTransmitBytesPerSecond = null);

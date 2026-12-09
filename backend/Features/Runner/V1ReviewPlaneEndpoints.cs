@@ -300,7 +300,7 @@ public static class V1ReviewPlaneEndpoints
                 {
                     try
                     {
-                        telemetryStore.Append(runnerId, new AgentStudio.Clients.HostTelemetrySample(
+                        telemetryStore.Append(runnerId, new AgentStudio.TaskServer.Contracts.RunnerWire.HostTelemetrySample(
                             hostTelemetry.ObservedAt, hostTelemetry.CpuPercent,
                             hostTelemetry.Load1, hostTelemetry.Load5, hostTelemetry.Load15,
                             hostTelemetry.MemoryUsedBytes, hostTelemetry.MemoryTotalBytes,
@@ -1356,8 +1356,14 @@ public static class V1ReviewPlaneEndpoints
                     .Where(command => Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind))
                     .Select(command => command.Aspect)
                 ?? [], currentReview.Subject.Plan);
-            request = MonolithTransitionAdapter.ReviewMeasurements(
-                request, currentReview.Subject.Plan);
+            var acceptedReport = currentReview.Reports.FirstOrDefault(report => report.AuthorityStatus == AttemptWriteStatus.Accepted
+                && string.Equals(report.IdempotencyKey, request.IdempotencyKey, StringComparison.Ordinal));
+            request = MonolithTransitionAdapter.ReviewMeasurements(request, currentReview.Subject.Plan,
+                replayInfrastructureOutcome: acceptedReport is
+                {
+                    Outcome: ReviewTerminalOutcome.InfrastructureFailure,
+                    FailureClassification: Contract.ReviewRequiredTestPolicy.Incomplete,
+                });
             if (!string.Equals(request.Environment.ExecutorId, authoritativeLease.ExecutorId, StringComparison.Ordinal)
                 || !string.Equals(request.Environment.InstanceId, authoritativeLease.ClientId, StringComparison.Ordinal)
                 || !string.Equals(request.Environment.HostId, authoritativeLease.HostId, StringComparison.Ordinal)
@@ -1426,8 +1432,7 @@ public static class V1ReviewPlaneEndpoints
             request = ReviewReportRedaction.Redact(request);
             var reviewTask = FindTask(scanner, currentReview.TaskKey);
             var frozenPlan = currentReview.Subject.Plan;
-            var acceptedReplay = currentReview.Reports.Any(report => report.AuthorityStatus == AttemptWriteStatus.Accepted
-                && string.Equals(report.IdempotencyKey, request.IdempotencyKey, StringComparison.Ordinal));
+            var acceptedReplay = acceptedReport is not null;
             var priorReport = acceptedReplay && reviewTask is not null
                 ? RemoteReviewSettlementJournal.Read(reviewTask.FolderPath, attemptId).Entry
                 : null;

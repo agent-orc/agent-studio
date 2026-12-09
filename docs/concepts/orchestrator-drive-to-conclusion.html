@@ -4473,6 +4473,13 @@
           <td>The journal exceeded 512 KiB. The submitted payload was unavailable to identify the exact fields. Develop already included AGT-4826 and still allowed nested command tails to bypass compaction and invalid workspace hashes to inflate the fallback receipt.</td>
           <td>Regression fixtures settle with a compacted journal or reach terminal <code>ReviewInfra / ReviewReportOversize</code> and accept cleanup. The runner fixture removes the slot after one acknowledged report. The live attempt awaits deployment.</td>
         </tr>
+        <tr id="case-agt-4872-required-test-evidence-plan-skew">
+          <td>2026-12-09</td>
+          <td><code>AGT-4837</code>, <code>AGT-4846</code>, <code>AGT-4847</code>, <code>AGT-4860</code>, <code>AGT-4463</code><br><span class="small">required-test-evidence-plan-skew (fix <code>AGT-4872</code>)</span></td>
+          <td>Review workers stopped before preparation. The server settled the attempts as <code>ReviewInfra / RequiredTestEvidenceIncomplete</code>. Terminal at discovery: Escalated after two retries.</td>
+          <td>The new plan referenced <code>scripts/lint-repository.mjs</code>, absent from the older delivery trees. The worker returned <code>DeliveryPredatesReviewPlan</code>. Required-test settlement replaced the outcome and discarded the missing-file message.</td>
+          <td>Settlement keeps the plan-skew outcome and opens the existing preparation round. The review projection includes the worker's explanation. The operator re-reviews the affected cards after deployment.</td>
+        </tr>
         <tr id="case-agt-4877-backlog-revoke">
           <td>2026-12-09</td>
           <td><code>AGT-4871</code><br><span class="small">backlog-revoke (fix <code>AGT-4877</code>)</span></td>

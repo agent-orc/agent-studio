@@ -1,13 +1,10 @@
-namespace AgentStudio.Shared;
+namespace AgentStudio.TaskServer.Contracts.RunnerWire;
 
 /// <summary>
 /// Wire contract for the Runner → Server log-ingestion API (Step 6). A remote
 /// Runner ships the output lines it produced for a task to the server, which
-/// appends them to that task's durable <c>logs/cli-output.log</c> — the
-/// "Schreiben über die API" half of the distributed model. While a run is in
-/// progress the live view is still read locally (direct, fast); ingestion is
-/// what lets the server aggregate a remote Runner's output for history and
-/// cross-machine viewing.
+/// appends them to that task's durable <c>logs/cli-output.log</c> for history
+/// and cross-machine viewing.
 /// </summary>
 public sealed record LogIngestRequest(
     string TaskKey,
@@ -19,7 +16,10 @@ public sealed record LogIngestRequest(
     long? Fence = null,
     long? AuthorityEpoch = null,
     string? IdempotencyKey = null,
-    AgentStudio.TaskServer.Contracts.ResultPushReceipt? ResultPush = null);
+    ResultPushReceipt? ResultPush = null);
+
+/// <summary>One consolidated line of runner output.</summary>
+public sealed record CliOutputLine(DateTime Timestamp, string Stream, string Text);
 
 public sealed record LogIngestResponse(string TaskKey, int Appended, string? Message = null);
 
@@ -52,11 +52,6 @@ public sealed record ArtifactIngestResponse(
     string? CommitStatus = null,
     bool ResultDocumentGenerated = false,
     string? ResultDocumentStatus = null);
-
-public sealed record ArtifactTransferLimitsResponse(
-    long MaxRequestBodyBytes,
-    long MaxFileBytes,
-    long MaxTotalBytes);
 
 public sealed record ArtifactTransferIssue(
     string Path,

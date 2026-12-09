@@ -3092,7 +3092,12 @@ comparison before Quality Studio's verdict contract can decide a review.
   build-tests reading rule instead of re-parsing the report, so the Evidence
   tab and the projection can never disagree about what one report says. Served
   folded onto `TaskInfo.reviewProjection` on every task list/detail response
-  and standalone at `GET /api/tasks/{jobId}/review-projection`. The escalation
+  and standalone at `GET /api/tasks/{jobId}/review-projection`. A remote
+  attempt's `failureClassification` carries the grade's recorded classification
+  when present. Its `summary` gives the settled detail for review infrastructure
+  and pre-verification plan skew, including the worker's reason when recorded.
+  Older grade files without the summary field and local attempts return null
+  for that field. The escalation
   banner, Result header, and board chip all render off this one projection
   instead of each parsing their own subset of review artifacts - a remote-only
   review history (seven Remote Review rounds, zero local grade files) reads as
