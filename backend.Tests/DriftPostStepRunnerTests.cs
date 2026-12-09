@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,7 +13,7 @@ namespace AgentStudio.Tests;
 /// Locks the DRIFT-Nachtrag post-step coordinator: drift dimensions default
 /// OFF (no enabled step means no work, no CLI call, no report, no telemetry);
 /// an enabled LLM dimension routes its per-step model to the CLI seam, persists
-/// a Scheduled-trigger report through the existing <see cref="DriftReportStore"/>,
+/// a Scheduled-trigger report through the existing <see cref="ReportStore{DriftReport}"/>,
 /// and records a <see cref="StepKind.Drift"/> step with the CLI's token usage;
 /// and the deterministic code-pattern report maps onto a schema-valid
 /// <see cref="DriftReport"/>.
@@ -79,13 +80,13 @@ public sealed class DriftPostStepRunnerTests : IDisposable
             })
             .Build();
 
-    private DriftPostStepRunner BuildRunner(DriftReportStore driftStore, PipelineExecutionLog pipelineLog,
+    private DriftPostStepRunner BuildRunner(ReportStore<DriftReport> driftStore, PipelineExecutionLog pipelineLog,
         CliQuotaFallbackService? quotaFallback = null, CliQuotaCapsService? quotaCaps = null,
         QuotaService? quotaService = null) =>
         new(
             prompts: new RuntimePromptService(BuildConfig(), NullLogger<RuntimePromptService>.Instance),
             driftStore: driftStore,
-            analysisStore: new AnalysisReportStore(),
+            analysisStore: new ReportStore<AnalysisReport>(),
             adrCode: new AdrCodeDriftAnalysisService(),
             softwareArch: new SoftwareArchitectureDriftAnalysisService(),
             docsMarketing: new DocsMarketingDriftAnalysisService(),
@@ -114,7 +115,7 @@ public sealed class DriftPostStepRunnerTests : IDisposable
     [Fact]
     public async Task RunAsync_NoEnabledDriftSteps_DoesNoWork()
     {
-        var driftStore = new DriftReportStore();
+        var driftStore = new ReportStore<DriftReport>();
         var pipelineLog = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
         var runner = BuildRunner(driftStore, pipelineLog);
 
@@ -141,7 +142,7 @@ public sealed class DriftPostStepRunnerTests : IDisposable
     [Fact]
     public async Task RunAsync_EnabledLlmDimension_RoutesPerStepModel_PersistsScheduledReport_RecordsTelemetry()
     {
-        var driftStore = new DriftReportStore();
+        var driftStore = new ReportStore<DriftReport>();
         var pipelineLog = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
         var runner = BuildRunner(driftStore, pipelineLog);
 
@@ -178,7 +179,7 @@ public sealed class DriftPostStepRunnerTests : IDisposable
         //    (no manual button).
         var reports = driftStore.Snapshot(_workspace, Project);
         var report = Assert.Single(reports);
-        Assert.Equal(DriftReportTrigger.Scheduled, report.Trigger);
+        Assert.Equal(ReportTrigger.Scheduled, report.Trigger);
 
         // 3. Drift step telemetry recorded with the CLI token usage.
         var record = pipelineLog.Read(_jobFolder);
@@ -220,7 +221,7 @@ public sealed class DriftPostStepRunnerTests : IDisposable
         var quota = new QuotaService(NullLogger<QuotaService>.Instance, [], config, cache,
             clock: clock);
         var caps = new CliQuotaCapsService(NullLogger<CliQuotaCapsService>.Instance, config);
-        var runner = BuildRunner(new DriftReportStore(),
+        var runner = BuildRunner(new ReportStore<DriftReport>(),
             new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance),
             fallback, caps, quota);
         string? selectedCli = null;
@@ -267,17 +268,17 @@ public sealed class DriftPostStepRunnerTests : IDisposable
                         new CodePatternHit("backend/B.cs", 22, "File.Delete(...)", true, "deletes job folder directly"),
                         new CodePatternHit("backend/C.cs", 33, "api.Move(...)", false, "canonical"),
                     },
-                    OverallSeverity: DriftSeverity.High),
+                    OverallSeverity: ReportSeverity.High),
             },
             TotalDriftSites: 2);
 
         var report = DriftPostStepRunner.MapCodePatternReport(
-            cp, Project, "0120260602120000000abcdef12", DateTime.UtcNow, DriftReportTrigger.Scheduled);
+            cp, Project, "0120260602120000000abcdef12", DateTime.UtcNow, ReportTrigger.Scheduled);
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
-        Assert.Equal(DriftReportTrigger.Scheduled, report.Trigger);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
+        Assert.Equal(ReportTrigger.Scheduled, report.Trigger);
         Assert.NotNull(report.Producer);
-        Assert.Equal(DriftReportProducerKind.Scheduled, report.Producer!.Kind);
+        Assert.Equal(ReportProducerKind.Scheduled, report.Producer!.Kind);
 
         var dim = Assert.Single(report.Dimensions);
         Assert.Equal(DriftDimensionType.Process, dim.Type);
@@ -302,9 +303,9 @@ public sealed class DriftPostStepRunnerTests : IDisposable
             TotalDriftSites: 0);
 
         var report = DriftPostStepRunner.MapCodePatternReport(
-            cp, Project, "0120260602120000000abcdef99", DateTime.UtcNow, DriftReportTrigger.Scheduled);
+            cp, Project, "0120260602120000000abcdef99", DateTime.UtcNow, ReportTrigger.Scheduled);
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal(100, report.OverallScore);
         Assert.Equal(DriftScoreBand.Healthy, report.ScoreBand);
         var dim = Assert.Single(report.Dimensions);

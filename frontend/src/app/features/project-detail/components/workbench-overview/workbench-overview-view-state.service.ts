@@ -1,6 +1,7 @@
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import type { WorkbenchOverviewItem } from '../../../../models/project-docs.model';
-import { routeSegmentOf, withRouteSegment } from '../../../../services/url-hash.util';
+import { replaceStudioRouteQuery } from '../../../studio-shell/services/studio-route';
+import { overviewRouteQuery } from '../../state/document-overview-route';
 import { NowTickService } from '../../../../services/now-tick.service';
 
 export type WorkbenchSortKey =
@@ -265,9 +266,7 @@ export class WorkbenchOverviewViewStateService {
   }
 
   private writeRouteState(state: WorkbenchOverviewViewState): void {
-    if (!globalThis.location || !globalThis.history) return;
-    const route = routeSegmentOf(globalThis.location.hash);
-    if (!route || !route.split('?', 1)[0].endsWith('/workbenches')) return;
+    if (!overviewRouteQuery()) return;
     const query = new URLSearchParams();
     if (state.query.trim()) query.set('q', state.query.trim());
     if (state.reviewFilter !== 'all') query.set('review', state.reviewFilter);
@@ -277,28 +276,13 @@ export class WorkbenchOverviewViewStateService {
       query.set('sort', state.sortKey);
       query.set('dir', state.direction);
     }
-    const path = route.split('?', 1)[0];
-    const packed = query.toString();
-    const target = withRouteSegment(
-      globalThis.location.hash,
-      packed ? `${path}?dossier=${encodeURIComponent(packed)}` : path,
-    );
-    if (target === globalThis.location.hash) return;
-    globalThis.history.replaceState(
-      null,
-      '',
-      globalThis.location.pathname + globalThis.location.search + target,
-    );
+    replaceStudioRouteQuery({ dossier: query.toString() || null });
   }
 }
 
 function readRouteState(hash: string): { present: boolean; state: WorkbenchOverviewViewState } | null {
-  const route = routeSegmentOf(hash);
-  if (!route) return null;
-  const queryIndex = route.indexOf('?');
-  const path = queryIndex >= 0 ? route.slice(0, queryIndex) : route;
-  if (!path.endsWith('/workbenches')) return null;
-  const query = new URLSearchParams(queryIndex >= 0 ? route.slice(queryIndex + 1) : '');
+  const query = overviewRouteQuery(hash);
+  if (!query) return null;
   const packed = query.get('dossier');
   const view = new URLSearchParams(packed ?? '');
   const present = packed !== null;

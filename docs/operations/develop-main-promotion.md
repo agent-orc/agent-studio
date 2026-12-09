@@ -39,9 +39,8 @@ next train. A concurrent `main` update is safe only when the current `main`
 remains an ancestor of the candidate. The command never force-pushes, and the
 atomic non-force push closes the race after the final fetch. A red or incomplete
 gate has no override. A blocked run removes the temporary worktree while the
-durable evidence directory remains. If tag creation succeeded before an atomic
-push failure, its local ref may remain in the operator checkout and should be
-removed before retrying the same marker.
+durable evidence directory remains. A failed attempt can leave local annotated
+tags. Verify their remote state before retrying with the same tag names.
 
 The promotion full gate runs `tools-contract` before the build and writes
 `tools-contract.json` in the gate evidence directory. Every declared studio-op
@@ -53,6 +52,58 @@ For a trusted Linux runner and gate that can share a directory, set
 receipt only when the candidate SHA, Node command, toolchain, environment and
 input digest match. A cache miss or incomplete receipt triggers a fresh run.
 CI runs the check on the tagged candidate and uploads its receipt.
+
+## Release Git authority
+
+The train reads from `PROMOTION_GIT_URL` using anonymous HTTPS. It defaults to
+`https://github.com/agent-orc/agent-studio.git`. Use the same explicit repository
+for the initial fetch, final branch refresh, tag collision check and remote
+verification. `--remote` selects the local tracking ref namespace. The checkout
+can retain its existing Git remote configuration during the cutover.
+
+For execution, set `PROMOTION_APP_TOKEN_COMMAND` to an absolute executable path
+on the central release controller. The Git helper calls it with the explicit
+HTTPS repository URL and `contents` or `workflows`. It returns one short-lived
+installation token on stdout. The helper supplies authentication to the single
+Git transport process and revokes the token when the process exits. Preview
+and failed gates do not mint a write token. Release reads use a fresh Git
+directory and ignore checkout remote URLs, Git credential helpers and SSH
+configuration.
+
+The repository provides the [central issuer](../../scripts/release/PromotionAppToken/Program.cs).
+Publish it from the trusted release tools checkout:
+
+```sh
+promotion_issuer_dir=$(mktemp -d)
+dotnet publish scripts/release/PromotionAppToken/PromotionAppToken.csproj -c Release -o "$promotion_issuer_dir"
+```
+
+The issuer needs the .NET 10 runtime. The service launcher binds
+`PROMOTION_APP_REPOSITORY` to the product repository,
+sets the numeric `PROMOTION_APP_ID` and `PROMOTION_APP_INSTALLATION_ID`, and
+supplies `PROMOTION_APP_KEY_FILE` from the central service's protected secret
+mount. Use a central release service identity to run the issuer. Restrict its
+key and invocation to the trusted release controller, outside the general
+runner accounts. The issuer verifies the repository's installation and limits
+the token to that repository with Metadata read and Contents write by default.
+For a promotion, the Git helper checks that the gated candidate is already on
+protected `develop` and fast-forwards the current `main` tip. If that commit
+range touches `.github/workflows`, the helper requests Workflows write for the
+atomic push. The push requires the same `main` tip used to inspect the range.
+Workflow deliveries receive their human review through the
+[protected integration path](setup/github-app.md#protected-repository-publication-sm-10)
+before they reach `develop`.
+
+Set `PROMOTION_TAG_SIGNING_KEY` to an absolute path to the platform's SSH
+signing key and `PROMOTION_TAG_ALLOWED_SIGNERS_FILE` to an absolute path to
+the trusted signer list in OpenSSH allowed-signers format. The promotion train
+signs the release marker and version tag after the gate. The push helper verifies
+the named tag objects and their signatures before requesting a token. The
+Release workflow verifies the pushed version tag with the repository variable
+`PROMOTION_TAG_ALLOWED_SIGNERS`, which contains the same public allowlist.
+
+Apply and rehearse the [protected repository rules](setup/github-app.md#protected-repository-publication-sm-10)
+before replacing the deploy key.
 
 ## Operator checklist
 
@@ -101,14 +152,18 @@ CI runs the check on the tagged candidate and uploads its receipt.
    `PROMOTION_TAGGER_EMAIL` defaults to
    `promotion@agent-studio.invalid`.
 
+   Add `--version-tag vX.Y.Z` for a version release. The tag must match the pinned
+   candidate's `VERSION` and is created in the same atomic push as `main` and the
+   promotion marker.
+
    Add `--release-dir <directory>` when this train also feeds a deploy. The
    package then lands in `<directory>/<candidate sha>/`; see
    [One-gate deploy package](#one-gate-deploy-package).
 
 6. Verify `promotion-record.json` says `status=promoted`, `gate=passed` or `gate=reused`, and
-   `atomicPush=true`. Verify the remote `main` and peeled tag resolve to the
-   recorded `candidateSha`. With `--release-dir`, also verify
-   `releasePackage.status=written`.
+   `atomicPush=true`. Verify the remote `main` and each peeled tag resolve to
+   the recorded `candidateSha`. Review the tag object IDs in `remote-refs.tsv`.
+   With `--release-dir`, also verify `releasePackage.status=written`.
 7. Pass `--project <name>` on the `--execute` run (an Agent Studio project
    name, e.g. `Agent Studio`) so the atomic push step also requests branch
    reclaim - see "Branch reclaim after promotion" below. Omitting it only
@@ -385,9 +440,12 @@ logged as a warning in `promotion.log`; restore the recorded values from
 
 ## Release marker and evidence
 
-The annotated `release/<UTC timestamp>` tag is a promotion marker. It is not a
-`stable/*` freeze and does not trigger the `vX.Y.Z` asset workflow. A stable
-claim still requires the separate stable-freeze evidence described in
+The signed `release/<UTC timestamp>` tag records promotion. An explicitly
+requested `--version-tag vX.Y.Z` also triggers the existing [Release workflow](../../.github/workflows/release.yml).
+The workflow verifies the platform tag signature and `VERSION`. It publishes
+with its per-job GitHub credential after the security posture report and the
+installation smokes complete. A stable claim requires the separate stable-freeze
+evidence described in
 [release semantics](../concepts/release-semantics.md) and
 [the Stable release contract](./stable-release-contract.md).
 
@@ -395,7 +453,8 @@ By default the command writes evidence beneath Git's local
 `promotion-results` path. Set `PROMOTION_EVIDENCE_DIR` or pass
 `--evidence-dir` to use an operator-owned durable location. The record includes
 the start `develop`, previous `main`, exact candidate, required ancestor,
-gate-script blob, gate result, tag, atomic-push result, and the gate capacity
+gate-script blob, gate result, promotion marker, optional `versionTag` (empty
+when omitted), atomic-push result, and the gate capacity
 window evidence described above. Logs include the full
 gate output, tag creation output, and remote push response. A tag or push
 failure after a passed gate writes `status=blocked-tag` or
@@ -556,11 +615,20 @@ long updates cannot overlap:
 * * * * * flock -n /var/lock/agent-studio-main-deploy.lock env ATP_RESTART_TRIGGER=main-advance ATP_WORKSPACE=/srv/agent-taskboard-workspace ATP_STABLE_CHECKOUT=/srv/agent-taskboard-stable ATP_UPDATE_SCRIPT=/srv/agent-taskboard-dev/scripts/update-stable.sh /srv/agent-taskboard-dev/scripts/supervisor/restart-stable-after-batch.sh >>/var/log/agent-studio-main-deploy.log 2>&1
 ```
 
+Set `ATP_STABLE_READ_URL` for both the watcher and updater when using a
+non-default source. The default is the product's public GitHub HTTPS URL,
+with no GitHub credential. A `file:///` URL can identify a trusted local
+read mirror in installations that already provide one. The watcher, updater
+and checkout-based Update Service share the release Git helper. Set
+`ATP_RELEASE_GIT_SCRIPT` to its absolute path for a copied updater or for
+Update Service bootstrap before Stable has this helper in its checkout.
+
 The tick is a no-op while Stable already matches remote `main`. When `main`
 moves, it still requires runner-idle state and the existing bounded merge-gate
-drain before invoking the updater. If Stable remains behind after a successful
-update or a transient remote check fails, the structured restart log names the
-condition and a later cron tick retries. The watcher never changes task state.
+drain before invoking the updater with the observed full SHA. If the updater's
+fetch sees a different SHA, it defers before stopping Stable. A later cron tick
+retries when Stable is still behind or a remote check failed. The watcher logs
+these conditions and never changes task state.
 
 ## Failure and recovery
 
@@ -575,10 +643,18 @@ condition and a later cron tick retries. The watcher never changes task state.
 - Candidate-ancestry or gate failure: inspect the evidence, converge the branch
   if needed, fetch the new tips, and start a new run. A `develop` advance alone
   does not invalidate a gated candidate.
-- Atomic push failure: remote `main` and the release marker remain unchanged.
-  The record reports `status=blocked-push`, `gate=passed`, and the push error.
-  Fix credentials or branch policy, remove the unpushed local marker if it is
-  still present, then rerun from fresh refs.
+- An unsuccessful push gets one retry with a fresh App token when the read
+  source confirms that the prior main and absent tags still match. If the
+  second attempt also fails with that same remote state, the record reports
+  `blocked-push` and includes the push errors. Check App coverage and branch
+  rules, then clear any confirmed unpushed local tags or select a new marker.
+- If the push lost its acknowledgement, the train accepts the result only when
+  remote main, the exact annotated tag objects and their peeled commits match
+  the candidate. Otherwise `push-outcome-unknown` with `atomicPush=null` or
+  `pushed-verification-failed` with `atomicPush=true` requires inspection of
+  `remote-refs.tsv` before another attempt. The train holds deployment handoffs
+  until verification succeeds. `blocked-remote-read` identifies an unavailable
+  tag collision check or final pre-push branch refresh.
 - Annotated tag failure: remote `main` and the release marker remain unchanged.
   The record reports `status=blocked-tag`, `gate=passed`, and the tag error.
   Correct the configured tagger identity or local repository problem, then

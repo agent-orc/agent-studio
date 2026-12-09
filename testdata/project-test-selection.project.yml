@@ -21,6 +21,7 @@ commands:
     - node scripts/check-public-docs.mjs
   lint:
     - bash scripts/npm-frontend.sh run lint
+    - node scripts/lint-repository.mjs
 testSuites:
   # Base suites run in full routine windows. Affected windows use the suites
   # selected by testSelection. Together the base suites must finish
@@ -82,6 +83,15 @@ testSuites:
     category: routine
     expectedDurationSeconds: 360
     command: bash scripts/npm-frontend.sh run test:ci
+  # Readers of the Studio checkout's execution definition. Selected by merge-window-checks.json.
+  - id: backend-project-definition
+    category: merge-window
+    expectedDurationSeconds: 30
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "(Category!=MachineBound)&(FullyQualifiedName~GateHostMemoryTests|FullyQualifiedName~GeneratedTestProjectMapTests|FullyQualifiedName~ProjectExecutionStageTests|FullyQualifiedName~ProjectPreparationTests|FullyQualifiedName~ProjectDefinitionSchemaTwoTests|FullyQualifiedName~ProjectEnvironmentServiceTests|FullyQualifiedName~ReleaseCandidateGateTests|FullyQualifiedName~ProjectTestSelectionGuardTests|FullyQualifiedName~VerifyCommandPlannerTests)"
+  - id: runner-project-definition
+    category: merge-window
+    expectedDurationSeconds: 20
+    command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter "(Category!=MachineBound)&FullyQualifiedName~CoverageRunTests"
   # Writes coverage/frontend/lcov.info for the scheduled coverage run (AGT-3074).
   - id: frontend-coverage
     category: release
@@ -124,6 +134,9 @@ testSelection:
     build: [2]
     lint: [0]
     prepare: [bash scripts/npm-frontend.sh ci --prefer-offline]
+  - paths: [scripts/lint-repository.mjs]
+    suites: [tools-contract]
+    lint: [1]
   - paths: [backend/, backend.Tests/, backend.Isolated.Tests/]
     suites: [backend-routine, backend-isolated-routine]
     build: [0, 1]
@@ -214,6 +227,10 @@ stages:
   - id: frontend-lint
     kind: lint
     command: bash scripts/npm-frontend.sh run lint
+    memory: 2 GiB
+  - id: repository-lint
+    kind: lint
+    command: node scripts/lint-repository.mjs
     memory: 1 GiB
 cachePaths:
   - frontend/node_modules

@@ -99,8 +99,3 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
-
-/** Reset state for unit tests. */
-export function _resetHighlightForTests(): void {
-  hljsPromise = null;
-}

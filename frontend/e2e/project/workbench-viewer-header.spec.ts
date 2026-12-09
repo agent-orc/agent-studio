@@ -293,6 +293,9 @@ async function installMocks(
     }),
   );
   await page.route('**/api/crash-recovery/pending**', (route) => json(route, { pending: [] }));
+  await page.route('**/api/product-state**', (route) =>
+    json(route, { documents: [], cards: [], paths: [], environments: [], releases: [] }),
+  );
   await page.route('**/api/tasks/archive**', (route) =>
     json(route, {
       items: [],
@@ -676,10 +679,10 @@ test('direct dossier route settles without a persistent loading surface', async 
   await page.addStyleTag({
     content: '[data-testid="offline-banner"] { display: none !important; }',
   });
-  await expect(page).toHaveURL(
-    /#\/projects\/viewer-header-evidence\/workbenches\/compact-viewer-header(?:&|$)/,
-  );
   await expectViewerSettled(page);
+  await expect(page).toHaveURL(
+    /#\/projects\/(?:project-)?viewer-header-evidence\/workbenches\/compact-viewer-header(?:&|$)/i,
+  );
   await setTheme(page, 'dark');
   await page.screenshot({
     path: evidencePath(testInfo, 'dossier-direct-entry-settled-dark--mocked.png'),

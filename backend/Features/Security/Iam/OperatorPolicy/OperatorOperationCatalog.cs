@@ -65,6 +65,7 @@ public static class OperatorOperationIds
     public const string DossierSet = "dossier.set";
     /// <summary>AGT-4761: move a Dossier's status with a reason; archiving is routine, like a card archive.</summary>
     public const string DossierMove = "dossier.move";
+    public const string DossierDecision = "dossier.decision";
     public const string ServiceRestart = "service.restart";
     public const string HostDrain = "host.drain";
     public const string HostResume = "host.resume";
@@ -98,6 +99,7 @@ public static class OperatorOperationIds
     public const string CatalogueChange = "catalogue.change";
     public const string DeployBlockerOverride = "deploy.blocker-override";
     public const string PostMergeStopLift = "post-merge.stop-lift";
+    public const string PersonaChangeRequest = "persona.change-request";
     public const string PersonaItemPublish = "persona.item.publish";
     public const string PersonaReportPublish = "persona.report.publish";
     public const string PersonaProposalDraft = "persona.proposal.draft";
@@ -212,6 +214,8 @@ public static class OperatorOperationCatalog
         new(OperatorOperationIds.DossierPublish, OperatorTier.T1, OperatorScopeKinds.Project, "Publish a Dossier page"),
         new(OperatorOperationIds.DossierSet, OperatorTier.T1, OperatorScopeKinds.Project,
             "Set a Dossier's kind, area, tags, title or summary"),
+        new(OperatorOperationIds.DossierDecision, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Edit or confirm a decision in a document"),
         new(OperatorOperationIds.DossierMove, OperatorTier.T1, OperatorScopeKinds.Project,
             "Move a Dossier's status with a written reason, archiving included"),
         new(OperatorOperationIds.ServiceRestart, OperatorTier.T1, OperatorScopeKinds.Host, "Restart an allowlisted service"),
@@ -230,6 +234,7 @@ public static class OperatorOperationCatalog
         new(OperatorOperationIds.ProductionPromote, OperatorTier.T1, OperatorScopeKinds.Environment,
             "Promote a commit with full gate evidence"),
         new(OperatorOperationIds.RouteRequestApply, OperatorTier.T2, OperatorScopeKinds.Project, "Confirm one scoped route operation"),
+        new(OperatorOperationIds.PersonaChangeRequest, OperatorTier.T2, OperatorScopeKinds.Workspace, "Confirm a persona change"),
         new(OperatorOperationIds.RunnerCapacityTrial, OperatorTier.T2, OperatorScopeKinds.Project, "Confirm a runner capacity trial"),
         new(OperatorOperationIds.ProjectTestingSet, OperatorTier.T2, OperatorScopeKinds.Project, "Set the testing strategy"),
         new(OperatorOperationIds.SecretsChange, OperatorTier.T2, OperatorScopeKinds.Project, "Change secrets"),
@@ -314,6 +319,7 @@ public static class OperatorOperationCatalog
         new("POST", "/api/projects/{}/dossiers", OperatorOperationIds.DossierCreate),
         new("PUT", "/api/projects/{}/dossiers/{}/page", OperatorOperationIds.DossierPublish),
         new("PUT", "/api/projects/{}/dossiers/{}/fields", OperatorOperationIds.DossierSet),
+        new("POST", "/api/projects/{}/dossiers/{}/decisions", OperatorOperationIds.DossierDecision),
         new("POST", "/api/projects/{}/dossiers/{}/move", OperatorOperationIds.DossierMove),
         new("POST", "/api/hosts/{}/certificates", OperatorOperationIds.HostCertificateIssue),
         new("POST", "/api/hosts/{}/certificates/{}/revoke", OperatorOperationIds.HostCertificateRevoke),
@@ -340,6 +346,7 @@ public static class OperatorOperationCatalog
             OperatorRouteRefinement.GateEvidence),
         new("POST", "/api/projects/{}/deploy/releases/{}/deployments", OperatorOperationIds.StageDeploy,
             OperatorRouteRefinement.ReleaseDeployment),
+        new("POST", "/api/workspaces/{}/personas/{}/change-requests", OperatorOperationIds.PersonaChangeRequest),
         new("POST", "/api/workspaces/{}/personas/{}/operations/{}", OperatorOperationIds.PersonaItemPublish,
             OperatorRouteRefinement.PersonaOperation),
 

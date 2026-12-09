@@ -2167,7 +2167,11 @@ export class App implements OnInit, OnDestroy {
   onOpenProjectSettingsFromUsage(name: string): void {
     if (!name) return;
     this.workspaceOverlays.close();
-    this.openProjectShell(name, 'settings');
+    if (this.featureFlags.vsCodeLayout()) {
+      this.studioTabState.open({ kind: 'hub', projectName: name, section: 'settings' });
+    } else {
+      this.openProjectShell(name, 'settings');
+    }
   }
 
   /**
@@ -2176,10 +2180,13 @@ export class App implements OnInit, OnDestroy {
    * shell keeps `selectedJob` + the URL query the single owner of detail
    * navigation rather than letting a leaf component drive it.
    */
-  onOpenTaskFromSession(ref: { jobId: string; watchPath: string }): void {
+  onOpenTaskFromSession(ref: { jobId: string; watchPath: string; projectId?: string }): void {
     this.workspaceOverlays.close();
-    if (!ref?.jobId || !ref?.watchPath) return;
-    this.jobService.getDetail(ref.jobId, ref.watchPath).subscribe({
+    if (!ref?.jobId || !(ref.watchPath || ref.projectId)) return;
+    const detail = ref.projectId
+      ? this.jobService.getDetailByProject(ref.jobId, ref.projectId)
+      : this.jobService.getDetail(ref.jobId, ref.watchPath);
+    detail.subscribe({
       next: (detail) => this.jobSelection.selectResolvedDetail(detail, 'push'),
       error: () => {
         /* keep the user where they were */

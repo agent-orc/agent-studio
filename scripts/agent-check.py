@@ -40,6 +40,7 @@ CLASS_DECLARATION = r"^[ \t]*(?:(?:public|internal|sealed|static|abstract|partia
 GUARD_FILTER = "FullyQualifiedName~.Architecture.|Category=Guard"
 TEST_FILTER = "Category!=MachineBound"
 NPM = ["bash", "scripts/npm-frontend.sh", "run"]
+REPOSITORY_LINT = ["node", "scripts/lint-repository.mjs"]
 CHECKS = {
     "build": (1800, ["dotnet", "build", "agent-taskboard.sln", "--no-restore"]),
     "release-build": (1800, ["bash", "scripts/check-release-build.sh"]),
@@ -153,6 +154,8 @@ def check_commands(args):
         return 1800, [command]
     if args.check == "docs":
         return 300, [
+            ["node", "--test", "scripts/check-doc-index.test.mjs"],
+            ["node", "scripts/check-doc-index.mjs"],
             ["node", "--test", "scripts/check-public-docs.test.mjs"],
             ["node", "scripts/check-public-docs.mjs", "--verify-install-urls"],
         ]
@@ -573,7 +576,9 @@ def run_author(request, results, flight, output_lock):
     details = []
     code = 1
     timed_out = False
-    budget = host_timeout(1800 + 300 * (len(request["tests"]) + len(guard_projects())) + CHECKS["frontend-lint"][0])
+    budget = host_timeout(
+        1800 + 300 * (len(request["tests"]) + len(guard_projects()) + 1) + CHECKS["frontend-lint"][0]
+    )
     deadline = started + budget
     receipt = {"inputFingerprint": request["fingerprint"], "steps": steps}
     with (
@@ -607,6 +612,7 @@ def run_author(request, results, flight, output_lock):
                 ]
                 checks.append(("test", command, reports))
             checks.append(("lint", CHECKS["frontend-lint"][1], None))
+            checks.append(("repository-lint", REPOSITORY_LINT, None))
             build_failed = False
             # If this worker is killed or inputs drift during the check, the
             # next verification must replace potentially mixed build outputs.

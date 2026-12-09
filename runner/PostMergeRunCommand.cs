@@ -93,9 +93,15 @@ public sealed class PostMergeRunCommand
         TextWriter error, CancellationToken ct)
     {
         PostMergeRunOptions options;
-        try { options = PostMergeRunOptions.Parse(args,
-            Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
-                .ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value)); }
+        try
+        {
+            var environment = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+                .ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value);
+            options = PostMergeRunOptions.Parse(args, environment);
+            if (!options.DryRun)
+                RepositoryCredentialRouting.ConfigureScheduled(environment.GetValueOrDefault("RUNNER_STATE_DIR"),
+                    environment.GetValueOrDefault("RUNNER_ROLE"));
+        }
         catch (ArgumentException ex) { error.WriteLine(ex.Message); return 2; }
         using var http = new HttpClient { BaseAddress = new Uri(options.ServerUrl.TrimEnd('/') + "/"),
             Timeout = TimeSpan.FromMinutes(2) };
@@ -189,6 +195,7 @@ public sealed class PostMergeRunCommand
             }
             if (_options.RepositoryUrl is { } repository)
             {
+                repository = RepositoryCredentialRouting.RepositoryUrl(repository);
                 var remote = await Git(ct, "remote", "get-url", _options.Remote);
                 var configured = remote.Success
                     ? await Git(ct, "remote", "set-url", _options.Remote, repository)
@@ -215,11 +222,12 @@ public sealed class PostMergeRunCommand
         // The gate transport already authenticated and materialized the pinned commit.
         var fetch = readOnlyObservation
             ? await Git(ct, "fetch", "--quiet", "--no-write-fetch-head", "--no-tags",
-                "--no-auto-maintenance", "--no-recurse-submodules", _options.RepositoryUrl!,
+                "--no-auto-maintenance", "--no-recurse-submodules", RepositoryCredentialRouting.RepositoryUrl(_options.RepositoryUrl!),
                 $"+{_options.Branch}:{ObservationRef}")
             : _options.GateExecution && _options.PinnedTipSha is { } pinned
                 ? await Git(ct, "update-ref", "FETCH_HEAD", pinned)
-                : await Git(ct, "fetch", "--quiet", _options.Remote, _options.PinnedTipSha ?? _options.Branch);
+                : await RepositoryCredentialRouting.FetchScheduledAsync(_options.Checkout, _options.Remote,
+                    _options.PinnedTipSha ?? _options.Branch, ct);
         if (!fetch.Success) throw new IOException(fetch.StdErr);
         var resolved = await Git(ct, "rev-parse", "--verify", fetchedRef + "^{commit}");
         if (!resolved.Success) throw new IOException(resolved.StdErr);
@@ -324,16 +332,12 @@ public sealed class PostMergeRunCommand
             // may revert a file, but its earlier affected tests still belong
             // to this window's union.
             foreach (var merge in merges)
-            {
-                var diff = await Git(ct, "diff", "--name-only", merge.Sha + "^", merge.Sha);
-                if (!diff.Success) throw new IOException(diff.StdErr);
-                changed.AddRange(diff.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries));
-            }
+                changed.AddRange(await IntegrationPaths(merge.Sha, ct));
             changed = changed.Distinct(StringComparer.Ordinal).ToList();
         }
-        var commands = PostMergeRunPlan.Build(definition, _options.Mode, changed, state.WindowSuites);
-        var selection = ProjectTestSelectionPolicy.Select(definition, changed,
-            _options.Mode == "nightly" || state.WindowSuites == PostMergeWindowSuiteModes.Routine);
+        var checks = _options.Mode == "window" && state.WindowSuites != PostMergeWindowSuiteModes.Routine
+            ? PostMergeRunPlan.ReadChecks(_options.Checkout, definition, changed) : [];
+        var (commands, selection) = PostMergeRunPlan.Plan(definition, _options.Mode, changed, state.WindowSuites, checks);
         var opened = merges.Count == 0 ? (DateTimeOffset?)null : merges.Min(merge => merge.At);
         bool MayShard(ProjectTestSuite? suite, string command) => _options.Mode == "nightly" && suite is not null
             && freeSlots > 1 && command.Contains("dotnet test ", StringComparison.Ordinal)
@@ -348,7 +352,7 @@ public sealed class PostMergeRunCommand
         {
             ExecutionHost = _hostOptions?.Hostname ?? Environment.MachineName,
             ExecutionPlane = _options.GateExecution ? "gate" : "run",
-            SuiteSelection = new(selection.Suites, selection.OmittedSuites, selection.Reasons),
+            SuiteSelection = selection,
             Envelope = await EnvelopeAsync(definition, commands, PostMergeEnvelopeProbe.ShardPlan(planned),
                 host.LoadPerCore, null, ct),
         };
@@ -1016,6 +1020,15 @@ public sealed class PostMergeRunCommand
         return listed.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries);
     }
 
+    private async Task<string[]> IntegrationPaths(string sha, CancellationToken ct)
+    {
+        var diff = await Git(ct, "diff-tree", "--root", "--first-parent", "-m", "-r",
+            "--no-commit-id", "--name-only", "--no-renames", "-z", sha);
+        if (!diff.Success) throw new IOException(diff.StdErr);
+        // The capture adds a newline after Git's final NUL separator.
+        return diff.StdOut.Split('\0').SkipLast(1).ToArray();
+    }
+
     private async Task<PostMergeFailureEvidence> AttributeFailureAsync(PostMergeProjectState state,
         ProjectExecutionDefinition definition, string tip,
         IReadOnlyList<PostMergeCommandVerdict> verdicts, PostMergeTestLedger ledger, CancellationToken ct)
@@ -1055,9 +1068,7 @@ public sealed class PostMergeRunCommand
         var candidates = new List<(string Sha, IReadOnlyList<string> Paths)>();
         foreach (var commit in commits)
         {
-            var diff = await Git(ct, "diff", "--name-only", commit + "^", commit);
-            if (!diff.Success) throw new IOException(diff.StdErr);
-            var paths = diff.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            var paths = await IntegrationPaths(commit, ct);
             pathsByCommit[commit] = paths;
             if (projectMap.CouldAffect(definition, paths, failed.Command))
                 candidates.Add((commit, paths));

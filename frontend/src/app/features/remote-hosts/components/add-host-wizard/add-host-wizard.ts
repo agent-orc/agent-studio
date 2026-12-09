@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, computed, inject, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ChatComponent } from 'coding-agent-chat/composer';
 import type { ChatMessage, ChatSubmitEvent } from 'coding-agent-chat/core';
@@ -7,10 +7,7 @@ import { ProviderAuthStatusService } from '../../services/provider-auth-status.s
 import { RunHostEnrollmentComponent } from '../run-host-enrollment/run-host-enrollment';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 
-export interface ProvisionedHostDraft {
-  name: string;
-  address: string;
-}
+import type { RemoteHost } from '../../models/remote-host.model';
 
 interface WizardStep {
   label: string;
@@ -37,7 +34,12 @@ const STEPS: readonly WizardStep[] = [
 })
 export class AddHostWizardComponent implements OnDestroy {
   readonly cancelled = output<void>();
-  readonly completed = output<ProvisionedHostDraft>();
+  readonly completed = output<void>();
+  readonly attachCoding = output<RemoteHost>();
+  readonly networked = input(false);
+  readonly attachmentHosts = input<readonly RemoteHost[]>([]);
+  readonly selectedObservedId = signal('');
+  readonly observedHost = computed(() => this.attachmentHosts().find(host => host.id === this.selectedObservedId()));
   /** F4: a run host code was issued; the host appears after its first claim. */
   readonly runHostEnrolled = output<void>();
   readonly kind = signal<'execution' | 'deploy'>('execution');
@@ -80,7 +82,7 @@ export class AddHostWizardComponent implements OnDestroy {
   next(): void {
     if (!this.canContinue()) return;
     if (this.step() === STEPS.length - 1) {
-      this.completed.emit({ name: this.name(), address: this.address() });
+      this.completed.emit();
       return;
     }
     this.step.update((value) => value + 1);
@@ -111,7 +113,7 @@ export class AddHostWizardComponent implements OnDestroy {
   provisionProviderAuth(): void {
     const secret = this.providerAuthSecret();
     const sshTarget = this.address().trim().replace(/^ssh:\/\//i, '');
-    if (!sshTarget || secret.length < 16 || this.providerAuthPhase() === 'provisioning') return;
+    if (this.networked() || !sshTarget || secret.length < 16 || this.providerAuthPhase() === 'provisioning') return;
     const existingCredential = this.providerAuth.statuses().find(status =>
       status.provider === 'claude'
       && status.aliases.some(alias => alias.toLowerCase() === this.name().trim().toLowerCase()));

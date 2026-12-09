@@ -73,10 +73,6 @@ export function laneSortStrategyMeta(strategy: string | null | undefined): LaneS
   return META['lane-entry'];
 }
 
-export function isManualStrategy(strategy: string | null | undefined): boolean {
-  return strategy === 'manual';
-}
-
 /**
  * Strategies under which drag-reorder is allowed. `manual` reorders the whole
  * lane; `lane-entry` lets a drag pin individual cards while the rest flow by

@@ -7,6 +7,8 @@ using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Xunit;
 
+using VersionedArtifactIngestRequest = AgentStudio.TaskServer.Contracts.ArtifactIngestRequest;
+
 namespace AgentRunner.Tests;
 
 public sealed class DurableHandoffRecoveryTests : IDisposable
@@ -959,7 +961,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         public int StoredArtifactCount => _storedArtifactKeys.Count;
         public int PartialReportCalls { get; private set; }
         public EventIngestRequest? LastPartialReport { get; private set; }
-        public AgentStudio.TaskServer.Contracts.ArtifactIngestRequest? LastArtifact { get; private set; }
+        public VersionedArtifactIngestRequest? LastArtifact { get; private set; }
         public int EventCalls { get; private set; }
         public List<ResultPushReceipt> ResultPushEvents { get; } = [];
         public int ResultPushEventsAfterCompletion { get; private set; }
@@ -1081,7 +1083,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
                 if (CompletionCalls > 0) ArtifactCallsAfterCompletion++;
                 var body = await request.Content!.ReadAsStringAsync(cancellationToken);
                 var artifact = JsonSerializer.Deserialize<
-                    AgentStudio.TaskServer.Contracts.ArtifactIngestRequest>(
+                    VersionedArtifactIngestRequest>(
                     body,
                     WebJson)!;
                 LastArtifact = artifact;

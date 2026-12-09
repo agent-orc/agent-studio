@@ -1,0 +1,52 @@
+:host { display: block; min-width: 0; overflow: auto; }
+.decision-register { padding: var(--studio-spacing-4); color: var(--studio-fg); }
+.decision-register h2, .decision-register h3, .decision-register h4 { margin: 0; }
+.decision-register h4 { font-size: var(--studio-compat-type-16); }
+.decision-register p { margin: 0; overflow-wrap: anywhere; }
+.decision-register__bar, .decision-register__group, .decision-register__actions, .decision-register__identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+}
+.decision-register__bar, .decision-register__group { justify-content: space-between; padding-block: var(--studio-spacing-2); }
+.decision-register__bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--studio-bg-editor);
+}
+.decision-register__group { border-bottom: 1px solid var(--studio-border); margin-top: var(--studio-spacing-3); }
+.decision-register__group span, .decision-register__muted, .decision-register__id { color: var(--studio-fg-muted); }
+.decision-register__group span, .decision-register__id { font-variant-numeric: tabular-nums; }
+.decision-register__row {
+  border-bottom: 1px solid var(--studio-border);
+  padding-block: var(--studio-spacing-3);
+}
+.decision-register__main {
+  display: grid;
+  grid-template-columns: minmax(9rem, auto) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--studio-spacing-3);
+}
+.decision-register__description, .decision-register__editor, .decision-register__editor label {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+.decision-register__editor, .decision-register__details { margin-block-start: var(--studio-spacing-3); }
+.decision-register__editor input:not([type='checkbox']), .decision-register__editor select, .decision-register__editor textarea {
+  min-width: 0;
+  color: var(--studio-fg);
+  background: var(--studio-bg-elevated);
+  border: 1px solid var(--studio-border);
+  padding: var(--studio-spacing-2);
+  font: inherit;
+}
+.decision-register__editor fieldset { min-width: 0; border: 1px solid var(--studio-border); }
+.decision-register__option { display: flex; flex-wrap: wrap; align-items: end; gap: var(--studio-spacing-2); }
+.decision-register__details summary { cursor: pointer; }
+.decision-register__details code { margin-inline-start: var(--studio-spacing-2); white-space: pre-wrap; }
+.decision-register__error { color: var(--studio-error); }
+@media (max-width: 760px) {
+  .decision-register__main { grid-template-columns: minmax(0, 1fr); gap: var(--studio-spacing-2); }
+}

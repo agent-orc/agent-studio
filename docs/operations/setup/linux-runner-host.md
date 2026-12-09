@@ -95,10 +95,9 @@ reason. Gemini subscription quota cannot be read from an execution host.
 A single self-contained .NET console process (`agent-host`) that runs on a
 Linux host and fills a bounded set of task slots without owning task state:
 
-- **Code arrives and leaves via git `origin`** - the runner fetches over the
-  credential-free URL and pushes with a write-enabled deploy key dedicated to
-  this host and repository. A repository-specific delivery preflight proves
-  that identity and target branch before the server grants a project lease.
+- **Code arrives and leaves via Git.** An enrolled coding runner fetches and
+  pushes using an App token for the repository. A repository-specific delivery
+  preflight proves access and the target branch before the server grants a project lease.
   The daemon's startup probe covers only its configured fallback remote and is
   diagnostic.
 - **Results leave through a durable outbox** - protocol 2 journals CLI output,
@@ -183,53 +182,18 @@ checkout fallback.
 
 #### Private repositories
 
-The review clone is credential-free on purpose, because review commands run
-candidate code. A private repository (GitHub answers 404 without credentials)
-therefore needs two steps before any of its cards can be reviewed remotely
-(AGT-3077):
+For an enrolled review executor, bind the host to the project and install the
+[GitHub App](github-app.md#give-a-host-access-in-a-networked-profile) on the
+repository. Mark the project private in project settings. Studio does this
+automatically when the connected App reports it private.
 
-1. Mark the project private through the project settings API, with an
-   operator session, so its review plans require read access. A repository
-   the connected GitHub App lists is marked private automatically when GitHub
-   reports it private (see [github-app.md](github-app.md#repository-visibility)):
-
-   ```bash
-   curl -X PUT "$TASK_SERVER/api/projects/<project>/repository-visibility" \
-     -H 'Content-Type: application/json' -d '{"visibility":"private"}'
-   ```
-
-2. Give one review host a read-only credential scoped to exactly that
-   repository. Create a GitHub fine-grained token with *Only select
-   repositories* = that repository and *Contents: Read-only*, nothing else.
-   Store it in an owner-only file in the review unit's credential directory,
-   one `git credential-store` line per repository, and point the review unit
-   at it:
-
-   ```bash
-   install -m 600 -o agent-review /dev/null /etc/agent-runner/review-git-credentials
-   printf 'https://x-access-token:%s@github.com/<owner>/<repo>.git\n' "$TOKEN" \
-     >> /etc/agent-runner/review-git-credentials
-   echo 'RUNNER_REVIEW_GIT_CREDENTIALS_FILE=/etc/agent-runner/review-git-credentials' \
-     >> /etc/agent-runner/review.env
-   systemctl restart agent-runner-review.service
-   ```
-
-The daemon refuses to start when the file is readable by group or others or
-when a line is not a repository-scoped `https://` entry. For every line it
-registers `review:repository-read:<host>/<owner>/<repo>` (lower case, no
-`.git`) and proves the token with a credentialed `git ls-remote` before each
-capability advertisement (every 10 minutes while it works, every 2 minutes
-while it does not). A private plan is claimable only by an executor whose
-latest advertisement reports that key `ready`; every other executor receives
-the empty claim `unclaimable-plan-requirements` naming the key, so the attempt
-waits for a credentialed host instead of failing its clone and spending the
-infrastructure retry budget. Reviews of other projects keep flowing to every
-executor meanwhile, also between step 1 and step 2 and while a fine-grained
-token waits for organization approval. An approved or renewed token is picked
-up by the next proof without a restart; the journal logs each status change
-as `review-repository-read-probe repository=... status=...`. If the key never
-turns `ready`, compare the line's `<host>/<owner>/<repo>` with the project's
-repository URL: both must name the same repository.
+The daemon proves `review:repository-read:<host>/<owner>/<repo>` (lower case,
+without `.git`) with a credentialed `git ls-remote`. A successful proof is renewed
+every 10 minutes and a failed proof is retried every 2 minutes. A private plan
+waits until its key is `ready`. The detached worker uses the same review role
+store for the result fetch and a late private integration-base refresh. Build,
+test and review commands run without the token. If the key stays unavailable,
+check the project binding and App installation coverage.
 
 Marking a project private also re-plans the reviews already queued for it, so
 cards that waited before the flip (for example WEB-23) need no reissue.
@@ -256,9 +220,9 @@ read each other's tokens.
 
 ### MVP boundaries (read before relying on it)
 
-- **Push capability is explicit.** Each host/repository assignment has its own
-  deploy key and push URL. The platform still owns integration policy, while
-  the remote runner may publish its task branch through that bounded identity.
+- **Push capability is explicit.** An enrolled host with write access may
+  publish a task branch to a bound repository covered by the App. The platform
+  owns integration policy.
 - **Suitability is explicit and narrow.** `remoteExecutionEnabled` defaults to
   true at project level. Set it false only for machine-bound work such as the
   UpdateService Windows machinery or live-checkout drift scans. Headless
@@ -314,7 +278,7 @@ routes forward.
 
 AGT-3059 adds a separate Compose service profile at
 [`deploy/compose/monolith-engine/compose.yaml`](../../../deploy/compose/monolith-engine/compose.yaml).
-Run it on `agent-runner-01`, apart from the coding and review daemons. Set
+Run it on the central run host, apart from the coding and review daemons. Set
 `ENGINE_SERVER_URL` to the installation's HTTPS origin. The loopback runner
 link remains an interim `local`-profile route only.
 Enroll a separate `engine_` principal with only `orchestration.write` on the
@@ -342,7 +306,7 @@ routing and the acceptance rail). It defaults to `Monolith`: the monolith
 decides in process through the shared decision library. With `Engine` the
 deciders only record pending `OperatorDecision` occurrences until the engine
 decides; set it back to `Monolith` to roll back. While any profile selects the
-engine, `curl -fsS http://127.0.0.1:<port>/healthz/orchestration-engine`
+engine, `curl -fsS http://localhost:<port>/healthz/orchestration-engine`
 answers `ready` once an engine instance contacted `/api/v1/orchestration` within
 `Orchestration:EngineReadiness:ContactWindowSeconds` (default 30) and
 `engine-not-live` (HTTP 503) otherwise; with every profile on `Monolith` it
@@ -382,10 +346,10 @@ The waiting host receives its own credential. See
 | Topology | URL entered in setup | Required proof |
 |---|---|---|
 | Central | Authenticated TLS URL, for example `https://tasks.example.com` | Remote `curl --max-time 10 <url>/healthz` succeeds. Do not expose the workstation with only `X-Client-Id`; it is attribution, not authentication. |
-| Tunnel | Remote listener, normally `http://127.0.0.1:15031` | The supervised reverse-tunnel unit from [remote-runner-persistent-connection.md](./remote-runner-persistent-connection.md) is active and the remote health probe succeeds. |
+| Tunnel | Remote listener, normally `http://localhost:15031` | The supervised reverse-tunnel unit from [remote-runner-persistent-connection.md](./remote-runner-persistent-connection.md) is active and the remote health probe succeeds. |
 | LAN | Protected HTTPS workstation LAN address and bound Task Server port | Firewall and access controls are explicit, and the remote health probe succeeds. |
 
-`http://localhost:5031` and `http://127.0.0.1:5031` name the remote host itself
+A loopback URL on port 5031 names the remote host itself
 when evaluated there. Setup rejects them for central and LAN modes. Tunnel mode
 must name the listener that actually exists on the remote host. A failed probe
 stops before package installation and prints central URL, tunnel, and LAN
@@ -440,6 +404,12 @@ onboarding path.
 
 ### Host enrolment and capacity record
 
+- Set coding slots on the runner's central capacity record with
+  `PUT /api/clients/<runner-id>/runner-capacity` and check
+  `effectiveMaxParallelism`. The claim response carries the persisted value
+  in place of the environment seed. The daemon adopts it at the next claim
+  poll, which can be delayed by a closed load gate.
+
 #### Attach coding to an observed Linux machine
 
 The installation Owner uses the join installer to add a coding service under
@@ -460,7 +430,36 @@ before issuing the join file.
 printf 'agent-studio/coding-role:%s' "$(tr -d '\n' </etc/machine-id | tr '[:upper:]' '[:lower:]')" | sha256sum
 ```
 
-On the authority machine, the Owner runs the existing join issuer with the
+For Central URL or LAN binding in standalone Studio, open **Environment >
+Add host > Execution host**, choose the observed review or gate runner, and
+select **Set up coding role**. Enter the Linux-visible HTTPS origin, the SSH
+target and the verified fingerprint above. Verify with a passkey or a fresh
+authenticator code. Studio uses the existing coding attachment issuer and
+stages the protected join file over SSH. The Task Server account needs
+OpenSSH client configuration for the target, a trusted host key and key-based
+SSH access with passwordless sudo on the target. The controller account also
+needs trusted SSH access. The machine needs a native `agent-studio-setup` release with coding attachment support.
+
+Queue the visible setup task in a project whose controller can SSH to the
+target. The generated command passes the enrolled runner ID and uses the
+existing native installer:
+
+```bash
+bash scripts/remote-runner-onboard.sh --coding-handoff \
+  --host "$SSH_TARGET" --server "$TASK_SERVER_URL" --topology central \
+  --runner-id "${PHYSICAL_HOST}-coding"
+```
+
+Use `--topology lan` for LAN binding. The join file stays on the machine
+in `/etc/agent-host/coding-handoffs/<runner-id>.join`. Resume staged setup
+with the same inputs if the task was interrupted or the delivery response was
+lost. If Studio could not stage the file, check the target, SSH host key and
+machine fingerprint, then authorize again after the pending enrolment
+expires. Only the role's Task Server registration adds it to Environment.
+Use the coding role's provider sign-in action and the existing GitHub App
+configuration after registration.
+
+For a command-line handoff, the Owner runs the existing join issuer with the
 verified fingerprint (the first field above) and the existing Linux-visible
 Task Server route. Use an installer release that includes coding attachment.
 The issuer prompts for Owner sign-in and a fresh authenticator code.
@@ -472,7 +471,7 @@ agent-studio-setup join-token --runner-name "$PHYSICAL_HOST" \
   --join-token-file "$JOIN_FILE"
 ```
 
-Use `--route reverse-tunnel --server-url http://127.0.0.1:15031` if that is the
+Use `--route reverse-tunnel --server-url http://localhost:15031` if that is the
 approved existing tunnel endpoint. The attachment issuer leaves its keeper in place.
 Transfer the protected join file to the Linux host and use the native installer.
 
@@ -533,6 +532,8 @@ The installer and issuer above wrap these Task Server contracts
   `<runnerName>-coding`, `runnerName` is the physical host ID, and the enrolment
   never grants repository write. The response adds `enrolmentId`, which the
   join token also carries for resume.
+- The [standalone coding role handoff API](../../system/contracts/host-enrollment-api.md#standalone-task-server-coding-role-handoff)
+  wraps the same issuer and stages the join file directly on the verified host.
 - Issuance fails with `coding-attachment-host-mismatch` unless the observed
   runner is an active review executor or gate principal on the same physical
   host, the host has a CPU and memory reservation, and no other coding executor
@@ -566,7 +567,7 @@ facts once:
   "schemaVersion": 1,
   "hostId": "build-02",
   "hostClass": "linux",
-  "serverUrl": "http://127.0.0.1:15031",
+  "serverUrl": "http://localhost:15031",
   "gitRemote": "git@example.invalid:team/project.git",
   "envelope": { "totalSlots": 3, "codingSlots": 2, "reviewSlots": 1 },
   "roles": [
@@ -786,6 +787,17 @@ sudo npm install --global --prefix /usr/local \
   @anthropic-ai/claude-code@2.1.332 @openai/codex@0.172.0
 npx playwright install --with-deps chromium
 ```
+
+- Check `~/.bash_logout` for the execution account on a fresh Ubuntu gate
+  host. If its `clear_console` command fails without a console, append
+  `|| true` to that line. A non-interactive login shell running the gate
+  under `set -e` can otherwise return exit 1. Confirm this command prints
+  zero (QS-122).
+
+  ```bash
+  env SHLVL=0 bash -lc "set -euo pipefail; exit 0" </dev/null
+  echo $?
+  ```
 
 ### Kernel limits for parallel test suites
 
@@ -1008,7 +1020,7 @@ line:
 ```bash
 read -rsp 'Claude setup token: ' claude_setup_token && printf '\n'
 printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$claude_setup_token" |
-  ssh agent-runner-01 '
+  ssh example-runner '
     set -eu
     umask 077
     auth_tmp=$(mktemp)
@@ -1026,7 +1038,7 @@ atomic stdin provisioning command, then replace every installed runner role.
 Coding still accepts an ordinary restart. Review must use the guarded helper:
 
 ```bash
-ssh agent-runner-01 '
+ssh example-runner '
   sudo systemctl restart agent-runner.service
   sudo /usr/local/sbin/agent-runner-deploy restart-review
 '
@@ -1043,7 +1055,7 @@ through the same stdin path so this remains the single provider-auth source.
 Verify without printing the secret:
 
 ```bash
-ssh agent-runner-01 '
+ssh example-runner '
   set -eu
   sudo stat -c "%a %U:%G %n" /etc/agent-runner/provider-auth.env
   for unit in agent-runner.service agent-runner-review.service; do
@@ -1332,15 +1344,15 @@ list.
 `RUNNER_*` remains the bootstrap-compatible canonical prefix. Every variable
 also accepts the matching `AGENT_HOST_*` alias, for example
 `AGENT_HOST_SERVER_URL`; when both forms are set, `RUNNER_*` wins. Stable
-identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
+identity values such as `RUNNER_ID=example-runner` are not renamed.
 
 | Env var | Flag | Default | Meaning |
 |---|---|---|---|
-| `RUNNER_SERVER_URL` | `--server` | `http://127.0.0.1:5030` | Task Server base URL (or the tunnelled address). |
+| `RUNNER_SERVER_URL` | `--server` | `http://localhost:5030` | Task Server base URL (or the tunnelled address). |
 | `RUNNER_POST_MERGE_STATE_URL` | `--post-merge-state-url` | `RUNNER_SERVER_URL` | Studio API URL for T3 containment facts. Set it when the integration host connects directly to the Task Server. |
 | `RUNNER_POST_MERGE_ENABLED` | `--post-merge` | `true` | Set to `false` in a coding role to keep after-merge claims off that role. |
 | `RUNNER_ID` | `--runner-id` | `agent-runner-<host>` | Stable lease owner identity. Fencing is per task, not per pid. |
-| `RUNNER_NAME` | `--runner-name` | `agent-runner-01` | Board-facing runner/project name. |
+| `RUNNER_NAME` | `--runner-name` | `example-runner` | Board-facing runner/project name. |
 | `RUNNER_CLIENT_ID` | `--client-id` | (none) | Optional attribution label. It is not authentication and grants no access. |
 | `RUNNER_GIT_REMOTE` | `--git-remote` | (none) | Startup push-probe repository and legacy one-shot fallback. It is never inherited by a project clone. |
 | `RUNNER_WORKSPACE_GIT_REMOTE` | `--workspace-git-remote` | (none) | Exact private workspace origin to check independently at daemon startup. Use a credential-free GitHub URL. |
@@ -1349,13 +1361,13 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 | `RUNNER_BRANCH` | `--branch` | (base branch) | Branch to check out for the run. |
 | `RUNNER_BASE_BRANCH` | `--base-branch` | `main` | Fallback when the task branch is absent on origin. |
 | `RUNNER_WORKDIR` | `--workdir` | `$TMPDIR/agent-runner-work` | Where repo checkouts, result files, and attempt evidence live. |
-| `RUNNER_ROLE` | `--role` | `coding` | `coding`, the separately registered `review` service, the separately registered `gate` service, or the separately registered `integration` service. The gate role uses its own runner identity, credential, state directory, and disposable `RUNNER_REVIEW_WORKDIR`; see the [claimable gate contract](../../system/domains/runner.md#claimable-gate-host-and-task-api). The integration role (AGT-3061) claims accepted deliveries from a standalone Task Server under the project's publication lease, merges them into the registered integration ref in a disposable repository below `RUNNER_STATE_DIR`, and pushes without force; the host's Git credentials must allow that push. |
+| `RUNNER_ROLE` | `--role` | `coding` | `coding`, the separately registered `review` service, the separately registered `gate` service, or the separately registered `integration` service. The gate role uses its own runner identity, credential, state directory, and disposable `RUNNER_REVIEW_WORKDIR`; see the [claimable gate contract](../../system/domains/runner.md#claimable-gate-host-and-task-api). The integration role (AGT-3061) claims accepted deliveries from a standalone Task Server under the project's publication lease, merges them into the registered integration ref in a disposable repository below `RUNNER_STATE_DIR`, and pushes without force; its enrolled identity needs write access and project binding. |
 | `RUNNER_REVIEW_WORKDIR` | `--review-workdir` | `$TMPDIR/agent-review-work` | Disposable review-only workspace, cache, temp, and evidence root. Must differ from `RUNNER_WORKDIR`. Settled attempt workspaces are removed after report acceptance; inactive attempt remnants older than 72 hours are swept hourly, with a combined size budget across this root and its `-stale` sibling. The reusable `.baseline-cache` and `.dependency-cache` are preserved; the obsolete `.verify-cache` of older releases ages out like an attempt workspace; the shared NuGet folder `.dependency-cache/nuget-packages` drops package versions older than 30 days while no attempt is active. Attempt temp directories live in `/tmp/rv-<digest>` and are removed with their attempt; see [Baseline verify result cache](#baseline-verify-result-cache) and [Verification receipts](#verification-receipts). |
 | `RUNNER_PREPARATION_COPIES_MAX_GB` | env only | `20` | Combined coding preparation copy budget in decimal GB across projects under the work directory. The lower of this budget and 15 percent of disk capacity applies. The oldest unreferenced copies are evicted first. |
 | `RUNNER_REVIEW_RETENTION_GIB` | none | `20` | Combined budget in GiB for inactive review attempts and their temp directories, including the review work root's `-stale` sibling. Oldest attempts are removed first. Active attempts and current-root reusable caches are preserved; abandoned caches in the stale sibling count toward the budget. Divide the host budget across containers with separate work roots. |
 | `RUNNER_REVIEW_CREDENTIAL_ENV` | `--review-credential-env` | (none) | Legacy review credential allowlist. It does not admit credentials into RT-6 project commands; semantic review and Git fetch use separate authentication paths. |
 | `TEST_ENVELOPE_CORES` | env only | `3` | Shared CPU token for review, build-test gate and post-merge commands. Integer `1..64`; invalid values use `3`. Sets `DOTNET_PROCESSOR_COUNT` and Linux worker `cpu.max`. Configure consistently on every execution service; see [Shared test command envelope](#shared-test-command-envelope-rt-6). |
-| `RUNNER_REVIEW_GIT_CREDENTIALS_FILE` | `--review-git-credentials-file` | (none) | Review role only. Owner-only `git credential-store` file with one read-only, repository-scoped `https://` credential per private repository. Registers `review:repository-read:<host>/<owner>/<repo>` and is used only by the review clone and fetch processes; see [Private repositories](#private-repositories). |
+| `RUNNER_REVIEW_GIT_CREDENTIALS_FILE` | `--review-git-credentials-file` | (none) | Local profile review only. Owner-only `git credential-store` file with one read-only, repository-scoped `https://` credential per private repository. Registers `review:repository-read:<host>/<owner>/<repo>` and is used only by the review clone and fetch processes; see [Private repositories](#private-repositories). |
 | `RUNNER_REVIEW_NO_CPU_PROGRESS_SECONDS` | `--review-no-cpu-progress-seconds` | `900` | Floor for the hang watchdog on review commands. A command's whole process tree must burn at least one percent of one core within the *effective* window; otherwise the tree is killed and the attempt is reported as `ReviewInfra/NoCpuProgress`. The effective window is `max(this value, 50%` of that command's own budget`)` (AGT-2851), so a legitimately quiet suite with a large budget is not killed for sitting near 0% CPU during a real test wait. `0` disables the watchdog outright, ignoring the budget-derived floor. Linux only: the tree's CPU time is read from `/proc`. See [Review parallelism and build-server isolation](#review-parallelism-and-build-server-isolation). |
 | `RUNNER_REVIEW_TOOL_STEP_PARALLELISM` | `--review-tool-step-parallelism` | `3` | Tool steps (build, test, lint) one Remote Review attempt runs at the same time when its plan marks them independent (AGT-4654). Also capped by the test-envelope cores and by four lanes. `1` restores the serial loop. See [Tool steps side by side](../../system/domains/review.md#tool-steps-side-by-side-agt-4654). |
 | `RUNNER_REVIEW_ASPECT_PARALLELISM` | `--review-aspect-parallelism` | `4` | Agent review aspects one Remote Review attempt runs at the same time, after its tool commands have finished (AGT-3424). `1` runs them serially; values above `4` are capped at `4`. The aspects share the attempt's review slot, so this does not admit more attempts. See [Aspect execution within one attempt](../../system/domains/review.md#aspect-execution-within-one-attempt-agt-3424). |
@@ -1396,7 +1408,7 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 | `RUNNER_SALVAGE_MAX_PER_CARD` | none | `3` | Newest tarballs kept per card regardless of card state; for refs, applies only to eligible refs. |
 | `RUNNER_SALVAGE_SWEEP_HOURS` | none | `6` | Hours between retention sweeps. The first sweep runs five minutes after the daemon starts. |
 
-The SSH build/test worker on kori-gate is configured through the dispatching
+The SSH build/test worker on the gate host is configured through the dispatching
 API's `RemoteGate__GateSlots=3` and `RemoteGate__ProcessorCount=6`. Its 24-core,
 48 GB Docker VM then admits three suites with a six-processor dispatch
 budget each. RT-6 project commands use `TEST_ENVELOPE_CORES` for their actual
@@ -1573,6 +1585,12 @@ and in the admission line of the journal:
 coding slot admission closed, memory-available: 7.5GiB available is below 9.3GiB (15% of the host's memory), sample age 0.012s, envelope 1.00 cores/slot, occupiedSlots=10
 ```
 
+- Check both load gates when free slots and claimable work coexist. Read the
+  daemon's effective load-per-core threshold (the environment variable above
+  is its bootstrap) and the Task Server capacity record's `targetLoadPercent`
+  for balanced or conservative ramping. Check the server debug log for that
+  hold. Keep both limits in place while a gate is saturating the host.
+
 ### Review parallelism and build-server isolation
 
 Review slots used to be limited by a resource the workspace fence did not cover.
@@ -1744,7 +1762,7 @@ recommendation, cooldowns and duration reference (AGT-4653). A saturated host
 holds or lowers only itself; before AGT-4653 one global number was read from
 the host with the smallest review plane and applied to every executor. The
 queue depth and stagnation flag stay shared. To raise review capacity on a
-shared VM such as KORI, raise the bootstrap of one container by one
+shared review VM, raise the bootstrap of one container by one
 (`sudo agent-runner-deploy config review RUNNER_MAX_PARALLELISM <n+1>`), watch
 the gate merge-check duration for 24 hours, then take the next container. The
 advisor stops below the gate reserve whatever the bootstraps allow.
@@ -1908,15 +1926,17 @@ unit, between 1.7 and 20 days old. No worker owned them any more, and
 on a host that had run anything before. Three changes close that, in the order
 a leftover would have to get past them:
 
-1. *No build server is started in the first place.* Every detached coding and
+1. *Build workers disable MSBuild server reuse.* Every detached coding and
    review worker is launched with `MSBUILDDISABLENODEREUSE=1` and
    `DOTNET_CLI_USE_MSBUILD_SERVER=0`, which every build the agent starts
    inherits. This is the only place the runner can fence it: the agent writes
-   its own `dotnet` command lines. The worker additionally runs
-   `dotnet build-server shutdown` once its work is done and before it writes its
-   result file, because that file is what releases the cgroup below. A fenced
-   review plan keeps its own stricter isolation on top (see *Review parallelism
-   and build-server isolation*).
+   its own `dotnet` command lines. Coding workers also set
+   `UseSharedCompilation=false` (AGT-4745), so compiler processes run in the
+   build's own cgroup. They use a private temp directory and run
+   `dotnet build-server shutdown --msbuild --razor` before writing their result.
+   See [coding worker temp and compiler accounting](../temp-and-cache-hygiene.md#2a-coding-workers-private-temp-and-compiler-cpu-accounting-agt-4745).
+   Review workers keep their existing shutdown and plan isolation (see
+   *Review parallelism and build-server isolation*).
 2. *Worker teardown kills the worker's cgroup.* A worker's process tree is its
    cgroup, so whatever is still in `worker-<attempt>/` when the run ends is a
    leftover by definition: test fixtures, dev servers, and watchers cannot
@@ -2074,7 +2094,7 @@ describe receipts, canary handling and confirmation repeats.
 
 ### Stale MSBuild nodes and preparation hangs
 
-AGT-3005. On 2026-09-29 `agent-runner-01` carried 89 `MSBuild.dll` and
+AGT-3005. Measured 29.09.2026, the central run host carried 89 `MSBuild.dll` and
 `VBCSCompiler` reuse nodes, 101 hours old and idle, and every repository
 preparation sat in `Determining projects to restore...` until
 `prepare:timeout`. Killing the nodes made the same restore finish in four
@@ -2141,7 +2161,7 @@ restart (AGT-2750); the hygiene above is what bounds the shared root instead.
 Every `scripts/scenario.sh --target compose` run builds four images named
 `<project>-{task-server,studio-bff,orchestrator-engine,agent-host}:local`
 (about 2.6 GB), and `scripts/compose-smoke-test.sh` builds its `-dev` images.
-Before AGT-2993 nothing removed them: on 2026-09-28 agent-runner-01 carried
+Before AGT-2993 nothing removed them: on 28.09.2026 the central run host carried
 257 images (159 GB) and 143 GB of BuildKit cache, the disk reached 95-96 %
 twice, and the operator pruned by hand.
 
@@ -2212,6 +2232,14 @@ there the Review executor refuses compose scenarios. At the alert, check that
 the timer ran and that `docker system df` shows no reclaimable scenario
 images, then look for other residue.
 
+- Include unused BuildKit entries when pruning a build cache under disk
+  pressure. For the age-based emergency cleanup, use
+  `docker builder prune -af --filter until=48h`. Without `-a`, the prune can
+  reclaim nothing even when the cache is large. Check the installation's
+  scheduled retention before adding another job. Dispatch can hold claims
+  at the configured disk threshold (example from November 2026: 85 %).
+  Get the Owner's approval before removing salvage tarballs or rehearsal data.
+
 ### Scheduled coverage run
 
 Review and integration gates run the .NET suites without a coverage collector
@@ -2258,17 +2286,21 @@ Review and integration gates run the .NET suites without a coverage collector
    coverage-run status=complete commit=<sha> branch=develop duration=5412s suites=4 failedSuites=0 reports=4 scan=ingested
    ```
 
-One-time setup, as the runner user for the clone and from the trusted
-operator checkout for the units. The coverage checkout is a separate clone
-because the run moves its HEAD; register it in Quality Studio with this exact
-root path first, then add the coverage sensor:
+One-time setup from the trusted operator checkout. For a new host, create the
+dedicated checkout directory with the coding service as its owner. Register the
+exact path in Quality Studio as `agent-studio-coverage`. Run the registration
+script from a shell that can enter that directory and reach Quality Studio to
+enable the coverage sensor. The timer can initialize an empty checkout using
+`COVERAGE_RUN_REPOSITORY_URL`, or fetch from the configured remote of an existing
+checkout. In the timer environment set the absolute `RUNNER_STATE_DIR` of the
+enrolled coding service on this host. The coverage unit runs as the coding
+service user and reuses the coding Git store. `COVERAGE_RUN_STATE_DIRS` separately
+controls which slots make the host busy.
 
 ```bash
-git clone --branch develop https://github.com/agent-orc/agent-studio.git \
-  /var/lib/agent-runner/coverage/agent-studio
-cd /var/lib/agent-runner/coverage/agent-studio
-node scripts/register-quality-studio-coverage.mjs http://127.0.0.1:5127 agent-studio-coverage
-cd -
+coverage_registration_script="$PWD/scripts/register-quality-studio-coverage.mjs"
+(cd /var/lib/agent-runner/coverage/agent-studio &&
+  node "$coverage_registration_script" http://localhost:5127 agent-studio-coverage)
 sudo install -m 0640 -o root -g agent-runner deploy/systemd/agent-coverage-run.env.example \
   /etc/agent-runner/coverage-run.env      # then edit the values
 sudo install -m 0644 deploy/systemd/agent-coverage-run.service \
@@ -2370,7 +2402,9 @@ The stock `agent-post-merge-*` timers call the standalone `agent-host
 post-merge-run` command. That command sends a Runner bearer from
 `POST_MERGE_TOKEN_FILE`. Studio rejects its writes because the command lacks
 both a window grant and the client identity required for trusted local manual
-writes. Use the enabled coding role to schedule after-merge work. It can place
+writes. Where a standalone command is in use with authorized state writes, set
+the coding service's absolute `RUNNER_STATE_DIR` in the timer environment. Git
+fetch then uses that coding role's current App token. Use the enabled coding role to schedule after-merge work. It can place
 the work on a connected gate executor.
 
 After deploying the updated coding Runner, verify a host-owned window receipt
@@ -2461,7 +2495,7 @@ Each sweep writes one journal line per deletion and one summary:
 
 ```text
 salvage-retention deleted kind=tarball entry=PROJ-002-AGT-2177-1430.tgz card=AGT-2177 bytes=40033694 reason=retention-elapsed
-salvage-retention deleted kind=ref ref=agent-studio/salvage/agent-runner-01/AGT-2869/attempt-1/fence-2/8c3c943... card=AGT-2869 sha=8c3c943... integration=main reason=over-per-card-limit
+salvage-retention deleted kind=ref ref=agent-studio/salvage/example-runner/AGT-2869/attempt-1/fence-2/8c3c943... card=AGT-2869 sha=8c3c943... integration=main reason=over-per-card-limit
 salvage-retention sweep mode=apply status=completed tarballs=2050 tarballsEligible=... tarballsDeleted=... bytesDeleted=... refs=... refsDeleted=... protectedByActiveRun=... failures=0 kept=[active-run:..,card-open:..,within-retention:..]
 ```
 
@@ -2645,12 +2679,14 @@ it can check the remote and enforce the attempt fence.
 
 ### Push identity setup
 
-Project clones keep their registered HTTPS URL for both fetch and push. The
-simplest write identity is a fine-grained personal access token owned by a
-dedicated machine account. Follow [Token requirements](#token-requirements)
-before storing it in the runner user's credential helper. Keep the HTTPS URL
-free of embedded secrets. Do not put a token in `runner.env`, a command line,
-task output, or evidence.
+Enrolled workers use the [GitHub App](github-app.md#give-a-host-access-in-a-networked-profile).
+Bind each fetch and publication repository to the coding identity. Project
+clones derive both URLs from the registration. The legacy one-shot and
+startup probe settings may name a separate HTTPS publication URL, which also
+needs coverage. Keep URLs free of embedded credentials. Before replacing a
+service, check its remotes against the [enrolled Git transport rules](github-app.md#enrolled-git-transports).
+The runner converts standard `github.com` SSH URLs to HTTPS. Replace other SSH
+remotes in the service and its scheduled checkouts with a supported transport.
 
 When a private workspace repository is part of the installation, set
 `RUNNER_WORKSPACE_GIT_REMOTE` to its exact origin. The daemon checks that origin
@@ -2663,13 +2699,16 @@ admission still uses its own registered repository preflight.
 
 ### Token requirements
 
-The coding runner must be able to publish ordinary source changes and changes
-under `.github/workflows`. Use one of these exact permission sets:
+The following token and deploy-key procedures apply to local-profile legacy Git.
+
+The coding runner publishes ordinary source changes. Workflow deliveries use
+the [protected publication and retained result procedure](github-app.md#protected-repository-publication-sm-10).
+Use one of these permission sets for the ordinary credential:
 
 | Token type | Repository selection | Required permissions |
 |---|---|---|
-| Fine-grained personal access token, preferred | Resource owner: the organization that owns the repository, or the personal account for a personally owned repository. Select only repositories assigned to this runner. | Repository permissions: **Contents: Read and write** and **Workflows: Read and write**. Metadata read access is added by GitHub. |
-| Personal access token (classic), compatibility fallback | The token follows all repository access of its user. Use only when organization policy or a fine-grained-token limitation requires it. | Scopes: **`repo`** and **`workflow`**. For a public-only repository, `public_repo` plus `workflow` is sufficient, but the runner baseline uses `repo` because private repositories are supported. |
+| Fine-grained personal access token, preferred | Resource owner: the organization that owns the repository, or the personal account for a personally owned repository. Select only repositories assigned to this runner. | Repository permissions: **Contents: Read and write**. GitHub adds Metadata read access. |
+| Personal access token (classic), compatibility fallback | The token follows all repository access of its user. Use only when organization policy or a fine-grained-token limitation requires it. | Scope **`repo`** for a private repository or **`public_repo`** for public-only access. |
 
 PATs are always tied to the user that creates them. A personal token is not an
 organization identity. For an organization repository, prefer a dedicated
@@ -2732,8 +2771,8 @@ the issuer does not supply it. Rotate before a known expiry:
    unset runner_repo_slug runner_repo_path
    ```
 
-3. Re-run both `git ls-remote` checks, restart `agent-host.service`, and confirm
-   `Fallback repo: ok` plus `Fallback workflow: ok` in
+3. Re-run both `git ls-remote` checks and restart `agent-host.service`.
+   Confirm `Fallback repo: ok` and the contents-only workflow status in
    **Workspace Settings -> Execution Hosts**.
 4. Revoke the old token only after every assigned repository and runner is
    green and all deploy keys created with that token have been checked.
@@ -2764,7 +2803,7 @@ public key leaves the host:
 
 ```bash
 install -d -m 0700 ~/.ssh
-ssh-keygen -t ed25519 -f ~/.ssh/agent-studio-deploy -C 'agent-runner-01:agent-studio' -N ''
+ssh-keygen -t ed25519 -f ~/.ssh/agent-studio-deploy -C 'example-runner:agent-studio' -N ''
 cat ~/.ssh/agent-studio-deploy.pub
 ```
 
@@ -2928,12 +2967,12 @@ The runner publishes one of three statuses:
   depend on their own repository delivery preflight.
 
 Execution Hosts shows separate **Fallback repo** and **Fallback workflow**
-badges without presenting either as fleet-wide delivery truth. A missing
-workflow permission links back to this section. The same error classifier also
-recognizes GitHub's first real workflow rejection; if salvage fails, its
-`worktree-blocked` message includes the exact permission checklist and this
-documentation path. Restore or rotate credentials and restart the unit; the
-next startup probe replaces the fallback status.
+badges for the fallback repository. Contents-only is the expected status
+for managed repositories. The same classifier recognizes a workflow rejection
+when publishing retained work. Its `worktree-blocked` message directs the
+operator to the [reviewed publication procedure](github-app.md#recover-a-retained-remote-workflow-result).
+Restarting the unit after an ordinary credential rotation refreshes the
+fallback status.
 
 ### Remote completion protocol
 
@@ -2961,14 +3000,14 @@ back to the local runner:
 curl -X PUT "$RUNNER_SERVER_URL/api/projects/my-project/execution-runner" \
   -H 'Content-Type: application/json' \
   -H 'X-Client-Id: <registered-operator-client-id>' \
-  -d '{"executionRunner":"agent-runner-01","remoteExecutionEnabled":true}'
+  -d '{"executionRunner":"example-runner","remoteExecutionEnabled":true}'
 ```
 
 Start the foreground daemon with no task argument or with `--poll`:
 
 ```bash
 export RUNNER_SERVER_URL=http://<studio-host>:5030
-export RUNNER_NAME=agent-runner-01
+export RUNNER_NAME=example-runner
 export RUNNER_MAX_PARALLELISM=2
 /opt/agent-host/current/agent-host --poll
 ```
@@ -3065,7 +3104,7 @@ bash scripts/remote-runner-onboard.sh \
   --host <ssh-target> \
   --server <task-server-url> \
   --topology central \
-  --runner-name agent-runner-01 \
+  --runner-name example-runner \
   --role coding \
   --project PROJ-001 \
   --git-remote <fetch-url> \
@@ -3783,7 +3822,7 @@ fails, drain its role with `host-agent drain-role`, confirm zero in-flight
 claims, restore the previous admission and process executor mode, and
 reconcile the pilot lease before retrying.
 
-The first proof ran on agent-runner-01 on 28 October 2026: 100 attempts per
+The first proof ran on the central run host on 28 October 2026: 100 attempts per
 executor, parallelism 4, grant 3 half-cores, Docker 29 with the containerd
 snapshotter. All 100 container attempts succeeded with verified cleanup and no
 residue. Three over-budget launches were denied before any runtime call, the
@@ -3841,7 +3880,7 @@ runs agents.
    when the container saw none of the paths, no runtime socket, no
    secret-shaped variable and no other repository mirror, could not connect
    to the blocked addresses, ran as an attempt UID, and was cleaned up. Use
-   a documentation address such as one from 192.0.2.0/24 for the blocked
+   a reserved IPv4 documentation address for the blocked
    probe. Keep `containment-probe.json` with the host's evidence.
    `scripts/work-container-containment-probe.sh <report-dir> <host-id>
    <paths> <addresses>` wraps both commands for a checkout of this repository.
@@ -4191,7 +4230,7 @@ Leave the knob unset for the default behaviour, which keeps today's throughput.
 
 ## 5. Run one task end-to-end for diagnostics
 
-1. On the **local board**, assign the ready task to project **`agent-runner-01`**
+1. On the **local board**, assign the ready task to project **`example-runner`**
    (the project the remote runner serves) and note its task key.
 2. On the **runner host**:
 
@@ -4378,7 +4417,7 @@ The task passes RM-5 acceptance when, after the runner exits `0`:
 
 - a successful sentinel has moved the card on the **local** board to
   `4-auto-review` with an `agent_run_finished` timeline entry sourced from
-  `agent-runner-01`, and no `external_completion` provenance;
+  `example-runner`, and no `external_completion` provenance;
 - `logs/cli-output.log` on the server shows the remote CLI output; and
 - the uploaded evidence is present under the task's `results/` folder and in the
   workspace evidence commit.
@@ -4405,7 +4444,7 @@ proof.
   ```bash
   curl -fsS -X POST "$RUNNER_SERVER_URL/api/clients/register" \
     -H 'Content-Type: application/json' \
-    -d '{"displayName":"agent-runner-01","kind":"service"}'
+    -d '{"displayName":"example-runner","kind":"service"}'
   ```
 
   Registration is idempotent on `displayName`; verify that the returned `id`
@@ -4487,6 +4526,21 @@ proof.
   claim poll within `RUNNER_IDLE_WATCHDOG_MINUTES`. It exits deliberately so
   the service failure-restart policy can replace a process whose main loop is
   no longer making progress.
+- Identify the remote process by PID and check its command before sending
+  a signal. A broad `pkill -f` or `pgrep -f` pattern can match the SSH shell
+  that carries the command. Use an anchored pattern if needed. Copy with
+  `scp` and compare the file size on both ends because a piped copy can leave
+  an empty file.
+- Keep uncommitted changes out of the server project checkout. The server
+  can include a stopgap edit in a card's commit and leave its review plan
+  with `PlanCommitUnavailable`. If an Owner-approved repair must keep a local
+  edit, mark that path with `git update-index --skip-worktree` and restore
+  ownership to the configured container service UID (AGT-4690).
+- Leave `feature.manyFiles` and `index.skipHash` disabled on the workspace
+  repository. Test index changes on a copy and compare
+  `git ls-files | wc -l` before and after. Git 2.43 with split index once
+  reported an empty index, which could have emptied the committed tree.
+
 ## Reading host telemetry
 
 The runner samples the host every 30 seconds and piggybacks the sample on its existing Task Server claim poll. The Execution Hosts view keeps CPU, memory, Linux load averages, swap traffic, CPU steal time, I/O wait, core count, active runner slots, and the last locally observed Task Server connection state together. Use the 1h, 6h, 48h, and 14d controls to compare load with concurrency. For example, `6 active slots · load 6.4 of 12 cores` is direct evidence for whether the current slot limit leaves headroom.

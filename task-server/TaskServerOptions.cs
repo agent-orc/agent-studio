@@ -91,7 +91,9 @@ public sealed class TaskServerOptions
     public long ContentInlineLimitBytes { get; set; } = 1024 * 1024;
     /// <summary>Content object store root; defaults to <c>&lt;DataDirectory&gt;/objects</c>.</summary>
     public string? ContentObjectStorePath { get; set; }
-    /// <summary>Clone of the workspace repository the periodic export writes; unset turns the export job off.</summary>
+    /// <summary>GitHub repository authorized for workspace clone, fetch and export push.</summary>
+    public string? WorkspaceRepositoryUrl { get; set; }
+    /// <summary>Clone of the workspace repository the periodic export writes to.</summary>
     public string? WorkspaceExportRoot { get; set; }
     public int WorkspaceExportIntervalMinutes { get; set; } = 15;
     public bool WorkspaceExportPush { get; set; }
