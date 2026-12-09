@@ -1,5 +1,5 @@
 using AgentStudio.TaskServer.Contracts;
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.ModelRouting;
 
 public enum TaskComplexity
 {

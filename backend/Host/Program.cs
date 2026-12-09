@@ -1263,17 +1263,17 @@ builder.Services.AddHostedService(sp =>
     sp.GetRequiredService<AgentStudio.Pipeline.PipelineHealthService>());
 builder.Services.AddSingleton<AgentStudio.Pipeline.DeliveryIntegrationQueueBoard>();
 builder.Services.AddSingleton<AgentStudio.Tasks.TaskLiveStatusProjection>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.IModelEconomyAdvisor,
-    AgentStudio.Pipeline.CatalogueModelEconomyAdvisor>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.ModelRoutingPolicyRegistry>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.BetterCandidateService>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.IModelMigrationCatalogSource,
-    AgentStudio.Pipeline.EmbeddedModelMigrationCatalogSource>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.ModelMigrationCatalogRegistry>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.ModelRoutingPolicyStateStore>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.IModelRoutingModeProvider>(sp =>
-    sp.GetRequiredService<AgentStudio.Pipeline.ModelRoutingPolicyStateStore>());
-builder.Services.AddSingleton<AgentStudio.Pipeline.ModelQualificationService>();
+builder.Services.AddSingleton<AgentStudio.ModelRouting.IModelEconomyAdvisor,
+    AgentStudio.ModelRouting.CatalogueModelEconomyAdvisor>();
+builder.Services.AddSingleton<AgentStudio.ModelRouting.ModelRoutingPolicyRegistry>();
+builder.Services.AddSingleton<AgentStudio.ModelRouting.BetterCandidateService>();
+builder.Services.AddSingleton<AgentStudio.ModelRouting.IModelMigrationCatalogSource,
+    AgentStudio.ModelRouting.EmbeddedModelMigrationCatalogSource>();
+builder.Services.AddSingleton<AgentStudio.ModelRouting.ModelMigrationCatalogRegistry>();
+builder.Services.AddSingleton<AgentStudio.ModelRouting.ModelRoutingPolicyStateStore>();
+builder.Services.AddSingleton<AgentStudio.ModelRouting.IModelRoutingModeProvider>(sp =>
+    sp.GetRequiredService<AgentStudio.ModelRouting.ModelRoutingPolicyStateStore>());
+builder.Services.AddSingleton<AgentStudio.ModelRouting.ModelQualificationService>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.IPipelineModelCatalogueProvider,
     AgentStudio.Pipeline.CliPipelineModelCatalogueProvider>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineStepEconomyAdvisor>();

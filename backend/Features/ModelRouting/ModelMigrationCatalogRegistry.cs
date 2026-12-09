@@ -1,7 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.ModelRouting;
 
 public sealed record ModelMigrationEntry
 {

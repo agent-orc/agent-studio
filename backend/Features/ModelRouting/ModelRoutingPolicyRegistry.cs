@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.ModelRouting;
 
 // ModelRoutingVendorOverride and ModelRoutingTier live in the contracts package
 // (ModelSelection/ModelRoutingTierContracts.cs) with the shared planner.

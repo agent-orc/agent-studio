@@ -1,7 +1,7 @@
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.ModelRouting;
 
 public sealed record ModelRoutingPolicyState
 {

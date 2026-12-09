@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using TokenEconomy;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.ModelRouting;
 
 /// <summary>
 /// Cached boundary around TokenEconomy's benchmark candidate query. Results
