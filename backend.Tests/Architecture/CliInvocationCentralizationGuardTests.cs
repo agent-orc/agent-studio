@@ -121,52 +121,52 @@ public class CliInvocationCentralizationGuardTests
     /// </summary>
     private static readonly AllowedFile[] Allowlist =
     [
-        // runner/CliSelection.cs and runner/RemoteProjectChatRunner.cs need no
+        // runner/Execution/CliSelection.cs and runner/Execution/RemoteProjectChatRunner.cs need no
         // entry: CliSelection only resolves the provider binary for the CAR
         // worker and never starts a process, and project chat runs through CAR
         // with PermissionMode=read-only.
 
-        new("runner/RunnerOptions.cs",
+        new("runner/Hosting/RunnerOptions.cs",
             DocumentedException
             + "Rejects removed RUNNER_CLI_BIN / RUNNER_CLI_ARGS / RUNNER_CLI_RESUME_ARGS values with "
             + "an actionable migration error; they cannot select an execution path. A later AGT-23xx "
             + "compatibility cleanup may remove the diagnostics after the deployment window."),
 
-        new("runner/RemoteRunnerDaemon.cs",
+        new("runner/Hosting/RemoteRunnerDaemon.cs",
             DocumentedException
             + "AGT-2778 invokes the host-owned agent-runner-deploy update-clis boundary through sudo; "
             + "the allowlisted script installs only Task Server-pinned packages and never starts an "
             + "agent run. AGT-2373 keeps it as a permanent non-run process boundary."),
 
-        new("runner/DeviceLoginExecutor.cs",
+        new("runner/Credentials/DeviceLoginExecutor.cs",
             DocumentedException
             + "AGT-3214 starts `codex login --device-auth` and, since AGT-3225 merged the AGT-3156 "
             + "launcher into it, `claude setup-token` for an operator-initiated provider sign-in on the "
             + "host. It is the only device-login launcher, holds the host provider login lock, is bounded "
             + "to 15 minutes, logs no child output and never starts an agent run or reads a card. Since "
-            + "AGT-3243 runner/DeviceLoginChild.cs drives the pipes or the pseudo-terminal of the "
+            + "AGT-3243 runner/Credentials/DeviceLoginChild.cs drives the pipes or the pseudo-terminal of the "
             + "process, but the launch spec (binary, arguments, environment) stays here. AGT-2373 "
             + "keeps such bounded login processes outside the execution layer as a permanent non-run "
             + "process boundary."),
 
-        new("runner/RunnerCapabilityProbe.cs",
+        new("runner/Hosting/RunnerCapabilityProbe.cs",
             DocumentedException
             + "AGT-2778 directly runs --version while building the host capability snapshot; this is "
             + "a bounded read-only installation probe, not an agent run. AGT-2373 keeps it as a "
             + "permanent non-run probe boundary."),
 
-        new("runner/CodexReviewSandboxProbe.cs",
+        new("runner/Review/CodexReviewSandboxProbe.cs",
             DocumentedException
             + "AGT-2373 bounds non-card probes outside the execution layer. The Codex sandbox "
             + "diagnostic subcommand (AGT-4429) has no CAR agent-turn API. This 20-second probe reads "
             + "one runner-owned temporary file and sends no prompt or provider request."),
 
-        new("runner/Program.cs",
+        new("runner/Hosting/Program.cs",
             DocumentedException
             + "AGT-2373 keeps the bounded provider-auth probe as a documented non-card exception. It "
             + "runs a status command through ProcessRunner and cannot execute a task prompt."),
 
-        new("runner/OneShotJobAdmission.cs",
+        new("runner/Claim/OneShotJobAdmission.cs",
             DocumentedException
             + "AGT-2373 bounds image-bearing non-card model calls claimed from the Task Server. "
             + "The host runs a single read-only turn with no tools, a timeout and an output cap."),

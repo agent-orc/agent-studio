@@ -109,7 +109,7 @@ run_mode() {
         (
             if [ "$mode" = "isolated" ]; then
                 # The fence RemoteReviewWorkspace.ProcessEnvironment now applies
-                # to every review command (see runner/ReviewBuildServerIsolation.cs).
+                # to every review command (see runner/Review/ReviewBuildServerIsolation.cs).
                 export MSBUILDDISABLENODEREUSE=1
                 export DOTNET_CLI_USE_MSBUILD_SERVER=0
                 export UseSharedCompilation=false

@@ -50,10 +50,10 @@ member RealTaskServerSerialCollection ConnectorNegativeMatrixTests
 collection IamAuthorizationBurstCollection its member caps the process-wide ThreadPool worker count while checking concurrent authorization requests.
 member IamAuthorizationBurstCollection IamHandlerAccessTests
 
-process-start backend.Tests/TempRootBootstrap.cs the module initializer removes the launcher's listener configuration once, before any test runs.
+process-start backend.Tests/TestSupport/TempRootBootstrap.cs the module initializer removes the launcher's listener configuration once, before any test runs.
 
-environment-baseline backend.Tests/CliContextConventionsTests.cs 4
-environment-baseline backend.Tests/PtySessionEnvironmentTests.cs 4
+environment-baseline backend.Tests/Features/Cli/Execution/CliContextConventionsTests.cs 4
+environment-baseline backend.Tests/Features/Cli/Pty/PtySessionEnvironmentTests.cs 4
 
 collection PersistedBoardRestartCollection unrestricted parallel runs still timed out on the restored read after hosted index waits were removed; the timeout stack showed no product worker waiting on the held scan and the test-host endpoint warmup still waits synchronously (AGT-3340).
 member PersistedBoardRestartCollection PersistedBoardReadTests

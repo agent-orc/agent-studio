@@ -10,14 +10,14 @@
       "bytes": 37002
     },
     {
-      "path": "runner/TaskServerClient.cs",
+      "path": "runner/TaskServer/TaskServerClient.cs",
       "status": "measured-backlog",
       "strategy": "Keep model invocation delivery in TaskServerClient.ModelInvocations.cs. Extract coding claim translation and other feature routes into partials while sharing transport and preserving claim defaults.",
       "lines": 2840,
       "bytes": 143846
     },
     {
-      "path": "backend.Tests/PerCardReviewPlanTests.cs",
+      "path": "backend.Tests/Features/Review/PerCardReviewPlanTests.cs",
       "status": "measured-backlog",
       "strategy": "Keep class selection cases in the ClassSelection partial. Split remaining review-base, strategy fallback and frontend cases into feature partials sharing the existing repository fixture.",
       "lines": 1404,
@@ -38,28 +38,28 @@
       "bytes": 14676
     },
     {
-      "path": "backend.Tests/DispatchEndpointTests.cs",
+      "path": "backend.Tests/Features/Dispatch/DispatchEndpointTests.cs",
       "status": "measured-backlog",
       "strategy": "Split dispatcher tests into partial fixtures for lease and wave control, forecasts and conflict isolation, and review cohorts and weights. Share the existing host factory and disposal.",
       "lines": 941,
       "bytes": 61514
     },
     {
-      "path": "backend.Tests/PerCardReviewPlanTests.cs",
+      "path": "backend.Tests/Features/Review/PerCardReviewPlanTests.cs",
       "status": "measured-backlog",
       "strategy": "Split per-card plan tests into partial fixtures for fixed checks, impact mapping and strategy selection. Share repository setup and plan builders.",
       "lines": 1450,
       "bytes": 79072
     },
     {
-      "path": "backend.Tests/PostMergeIncidentServiceTests.cs",
+      "path": "backend.Tests/Features/Integration/PostMerge/PostMergeIncidentServiceTests.cs",
       "status": "measured-backlog",
       "strategy": "Split tests into partial fixtures for repair creation and closure, guardian receipts and owner questions, and per-test quarantine, lift and relapse. Keep receipt builders and project setup shared.",
       "lines": 677,
       "bytes": 37353
     },
     {
-      "path": "backend.Tests/PersonaEndpointsTests.cs",
+      "path": "backend.Tests/Features/Personas/PersonaEndpointsTests.cs",
       "status": "split-by-feature",
       "strategy": "Keep Steering activation and grant admission tests in PersonaEndpointsTests.Steering.cs. Put future persona-specific scenarios in feature partials and share the existing workspace, Owner session and host fixtures.",
       "lines": 1831,
@@ -367,21 +367,21 @@
       "bytes": 204882
     },
     {
-      "path": "runner.Tests/RemoteReviewWorkspaceTests.cs",
+      "path": "runner.Tests/Review/RemoteReviewWorkspaceTests.cs",
       "status": "measured-backlog",
       "strategy": "Split review workspace tests into partial fixtures for assertion attribution, baseline and repeat measurement, and preparation and dependency caches. Share the existing repository and command fixtures.",
       "lines": 4715,
       "bytes": 239103
     },
     {
-      "path": "runner/RemoteReviewWorkspace.cs",
+      "path": "runner/Review/RemoteReviewWorkspace.cs",
       "status": "measured-backlog",
       "strategy": "Split workspace preparation, baseline comparison and review material into responsibility-specific partial files, preserving execution order and per-attempt state.",
       "lines": 4864,
       "bytes": 246916
     },
     {
-      "path": "runner.Tests/RemoteReviewWorkspaceTests.cs",
+      "path": "runner.Tests/Review/RemoteReviewWorkspaceTests.cs",
       "status": "measured-backlog",
       "strategy": "Split workspace tests into partial fixtures for semantic aspects and verdict parsing, baseline comparison and retries, and checkout and dependency preparation. Share the repository and workspace fixture builders.",
       "lines": 4687,

@@ -102,7 +102,7 @@ function writeJson(path, value) {
 
 /**
  * Writes the attempt archive into <root>/.metadata. Port of the AGT-4793
- * benchmark (backend.Tests/AttemptArchiveCardCacheBenchmarkTests.cs): shard
+ * benchmark (backend.Tests/Features/Review/AttemptArchiveCardCacheBenchmarkTests.cs): shard
  * sizes follow the measured total and the five largest files; a card starts
  * in a shard picked by shard weight and continues in the following shards.
  * Every card with archived history gets its current run and review pointed at

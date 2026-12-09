@@ -206,7 +206,7 @@ pairing lives in
 [`fixtures/sample-report.md`](fixtures/sample-report.md) (paired with
 [`fixtures/sample-report.json`](fixtures/sample-report.json)). The fixtures
 are also used by the structural test in
-`backend.Tests/RuntimeLogAnalysisSkillTests.cs`.
+`backend.Tests/Features/Reports/RuntimeLogAnalysisSkillTests.cs`.
 
 ## 8. What this contract does NOT specify
 

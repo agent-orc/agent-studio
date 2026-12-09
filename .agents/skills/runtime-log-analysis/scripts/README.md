@@ -57,7 +57,7 @@ or to data quality. Do not bolt on findings the contract does not name.
 
 ### Tests
 
-Locked by [`backend.Tests/RuntimeLogAnalysisSkillTests.cs`](../../../../backend.Tests/RuntimeLogAnalysisSkillTests.cs):
+Locked by [`backend.Tests/Features/Reports/RuntimeLogAnalysisSkillTests.cs`](../../../../backend.Tests/RuntimeLogAnalysisSkillTests.cs):
 
 - `Aggregator_OnSampleJsonl_ProducesExpectedFindingShape` runs the script
   against `tests/fixtures/sample-runtime.jsonl` and asserts the aggregate

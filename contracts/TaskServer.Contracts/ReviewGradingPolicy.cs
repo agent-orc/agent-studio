@@ -21,7 +21,7 @@ public enum ReviewGrade
 /// <c>pass</c> and a single <c>documentation-impact</c> aspect at
 /// <c>concerns</c>. Concerns is the mildest verdict a reviewer can return that
 /// is not a clean pass; the remote executor folded it in with <c>block</c> and
-/// <c>fail</c> (<c>runner/RemoteReviewWorkspace.cs</c>), so a card with only
+/// <c>fail</c> (<c>runner/Review/RemoteReviewWorkspace.cs</c>), so a card with only
 /// reservations looked like broken product. This is the single place that
 /// decision is made now.
 /// </para>

@@ -41,7 +41,7 @@ def build_report(folder, identity):
         target = {
             "repository-rules": "scripts/security/repository-posture.py",
             "repository-pins": "scripts/security/check-pins.mjs",
-            "route-permission-inventory": "backend.Tests/RoutePermissionInventoryTests.cs",
+            "route-permission-inventory": "backend.Tests/Features/Security/Iam/RoutePermissionInventoryTests.cs",
         }.get(sensor, ".github/workflows/security-posture.yml")
         label = " ".join(check[key] for key in ("profile", "topology") if key in check)
         for finding in check["findings"] or ["check completed"]:

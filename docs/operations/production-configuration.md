@@ -697,123 +697,123 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | Setting | Default | Coding | Review | Integration | Runner service example | Source |
 | --- | --- | --- | --- | --- | --- | --- |
 | <code>AGENT_EXPECTED_SHA</code> | <code>unset</code> | Default | Default | Default | Default | [WorkContainerCommand.cs](../../runner/WorkContainers/WorkContainerCommand.cs) |
-| <code>AGENT_HOST_{name[bootstrapPrefix.Length..]}</code> | <code>unset</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>AGENT_STUDIO_CLAUDE_AUTH_GENERATION</code> | <code>unset</code> | Default | Default | Default | Default | [ProviderCredentialMonitor.cs](../../runner/ProviderCredentialMonitor.cs) |
+| <code>AGENT_HOST_{name[bootstrapPrefix.Length..]}</code> | <code>unset</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>AGENT_STUDIO_CLAUDE_AUTH_GENERATION</code> | <code>unset</code> | Default | Default | Default | Default | [ProviderCredentialMonitor.cs](../../runner/Credentials/ProviderCredentialMonitor.cs) |
 | <code>AGENT_STUDIO_CLEAN_CONTEXT_ROOT</code> | <code>unset</code> | Default | Default | Default | Default | [TaskCleanContextStore.cs](../../cli-hosting/TaskCleanContextStore.cs) |
 | <code>AGENT_STUDIO_NODE_EXE</code> | <code>unset</code> | Default | Default | Default | Default | [WindowsProviderBridge.cs](../../cli-hosting/WindowsProviderBridge.cs) |
-| <code>ANTHROPIC_API_KEY</code> | <code>unset</code> | Default | Default | Default | Default | [ProviderCredentialMonitor.cs](../../runner/ProviderCredentialMonitor.cs) |
-| <code>CLAUDE_CODE_OAUTH_TOKEN</code> | <code>unset</code> | Default | Default | Default | Default | [DeviceLoginExecutor.cs](../../runner/DeviceLoginExecutor.cs), [ProviderAuthEnvironment.cs](../../runner/ProviderAuthEnvironment.cs), [ProviderCredentialMonitor.cs](../../runner/ProviderCredentialMonitor.cs) |
-| <code>CLAUDE_CONFIG_DIR</code> | <code>Path.Combine(home, ".claude")</code> / <code>unset</code> | Default | Default | Default | Default | [HostQuotaPoller.cs](../../runner/HostQuotaPoller.cs), [ProviderCredentialMonitor.cs](../../runner/ProviderCredentialMonitor.cs) |
-| <code>CODEX_HOME</code> | <code>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex")</code> / <code>Path.Combine(home, ".codex")</code> | Default | Default | Default | Default | [DeviceLoginExecutor.cs](../../runner/DeviceLoginExecutor.cs), [HostQuotaPoller.cs](../../runner/HostQuotaPoller.cs), [ProviderCredentialMonitor.cs](../../runner/ProviderCredentialMonitor.cs) |
-| <code>COVERAGE_RUN_REPOSITORY_URL</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/CoverageRunCommand.cs) |
-| <code>COVERAGE_RUN_STATE_DIRS</code> | <code>""</code> / <code>Env("RUNNER_STATE_DIR")</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/CoverageRunCommand.cs), [PostMergeHostScheduler.cs](../../runner/PostMergeHostScheduler.cs) |
-| <code>GIT_CONFIG_GLOBAL</code> | <code>unset</code> | Default | Default | <code>/var/lib/agent-host/integration-state/gitconfig</code> | Default | [RunnerGitSetupAgent.cs](../../runner/RunnerGitSetupAgent.cs) |
-| <code>HOME</code> | <code>unset</code> | <code>/home/runner</code> | <code>/home/runner</code> | <code>/home/runner</code> | Default | [HostSourceObjectCache.cs](../../runner/HostSourceObjectCache.cs) |
-| <code>LANG</code> | <code>"C.UTF-8"</code> | Default | Default | Default | Default | [ReviewRepositoryReadProbe.cs](../../runner/ReviewRepositoryReadProbe.cs) |
-| <code>LC_ALL</code> | <code>"C.UTF-8"</code> | Default | Default | Default | Default | [ReviewRepositoryReadProbe.cs](../../runner/ReviewRepositoryReadProbe.cs) |
-| <code>OPENAI_API_KEY</code> | <code>unset</code> | Default | Default | Default | Default | [ProviderCredentialMonitor.cs](../../runner/ProviderCredentialMonitor.cs) |
-| <code>PATH</code> | <code>""</code> / <code>string.Empty</code> / <code>unset</code> | Default | Default | Default | Default | [HostAdmissionPolicy.cs](../../runner/HostAdmissionPolicy.cs), [ReviewRepositoryReadProbe.cs](../../runner/ReviewRepositoryReadProbe.cs), [RunnerCapabilityProbe.cs](../../runner/RunnerCapabilityProbe.cs), [WindowsAttemptCredentialFiles.cs](../../runner/WorkContainers/WindowsAttemptCredentialFiles.cs), [WorkContainerShadow.cs](../../runner/WorkContainers/WorkContainerShadow.cs) |
-| <code>PATHEXT</code> | <code>".EXE;.CMD;.BAT"</code> | Default | Default | Default | Default | [RemoteReviewWorkspace.cs](../../runner/RemoteReviewWorkspace.cs) |
-| <code>QUALITY_STUDIO_API_TOKEN</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/CoverageRunCommand.cs) |
-| <code>QUALITY_STUDIO_BASE_URL</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/CoverageRunCommand.cs) |
-| <code>QUALITY_STUDIO_CLIENT_ID</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/CoverageRunCommand.cs) |
-| <code>QUALITY_STUDIO_PROJECT_NAME</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/CoverageRunCommand.cs) |
-| <code>QUALITY_STUDIO_REPO_ID</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/CoverageRunCommand.cs) |
-| <code>QUALITY_STUDIO_SETTINGS_PATH</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/CoverageRunCommand.cs) |
-| <code>RUNNER_ALLOW_INSECURE_HTTP</code> | <code>false</code> | <code>1</code> | <code>1</code> | <code>1</code> | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_AUTH_TOKEN</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_AUTH_TOKEN_FILE</code> | <code>""</code> | <code>/run/agent-studio-secrets/runner_token</code> | <code>/run/agent-studio-secrets/review_runner_token</code> | <code>/run/agent-studio-secrets/integration_runner_token</code> | <code>/etc/agent-host/runner.token</code> | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_AUTHOR_CHECK_ATTEMPT</code> | <code>unset</code> | Default | Default | Default | Default | [AuthorCheckCommandHost.cs](../../runner/AuthorCheckCommandHost.cs) |
-| <code>RUNNER_AUTHOR_CHECK_BASE</code> | <code>unset</code> | Default | Default | Default | Default | [AuthorCheckWorker.cs](../../runner/AuthorCheckWorker.cs), [Program.cs](../../runner/Program.cs) |
-| <code>RUNNER_AUTHOR_CHECK_PROJECT</code> | <code>unset</code> | Default | Default | Default | Default | [AuthorCheckCommandHost.cs](../../runner/AuthorCheckCommandHost.cs) |
-| <code>RUNNER_BACKEND_NAME</code> | <code>"remote-runner"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_BASE_BRANCH</code> | <code>"main"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_BRANCH</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_CLAIM_MAX_LOAD_PER_CORE</code> | <code>1.5</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_CLAUDE_CLI_BIN</code> | <code>"claude"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_CLI_TYPE</code> | <code>"claude"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_CLIENT_ID</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_CODEX_CLI_BIN</code> | <code>"codex"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_CODEX_IMAGE_TASKS</code> | <code>unset</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_CODEX_WEB_TASKS</code> | <code>unset</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS</code> | <code>600</code> | Default | Default | Default | Default | [DurableReviewProcess.cs](../../runner/DurableReviewProcess.cs), [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_COMPOSE_SCENARIO_MIN_FREE_PERCENT</code> | <code>10</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_CONTAINER_NAME</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_DOCKER_DATA_ROOT</code> | <code>"/var/lib/docker"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_DRAIN_TIMEOUT_SECONDS</code> | <code>3600</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_ENROLLMENT_CONFIG_DIR</code> | <code>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "agent-host")</code> | Default | Default | Default | Default | [RunnerEnrollmentCommand.cs](../../runner/RunnerEnrollmentCommand.cs) |
-| <code>RUNNER_GIT_PUSH_REMOTE</code> | <code>""</code> | <code>""</code> | <code>""</code> | <code>""</code> | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_GIT_REMOTE</code> | <code>""</code> | <code>""</code> | <code>""</code> | <code>""</code> | <code>https://github.com/example/project.git</code> | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_GITHUB_ADMIN_REPOSITORIES</code> | <code>""</code> | Default | Default | Default | Default | [RepositoryRenewalCommand.cs](../../runner/RepositoryRenewalCommand.cs) |
-| <code>RUNNER_GITHUB_ADMIN_SSH_HOST</code> | <code>""</code> | Default | Default | Default | Default | [RepositoryRenewalCommand.cs](../../runner/RepositoryRenewalCommand.cs) |
-| <code>RUNNER_HANDOFF_LEASE_TTL_SECONDS</code> | <code>300</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_HEARTBEAT_SECONDS</code> | <code>30</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_HOST_ADAPTER</code> | <code>false</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_HOST_CERTIFICATE_FILE</code> | <code>""</code> / <code>unset</code> | Default | Default | Default | Default | [RunnerEnrollmentCommand.cs](../../runner/RunnerEnrollmentCommand.cs), [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_HOST_CODING_SLOTS</code> | <code>overrides.TryGetValue("max-parallelism", out var maxParallelism) &amp;&amp; int.TryParse(maxParallelism, out var maxParallelismValue) &amp;&amp; maxParallelismValue &gt; 0 ? maxParallelismValue : EnvInt("RUNNER_MAX_PARALLELISM", 2)</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_HOST_REVIEW_SLOTS</code> | <code>overrides.TryGetValue("max-parallelism", out var maxParallelism) &amp;&amp; int.TryParse(maxParallelism, out var maxParallelismValue) &amp;&amp; maxParallelismValue &gt; 0 ? maxParallelismValue : EnvInt("RUNNER_MAX_PARALLELISM", 2)</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_HOSTNAME</code> | <code>Environment.MachineName</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_ID</code> | <code>$"agent-runner-{Environment.MachineName}".ToLowerInvariant()</code> | <code>distributed-runner</code> | <code>distributed-review-runner</code> | <code>distributed-integration-runner</code> | <code>replace-with-enrolled-runner-id</code> | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_IDLE_WATCHDOG_MINUTES</code> | <code>5</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_LOAD_GATE_SUSTAINED_SECONDS</code> | <code>120</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_MAX_PARALLELISM</code> | <code>2</code> | Default | Default | Default | <code>2</code> | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_MODEL_ACCEPTANCE_PROBE_TIMEOUT_SECONDS</code> | <code>120</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_NAME</code> | <code>"agent-runner-01"</code> | <code>distributed-runner</code> | <code>distributed-review-runner</code> | <code>distributed-integration-runner</code> | <code>agent-runner-01</code> | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_PACKAGE_REVIEW</code> | <code>true</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_PARENT_MACHINE</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_POLL_SECONDS</code> | <code>5</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_POST_MERGE_ENABLED</code> | <code>true</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_POST_MERGE_STATE_URL</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_PREPARATION_COPIES_MAX_GB</code> | <code>20</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_PREVIEW_LIFETIME_SECONDS</code> | <code>"3600"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_PREVIEW_ORIGIN</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_PREVIEW_REACHABILITY</code> | <code>"operator-browser"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_PROVIDER_UNKNOWN_LIMIT_MINUTES</code> | <code>(int)UnknownLimitTtl.TotalMinutes</code> | Default | Default | Default | Default | [RunnerCapabilityProbe.cs](../../runner/RunnerCapabilityProbe.cs) |
-| <code>RUNNER_RELEASE_BUILT_AT</code> | <code>""</code> | Default | Default | Default | Default | [RunnerReleaseIdentity.cs](../../runner/RunnerReleaseIdentity.cs) |
-| <code>RUNNER_RELEASE_COMMIT</code> | <code>""</code> | Default | Default | Default | Default | [RunnerReleaseIdentity.cs](../../runner/RunnerReleaseIdentity.cs) |
-| <code>RUNNER_RELEASE_ID</code> | <code>""</code> | Default | Default | Default | Default | [RunnerReleaseIdentity.cs](../../runner/RunnerReleaseIdentity.cs) |
-| <code>RUNNER_REPOSITORY_KEY_FILE</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_REQUIRED_CAPABILITIES</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_REVIEW_ASPECT_PARALLELISM</code> | <code>4</code> | Default | Default | Default | Default | [DurableReviewProcess.cs](../../runner/DurableReviewProcess.cs), [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_REVIEW_CREDENTIAL_ENV</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_REVIEW_GIT_CREDENTIALS_FILE</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_REVIEW_IMAGE_REF</code> | <code>""</code> | Default | Default | Default | Default | [RunnerReleaseIdentity.cs](../../runner/RunnerReleaseIdentity.cs) |
-| <code>RUNNER_REVIEW_NO_CPU_PROGRESS_SECONDS</code> | <code>900</code> | Default | Default | Default | Default | [DurableReviewProcess.cs](../../runner/DurableReviewProcess.cs), [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_REVIEW_RELEASE_DRAIN</code> | <code>false</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_REVIEW_RETENTION_GIB</code> | <code>20</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_REVIEW_TOOL_STEP_PARALLELISM</code> | <code>3</code> | Default | Default | Default | Default | [DurableReviewProcess.cs](../../runner/DurableReviewProcess.cs), [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_REVIEW_WORKDIR</code> | <code>Path.Combine(Path.GetTempPath(), "agent-review-work")</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_ROLE</code> | <code>"coding"</code> | <code>coding</code> | <code>review</code> | <code>integration</code> | <code>coding</code> | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_RUN_TIMEOUT_SECONDS</code> | <code>24 * 60 * 60</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_SALVAGE_DIR</code> | <code>DefaultSalvageDir</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_SALVAGE_MAX_PER_CARD</code> | <code>3</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_SALVAGE_RETENTION</code> | <code>"apply"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_SALVAGE_RETENTION_DAYS</code> | <code>14</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_SALVAGE_SWEEP_HOURS</code> | <code>6</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_SERVER_REQUEST_TIMEOUT_SECONDS</code> | <code>60</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_SERVER_URL</code> | <code>"http://127.0.0.1:5030"</code> | <code>http://task-server:5071</code> | <code>http://task-server:5071</code> | <code>http://task-server:5071</code> | <code>https://tasks.example.com</code> | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_SOURCE_FACTS_PRODUCER</code> | <code>true</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_STATE_DIR</code> | <code>Path.Combine(Val("workdir", "RUNNER_WORKDIR", Path.Combine(Path.GetTempPath(), "agent-runner-work")), ".runner-state")</code> | <code>/var/lib/agent-host/coding-state</code> | <code>/var/lib/agent-host/review-state</code> | <code>/var/lib/agent-host/integration-state</code> | <code>/var/lib/agent-host/state</code> | [CoverageRunCommand.cs](../../runner/CoverageRunCommand.cs), [RunnerOptions.cs](../../runner/RunnerOptions.cs), [WorkContainerCommand.cs](../../runner/WorkContainers/WorkContainerCommand.cs) |
-| <code>RUNNER_TEST_STATE_ROOT</code> | <code>string.Empty</code> / <code>unset</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs), [RunnerStateRootGuard.cs](../../runner/RunnerStateRootGuard.cs) |
-| <code>RUNNER_TLS_CERTIFICATE_SHA256</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_TTL_SECONDS</code> | <code>900</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_WORK_CONTAINER_GIT_READ_TASK</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
+| <code>ANTHROPIC_API_KEY</code> | <code>unset</code> | Default | Default | Default | Default | [ProviderCredentialMonitor.cs](../../runner/Credentials/ProviderCredentialMonitor.cs) |
+| <code>CLAUDE_CODE_OAUTH_TOKEN</code> | <code>unset</code> | Default | Default | Default | Default | [DeviceLoginExecutor.cs](../../runner/Credentials/DeviceLoginExecutor.cs), [ProviderAuthEnvironment.cs](../../runner/Credentials/ProviderAuthEnvironment.cs), [ProviderCredentialMonitor.cs](../../runner/Credentials/ProviderCredentialMonitor.cs) |
+| <code>CLAUDE_CONFIG_DIR</code> | <code>Path.Combine(home, ".claude")</code> / <code>unset</code> | Default | Default | Default | Default | [ProviderCredentialMonitor.cs](../../runner/Credentials/ProviderCredentialMonitor.cs), [HostQuotaPoller.cs](../../runner/Hosting/HostQuotaPoller.cs) |
+| <code>CODEX_HOME</code> | <code>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex")</code> / <code>Path.Combine(home, ".codex")</code> | Default | Default | Default | Default | [DeviceLoginExecutor.cs](../../runner/Credentials/DeviceLoginExecutor.cs), [ProviderCredentialMonitor.cs](../../runner/Credentials/ProviderCredentialMonitor.cs), [HostQuotaPoller.cs](../../runner/Hosting/HostQuotaPoller.cs) |
+| <code>COVERAGE_RUN_REPOSITORY_URL</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/Gate/CoverageRunCommand.cs) |
+| <code>COVERAGE_RUN_STATE_DIRS</code> | <code>""</code> / <code>Env("RUNNER_STATE_DIR")</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/Gate/CoverageRunCommand.cs), [PostMergeHostScheduler.cs](../../runner/Gate/PostMergeHostScheduler.cs) |
+| <code>GIT_CONFIG_GLOBAL</code> | <code>unset</code> | Default | Default | <code>/var/lib/agent-host/integration-state/gitconfig</code> | Default | [RunnerGitSetupAgent.cs](../../runner/Git/RunnerGitSetupAgent.cs) |
+| <code>HOME</code> | <code>unset</code> | <code>/home/runner</code> | <code>/home/runner</code> | <code>/home/runner</code> | Default | [HostSourceObjectCache.cs](../../runner/SourceFacts/HostSourceObjectCache.cs) |
+| <code>LANG</code> | <code>"C.UTF-8"</code> | Default | Default | Default | Default | [ReviewRepositoryReadProbe.cs](../../runner/Review/ReviewRepositoryReadProbe.cs) |
+| <code>LC_ALL</code> | <code>"C.UTF-8"</code> | Default | Default | Default | Default | [ReviewRepositoryReadProbe.cs](../../runner/Review/ReviewRepositoryReadProbe.cs) |
+| <code>OPENAI_API_KEY</code> | <code>unset</code> | Default | Default | Default | Default | [ProviderCredentialMonitor.cs](../../runner/Credentials/ProviderCredentialMonitor.cs) |
+| <code>PATH</code> | <code>""</code> / <code>string.Empty</code> / <code>unset</code> | Default | Default | Default | Default | [HostAdmissionPolicy.cs](../../runner/Hosting/HostAdmissionPolicy.cs), [RunnerCapabilityProbe.cs](../../runner/Hosting/RunnerCapabilityProbe.cs), [ReviewRepositoryReadProbe.cs](../../runner/Review/ReviewRepositoryReadProbe.cs), [WindowsAttemptCredentialFiles.cs](../../runner/WorkContainers/WindowsAttemptCredentialFiles.cs), [WorkContainerShadow.cs](../../runner/WorkContainers/WorkContainerShadow.cs) |
+| <code>PATHEXT</code> | <code>".EXE;.CMD;.BAT"</code> | Default | Default | Default | Default | [RemoteReviewWorkspace.cs](../../runner/Review/RemoteReviewWorkspace.cs) |
+| <code>QUALITY_STUDIO_API_TOKEN</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/Gate/CoverageRunCommand.cs) |
+| <code>QUALITY_STUDIO_BASE_URL</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/Gate/CoverageRunCommand.cs) |
+| <code>QUALITY_STUDIO_CLIENT_ID</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/Gate/CoverageRunCommand.cs) |
+| <code>QUALITY_STUDIO_PROJECT_NAME</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/Gate/CoverageRunCommand.cs) |
+| <code>QUALITY_STUDIO_REPO_ID</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/Gate/CoverageRunCommand.cs) |
+| <code>QUALITY_STUDIO_SETTINGS_PATH</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/Gate/CoverageRunCommand.cs) |
+| <code>RUNNER_ALLOW_INSECURE_HTTP</code> | <code>false</code> | <code>1</code> | <code>1</code> | <code>1</code> | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_AUTH_TOKEN</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_AUTH_TOKEN_FILE</code> | <code>""</code> | <code>/run/agent-studio-secrets/runner_token</code> | <code>/run/agent-studio-secrets/review_runner_token</code> | <code>/run/agent-studio-secrets/integration_runner_token</code> | <code>/etc/agent-host/runner.token</code> | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_AUTHOR_CHECK_ATTEMPT</code> | <code>unset</code> | Default | Default | Default | Default | [AuthorCheckCommandHost.cs](../../runner/Gate/AuthorCheckCommandHost.cs) |
+| <code>RUNNER_AUTHOR_CHECK_BASE</code> | <code>unset</code> | Default | Default | Default | Default | [AuthorCheckWorker.cs](../../runner/Gate/AuthorCheckWorker.cs), [Program.cs](../../runner/Hosting/Program.cs) |
+| <code>RUNNER_AUTHOR_CHECK_PROJECT</code> | <code>unset</code> | Default | Default | Default | Default | [AuthorCheckCommandHost.cs](../../runner/Gate/AuthorCheckCommandHost.cs) |
+| <code>RUNNER_BACKEND_NAME</code> | <code>"remote-runner"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_BASE_BRANCH</code> | <code>"main"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_BRANCH</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_CLAIM_MAX_LOAD_PER_CORE</code> | <code>1.5</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_CLAUDE_CLI_BIN</code> | <code>"claude"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_CLI_TYPE</code> | <code>"claude"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_CLIENT_ID</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_CODEX_CLI_BIN</code> | <code>"codex"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_CODEX_IMAGE_TASKS</code> | <code>unset</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_CODEX_WEB_TASKS</code> | <code>unset</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS</code> | <code>600</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs), [DurableReviewProcess.cs](../../runner/Review/DurableReviewProcess.cs) |
+| <code>RUNNER_COMPOSE_SCENARIO_MIN_FREE_PERCENT</code> | <code>10</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_CONTAINER_NAME</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_DOCKER_DATA_ROOT</code> | <code>"/var/lib/docker"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_DRAIN_TIMEOUT_SECONDS</code> | <code>3600</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_ENROLLMENT_CONFIG_DIR</code> | <code>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "agent-host")</code> | Default | Default | Default | Default | [RunnerEnrollmentCommand.cs](../../runner/Hosting/RunnerEnrollmentCommand.cs) |
+| <code>RUNNER_GIT_PUSH_REMOTE</code> | <code>""</code> | <code>""</code> | <code>""</code> | <code>""</code> | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_GIT_REMOTE</code> | <code>""</code> | <code>""</code> | <code>""</code> | <code>""</code> | <code>https://github.com/example/project.git</code> | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_GITHUB_ADMIN_REPOSITORIES</code> | <code>""</code> | Default | Default | Default | Default | [RepositoryRenewalCommand.cs](../../runner/Git/RepositoryRenewalCommand.cs) |
+| <code>RUNNER_GITHUB_ADMIN_SSH_HOST</code> | <code>""</code> | Default | Default | Default | Default | [RepositoryRenewalCommand.cs](../../runner/Git/RepositoryRenewalCommand.cs) |
+| <code>RUNNER_HANDOFF_LEASE_TTL_SECONDS</code> | <code>300</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_HEARTBEAT_SECONDS</code> | <code>30</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_HOST_ADAPTER</code> | <code>false</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_HOST_CERTIFICATE_FILE</code> | <code>""</code> / <code>unset</code> | Default | Default | Default | Default | [RunnerEnrollmentCommand.cs](../../runner/Hosting/RunnerEnrollmentCommand.cs), [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_HOST_CODING_SLOTS</code> | <code>overrides.TryGetValue("max-parallelism", out var maxParallelism) &amp;&amp; int.TryParse(maxParallelism, out var maxParallelismValue) &amp;&amp; maxParallelismValue &gt; 0 ? maxParallelismValue : EnvInt("RUNNER_MAX_PARALLELISM", 2)</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_HOST_REVIEW_SLOTS</code> | <code>overrides.TryGetValue("max-parallelism", out var maxParallelism) &amp;&amp; int.TryParse(maxParallelism, out var maxParallelismValue) &amp;&amp; maxParallelismValue &gt; 0 ? maxParallelismValue : EnvInt("RUNNER_MAX_PARALLELISM", 2)</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_HOSTNAME</code> | <code>Environment.MachineName</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_ID</code> | <code>$"agent-runner-{Environment.MachineName}".ToLowerInvariant()</code> | <code>distributed-runner</code> | <code>distributed-review-runner</code> | <code>distributed-integration-runner</code> | <code>replace-with-enrolled-runner-id</code> | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_IDLE_WATCHDOG_MINUTES</code> | <code>5</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_LOAD_GATE_SUSTAINED_SECONDS</code> | <code>120</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_MAX_PARALLELISM</code> | <code>2</code> | Default | Default | Default | <code>2</code> | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_MODEL_ACCEPTANCE_PROBE_TIMEOUT_SECONDS</code> | <code>120</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_NAME</code> | <code>"agent-runner-01"</code> | <code>distributed-runner</code> | <code>distributed-review-runner</code> | <code>distributed-integration-runner</code> | <code>agent-runner-01</code> | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_PACKAGE_REVIEW</code> | <code>true</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_PARENT_MACHINE</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_POLL_SECONDS</code> | <code>5</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_POST_MERGE_ENABLED</code> | <code>true</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_POST_MERGE_STATE_URL</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_PREPARATION_COPIES_MAX_GB</code> | <code>20</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_PREVIEW_LIFETIME_SECONDS</code> | <code>"3600"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_PREVIEW_ORIGIN</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_PREVIEW_REACHABILITY</code> | <code>"operator-browser"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_PROVIDER_UNKNOWN_LIMIT_MINUTES</code> | <code>(int)UnknownLimitTtl.TotalMinutes</code> | Default | Default | Default | Default | [RunnerCapabilityProbe.cs](../../runner/Hosting/RunnerCapabilityProbe.cs) |
+| <code>RUNNER_RELEASE_BUILT_AT</code> | <code>""</code> | Default | Default | Default | Default | [RunnerReleaseIdentity.cs](../../runner/Hosting/RunnerReleaseIdentity.cs) |
+| <code>RUNNER_RELEASE_COMMIT</code> | <code>""</code> | Default | Default | Default | Default | [RunnerReleaseIdentity.cs](../../runner/Hosting/RunnerReleaseIdentity.cs) |
+| <code>RUNNER_RELEASE_ID</code> | <code>""</code> | Default | Default | Default | Default | [RunnerReleaseIdentity.cs](../../runner/Hosting/RunnerReleaseIdentity.cs) |
+| <code>RUNNER_REPOSITORY_KEY_FILE</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_REQUIRED_CAPABILITIES</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_REVIEW_ASPECT_PARALLELISM</code> | <code>4</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs), [DurableReviewProcess.cs](../../runner/Review/DurableReviewProcess.cs) |
+| <code>RUNNER_REVIEW_CREDENTIAL_ENV</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_REVIEW_GIT_CREDENTIALS_FILE</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_REVIEW_IMAGE_REF</code> | <code>""</code> | Default | Default | Default | Default | [RunnerReleaseIdentity.cs](../../runner/Hosting/RunnerReleaseIdentity.cs) |
+| <code>RUNNER_REVIEW_NO_CPU_PROGRESS_SECONDS</code> | <code>900</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs), [DurableReviewProcess.cs](../../runner/Review/DurableReviewProcess.cs) |
+| <code>RUNNER_REVIEW_RELEASE_DRAIN</code> | <code>false</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_REVIEW_RETENTION_GIB</code> | <code>20</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_REVIEW_TOOL_STEP_PARALLELISM</code> | <code>3</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs), [DurableReviewProcess.cs](../../runner/Review/DurableReviewProcess.cs) |
+| <code>RUNNER_REVIEW_WORKDIR</code> | <code>Path.Combine(Path.GetTempPath(), "agent-review-work")</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_ROLE</code> | <code>"coding"</code> | <code>coding</code> | <code>review</code> | <code>integration</code> | <code>coding</code> | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_RUN_TIMEOUT_SECONDS</code> | <code>24 * 60 * 60</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_SALVAGE_DIR</code> | <code>DefaultSalvageDir</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_SALVAGE_MAX_PER_CARD</code> | <code>3</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_SALVAGE_RETENTION</code> | <code>"apply"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_SALVAGE_RETENTION_DAYS</code> | <code>14</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_SALVAGE_SWEEP_HOURS</code> | <code>6</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_SERVER_REQUEST_TIMEOUT_SECONDS</code> | <code>60</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_SERVER_URL</code> | <code>"http://127.0.0.1:5030"</code> | <code>http://task-server:5071</code> | <code>http://task-server:5071</code> | <code>http://task-server:5071</code> | <code>https://tasks.example.com</code> | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_SOURCE_FACTS_PRODUCER</code> | <code>true</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_STATE_DIR</code> | <code>Path.Combine(Val("workdir", "RUNNER_WORKDIR", Path.Combine(Path.GetTempPath(), "agent-runner-work")), ".runner-state")</code> | <code>/var/lib/agent-host/coding-state</code> | <code>/var/lib/agent-host/review-state</code> | <code>/var/lib/agent-host/integration-state</code> | <code>/var/lib/agent-host/state</code> | [CoverageRunCommand.cs](../../runner/Gate/CoverageRunCommand.cs), [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs), [WorkContainerCommand.cs](../../runner/WorkContainers/WorkContainerCommand.cs) |
+| <code>RUNNER_TEST_STATE_ROOT</code> | <code>string.Empty</code> / <code>unset</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs), [RunnerStateRootGuard.cs](../../runner/Hosting/RunnerStateRootGuard.cs) |
+| <code>RUNNER_TLS_CERTIFICATE_SHA256</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_TTL_SECONDS</code> | <code>900</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_WORK_CONTAINER_GIT_READ_TASK</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
 | <code>RUNNER_WORK_CONTAINER_RUNTIME</code> | <code>"docker"</code> | Default | Default | Default | Default | [WorkContainerLauncher.cs](../../runner/WorkContainers/WorkContainerLauncher.cs) |
 | <code>RUNNER_WORK_CONTAINER_STATE_DIR</code> | <code>unset</code> | Default | Default | Default | Default | [WorkContainerResult.cs](../../runner/WorkContainers/WorkContainerResult.cs) |
-| <code>RUNNER_WORKDIR</code> | <code>Path.Combine(Path.GetTempPath(), "agent-runner-work")</code> | <code>/var/lib/agent-host/runner-work</code> | <code>/var/lib/agent-host/runner-work</code> | <code>/var/lib/agent-host/runner-work</code> | <code>/var/lib/agent-host/runner-work</code> | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_WORKER_CPU_BURST</code> | <code>2</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_WORKER_ENVELOPE</code> | <code>true</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_WORKSPACE_GIT_REMOTE</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_WORKSPACE_GIT_REQUIRES_PUSH</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_WORKSTATION</code> | <code>false</code> | Default | Default | Default | Default | [RepositoryRenewalCommand.cs](../../runner/RepositoryRenewalCommand.cs), [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_WORKSTATION_ROOTS</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_WORKSTATION_TOOLS</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
-| <code>RUNNER_ZONE_POLICY_STATE</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs), [WorkContainerCommand.cs](../../runner/WorkContainers/WorkContainerCommand.cs), [WorkContainerLauncher.cs](../../runner/WorkContainers/WorkContainerLauncher.cs) |
-| <code>RUNTIME_COMPATIBILITY_ARTIFACT_ROOT</code> | <code>""</code> | Default | Default | Default | Default | [RemoteIntegrationDaemon.cs](../../runner/RemoteIntegrationDaemon.cs) |
-| <code>SSL_CERT_DIR</code> | <code>unset</code> | Default | Default | Default | Default | [ReviewRepositoryReadProbe.cs](../../runner/ReviewRepositoryReadProbe.cs) |
-| <code>SSL_CERT_FILE</code> | <code>unset</code> | Default | Default | Default | Default | [ReviewRepositoryReadProbe.cs](../../runner/ReviewRepositoryReadProbe.cs) |
-| <code>STUDIO_ARTIFACT_REGISTRY</code> | <code>unset</code> | Default | Default | Default | Default | [DeployHostCommand.cs](../../runner/DeployHostCommand.cs), [SshDeployExecutor.cs](../../runner/SshDeployExecutor.cs) |
-| <code>XDG_CACHE_HOME</code> | <code>unset</code> | Default | Default | Default | Default | [HostSourceObjectCache.cs](../../runner/HostSourceObjectCache.cs) |
+| <code>RUNNER_WORKDIR</code> | <code>Path.Combine(Path.GetTempPath(), "agent-runner-work")</code> | <code>/var/lib/agent-host/runner-work</code> | <code>/var/lib/agent-host/runner-work</code> | <code>/var/lib/agent-host/runner-work</code> | <code>/var/lib/agent-host/runner-work</code> | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_WORKER_CPU_BURST</code> | <code>2</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_WORKER_ENVELOPE</code> | <code>true</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_WORKSPACE_GIT_REMOTE</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_WORKSPACE_GIT_REQUIRES_PUSH</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_WORKSTATION</code> | <code>false</code> | Default | Default | Default | Default | [RepositoryRenewalCommand.cs](../../runner/Git/RepositoryRenewalCommand.cs), [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_WORKSTATION_ROOTS</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_WORKSTATION_TOOLS</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs) |
+| <code>RUNNER_ZONE_POLICY_STATE</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/Hosting/RunnerOptions.cs), [WorkContainerCommand.cs](../../runner/WorkContainers/WorkContainerCommand.cs), [WorkContainerLauncher.cs](../../runner/WorkContainers/WorkContainerLauncher.cs) |
+| <code>RUNTIME_COMPATIBILITY_ARTIFACT_ROOT</code> | <code>""</code> | Default | Default | Default | Default | [RemoteIntegrationDaemon.cs](../../runner/Gate/RemoteIntegrationDaemon.cs) |
+| <code>SSL_CERT_DIR</code> | <code>unset</code> | Default | Default | Default | Default | [ReviewRepositoryReadProbe.cs](../../runner/Review/ReviewRepositoryReadProbe.cs) |
+| <code>SSL_CERT_FILE</code> | <code>unset</code> | Default | Default | Default | Default | [ReviewRepositoryReadProbe.cs](../../runner/Review/ReviewRepositoryReadProbe.cs) |
+| <code>STUDIO_ARTIFACT_REGISTRY</code> | <code>unset</code> | Default | Default | Default | Default | [DeployHostCommand.cs](../../runner/Deploy/DeployHostCommand.cs), [SshDeployExecutor.cs](../../runner/Deploy/SshDeployExecutor.cs) |
+| <code>XDG_CACHE_HOME</code> | <code>unset</code> | Default | Default | Default | Default | [HostSourceObjectCache.cs](../../runner/SourceFacts/HostSourceObjectCache.cs) |
 | <code>XDG_RUNTIME_DIR</code> | <code>unset</code> | Default | Default | Default | Default | [AttemptContainmentPolicy.cs](../../runner/WorkContainers/AttemptContainmentPolicy.cs) |
 | <code>XDG_STATE_HOME</code> | <code>unset</code> | Default | Default | Default | Default | [TaskCleanContextStore.cs](../../cli-hosting/TaskCleanContextStore.cs) |
 

@@ -58,9 +58,9 @@ public sealed partial class PromptLineEndingGuardTests
                 ["RenderSourceInventory", "RenderInventoryWarnings", "RenderReportPointers", "RenderJobsByLane"],
             ["backend/Features/Analysis/RecurringOutputPatternService.cs"] = ["RenderGroups", "RenderJobs", "RenderRecentReports"],
             ["backend/Features/Tasks/TaskCrudEndpoints.cs"] = ["AppendDeliveryAcceptanceCriteria"],
-            ["runner/RemoteRunPrompt.cs"] = ["Build"],
-            ["runner/RemoteReviewWorkspace.cs"] = ["RenderReviewMaterial"],
-            ["runner/ReviewAspectInputBudget.cs"] = ["Compose", "Finish", "Join"],
+            ["runner/Execution/RemoteRunPrompt.cs"] = ["Build"],
+            ["runner/Review/RemoteReviewWorkspace.cs"] = ["RenderReviewMaterial"],
+            ["runner/Review/ReviewAspectInputBudget.cs"] = ["Compose", "Finish", "Join"],
         };
 
     [Fact]

@@ -161,7 +161,7 @@ public static class BranchSweepPolicy
 
     /// <summary>
     /// Task key encoded in a managed ref name, or null when the class does not
-    /// carry one. Mirrors the layouts written by <c>runner/GitWorkspace.cs</c>:
+    /// carry one. Mirrors the layouts written by <c>runner/Git/GitWorkspace.cs</c>:
     /// <c>task/&lt;key&gt;</c>, <c>delivery/&lt;key&gt;</c>,
     /// <c>runner/&lt;runnerId&gt;/&lt;key&gt;</c>, and
     /// <c>agent-studio/{salvage,quarantine}/&lt;runnerId&gt;/&lt;key&gt;/...</c>.

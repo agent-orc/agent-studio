@@ -27,7 +27,7 @@
   </PropertyGroup>
 
   <!--
-    The backend integration test (backend.Tests/RemoteRunnerEndToEndTests.cs)
+    The backend integration test (backend.Tests/Features/RunnerProtocol/RemoteRunnerEndToEndTests.cs)
     drives this runner's real TaskServerClient against the in-process backend to
     prove the RM-3/RM-4 wire contract end-to-end. It references the internal
     HttpClient test-seam constructor via this grant. Nothing in the shipped
@@ -45,7 +45,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="StatusGuard/*" />
+    <EmbeddedResource Include="StatusGuard/status_guard.py" />
   </ItemGroup>
 
   <ItemGroup>
