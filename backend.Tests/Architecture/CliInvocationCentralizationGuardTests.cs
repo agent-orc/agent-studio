@@ -205,6 +205,12 @@ public class CliInvocationCentralizationGuardTests
             DocumentedException
             + "Same bounded one-shot boundary as ClaudeOneShot, for Codex; retained by AGT-2373."),
 
+        new("backend/Features/Review/SummaryGenerationService.cs",
+            DocumentedException
+            + "AGT-4847 brings the existing summary fallback into the scan. Tests that construct "
+            + "the service without the one-shot registry use HostCliSpawnGuard for summary generation. "
+            + "Production summaries use the registry under the AGT-2373 one-shot boundary."),
+
     ];
 
     [Fact]
