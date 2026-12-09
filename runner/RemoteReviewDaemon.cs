@@ -481,7 +481,7 @@ public sealed class RemoteReviewDaemon
 
             var capabilityGeneration = DateTime.UtcNow.Ticks;
             await AdvertiseCapabilitiesWithControlAsync(capabilityGeneration, shutdown);
-            if (!string.IsNullOrWhiteSpace(_options.AuthToken))
+            if (_options.HasServiceCredential)
                 quotaPoll = new HostQuotaPoller(_client, _options, _log).PollAsync(auxiliaryStop.Token);
             modelProbes.Start();
 

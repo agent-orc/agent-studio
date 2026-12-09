@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Net;
@@ -1081,6 +1082,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
                 };
                 _lastSeenDirty = true;
             }
+            ObserveRunnerAuthenticationModeLocked(state, runner.Id, HostCertificateProtocol.Bearer);
             return new RunnerPrincipal(runner.Id, runner.Name, credential.Id,
                 new HashSet<string>(credential.Scopes, StringComparer.Ordinal))
             {

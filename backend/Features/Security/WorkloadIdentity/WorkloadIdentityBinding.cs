@@ -1,5 +1,4 @@
-using System.Text;
-using System.Text.RegularExpressions;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Deploy;
 
 namespace AgentStudio.Security;
@@ -30,7 +29,7 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
     private static (WorkloadIdentityFacts?, string?) BindHost(RunnerPrincipal runner)
         => runner.Scopes.Contains(RunnerScopes.Lease) || runner.Scopes.Contains(RunnerScopes.Gate)
             || runner.Scopes.Contains(RunnerScopes.Deploy) || runner.Scopes.Contains(RunnerScopes.Release)
-            ? (new($"/host/{PathSegment(runner.RunnerId)}"), null)
+            ? (new(HostCertificateProtocol.HostPath(runner.RunnerId)), null)
             : (null, "runner-scope-denied");
 
     private (WorkloadIdentityFacts?, string?) BindRun(RunnerPrincipal runner, IdentityWorkloadRequest workload, bool review)
@@ -47,7 +46,7 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
 
         var project = CanonicalProject(run.Project);
         var card = run.Card ?? run.TaskKey;
-        return (new($"/run/{PathSegment(project)}/{PathSegment(card)}/{PathSegment(workload.AttemptId)}",
+        return (new($"/run/{HostCertificateProtocol.PathSegment(project)}/{HostCertificateProtocol.PathSegment(card)}/{HostCertificateProtocol.PathSegment(workload.AttemptId)}",
             Project: project, Card: card, Run: workload.AttemptId, LeaseId: run.LeaseId), null);
     }
 
@@ -105,13 +104,5 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
         => projects.FindByIdOrDisplayName(name)?.Id ?? name;
 
     internal static string DeployPath(string project, string environment)
-        => $"/deploy/{PathSegment(project)}/{PathSegment(environment)}";
-
-    private static string PathSegment(string value)
-    {
-        // SPIFFE paths allow only RFC 3986 unreserved characters, excluding dot segments.
-        // Reserve '~' for encoded names to keep legacy names distinct from legal names.
-        if (value is not ("." or "..") && Regex.IsMatch(value, @"\A[A-Za-z0-9._-]+\z")) return value;
-        return "~" + Convert.ToHexStringLower(Encoding.UTF8.GetBytes(value));
-    }
+        => $"/deploy/{HostCertificateProtocol.PathSegment(project)}/{HostCertificateProtocol.PathSegment(environment)}";
 }

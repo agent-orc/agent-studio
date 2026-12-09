@@ -173,6 +173,9 @@ internal static class WorkloadIdentityEndpoints
 
     internal static RunnerPrincipal? AuthenticateRunner(HttpContext context, AccessSecurityStore security)
     {
+        if (StudioHostIdentity.PresentedAuthority(context) is { } authority)
+            return StudioHostIdentity.Authenticate(context, security, authority);
+
         var headers = context.Request.Headers.Authorization;
         return headers.Count == 1 && AuthenticationHeaderValue.TryParse(headers[0], out var header)
             && header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase)
