@@ -21,7 +21,7 @@
 
 .persona-instructions li {
   display: grid;
-  grid-template-columns: 6rem minmax(0, 1fr) auto;
+  grid-template-columns: 6rem minmax(0, 1fr) auto auto;
   gap: var(--studio-spacing-2);
   align-items: baseline;
   border-bottom: 1px solid var(--studio-border);

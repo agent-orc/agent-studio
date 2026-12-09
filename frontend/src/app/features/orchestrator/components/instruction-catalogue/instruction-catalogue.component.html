@@ -33,16 +33,15 @@
           }
         </select>
       </label>
-      @if (productStates().length) {
-        <!-- Product state filter slot (AGT-4785): offered once items carry a product state. -->
+      @if (showsProductState()) {
         <label class="instructions__filter">
           <span>Product state</span>
           <select data-testid="instruction-filter-product-state"
             [value]="productStateFilter()"
             (change)="setProductState($any($event.target).value)">
             <option value="all">All states</option>
-            @for (state of productStates(); track state) {
-              <option [value]="state">{{ state }}</option>
+            @for (option of productStateOptions(); track option.value) {
+              <option [value]="option.value">{{ option.label }} ({{ option.count }})</option>
             }
           </select>
         </label>
@@ -51,6 +50,9 @@
 
     @if (historyNote(); as note) {
       <p class="instructions__note" data-testid="instruction-history-note">{{ note }}</p>
+    }
+    @if (productStateNote(); as note) {
+      <p class="instructions__note" data-testid="instruction-product-state-note">{{ note }}</p>
     }
 
     <div class="instructions__table-wrap">
@@ -62,7 +64,7 @@
             <th scope="col">Owner</th>
             <th scope="col">Last change</th>
             <th scope="col">Review</th>
-            @if (productStates().length) { <th scope="col">Product state</th> }
+            @if (showsProductState()) { <th scope="col">Product state</th> }
           </tr>
         </thead>
         <tbody>
@@ -102,12 +104,18 @@
                   <small>-</small>
                 }
               </td>
-              @if (productStates().length) {
-                <td>{{ item.productState?.label ?? '' }}</td>
+              @if (showsProductState()) {
+                <td [attr.data-testid]="'instruction-product-state-' + item.id">
+                  @if (item.productState; as state) {
+                    <sui-product-state-badge [value]="state" [compact]="true" testId="instruction-row-product-state" />
+                  } @else {
+                    <small>-</small>
+                  }
+                </td>
               }
             </tr>
           } @empty {
-            <tr><td colspan="6" class="instructions__empty">No instruction matches these filters.</td></tr>
+            <tr><td [attr.colspan]="showsProductState() ? 6 : 5" class="instructions__empty">No instruction matches these filters.</td></tr>
           }
         </tbody>
       </table>

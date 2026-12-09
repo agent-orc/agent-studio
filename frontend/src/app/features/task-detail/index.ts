@@ -1,7 +1,7 @@
 /**
  * Job-detail feature public API. Cycle 9h / ADR-0034.
  *
- * Sub-components (cli-config-card, command-deck, detail-header, git-pane,
+ * Sub-components (command-deck, detail-header, git-pane,
  * hygiene-strip, log-overlay, pane-toggle-bar, prompt-pane, protocol-pane)
  * are private to the feature.
  * The lane-action primary button + overflow menu now render inside

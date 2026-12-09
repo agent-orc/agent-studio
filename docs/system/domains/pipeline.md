@@ -467,6 +467,14 @@ coding hosts with free capacity. It can issue placement-only grants when a
 connected gate can take work from a busy coding host. A coding host already
 handling a suite requests placement-only grants for other eligible projects
 so it can observe their windows even when the gate is offline.
+On the coding host a suite starts only while at most half of its coding slots
+are in use (`PostMergeCodingShare.MaximumBusyShare`, AGT-4234). Above that share
+the run waits also when its window is due, logs
+`post-merge waiting: coding slots 6/8 in use, above the post-merge share of 50%`,
+and reports that sentence as the window's admission reason. Its test commands
+run with one worker's memory ceiling (`memory.max`, `memory.high`, no swap) in
+addition to the CPU ceiling; see the worker envelope in the
+[runner host guide](../../operations/setup/linux-runner-host.md).
 When placement sends a due window back to coding capacity, an active local
 nightly yields its slot. The next poll handles windows before recovering the
 nightly from its journal. Placement on a connected gate lets the nightly
@@ -677,6 +685,24 @@ the oldest pending commit, whichever comes first. The worker fetches develop onc
 `FETCH_HEAD` before selecting the union of changed paths. Affected windows use
 the shared `testSelection` map above. Unknown paths and projects without a map
 select every routine suite. A full fallback or strategy-requested full routine window also runs the base suite.
+
+Affected windows can prioritize suites using `.agent-studio/merge-window-checks.json`
+from the pinned checkout. The optional file has `schemaVersion: 1` and a
+`checks` array of rows with `paths`
+(exact repository-relative files or directory prefixes ending in `/`) and
+`suites` (IDs declared in `project.yml` as `routine` or `merge-window`). The
+worker matches the union of each integration commit's first-parent paths,
+including both ends of a rename. It executes matching suites once after the
+selected builds and before lint and other tests. A `merge-window` suite runs
+only through a matching rule. Invalid rules stop planning before the worker
+posts a run. Recovered runs keep the command list recorded at admission.
+
+Studio prioritizes the full frontend unit suite for changes under `frontend/`
+and focused project-definition readers for changes to `.agent-studio/project.yml`.
+The post-merge receipt records their suite IDs and failing test names. A typed
+incident records the original card key when the attribution decision confirms
+the merge identified in the receipt.
+
 Nightly work can claim between 02:15 and 06:15 UTC. It runs the full routine
 suite on the same exact-tip rule, using AGT-3232 class partitions across free
 local host slots.
@@ -3066,7 +3092,12 @@ comparison before Quality Studio's verdict contract can decide a review.
   build-tests reading rule instead of re-parsing the report, so the Evidence
   tab and the projection can never disagree about what one report says. Served
   folded onto `TaskInfo.reviewProjection` on every task list/detail response
-  and standalone at `GET /api/tasks/{jobId}/review-projection`. The escalation
+  and standalone at `GET /api/tasks/{jobId}/review-projection`. A remote
+  attempt's `failureClassification` carries the grade's recorded classification
+  when present. Its `summary` gives the settled detail for review infrastructure
+  and pre-verification plan skew, including the worker's reason when recorded.
+  Older grade files without the summary field and local attempts return null
+  for that field. The escalation
   banner, Result header, and board chip all render off this one projection
   instead of each parsing their own subset of review artifacts - a remote-only
   review history (seven Remote Review rounds, zero local grade files) reads as
@@ -5694,6 +5725,12 @@ follow the successor. The predecessor records the link under the same lock used
 for claims and publication approval. An unpublished owner carries forward to the
 successor, and its previous resolution and gate approval expire with the
 predecessor.
+
+AGT-4835: ownership ends when the owner settles or replaces the delivery. The
+admission path reconciles previously persisted owners and audits each release.
+An active source recovery round defers repair creation and takes priority over
+a repair whose attempt has retired. See the [operator contract for linked conflict
+ownership](../../operations/git/merge-and-integration.md#linked-conflict-ownership).
 
 The individual integration lane requires matching gate evidence and a durable
 candidate before it can publish the resolution. After a restart it can confirm

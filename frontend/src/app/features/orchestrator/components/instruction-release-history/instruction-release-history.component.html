@@ -1,11 +1,18 @@
 <section class="release-history" data-testid="instruction-release-history" aria-labelledby="release-history-title">
   <header class="release-history__head">
     <h4 id="release-history-title">Owner and release history</h4>
-    <!-- Product state slot (AGT-4785): renders nothing while the backend sends null. -->
     @if (detail().item.productState; as state) {
-      <span class="release-history__state" data-testid="instruction-product-state">{{ state.label }}</span>
+      <sui-product-state-badge [value]="state" testId="instruction-product-state" />
     }
   </header>
+  @if (stateLines().length) {
+    <p class="release-history__since" data-testid="instruction-product-state-since">
+      @for (line of stateLines(); track $index) {
+        @if (!$first) { <span aria-hidden="true">; </span> }
+        <span>{{ line.lead }}{{ line.at ? ' ' + (line.at | date:'dd.MM.yyyy HH:mm') : '' }}{{ line.tail }}</span>
+      }
+    </p>
+  }
   <p class="release-history__owner">
     Owner: <strong data-testid="instruction-detail-owner">{{ ownerLabel() }}</strong>
     @if (detail().item.revision) { · revision <code>{{ detail().item.revision }}</code> }

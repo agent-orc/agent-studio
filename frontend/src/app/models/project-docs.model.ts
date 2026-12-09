@@ -167,6 +167,28 @@ export interface WikiTreeNode {
   classification?: WikiClassification | null;
   tags?: string[] | null;
   taggingStatus?: 'tagged' | 'tags-proposed' | null;
+  /** Kind, owner and contributors (pages only, AGT-4786). */
+  stewardship?: WikiPageStewardship | null;
+}
+
+/** The five document kinds the document board and the Wiki share (Owner decision E16). */
+export type WikiDocumentKind = 'plan' | 'decision' | 'research' | 'guide' | 'story';
+
+/** Where a page's kind or owner comes from. */
+export type WikiStewardshipSource = 'sidecar' | 'dossier' | 'folder-rule' | 'default';
+
+/**
+ * Kind, owner and contributors of one Wiki page (AGT-4786): the Dossier
+ * descriptor first for an entry page, then the `.meta.json` sidecar, then the
+ * folder rules of `docs/app/wiki-page-rules.json`.
+ */
+export interface WikiPageStewardship {
+  kind: WikiDocumentKind | null;
+  kindSource: WikiStewardshipSource | null;
+  owner: string | null;
+  ownerTitle?: string | null;
+  ownerSource: WikiStewardshipSource | null;
+  contributors: string[];
 }
 
 /** The physical docs/ folder tree backing the wiki navigation. */
@@ -430,6 +452,47 @@ export interface ConfirmWorkbenchDecisionRequest {
   confirmed: true;
 }
 
+export interface DocumentDecisionEntry {
+  id: string;
+  decisionId?: string | null;
+  title: string;
+  question?: string | null;
+  options: Record<string, string>;
+  optionNotes?: string | null;
+  recommended?: string | null;
+  recommendation?: string | null;
+  rationale?: string | null;
+  status: 'open' | 'assumed' | 'decided' | 'superseded';
+  assumedOption?: string | null;
+  selectedOption?: string | null;
+  confirmedBy?: string | null;
+  supersedes?: string | null;
+  supersededBy?: string | null;
+  resolution?: string | null;
+  history?: {
+    state: string;
+    editedBy?: string;
+    editedAt?: string;
+    note?: string;
+    card?: string;
+    cards?: string[];
+    changes?: Record<string, unknown>;
+  }[] | null;
+}
+
+export interface DocumentDecisionChange {
+  action: 'confirm-assumed' | 'decide' | 'edit' | 'reopen' | 'supersede';
+  decisionId?: string;
+  decisionIds?: string[];
+  option?: string;
+  reason?: string;
+  title?: string;
+  question?: string;
+  options?: Record<string, string>;
+  rationale?: string;
+  replacementId?: string;
+}
+
 export interface WorkbenchListItem {
   id: string;
   /** Stable project-scoped reference key. Null for legacy entries or a read-only source awaiting checkout backfill. */
@@ -437,6 +500,8 @@ export interface WorkbenchListItem {
   title: string;
   summary: string;
   status: WorkbenchStatus;
+  /** How the entrypoint renders: an HTML page in the sandboxed frame, or Markdown through the wiki renderer. */
+  entryFormat?: 'html' | 'markdown';
   phase: 'shaping' | 'testing' | 'decision-ready' | null;
   updatedAtUtc: string;
   createdAtUtc?: string | null;
@@ -461,6 +526,9 @@ export interface WorkbenchListItem {
   decisionStage?: WorkbenchDecisionStage | null;
   /** Dossier-level gate count until inline decision points extend it. */
   openDecisionCount?: number;
+  assumedDecisionCount?: number;
+  decisionEntries?: DocumentDecisionEntry[] | null;
+  decisionRevision?: string | null;
   /** Operator choices recorded before concept acceptance. */
   recordedResponses?: WorkbenchDecisionResponse[];
   documentation?: WorkbenchDocumentationProjection | null;
@@ -468,7 +536,7 @@ export interface WorkbenchListItem {
   review?: WorkbenchReview | null;
   /** Server-derived from the configured age threshold and related-card completion. */
   reviewDue?: boolean;
-  /** Document kind (plan, decision, research, guide, story) and its label; null when unset. */
+  /** Document kind (plan, decision, research, guide, story, backend/Policies/dossier-kinds.v1.json) and its label; null when unset. */
   kind?: string | null;
   kindLabel?: string | null;
   /** The stored state in the kind's vocabulary, its product label, and its board column. */
@@ -524,12 +592,6 @@ export interface WorkbenchDocumentationProjection {
   blockedReason?: string | null;
 }
 
-export interface DocumentWorkbenchRequest {
-  actor: string;
-  expectedRevision: string | null;
-  expectedFingerprint: string | null;
-}
-
 export interface DocumentWorkbenchResult {
   success: boolean;
   errorCode: string | null;
@@ -553,12 +615,21 @@ export interface WorkbenchOverviewItem {
   workbench: WorkbenchListItem;
 }
 
+export interface DocumentKindDefinition {
+  id: string;
+  label: string;
+  states: DocumentStateOption[];
+}
+
 export interface WorkbenchOverview {
   projectName: string | null;
   count: number;
   currentCount: number;
   historyCount: number;
   items: WorkbenchOverviewItem[];
+  columns?: { id: DocumentColumn; label: string }[];
+  kinds?: DocumentKindDefinition[];
+  unsetKindStates?: DocumentStateOption[];
 }
 
 export type WorkbenchHubEventType =
@@ -841,6 +912,8 @@ export interface WikiFolderChild {
   classification?: WikiClassification | null;
   /** Observed agent reads (pages only). */
   agentReads?: WikiAgentReads | null;
+  /** Kind, owner and contributors (pages only, AGT-4786). */
+  stewardship?: WikiPageStewardship | null;
 }
 
 /** Overview of one wiki folder: its path, display name, and direct children. */

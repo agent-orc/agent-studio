@@ -2,6 +2,28 @@ import type {
   InstructionCatalogResponse,
   InstructionItem,
 } from '../../../../../services/instruction-catalog.service';
+import type { ProductStateEntry } from '../../../../../models/product-state.model';
+
+const RELEASE = { id: 'r7', version: '2026.12.01.2', commitSha: 'e'.repeat(40), createdAtUtc: '2026-12-01T09:00:00Z',
+  productVersion: '0.9.5', productTag: 'v0.9.5', commitsAfterTag: 0 };
+
+/** AGT-4785 entry of a file whose latest revision runs on PROD since 1 December. */
+export const LIVE_ON_PROD: ProductStateEntry = {
+  subject: '.agents/skills/visual-design/SKILL.md', kind: 'file', state: 'live', release: RELEASE,
+  changedAfterRelease: false, plannedNotDeployed: [],
+  environments: [{ environmentId: 'production', name: 'PROD', kind: 'production', state: 'live', release: RELEASE,
+    sinceUtc: '2026-12-01T10:00:00Z', planned: false }],
+  lastChange: { sha: 'e'.repeat(40), atUtc: '2026-11-30T16:00:00Z' },
+};
+
+/** AGT-4785 entry of a file changed on develop on 5 December, after the release PROD runs. */
+export const CHANGED_ON_DEVELOP: ProductStateEntry = {
+  subject: 'prompts/runtime/code-review-step.md', kind: 'file', state: 'on-develop', release: RELEASE,
+  changedAfterRelease: true, plannedNotDeployed: [],
+  environments: [{ environmentId: 'production', name: 'PROD', kind: 'production', state: 'older', release: RELEASE,
+    sinceUtc: '2026-12-01T10:00:00Z', planned: false }],
+  lastChange: { sha: 'f'.repeat(40), atUtc: '2026-12-05T14:30:00Z' },
+};
 
 /** Instructions catalogue fixture for component specs (AGT-4787). */
 export function instructionItem(id: string, patch: Partial<InstructionItem>): InstructionItem {
@@ -32,4 +54,5 @@ export const CATALOG: InstructionCatalogResponse = {
     { id: 'quality-lead', title: 'Quality lead' },
   ],
   history: { state: 'ready', refreshedAt: '2026-12-08T10:00:00Z', reason: null, releasesKnown: true },
+  productStates: null,
 };

@@ -102,6 +102,13 @@
                   </button>
                 }
               </span>
+              @if (child.kind !== 'folder') {
+                <div class="wfolder__stewardship">
+                  <app-wiki-page-stewardship [stewardship]="child.stewardship"
+                                             [productState]="pageStates().get('docs/' + child.relPath)"
+                                             [testId]="'wiki-folder-stewardship-' + child.relPath" />
+                </div>
+              }
               @if (child.summary; as summary) {
                 <span class="wfolder__summary" [attr.data-testid]="'wiki-folder-summary-' + child.relPath">{{ summary }}</span>
               }

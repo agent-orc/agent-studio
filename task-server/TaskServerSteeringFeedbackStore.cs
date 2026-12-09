@@ -98,10 +98,12 @@ public sealed partial class TaskServerStore
 
         await using (var command = Command(connection, """
             SELECT a.id, a.status, a.outcome, a.created_at, a.reported_at,
-                   s.source_run_id, a.host_id, a.report_idempotency_key
+                   s.source_run_id, a.host_id, a.report_idempotency_key,
+                   CASE WHEN diagnosis.terminal_state = $escalated THEN a.summary END
               FROM review_attempts a JOIN review_subjects s ON s.id = a.subject_id
+              LEFT JOIN review_diagnosis_grades diagnosis ON diagnosis.attempt_id = a.id
              WHERE a.task_id = $task ORDER BY a.created_at, a.id;
-            """, ("$task", task.TaskId)))
+            """, ("$task", task.TaskId), ("$escalated", AgentStudio.Shared.TaskStates.Escalated)))
         await using (var reader = await command.ExecuteReaderAsync(ct))
             while (await reader.ReadAsync(ct))
             {
@@ -122,7 +124,7 @@ public sealed partial class TaskServerStore
                     at,
                     task.TaskId, null, attemptId, runId,
                     status == "process-unknown" ? RouteIncidentId(hostId, at, attemptId) : null,
-                    Bound(reader.IsDBNull(2) ? status : reader.GetString(2)),
+                    Bound(!reader.IsDBNull(8) ? reader.GetString(8) : reader.IsDBNull(2) ? status : reader.GetString(2)),
                     attemptId == currentReviewId,
                     reader.IsDBNull(7) ? null : reader.GetString(7)));
             }

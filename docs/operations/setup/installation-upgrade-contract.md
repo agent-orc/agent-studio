@@ -98,6 +98,19 @@ Outcomes: `in-progress`, `succeeded`, `awaiting-canary`, `rolled-back`,
    verified. After the switch it re-verifies the candidate instead of
    switching twice. Another target is refused until the in-progress
    operation is finished.
+9. **Local release image retention.** After recording `succeeded`,
+   `update-docker.sh` and `rollback-docker.sh` keep the active and retained
+   rollback tags plus the newest distinct release tags by image creation
+   time. Set the environment variable
+   `AGENT_ORCHESTRATOR_KEEP_EXTRA_RELEASES` when invoking either script. It
+   defaults to `2` and accepts a non-negative integer, including `0`.
+   An invalid value skips cleanup and logs the reason. Cleanup covers
+   version tags (`vX.Y.Z` or `X.Y.Z`) and `sha-<hex>` tags on local
+   repositories named `agent-studio-api`, `agent-studio-orchestrator-engine`
+   and `agent-studio-web`. Images used by running or stopped containers
+   stay. Cleanup failures are logged and the successful operation remains
+   recorded. Build cache, other repositories and digest-only references
+   are outside the cleanup scope.
 
 ## Rollback rules
 
@@ -120,7 +133,8 @@ real scripts against a simulated Compose, Docker and Task Server
 (`tests/fake-control-plane.sh`). It covers N-1 to N with active-run drain,
 bounded drain, health without a canary, candidate boot failure, failure
 after a schema change, interrupted upgrade, an offline host, an
-incompatible protocol, a rollback rehearsal and a refused rollback.
+incompatible protocol, a rollback rehearsal, a refused rollback and
+local release image retention on success.
 `backend.Tests/InstallationUpgradePolicyTests.cs` runs that script. It
 parses the manifest the script writes and checks the policy matrix directly.
 

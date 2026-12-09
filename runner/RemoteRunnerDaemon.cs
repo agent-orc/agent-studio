@@ -469,17 +469,27 @@ public sealed class RemoteRunnerDaemon
         }
         RunnerLoadGateDecision? lastLoadDecision = loadGate.Observe(
             latestTelemetry, AdmissionClock.GetUtcNow().UtcDateTime);
+        // AGT-4234: memory closes claims next to the sustained load gate. The
+        // snapshot names which of the two closed them, so the card's waiting
+        // line and Operations show the memory facts instead of a load sentence.
+        DateTime? memoryClosedSince = null;
         AgentStudio.TaskServer.Contracts.ClaimLoadGateDto? ClaimLoadGateSnapshot()
-            => lastLoadDecision is { } decision
-                ? new AgentStudio.TaskServer.Contracts.ClaimLoadGateDto(
-                    decision.Throttle ? "closed" : "open",
-                    decision.LoadPerCore,
-                    loadGate.Threshold,
-                    decision.Throttle ? (long)decision.SustainedFor.TotalSeconds : 0,
-                    decision.Since,
-                    active.Count,
-                    loadGateThresholdSource)
-                : null;
+        {
+            if (lastLoadDecision is not { } decision) return null;
+            var memory = HostMemoryAdmission.Decide(latestTelemetry);
+            var now = AdmissionClock.GetUtcNow().UtcDateTime;
+            memoryClosedSince = memory.Closed ? memoryClosedSince ?? now : null;
+            var memoryOnly = memory.Closed && !decision.Throttle;
+            return ClaimGateSnapshot.WithMemory(new AgentStudio.TaskServer.Contracts.ClaimLoadGateDto(
+                decision.Throttle || memory.Closed ? "closed" : "open",
+                decision.LoadPerCore,
+                loadGate.Threshold,
+                decision.Throttle ? (long)decision.SustainedFor.TotalSeconds
+                    : memoryOnly ? (long)(now - memoryClosedSince!.Value).TotalSeconds : 0,
+                memoryOnly ? memoryClosedSince : decision.Since,
+                active.Count,
+                loadGateThresholdSource), decision.Throttle ? memory with { Reason = null } : memory);
+        }
         await CapabilityAdvertisementRecovery.ExecuteAsync(
             "capability advertisement",
             async ct =>

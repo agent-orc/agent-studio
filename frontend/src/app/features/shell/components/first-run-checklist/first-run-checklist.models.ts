@@ -3,12 +3,7 @@ import type { StatusTone } from '@studio/ui/components/status-indicator/status-i
 import type { ProjectRegistryEntry } from '../../../remote-hosts/models/deployment-checkpoints';
 
 export interface Probe<T> { value: T | null; error: boolean }
-export interface ProofCard { id: string; projectId: string; watchPath?: string; installationId: string }
-export interface NetworkProof {
-  taskId: string;
-  attempts: readonly { run: { status?: string; resultSha?: string | null; finishedAt?: string | null } }[];
-  integrations: readonly { reviewAttemptId?: string | null; status: string; integratedSha?: string | null }[];
-}
+export interface ProofCard { id: string; taskKey?: string; projectId: string; watchPath?: string; installationId: string }
 /** A session of the shared Task Server device sign-in service, labelled for this checklist. */
 export interface DeviceLogin extends DeviceLoginStatusResponse {
   sessionKey: string;
@@ -58,7 +53,7 @@ export function pickProject(projects: readonly ProjectRegistryEntry[], id: strin
 export function savedProof(): ProofCard | null {
   try {
     const value = JSON.parse(localStorage.getItem('studio-first-run-proof') ?? 'null') as ProofCard | null;
-    return value?.id && value.projectId && value.installationId ? value : null;
+    return value?.id && value.projectId && value.installationId === 'local' && value.watchPath ? value : null;
   } catch { return null; }
 }
 

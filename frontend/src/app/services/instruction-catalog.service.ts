@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
+import type { ProductStateAvailability, ProductStateEntry } from '../models/product-state.model';
 
 /** The four instruction types of the Instructions family (Owner decision E17). */
 export type InstructionType = 'prompt' | 'skill' | 'agent-doc' | 'charter';
@@ -20,12 +21,11 @@ export interface InstructionCommit {
   release: string | null;
 }
 
-/**
- * Product state slot (AGT-4785). The backend sends null until the product
- * state service is wired in; every view renders nothing for null.
- */
-export interface InstructionProductState {
-  label: string;
+/** Where the product states of the catalogue come from (AGT-4817); null without a Studio source project. */
+export interface InstructionProductStateStatus {
+  project: string;
+  availability: ProductStateAvailability;
+  detail: string | null;
 }
 
 export interface InstructionItem {
@@ -50,7 +50,8 @@ export interface InstructionItem {
   overrideStep: string | null;
   overrideOf: string | null;
   overrideUpdatedAt: string | null;
-  productState: InstructionProductState | null;
+  /** AGT-4785 product state of the repository file; null for overrides and without a Studio source project. */
+  productState: ProductStateEntry | null;
 }
 
 export interface InstructionOwnerOption {
@@ -69,6 +70,7 @@ export interface InstructionCatalogResponse {
   items: InstructionItem[];
   owners: InstructionOwnerOption[];
   history: InstructionHistoryStatus;
+  productStates: InstructionProductStateStatus | null;
 }
 
 export interface InstructionDetail {

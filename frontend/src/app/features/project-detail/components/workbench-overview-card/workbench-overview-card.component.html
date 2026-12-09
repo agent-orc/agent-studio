@@ -17,9 +17,9 @@
             [attr.title]="project().displayName" [attr.aria-label]="'Project ' + project().displayName">
         <i aria-hidden="true"></i>{{ project().shortCode || project().displayName }}
       </span>
-      @if (item().workbench.kindLabel; as kindLabel) {
+      @if (kindLabel(); as kind) {
         <span class="workbench-overview__kind" [attr.data-kind]="item().workbench.kind"
-              [attr.data-testid]="'workbench-overview-kind-' + item().projectName + '-' + item().workbench.id">{{ kindLabel }}</span>
+              [attr.data-testid]="'workbench-overview-kind-' + item().projectName + '-' + item().workbench.id">{{ kind }}</span>
       }
       <app-status-indicator class="workbench-overview__status" [attr.data-status]="item().workbench.status"
                             [tone]="statusTone()" [label]="statusLabel()" [compact]="true"
@@ -53,8 +53,11 @@
                                 [testId]="'workbench-overview-ready-' + item().projectName + '-' + item().workbench.id" />
         }
         <time [attr.datetime]="item().workbench.updatedAtUtc">{{ updatedLabel() }}</time>
-        @if (mode() === 'decision') {
+        @if (mode() === 'decision' || item().workbench.decisionEntries) {
           <span class="workbench-overview__open-count">{{ openDecisionCount() }} open</span>
+        }
+        @if (item().workbench.decisionEntries) {
+          <span class="workbench-overview__open-count">{{ item().workbench.assumedDecisionCount ?? 0 }} assumed</span>
         }
       }
     </div>

@@ -155,10 +155,15 @@ integration branch), so the card does not integrate. Do not list a command
 that runs zero tests; leave `test` empty instead. Details:
 [review.md](../../system/domains/review.md) ("Missing test reports").
 
-## 5. Set pickup mode to Auto
+## 5. Set execution location
 
-Open the project's **Project Settings**. The **Execution location** card holds
-two independent controls:
+Open the project's **Project Settings** and find **Execution location**. For a
+Task Server project, select a specific coding runner to pin the project. This
+changes the routing for the project's Ready queue. Existing capability
+requirements and the project slot limit still apply. The selected runner needs
+project access and must pass the normal claim checks.
+
+For local project settings, the card holds two independent controls:
 
 - **Pickup mode**: **Auto** ("Ready tasks are offered automatically."),
   **Manual** (only explicit starts), or **Paused** (holds pickup and keeps the
@@ -183,7 +188,18 @@ Two ways, both small and checkable:
   repository." and choose **Create sample card**. It queues "First-run proof:
   add a project overview" in **Ready**, and the checklist follows it through
   coding, review, and integration. The button is enabled only after the
-  other five steps are verified.
+  other five steps are verified. For a Task Server project, the checklist uses
+  the saved coding runner pin. It finds the same sample for that installation,
+  project, and runner after refresh or a repeated request. To verify a second
+  host, set the demo project's execution location to that runner, return to
+  the checklist, and create its sample. The sample adds a runner-specific entry
+  to the overview so each coding host can make a change in the same repository.
+
+  **Verified** on a Task Server project requires a successful attempt claimed
+  by the pinned runner, a matching fenced result on the remote, a passing review
+  by a separate executor under the project's review policy, and a completed
+  publication command for that same result and review. A completed coding run
+  with publication still pending leaves the receipt pending.
 - **Add task** on the board or in the project tab, with a prompt such as:
 
   > Title: `docs: add Project Overview doc`

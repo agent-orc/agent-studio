@@ -494,4 +494,32 @@ describe('WorkbenchOverviewComponent', () => {
     expect(root.querySelector('[data-testid="workbench-overview-item-Demo-plan"]')).toBeNull();
     http.verify();
   });
+
+  it('lists a draft in the Draft column, marked as a draft, and labels the kind only where set (AGT-4761)', async () => {
+    await TestBed.configureTestingModule({
+      imports: [WorkbenchOverviewComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), SILENT_PRODUCT_STATE],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(WorkbenchOverviewComponent);
+    fixture.componentRef.setInput('projectName', 'Demo');
+    fixture.detectChanges();
+    // No kindLabel: a payload from an older server still labels the kind id.
+    const draft = item('retry-budget', 'draft');
+    draft.workbench.kind = 'decision';
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne(request => request.url === '/api/workbenches' && request.params.get('project') === 'Demo')
+      .flush(overview([draft, item('plain', 'active')], 'Demo'));
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const list = host.querySelector('[data-testid="workbench-overview-draft-list"]') as HTMLElement;
+    expect(list.querySelector('[data-testid="workbench-overview-item-Demo-retry-budget"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="workbench-overview-status-Demo-retry-budget"]')?.textContent).toContain('Draft');
+    expect(host.querySelector('[data-testid="workbench-overview-kind-Demo-retry-budget"]')?.textContent?.trim()).toBe('Decision');
+    expect(host.querySelector('[data-testid="workbench-overview-kind-Demo-plain"]')).toBeNull();
+    expect(host.querySelector('[data-testid="workbench-overview-current-count"]')?.textContent).toContain('2 in work');
+    http.expectOne('/api/projects/Demo/tags').flush({ items: [] });
+    http.verify();
+  });
 });

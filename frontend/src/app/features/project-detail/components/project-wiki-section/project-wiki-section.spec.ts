@@ -36,6 +36,8 @@ import type {
   WikiTree,
 } from '../../../../models/project-docs.model';
 import { preserveOwnProperty } from '../../../../../testing/preserve-own-property';
+import type { ProductStateEntry } from '../../../../models/product-state.model';
+import { ProductStateService } from '../../../../services/product-state.service';
 
 const TREE: WikiTree = {
   projectName: 'Demo',
@@ -251,6 +253,7 @@ async function setup(
       provideHttpClientTesting(),
       provideRouter([]),
       { provide: TaskReferenceNavigationService, useValue: taskNavigationStub },
+      { provide: ProductStateService, useValue: productStateStub },
       provideDossierCatalogueStub(),
     ],
   }).compileComponents();
@@ -271,6 +274,22 @@ async function setup(
   fixture.detectChanges();
   return { fixture, http };
 }
+
+/**
+ * The Wiki reads the product state of every page once per tree (AGT-4786).
+ * Each page answers `on-develop` unless `productStateOverrides` names another entry.
+ */
+let productStateOverrides: Record<string, Partial<ProductStateEntry>> = {};
+const productStateStub = {
+  read: (_project: string, query: { paths?: string[] }) => of({
+    project: 'Demo', availability: 'complete', detail: null, computedAtUtc: null, branch: 'develop', tip: null,
+    environments: [], releases: [], cards: [], documents: [],
+    paths: (query.paths ?? []).map(subject => ({
+      subject, kind: 'file', state: 'on-develop', release: null, changedAfterRelease: false,
+      environments: [], plannedNotDeployed: [], ...productStateOverrides[subject],
+    })),
+  }),
+};
 
 /**
  * The grading trigger seeds its maintenance-model default and the current run
@@ -389,6 +408,7 @@ describe('ProjectWikiSectionComponent', () => {
   });
 
   beforeEach(() => {
+    productStateOverrides = {};
     clearWikiStorage();
     openTaskKey.mockClear();
     // WikiHomeLinksComponent has its own focused HTTP contract tests. Keep this
@@ -707,6 +727,43 @@ describe('ProjectWikiSectionComponent', () => {
 
     expect(fixture.componentInstance.openedRel()).toBe('quality/angular-components.md');
     expect(el(fixture).textContent).toContain('Angular component guide');
+    http.verify();
+  });
+
+  it('shows kind, owner and product state on tree rows and the page header, and filters by kind (AGT-4786)', async () => {
+    productStateOverrides = { 'docs/concepts/overview.md': { state: 'on-develop', changedAfterRelease: true } };
+    const tree: WikiTree = structuredClone(TREE);
+    const overview = tree.root[0].children[0];
+    overview.stewardship = {
+      kind: 'guide', kindSource: 'sidecar', owner: 'operations-warden', ownerTitle: 'Operations warden',
+      ownerSource: 'folder-rule', contributors: [],
+    };
+    const { fixture, http } = await setup(tree);
+    expandConcepts(fixture);
+    const root = el(fixture);
+    expect(root.querySelector('[data-testid="project-wiki-stewardship-concepts/overview.md-kind"]')?.textContent?.trim())
+      .toBe('Guide');
+    expect(root.querySelector('[data-testid="project-wiki-stewardship-concepts/overview.md-state"]')).toBeTruthy();
+
+    const kind = root.querySelector<HTMLSelectElement>('[data-testid="project-wiki-filter-kind"]')!;
+    expect([...kind.options].map(option => option.textContent?.trim())).toContain('Guide (1)');
+    kind.value = 'guide';
+    kind.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    const rows = root.querySelector('[data-testid="project-wiki-tree"]')?.textContent ?? '';
+    expect(rows).toContain('Concept overview');
+    expect(rows).not.toContain('Docs index');
+
+    root.querySelector<HTMLElement>('[data-testid="project-wiki-file-concepts/overview.md"]')!.click();
+    fixture.detectChanges();
+    http.expectOne('/api/projects/Demo/wiki/files/concepts/overview.md')
+      .flush({ relPath: 'concepts/overview.md', content: '# Hello wiki' });
+    http.expectOne('/api/projects/Demo/wiki/history/concepts/overview.md').flush(HISTORY);
+    fixture.detectChanges();
+    const header = root.querySelector('[data-testid="project-wiki-page-stewardship"]')!;
+    expect(header.textContent).toContain('Guide');
+    expect(header.textContent).toContain('Operations warden');
+    expect(header.textContent).toContain('Changed on develop, not released');
     http.verify();
   });
 

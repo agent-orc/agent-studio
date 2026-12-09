@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.RootKeys;
 
 namespace AgentStudio.Secrets;
 
@@ -103,6 +104,25 @@ public sealed class ConfiguredKeyEncryptionKeySource : IKeyEncryptionKeySource
         : DefaultKeyFilePath();
 
     public string Describe() => _fromEnvironment ? "environment" : "key-file";
+    internal string Location => _fromEnvironment ? "Environment: " + _environmentVariable : "File: " + KeyFilePath;
+    internal static RootKeyMetadata Metadata(IConfiguration configuration) =>
+        new(Path.Combine(SecretStorePaths.SecurityRoot(configuration), "secret-key-metadata.json"));
+
+    internal KeyEncryptionKey LoadCandidate(string path)
+    {
+        RejectPathInsideWorkspace(path);
+        return LoadFile(path);
+    }
+
+    internal static KeyEncryptionKey LoadFile(string path)
+    {
+        OwnerOnlyAccess.RejectForeignAccess(path);
+        var encoded = File.ReadAllText(path).Trim();
+        CredentialRedactor.RegisterLiteral(encoded, pinned: true);
+        var material = DecodeKey(encoded, "the key file");
+        try { return new KeyEncryptionKey(material, "key-file"); }
+        finally { CryptographicOperations.ZeroMemory(material); }
+    }
 
     public KeyEncryptionKey Load(bool createIfMissing)
     {
@@ -124,11 +144,11 @@ public sealed class ConfiguredKeyEncryptionKeySource : IKeyEncryptionKeySource
                         "No key-encryption key was found. Sealed secrets open only with the key that sealed them: "
                         + "restore that key file or set the environment variable.");
                 CreateKeyFile(path);
+                var created = LoadFile(path);
+                Metadata(_configuration).RecordGeneration(created.Id, DateTimeOffset.UtcNow);
+                return _loaded = created;
             }
-            OwnerOnlyAccess.RejectForeignAccess(path);
-            var encoded = File.ReadAllText(path).Trim();
-            CredentialRedactor.RegisterLiteral(encoded, pinned: true);
-            return _loaded = new KeyEncryptionKey(DecodeKey(encoded, "the key file"), "key-file");
+            return _loaded = LoadFile(path);
         }
     }
 
@@ -142,7 +162,7 @@ public sealed class ConfiguredKeyEncryptionKeySource : IKeyEncryptionKeySource
                 "The key-encryption key file must not be stored inside the workspace that holds the encrypted secrets.");
     }
 
-    private static void CreateKeyFile(string path)
+    internal static void CreateKeyFile(string path)
     {
         OwnerOnlyAccess.CreateDirectory(Path.GetDirectoryName(path)!);
         var material = RandomNumberGenerator.GetBytes(KeyEncryptionKey.Size);
@@ -189,5 +209,8 @@ public static class SecretStorePaths
 
     /// <summary>The built-in store lives in the workspace's owner-only <c>.security</c> directory.</summary>
     public static string DataRoot(IConfiguration configuration)
-        => Path.Combine(WorkspaceRoot(configuration), ".security", "secrets");
+        => Path.Combine(SecurityRoot(configuration), "secrets");
+
+    public static string SecurityRoot(IConfiguration configuration)
+        => Path.Combine(WorkspaceRoot(configuration), ".security");
 }

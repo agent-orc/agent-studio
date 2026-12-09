@@ -284,7 +284,9 @@ like the rest of the installation-wide runner facts. The answer is
 - `centralClaimMaxLoadPerCore`, the runner record's threshold, or null;
 - `loadGate`: `state` (`open`, `closed`, or null when the runner reports no
   gate), `loadPerCore`, `threshold`, `thresholdSource` (`central` or
-  `bootstrap`), `since`, `sustainedSeconds` and `observedAt` of the heartbeat;
+  `bootstrap`), `since`, `sustainedSeconds` and `observedAt` of the heartbeat,
+  and `reason`, what closed a closed gate: `load`, `memory-available` or
+  `memory-pressure` (AGT-4234; null while open or from an older runner);
 - `acceptance[]`: `cli`, `model`, `status` (`ready`, `unavailable` or
   `unknown`), `detail`, `probedAt` (when the runner's probe ran), `advertisedAt`
   and `fresh`. A stale advertisement reads `unknown`; a provider refusal or

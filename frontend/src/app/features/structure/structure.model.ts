@@ -345,12 +345,6 @@ export function observationText(box: Pick<StructureNode, 'probeObservation' | 'p
   return box.probeObservation === 'not-observed' ? 'not observed' : null;
 }
 
-export function nearestVisible(id: string, visible: ReadonlySet<string>, source: ReadonlyMap<string, StructureNode>): string | null {
-  let node = source.get(id);
-  while (node && !visible.has(node.id)) node = node.parentId ? source.get(node.parentId) : undefined;
-  return node?.id ?? null;
-}
-
 export function observationWord(observation?: StructureObservation | null): string {
   if (!observation) return 'Not observed';
   // An undeclared node still has a health; the "not declared" chip says the rest.
