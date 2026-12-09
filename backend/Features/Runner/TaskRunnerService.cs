@@ -389,7 +389,7 @@ public class TaskRunnerService : BackgroundService
     /// so the lokal-vs-remote decision is unit-testable without the runner's DI graph.
     /// </summary>
     public static AgentStudio.Shared.TaskRunnerInfo? ProjectRunnerBadge(
-        AgentStudio.Shared.RunLeaseInfoDto? lease, string? localRunnerId)
+        AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseInfoDto? lease, string? localRunnerId)
     {
         if (lease is null) return null;
         var isRemote = string.IsNullOrWhiteSpace(localRunnerId)

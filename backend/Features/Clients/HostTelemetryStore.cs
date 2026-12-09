@@ -4,27 +4,6 @@ using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Clients;
 
-public sealed record HostTelemetrySample(DateTime Timestamp, double? CpuPercent, double? Load1, double? Load5,
-    double? Load15, long? MemoryUsedBytes, long? MemoryTotalBytes, long? SwapInBytesPerSecond,
-    long? SwapOutBytesPerSecond, double? CpuStealPercent, double? IoWaitPercent, int CpuCores, int ActiveSlots,
-    string TaskServerConnectionStatus = "unknown", DateTime? TaskServerConnectionObservedAt = null,
-    DateTime? TaskServerConnectionFailureStartedAt = null, int TaskServerConnectionConsecutiveFailures = 0,
-    DateTime? TaskServerConnectionEscalatedAt = null, string? TaskServerConnectionLastError = null,
-    DateTime? TaskServerConnectionLastRecoveredAt = null,
-    IReadOnlyList<HostFilesystemUsageDto>? Filesystems = null,
-    long? SwapUsedBytes = null, long? SwapTotalBytes = null,
-    // AGT-4234: MemAvailable and the PSI "some avg10" percentages; older runners omit them.
-    long? MemoryAvailableBytes = null, double? CpuPressureAvg10 = null,
-    double? MemoryPressureAvg10 = null, double? IoPressureAvg10 = null)
-{
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public HostPlacementDto? Placement { get; init; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public long? NetworkReceiveBytesPerSecond { get; init; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public long? NetworkTransmitBytesPerSecond { get; init; }
-}
-
 public sealed record HostTelemetryFinding(
     string Kind,
     string Label,

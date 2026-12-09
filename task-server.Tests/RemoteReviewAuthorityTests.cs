@@ -1597,9 +1597,14 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         using var temp = _fixture.CreateDirectory();
         var store = Store(temp.Path);
         await store.InitializeAsync();
+        const string requiredClass = "Example.RequiredTests";
+        const string filter = "FullyQualifiedName~" + requiredClass + ".";
         var plan = new ReviewPlanDto(
             [new ReviewCommandDto("verify-2", "build-tests", "sh",
-                ["-lc", "bash scripts/check-release-build.sh"])],
+                ["-lc", "node scripts/lint-repository.mjs"]),
+             new ReviewCommandDto("verify-required", "build-tests", "sh",
+                ["-lc", $"dotnet test --no-build --filter \"{filter}\""],
+                RequiredTests: new(filter, [requiredClass]))],
             ["build-tests"], IntegrationRef: "refs/heads/main",
             PlanCommitSha: new string('a', 40));
         var subject = await SeedReviewSubjectAsync(store, plan: plan);
@@ -1609,7 +1614,7 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         var skew = PassingReport(claim) with
         {
             Outcome = ReviewOutcomeKinds.DeliveryPredatesReviewPlan,
-            Summary = "Review plan needs scripts/check-release-build.sh, which this delivery predates; merge round sent.",
+            Summary = "Review plan needs scripts/lint-repository.mjs, which this delivery predates; merge round sent.",
             Commands = [],
             Artifacts = [],
             Verdicts = [],
@@ -1620,6 +1625,9 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         Assert.Equal(ReviewOutcomeKinds.DeliveryPredatesReviewPlan, report.Outcome);
         Assert.False(report.RetryScheduled);
         Assert.Equal("4-auto-review", (await TaskAsync(store, subject.TaskId)).State);
+        var replay = await store.ReportReviewAsync(
+            claim.Attempt.AttemptId, skew, "review-a", default);
+        Assert.Equal(report, replay);
     }
 
     [Theory]

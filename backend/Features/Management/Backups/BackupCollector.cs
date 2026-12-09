@@ -13,7 +13,9 @@ public sealed record BackupCollectRequest(
     string? SecretKeyId,
     IReadOnlyCollection<Func<byte[], bool>> KeyFingerprints,
     IReadOnlyList<string> StorageLocations,
-    string StudioVersion);
+    string StudioVersion,
+    DateTimeOffset? BackupKeyEscrowConfirmedAt = null,
+    DateTimeOffset? SecretKeyEscrowConfirmedAt = null);
 
 /// <summary>
 /// Writes one encrypted archive from the configured sources. Ordinary HTTP
@@ -167,15 +169,16 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
         }
         var notIncluded = new List<string>
         {
-            "The secret store key (Secrets:KeyFile): escrowed by the owner, only its fingerprint is recorded.",
-            "The backup key (Backup:KeyFile): escrowed by the owner.",
+            "The secret store key (Secrets:KeyFile or environment). Restore sealed data with the off-host copy matching SecretKeyId.",
+            "The backup key (Backup:KeyFile). Open the archive with the off-host copy matching KeyId.",
             "Project checkout content: cloned from the recorded origin; Studio refs travel as bundles.",
             "Task worktrees: their branches come back through the checkouts.",
         };
         notIncluded.AddRange(options.Sources.SelectMany(source => DefaultAndSourceExcludes(source)
             .Select(exclude => $"{source.Name}: {exclude}")));
         return (new BackupManifest(BackupArchive.Format, request.Id, request.CreatedAt.ToString("O"), request.StudioVersion,
-            Environment.MachineName, request.Key.Id, request.SecretKeyId, sources, checkouts, notIncluded), bundles);
+            Environment.MachineName, request.Key.Id, request.SecretKeyId, sources, checkouts, notIncluded,
+            request.BackupKeyEscrowConfirmedAt, request.SecretKeyEscrowConfirmedAt), bundles);
     }
 
     private static void RequireSourceDirectory(BackupSource source)

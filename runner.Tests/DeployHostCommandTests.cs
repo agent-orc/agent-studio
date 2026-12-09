@@ -197,6 +197,55 @@ public sealed class DeployHostCommandTests
     }
 
     [Fact]
+    public async Task Certificate_deploy_refusal_never_falls_back_to_the_default_ssh_identity()
+    {
+        var tokenFile = Path.GetTempFileName();
+        await File.WriteAllTextAsync(tokenFile, Guid.NewGuid().ToString("N"));
+        var leaseToken = Guid.NewGuid().ToString("N");
+        var artifact = "image@sha256:" + new string('a', 64);
+        var step = new ProjectDeployStep("container", "app", "host", null, null, null, [], ["staging"])
+        { ComposeFile = "/srv/apps/demo/stage/compose.yml", Service = "demo" };
+        var requested = false;
+        var sshCalls = 0;
+        var executor = new SshDeployExecutor((_, _, _, _) =>
+        {
+            sshCalls++;
+            return Task.FromResult(new ProcessResult(0, "", ""));
+        });
+        using var client = new HttpClient(new StubHandler(async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/claim", StringComparison.Ordinal))
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new
+                {
+                    id = "ssh-job", project = "demo", environmentId = "stage", hostId = "host",
+                    artifact, template = "ssh-v2", destination = "1", status = "claimed", leaseToken,
+                    secretRefs = Array.Empty<string>(), sshSteps = new[] { step }, sshCredentialMode = "certificate",
+                }) };
+            if (path.EndsWith("/artifact", StringComparison.Ordinal)) return ProvenanceResponse(artifact);
+            if (path.EndsWith("/ssh-certificate", StringComparison.Ordinal))
+            {
+                requested = true;
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+                Assert.StartsWith("ssh-ed25519 ", body.RootElement.GetProperty("publicKey").GetString());
+                Assert.Equal(leaseToken, body.RootElement.GetProperty("leaseToken").GetString());
+                return new(HttpStatusCode.Forbidden);
+            }
+            return new(HttpStatusCode.NoContent);
+        })) { BaseAddress = new Uri("https://studio.test/") };
+        try
+        {
+            var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero));
+            Assert.Equal(1, await DeployHostCommand.RunAsync(
+                [client.BaseAddress.ToString(), "host", tokenFile, "/unused"], CancellationToken.None,
+                client, executor, clock: clock));
+            Assert.True(requested);
+            Assert.Equal(0, sshCalls);
+        }
+        finally { File.Delete(tokenFile); }
+    }
+
+    [Fact]
     public async Task Telemetry_job_gives_the_workload_the_otlp_endpoint_protocol_and_resolved_ingest_token()
     {
         var tokenFile = Path.GetTempFileName();
