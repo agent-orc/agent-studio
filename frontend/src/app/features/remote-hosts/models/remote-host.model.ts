@@ -65,6 +65,7 @@ export type HostRampStrategy = 'conservative' | 'balanced' | 'aggressive';
  */
 export interface RuntimeCapacitySettings {
   hostId: string;
+  physicalHostId?: string | null;
   maxParallelism: number;
   targetLoadPercent: number;
   rampStrategy: HostRampStrategy;
@@ -621,17 +622,6 @@ export function hostStatusIndicatorTone(status: HostHeartbeatStatus): StatusTone
 /** Human label for a host role. */
 export function hostRoleLabel(role: HostRole): string {
   return role === 'local' ? 'Local' : 'Remote';
-}
-
-export function runnerServiceRoleLabel(role: RunnerServiceRole | null | undefined): string {
-  switch (role) {
-    case 'local': return 'Local';
-    case 'coding': return 'Coding';
-    case 'review': return 'Review';
-    case 'integration': return 'Integration';
-    case 'runner':
-    default: return 'Runner';
-  }
 }
 
 /** Which execution plane a runner belongs to: the coding daemon or the review (auto-review post-processing) daemon. */

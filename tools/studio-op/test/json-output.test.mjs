@@ -197,6 +197,7 @@ function cases({ prompt, file, article: articleFile }) {
     ready: { studio: 'board', success: [], failure: ['--project'] },
     deps: { studio: 'board', success: ['ready'], failure: ['--frobnicate'] },
     top: { studio: 'board', success: ['DEMO-1'], failure: ['DEMO-404'] },
+    reoffer: { studio: 'board', success: ['DEMO-1'], failure: ['DEMO-404'] },
     reroute: { studio: 'board', success: ['claude', 'new-model', 'high', 'DEMO-1', '--project', 'Demo'], failure: ['gpt', 'new-model', 'high', 'DEMO-1'] },
     depends: { studio: 'board', success: ['DEMO-1', 'DEMO-3'], failure: ['DEMO-404', 'DEMO-3'] },
     'accept-with-reason': { studio: 'board', success: ['DEMO-4', 'A code-free delivery accepted by the authorized owner.'], failure: ['DEMO-404', 'A code-free delivery accepted by the authorized owner.'] },
@@ -219,6 +220,8 @@ function cases({ prompt, file, article: articleFile }) {
     'doc publish': { studio: 'fake', success: [page, ...demo, '--new', '--title', 'JSON page'], failure: [page, ...demo, '--id', 'missing'] },
     'doc set': { studio: 'fake', success: ['seeded', ...demo, '--area', 'token-economy'], failure: ['seeded', ...demo, '--title', 'X', '--revision', 'stale'] },
     'doc move': { studio: 'fake', success: ['seeded', ...demo, '--to', 'decided', '--reason', 'Accepted.'], failure: ['seeded', ...demo, '--to', 'decided'] },
+    'doc decide': { studio: 'fake', success: ['seeded', 'D1', ...demo, '--option', 'A'], failure: ['seeded'] },
+    'doc confirm-assumed': { studio: 'fake', success: ['seeded', ...demo, '--all'], failure: ['missing', ...demo] },
     'doc list': { studio: 'fake', success: demo, failure: ['extra'] },
     'doc show': { studio: 'fake', success: ['seeded', ...demo], failure: ['missing', ...demo] },
     'doc board': { studio: 'fake', success: demo, failure: ['extra'] },
@@ -238,7 +241,8 @@ test('every command prints exactly one JSON document on its success and failure 
     },
     hosts: hostsScenario(),
     dispatch: { now: '2026-12-07T00:00:00Z', ready: [], capacity: hostsScenario().capacity, decisions: [] },
-    dossiers: dossierRoutes([{ project: 'Demo App', id: 'seeded', key: 'DEMO-W1', title: 'Seeded', status: 'decision-pending' }]),
+    dossiers: dossierRoutes([{ project: 'Demo App', id: 'seeded', key: 'DEMO-W1', title: 'Seeded', status: 'decision-pending',
+      decisionEntries: [{ id: 'D1', status: 'open' }, { id: 'D2', status: 'assumed', assumedOption: 'A' }] }]),
   });
   t.after(() => studio.close());
   const fake = makeHome(studio.url);

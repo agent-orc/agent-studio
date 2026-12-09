@@ -325,6 +325,10 @@ an automatic preparation round whose prompt names the full immutable result
 ref and exact plan commit. Git and workspace preparation remain platform-owned;
 the run resolves content conflicts and submits the prepared delivery. The skew
 attempt runs no review commands and spends no review infrastructure retry.
+Settlement keeps the `DeliveryPredatesReviewPlan` outcome and the worker's
+missing-file message even if the frozen plan contains required tests. Those
+tests run when the prepared delivery reaches review. The established required
+test evidence checks still apply to that review.
 A shell exit 127 with no such Git-tree skew remains
 `ReviewInfra/ToolUnavailable` when the host lacks the declared binary. A delivery
 that contains the file runs its plan as before.
@@ -1591,11 +1595,10 @@ budget.
   subject re-proves that repository's read key on the next advertisement
   instead of reporting a `repository-access` failure, so a bad token pauses
   only that repository, not the executor for every project.
-- **Executor profile.** `RUNNER_REVIEW_GIT_CREDENTIALS_FILE` holds one
-  read-only, repository-scoped `https://` credential per line
-  (`runner/ReviewRepositoryCredentials.cs`). The review daemon registers and
-  advertises one read key per line and passes only the file path to the
-  detached worker.
+- **Executor profile.** The enrolled review role reads its current broker-issued
+  store beneath `RUNNER_STATE_DIR/github-app/review/`. The detached spec carries
+  the state directory and enrolled-route flag. Older detached specs default to
+  the managed store. Explicit local-profile specs can use local setup credentials.
 - **Credential boundary.** `RemoteReviewWorkspace` hands the credential only to
   the git clone and fetch child processes (`CredentialedGitArguments`,
   `CredentialedGitEnvironment`). Inherited helpers, the attempt's global

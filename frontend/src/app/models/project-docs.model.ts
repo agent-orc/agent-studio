@@ -452,6 +452,47 @@ export interface ConfirmWorkbenchDecisionRequest {
   confirmed: true;
 }
 
+export interface DocumentDecisionEntry {
+  id: string;
+  decisionId?: string | null;
+  title: string;
+  question?: string | null;
+  options: Record<string, string>;
+  optionNotes?: string | null;
+  recommended?: string | null;
+  recommendation?: string | null;
+  rationale?: string | null;
+  status: 'open' | 'assumed' | 'decided' | 'superseded';
+  assumedOption?: string | null;
+  selectedOption?: string | null;
+  confirmedBy?: string | null;
+  supersedes?: string | null;
+  supersededBy?: string | null;
+  resolution?: string | null;
+  history?: {
+    state: string;
+    editedBy?: string;
+    editedAt?: string;
+    note?: string;
+    card?: string;
+    cards?: string[];
+    changes?: Record<string, unknown>;
+  }[] | null;
+}
+
+export interface DocumentDecisionChange {
+  action: 'confirm-assumed' | 'decide' | 'edit' | 'reopen' | 'supersede';
+  decisionId?: string;
+  decisionIds?: string[];
+  option?: string;
+  reason?: string;
+  title?: string;
+  question?: string;
+  options?: Record<string, string>;
+  rationale?: string;
+  replacementId?: string;
+}
+
 export interface WorkbenchListItem {
   id: string;
   /** Stable project-scoped reference key. Null for legacy entries or a read-only source awaiting checkout backfill. */
@@ -485,6 +526,9 @@ export interface WorkbenchListItem {
   decisionStage?: WorkbenchDecisionStage | null;
   /** Dossier-level gate count until inline decision points extend it. */
   openDecisionCount?: number;
+  assumedDecisionCount?: number;
+  decisionEntries?: DocumentDecisionEntry[] | null;
+  decisionRevision?: string | null;
   /** Operator choices recorded before concept acceptance. */
   recordedResponses?: WorkbenchDecisionResponse[];
   documentation?: WorkbenchDocumentationProjection | null;
@@ -546,12 +590,6 @@ export interface WorkbenchDocumentationProjection {
   references: WorkbenchDocumentationReference[];
   /** Server-written reason naming the open or missing cards; null once the item can be documented. */
   blockedReason?: string | null;
-}
-
-export interface DocumentWorkbenchRequest {
-  actor: string;
-  expectedRevision: string | null;
-  expectedFingerprint: string | null;
 }
 
 export interface DocumentWorkbenchResult {

@@ -57,7 +57,7 @@ Identity of a holder is a tuple, not a single id. The enforced fields are
 `ExecutorId`, `LeaseId`, `Fence`, `AuthorityEpoch` and `AttemptId`. `HostId`,
 `ProcessId` and `BackendName` are carried for diagnosis and restart
 re-adoption but are not checked on ordinary writes
-(`backend/Shared/Lease/RunLeaseWireModels.cs`). A process id is explicitly not
+(`contracts/TaskServer.Contracts/RunLeaseWireModels.cs`). A process id is explicitly not
 a takeover criterion.
 
 ## Vocabulary
@@ -115,6 +115,21 @@ Routes are asymmetric by history and worth knowing exactly:
 | Run lease | `POST /api/runner/lease/acquire` | `POST /api/runner/lease/renew` | `POST /api/runner/lease/release` | `GET /api/runner/lease/{taskKey}` |
 | Integration lease | `.../integration-lease/acquire` | `.../integration-lease/heartbeat` | `.../integration-lease/release` | `.../{projectName}/{integrationBranch}` |
 | Attempts | `POST /api/attempts/reviews/{id}/claim` | `.../renew` | settle via `.../settle`; a pending run completion via `POST /api/attempts/runs/{id}/recover-completion` | `GET /api/attempts/tasks/{taskKey}`, `GET /api/attempts/pending-completions` |
+
+Monolith runners can send an optional `inventory` on
+`POST /api/runner/claim` and `POST /api/runner/lease/renew`. It contains
+`observedAt` and a list of `processes`, with optional `reports` and
+`acknowledgedActionIds`. A new lease stores the inventory from the claim. An
+accepted renewal with an inventory replaces that lease's snapshot alongside the
+heartbeat. Omitted or null inventories and idempotent replays preserve the
+stored snapshot. Polls without a new lease leave lease inventory alone. The
+monolith stores the snapshot for future reconciliation and replies with the
+existing lease response.
+
+Claim `telemetry` can include `placement`, `networkReceiveBytesPerSecond`, and
+`networkTransmitBytesPerSecond`. The monolith keeps these optional values in
+host telemetry when received and exposes them in telemetry history. Historic
+buckets keep the latest placement and average the reported network rates.
 
 Revoked attempt references are recorded through
 `POST /api/runner/lease/{attemptId}/revoked-reference` on the legacy backend

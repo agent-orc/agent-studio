@@ -250,8 +250,17 @@ public sealed class HostTelemetryStoreTests : IDisposable
         var source = new List<HostTelemetrySample>
         {
             Sample(now.AddDays(-15)),
-            Sample(historicBase.AddMinutes(1), cpu: 20),
-            Sample(historicBase.AddMinutes(2), cpu: 40),
+            Sample(historicBase.AddMinutes(1), cpu: 20) with
+            {
+                Placement = new("vm"),
+                NetworkReceiveBytesPerSecond = 200,
+            },
+            Sample(historicBase.AddMinutes(2), cpu: 40) with
+            {
+                Placement = new("container"),
+                NetworkReceiveBytesPerSecond = 400,
+                NetworkTransmitBytesPerSecond = 50,
+            },
             Sample(now.AddMinutes(-1), cpu: 60),
         };
 
@@ -259,6 +268,9 @@ public sealed class HostTelemetryStoreTests : IDisposable
 
         Assert.Equal(2, compacted.Count);
         Assert.Equal(30, compacted[0].CpuPercent);
+        Assert.Equal("container", compacted[0].Placement?.Kind);
+        Assert.Equal(300, compacted[0].NetworkReceiveBytesPerSecond);
+        Assert.Equal(50, compacted[0].NetworkTransmitBytesPerSecond);
         Assert.Equal(60, compacted[1].CpuPercent);
     }
 

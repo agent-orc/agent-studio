@@ -157,6 +157,13 @@ The file-backed endpoint has these durable and asynchronous parts:
    `AttemptAuthorityService.SettleReview`. The ReviewAttempt remains the sole
    verdict authority. A prepared journal without an accepted authority report
    grants no projection or integration authority.
+   A pre-verification `DeliveryPredatesReviewPlan` report with a frozen target,
+   an explanation and no command evidence or verdicts keeps its outcome and
+   explanation when the plan includes required tests. An accepted replay
+   retains its original settlement, including reports graded as infrastructure
+   before this rule was restored. When missing required results extend a
+   `ReviewInfra` report, settlement retains the worker's failure classification
+   and starts the summary with the worker's message.
    `RemoteReviewSettlementJournal.PrepareAndSettle` serializes journal write,
    settlement and release per attempt (reports for other attempts never wait): when the authority refuses the report (stale fence,
    superseded, subject mismatch, invalid replay) the journal is deleted in the
@@ -182,9 +189,12 @@ The file-backed endpoint has these durable and asynchronous parts:
    or zero omitted, so an added optional member keeps every hash). Format 3
    keeps embedded artifacts only while each is at most 16 KiB and their total
    at most 128 KiB, keeps at most 64 KiB of output tails
-   per failed step, and caps the complete journal at 512 KiB. The writer tries
-   32 KiB, 8 KiB and zero per stream. If the journal still exceeds the cap,
-   it tries 8 KiB and zero again with command arguments, diagnosis evidence,
+   per failed step, and caps the complete journal at 512 KiB. The tail limit
+   also applies to the command evidence in assertion repeats and controls,
+   and in non-blocking verdicts, including verdicts copied for the review
+   budget. Retained excerpts carry a truncation flag for each shortened stream.
+   The writer tries 32 KiB, 8 KiB and zero per stream. If the journal still
+   exceeds the cap, it tries 8 KiB and zero again with command arguments, diagnosis evidence,
    verdict summaries and failure message values limited to 4,096 UTF-16 code
    units each, including a truncation marker that gives the original length.
    The arguments and diagnosis limits apply to the whole list, counting a
@@ -195,8 +205,10 @@ The file-backed endpoint has these durable and asynchronous parts:
 
    If the journal still exceeds 512 KiB, both ReviewReport routes settle a
    compact receipt as `ReviewInfra` with classification `ReviewReportOversize`.
-   The receipt retains the fenced report identity and workspace proof without
-   the oversized evidence. The server acknowledges the terminal attempt with
+   The receipt retains the fenced report identity, repository and delivered
+   result proof. It keeps valid tree, merge-base and integration-tip hashes.
+   An invalid tree hash becomes `unknown`, and invalid optional commit hashes
+   are omitted. The server acknowledges the terminal attempt with
    HTTP 200 after the receipt and authority settlement are durable, and the
    ordinary infrastructure routing owns the next card action. A replay of the
    original submission under its original key returns the settled outcome.
@@ -511,7 +523,7 @@ while the executor's current capability advertisement reports a fresh `ready`
 read proof for it. Both Task Server implementations apply this in the claim
 filter; an executor without the key receives `status=empty`,
 `reason=unclaimable-plan-requirements`, the key in `missingCapabilities`, and a
-message naming `RUNNER_REVIEW_GIT_CREDENTIALS_FILE`. The filter skips the
+message pointing to GitHub App coverage and the review host project binding. The filter skips the
 attempt before selection, so it is not leased (no fence, no claim event) and
 the next claimable attempt of any project is handed out on the same poll.
 Only a visibility or URL change between selection and hand-out reaches the

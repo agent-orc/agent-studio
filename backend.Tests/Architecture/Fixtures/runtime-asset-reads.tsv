@@ -26,6 +26,7 @@
 .agent-studio/project.yml	Checkout	runner/AuthorCheckCommandHost.cs:RouteAsync	File.OpenRead
 .agent-studio/prompt-rules/*.md	Checkout	backend/Features/Runner/PromptRuleCatalogue.cs:ReadProjectBytes	File.OpenRead
 .agent-studio/review-base.json	Checkout	backend/Features/Pipeline/ReviewBaseChecks.cs:ReadInventory	File.ReadAllText
+.agent-studio/merge-window-checks.json	Checkout	runner/PostMergeRunPlan.cs:ReadChecks	File.ReadAllText
 .agent-studio/review-base.json	Checkout	backend/Features/Pipeline/ReviewBaseChecks.cs:ReadInventory	File.ReadAllText
 .quality/agent-studio.json	Checkout	backend/Features/Pipeline/QualityAnalysis/QualityAnalysisStepRunner.cs:ApplyRepositoryOverrides	File.ReadAllText
 <scriptRoot>/<project>/<step>.sh	HostCopy	runner/RunbookHostExecutor.cs:ExecuteAsync	File.OpenRead

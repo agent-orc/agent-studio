@@ -2,6 +2,7 @@ using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Cli;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 using System.Text;
 using CodexRoutingPolicy = AgentStudio.TaskServer.Contracts.CodexRoutingPolicy;
 using CapabilityProtocol = AgentStudio.TaskServer.Contracts.CapabilityProtocol;
@@ -1687,7 +1688,7 @@ public static class LeaseEndpoints
                         ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
                         LeaseInstanceId = req.CapabilityInstanceId,
                         BriefVersion = briefVersion,
-                    }));
+                    }, req.Inventory));
                     if (!acquire.Granted || acquire.Lease is null)
                     {
                         logger.LogWarning(
@@ -3801,7 +3802,8 @@ public static class LeaseEndpoints
         && !string.IsNullOrWhiteSpace(idempotencyKey);
 
     private static bool SameRepositoryUrl(string? actual, string expected) =>
-        string.Equals(actual?.Trim().TrimEnd('/'), expected.Trim().TrimEnd('/'), StringComparison.Ordinal);
+        string.Equals(actual?.Trim().TrimEnd('/'), expected.Trim().TrimEnd('/'), StringComparison.Ordinal)
+        || GitHubRepositoryName.MatchesAppCloneUrl(expected, actual);
 
     // Stable per attempt, so a repeated refusal does not rewrite the card.
     internal static string CompletionPendingReason(PendingRunCompletion pending) =>

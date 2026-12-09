@@ -228,9 +228,14 @@
     <li data-testid="first-run-proof" [attr.data-state]="proofIntegrated() && proofReviewed() && proofRan() ? 'ready' : 'pending'">
       <span class="first-run__number">6</span>
       <div><h3>Proof run</h3>
-        <p>Create a small overview document in the first repository. Follow the card through coding, review, and integration.</p>
+        @if (!localProfile() && selectedProject()) { <p data-testid="first-run-proof-runner">{{ proofRunnerName() ? 'Coding runner ' + proofRunnerName() : 'Pin a coding runner in Project Settings to verify its run.' }}</p> }
         @if (proof(); as card) {
-          <p data-testid="first-run-proof-id">Card {{ card.id }} · coding <app-status-indicator [tone]="proofRan() ? 'success' : 'neutral'" [label]="proofRan() ? 'run' : 'waiting'" [compact]="true" /> · review <app-status-indicator [tone]="proofReviewed() ? 'success' : 'neutral'" [label]="proofReviewed() ? 'passed' : 'waiting'" [compact]="true" /> · integration <app-status-indicator [tone]="proofIntegrated() ? 'success' : 'neutral'" [label]="proofIntegrated() ? 'verified' : 'waiting'" [compact]="true" /></p>
+          <p data-testid="first-run-proof-id" [attr.data-task-id]="card.id">Card {{ card.taskKey || card.id }} · coding <app-status-indicator [tone]="proofRan() ? 'success' : 'neutral'" [label]="proofRan() ? 'run' : 'waiting'" [compact]="true" /> · review <app-status-indicator [tone]="proofReviewed() ? 'success' : 'neutral'" [label]="proofReviewed() ? 'passed' : 'waiting'" [compact]="true" /> · integration <app-status-indicator [tone]="proofIntegrated() ? 'success' : 'neutral'" [label]="proofIntegrated() ? 'verified' : 'waiting'" [compact]="true" /></p>
+          @if (networkReceipt(); as receipt) {
+            <p class="first-run__receipt" data-testid="first-run-proof-receipt">Attempt <code>{{ receipt.runId }}</code> · fence {{ receipt.fence }} · {{ receipt.artifactCount }} artifacts · result <code [attr.title]="receipt.resultRef">{{ receipt.resultSha.slice(0, 12) }}</code>
+              @if (receipt.reviewAttemptId) { · review <code>{{ receipt.reviewAttemptId }}</code> } @if (receipt.integratedSha) { · integrated <code>{{ receipt.integratedSha.slice(0, 12) }}</code> }
+            </p>
+          }
         } @else {
           <label class="first-run__demo-confirm">
             <input type="checkbox" data-testid="first-run-demo-confirm"

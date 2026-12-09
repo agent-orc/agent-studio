@@ -19,6 +19,8 @@ import time
 
 from artifact_retry import BUILD_ARTIFACTS, build_inputs, digest, transport_evidence
 from deploy_proof import DeployError, hex_value
+from remote_host import (REGISTRY_HOST, ArtifactDeliveryError, install_archive, mirror_ref, registry_repository,
+                         review_built_at, review_dockerfile, review_release_id)
 
 
 class AdapterError(Exception):
@@ -54,15 +56,50 @@ class BuildToolFailure(AdapterError):
         self.evidence = transport_evidence(result.stdout, result.stderr)
 
 
-def run_build(argv, source, retry):
+def run_build(argv, source, retry, env=None):
     if retry is None:
-        return run(argv, cwd=source)
+        return run(argv, cwd=source, env=env)
     deadline = retry.get("deadline")
     if deadline is not None and time.time() >= deadline:
         raise AdapterError("artifact retry permission expired before builder started")
-    result = subprocess.run(argv, capture_output=True, cwd=source)
+    result = subprocess.run(argv, capture_output=True, cwd=source, env=env)
     if result.returncode:
         raise BuildToolFailure(argv[0], result)
+
+
+def publish_image(config, image, tag, source, dockerfile, scratch, build_args, retry=None):
+    registry_repository(config, image)
+    builder = config.get("artifactBuilder")
+    if not isinstance(builder, dict) or not re.fullmatch(r"tcp://" + REGISTRY_HOST,
+                                                       builder.get("address", "")):
+        raise AdapterError("artifactBuilder needs the approved TLS BuildKit endpoint")
+    connection = ["--addr", builder["address"]]
+    for option, name in (("--tlscacert", "ca"), ("--tlscert", "certificate"), ("--tlskey", "key")):
+        path = builder.get(name)
+        if not isinstance(path, str) or not Path(path).is_absolute():
+            raise AdapterError(f"artifactBuilder needs an absolute {name} path")
+        connection.extend([option, path])
+    auth = Path(scratch) / "docker"
+    auth.mkdir()
+    (auth / "config.json").write_text('{"auths":{"https://index.docker.io/v1/":{}}}')
+    metadata = Path(scratch) / "metadata.json"
+    argv = ["buildctl", *connection, "build", "--frontend", "dockerfile.v0",
+            "--local", f"context={source}", "--local", f"dockerfile={source}",
+            "--opt", f"filename={dockerfile}", "--output", f"type=image,name={image}:{tag},push=true",
+            "--metadata-file", str(metadata), "--progress", "plain"]
+    for arg in build_args:
+        argv.extend(["--opt", f"build-arg:{arg}"])
+    try:
+        run_build(argv, source, retry, env={"PATH": os.environ.get("PATH", os.defpath), "DOCKER_CONFIG": str(auth)})
+    except BuildToolFailure:
+        raise
+    except (AdapterError, OSError):
+        raise ArtifactDeliveryError(f"central build unavailable for {image}:{tag}; "
+                                    "check builder identity, repository scope and build dependencies") from None
+    published = json.loads(metadata.read_text())["containerimage.digest"]
+    if not isinstance(published, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", published):
+        raise AdapterError("artifact builder did not report an immutable image digest")
+    return published
 
 
 def build(config, action, commit, retry=None):
@@ -91,16 +128,11 @@ def build(config, action, commit, retry=None):
             image = config["images"][name]
             dockerfile = {"api": "backend/Dockerfile", "web": "frontend/Dockerfile",
                           "engine": "orchestrator-engine/Dockerfile"}[name]
-            metadata = Path(scratch) / "metadata.json"
             tag = retry["stage"] if retry is not None else commit
-            argv = ["docker", "buildx", "build", "--push", "--metadata-file", str(metadata),
-                    "--build-arg", f"SHA={commit}", "--tag", f"{image}:{tag}"]
+            args = [f"SHA={commit}"]
             if retry is not None:
-                argv += ["--build-arg", f"VERSION={retry['version']}"]
-            run_build([*argv, "-f", dockerfile, "."], source, retry)
-            digest = json.loads(metadata.read_text())["containerimage.digest"]
-            if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-                raise AdapterError("buildx did not report an immutable image digest")
+                args.append(f"VERSION={retry['version']}")
+            digest = publish_image(config, image, tag, source, dockerfile, scratch, args, retry)
             return {"commit": commit, "ref": f"{image}@{digest}", "sha256": digest[7:]}
         project = "runner/AgentRunner.csproj" if name == "agent_host" else "backend/OrchestratorApi.csproj"
         output = Path(scratch) / "publish"
@@ -138,6 +170,28 @@ def build(config, action, commit, retry=None):
                 Path(checksum_temporary).unlink(missing_ok=True)
 
 
+def build_review(config, host, commit, agent_sha, built_at, archive):
+    if host["role"] != "review" or not hex_value(commit, 40) or not hex_value(agent_sha, 64):
+        raise AdapterError("review build needs a review host and a pinned agent host release")
+    base = host["reviewBaseImage"]
+    base_repository = registry_repository(config, base.split("@", 1)[0])
+    mirror_ref(base_repository, base)
+    image = registry_repository(config, host["reviewImageRepository"])
+    built_at = review_built_at(built_at)
+    release_id = review_release_id(commit, built_at)
+    recipe = review_dockerfile(base, commit, "", release_id, built_at)
+    plan = hashlib.sha256(f"{agent_sha}\n{recipe}".encode()).hexdigest()
+    with tempfile.TemporaryDirectory(prefix="networked-review-") as scratch:
+        source = Path(scratch) / "source"
+        source.mkdir()
+        release = install_archive(archive, agent_sha, str(Path(scratch) / "releases"), commit)
+        release.rename(source / "publish")
+        (source / "Dockerfile").write_text(review_dockerfile(base, commit, plan, release_id, built_at))
+        published = publish_image(config, image, f"{commit}-{plan[:12]}", source, "Dockerfile", scratch, [])
+    return {"commit": commit, "agentHostSha256": agent_sha, "planDigest": plan,
+            "imageRef": f"{image}@{published}", "releaseId": release_id, "builtAt": built_at}
+
+
 REMOTE_CAPABILITY = "python-tar-data-filter-v1"
 REMOTE_BOOTSTRAP = """
 import base64
@@ -156,7 +210,10 @@ if digest != sys.argv[2]:
     sys.exit("remote helper digest mismatch")
 scope = {"__name__": "networked_remote_host"}
 exec(compile(source, "remote_host.py", "exec"), scope)
-result = scope["main"](json.load(sys.stdin))
+try:
+    result = scope["main"](json.load(sys.stdin))
+except scope["ArtifactDeliveryError"] as error:
+    result = {"error": str(error)}
 result["remoteHelper"] = {"sha256": digest, "capability": capability,
                           "executable": os.path.realpath(sys.executable), "version": sys.version}
 print(json.dumps(result, separators=(",", ":")))
@@ -173,8 +230,10 @@ def remote(config, host, action, fields):
     binding = root / "remote_host.sha256"
     if binding.exists() and binding.read_text(encoding="ascii") != digest:
         raise AdapterError("remote helper digest differs from the deployment binding")
-    request = {"action": action, "host": host, "settings": config, "fields": fields}
-    command = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "--", target,
+    request = {"action": action, "host": host, "fields": fields,
+               "settings": {key: config[key] for key in ("images", "hosts", "workerRollout", "artifactRegistry")
+                            if key in config}}
+    command = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ForwardAgent=no", "--", target,
                shlex.join(["python3", "-c", REMOTE_BOOTSTRAP, base64.b64encode(script).decode("ascii"), digest])]
     result = subprocess.run(command, input=json.dumps(request), text=True, capture_output=True)
     if result.returncode:
@@ -197,7 +256,8 @@ def copy_release(host, path, digest, destination):
     if target.startswith("-") or any(c.isspace() for c in target):
         raise AdapterError("invalid SSH target")
     # Transfer to a unique, untrusted staging path; remote code checks the hash before use.
-    run(["scp", "-q", "--", path, f"{target}:{destination}"])
+    run(["scp", "-q", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+         "-o", "ForwardAgent=no", "--", path, f"{target}:{destination}"])
 
 
 def work_state(response):
@@ -301,7 +361,11 @@ def main():
                 if len(fields) != 2:
                     raise AdapterError("gate verify needs release digest and commit")
                 fields = [f"/tmp/networked-{fields[0]}.tar.gz", fields[0], fields[1]]
-            if action == "worker_roll":
+            if action == "review_build":
+                if len(fields) != 4:
+                    raise AdapterError("review-build needs commit, archive digest, build time and archive path")
+                result = build_review(config, host, *fields)
+            elif action == "worker_roll":
                 payload, archive = fields
                 rollout = json.loads(payload)
                 result = remote(config, host, action, [payload])
@@ -314,7 +378,13 @@ def main():
             else:
                 result = remote(config, host, action, fields)
         print(json.dumps(result, separators=(",", ":")))
-    except (AdapterError, DeployError, OSError, ValueError, KeyError, IndexError, TypeError, subprocess.CalledProcessError) as error:
+        if result.get("error"):
+            return 1
+    except ArtifactDeliveryError as error:
+        print(json.dumps({"error": str(error)}))
+        return 1
+    except (AdapterError, DeployError, RuntimeError, OSError, ValueError, KeyError, IndexError,
+            TypeError, tarfile.TarError, subprocess.CalledProcessError) as error:
         print(f"host-adapter: {error}", file=sys.stderr)
         return 1
     return 0

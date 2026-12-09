@@ -141,7 +141,7 @@ outline plus `aria-current="page"`. Do not add a new bespoke active look.
 
 Every element that expands content **in place** announces itself the same way:
 the shared `<app-disclosure-marker [open]="...">`
-([`src/app/components/disclosure-marker/`](src/app/components/disclosure-marker/))
+([`projects/studio-ui/src/components/disclosure-marker/`](projects/studio-ui/src/components/disclosure-marker/))
 as the **first** child of the element that owns the click handler and
 `aria-expanded`. The marker is one chevron pointing right, rotating 90 degrees
 when open (never a swapped glyph), `aria-hidden`, and it reads
@@ -338,11 +338,11 @@ Every Angular component lives in its own folder under `components/` (or at the f
 
 ```
 components/
-  cli-console/
-    cli-console.ts
-    cli-console.html
-    cli-console.scss
-    cli-console.spec.ts
+  owner-step-up/
+    owner-step-up.ts
+    owner-step-up.html
+    owner-step-up.scss
+    owner-step-up.spec.ts
 ```
 
 Shared utility files (e.g. `*.util.ts`, `*.parser.ts`, `*-types.ts`, fixtures) that several components in the area depend on may stay at the parent `components/` level. The rule is one **component** per folder, not one file per folder.
@@ -355,14 +355,18 @@ Component size is a lint gate, not a review preference. `npm run lint:components
 
 The same guard requires external `templateUrl` files and rejects inline `template`, `style`, and `styles` metadata. This is intentionally redundant with the `@angular-eslint/component-max-inline-declarations` lint rule so generated or LLM-authored components fail even before template-specific lint has to reason about the markup.
 
-CSS linting runs with `npm run lint:css` (Stylelint, configured in `.stylelintrc.json`). CSS, component-size, and structure checks all run as part of `npm run lint`.
+App SCSS linting runs with `npm run lint:scss` (Stylelint, configured in `.stylelintrc.json`). Stylelint, component-size, and structure checks all run as part of `npm run lint`.
 
 ### Lint and the tools contract (AGT-2819, AGT-4563)
 
-`npm run lint` is the frontend lint contract, including the component budget.
-The release workflow runs frontend lint and the studio-op `tools-contract`
-as separate required steps. The existing `npm run lint:ci` command still runs
-both checks for callers that use it as an aggregate.
+`npm run lint` runs the frontend checks in parallel using the manifest in
+[`scripts/lint/run.mjs`](scripts/lint/run.mjs), with a duration and result for
+each step. It covers the app, Studio UI, and the catalogue. `npm start` starts
+the dev server without running lint.
+
+The gates and release workflow also run `node scripts/lint-repository.mjs`
+from the repository root and check the studio-op tools contract separately.
+`npm run lint:ci` runs all three checks as an aggregate.
 
 ### Lint toolchain: Oxlint and the template checker (AGT-4754)
 
@@ -402,7 +406,7 @@ Entry points and what the app uses from them:
 - `coding-agent-chat/shared` — `[cacTooltip]` (`TooltipDirective`) for library-owned surfaces, `[cacStickToBottom]`, `[cacMarkdownLightbox]`, `CHAT_MEDIA_LIGHTBOX`.
 
 Studio-owned Angular templates use the lightweight standalone `[appTooltip]`
-directive in `src/app/components/tooltip/`. Keep `[cacTooltip]` inside library
+directive in `projects/studio-ui/src/components/tooltip/`. Keep `[cacTooltip]` inside library
 surfaces and at existing library integration points; do not recreate the old
 chat-owned tooltip controller or component in the host app.
 

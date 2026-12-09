@@ -459,7 +459,8 @@ public sealed class GitHubAppBroker
     /// revoking it at the attempt's end touches nothing else. Null when the App
     /// does not reach the repository.
     /// </summary>
-    public async Task<GitHubInstallationToken?> IssueDedicatedAsync(string repositoryUrl, string access, CancellationToken ct)
+    public async Task<GitHubInstallationToken?> IssueDedicatedAsync(
+        string repositoryUrl, string access, CancellationToken ct, bool contentsOnly = false)
     {
         var level = RepositoryAccess.Normalize(access)
             ?? throw new GitHubAppException("invalid-access", "Access must be 'read' or 'write'.");
@@ -469,7 +470,7 @@ public sealed class GitHubAppBroker
         var installationId = await InstallationAsync(connection, secrets, repository, ct);
         if (installationId is not { } id || connection.Installations.All(item => item.Id != id)) return null;
         return await _github.CreateInstallationTokenAsync(connection.AppId, secrets.PrivateKeyPem, id, repository,
-            Permissions(connection, level), ct);
+            Permissions(connection, level, contentsOnly), ct);
     }
 
     private async Task<GitHubAppFlowStep> FinishRegistrationAsync(Flow flow, string? code, string actor, CancellationToken ct)
@@ -630,14 +631,14 @@ public sealed class GitHubAppBroker
         => new(repository.CloneUrl, CredentialUsername, token.Value, token.ExpiresAtUtc, access);
 
     /// <summary>What a token may do. Metadata is implied by every token; workflows only if the App holds it.</summary>
-    private static IReadOnlyDictionary<string, string> Permissions(GitHubAppConnection connection, string access)
+    private static IReadOnlyDictionary<string, string> Permissions(GitHubAppConnection connection, string access, bool contentsOnly = false)
     {
         var permissions = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["contents"] = access,
             ["metadata"] = RepositoryAccess.Read,
         };
-        if (access == RepositoryAccess.Write && connection.WritePermissions.Contains("workflows", StringComparer.Ordinal))
+        if (!contentsOnly && access == RepositoryAccess.Write && connection.WritePermissions.Contains("workflows", StringComparer.Ordinal))
             permissions["workflows"] = RepositoryAccess.Write;
         return permissions;
     }

@@ -179,6 +179,8 @@ public static class TimelineEventKinds
     /// <summary>A scoped integration quarantine wait began or ended.</summary>
     public const string IntegrationQuarantineWait = "integration_quarantine_wait";
 
+    public const string IntegrationConflictOwnerReleased = "integration_conflict_owner_released";
+
     /// <summary>
     /// Human acceptance started the transactional delivery integration while
     /// the task remained in Human Review.

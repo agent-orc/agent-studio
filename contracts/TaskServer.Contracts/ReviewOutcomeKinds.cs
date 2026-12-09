@@ -11,6 +11,12 @@ public static class ReviewOutcomeKinds
     public const string DeliveryPredatesReviewPlan = nameof(ReviewTerminalOutcome.DeliveryPredatesReviewPlan);
     public const string DeliveryMergeConflict = nameof(ReviewTerminalOutcome.DeliveryMergeConflict);
     public const string ReviewInfra = "ReviewInfra";
+
+    /// <summary>The worker found an input missing from the delivery before executing the frozen plan.</summary>
+    public static bool IsPlanSkewReport(ReviewReportRequest report, ReviewPlanDto? plan)
+        => report is { Outcome: DeliveryPredatesReviewPlan, Commands.Count: 0, Verdicts.Count: 0 }
+           && !string.IsNullOrWhiteSpace(plan?.IntegrationRef)
+           && !string.IsNullOrWhiteSpace(report.Summary);
 }
 
 public static class CompletionOutcomeKinds

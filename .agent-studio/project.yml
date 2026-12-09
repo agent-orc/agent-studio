@@ -20,6 +20,7 @@ commands:
     - bash scripts/npm-frontend.sh run test:ci
   lint:
     - bash scripts/npm-frontend.sh run lint
+    - node scripts/lint-repository.mjs
 testSuites:
   # Base suite (AGT-3966): every merge-window run executes these after
   # commands.build (solution build, release build check, frontend build); a
@@ -82,6 +83,15 @@ testSuites:
     category: routine
     expectedDurationSeconds: 360
     command: bash scripts/npm-frontend.sh run test:ci
+  # Readers of the Studio checkout's execution definition. Selected by merge-window-checks.json.
+  - id: backend-project-definition
+    category: merge-window
+    expectedDurationSeconds: 30
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "(Category!=MachineBound)&(FullyQualifiedName~GateHostMemoryTests|FullyQualifiedName~GeneratedTestProjectMapTests|FullyQualifiedName~ProjectExecutionStageTests|FullyQualifiedName~ProjectPreparationTests|FullyQualifiedName~ProjectDefinitionSchemaTwoTests|FullyQualifiedName~ProjectEnvironmentServiceTests|FullyQualifiedName~ReleaseCandidateGateTests|FullyQualifiedName~ProjectTestSelectionGuardTests|FullyQualifiedName~VerifyCommandPlannerTests)"
+  - id: runner-project-definition
+    category: merge-window
+    expectedDurationSeconds: 20
+    command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter "(Category!=MachineBound)&FullyQualifiedName~CoverageRunTests"
   # Writes coverage/frontend/lcov.info for the scheduled coverage run (AGT-3074).
   - id: frontend-coverage
     category: release
@@ -177,6 +187,10 @@ stages:
   - id: frontend-lint
     kind: lint
     command: bash scripts/npm-frontend.sh run lint
+    memory: 2 GiB
+  - id: repository-lint
+    kind: lint
+    command: node scripts/lint-repository.mjs
     memory: 1 GiB
 cachePaths:
   - frontend/node_modules

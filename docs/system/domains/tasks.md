@@ -544,7 +544,22 @@ The standalone Task Server stores an optional, versioned project placement at
 `platform:linux` or `platform:windows` for coding and review roles. An
 optional `pinnedRunnerId` keeps work tied to one registered machine. A second
 host with matching capabilities and a project grant needs no task rewrite.
-Missing placement retains the previous claim behavior.
+Missing placement retains the previous claim behavior. Project Settings uses
+the placement version as `expectedVersion` when changing the runner pin and
+resubmits the current capability requirements and slot limit. A concurrent
+change returns a version conflict and Studio re-reads the current placement.
+
+The first-run checklist reads the pin from
+`GET /api/v1/projects/{projectId}/repository` and uses an ordinary Ready card
+for each installation, project, and pinned runner. Task creation accepts a
+client-supplied `taskId`. The checklist looks up that ID before creation and
+after an ambiguous response. A Task Server attempt read at
+`GET /api/v1/projects/{projectId}/tasks/{taskIdentity}/attempts` includes the
+stored `run.resultSha` and `run.repositoryId` when the attempt has a delivered
+result. These fields are null on attempts without that evidence. The checklist
+correlates these fields and the runner and fence with the acknowledged handoff,
+artifact inventory, passing review, and integrated publication for the same
+source attempt.
 
 The coding claim transaction checks the caller's authenticated runner and
 instance, host drain, fresh required capabilities, host project grant, available

@@ -16,6 +16,11 @@ public enum ConflictClaimAction { Acquire, Replay, Wait }
 
 public sealed record ConflictOwner(string CardId, string AttemptId, long Fence, long AuthorityEpoch);
 
+public enum ConflictOwnerReleaseReason
+{
+    Completed, Archived, Integrated, Accepted, DeliverySuperseded, SourceRecoveryActive, OwnerMissing,
+}
+
 /// <summary>AGT-4657: what a publication does with one queued delivery before it reaches the lane head.</summary>
 public enum QueuedConflictPrecheckAction
 {
@@ -62,6 +67,19 @@ public static class IntegrationConflictPolicy
 
     public static bool Owns(ConflictOwner? owner, string cardId, string attemptId, long fence)
         => owner is not null && owner.CardId == cardId && owner.AttemptId == attemptId && owner.Fence == fence;
+
+    public static ConflictOwnerReleaseReason? ReleaseOwner(string? lane, bool integrated,
+        bool accepted = false, bool deliverySuperseded = false, bool sourceRecoveryActive = false,
+        bool retiredAttempt = false, bool repairOwner = false)
+    {
+        if (lane == TaskStates.Completed) return ConflictOwnerReleaseReason.Completed;
+        if (lane == TaskStates.Archive) return ConflictOwnerReleaseReason.Archived;
+        if (accepted) return ConflictOwnerReleaseReason.Accepted;
+        if (integrated) return ConflictOwnerReleaseReason.Integrated;
+        if (deliverySuperseded) return ConflictOwnerReleaseReason.DeliverySuperseded;
+        if (lane is null && retiredAttempt) return ConflictOwnerReleaseReason.OwnerMissing;
+        return sourceRecoveryActive && repairOwner && retiredAttempt ? ConflictOwnerReleaseReason.SourceRecoveryActive : null;
+    }
 
     public static IntegrationConflictAction Round(string outcome, int used, int maximum = MaximumRounds)
     {
