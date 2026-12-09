@@ -2546,6 +2546,46 @@ or stores either credential from the probe. The issuance decision is audited
 through the existing WI-2 authority. Deploy and run adapters select their
 own credentials independently of the probe. See the [publication and provider setup guide](../setup/networked-deploy.md#publish-workload-identity-metadata-and-configure-target-trust).
 
+### Federated deploy credentials (WI-4)
+
+Studio selects a federated target by the stable project ID and declared
+environment. The deploy claim freezes the target ID, exact deploy audience,
+and public provider settings for that job. Its `credentialMode` is
+`federated` and `credentialLifetime` is `short-lived`. A runner advertises
+`federatedDeployCapability: "federated-deploy-v1"` when claiming. Older runners
+leave federated jobs queued. Reclaims keep the original binding and replace
+the lease token. The default `stored-secret` mode is `long-lived`. Stored
+targets use their established deploy and inventory paths, including holder,
+expiry, rotation plan and warnings as described in WI-1.
+
+After verifying release provenance, the deploy runner sends the claimed job
+ID and lease token to the WI-2 issuance endpoint. Studio matches the exact
+target and audience against the claim, returning 403
+`target-workload-mismatch` on a mismatched binding. The same endpoint keeps
+the live host and project checks and returns 403
+`production-approval-required` before signing for an unapproved production
+job. Project Settings displays the credential mode and lifetime returned by
+the WI-3 target list.
+
+The runner sends the signed Studio assertion only to the selected exchange
+or Kubernetes API. AWS requests a one-hour role session and uses a signed
+EKS authentication request. Google Cloud exchanges the file-backed external
+account assertion and impersonates the configured service account for up
+to one hour. Azure uses the assertion with the configured Entra application
+and AKS scope. The runner rejects provider-reported cloud credential
+lifetimes above one hour. Self-managed Kubernetes receives the Studio JWT
+directly. Target calls use HTTPS and reject redirects. The runner keeps the
+JWT in its private temporary directory and closes and deletes it on exit.
+Exchanged credentials are held only in memory and sent to the endpoints
+that need them.
+
+A target authentication rejection reports `federation-token-refused`.
+Runner reports retain only allowlisted issuance and federation outcome codes.
+Provider bodies and credentials stay out of logs, audit records, job
+reports, and result files. A failed exchange never triggers stored-secret
+authentication. See the [claim and report contract](../../system/contracts/deploy-host-api.md#federated-deploy-claims)
+and [federated target setup](../setup/networked-deploy.md#federated-deploy-targets).
+
 ### SSH deploy certificates (WI-5)
 
 An SSH target can use `certificate` or `stored-key` in the installation's
