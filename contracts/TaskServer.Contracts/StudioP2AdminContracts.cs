@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.TaskServer.Contracts;
 
 /// <summary>
@@ -8,7 +11,11 @@ namespace AgentStudio.TaskServer.Contracts;
 /// (prompt enhancement and title generation). These routes carry no
 /// <c>{project}</c> segment; they are global admin/utility surfaces.
 /// </summary>
-public sealed record UpdateOrchestratorConfigRequest(string ConfigJson);
+public sealed record UpdateOrchestratorConfigRequest(string? ConfigJson)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, JsonElement>? Values { get; init; }
+}
 
 public sealed record OrchestratorConfigDto(string ConfigJson, DateTime UpdatedAt);
 
@@ -43,4 +50,8 @@ public sealed record ResolveComponentRoutingResponse(string OwningComponent, str
 
 public sealed record EnhancePromptRequest(string Prompt);
 
-public sealed record GenerateTitleRequest(string Context);
+public sealed record GenerateTitleRequest(string? Context)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Prompt { get; init; }
+}

@@ -22,13 +22,28 @@ public sealed partial class PersonaActivationStore
             _steering!.Coverage(target.Project), null);
     }
 
-    private SteeringBinding ConfirmSteering(string workspace, PersonaActivateRequest request)
+    internal PersonaSteeringChangePreview? PreviewOperatorSteering(string workspaceId)
+    {
+        var workspace = Workspace(workspaceId);
+        lock (_gate)
+        {
+            if (HasSteeringIdFork(StateLocked(workspace))) return null;
+            if (ResolveSteering(workspace) is not { } target)
+                throw new SecurityOperationException(409, "steering-preview-unavailable",
+                    "This workspace has no eligible catalogue Steering scope.");
+            return new(target.Scope.ProjectId, target.Scope.Area, SteeringPolicy.Confirmation(target.Scope));
+        }
+    }
+
+    private SteeringBinding ConfirmSteering(string workspace, PersonaActivateRequest request,
+        PersonaSteeringChangePreview? approved)
     {
         if (request.Attributes is not null || request.Allowance is not null || request.Scope is not null)
             throw new SecurityOperationException(400, "steering-fixed-scope",
                 "Use the named scope and allowance from the Steering activation preview.");
         if (ResolveSteering(workspace) is not { } target ||
-            request.SteeringConfirmation != SteeringPolicy.Confirmation(target.Scope))
+            request.SteeringConfirmation != SteeringPolicy.Confirmation(target.Scope) ||
+            approved is not null && (approved.ProjectId != target.Scope.ProjectId || approved.Area != target.Scope.Area))
             throw new SecurityOperationException(409, "steering-preview-required",
                 "Review the current Steering activation preview before confirming.");
         return target.Scope;
