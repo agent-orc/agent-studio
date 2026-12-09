@@ -154,7 +154,7 @@ public static class CliEndpoints
 
         cliGroup.MapGet("/{cliType}/models", async (HttpContext context, string cliType, bool? refresh, CliRouter router,
             IConfiguration configuration, IHttpClientFactory clients,
-            AgentStudio.Runner.V1ReviewExecutorRegistry executionHosts, CancellationToken ct) =>
+            AgentStudio.Review.V1ReviewExecutorRegistry executionHosts, CancellationToken ct) =>
         {
             if (!CliTypes.IsValid(cliType))
                 return Results.BadRequest(new { error = $"Unknown cliType '{cliType}'" });

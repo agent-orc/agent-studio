@@ -148,8 +148,8 @@ public sealed class RunUsageCompletenessTests : IDisposable
     {
         var (scanner, receipts) = BuildServices();
         var claimedAt = StartedAt;
-        var authority = new AgentStudio.Runner.AttemptAuthorityService(Config(),
-            NullLogger<AgentStudio.Runner.AttemptAuthorityService>.Instance, () => claimedAt);
+        var authority = new AgentStudio.Review.AttemptAuthorityService(Config(),
+            NullLogger<AgentStudio.Review.AttemptAuthorityService>.Instance, () => claimedAt);
         // The runner claimed the card and was lost: no completion, no successor.
         var lost = authority.AcquireRun("AGT-4305", "PROJ-1", null, "runner-1", "host-1", 60,
             "lost-attempt-claim").RunAttempt!;
@@ -185,8 +185,8 @@ public sealed class RunUsageCompletenessTests : IDisposable
     {
         var (scanner, receipts) = BuildServices();
         var now = StartedAt;
-        var authority = new AgentStudio.Runner.AttemptAuthorityService(Config(),
-            NullLogger<AgentStudio.Runner.AttemptAuthorityService>.Instance, () => now);
+        var authority = new AgentStudio.Review.AttemptAuthorityService(Config(),
+            NullLogger<AgentStudio.Review.AttemptAuthorityService>.Instance, () => now);
         var lost = authority.AcquireRun("AGT-4305", "PROJ-1", null, "runner-1", "host-1", 60,
             "lost-attempt-claim").RunAttempt!;
         var sweep = new RemoteAttemptReceiptSweep(authority, scanner, receipts,
@@ -205,8 +205,8 @@ public sealed class RunUsageCompletenessTests : IDisposable
 
         now = StartedAt.AddDays(15);
         WriteTask(tokenSummary: null);
-        var restarted = new AgentStudio.Runner.AttemptAuthorityService(Config(),
-            NullLogger<AgentStudio.Runner.AttemptAuthorityService>.Instance, () => now);
+        var restarted = new AgentStudio.Review.AttemptAuthorityService(Config(),
+            NullLogger<AgentStudio.Review.AttemptAuthorityService>.Instance, () => now);
         var restartedSweep = new RemoteAttemptReceiptSweep(restarted, scanner, receipts,
             NullLogger<RemoteAttemptReceiptSweep>.Instance);
 

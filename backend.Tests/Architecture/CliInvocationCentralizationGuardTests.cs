@@ -53,6 +53,7 @@ public class CliInvocationCentralizationGuardTests
         "runner",
         "backend/Features/Cli",
         "backend/Features/Runner",
+        "backend/Features/Review",
     ];
 
     /// <summary>Anything that turns a command line into a live operating-system process.</summary>
@@ -197,6 +198,12 @@ public class CliInvocationCentralizationGuardTests
             DocumentedException
             + "Same bounded one-shot boundary as ClaudeOneShot, for Codex; retained by AGT-2373."),
 
+        new("backend/Features/Review/SummaryGenerationService.cs",
+            DocumentedException
+            + "AGT-4847 brings the existing summary fallback into the scan. Tests that construct "
+            + "the service without the one-shot registry use HostCliSpawnGuard for summary generation. "
+            + "Production summaries use the registry under the AGT-2373 one-shot boundary."),
+
     ];
 
     [Fact]
@@ -212,7 +219,7 @@ public class CliInvocationCentralizationGuardTests
             violations.Count == 0,
             "A coding-agent CLI must not be started outside the execution layer. Route the run "
             + "through the execution layer (CodingAgentRunner ICliDriver after AGT-2370/2371) or, if "
-            + "this really is a new legitimate site, add it to the allowlist in BOTH guard instances "
+            + "this really is a new legitimate site, add it to the shared allowlist "
             + "with a justification naming the card that removes it again:\n  "
             + string.Join("\n  ", violations));
     }
@@ -232,7 +239,7 @@ public class CliInvocationCentralizationGuardTests
         Assert.True(
             stale.Count == 0,
             "These allowlist entries no longer invoke a CLI (migration progress) or no longer exist. "
-            + "Delete them from BOTH guard instances so the ratchet keeps its grip:\n  "
+            + "Remove them from the shared allowlist:\n  "
             + string.Join("\n  ", stale));
     }
 

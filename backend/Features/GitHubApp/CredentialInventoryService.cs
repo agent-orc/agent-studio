@@ -42,7 +42,7 @@ public sealed class CredentialInventoryService(IServiceProvider services, IConfi
         {
             inventory = await LocalCredentialInventory.ReadAsync(broker,
                 services.GetRequiredService<GitHubAppHostKeys>(), secrets, security,
-                services.GetRequiredService<AgentStudio.Runner.V1ReviewExecutorRegistry>(),
+                services.GetRequiredService<AgentStudio.Review.V1ReviewExecutorRegistry>(),
                 services.GetRequiredService<AgentStudio.Clients.ClientIdentityStore>(), now, ct, studioApp);
             inventory = new(now, [.. inventory.Items,
                 .. LocalCredentialInventory.Supplemental(new SecretListing([], []), security.ReadIamSnapshot(), backends.All(), now)]);
