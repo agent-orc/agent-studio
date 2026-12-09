@@ -21,14 +21,20 @@ function fixture(t, paths = '') {
   write(baseline, paths);
   copyFileSync(join(import.meta.dirname, 'check-doc-index.mjs'), join(root, script));
   git('init', '--quiet');
+  git('config', 'user.name', 'Docs index test');
+  git('config', 'user.email', 'docs-index@example.test');
+  const commit = () => {
+    git('add', '--all');
+    git('-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Update fixture');
+  };
   git('add', '--', baseline);
   const base = git('write-tree');
-  const run = (...args) => spawnSync(process.execPath, [script, '--base', base, ...args], {
+  const check = (...args) => spawnSync(process.execPath, [script, ...args], {
     cwd: root,
     encoding: 'utf8',
     windowsHide: true,
   });
-  return { write, run };
+  return { write, run: (...args) => check('--base', base, ...args), check, commit };
 }
 
 test('fails for new gaps and stale entries, then passes when the baseline shrinks', (t) => {
@@ -53,6 +59,40 @@ test('fails for new gaps and stale entries, then passes when the baseline shrink
 
   write(baseline);
   assert.equal(run().status, 0);
+});
+
+test('default check rejects a committed addition after subsequent commits', (t) => {
+  const { write, check, commit } = fixture(t, 'docs/start/README.md\ndocs/start/legacy.md\n');
+  write('docs/start/legacy.md');
+  commit();
+  assert.equal(check().status, 0);
+
+  write('docs/start/new.md');
+  assert.match(check().stderr, /^Unlisted path: docs\/start\/new\.md$/m);
+  write(baseline, 'docs/start/README.md\ndocs/start/legacy.md\ndocs/start/new.md\n');
+  commit();
+  const addition = check();
+  assert.equal(addition.status, 1);
+  assert.match(addition.stderr, /^Baseline entry added .* docs\/start\/new\.md$/m);
+
+  write('docs/start/README.md', '[Legacy](legacy.md)\n');
+  write(baseline, 'docs/start/README.md\ndocs/start/new.md\n');
+  commit();
+  const afterShrink = check();
+  assert.equal(afterShrink.status, 1);
+  assert.match(afterShrink.stderr, /^Baseline entry added .* docs\/start\/new\.md$/m);
+
+  write('docs/start/README.md', '[Legacy](legacy.md)\n[New](new.md)\n');
+  write(baseline, 'docs/start/README.md\n');
+  commit();
+  assert.equal(check().status, 0);
+
+  write('docs/start/README.md', '[New](new.md)\n');
+  write(baseline, 'docs/start/README.md\ndocs/start/legacy.md\n');
+  commit();
+  const readdition = check();
+  assert.equal(readdition.status, 1);
+  assert.match(readdition.stderr, /^Baseline entry added .* docs\/start\/legacy\.md$/m);
 });
 
 test('counts actual index links to documents and incoming links to root folders', (t) => {

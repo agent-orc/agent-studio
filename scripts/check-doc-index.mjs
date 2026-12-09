@@ -92,17 +92,35 @@ function readBaseline(source) {
   return new Set(source.split(/\r?\n/).filter(Boolean));
 }
 
-function previousBaseline(base) {
-  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
-  const revision = git('rev-parse', '--verify', '--end-of-options', `${base}^{tree}`).trim();
+const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
+
+function baselineAt(revision) {
   if (!git('ls-tree', '--name-only', revision, '--', baselinePath).trim()) return null;
   return readBaseline(git('show', `${revision}:${baselinePath}`));
+}
+
+function* previousBaselines(base) {
+  if (base !== undefined) {
+    const revision = git('rev-parse', '--verify', '--end-of-options', `${base}^{tree}`).trim();
+    const baseline = baselineAt(revision);
+    if (baseline) yield baseline;
+    return;
+  }
+
+  if (git('rev-parse', '--is-shallow-repository').trim() === 'true') {
+    throw new Error('Documentation index history check requires a full Git checkout.');
+  }
+  // Follow the checked branch, including changes introduced by merges.
+  const revisions = git('log', '--first-parent', '--format=%H', '--', baselinePath).trim();
+  for (const revision of revisions.split('\n').filter(Boolean)) {
+    yield baselineAt(revision) ?? new Set();
+  }
 }
 
 const { values } = parseArgs({
   options: {
     list: { type: 'boolean' },
-    base: { type: 'string', default: 'HEAD' },
+    base: { type: 'string' },
   },
 });
 
@@ -111,12 +129,13 @@ if (values.list) {
   for (const path of findings) console.log(path);
 } else {
   const baseline = readBaseline(readFileSync(join(root, baselinePath), 'utf8'));
-  const previous = previousBaseline(values.base);
+  const previous = [...previousBaselines(values.base)];
   const current = new Set(findings);
   const errors = [
     ...findings.filter((path) => !baseline.has(path)).map((path) => `Unlisted path: ${path}`),
     ...[...baseline].filter((path) => !current.has(path)).map((path) => `Stale baseline entry (remove it): ${path}`),
-    ...[...baseline].filter((path) => previous && !previous.has(path)).map((path) => `Baseline entry added (add an index link): ${path}`),
+    ...[...baseline].filter((path) => previous.some((snapshot) => !snapshot.has(path)))
+      .map((path) => `Baseline entry added (add an index link): ${path}`),
   ];
 
   if (errors.length) {

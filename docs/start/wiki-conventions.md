@@ -31,8 +31,11 @@ Run `node scripts/check-doc-index.mjs --list` to print all gaps in the current
 checkout. When a gap is fixed, remove its path from
 [`scripts/doc-index-baseline.txt`](../../scripts/doc-index-baseline.txt)
 in the same change. The check rejects new gaps and stale baseline entries.
-It also rejects baseline additions relative to `HEAD` locally and to the
-target revision in pull request checks.
+The default check requires a full Git checkout and rejects any baseline path
+that was absent from an earlier version of the baseline on the first-parent
+history, including changes introduced by merges. Use
+`node scripts/check-doc-index.mjs --base <revision>` to compare against a
+specific Git revision instead.
 
 ## Problem-folder conventions
 

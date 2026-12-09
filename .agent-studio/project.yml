@@ -179,6 +179,10 @@ stages:
     kind: lint
     command: bash scripts/npm-frontend.sh run lint
     memory: 1 GiB
+  - id: docs-index
+    kind: lint
+    command: node scripts/check-doc-index.mjs
+    memory: 1 GiB
 cachePaths:
   - frontend/node_modules
 capabilities: [git, child-process, loopback-network]
