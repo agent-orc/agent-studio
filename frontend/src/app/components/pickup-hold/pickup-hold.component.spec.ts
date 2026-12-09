@@ -182,7 +182,7 @@ describe('PickupHoldComponent', () => {
       .toContain('not claiming: load 5.5 per core above 4.0 for 12 min');
   });
 
-  it('opens Project Settings at the execution location from a local coding hold', () => {
+  it('opens Project Settings at the execution location from a local coding hold', async () => {
     const root = render({
       classification: 'unsatisfiable',
       mechanism: 'execution-placement',
@@ -197,6 +197,7 @@ describe('PickupHoldComponent', () => {
         action: { kind: 'setting', target: 'execution-runner', project: 'demo' },
       }],
     }, 'detail');
+    await fixture.whenStable();
     const way = root.querySelector('[data-resolution-kind="route-to-remote-runner"]')!;
     const setting = way.querySelector<HTMLButtonElement>('[data-testid="pickup-hold-link-route-to-remote-runner"]')!;
 

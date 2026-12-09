@@ -27,7 +27,7 @@ import {
   BoardDragStateService,
   BoardMutationsService,
   CreateTaskFormService,
-  DeliverySectionComponent, BoardGroupSwitcherComponent, DELIVERY_GROUP_ID,
+  BoardGroupSwitcherComponent, DELIVERY_GROUP_ID,
   buildFocusLanes,
   buildLaneGroups,
   buildProjectTokenChip,
@@ -38,7 +38,7 @@ import {
   projectAutoInfo,
   projectRunnerIndicator,
 } from './features/board';
-import { CreateTaskDialogComponent, FiltersDropdownComponent, ProjectTabsComponent, DossierGroupBoardComponent, KanbanFilterSidesheetComponent } from './features/board/lazy';
+import { CreateTaskDialogComponent, FiltersDropdownComponent, ProjectTabsComponent, DossierGroupBoardComponent, KanbanFilterSidesheetComponent, DeliverySectionComponent } from './features/board/lazy';
 import { projectRunnerMode } from './features/studio-shell/studio-shell.auto-pickup';
 import {
   TaskDetailComponent,
@@ -628,7 +628,7 @@ export class App implements OnInit, OnDestroy {
     this.mobileLaneChoice.set(id);
   }
   readonly deliveryGroupId = DELIVERY_GROUP_ID;
-  private readonly deliverySection = viewChild(DeliverySectionComponent);
+  private readonly deliverySection = viewChild<DeliverySectionComponent>('deliverySection');
   readonly visibleDeliveryGroup = computed(() => {
     const section = this.deliverySection();
     return section?.visible() ? section.group() : null;
