@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "reliability-engineer",
-  "revision": "2026.12.1",
+  "revision": "2026.12.2",
   "places": ["workspace", "project"],
   "title": "Reliability engineer",
   "aspect": "reliability",
@@ -40,7 +40,6 @@
     "persona.decision.request"
   ],
   "model": {
-    "capabilityClass": "balanced",
     "thinking": "medium"
   },
   "cadence": {

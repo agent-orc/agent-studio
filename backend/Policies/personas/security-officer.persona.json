@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "security-officer",
-  "revision": "2026.12.1",
+  "revision": "2026.12.2",
   "places": ["workspace", "project"],
   "title": "Security officer",
   "aspect": "security",
@@ -39,7 +39,7 @@
     "persona.decision.request"
   ],
   "model": {
-    "capabilityClass": "frontier",
+    "capabilityClass": "Frontier",
     "thinking": "high"
   },
   "cadence": {

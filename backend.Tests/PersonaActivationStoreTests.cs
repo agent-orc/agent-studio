@@ -49,6 +49,46 @@ public sealed class PersonaActivationStoreTests : IDisposable
 
     private DateTime Now => _clock.GetUtcNow().UtcDateTime;
 
+    [Theory]
+    [InlineData("balanced", "Balanced")]
+    [InlineData("frontier", "Frontier")]
+    public void Stored_categories_are_migrated_once_without_reactivating_the_persona(string legacy, string category)
+    {
+        var directory = Path.Combine(_root, "persona-migration");
+        var catalogue = new PersonaCatalogue();
+        PersonaActivationStore Open() => new(directory, catalogue, _security, id => id == Workspace ? id : null, _clock);
+        var activation = Open().Activate(Workspace, Warden, new(), SteppedUpOwner());
+        var priorDescriptor = activation.Descriptor with
+        {
+            Revision = "2026.11.1", Places = null!,
+            Model = activation.Descriptor.Model with { CapabilityClass = legacy },
+        };
+        var snapshot = activation with
+        {
+            InstanceId = null, Place = null, DisplayName = null, Handle = null,
+            DescriptorRevision = priorDescriptor.Revision, Descriptor = priorDescriptor,
+            DescriptorDigest = PersonaDescriptorDigest.Compute(priorDescriptor),
+        };
+        var path = Path.Combine(directory, Workspace + ".json");
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        File.WriteAllText(path, JsonSerializer.Serialize(new PersonaWorkspaceStateV1(1, Workspace, [snapshot], []), json));
+
+        var migrated = Entry(Open(), Warden).Activation!;
+        Assert.Equal(activation.InstanceId, migrated.InstanceId);
+        Assert.Equal(activation.Place, migrated.Place);
+        Assert.Equal(category, migrated.Descriptor.Model.CapabilityClass);
+        Assert.Equal(PersonaDescriptorDigest.Compute(migrated.Descriptor), migrated.DescriptorDigest);
+        Assert.Equal(snapshot.DescriptorRevision, migrated.DescriptorRevision);
+        Assert.Equal(snapshot.ActivationRevision, migrated.ActivationRevision);
+        Assert.Equal(snapshot.History.ToArray(), migrated.History.ToArray());
+        var saved = File.ReadAllText(path);
+        using var persisted = JsonDocument.Parse(saved);
+        Assert.Equal(category, persisted.RootElement.GetProperty("activations")[0].GetProperty("descriptor")
+            .GetProperty("model").GetProperty("capabilityClass").GetString());
+        Assert.Equal(category, Entry(Open(), Warden).Activation!.Descriptor.Model.CapabilityClass);
+        Assert.Equal(saved, File.ReadAllText(path));
+    }
+
     [Fact]
     public void Installation_only_roles_refuse_project_creation()
     {
@@ -341,7 +381,7 @@ public sealed class PersonaActivationStoreTests : IDisposable
             "Start the warden in shadow"), owner);
 
         Assert.Equal((PersonaStates.Shadow, PersonaSources.Catalogue, 1), (activation.State, activation.Source, activation.ActivationRevision));
-        Assert.Equal(("2026.12.1", catalogue.Digest), (activation.DescriptorRevision, activation.DescriptorDigest));
+        Assert.Equal((catalogue.Descriptor.Revision, catalogue.Digest), (activation.DescriptorRevision, activation.DescriptorDigest));
         Assert.Equal(catalogue.Digest, PersonaDescriptorDigest.Compute(activation.Descriptor));
         Assert.Equal((Now, Now.AddDays(14), _ownerId), (activation.ActivatedAt, activation.ShadowUntil, activation.ActivatedBy));
         Assert.Equal((5, 20, "A1"), (activation.Attributes.Thoroughness, activation.Attributes.SignalThreshold, activation.Attributes.Autonomy));
@@ -429,7 +469,7 @@ public sealed class PersonaActivationStoreTests : IDisposable
         var fork = store.Fork(Workspace, Warden, new PersonaForkRequest("night-warden", "Night warden",
             "Watch backups and credentials overnight. Report gaps with evidence. Never change a setting yourself.",
             Scope: new PersonaScopeNarrowingV1(Areas: ["operations.backups", "access.credentials"])), Owner());
-        Assert.Equal(("2026.11.1", "2026.12.1", Warden), (fork.Revisions[0].Revision, fork.Revisions[0].BasedOnRevision, fork.ForkOf));
+        Assert.Equal(("2026.11.1", "2026.12.2", Warden), (fork.Revisions[0].Revision, fork.Revisions[0].BasedOnRevision, fork.ForkOf));
         store.Activate(Workspace, "night-warden", new PersonaActivateRequest(), SteppedUpOwner());
         store.Activate(Workspace, Warden, new PersonaActivateRequest(), SteppedUpOwner());
 
@@ -437,17 +477,17 @@ public sealed class PersonaActivationStoreTests : IDisposable
         var current = new PersonaCatalogue();
         var next = current.Find(Warden)!.Descriptor with
         {
-            Revision = "2026.12.2", Floors = [.. current.Find(Warden)!.Descriptor.Floors, "backup.destination-unset:95"],
+            Revision = "2026.12.3", Floors = [.. current.Find(Warden)!.Descriptor.Floors, "backup.destination-unset:95"],
         };
         var upgraded = Store(new PersonaCatalogue(current.Entries.Select(entry => entry.Descriptor.Id == Warden ? next : entry.Descriptor)));
 
         var forked = Entry(upgraded, "night-warden");
-        Assert.Equal((PersonaSources.Fork, "2026.11.1", "2026.12.2"), (forked.Source, forked.Revision, forked.AdoptableRevision));
+        Assert.Equal((PersonaSources.Fork, "2026.11.1", "2026.12.3"), (forked.Source, forked.Revision, forked.AdoptableRevision));
         Assert.Equal(fork.Revisions[0].Digest, forked.Digest);
         Assert.Equal(fork.Revisions[0].Digest, forked.Activation!.DescriptorDigest);
         Assert.DoesNotContain("backup.destination-unset:95", forked.Activation.Descriptor.Floors);
         var catalogueActivation = Entry(upgraded, Warden);
-        Assert.Equal(("2026.12.2", "2026.12.1", "2026.12.2"),
+        Assert.Equal(("2026.12.3", "2026.12.2", "2026.12.3"),
             (catalogueActivation.Revision, catalogueActivation.Activation!.DescriptorRevision, catalogueActivation.AdoptableRevision));
 
         // Adopting into a live activation changes what runs, so it needs a fresh step-up.
@@ -463,9 +503,9 @@ public sealed class PersonaActivationStoreTests : IDisposable
             (adopted.Activation!.ActivationRevision, adopted.Activation.DescriptorRevision, adopted.Activation.DescriptorDigest));
         Assert.Equal("persona-current", Refused(() =>
             upgraded.Adopt(Workspace, "night-warden", new PersonaChangeRequest(), SteppedUpOwner())).Code);
-        // The catalogue activation still runs 2026.12.1 until the Owner adopts it as well.
-        Assert.Equal("2026.12.1", Entry(upgraded, Warden).Activation!.DescriptorRevision);
-        Assert.Equal("2026.12.2", upgraded.Adopt(Workspace, Warden, new PersonaChangeRequest(), SteppedUpOwner()).Activation!.DescriptorRevision);
+        // The catalogue activation still runs 2026.12.2 until the Owner adopts it as well.
+        Assert.Equal("2026.12.2", Entry(upgraded, Warden).Activation!.DescriptorRevision);
+        Assert.Equal("2026.12.3", upgraded.Adopt(Workspace, Warden, new PersonaChangeRequest(), SteppedUpOwner()).Activation!.DescriptorRevision);
         Assert.Equal(["persona.adopt", "persona.adopt"], PersonaAudit(auditStart).Select(entry => entry.Operation));
     }
 

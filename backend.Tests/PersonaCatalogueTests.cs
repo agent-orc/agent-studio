@@ -65,7 +65,7 @@ public sealed class PersonaCatalogueTests
         Assert.All(entries.Where(d => d.Kind == PersonaKinds.Manager), d => Assert.Equal(PersonaAutonomy.Decide, d.Attributes.Autonomy));
 
         var warden = entries.Single(descriptor => descriptor.Id == "operations-warden");
-        Assert.Equal(("2026.12.1", "operations", "balanced", "high"),
+        Assert.Equal(("2026.12.2", "operations", (string?)null, "high"),
             (warden.Revision, warden.Aspect, warden.Model.CapabilityClass, warden.Model.Thinking));
         Assert.Equal(new PersonaBudgetV1(140_000, 10, 4, 2, 15), warden.Budget);
         Assert.Equal(("P1D", "06:30", "P7D"), (warden.Cadence.Report, warden.Cadence.DueAtLocal, warden.Cadence.Window));
@@ -76,6 +76,18 @@ public sealed class PersonaCatalogueTests
             "backup.none-scheduled:95", "backup.last-good-age>48h:90", "credential.expired:95", "restore-test.age>35d:70",
             "escrow.unconfirmed:85",
         });
+    }
+
+    [Fact]
+    public void Descriptor_categories_follow_token_economy()
+    {
+        var descriptor = WardenFromFile();
+        foreach (var category in Enum.GetNames<TokenEconomy.CapabilityTier>())
+            Assert.Empty(PersonaDescriptorValidator.Validate(
+                descriptor with { Model = descriptor.Model with { CapabilityClass = category } }));
+        Assert.Contains(PersonaDescriptorValidator.Validate(
+            descriptor with { Model = descriptor.Model with { CapabilityClass = "balanced" } }),
+            error => error.StartsWith("model", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -132,13 +144,13 @@ public sealed class PersonaCatalogueTests
         Assert.Contains(RevisionViolations(locked, [unversioned]),
             violation => violation.Contains("changed without a new revision", StringComparison.Ordinal));
 
-        var versioned = unversioned with { Revision = "2026.12.2" };
+        var versioned = unversioned with { Revision = "2026.12.3" };
         var pending = Assert.Single(RevisionViolations(locked, [versioned]));
         Assert.Contains("is not recorded", pending, StringComparison.Ordinal);
         var recorded = locked.ToDictionary(pair => pair.Key, pair => pair.Value);
         recorded[warden.Id] = new Dictionary<string, string>(locked[warden.Id])
         {
-            ["2026.12.2"] = PersonaDescriptorDigest.Compute(versioned),
+            ["2026.12.3"] = PersonaDescriptorDigest.Compute(versioned),
         };
         Assert.Empty(RevisionViolations(recorded, [versioned]));
 

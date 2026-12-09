@@ -78,9 +78,9 @@
       "description": "Resolved by ModelSelectionService for consumer class persona; never a pinned model.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["capabilityClass", "thinking"],
+      "required": ["thinking"],
       "properties": {
-        "capabilityClass": { "enum": ["balanced", "frontier"] },
+        "capabilityClass": { "type": "string", "description": "A Token Economy capability tier. Omit to use the central persona default." },
         "thinking": { "enum": ["low", "medium", "high", "xhigh"] }
       }
     },

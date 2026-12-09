@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentStudio.Quota;
+using AgentStudio.Cli;
 
 namespace AgentStudio.Personas;
 
@@ -32,6 +33,9 @@ public sealed record PersonaOccurrenceReceipt(
     public string? DescriptorDigest { get; init; }
     public string? Model { get; init; }
     public string? ActualModel { get; init; }
+    public string? CliType { get; init; }
+    public string? ThinkingLevel { get; init; }
+    public PersonaRouteEvidence? ModelRouting { get; init; }
     public string? SessionId { get; init; }
     public DateTime? FinishedAtUtc { get; init; }
     public double? CostUsd { get; init; }
@@ -480,7 +484,8 @@ public sealed class PersonaSchedulingService
     }
 
     public PersonaOccurrenceReceipt? Claim(string workspaceId, string key, string hostId, DateTime now,
-        string groundsDigest, string model, string? project = null)
+        string groundsDigest, string model, string? project = null, string? cliType = null,
+        string? thinkingLevel = null, PersonaRouteEvidence? modelRouting = null)
     {
         lock (_gate)
         {
@@ -490,7 +495,8 @@ public sealed class PersonaSchedulingService
                 || !CanClaimBefore(current, now)) return null;
             var claimed = current with { State = PersonaOccurrenceStates.Claimed,
                 ClaimToken = Guid.NewGuid().ToString("N"), ClaimedAtUtc = now,
-                GroundsDigest = groundsDigest, Model = model, Project = project ?? current.Project };
+                GroundsDigest = groundsDigest, Model = model, Project = project ?? current.Project,
+                CliType = cliType, ThinkingLevel = thinkingLevel, ModelRouting = modelRouting };
             Save(workspaceId, state with { Receipts = state.Receipts.Select(r => r.Key == key ? claimed : r).ToArray() });
             return claimed;
         }

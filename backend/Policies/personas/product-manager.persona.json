@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "product-manager",
-  "revision": "2026.12.1",
+  "revision": "2026.12.2",
   "places": ["workspace", "project"],
   "title": "Product manager",
   "aspect": "product",
@@ -36,7 +36,6 @@
     "persona.decision.request"
   ],
   "model": {
-    "capabilityClass": "balanced",
     "thinking": "medium"
   },
   "cadence": {

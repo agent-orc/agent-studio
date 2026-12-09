@@ -42,7 +42,7 @@ public sealed class InstallationModelWatch(
         var chief = catalogue.Find(InstallationAssignments.Chief)!.Descriptor;
         return new PersonaCatalogue([role with
         {
-            Revision = "2026.12.2", Places = [PersonaPlaces.Installation],
+            Revision = "2026.12.3", Places = [PersonaPlaces.Installation],
             Charter = "Observe installation model routes, CLI releases and historical prices. Record evidence and propose changes.",
             Scope = new PersonaScopeV1(["*"], ["model.watch", "personas.budget"]),
             Attributes = role.Attributes with { Autonomy = PersonaAutonomy.Propose },
@@ -50,7 +50,7 @@ public sealed class InstallationModelWatch(
             Budget = role.Budget with { TokensPerWeek = 180_000 },
         }, quality with
         {
-            Revision = "2026.12.2", Places = [PersonaPlaces.Installation],
+            Revision = "2026.12.3", Places = [PersonaPlaces.Installation],
             Charter = "Observe installation integration tips, test reliability and guards. Draft diagnostic research.",
             Scope = new PersonaScopeV1(["*"], ["integration.verification", "tests.flaky", "tests.guards"]),
             Attributes = quality.Attributes with { Autonomy = PersonaAutonomy.Propose },
@@ -59,14 +59,14 @@ public sealed class InstallationModelWatch(
             Budget = quality.Budget with { TokensPerWeek = 100_000 },
         }, warden with
         {
-            Revision = "2026.12.2", Places = [PersonaPlaces.Installation],
+            Revision = "2026.12.3", Places = [PersonaPlaces.Installation],
             Charter = "Observe installation host, security and backup evidence. Hand off conditions to their owners.",
             Scope = new PersonaScopeV1(["*"], ["operations.hosts", "operations.security", "operations.backups"]),
             Operations = [OperatorOperationIds.Observe, OperatorOperationIds.PersonaReportPublish],
             Budget = warden.Budget with { TokensPerWeek = 100_000 },
         }, chief with
         {
-            Revision = "2026.12.2", Places = [PersonaPlaces.Installation],
+            Revision = "2026.12.3", Places = [PersonaPlaces.Installation],
             Charter = "Observe installation decisions and publication evidence.",
             Scope = new PersonaScopeV1(["*"], ["decisions.journal", "magazine.issues"]),
             Operations = [OperatorOperationIds.Observe, OperatorOperationIds.PersonaReportPublish],
