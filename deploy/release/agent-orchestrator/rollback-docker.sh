@@ -60,6 +60,7 @@ if compose_cmd pull && compose_cmd up -d && wait_healthy \
     retain_prior_release
     finish_upgrade succeeded ""
     log "Rolled back the Docker control plane to $target."
+    cleanup_release_images "$target" "$(state_get PRIOR_VERSION)"
     exit 0
 fi
 

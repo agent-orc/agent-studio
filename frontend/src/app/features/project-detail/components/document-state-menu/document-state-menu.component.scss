@@ -1,0 +1,121 @@
+// The children join the viewer header's single flex row.
+:host {
+  display: contents;
+}
+
+.document-state__kind {
+  flex: 0 0 auto;
+  padding: 0 var(--studio-spacing-1);
+  border: 1px solid var(--studio-border-muted);
+  border-radius: var(--studio-radius-sm);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-compat-type-15);
+  font-weight: 620;
+}
+
+.document-state__action {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.document-state__trigger {
+  min-height: 28px;
+  padding: 0 var(--studio-spacing-2);
+  border: 1px solid var(--studio-border-strong);
+  background: var(--studio-bg-elevated);
+  color: var(--studio-fg-strong);
+  font: inherit;
+  cursor: pointer;
+}
+
+.document-state__trigger {
+  border-radius: var(--studio-compat-radius-7);
+  font-size: var(--studio-compat-type-18);
+  &:disabled {
+    cursor: default;
+    opacity: 0.72;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--studio-accent);
+    outline-offset: 2px;
+  }
+}
+
+.document-state__popover {
+  position: absolute;
+  z-index: 90;
+  top: calc(100% + var(--studio-spacing-2));
+  left: 0;
+  display: grid;
+  width: min(24rem, calc(100vw - (2 * var(--studio-spacing-3))));
+  padding: var(--studio-spacing-4);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-deck-panel-radius);
+  background: var(--studio-bg-surface);
+  box-shadow: var(--elevation-tooltip);
+  gap: var(--studio-spacing-3);
+  color: var(--studio-fg-strong);
+  white-space: normal;
+
+}
+
+.document-state__history {
+  display: grid;
+  padding-top: var(--studio-spacing-2);
+  border-top: 1px solid var(--studio-border);
+  gap: var(--studio-spacing-1);
+  font-size: var(--studio-compat-type-10);
+  ol {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    gap: var(--studio-spacing-2);
+    list-style: none;
+  }
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--studio-spacing-2);
+    color: var(--studio-fg-muted);
+  }
+  time {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.document-state__history-state {
+  color: var(--studio-fg-strong);
+  font-weight: 620;
+}
+
+.document-state__history-note {
+  flex-basis: 100%;
+  color: var(--studio-fg);
+}
+
+.document-state__check {
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: var(--studio-compat-type-15);
+}
+
+.document-state__owner {
+  flex: 0 1 auto;
+  min-width: 6rem;
+  overflow: hidden;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-compat-type-15);
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 700px) {
+  .document-state__action {
+    position: static;
+  }
+  .document-state__popover {
+    top: calc(100% + var(--studio-spacing-1));
+    right: var(--studio-spacing-3);
+    left: var(--studio-spacing-3);
+    width: auto;
+  }
+}

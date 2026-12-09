@@ -4,6 +4,16 @@ namespace AgentRunner;
 
 public sealed record HostAdmissionDecision(bool Admitted, string Reason);
 
+/// <param name="Memory">
+/// AGT-4234: the memory half of the decision, null when the decision ended
+/// before memory was read (stale telemetry, disk, slots or envelope).
+/// </param>
+internal sealed record HostResourceAdmissionDecision(int AvailableSlots, string Reason, double? LoadPerCore,
+    HostMemoryAdmissionDecision? Memory = null)
+{
+    internal bool Admitted => AvailableSlots > 0;
+}
+
 /// <summary>
 /// Host-local permit admission. Task Server publishes globally ordered work,
 /// while this policy uses facts that only the execution host can prove before
@@ -30,6 +40,84 @@ public static class HostAdmissionPolicy
             return new(false, "task-input-unavailable: the permit has no executable task body.");
         return new(true, "host capability, repository, and toolchain checks passed.");
     }
+
+    internal static readonly TimeSpan MaximumSampleAge = TimeSpan.FromSeconds(30);
+
+    internal static bool IsFresh(TimeSpan age) => age >= TimeSpan.Zero && age <= MaximumSampleAge;
+
+    internal static HostResourceAdmissionDecision DecideResources(
+        HostTelemetrySample? sample,
+        int occupiedSlots,
+        int slotCeiling,
+        double maxLoadPerCore,
+        WorkerResourceEnvelope? envelope,
+        double? roleQuotaCores,
+        HostDiskPressureDecision? diskPressure,
+        bool isReview,
+        DateTime now)
+    {
+        if (sample is null)
+            return new(0, "current load telemetry is unavailable (sample age unknown)", null);
+
+        var age = now - sample.Timestamp;
+        var evidence = $"sample age {age.TotalSeconds:0.000}s";
+        HostResourceAdmissionDecision Denied(string reason, double? loadPerCore = null)
+            => new(0, $"{reason}, {evidence}", loadPerCore);
+
+        if (!IsFresh(age))
+            return Denied($"stale load telemetry (expected age 0 to {MaximumSampleAge.TotalSeconds:0}s)");
+        if (sample.Load1 is not { } load || !double.IsFinite(load) || load < 0 || sample.CpuCores <= 0)
+            return Denied("current load telemetry is unavailable");
+        if (diskPressure?.Level == HostDiskPressureLevel.Critical)
+            return Denied($"disk admission paused ({diskPressure.Reason})");
+
+        // The envelope reflects declared shares and the CPU supply used for
+        // worker enforcement. The fresh sample can further narrow that supply.
+        var envelopeCeiling = WorkerResourceEnvelope.SlotCeilingForCores(
+            Math.Min(envelope?.HostCores ?? sample.CpuCores, sample.CpuCores));
+        var roleQuotaCeiling = roleQuotaCores is { } quota
+            ? isReview
+                ? ReviewPlaneCapacity.SupportedWorkers(quota)
+                : (int)Math.Floor(Math.Max(0, quota) / WorkerResourceEnvelope.MinimumCoresPerSlot)
+            : slotCeiling;
+        var effectiveCeiling = Math.Min(slotCeiling, Math.Min(envelopeCeiling, roleQuotaCeiling));
+        if (occupiedSlots >= effectiveCeiling)
+        {
+            var detail = $"slot ceiling reached ({occupiedSlots}/{effectiveCeiling})";
+            if (effectiveCeiling == slotCeiling)
+                return Denied(detail);
+            if (roleQuotaCeiling <= envelopeCeiling)
+                return Denied($"{detail}, role quota {roleQuotaCores:0.##} cores supports {roleQuotaCeiling} " +
+                    $"{(isReview ? "review" : "coding")} workers");
+            return Denied($"{detail}, envelope budget clamped the configured ceiling {slotCeiling} " +
+                $"to what {envelopeCeiling} cores can still cover");
+        }
+
+        if (envelope is not null)
+        {
+            var coresPerSlot = Math.Min(envelope.HostCores, sample.CpuCores) / (double)envelope.TotalSlots;
+            if (coresPerSlot < WorkerResourceEnvelope.MinimumCoresPerSlot)
+                return Denied($"envelope budget exhausted ({coresPerSlot:0.00} cores per slot " +
+                    $"across {envelope.TotalSlots} declared slots), lower RUNNER_HOST_CODING_SLOTS / RUNNER_HOST_REVIEW_SLOTS");
+            evidence += $", envelope {coresPerSlot:0.00} cores/slot";
+        }
+
+        // Load1 measures the whole host. The role quota limits slot supply.
+        var normalized = load / sample.CpuCores;
+        // AGT-4234: memory next to load. Missing memory facts never close
+        // claims; they are named in the reason instead.
+        var memory = HostMemoryAdmission.Decide(sample);
+        if (memory.Closed)
+            return Denied(memory.Detail, normalized) with { Memory = memory };
+        if (normalized >= maxLoadPerCore)
+            return Denied($"load/core {normalized:0.00} is at or above {maxLoadPerCore:0.00}, " +
+                $"cpu={Percent(sample.CpuPercent)} steal={Percent(sample.CpuStealPercent)}", normalized) with { Memory = memory };
+
+        return new(effectiveCeiling - occupiedSlots,
+            $"load/core {normalized:0.00} is below {maxLoadPerCore:0.00}, {memory.Detail}, {evidence}", normalized, memory);
+    }
+
+    private static string Percent(double? value) => value is null ? "unknown" : $"{value:0.0}%";
 
     private static bool ExecutableExists(string executable)
     {

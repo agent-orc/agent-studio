@@ -323,7 +323,8 @@ public static class ProjectOperatorDashboardEndpoints
             // F4: a run host deploys only the projects its credential is bound to.
             var job = environments.Claim(request.HostId, requireVerifiedRelease: true,
                 project => RunnerProjectBinding.Allows(context, project, projects), jobId: request.JobId,
-                runbookCapability: request.RunbookCapability, hostBinary: request.HostBinary);
+                runbookCapability: request.RunbookCapability, hostBinary: request.HostBinary,
+                sshCredentialCapability: request.SshCredentialCapability);
             runHosts.RecordContact(RunnerCredential(context, configuration, security),
                 job is null ? DeployHostContact.Poll : DeployHostContact.Claim);
             var endpoint = TelemetryEndpoints.RequestEndpoint(context);

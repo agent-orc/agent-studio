@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 
 namespace AgentStudio.Prompts;
@@ -19,19 +18,11 @@ public class PromptEnhancementService
 {
     public const string TemplateName = "prompt-enhance.md";
 
-    private const int MaxInputChars = 8_000;
     private const int MaxRefinedChars = 4_000;
     private const int MaxIntentChars = 200;
     private const int MaxTagChars = 40;
     private const int MaxTags = 5;
-    private const int HaikuTimeoutSeconds = 45;
-
-    private readonly ILogger<PromptEnhancementService> _logger;
-    private readonly IConfiguration _configuration;
-    private readonly RuntimePromptService _prompts;
-    private readonly AdHocUsageRecorder? _usage;
-
-    private readonly CliOneShotRegistry? _oneShotRegistry;
+    private readonly TaskTextGeneration _generation;
 
     public PromptEnhancementService(
         ILogger<PromptEnhancementService> logger,
@@ -40,11 +31,9 @@ public class PromptEnhancementService
         AdHocUsageRecorder? usage = null,
         CliOneShotRegistry? oneShotRegistry = null)
     {
-        _logger = logger;
-        _configuration = configuration;
-        _prompts = prompts;
-        _usage = usage;
-        _oneShotRegistry = oneShotRegistry;
+        _generation = new(logger, configuration, prompts, usage, oneShotRegistry,
+            new(TemplateName, AdHocUsageSources.PromptEnhancement, "Prompt enhancer", 45,
+                PreferredModelKey: "PromptEnhancement:Model", LogFallback: true));
     }
 
     public record EnhanceResult(string RefinedPrompt, string Intent, IReadOnlyList<string> Tags);
@@ -60,28 +49,7 @@ public class PromptEnhancementService
         if (trimmed.Length == 0)
             return new EnhanceResult("", "", Array.Empty<string>());
 
-        var bounded = trimmed.Length > MaxInputChars
-            ? trimmed[..MaxInputChars]
-            : trimmed;
-
-        var fallbackModel = _configuration["PromptEnhancement:Model"]
-                            ?? _configuration["TitleGeneration:Model"]
-                            ?? _configuration["ClaudeCli:SummaryModel"]
-                            ?? ModelFamilyResolver.Resolve(ModelFamilies.ClaudeHaiku);
-        var prompt = _prompts.Render(TemplateName,
-            new Dictionary<string, string?> { ["input"] = bounded },
-            new PromptCallContext(Step: "prompt-enhancement", Model: fallbackModel));
-
-        var sw = AdHocClaudeInvoker.StartTiming();
-        var (ok, raw, error) = await InvokeAsync(prompt, ct);
-        sw.Stop();
-
-        var (text, usage) = AdHocClaudeInvoker.ParseOrFallback(raw, fallbackModel);
-        AdHocClaudeInvoker.Record(_usage, AdHocUsageSources.PromptEnhancement, fallbackModel, usage, sw.ElapsedMilliseconds, ok, CliTypes.Claude);
-
-        if (!ok || string.IsNullOrWhiteSpace(text))
-            throw new InvalidOperationException(error ?? "Prompt enhancer returned empty response");
-
+        var text = await _generation.GenerateAsync(trimmed, InvokeAsync, ct);
         return Parse(text);
     }
 
@@ -96,14 +64,7 @@ public class PromptEnhancementService
         if (s.Length == 0)
             throw new InvalidOperationException("Prompt enhancer returned empty response");
 
-        // Drop wrapping ``` / ```json fences when Haiku ignores the contract.
-        if (s.StartsWith("```"))
-        {
-            var firstNl = s.IndexOf('\n');
-            if (firstNl > 0) s = s[(firstNl + 1)..];
-            if (s.EndsWith("```")) s = s[..^3];
-            s = s.Trim();
-        }
+        s = TaskTextGeneration.StripCodeFence(s);
 
         // Some responses prefix prose before the JSON. Slice from the first
         // '{' to the matching last '}'.
@@ -122,7 +83,7 @@ public class PromptEnhancementService
             var tags = ReadTags(root);
 
             refined = ClampString(refined, MaxRefinedChars);
-            intent = ClampString(SingleLine(intent), MaxIntentChars).TrimEnd('.').Trim();
+            intent = ClampString(TaskTextGeneration.FirstNonEmptyLine(intent.Trim()), MaxIntentChars).TrimEnd('.').Trim();
 
             return new EnhanceResult(refined, intent, tags);
         }
@@ -184,13 +145,6 @@ public class PromptEnhancementService
         return slug;
     }
 
-    private static string SingleLine(string s)
-    {
-        if (string.IsNullOrEmpty(s)) return "";
-        var first = s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return first.Length > 0 ? first[0] : s.Trim();
-    }
-
     private static string ClampString(string s, int max)
     {
         if (string.IsNullOrEmpty(s)) return "";
@@ -201,84 +155,7 @@ public class PromptEnhancementService
     /// Spawn the Haiku subprocess and return its stdout. Override in tests
     /// to substitute a deterministic response without billing tokens.
     /// </summary>
-    protected virtual async Task<(bool Ok, string? Raw, string? Error)> InvokeAsync(
+    protected virtual Task<(bool Ok, string? Raw, string? Error)> InvokeAsync(
         string prompt, CancellationToken ct)
-    {
-        var model = _configuration["PromptEnhancement:Model"]
-                    ?? _configuration["TitleGeneration:Model"]
-                    ?? _configuration["ClaudeCli:SummaryModel"]
-                    ?? ModelFamilyResolver.Resolve(ModelFamilies.ClaudeHaiku);
-
-        var oneShot = _oneShotRegistry?.Get("claude");
-        if (oneShot != null)
-        {
-            var r = await oneShot.RunAsync(new CliOneShotRequest(
-                CliType: "claude", Model: model, Prompt: prompt)
-            {
-                Timeout = TimeSpan.FromSeconds(HaikuTimeoutSeconds),
-                Source = AdHocUsageSources.PromptEnhancement,
-                RecordUsage = false, // This service records the parsed result below.
-            }, ct).ConfigureAwait(false);
-            if (!r.Ok) return (false, null, r.Error);
-            return (true, CliOneShotCompatibility.ToClaudeResultEnvelope(r, model), null);
-        }
-
-        var claudePath = _configuration["ClaudeCli:Path"] ?? "claude";
-
-        using var workspace = new HostOneShotIsolation.Workspace();
-        var psi = new ProcessStartInfo
-        {
-            FileName = GenericCliExecutionService.ResolveExecutable(claudePath),
-            WorkingDirectory = workspace.Path,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            StandardInputEncoding = System.Text.Encoding.UTF8,
-            StandardOutputEncoding = System.Text.Encoding.UTF8,
-            StandardErrorEncoding = System.Text.Encoding.UTF8
-        };
-        var isolated = !SecurityProfiles.IsLocal(_configuration);
-        foreach (var arg in AdHocClaudeInvoker.BuildArgs(model, isolated)) psi.ArgumentList.Add(arg);
-
-        var sw = Stopwatch.StartNew();
-        try
-        {
-            using var p = HostCliSpawnGuard.Start(psi, !SecurityProfiles.IsLocal(_configuration), CliTypes.Claude);
-            if (p == null) return (false, null, "Process.Start returned null");
-
-            await p.StandardInput.WriteAsync(AdHocClaudeInvoker.PreparePrompt(prompt, isolated).AsMemory(), ct);
-            p.StandardInput.Close();
-
-            var stdoutTask = p.StandardOutput.ReadToEndAsync(ct);
-            var stderrTask = p.StandardError.ReadToEndAsync(ct);
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(HaikuTimeoutSeconds));
-            await p.WaitForExitAsync(cts.Token);
-
-            var stdout = await stdoutTask;
-            var stderr = await stderrTask;
-            sw.Stop();
-            if (p.ExitCode != 0)
-            {
-                _logger.LogWarning("Prompt enhancer exited {ExitCode} after {Elapsed}ms: {Stderr}",
-                    p.ExitCode, sw.ElapsedMilliseconds, stderr.Trim());
-                return (false, null, $"claude exited {p.ExitCode}: {stderr.Trim()}");
-            }
-
-            _logger.LogInformation("Prompt enhanced in {Elapsed}ms ({Bytes} bytes)",
-                sw.ElapsedMilliseconds, stdout.Length);
-            return (true, stdout, null);
-        }
-        catch (OperationCanceledException)
-        {
-            return (false, null, $"Prompt enhancer timed out after {HaikuTimeoutSeconds}s");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Prompt enhancer invocation failed");
-            return (false, null, ex.Message);
-        }
-    }
+        => _generation.InvokeAsync(prompt, ct);
 }

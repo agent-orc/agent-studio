@@ -5,6 +5,8 @@
   "summary": "A code-anchored sweep of 363 system and operations pages, with 23 verified drift rows, ten replacement paragraphs, and five documentation follow-up slices; the inventory separates mechanical coverage from manual claim checks.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "research",
+  "state": "outdated",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [

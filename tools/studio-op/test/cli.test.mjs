@@ -123,7 +123,7 @@ test('every working-set command answers with JSON and exit 0', async () => {
     ['backups'],
     ['security'],
     ['routing'],
-    ['routing', 'set-step', '--step', 'aspect-code-quality', '--cli', 'codex', '--model', 'demo-model', '--project', 'Demo App', '--host', 'agent-runner-01-review'],
+    ['routing', 'set-step', '--step', 'aspect-code-quality', '--cli', 'codex', '--model', 'demo-model', '--thinking', 'medium', '--project', 'Demo App'],
     ['preflight', 'restart'],
     ['preflight', 'deploy'],
     ['deploy', 'plan', '--target-version', '1.2.3'],
@@ -149,9 +149,10 @@ test('every working-set command answers with JSON and exit 0', async () => {
   assert.equal(create.body.watchPath, '/demo/app');
   assert.equal(create.body.targetState, '2-ready');
   assert.equal(create.body.project, undefined, 'a display name is not a project handle of the create route');
-  const step = studio.requests.filter(request => request.method === 'POST' && request.path.endsWith('/route-change/requests'));
-  assert.deepEqual(step.map(request => request.path), ['/api/projects/Demo%20App/operator-admission/route-change/requests']);
-  assert.equal(step[0].body.target, 'aspect-code-quality');
+  // AGT-4746: set-step applies directly through the step route change, not a canary preview.
+  const step = studio.requests.filter(request => request.method === 'POST' && request.path.endsWith('/step-routes'));
+  assert.deepEqual(step.map(request => request.path), ['/api/projects/Demo%20App/step-routes']);
+  assert.deepEqual(step[0].body.steps, ['aspect-code-quality']);
 });
 
 test('post-merge lift-stop needs the Owner\'s approval; run-again asks for a fresh run (AGT-4760)', async () => {
@@ -494,6 +495,8 @@ test('usage errors and help', async () => {
   const help = await run(['--help'], { home });
   assert.equal(help.code, 0);
   assert.match(help.stdout, /studio-op watch/);
+  assert.match(help.stdout, /studio-op reoffer\s+reoffer KEY/);
+  assert.match(help.stdout, /studio-op top\s+.*Refuses cards outside Backlog or Ready.*live run lease.*pending completion/);
 });
 
 test('routing rejects an unknown subcommand before reading Studio', async () => {

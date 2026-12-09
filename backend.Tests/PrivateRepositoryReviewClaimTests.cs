@@ -138,7 +138,7 @@ public sealed class PrivateRepositoryReviewClaimTests : IDisposable
         Assert.Equal("empty", claim.Status);
         Assert.Equal(Contract.ReviewClaimEmptyReasons.UnclaimablePlanRequirements, claim.Reason);
         Assert.Equal([WebsiteKey], claim.MissingCapabilities);
-        Assert.Contains("RUNNER_REVIEW_GIT_CREDENTIALS_FILE", claim.Message!, StringComparison.Ordinal);
+        Assert.Contains("GitHub App coverage", claim.Message!, StringComparison.Ordinal);
         // Refused, not consumed: the attempt stays pending for a credentialed host.
         Assert.Single(authority.ListPendingReviewAttempts());
     }

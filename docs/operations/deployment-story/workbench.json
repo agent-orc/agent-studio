@@ -5,6 +5,8 @@
   "summary": "Operator and administrator journeys through one-box Docker, added runner hosts and remote authority, with current-source availability, option C reconciliation, recommended decisions and promotion-ready implementation slices.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [

@@ -153,7 +153,29 @@ public sealed class HostTelemetrySampler
             total > 0 && available is >= 0 && available <= total ? total - available : null,
             total > 0 ? total : null,
             swapIn, swapOut, steal, ioWait, stat.Length == 0 ? 0 : ParseLinuxHostCpuCount(stat), activeSlots,
-            SwapUsedBytes: swapUsed is >= 0 ? swapUsed : null, SwapTotalBytes: swapTotal);
+            SwapUsedBytes: swapUsed is >= 0 ? swapUsed : null, SwapTotalBytes: swapTotal,
+            MemoryAvailableBytes: total > 0 && available is >= 0 && available <= total ? available : null,
+            CpuPressureAvg10: ParsePressureSomeAvg10(ProcLines("pressure/cpu")),
+            MemoryPressureAvg10: ParsePressureSomeAvg10(ProcLines("pressure/memory")),
+            IoPressureAvg10: ParsePressureSomeAvg10(ProcLines("pressure/io")));
+    }
+
+    /// <summary>
+    /// AGT-4234: the <c>some avg10</c> share in percent of one PSI file, or null
+    /// on kernels without pressure stall information.
+    /// </summary>
+    internal static double? ParsePressureSomeAvg10(IEnumerable<string> lines)
+    {
+        foreach (var line in lines)
+        {
+            if (!line.StartsWith("some ", StringComparison.Ordinal)) continue;
+            foreach (var field in line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                if (field.StartsWith("avg10=", StringComparison.Ordinal)
+                    && double.TryParse(field["avg10=".Length..], NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+                    && double.IsFinite(value) && value >= 0)
+                    return value;
+        }
+        return null;
     }
 
     private HostTelemetrySample SampleWindows(DateTime now, int activeSlots)

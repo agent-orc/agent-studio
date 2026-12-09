@@ -13,6 +13,28 @@ public sealed class RunnerCleanContextsTests(ITestOutputHelper output) : IDispos
     private string Root => Path.Combine(_fixture, "clean-context");
     private string User => Path.Combine(_fixture, "user");
 
+    [Fact]
+    public async Task Managed_Claude_homes_never_fork_the_native_credential_and_remove_old_copies()
+    {
+        var source = Path.Combine(User, ".claude", ".credentials.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+        File.WriteAllText(source, "{}");
+        using var old = TaskCleanContextStore.Acquire("claude", "old-run", User, Root);
+        using var oldManaged = TaskCleanContextStore.Acquire("claude", "old-run", User, Root, runnerManaged: true);
+        var homes = await Task.WhenAll(new[] { "first-run", "second-run" }.Select(key => Task.Run(() =>
+        {
+            using var lease = TaskCleanContextStore.Acquire("claude", key, User, Root, runnerManaged: true);
+            return lease.HomePath;
+        })));
+        foreach (var home in homes.Append(oldManaged.HomePath))
+        {
+            var credential = new FileInfo(Path.Combine(home, ".credentials.json"));
+            Assert.False(credential.Exists);
+            Assert.Null(credential.LinkTarget);
+        }
+        Assert.Equal("{}", File.ReadAllText(source));
+    }
+
     private TaskCleanContextLease Seed(string key, string provider, int bytes, DateTimeOffset used, bool runnerManaged = false)
     {
         var lease = TaskCleanContextStore.Acquire(provider, key, User, Root, used,

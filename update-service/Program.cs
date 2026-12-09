@@ -15,6 +15,8 @@ if (!builder.Environment.IsEnvironment("Testing"))
     options.UpdateScript    = Environment.GetEnvironmentVariable("ATP_UPDATE_SCRIPT")       ?? options.UpdateScript;
     options.StopScript      = Environment.GetEnvironmentVariable("ATP_STOP_SCRIPT")         ?? options.StopScript;
     options.StartScript     = Environment.GetEnvironmentVariable("ATP_START_SCRIPT")        ?? options.StartScript;
+    options.ReleaseReadUrl  = Environment.GetEnvironmentVariable("ATP_STABLE_READ_URL")    ?? options.ReleaseReadUrl;
+    options.ReleaseGitScript = Environment.GetEnvironmentVariable("ATP_RELEASE_GIT_SCRIPT") ?? options.ReleaseGitScript;
     options.BackendUrl      = Environment.GetEnvironmentVariable("ATP_BACKEND_URL")         ?? options.BackendUrl;
     options.HistoryFile     = Environment.GetEnvironmentVariable("ATP_UPDATE_HISTORY")      ?? options.HistoryFile;
     options.RunsDirectory   = Environment.GetEnvironmentVariable("ATP_UPDATE_RUNS_DIR")     ?? options.RunsDirectory;
@@ -43,7 +45,7 @@ builder.Services.AddHttpClient();
 builder.Services.AddSingleton<IGitProbe>(sp =>
 {
     var logger = sp.GetRequiredService<ILogger<GitProbe>>();
-    return new GitProbe(options.StableCheckoutDir, logger);
+    return new GitProbe(options, logger);
 });
 
 builder.Services.AddSingleton<IBackendProbe>(sp =>

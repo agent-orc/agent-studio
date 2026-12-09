@@ -5,6 +5,8 @@
   "summary": "Keep Single as the default. Replay a bounded cross-family critique before delivery against the same author self-check, and admit a project canary only if quality, accepted-card cost and wall time meet explicit bars. Replay card-level escalation separately and keep Copilot Fusion at headless feasibility.",
   "entrypoint": "index.html",
   "status": "decision-pending",
+  "kind": "plan",
+  "state": "proposed",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T23:22:56Z",

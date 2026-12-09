@@ -65,11 +65,13 @@ public sealed partial class BatchGatePilotService
             "publication-remote-proof-ambiguous", state.BatchRunId, state.RefMutationFence);
     }
 
-    private bool HoldForRuntimeCompatibility(BatchGateManifest manifest, BatchGateRunRecord run,
+    private bool HoldForPublicationPrerequisite(BatchGateManifest manifest, BatchGateRunRecord run,
         long fence, long refFence, GitPushResult result)
     {
         var incompatibleDefinition = result.Status == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible;
-        if (!incompatibleDefinition && !result.Status.StartsWith("runtime-compatibility-", StringComparison.Ordinal))
+        if (!incompatibleDefinition
+            && result.Status is not ("ci-review-required" or "platform-push-required")
+            && !result.Status.StartsWith("runtime-compatibility-", StringComparison.Ordinal))
             return false;
         var reason = $"{result.Status}: {result.Error}";
         if (_store.LatestState(manifest.BatchId).Reason != reason)
@@ -77,6 +79,15 @@ public sealed partial class BatchGatePilotService
                 run.CandidateSha, fence, reason, run.BatchRunId, refFence);
         return true;
     }
+
+    private IReadOnlyList<GitService.GatedDeliveryRange> PublicationRanges(BatchGateManifest manifest, string? watchPath)
+        => manifest.Members
+            .Select(member => (Member: member, Replay: _store.TryReadReplay(manifest.BatchId, member.TaskKey)))
+            .Where(item => item.Replay is { Outcome: "admitted", TipAfterSha: not null }
+                && item.Replay.MembershipDigest == manifest.MembershipDigest)
+            .Select(item => new GitService.GatedDeliveryRange(item.Replay!.TipAfterSha!,
+                item.Member.TaskKey, watchPath, item.Member.RunAttempt))
+            .ToArray();
 
     private async Task RecoverPublishedAsync(CancellationToken ct)
     {
@@ -189,8 +200,9 @@ public sealed partial class BatchGatePilotService
                                 manifest.Scope.IntegrationBranch, manifest.BaseSha,
                                 recoveredRun.CandidateSha, ct,
                                 () => _leases.IsCurrent(lease)
-                                    && RefMutationLeaseService.IsCurrent(refLease));
-                            if (HoldForRuntimeCompatibility(manifest, recoveredRun, lease.Fence, refLease.Fence, pushed))
+                                    && RefMutationLeaseService.IsCurrent(refLease),
+                                () => PublicationRanges(manifest, pendingRepo.WatchPath));
+                            if (HoldForPublicationPrerequisite(manifest, recoveredRun, lease.Fence, refLease.Fence, pushed))
                                 continue;
                             compatibilityReceipt = pushed.RuntimeCompatibilityReceipt;
                             remote = pushed.Success ? pushed.Sha : _git.FetchBatchIntegrationTip(
@@ -424,8 +436,9 @@ public sealed partial class BatchGatePilotService
                 repo, manifest.Scope.IntegrationBranch, manifest.BaseSha,
                 assembly.CandidateSha, ct,
                 () => _leases.IsCurrent(lease) && RefMutationLeaseService.IsCurrent(refLease)
-                    && FlightClaimLive(manifest));
-            if (HoldForRuntimeCompatibility(manifest, run, lease.Fence, refLease.Fence, published)) return;
+                    && FlightClaimLive(manifest),
+                () => PublicationRanges(manifest, pending.Values.FirstOrDefault()?.WatchPath));
+            if (HoldForPublicationPrerequisite(manifest, run, lease.Fence, refLease.Fence, published)) return;
             if (!published.Success)
             {
                 if (published.Status is "integration-unverified" or "lease-lost" or "stale-base")

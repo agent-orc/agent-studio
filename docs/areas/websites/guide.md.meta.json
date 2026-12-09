@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-taskboard.local/schemas/wiki-document-companion.schema.json",
+  "schemaVersion": "wiki-document-companion/v1",
+  "title": "Websites guide",
+  "kind": "guide",
+  "owner": "product-manager",
+  "contributors": [
+    "operations-warden"
+  ],
+  "source": {
+    "path": "docs/areas/websites/guide.md",
+    "type": "markdown",
+    "fingerprint": {
+      "algorithm": "sha256",
+      "hash": "a28d5e060c571c2f03f52194113bc95a262e79d2dbbabf71229db504973624fa",
+      "sizeBytes": 10786,
+      "lineCount": 134,
+      "capturedAt": "2026-12-08T18:05:54.0000000Z"
+    }
+  }
+}

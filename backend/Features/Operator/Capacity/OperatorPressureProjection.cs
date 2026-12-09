@@ -74,7 +74,8 @@ internal static class OperatorPressureProjection
         claimHold ??= disk?.Level == HostDiskPressureLevel.Critical && observed is { } diskAt
             ? new("host-disk-pressure", disk.Reason, diskAt, "disk-admission")
             : loadGate is { State: "closed" } && observed is { } loadAt
-                ? new("host-load-gate", "Host load gate closed.", loadAt, "runner-heartbeat") : null;
+                ? new("host-load-gate", loadGate.Reason is ClaimGateReasons.MemoryAvailable or ClaimGateReasons.MemoryPressure
+                    ? $"Host memory closed claims ({loadGate.Reason})." : "Host load gate closed.", loadAt, "runner-heartbeat") : null;
         return new(hostId, executorId, role, source, heartbeat, observed,
             fresh ? "fresh" : observed is null ? "unreported" : "stale", slotsAt,
             slotsFresh ? Nonnegative(effectiveSlots) : null, slotsFresh ? Nonnegative(occupiedSlots) : null,

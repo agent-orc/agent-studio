@@ -39,7 +39,7 @@ export function card(key, overrides = {}) {
  * Starts the fake. `cards` maps a card key to { card, projection }. Returns
  * helpers to push decision events to open streams and to inspect requests.
  */
-export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null, hosts = null } = {}) {
+export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null, hosts = null, dossiers = null, roles = null } = {}) {
   const requests = [];
   const streams = new Set();
   const events = [];
@@ -81,6 +81,9 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     const path = url.pathname;
     const method = req.method;
     const cardMatch = path.match(/^\/api\/tasks\/([^/]+)(\/.*)?$/);
+    // AGT-4761: the Dossier routes of studio-op doc (test/dossier-fake.mjs).
+    if (dossiers?.handle(method, path, Object.fromEntries(url.searchParams), body, send)) return;
+    if (roles?.(method, path, body, req.headers['x-operator-approval'], send)) return;
     if (method === 'GET' && path === '/api/watch-paths')
       return send(200, [{ name: 'Demo App', path: '/demo/app' }]);
     if (path === '/api/test/unauthenticated') return send(401, { error: 'session-ended', message: 'The session ended. Run studio-op login.' });
@@ -194,6 +197,14 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
           host: { name: body.host } },
         applyDigest: 'frozen-request-digest',
       });
+
+    // AGT-4746: a direct step route change answers its undo id and each step's previous route.
+    if (method === 'POST' && /^\/api\/projects\/[^/]+\/step-routes$/.test(path))
+      return send(200, { id: body.dryRun ? null : 'sr-0123456789ab', dryRun: Boolean(body.dryRun), modelAcceptanceWarnings: [],
+        route: { cli: body.cliType, model: body.model, thinking: body.thinkingLevel, pin: body.pinMode },
+        steps: (body.steps ?? []).map(stepId => ({ pipelineType: 'task', stepId,
+          before: { cliType: null, model: null, thinkingLevel: null, pinMode: 'preference' },
+          after: { cliType: body.cliType, model: body.model, thinkingLevel: body.thinkingLevel, pinMode: body.pinMode } })) });
 
     if (method === 'GET' && /^\/api\/operator\/preflight\/(restart|deploy)$/.test(path))
       return preflightBlockers.length

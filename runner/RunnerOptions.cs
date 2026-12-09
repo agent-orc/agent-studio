@@ -55,6 +55,9 @@ public sealed class RunnerOptions
     public string? AuthToken { get; init; }
     public string? AuthTokenFile { get; init; }
 
+    // Set after protocol negotiation and carried into detached review workers.
+    internal bool EnrolledRepositoryIdentity { get; set; }
+
     /// <summary>
     /// Explicit opt-in (<c>RUNNER_ALLOW_INSECURE_HTTP=1|true</c>) that allows a
     /// plain <c>http://</c> Task Server URL outside loopback. It exists for
@@ -776,10 +779,6 @@ public sealed class RunnerOptions
         }
         if (options.ReviewCredentialEnvironment.Any(WorkerEdgeCredentialBoundary.IsProtectedName))
             throw new ArgumentException("RUNNER_REVIEW_CREDENTIAL_ENV cannot include Task Server or browser-edge credentials.");
-        // Fail at start-up, not on the first private clone. Other roles ignore
-        // the setting so a shared environment file cannot stop them.
-        if (options.Role == "review")
-            _ = ReviewRepositoryCredentials.Load(options.ReviewGitCredentialsFile);
         if (options.SalvageRetentionMode is not (SalvageRetentionSweeper.ModeApply
                 or SalvageRetentionSweeper.ModeReport
                 or SalvageRetentionSweeper.ModeOff))

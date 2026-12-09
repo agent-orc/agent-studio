@@ -1,0 +1,126 @@
+<section class="instructions" data-testid="instruction-catalogue" aria-labelledby="instruction-catalogue-title">
+  <header class="instructions__head">
+    <div>
+      <h2 id="instruction-catalogue-title">Instructions</h2>
+      <p>
+        Everything agents read: runtime prompts and their overrides, skills, agent docs
+        and persona charters. Each has one owner persona and a history from Git.
+      </p>
+    </div>
+    <span class="instructions__count" data-testid="instruction-visible-count">
+      {{ visibleItems().length }} of {{ scopedItems().length }}
+    </span>
+  </header>
+
+  @if (error(); as message) {
+    <p class="instructions__note instructions__note--error" data-testid="instruction-catalogue-error">{{ message }}</p>
+  } @else if (catalog()) {
+    <div class="instructions__filters">
+      <sui-segmented-control
+        [options]="typeOptions()"
+        [value]="typeFilter()"
+        ariaLabel="Instruction type"
+        (valueChange)="typeFilter.set($event)" />
+      <label class="instructions__filter">
+        <span>Owner</span>
+        <select data-testid="instruction-filter-owner"
+          [value]="ownerFilter()"
+          (change)="setOwner($any($event.target).value)">
+          <option value="all">All owners</option>
+          <option [value]="unowned">Unowned ({{ unownedCount() }})</option>
+          @for (owner of owners(); track owner.id) {
+            <option [value]="owner.id">{{ owner.title }}</option>
+          }
+        </select>
+      </label>
+      @if (showsProductState()) {
+        <label class="instructions__filter">
+          <span>Product state</span>
+          <select data-testid="instruction-filter-product-state"
+            [value]="productStateFilter()"
+            (change)="setProductState($any($event.target).value)">
+            <option value="all">All states</option>
+            @for (option of productStateOptions(); track option.value) {
+              <option [value]="option.value">{{ option.label }} ({{ option.count }})</option>
+            }
+          </select>
+        </label>
+      }
+    </div>
+
+    @if (historyNote(); as note) {
+      <p class="instructions__note" data-testid="instruction-history-note">{{ note }}</p>
+    }
+    @if (productStateNote(); as note) {
+      <p class="instructions__note" data-testid="instruction-product-state-note">{{ note }}</p>
+    }
+
+    <div class="instructions__table-wrap">
+      <table data-testid="instruction-table">
+        <thead>
+          <tr>
+            <th scope="col">Instruction</th>
+            <th scope="col">Type</th>
+            <th scope="col">Owner</th>
+            <th scope="col">Last change</th>
+            <th scope="col">Review</th>
+            @if (showsProductState()) { <th scope="col">Product state</th> }
+          </tr>
+        </thead>
+        <tbody>
+          @for (item of visibleItems(); track item.id) {
+            <tr [attr.data-testid]="'instruction-row-' + item.id">
+              <td>
+                <button type="button" class="instructions__link" (click)="openInstruction.emit(item)">
+                  <strong>{{ item.title }}</strong>
+                  @if (overrideLabel(item); as label) {
+                    <span class="instructions__override" data-testid="instruction-override-label">{{ label }}</span>
+                  }
+                  <code>{{ item.path ?? item.name }}</code>
+                </button>
+              </td>
+              <td>{{ typeLabels[item.type] }}</td>
+              <td>
+                <span class="instructions__owner" [class.instructions__owner--none]="!item.owner"
+                  [attr.data-testid]="'instruction-owner-' + item.id">{{ item.ownerTitle ?? item.owner ?? 'Unowned' }}</span>
+                @if (ownerHint(item); as hint) { <small>{{ hint }}</small> }
+              </td>
+              <td class="instructions__change">
+                @if (item.lastChange; as change) {
+                  <span class="instructions__date">{{ change.committedAt | date:'dd.MM.yyyy' }}</span>
+                  <small>{{ change.release ? 'in ' + change.release : 'not in a release yet' }}</small>
+                } @else if (item.isOverride && item.overrideUpdatedAt) {
+                  <span class="instructions__date">{{ item.overrideUpdatedAt | date:'dd.MM.yyyy' }}</span>
+                  <small>edited here</small>
+                } @else {
+                  <small>-</small>
+                }
+              </td>
+              <td>
+                @if (item.reviewStatus) {
+                  <span>{{ item.reviewStatus }}</span>
+                  @if (item.reviewFindingCount) { <small>{{ item.reviewFindingCount }} findings</small> }
+                } @else {
+                  <small>-</small>
+                }
+              </td>
+              @if (showsProductState()) {
+                <td [attr.data-testid]="'instruction-product-state-' + item.id">
+                  @if (item.productState; as state) {
+                    <sui-product-state-badge [value]="state" [compact]="true" testId="instruction-row-product-state" />
+                  } @else {
+                    <small>-</small>
+                  }
+                </td>
+              }
+            </tr>
+          } @empty {
+            <tr><td [attr.colspan]="showsProductState() ? 6 : 5" class="instructions__empty">No instruction matches these filters.</td></tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <p class="instructions__note">Loading instructions…</p>
+  }
+</section>
