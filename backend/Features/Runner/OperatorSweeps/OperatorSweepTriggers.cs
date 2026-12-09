@@ -100,7 +100,7 @@ public static class OperatorSweepTriggers
     /// <c>gate-triage</c>: a delivered card whose current failure is the merge
     /// gate. The domain comes from the product's own classifiers, in order: the
     /// gate runner's environment verdict, the shared run-failure taxonomy on the
-    /// integration failure, then <see cref="AgentStudio.Pipeline.FailureInterventionPolicy"/>.
+    /// integration failure, then <see cref="AgentStudio.Gates.FailureInterventionPolicy"/>.
     /// </summary>
     public static OperatorSweepTrigger? GateTriage(
         string lane,

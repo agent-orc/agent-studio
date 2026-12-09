@@ -765,7 +765,7 @@ public class TaskRunnerPromptTests
         {
             Assert.Contains("Before delivery, apply the code quality checklist", prompt);
             Assert.Contains("existing delivery evidence", prompt);
-            Assert.Contains(AgentStudio.Pipeline.GuardFirstGatePlan.GuardFilter, prompt);
+            Assert.Contains(AgentStudio.Gates.GuardFirstGatePlan.GuardFilter, prompt);
             Assert.Equal(2, prompt.Split(contractHeading).Length);
             Assert.Contains("For an internal-only refactor, skip the documentation check.", prompt);
             Assert.Contains("trace the caller and handler in the diff against the exact paragraph", prompt);
@@ -810,7 +810,7 @@ public class TaskRunnerPromptTests
         var framing = Prompts().RenderModeFraming("coding", allowWebAccess: false);
 
         Assert.Contains("## Verification scope", framing);
-        Assert.Contains($"--filter \"{AgentStudio.Pipeline.GuardFirstGatePlan.GuardFilter}\"", framing);
+        Assert.Contains($"--filter \"{AgentStudio.Gates.GuardFirstGatePlan.GuardFilter}\"", framing);
         Assert.Contains("guard tests on every .NET test project of the repository, not only the ones you changed", framing);
         Assert.Contains("commands.test", framing);
         Assert.Contains("commands.lint", framing);
@@ -845,7 +845,7 @@ public class TaskRunnerPromptTests
         Assert.DoesNotContain("## Code quality checklist", framing);
         Assert.DoesNotContain("## Public contract checklist", framing);
         Assert.DoesNotContain("{{documentation_impact_severity}}", framing);
-        Assert.DoesNotContain(AgentStudio.Pipeline.GuardFirstGatePlan.GuardFilter, framing);
+        Assert.DoesNotContain(AgentStudio.Gates.GuardFirstGatePlan.GuardFilter, framing);
     }
 
     [Fact]
@@ -857,7 +857,7 @@ public class TaskRunnerPromptTests
 
         Assert.NotNull(framing);
         Assert.Contains("## Verification scope", framing);
-        Assert.Contains(AgentStudio.Pipeline.GuardFirstGatePlan.GuardFilter, framing);
+        Assert.Contains(AgentStudio.Gates.GuardFirstGatePlan.GuardFilter, framing);
         Assert.Contains("scripts/agent-check.sh", framing);
         Assert.Contains("full log under the run results directory", framing);
         Assert.Contains("commands.lint", framing);
@@ -950,10 +950,10 @@ public class TaskRunnerPromptTests
     {
         var framing = Prompts().RenderModeFraming("concept", allowWebAccess: false);
 
-        Assert.Equal(5, AgentStudio.Pipeline.ConceptSmallStoryContract.MaxCards);
+        Assert.Equal(5, AgentStudio.Concept.ConceptSmallStoryContract.MaxCards);
         Assert.Contains("single UI wish that needs at most five cards and has no open decision", framing);
-        Assert.Contains(AgentStudio.Pipeline.ConceptSmallStoryContract.DeclarationRelativePath, framing);
-        Assert.Contains($"records \"{AgentStudio.Pipeline.ConceptSmallStoryContract.Reason}\"", framing);
+        Assert.Contains(AgentStudio.Concept.ConceptSmallStoryContract.DeclarationRelativePath, framing);
+        Assert.Contains($"records \"{AgentStudio.Concept.ConceptSmallStoryContract.Reason}\"", framing);
         Assert.Contains("creates the cards as children of this card", framing);
         Assert.Contains("create no `docs/` directory", framing);
     }

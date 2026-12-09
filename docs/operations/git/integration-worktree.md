@@ -47,7 +47,7 @@ sibling container would be untracked content in that outer repository.
 
 [backend/Features/Git/IntegrationWorktreeProvider.cs](../../../backend/Features/Git/IntegrationWorktreeProvider.cs)
 prepares the slot before every integration, and
-[backend/Features/Pipeline/MergeIntoDevelopRunner.cs](../../../backend/Features/Pipeline/MergeIntoDevelopRunner.cs)
+[backend/Features/Pipeline/MergeIntoDevelopRunner.cs](../../../backend/Features/Integration/MergeIntoDevelopRunner.cs)
 runs the whole merge - origin synchronization, merge, build gate, rollback -
 against the returned path.
 

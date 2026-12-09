@@ -2656,16 +2656,16 @@ public static class LeaseEndpoints
                 // either side of a rename or a deleted path, never reaches review.
                 if (unverifiedDelivery is null && !string.IsNullOrWhiteSpace(repoRoot)
                     && !string.IsNullOrWhiteSpace(resultSha)
-                    && context.RequestServices.GetService<AgentStudio.Pipeline.SteeringDeliveryScope>() is { } steeringScope
+                    && context.RequestServices.GetService<AgentStudio.Integration.SteeringDeliveryScope>() is { } steeringScope
                     && steeringScope.RefuseBeforeReview(task, repoRoot,
                         ReviewSubjectStore.IsValidResultSha(deliveryRange?.MergeBaseSha)
                             ? deliveryRange!.MergeBaseSha!
                             : "refs/remotes/origin/" + TaskIntegrationBranch.Name(deliveryRange?.IntegrationBranch ?? req.IntegrationBranch),
                         resultSha) is { } steeringRefusal)
                 {
-                    unverifiedDelivery = AgentStudio.Pipeline.SteeringDeliveryScope.ParkPrefix + steeringRefusal;
+                    unverifiedDelivery = AgentStudio.Integration.SteeringDeliveryScope.ParkPrefix + steeringRefusal;
                     targetState = TaskStates.Escalated;
-                    mutations.AddJobTag(task.Id, AgentStudio.Pipeline.SteeringDeliveryScope.RefusedTag, task.WatchPath);
+                    mutations.AddJobTag(task.Id, AgentStudio.Integration.SteeringDeliveryScope.RefusedTag, task.WatchPath);
                 }
             }
 
