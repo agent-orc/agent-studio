@@ -211,17 +211,16 @@ internal sealed class DurableAgentProcess
     /// only place the runner can fence it: the agent writes its own
     /// <c>dotnet</c> command lines.</para>
     ///
-    /// <para>Temp folder (AGT-4745): <paramref name="tempPath"/> replaces the
-    /// inherited <c>TMPDIR</c>, so the Roslyn compiler server's pipe, and with it
-    /// the server, belongs to this worker's cgroup. See
-    /// <see cref="WorkerAttemptTemp"/>.</para>
+    /// <para>AGT-4745: Roslyn's default pipe is shared even with a distinct
+    /// <c>TMPDIR</c>. Disable shared compilation so compiler CPU stays in this
+    /// worker's cgroup. Use <paramref name="tempPath"/> for other scratch files.</para>
     /// </summary>
     internal static void ApplyWorkerEnvironment(
         IDictionary<string, string?> environment,
         string? cliType,
         string? tempPath = null)
     {
-        WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(environment, cliType);
+        WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(environment, cliType, unattendedCoding: true);
         if (tempPath is not null) environment["TMPDIR"] = tempPath;
     }
 
@@ -555,11 +554,13 @@ internal sealed class DurableAgentProcess
         // what makes the daemon tear this worker's cgroup down. Doing it after
         // would race the teardown and be counted as a leftover it killed.
         if (shutdownBuildServers)
-            WorkerBuildServerHygiene.ShutdownBuildServers(message => Append("system", message));
-        // AGT-4745: the compiler server's socket lives here; the daemon's slot
-        // cleanup removes it again if the worker never got this far.
-        if (shutdownBuildServers && !WorkerAttemptTemp.Remove(directory))
-            Append("system", "[runner] worker temp directory could not be removed yet");
+        {
+            WorkerBuildServerHygiene.ShutdownBuildServers(
+                message => Append("system", message), includeCompiler: false);
+            // Slot cleanup removes the temp directory if the worker never gets this far.
+            if (!WorkerAttemptTemp.Remove(directory))
+                Append("system", "[runner] worker temp directory could not be removed yet");
+        }
 
         var memoryLimit = memoryWatch is null ? null : await memoryWatch.StopAsync();
         var result = new DetachedJobResult(

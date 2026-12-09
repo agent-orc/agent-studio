@@ -219,23 +219,20 @@ never empty a host-shared or foreign temp directory.
 Whole attempt workspaces are removed after report acceptance; inactive remnants
 older than 72 hours are swept hourly (`ReviewWorkspaceRetention`).
 
-## 2a. Coding workers: one temp folder and one compiler server per worker (AGT-4745)
+## 2a. Coding workers: private temp and compiler CPU accounting (AGT-4745)
 
-Roslyn names the `VBCSCompiler` pipe after the user, the compiler directory and
-the temp path. Coding workers used to share the daemon's `/tmp`, so all of them
-used one compiler server inside the cgroup envelope of whichever worker built
-first: its CPU and throttling were billed to that attempt, every other
-attempt's compilation was capped at that envelope's quota, and the server died
-with its owner's scope.
+With SDK 10.0.301 on Linux, builds with distinct `TMPDIR` values can still
+connect to the same `VBCSCompiler` pipe. The coding worker and its CLI receive
+`UseSharedCompilation=false`, so each build starts its own compiler process
+inside the worker's cgroup. Coding teardown skips the shared compiler endpoint
+when it asks the SDK to stop build servers.
 
-Rule: the runner starts each coding worker with `TMPDIR=/tmp/cw-<12 hex>`
-(`WorkerAttemptTemp`, digest of the worker directory, short because a Unix
-socket path holds at most 107 bytes). The compiler server, and anything else
-that follows `TMPDIR` (dotnet pipes, `MSBuild*` node temp, `clr-debug-pipe*`),
-then lives in the worker's own envelope. The worker removes the folder after
-`dotnet build-server shutdown` and before its result file; `RunnerStateStore.Delete`
-removes it again with the slot, which covers a worker that was killed.
-Review workers keep their own `/tmp/rv-<id>/c` (section 2).
+The runner starts each coding worker with `TMPDIR=/tmp/cw-<12 hex>`, a short
+path based on the worker directory digest that leaves room for Unix socket
+names. .NET diagnostics sockets and other tools that follow `TMPDIR` use this
+directory. Explicit cache paths and host-level locks retain their configured
+locations. The worker removes the folder before writing its result, and
+`RunnerStateStore.Delete` removes it during slot cleanup if the worker was killed.
 
 ## 3. Repository preparation cache: product-owned, bounded, resettable
 

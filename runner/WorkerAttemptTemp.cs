@@ -3,15 +3,10 @@ namespace AgentRunner;
 /// <summary>
 /// Private temp directory of one coding worker (AGT-4745).
 ///
-/// Roslyn derives the <c>VBCSCompiler</c> pipe from the user, the compiler
-/// directory and the temp path, so every coding worker of the service account
-/// that kept the daemon's <c>/tmp</c> shared one compiler server. That server
-/// lived in the cgroup envelope of whichever worker built first, billed its CPU
-/// to that attempt, capped every other attempt's compilation at that envelope's
-/// quota, and died with its owner's scope. A per-worker <c>TMPDIR</c> gives each
-/// worker its own pipe, so the server starts inside the worker's own envelope
-/// and is removed with it. The root is short (<c>/tmp/cw-&lt;12 hex&gt;</c>)
-/// because a Unix socket path holds at most 107 bytes; see
+/// Gives <c>TMPDIR</c> consumers an attempt-scoped location for scratch files
+/// and runtime sockets. Roslyn uses a shared endpoint independently of this
+/// directory, so the coding worker disables shared compilation separately.
+/// The root is short (<c>/tmp/cw-&lt;12 hex&gt;</c>) to leave room for Unix socket names; see
 /// <see cref="ReviewAttemptTemp"/>.
 /// </summary>
 internal static class WorkerAttemptTemp

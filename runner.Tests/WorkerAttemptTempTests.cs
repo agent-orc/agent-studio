@@ -3,7 +3,7 @@ using Xunit;
 
 namespace AgentRunner.Tests;
 
-/// <summary>AGT-4745: every coding worker gets its own temp folder, so its Roslyn server is its own.</summary>
+/// <summary>AGT-4745: every coding worker gets its own temp folder for scratch files and sockets.</summary>
 public sealed class WorkerAttemptTempTests : IDisposable
 {
     private readonly string _base = Directory.CreateTempSubdirectory("cw-test-").FullName;
