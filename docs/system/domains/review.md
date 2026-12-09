@@ -2657,6 +2657,15 @@ the Result-SHA against the integration ref directly, so all three freeze the
 same no-change decision. The replan no longer diffs the result ref, which
 usually exists only under `refs/remotes/origin` in the Studio checkout.
 
+When a card delivers again with an empty round or a clean merge of the
+integration branch, the current integration diff can be empty because it
+already contains the card's changes. If a prior settled review supplies a
+non-empty range for that same work, Remote Review selects the build and
+affected tests from those paths using the current integration branch's
+verification plan. The per-card gate runs again even when batch deferral is
+enabled. Earlier agent verdicts can still carry over under the existing
+rules.
+
 The operator decision stream reports one installation-wide
 `review-retry.scheduler-stalled` fact when a scheduled retry is more than two
 default scheduler intervals overdue, or while the retry scheduler is disabled
