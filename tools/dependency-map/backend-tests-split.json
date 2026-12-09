@@ -15,13 +15,13 @@
   "projects": [
     {
       "name": "Pipeline",
-      "areas": ["Pipeline", "Pipeline.StepCost", "Pipeline.NarrowCheck", "Pipeline.VerifyDefinition", "Pipeline.QualityAnalysis", "Review", "TestRuns", "QualityStudio", "RegressionRadar", "Design"],
-      "why": "Pipeline steps, verify and review plans, test selection and review verdicts. Pipeline is the largest and most often changed area, so its gates have a project of their own."
+      "areas": ["Pipeline", "Pipeline.StepCost", "Pipeline.QualityAnalysis", "Concept", "ModelRouting", "Wiki", "Review", "TestRuns", "QualityStudio", "RegressionRadar", "Design"],
+      "why": "Pipeline steps, concept promotion, model routing, wiki steps and review verdicts."
     },
     {
       "name": "Gates",
-      "areas": ["Pipeline.BatchGate", "Pipeline.PostMerge", "Pipeline.GateSharding", "Pipeline.GateEnvironmentRetry", "Pipeline.GateFailureTriage", "Pipeline.GateFlakyRerun", "Pipeline.GateFairness", "Pipeline.ClaimedGates", "Pipeline.GuardFirst", "Pipeline.IntegrationVerification", "Pipeline.TestQuarantine", "Pipeline.FailureIntervention"],
-      "why": "The batch gate, post-merge windows, gate sharding, retries and triage: the gate sub-folders of backend/Features/Pipeline."
+      "areas": ["Gates", "Integration"],
+      "why": "Local and remote gates, test selection, BatchGate, integration queues and post-merge verification."
     },
     {
       "name": "Runner",

@@ -31,7 +31,7 @@ Two separate mistakes made that invisible:
 
 ## The in-flight record
 
-[backend/Features/Pipeline/IntegrationGateJournal.cs](../../../backend/Features/Pipeline/IntegrationGateJournal.cs)
+[backend/Features/Pipeline/IntegrationGateJournal.cs](../../../backend/Features/Integration/IntegrationGateJournal.cs)
 writes one small file per card,
 `<job folder>/post-steps/integration-gate.inflight.json`, next to the numbered
 gate-evidence logs. It answers the mirror question the logs answer: the logs say
@@ -54,7 +54,7 @@ was interrupted.
 
 ## The repair
 
-[InterruptedIntegrationGateRecoveryHostedService](../../../backend/Features/Pipeline/InterruptedIntegrationGateRecoveryHostedService.cs)
+[InterruptedIntegrationGateRecoveryHostedService](../../../backend/Features/Integration/InterruptedIntegrationGateRecoveryHostedService.cs)
 inventories interrupted journals after first index publication and retries held
 repositories every 30 seconds. Merge and push admission await an explicit
 per-repository recovery barrier before taking their ordinary gates. A failed
@@ -66,7 +66,7 @@ under the publication lease before touching the lane. Both recovery paths hold
 the same fenced publication lease as ordinary integration, refresh the remote tracking branch, then read
 lane ancestry. A failed remote refresh or an escalation retains the journal and
 refuses new direct merge admission. The decision itself is pure
-([InterruptedIntegrationGatePolicy](../../../backend/Features/Pipeline/InterruptedIntegrationGatePolicy.cs))
+([InterruptedIntegrationGatePolicy](../../../backend/Features/Integration/InterruptedIntegrationGatePolicy.cs))
 and is taken **per integration branch**, not per card: rolling one card's merge
 back while a later merge sits on top of it is not a rollback, it is a rewrite of
 somebody else's delivery.

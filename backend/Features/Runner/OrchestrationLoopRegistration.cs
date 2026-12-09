@@ -12,7 +12,7 @@ public static class OrchestrationLoopRegistration
         // Shadow mode it also records the engine occurrence, and in Engine mode it
         // only publishes batch-plan occurrences and applies the engine intent after
         // the authority floors. Without it nothing would advance queued batches.
-        services.AddHostedService<AgentStudio.Pipeline.BatchGatePilotHostedService>();
+        services.AddHostedService<AgentStudio.Gates.BatchGatePilotHostedService>();
         // Keep the workers alive across operator switches. Each transition's
         // decision entry point reads its current profile; startup mode cannot
         // decide which workers will be needed after a runtime rollback.

@@ -248,7 +248,7 @@ double underscores. The local state root defaults to the Studio API process's
 per-user local application data directory. The deployment administrator can
 override it with the absolute path `AGENT_STUDIO_LOCAL_STATE_ROOT`. Look up
 `<instance-key>` using the effective workspace and content root described by
-[`BatchGateStorageRoot`](../../backend/Features/Pipeline/BatchGate/BatchGateStorageRoot.cs).
+[`BatchGateStorageRoot`](../../backend/Features/Gates/BatchGate/BatchGateStorageRoot.cs).
 
 ## Remote build/test gate capacity
 

@@ -716,7 +716,7 @@ public class IntakeRunnerTests : IDisposable
             tagsJson: ",\"tags\":[\"size-large\"],\"taskType\":\"feature\",\"modelExplicit\":false");
         WriteJob(TaskStates.Ready, "small", phase: LifecyclePhases.HumanReady, promptMd: prompt + " Small.",
             tagsJson: ",\"taskType\":\"feature\",\"modelExplicit\":false");
-        var policy = new AgentStudio.Pipeline.ModelRoutingPolicyRegistry();
+        var policy = new AgentStudio.ModelRouting.ModelRoutingPolicyRegistry();
         var runner = BuildRunner(policy);
 
         runner.RunForJob("big");
@@ -726,8 +726,8 @@ public class IntakeRunnerTests : IDisposable
         var small = BuildScanner().FindJob("small")!;
         Assert.Equal("large", big.EstimatedSize);
         Assert.Equal("small", small.EstimatedSize);
-        Assert.Equal(AgentStudio.Pipeline.TaskComplexity.Large, AgentStudio.Pipeline.ModelRoutingPolicyRegistry.EstimatedSize(big));
-        Assert.Equal(AgentStudio.Pipeline.TaskComplexity.Small, AgentStudio.Pipeline.ModelRoutingPolicyRegistry.EstimatedSize(small));
+        Assert.Equal(AgentStudio.ModelRouting.TaskComplexity.Large, AgentStudio.ModelRouting.ModelRoutingPolicyRegistry.EstimatedSize(big));
+        Assert.Equal(AgentStudio.ModelRouting.TaskComplexity.Small, AgentStudio.ModelRouting.ModelRoutingPolicyRegistry.EstimatedSize(small));
     }
 
     [Fact]
@@ -774,7 +774,7 @@ public class IntakeRunnerTests : IDisposable
         return new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
     }
 
-    private IntakeRunner BuildRunner(AgentStudio.Pipeline.ModelRoutingPolicyRegistry? routingPolicy = null)
+    private IntakeRunner BuildRunner(AgentStudio.ModelRouting.ModelRoutingPolicyRegistry? routingPolicy = null)
     {
         var scanner = BuildScanner();
         var cfg = new ConfigurationBuilder()

@@ -19,7 +19,7 @@ public sealed class LocalStateRootGuardTests
     {
         var suite = Path.GetFullPath(TestTempRoot.SuiteRoot) + Path.DirectorySeparatorChar;
         Assert.StartsWith(suite, LocalStateRoot.Resolve(), StringComparison.Ordinal);
-        var instance = AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(suite, null, "batch-gates");
+        var instance = AgentStudio.Gates.BatchGateStorageRoot.ForInstance(suite, null, "batch-gates");
         Assert.StartsWith(suite, instance, StringComparison.Ordinal);
         Assert.Equal(Path.Combine(TestTempRoot.SuiteRoot, "state"),
             Environment.GetEnvironmentVariable(LocalStateRoot.OverrideVariable));

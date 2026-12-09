@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentRunner;
-using AgentStudio.Pipeline;
+using AgentStudio.Integration;
 using AgentStudio.TestSupport;
 using Microsoft.Extensions.Time.Testing;
 using AgentStudio.TaskServer.Contracts;
