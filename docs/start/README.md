@@ -119,6 +119,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | After-merge host API, including project discovery, window grants, placement and run history (AGT-4433) | [contracts/post-merge-api.md](../system/contracts/post-merge-api.md) |
 | Host enrollment by Owner approval, including host proof, project grants, and one-time credential redemption (AGT-4482) | [contracts/host-enrollment-api.md](../system/contracts/host-enrollment-api.md) |
 | Dispatcher personas: admission role, replay evidence and testing strategy boundaries | [decision Dossier](../dispatcher-personas/index.html) |
+| Project data boundary: ranked inventory and proposed follow-up cards for the Owner (AGT-4890) | [global-personas/boundary-inventory/index.html](../global-personas/boundary-inventory/index.html) |
 | Steering frontend pilot: Owner readiness, frontend cap and esbuild service-death card briefs, GP-D9 B plan and canary dry run (AGT-4718) | [global-personas/frontend-pilot/README.md](../global-personas/frontend-pilot/README.md) |
 | Integration conflict history, record version 1, rates and selection evidence (AGT-3969) | [contract](../system/contracts/integration-conflicts.md) |
 | Orchestrator | [domains/orchestrator.md](../system/domains/orchestrator.md) |
