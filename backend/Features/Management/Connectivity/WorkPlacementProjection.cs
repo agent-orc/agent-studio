@@ -242,6 +242,9 @@ public static class WorkPlacementProjection
                 return Cell("blocked", "provider");
             var containment = report.Capabilities.FirstOrDefault(capability => capability.Key == CapabilityProtocol.AttemptContainment);
             if (containment?.Identity == "refuse") return Cell("blocked", "containment");
+            // AGT-4234: memory closes claims next to load and is named as such.
+            if (gate is { State: "closed", Reason: ClaimGateReasons.MemoryAvailable or ClaimGateReasons.MemoryPressure })
+                return Cell("waiting", "claim-memory");
             if (gate?.State == "closed")
                 return Cell("waiting", "claim-load") with { LoadPerCore = gate.LoadPerCore, Limit = gate.Threshold };
             if (work != "one-shot" && report.HostAdmission.AdmissionState != "open")

@@ -19,7 +19,8 @@ public sealed record ContinuationBase(string ResultRef, string ResultSha, string
 public sealed record AttemptFacts(string Id, bool HasSettledEnvelope, ContinuationBase? ReviewedDelivery = null);
 public sealed record ReviewFacts(string Outcome, IReadOnlyList<ReviewFollowUpFinding> Findings,
     ReviewPlanDto? Plan = null, IReadOnlyList<ReviewVerdictDto>? Verdicts = null,
-    string? FailureClassification = null, string? Summary = null);
+    string? FailureClassification = null, string? Summary = null,
+    ReviewDiagnosisRepeatDecision? DiagnosisRepeat = null);
 public sealed record DecisionSettings(int MaximumRounds = 4, int MaximumConcernRounds = 0,
     int MaximumDeliveredRounds = 4, int ConsecutiveBlockRounds = 2, int MaximumReissues = 2);
 public sealed record TimelineCounters(int AutomaticRounds = 0, int ConcernRounds = 0, int Reissues = 0);
@@ -67,6 +68,12 @@ public static class TransitionDecisionPolicy
         }
         else if (string.Equals(facts.Review.Outcome, ReviewOutcomeKinds.ReviewInfra, StringComparison.OrdinalIgnoreCase))
         {
+            if (facts.Review.DiagnosisRepeat is { } repeated)
+                return Create(repeated.TaskState == TaskStates.Ready
+                        ? TransitionAction.FindingRound : TransitionAction.Escalate,
+                    repeated.Summary, facts.Card.Key, facts.Attempt.Id, roundsUsed, roundsAllowed,
+                    continuationBase: facts.Attempt.ReviewedDelivery);
+
             action = RetryInfrastructure(facts.Gate.InfrastructureRetryAvailable,
                 facts.Gate.AspectRetryExhausted, facts.Gate.InterventionActive, facts.Gate.ProbeFailed,
                 ReviewReportDiagnosisPolicy.RetriesOnUnchangedSubject(facts.Review.FailureClassification),

@@ -40,6 +40,7 @@ public sealed partial class MergeIntoDevelopRunner
     private readonly AttemptAuthorityService? _attemptAuthority;
     private readonly TaskMutationService? _taskMutations;
     private readonly TaskScannerService? _taskScanner;
+    private readonly TaskStateMachine? _taskStates;
     private readonly FailureInterventionService? _failureInterventions;
     private readonly AgentStudio.Git.GitStateIndexService? _gitStateIndex;
     private readonly AgentStudio.Tasks.AcceptanceRailHostedService? _acceptanceRail;
@@ -137,7 +138,8 @@ public sealed partial class MergeIntoDevelopRunner
         GateSlotUsageTracker? gateSlots = null,
         PullGateStore? pullGates = null,
         GateCapacitySettings? gateCapacity = null,
-        SteeringDeliveryScope? steeringScope = null)
+        SteeringDeliveryScope? steeringScope = null,
+        TaskStateMachine? taskStates = null)
     {
         _steeringScope = steeringScope;
         _startupRepairs = startupRepairs;
@@ -158,6 +160,7 @@ public sealed partial class MergeIntoDevelopRunner
         _attemptAuthority = attemptAuthority;
         _taskMutations = taskMutations;
         _taskScanner = taskScanner;
+        _taskStates = taskStates;
         _failureInterventions = failureInterventions;
         _gitStateIndex = gitStateIndex;
         _acceptanceRail = acceptanceRail;
@@ -506,8 +509,18 @@ public sealed partial class MergeIntoDevelopRunner
             var conflictCard = _taskScanner?.FindJob(jobId, watchPath);
             var conflictOwnership = _taskScanner is null ? null : new IntegrationConflictOwnership(_taskScanner);
             var sharedConflict = conflictCard is null ? null : conflictOwnership!.ForDelivery(conflictCard, branch);
-            if (resumed is null && sharedConflict?.Owner is not null
-                && ReconcileConflictPublication(conflictOwnership!, conflictCard!, sharedConflict, developerRoot, publicationFence, ct)
+            LinkedIntegrationConflict? FindRepairConflict(string repo)
+                => sharedConflict is null && conflictCard is not null
+                    ? conflictOwnership!.ForRepairResult(conflictCard, branch, _git, repo, delivery.ExpectedResultSha)
+                    : null;
+            var repairConflict = FindRepairConflict(developerRoot);
+            var repairReceipt = repairConflict?.Publication ?? repairConflict?.Candidate;
+            var replayConflict = sharedConflict ?? (repairReceipt is not null
+                && PublicationContainsRepairResult(developerRoot, delivery.ExpectedResultSha!, repairReceipt.Sha)
+                    ? repairConflict : null);
+            if (resumed is null && replayConflict?.EvidenceOwner is not null
+                && ReconcileConflictPublication(conflictOwnership!, conflictCard!, replayConflict,
+                    developerRoot, publicationFence, ct, isRepairResult: sharedConflict is null)
                     is { } conflictReplay)
             {
                 return await ConcludeAsync(
@@ -947,21 +960,28 @@ public sealed partial class MergeIntoDevelopRunner
             string? conflictApprovalError = null;
             bool SaveConflictApproval(string publicationBranch, string? publicationSha)
             {
-                if (sharedConflict?.Owner is null || sharedConflict.Target != publicationBranch)
-                    return true;
                 try
                 {
-                    if (!conflictOwnership!.IsResolution(conflictCard!, sharedConflict))
+                    // The lane may have fetched the immutable delivery since the first read.
+                    var conflict = sharedConflict ?? FindRepairConflict(repoRoot);
+                    if (conflict?.Owner is null || conflict.Target != publicationBranch
+                        || sharedConflict is null && conflict.Publication is not null)
+                        return true;
+                    if (sharedConflict is not null && !conflictOwnership!.IsResolution(conflictCard!, sharedConflict))
                         return false;
+                    if (sharedConflict is null && (!ReviewSubjectStore.IsValidResultSha(publicationSha)
+                        || !PublicationContainsRepairResult(repoRoot, delivery.ExpectedResultSha!, publicationSha!)))
+                        return true;
                     var gate = IsReleaseBranch(publicationBranch) ? preMainResult : preDevelopResult;
                     if (!ReviewSubjectStore.IsValidResultSha(publicationSha)
                         || ConflictGateApproval(jobFolderPath, repoRoot, publicationBranch,
-                            publicationSha!, gate, sharedConflict) is not { } approval)
+                            publicationSha!, gate, conflict) is not { } approval)
                     {
+                        if (sharedConflict is null) return true;
                         conflictApprovalError = "The conflict resolution has no matching gate approval for publication.";
                         return false;
                     }
-                    return conflictOwnership.Approve(conflictCard!, sharedConflict, approval);
+                    return conflictOwnership!.Approve(conflictCard!, conflict, approval);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
                 {
@@ -1148,12 +1168,22 @@ public sealed partial class MergeIntoDevelopRunner
                             refMutationLease, inlinePush, result);
                 }
             }
-            if (noOpIntegration && sharedConflict?.Resolution is not null && conflictCard is not null
-                && conflictOwnership!.IsResolution(conflictCard, sharedConflict)
+            var containedConflict = noOpIntegration ? sharedConflict ?? FindRepairConflict(repoRoot) : null;
+            if (noOpIntegration && result.Outcome.IsSuccessfulIntegration()
+                && containedConflict is { Resolution: { } resolution, Publication: null } && conflictCard is not null
+                && (sharedConflict is null || conflictOwnership!.IsResolution(conflictCard, containedConflict))
                 && result.ContainmentSha is { } contained && !result.VerificationPending
+                && (sharedConflict is null
+                    ? PublicationContainsRepairResult(repoRoot, delivery.ExpectedResultSha!, contained)
+                    : PublicationContainsRepairResult(repoRoot, resolution.CommitSha, contained))
                 && ConflictGateApproval(jobFolderPath, repoRoot, branch, contained,
-                    verification?.Gate, sharedConflict) is { } containedApproval)
-                conflictOwnership.Confirm(conflictCard, sharedConflict, containedApproval);
+                    verification?.Gate, containedConflict) is { } containedApproval)
+            {
+                void Confirm() => ConfirmAndSettleConflict(conflictOwnership!, conflictCard, containedConflict,
+                    containedApproval, repoRoot, contained);
+                if (publicationFence is null) Confirm();
+                else publicationFence(Confirm);
+            }
 
             // A cleanly rolled-back supersession is routine, not a failure; only
             // a failed rollback needs the operator.

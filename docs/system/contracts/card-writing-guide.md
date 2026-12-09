@@ -4,8 +4,8 @@ Card text comes from several authors: the operator, personas, concept and
 planning runs, concept promotion, the task spawner and the platform's own
 system cards. The card-writing guide (AGT-4726) keeps the format and the
 rules for a good card in one versioned rule block. Every author receives the
-same text, and the brief check before Ready reads its checklist from the same
-block.
+same text, and the [brief check before Ready](brief-check.md) reads its
+checklist from the same block.
 
 ## Format
 

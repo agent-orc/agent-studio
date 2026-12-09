@@ -113,6 +113,9 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   if (segments.length === 4 && segments[2] === 'workbenches' && segments[3]) {
     return { kind: 'workbench', projectSlug, workbenchId: segments[3] };
   }
+  if (segments.length === 4 && segments[2] === 'releases' && segments[3]) {
+    return { kind: 'hub', projectSlug, section: 'releases', page: null, folder: null };
+  }
   if (segments.length <= 3) {
     return {
       kind: 'hub',

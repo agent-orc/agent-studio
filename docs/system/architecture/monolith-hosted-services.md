@@ -51,8 +51,8 @@ a baseline exception list.
   stall subject (`host:<name>`, `gate:<project>:<plan>`), not a card. Its
   effect implements `IAiOperatorProposalEffect`, so an engine Propose receipt
   also writes the A2 proposal receipt.
-- The residual deciders `delivery-chain`, `cause-breaker`, `intake-routing` and
-  `acceptance-rail` key their occurrences on a hash of the facts
+- The residual deciders `delivery-chain`, `cause-breaker`, `intake-routing`,
+  `acceptance-rail` and `brief-check-routing` key their occurrences on a hash of the facts
   (`AiOperatorDecisionGateway.FactsSubjectKey`): unchanged facts map to one
   occurrence, so an engine Hold is not asked again until a fact changes.
 - With `OperatorDecision` on `Engine` and the engine stopped, these deciders
@@ -158,6 +158,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | ReviewPackageFormationHostedService | loop | report | AGT-3400 S4. Forms shadow review packages for projects with `review.package: shadow` through `ReviewPackageFormationPolicy` (via `MonolithTransitionAdapter`) and logs each formation decision. No lane move, verdict or settlement; the per-card review is unchanged. |
 | BatchGatePilotHostedService | loop | decide, switched | `GateResult` profile for every batch gate outcome, releases and red per-task gates (`HoldForEngineBatchDecision`, AGT-3234). A per-task gate whose budget ran out in the machine gate queue is requeued through `GateQueueStallPolicy` (AGT-3219). Batch forming, closing and the advisor move with AGT-3055. |
 | IntakeHostedService | !PD, per project | decide, operator | AI Operator decider `intake-routing` (`IntakeRoutingPolicy`): an already-done card goes to a person in Human Review. Effect: `IntakeRoutingEffect`. |
+| BriefCheckService | !PD, `BriefCheck:Enabled` | decide, operator | AI Operator decider `brief-check-routing` (`BriefCheckRoutingPolicy`, AGT-4727): a brief check with findings returns its card from Ready to Preparation; a pass or a failed check leaves it claimable. Runs one model call per pending check. Effect: `BriefCheckRoutingEffect`. |
 | GitInventoryRefreshHostedService | !PD | infra | Authority host |
 | ProjectRepositoryVisibilitySync | always | infra | Authority host. Copies project visibility settings to registered Task Server repositories. |
 | ServerReadinessMonitor | always | report | Authority host. Computes the server readiness report (AGT-3412) after start, every five minutes and on recheck; no lane move. |
@@ -189,6 +190,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | CardPreviewSweep | !PD, not Test | infra | Authority host. Reconciles green deliveries, integration and expiry into fenced preview deploy and removal jobs; it does not move cards. |
 | InstanceDeployWorker | !PD, not Test | infra | Authority host (AGT-3879). Records the running version as the live instance release on first start and refreshes the git-derived instance deploy facts; it does not move cards. |
 | StudioReleasesWorker | !PD, not Test | infra | Authority host (AGT-4055). Refreshes the Studio release read model and remembers running revisions absent from deploy reports; no card, deploy or lane transition. |
+| ProductStateWorker | !PD, not Test | infra | Authority host (AGT-4785). Refreshes the product-state facts (deploy releases, environments, card badges and the commit-keyed path history of the integration branch) of the projects someone asked about, so `GET /api/product-state` starts no Git; no card, deploy or lane transition. |
 | DeploymentInterventionWorker | !PD, not Test | infra | Authority host. Runs deployment intervention timeout reconciliation each minute; it does not move task lanes. |
 | OrphanReaperHostedService | !PD | infra | Authority host |
 | CleanContextRetentionHostedService | !PD | infra | Authority host |
@@ -196,6 +198,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | RunLivenessMonitorHostedService | !PD | decide, operator | AI Operator decider `run-liveness` (`RunLivenessPolicy`). Effect: `RunLivenessMonitor`. The boot adoption scan submits the same facts. |
 | SteerTimeoutMonitorHostedService | !PD | decide, operator | AI Operator decider `steer-timeout` (`SteerTimeoutPolicy`). Effect: `SteerTimeoutMonitor`. |
 | ParkedCardRecallSweepHostedService | always | decide, operator | AI Operator decider `parked-review-recall`. The authority rechecks proof and applies the fenced review retry through `ParkedCardRecallSweep`. |
+| DocumentDecisionAcceptance | !PD, not Test | infra | Replays linked Accepted card evidence into document decisions. |
 | WikiCacheWarmupService | always | infra | Authority host |
 | WikiPublicationSyncService | always | infra | Authority host |
 | CliVersionMonitorHostedService | not Test | infra | Authority host |
@@ -203,7 +206,6 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | TaskRunnerService | !PD | decide, local | Monolith: local execution (`RunOutcomePolicy`). Claimable work runs on runner hosts (D16 A); the local runner retires with I11. |
 | SourceWatcher | always | infra | Authority host |
 | TelemetryWriter | always | infra | Authority host. Single writer of the OTLP telemetry store (IP-15): drains the intake queue, masks, stores, applies retention and the minute-bucket cap; no lane move. |
-| CompanionSyncService | !PD | infra | Authority host (relays operator commands) |
 
 ## Decisions outside hosted services
 

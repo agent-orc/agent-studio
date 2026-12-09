@@ -1,0 +1,136 @@
+{
+  "release": {
+    "releaseId": "rel-a3b98b11bd4e",
+    "version": "20261101-171556Z",
+    "commitSha": "a3b98b11bd4ef2ad685324260da812760dd81fea",
+    "channel": "main",
+    "createdAtUtc": "2026-11-01T17:13:56Z"
+  },
+  "previous": {
+    "releaseId": "prev-486bddd6af07",
+    "version": "20261030-100714Z",
+    "commitSha": "486bddd6af0775f1068b9bcc3912f7e2dd675bdf",
+    "channel": "main",
+    "createdAtUtc": "2026-10-29T17:14:14Z"
+  },
+  "preview": true,
+  "liveIn": [],
+  "plans": [],
+  "changes": {
+    "state": "ready",
+    "reason": null,
+    "documents": [
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/security/overview.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/security/overview.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/security/secret-provider.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/security/secret-provider.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/setup/github-app.md",
+        "status": "added",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/setup/github-app.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/operations/setup/linux-runner-host.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "operations/setup/linux-runner-host.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/quality/frontend/style-guide/audit-tabs.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "quality/frontend/style-guide/audit-tabs.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/quality/frontend/style-guide/migration-status.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "quality/frontend/style-guide/migration-status.md"
+      },
+      {
+        "group": "document",
+        "kind": "guide",
+        "path": "docs/start/README.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "start/README.md"
+      },
+      {
+        "group": "document",
+        "kind": "reference",
+        "path": "docs/system/architecture/monolith-hosted-services.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "system/architecture/monolith-hosted-services.md"
+      },
+      {
+        "group": "document",
+        "kind": "reference",
+        "path": "docs/system/domains/areas-and-tags.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "system/domains/areas-and-tags.md"
+      },
+      {
+        "group": "document",
+        "kind": "reference",
+        "path": "docs/system/domains/tasks.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "wiki",
+        "linkTarget": "system/domains/tasks.md"
+      }
+    ],
+    "instructions": [
+      {
+        "group": "instruction",
+        "kind": "skill",
+        "path": ".agents/skills/task-api/SKILL.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "none",
+        "linkTarget": null
+      },
+      {
+        "group": "instruction",
+        "kind": "agent-doc",
+        "path": "frontend/AGENTS.md",
+        "status": "changed",
+        "oldPath": null,
+        "link": "steering",
+        "linkTarget": null
+      }
+    ],
+    "personas": []
+  }
+}

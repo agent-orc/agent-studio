@@ -448,18 +448,6 @@ public sealed class RemoteChatWorkBroker
     private sealed record CompletedChatUsage(long Tokens, decimal? CostUsd);
 }
 
-public static class RemoteChatWorkKinds
-{
-    public const string Inspect = "project-chat-inspect";
-    public const string Turn = "project-chat-turn";
-}
-
-public static class RemoteChatWorkClaimStatuses
-{
-    public const string Claimed = "claimed";
-    public const string Empty = "empty";
-}
-
 public sealed record RemoteChatWorkRoute(
     string RunnerId,
     string ProjectId,
@@ -491,17 +479,6 @@ public sealed class RemoteChatHostUnreachableException(string runnerId, DateTime
     public DateTime QueuedAt { get; } = queuedAt;
 }
 
-public sealed record RemoteChatWorkClaimRequest(
-    string RunnerId,
-    string RunnerName,
-    string Hostname,
-    string? CapabilityInstanceId = null, bool CaptureUsage = false);
-
-public sealed record RemoteChatWorkClaimResponse(
-    string Status,
-    RemoteChatWorkItem? Work = null,
-    string? Message = null);
-
 public sealed record RemoteChatWorkCandidate(
     string WorkId,
     string Kind,
@@ -511,47 +488,6 @@ public sealed record RemoteChatWorkCandidate(
 public sealed record RemoteChatWorkClaimPreparation(
     bool CanClaim,
     string? Message = null);
-
-public sealed record RemoteChatWorkItem(
-    string WorkId,
-    string ClaimToken,
-    string Kind,
-    string ProjectId,
-    string ProjectName,
-    string RepositoryUrl,
-    string DefaultBranch,
-    string? Prompt,
-    string? Model,
-    string? ThinkingLevel,
-    DateTime CreatedAt,
-    DateTime ClaimExpiresAt,
-    string? CliType = null,
-    string? ConfiguredCliType = null,
-    string? ConfiguredModel = null,
-    string? QuotaFallbackReason = null, string? UsageGrant = null);
-
-public sealed record RemoteChatWorkRenewRequest(
-    string WorkId,
-    string ClaimToken,
-    string RunnerId,
-    bool Heavy = false,
-    double? CpuPercent = null);
-
-public sealed record RemoteChatWorkCompletionRequest(
-    string WorkId,
-    string ClaimToken,
-    string RunnerId,
-    bool Success,
-    string? ReplyText,
-    string? Model,
-    OrchestratorTokenUsage? TokenUsage,
-    string? ErrorMessage,
-    ChatExecutionContext? ExecutionContext,
-    string? CliType = null,
-    string? ConfiguredCliType = null,
-    string? ConfiguredModel = null,
-    string? QuotaFallbackReason = null,
-    string? ProviderThreadId = null);
 
 public sealed record RemoteChatWorkResult(
     bool Success,
@@ -572,12 +508,3 @@ public sealed record RemoteChatWorkResult(
     public string? ThinkingLevel { get; init; }
     public string? HostName { get; init; }
 }
-
-public sealed record ChatExecutionContext(
-    string ExecutionKind,
-    string HostName,
-    string? RepoPath,
-    string? Branch,
-    string? HeadSha,
-    string State,
-    DateTime CapturedAt);

@@ -8,7 +8,9 @@ interface CatalogueItem {
   id: string;
   key?: string | null;
   title: string;
-  status: 'active' | 'decision-pending' | 'decided' | 'documented' | 'archived' | 'invalid';
+  status: 'draft' | 'active' | 'decision-pending' | 'decided' | 'documented' | 'archived' | 'invalid';
+  /** The stored state's English label from the backend's document lifecycle map (AGT-4766). */
+  stateLabel?: string | null;
   entryPath: string;
   openDecisionCount?: number;
 }
@@ -152,7 +154,7 @@ test('Dossier navigation focuses one catalogue path, persists disclosures, and c
   }
 
   const dossierCount = catalogue!.items.filter(item => item.id !== styleGuide.id).length;
-  await expect(dossiers).toHaveAttribute('aria-label', `Dossiers, ${dossierCount} dossiers`);
+  await expect(dossiers).toHaveAttribute('aria-label', `Documents, ${dossierCount} documents`);
 
   await dossiers.click();
   const needsDecision = page.getByTestId(
@@ -186,7 +188,8 @@ test('Dossier navigation focuses one catalogue path, persists disclosures, and c
   );
   await expect(pendingTooltip).toContainText(pending!.title);
   if (pending!.key) await expect(pendingTooltip).toContainText(pending!.key);
-  await expect(pendingTooltip).toContainText('Decision pending');
+  expect(pending!.stateLabel, 'the backend labels every valid document state').toBeTruthy();
+  await expect(pendingTooltip).toContainText(pending!.stateLabel!);
 
   await needsDecision.click();
   await expect(needsDecision).toHaveAttribute('aria-expanded', 'false');
@@ -194,11 +197,11 @@ test('Dossier navigation focuses one catalogue path, persists disclosures, and c
     `studio-explorer-workbench-${projectName}-${implementation!.id}`);
   await implementationRow.click();
   await expect(implementationRow).toHaveAttribute('aria-current', 'page');
-  await expect(implementationRow).toHaveAttribute('aria-label', /In implementation/);
+  await expect(implementationRow).toHaveAttribute('aria-label', new RegExp(acceptedImplementation.stateLabel!));
   await expect(page.getByTestId(`studio-explorer-workbench-status-${projectName}-${implementation!.id}`))
     .toHaveAttribute('data-status', 'decided');
   await expect(page.getByTestId('workbench-viewer-status'))
-    .toHaveAttribute('aria-label', 'Status: In implementation');
+    .toHaveAttribute('aria-label', `Status: ${acceptedImplementation.stateLabel}`);
   await expect(page.getByTestId('workbench-viewer-open-decisions'))
     .toContainText('0 open');
   const inlineDecision = page.getByTestId('workbench-inline-decision-action');
@@ -275,7 +278,7 @@ test('Dossier navigation focuses one catalogue path, persists disclosures, and c
   await page.screenshot({ path: evidencePath(testInfo, 'dossier-viewer-390-light.png') });
   await page.setViewportSize(fullViewport);
 
-  await page.getByRole('button', { name: 'Collapse Dossiers' }).click();
+  await page.getByRole('button', { name: 'Collapse Documents' }).click();
   await expect(dossiers).toHaveAttribute('aria-expanded', 'false');
   await styleGuideRow.click();
   await expect(styleGuideRow).toHaveAttribute('aria-current', 'page');

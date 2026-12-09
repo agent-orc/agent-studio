@@ -205,6 +205,39 @@ The runner prepends `## Summary` and the summary to the launch prompt. If the
 authored brief already opens with that heading, its section is reused. The
 stored brief stays in `prompt.md`.
 
+### Brief check
+
+A card that enters `2-ready` waits for its brief check before pickup (AGT-4727).
+Board cards carry `briefCheck.status` and `briefCheck.findingCount`; the full
+record with its findings is on `GET /api/tasks/{id}/details/overview`. A Ready
+card held by the check names the pickup-hold mechanism `brief-check`. See the
+[brief check contract](../contracts/brief-check.md).
+
+### Operator park
+
+An operator park takes a card out of dispatch without moving it (AGT-4782).
+`POST /api/tasks/{id}/park?project=<project>` accepts `{ "reason": "…" }`, one
+line of 1 to 500 characters, and stores `task.json.operatorPark` with `reason`,
+`parkedAt` and `parkedBy`. The card keeps its lane and its Ready position. The
+remote claim scan (`RemoteDispatchEligibility`, re-checked under the card's
+admission mark), the local pickup, the dispatcher plan and the starvation
+watchdog skip a parked card. `GET /api/tasks/{id}` returns `info.operatorPark`,
+the Ready card carries the `operator-park` pickup hold, and
+`/api/operator/coding-capacity` names it as a `parked` block with the reason.
+The park stays across lane moves until `POST /api/tasks/{id}/unpark`, which
+removes it and answers `wasParked`. Each change appends one `operator_parked`
+timeline row.
+
+The park answers `{ key, state, operatorPark }`. It refuses with HTTP 409:
+`run-live` while a local CLI run or an unexpired run lease (under the card's key,
+task key or id) exists, `card-terminal` in Completed or Archive, and
+`card-park-busy` while a claim, lease acquire or deletion holds the card's
+admission. A missing or multi-line reason is HTTP 400 `park-reason-required`.
+Parking never touches an attempt; stop the run first (`studio-op park --stop`).
+Both routes need `project.cards.write`; an operator session uses them as
+`card.requeue`, the authority of the Backlog move they replace. The standalone
+Task Server plane (`/api/v1`) does not read the field.
+
 ### Moving a batch member out of Auto Review
 
 The board move (`POST /api/tasks/{id}/move`) and state update
@@ -511,7 +544,22 @@ The standalone Task Server stores an optional, versioned project placement at
 `platform:linux` or `platform:windows` for coding and review roles. An
 optional `pinnedRunnerId` keeps work tied to one registered machine. A second
 host with matching capabilities and a project grant needs no task rewrite.
-Missing placement retains the previous claim behavior.
+Missing placement retains the previous claim behavior. Project Settings uses
+the placement version as `expectedVersion` when changing the runner pin and
+resubmits the current capability requirements and slot limit. A concurrent
+change returns a version conflict and Studio re-reads the current placement.
+
+The first-run checklist reads the pin from
+`GET /api/v1/projects/{projectId}/repository` and uses an ordinary Ready card
+for each installation, project, and pinned runner. Task creation accepts a
+client-supplied `taskId`. The checklist looks up that ID before creation and
+after an ambiguous response. A Task Server attempt read at
+`GET /api/v1/projects/{projectId}/tasks/{taskIdentity}/attempts` includes the
+stored `run.resultSha` and `run.repositoryId` when the attempt has a delivered
+result. These fields are null on attempts without that evidence. The checklist
+correlates these fields and the runner and fence with the acknowledged handoff,
+artifact inventory, passing review, and integrated publication for the same
+source attempt.
 
 The coding claim transaction checks the caller's authenticated runner and
 instance, host drain, fresh required capabilities, host project grant, available
@@ -1994,7 +2042,12 @@ content artifact remains in its folder.
 When the delivery or verdict brief version differs from the current brief,
 Human Review announces the acceptance block before the owner acts. Prompt edits
 record `brief_changed` and retain the immediately preceding text for a brief
-difference view. A refused acceptance records `completion_content_refused` with
+difference view. `POST /api/tasks/{id}/prompt/append` (AGT-4746, operation
+`card.prompt-append`) appends one section through the same write unless the
+prompt already holds the section's first non-blank line as a line of its own;
+it answers `appended` and refuses a running card with `409 card-running`. A
+card route write (`PUT /api/tasks/{id}/route`) records `route_changed` with the
+previous and new CLI, model, thinking level and pin mode. A refused acceptance records `completion_content_refused` with
 the refusal code, text, actor, and all three brief versions. The owner can
 request a content-only remote ReviewAttempt for the same completed RunAttempt;
 its plan contains only `requirement-fit` or `concept-fit` and uses the current

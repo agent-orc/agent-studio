@@ -54,6 +54,7 @@ necessarily the owner of the memory.
 | Artifact ingest decoded each upload into one array and hashed its base64 through one UTF-8 copy. | `ArtifactIngestionEndpoints.WriteArtifacts`, `AttemptAuthorityService.Hash`. | The upload is decoded in 64 KB chunks into a temporary file that is renamed into place; the digest is computed in chunks to the same value. A 12 MiB artifact allocates less than 1.5 MiB on the request thread. The JSON request itself (at most 25 MiB, `Security:MaxRequestBodyBytes`) is still read whole; text artifacts are still redacted as a whole file within the per-file limit. |
 | The Git SHA-range cache was bounded to 512 entries but not by size, and its entries are whole range diffs and file contents. | `GitService` `_shaRangeCache`. | A 64 MiB budget and an 8 MiB limit per entry; a larger answer is returned and not kept. |
 | The Git status cache kept one answer per card ever opened, although an answer expires after one second. | `GitService` `_statusCache`. | Expired answers are removed when a new one is stored. |
+| AGT-4798: four caches were bounded by entry count only, or not at all, while their entries are large strings and byte arrays. The 7 December 2026 gcdump showed about 1.2 GB of retained large strings and byte arrays in caches like these. | `GitService` `_shaRangeCache` (its AGT-4744 estimate charged 256 bytes per commit, so commit bodies were not counted) and `_headKeyedCache` (256 entries of any size), `BoardReadConcurrencyGate._bodies` (24 bodies of about 8.5 MB), `GlobalSearchIndexes._taskText` (every card). | Each cache has a byte budget and evicts the least recently read entry above it; see [Cache byte budgets](#cache-byte-budgets-agt-4798). |
 
 ### Checked and not changed
 
@@ -63,8 +64,9 @@ necessarily the owner of the memory.
   the card's `integration-lane-events.jsonl` and the bounded replay list in
   `RemoteDeliveryIntegrationCoordinator`. It is CPU and allocation churn, not
   retention; AGT-4735 owns the loop.
-- **Board bodies.** `BoardReadConcurrencyGate` keeps at most 24 serialized
-  board bodies (8.5 MB each on Stable), about 200 MB.
+- **Board bodies.** `BoardReadConcurrencyGate` kept at most 24 serialized
+  board bodies (8.5 MB each on Stable), about 200 MB. AGT-4798 bounds them by
+  bytes as well (64 MiB by default).
 - **Board merge signal.** `BoardMergeStatusService` keeps one pair of
   ancestor SHA sets per repository, replaced when the branch moves.
 
@@ -223,15 +225,18 @@ is raised once per crossing: the warning again only after usage fell below
 | `churnWindowSeconds`, `churnWindowMinutes` | The span the averages cover now, and the configured window. |
 | `allocationWarningBytesPerSecond`, `gen2WarningIntervalSeconds` | The churn limits; 0 means that warning is off. |
 | `lastChurnCrossing` | The last churn warning: time, the three averages, the window, `reasons` (`allocation`, `gen2`), GC heap and committed bytes. |
+| `caches` | AGT-4798: the byte-budgeted caches. `estimatedBytes` and `budgetBytes` are the sums; `items` holds one entry per cache with `name`, `owner`, `entries`, `estimatedBytes`, `budgetBytes` and `estimateMethod`. Read when the snapshot is served, not every 15 seconds. A host before AGT-4798 omits the field. |
 | `fileWatches` | Directories the file watchers cover: `watchers`, `watchedDirectories`, `excludedSubtrees` and `owners` (`owner`, `watchers`, `watchedDirectories`, `excludedSubtrees`), largest first. See [File watchers](#file-watchers-agt-4800). |
 
 Operations shows the reading in the **Studio API responsiveness** panel:
 **Memory normal**, **Memory high** from 70 %, **Memory critical** from 85 %,
-the directories the file watchers cover per owner, after a crossing, when it
-happened and the largest owners, and a table of the eight largest bounded
-caches with entries, size and limit. Below the memory line, the churn line
-shows the three averages with **Churn normal** or **Churn high**. The
-`api-memory-pressure` line carries `watchedDirectories` as well.
+the directories the file watchers cover per owner, and, after a crossing, when
+it happened and the largest owners. The `api-memory-pressure` line carries
+`watchedDirectories` as well. Below the memory line, the churn line shows the
+three averages with **Churn normal** or **Churn high**. Below the reading a
+table lists each budgeted cache with its entries, estimated MiB and budget
+MiB; hovering a cache name shows its estimate method. A second table lists the
+eight largest bounded caches with entries, size and limit.
 
 ### The churn warning (AGT-4797)
 
@@ -442,6 +447,88 @@ Revisit when one of these holds, and measure first with
   `dotnet-gcdump` finds the live heap far below GC committed;
 - the follow-up fixes of U3 to U7 have landed and the churn warning still
   fires.
+
+## Cache byte budgets (AGT-4798)
+
+Four caches hold entries that can be large strings or byte arrays. Each is a
+least recently used cache bounded by the estimated bytes of its entries. A
+read moves an entry to the newest end; a store evicts from the oldest end
+until the cache is within its budget again. An entry larger than the per-entry
+limit is returned to the caller but not kept, so one answer cannot empty the
+cache of everything else.
+
+| Cache (`name`) | Owner and field | Default budget | Configuration key | Other bounds | Estimate method |
+|---|---|---:|---|---|---|
+| `git-sha-range` | `GitService._shaRangeCache`: commits, file lists, diffs and file contents between fixed SHAs | 64 MiB | `ApiMemory:CacheBudgets:GitShaRangeMiB` | 512 entries; one entry at most 1/8 of the budget (8 MiB) | Walked value graph (below) |
+| `git-head-keyed` | `GitService._headKeyedCache`: answers memoized by HEAD (search file and commit indexes, wiki history and recent edits, .NET review indexes) | 64 MiB | `ApiMemory:CacheBudgets:GitHeadKeyedMiB` | 256 entries; one entry at most 1/4 of the budget (16 MiB) | Walked value graph |
+| `board-bodies` | `BoardReadConcurrencyGate._bodies`: serialized board bodies by board signature | 64 MiB | `ApiMemory:CacheBudgets:BoardBodiesMiB` | 24 bodies; a body larger than the whole budget is served but not kept | Body byte length plus 2 bytes per ETag character |
+| `search-task-text` | `GlobalSearchIndexes._taskText`: prompt and status text per card (at most 32,000 characters each) | 128 MiB | `ApiMemory:CacheBudgets:SearchTaskTextMiB` | none | 2 bytes per character of the text and the task key, plus 40 bytes |
+
+Combined default budget: 320 MiB. Values are whole MiB; a missing, unreadable
+or negative value keeps the default and 0 keeps nothing in that cache. The
+memory monitor reports the combined budget as `caches.budgetBytes`.
+
+**Walked value graph** (`CacheEntrySize`): the stored value is walked once
+when it is stored. A string costs 22 bytes plus 2 per UTF-16 character; an
+array 24 bytes plus its length times the element size; a `System.Collections`
+collection 64 bytes plus 24 per item; any other object 16 bytes plus 8 per
+reference field and the inline size of its value fields; each referenced object
+is added once. Delegates, reflection objects and tasks are charged 64 bytes and
+not followed. A walk stops after one million objects. The estimate is close to
+the retained size for the text-heavy entries these caches hold; it does not
+count allocator padding or a collection's spare capacity.
+
+**What the common case keeps.** The board body just read is never the one
+evicted, and a body read again moves to the newest end, so the current board
+and the one a client is about to revalidate stay hits. The answers for the
+current HEAD are the most recently read ones, so they stay too.
+
+**Search card text.** A palette query walks every card in order. While the
+text of all cards fits the 128 MiB budget every query after the first reads no
+file. When the cards' text exceeds the budget, the least recently read cards
+are read from disk again on the next query. Raise `SearchTaskTextMiB` if the
+`search-task-text` row stays at its budget.
+
+## Append-only log cache (AGT-4796, AGT-4821)
+
+`AppendOnlyLogCache` keeps the parsed rows of the card timelines and the
+orchestrator journals with the byte position read so far, so an unchanged log
+is not read again and a grown one reads only its new bytes. Its retained size
+is estimated as twice the text plus 64 bytes per row, and all logs share one
+budget, `AppendOnlyLogCache:BudgetBytes` (bytes; `0` disables the cache). A log
+estimated above the budget is read without caching, on every read.
+
+On 8 December 2026 (Deploy 75, `caaa49b8dd`) the Task Server allocated
+1.35 GB/s; 27 % came from `OrchestratorLog.ReadEntries` ->
+`AppendOnlyLogCache.Read` parsing the whole Agent Studio journal again. That
+journal held 18.8 MB in four segments (23,544 lines), an estimate of about
+39 MB, above the old 32 MiB default budget, so it was never kept.
+
+AGT-4821 raised the default budget to **256 MiB**. It keeps that journal
+beside the card timelines and the smaller project journals until the journal
+grows about five-fold, and it is the upper bound of the cache: under 2 % of
+the 15 GiB heap limit of a 20 GiB container. If a journal outgrows it, its
+reads stop being cached again; raise `AppendOnlyLogCache:BudgetBytes` rather
+than trimming the journal.
+
+Readers that show only recent entries call `OrchestratorLog.ReadLatest`, which
+reads the newest 2 MiB of the journal (about 2,600 entries at the measured
+800 bytes per entry) or serves them from a cached whole read, and reads the
+whole journal only when that tail holds fewer entries than requested:
+
+| Reader | Read |
+|---|---|
+| `GET /api/runner/orchestrator-feed` (newest 500 of all projects and the workspace) | Newest 500 per journal |
+| Project snapshot (`ProjectSnapshotEndpoints`, latest 5) | Newest 5 |
+| Project orchestrator boot context (`ProjectRunner`, latest 10) | Newest 10 |
+| `GET /api/runner/{projectName}/orchestrator-log` (returns every entry, no paging) | Whole journal |
+| Duplicate checks before an append (`PipelineHealthService.BatchAdmissionFailed`, `DecisionReminderSweep`, `AutoTaggingService`, the engine admission and applier checks, receipt replays in `OrchestratorLog.Append`) | Whole journal |
+| `BetterCandidateUsageReportService` (admissions of every job in a date range) | Whole journal |
+
+The whole-journal readers keep the full journal in the cache, so the bounded
+readers are served from it without reading; the bounded tail matters when the
+cache holds no whole read, for example after a restart or an eviction.
+`WatcherActivityProjector` and `StallInterventionReceipts` only append.
 
 ## Bounded caches (AGT-4799)
 

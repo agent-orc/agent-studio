@@ -5,6 +5,8 @@
   "summary": "A field-level inventory and validity analysis that separates deterministic evidence, model-judged signals, and confounded model comparisons.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "research",
+  "state": "outdated",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",

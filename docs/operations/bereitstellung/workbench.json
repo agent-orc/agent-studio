@@ -5,6 +5,8 @@
   "summary": "Program Dossier after the Operator guidance on the evening of 16.10.2026: map Octopus Deploy almost completely; pipelines as YAML and first-class citizens; every card knows which environments it runs in; a UI modeled on Octopus, rethought; two environments, Staging and Production; the website first, with remote Staging; rework the existing Deployment panel; secret management compared with Octopus. Content: map Octopus -\u003E Agent Orchestrator with stages P1-P4 (Environments, Lifecycles, Channels, Releases, Deployments, Process, Step Templates, Targets, Workers, Variables with precedence, Library Sets, Sensitive variables, Accounts, Certificates, OIDC, Runbooks, Tenants, Config as Code, Dashboard, Environment status, Pipeline Explorer, Deployment changes, Release notes, Insights, Live status, GitOps, Platform Hub, Spaces, RBAC, Audit), UI with a Deploy area (six views) and a workspace dashboard, cards and environments, secrets after the Octopus comparison, rework of the existing deployment, first projects, stages, decisions BD-D1 to BD-D4, cards BD-1 to BD-5.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "pattern": "architecture",
   "updatedAt": "2026-12-06T12:00:00Z",

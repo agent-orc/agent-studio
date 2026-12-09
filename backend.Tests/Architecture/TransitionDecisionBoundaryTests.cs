@@ -27,6 +27,8 @@ public sealed class TransitionDecisionBoundaryTests
         "AiOperatorDecisionPolicy", "OperatorAdmissionPolicy", "RunLivenessPolicy", "SteerTimeoutPolicy", "StaleProgressPolicy",
         "GateEnvironmentRetryPolicy", "GateEnvironmentContinuationPolicy",
         "DeliveryChainPolicy", "AutoReviewStrandingPolicy", "CauseBreakerClosePolicy", "IntakeRoutingPolicy", "AcceptanceRailDecisionPolicy",
+        // AGT-4727: routing of a brief check verdict.
+        "BriefCheckRoutingPolicy",
         // AGT-3207: interventions on operational stall events.
         "StallInterventionPolicy",
         // AGT-3219: queue overrun, backlog and release rule of the batch gate.
@@ -130,10 +132,10 @@ public sealed class TransitionDecisionBoundaryTests
         {
             ["backend/Features/Runner/MonolithOrchestrationEndpoints.cs"] =
                 [@"transition\s*=\s*MonolithTransitionAdapter\.Decide\([\s\S]{0,1500}MonolithTransitionAdapter\.StageDecisionPolicyToStageAction\(transition\.Action\)"],
-            ["backend/Features/Runner/V1ReviewPlaneEndpoints.cs"] =
+            ["backend/Features/Review/V1ReviewPlaneEndpoints.cs"] =
                 [@"var\s+budgetDecision\s*=\s*MonolithTransitionAdapter\.ReviewBudget\([\s\S]{0,1800}var\s+roundBudget\s*=\s*budgetDecision\.RoundBudget",
                  @"var\s+shadowDecision\s*=\s*MonolithTransitionAdapter\.Decide\([\s\S]{0,900}monolithAction:\s*shadowDecision\.Action"],
-            ["backend/Features/Runner/ReviewDecisionOrchestrator.cs"] =
+            ["backend/Features/Review/ReviewDecisionOrchestrator.cs"] =
                 [@"var\s+budgetDecision\s*=\s*MonolithTransitionAdapter\.ReviewBudget\([\s\S]{0,1800}var\s+roundBudget\s*=\s*budgetDecision\.RoundBudget"],
             ["backend/Features/Runner/OperatorSweeps/OperatorSweepService.cs"] =
                 [@"var\s+decision\s*=\s*MonolithTransitionAdapter\.Sweep\([\s\S]{0,250}decision\.Action"],

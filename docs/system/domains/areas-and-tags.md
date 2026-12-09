@@ -92,6 +92,11 @@ write and its path-scoped commit share one gate. `docs/areas` is registered as
 a producer write-target in `backend/Features/Docs/WikiProducerTargets.cs`, so
 the write path lives in one place and the wiki-path guard covers it.
 
+The same folder holds the area's Guide, `docs/areas/<area-id>/guide.md`
+(Owner decision E18, AGT-4789): what the product does today in the area,
+written by hand and owned by the area persona named in
+`docs/app/wiki-page-rules.json`. See [area guides](../../areas/README.md).
+
 ## Where tags live
 
 | Subject | Storage |

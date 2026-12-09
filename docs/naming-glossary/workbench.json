@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "id": "naming-glossary",
+  "title": "Naming glossary and staged rename plan",
+  "summary": "The V4 inventory identifies six Orchestrator meanings, three Runner meanings, three quota responsibilities and one repository document called both Workbench and Dossier. The glossary assigns distinct names and sequences implementation behind checks for build, routes, settings, stored data and installed releases.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-09T00:00:00Z",
+  "sourceTaskKeys": [
+    "AGT-4867"
+  ],
+  "openDecisions": [
+    {
+      "id": "canonical-vocabulary",
+      "decisionId": "canonical-vocabulary",
+      "title": "Canonical vocabulary",
+      "question": "Which names should new source use?",
+      "options": {
+        "domain-names": "Domain names",
+        "qualified-legacy": "Qualified legacy terms"
+      },
+      "recommended": "domain-names",
+      "recommendation": "Domain names",
+      "rationale": "Use the glossary. Reserve Orchestrator for the Engine and Runner for the execution role. Use Studio Assistant for chat and Dossier for repository documents."
+    },
+    {
+      "id": "api-assembly",
+      "decisionId": "api-assembly",
+      "title": "API assembly",
+      "question": "How far should the API assembly rename go?",
+      "options": {
+        "compatible-publish": "Canonical assembly with a compatibility publish",
+        "pin-legacy": "Legacy assembly identity"
+      },
+      "recommended": "compatible-publish",
+      "recommendation": "Canonical assembly with a compatibility publish",
+      "rationale": "Publish separate complete StudioApi and legacy OrchestratorApi layouts from the same version. Enable canonical startup after mixed-version rehearsal."
+    },
+    {
+      "id": "descriptor-rollout",
+      "decisionId": "descriptor-rollout",
+      "title": "Dossier descriptor filename",
+      "question": "When should repository authors write dossier.json?",
+      "options": {
+        "read-first": "Read both names before switching writers",
+        "retain-workbench": "Retain the current filename"
+      },
+      "recommended": "read-first",
+      "recommendation": "Read both names before switching writers",
+      "rationale": "Keep workbench.json as the default until supported readers and rollback targets accept both. After the gate, allow dossier.json for new Dossiers."
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "baseline",
+      "title": "Pin the naming contracts",
+      "summary": "Capture the contracts that later rename cards must preserve. The baseline makes mixed-version failures visible before any name moves. This slice adds targeted fixtures and an inventory. Internal renames follow.",
+      "promptMarkdown": "## Goal\n\nCapture the contracts that later rename cards must preserve. Record the option implemented for each Dossier decision relevant to this card.\n\n## Why\n\nAGT-4867 records finding V4 on develop cb5f239d3a (8 December 2026) and checks the contracts at e0e547cf53 (9 December 2026 inventory). Use the glossary and migration order in docs/naming-glossary/index.html. Recheck exact paths on the implementation base.\n\n## Do\n\n1. Record exact verb/path and authorization pairs from ProjectDocsEndpoints, DossierAuthoringEndpoints, OrchestratorSessionEndpoints, RunnerEndpoints, WorkspaceQuotaEndpoints, CliEndpoints and TaskServerEndpoints. Include Task Server context routes, remote runner claims and hub event strings.\n2. Pin representative JSON keys, context kinds and Dossier keys, pipeline step IDs, local settings/env bindings and one existing instance of each persisted format using sanitized fixtures. Include workbench.json discovery, an encoded Dossier chat key, the round journal, provider cache/history, workspace budget rules and host supervision state.\n3. Trace deploy consumers of backend/OrchestratorApi.csproj, setup/AgentOrchestratorSetup.csproj and runner/AgentRunner.csproj through agent-taskboard.sln, api.sh, Dockerfiles, release workflows, setup and package/start probes. Record which consumers launch a published artifact versus build from source.\n\n## Not in this card\n\nRename work belongs to the cards to be created, Name run execution and orchestration internals, Name quota, budget and subscription internals, and Name Dossier internals. Use standard agent-check verification.\n\n## Acceptance\n\n- The inventory maps each contract to its owner and at least one consumer and specifies exact executable, DLL, deps and runtimeconfig names where applicable.\n- Focused checks on the baseline prove that old route payloads, representative old files, and release entry points are accepted before rename branches land.",
+      "dependsOn": []
+    },
+    {
+      "id": "run-names",
+      "title": "Name run execution and orchestration internals",
+      "summary": "Rename internal run and orchestration symbols to show their owners. Reserve Orchestrator for the Engine and Runner for the execution role. This slice covers code and feature folders within the existing projects. Namespace and assembly work follows.",
+      "promptMarkdown": "## Goal\n\nRename internal run and orchestration symbols to show their owners. Record the option implemented for each Dossier decision relevant to this card.\n\n## Why\n\nAGT-4867 records finding V4 on develop cb5f239d3a (8 December 2026) and checks the contracts at e0e547cf53 (9 December 2026 inventory). Use the glossary and migration order in docs/naming-glossary/index.html. Recheck exact paths on the implementation base.\n\n## Do\n\n1. Apply the recorded naming option. For qualified legacy terms, preserve current qualified Orchestrator and Runner internals in this slice and verify the pinned baseline. For the recommended domain names, use RunExecution for backend/Features/Runner, ReviewDecisionService for ReviewDecisionOrchestrator and its partials, and rename OrchestratorRunner to DecisionModelInvoker because both ProjectRunner and chat use it. Use RunDecisionRound for the ProjectRunner-owned workflow and AssistantChat for OrchestratorChat.\n2. Move backend/Shared/Runner to backend/Shared/RunPolicies and backend/Features/Runner to backend/Features/RunExecution. Use backend/Features/Assistant for the interactive context/session source currently under Features/Orchestrator. Use StudioSettingsService for OrchestratorConfigService, which manages appsettings.Local.json. Update compile includes, type-based registrations and path-based architecture tests.\n3. Keep the decision library and transition adapters in their existing authority roles. Pin any external name inferred from a CLR type, including serializer discriminators, logger filters and generated client names.\n\n## Not in this card\n\nNamespace and build identities belong to the cards to be created, Align namespaces with their owners and Align project and source directory names. Route and storage changes belong to later slices.\n\n## Acceptance\n\n- Build and guards pass, including TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests.\n- Focused review, chat and runner tests preserve stage outcomes, one-shot usage, session continuity, runtime prompt selection, task disposition and contract fixtures from Pin the naming contracts.",
+      "dependsOn": [
+        "baseline"
+      ]
+    },
+    {
+      "id": "quota-names",
+      "title": "Name quota, budget and subscription internals",
+      "summary": "Name provider quota, workspace budgeting and distributed subscription monitoring in code. The names distinguish an external allowance, a Studio budget and a probe coordinator. This slice covers private symbols and directories. External settings aliases follow.",
+      "promptMarkdown": "## Goal\n\nName provider quota, workspace budgeting and distributed subscription monitoring in code. Record the option implemented for each Dossier decision relevant to this card.\n\n## Why\n\nAGT-4867 records finding V4 on develop cb5f239d3a (8 December 2026) and checks the contracts at e0e547cf53 (9 December 2026 inventory). Use the glossary and migration order in docs/naming-glossary/index.html. Recheck exact paths on the implementation base.\n\n## Do\n\n1. Use backend/Features/Cli/ProviderQuota and ProviderQuotaService for local CLI readings. Keep model-selection logic at its existing owner and use Provider Quota for its input. Use backend/Features/WorkspaceBudget and WorkspaceBudgetService for WorkspaceQuotaService and its policy.\n2. Rename HostQuotaPoller to SubscriptionMonitor and HostQuotaCoordinator to SubscriptionProbeCoordinator with source references updated together. Keep HostQuota wire DTOs and digests stable. Preserve provider-account lease coalescing, TTL, model selection fallback and workspace admission semantics.\n3. Update tests and registrations and retain any source-linked compilation paths in runner and contracts.\n\n## Not in this card\n\nThe card to be created Align namespaces with their owners handles namespaces. The card to be created Add compatible settings names handles the TTL split. Keep route segments and store names as contract spellings.\n\n## Acceptance\n\n- Build and focused provider quota, WorkspaceQuotaAdmission and HostQuotaCoordinator checks pass.\n- Fixtures show the same admission result, budget audit and override history, probe lease expiry and Studio ingestion for the same readings.",
+      "dependsOn": [
+        "baseline"
+      ]
+    },
+    {
+      "id": "dossier-names",
+      "title": "Name Dossier internals",
+      "summary": "Use Dossier in internal types and files that own repository documents. This makes catalogue, promotion and decisions use the product vocabulary. This slice preserves every serialized Workbench spelling. Route and descriptor compatibility follow.",
+      "promptMarkdown": "## Goal\n\nUse Dossier in internal types and files that own repository documents. Record the option implemented for each Dossier decision relevant to this card.\n\n## Why\n\nAGT-4867 records finding V4 on develop cb5f239d3a (8 December 2026) and checks the contracts at e0e547cf53 (9 December 2026 inventory). Use the glossary and migration order in docs/naming-glossary/index.html. Recheck exact paths on the implementation base.\n\n## Do\n\n1. Rename private Workbench catalogue, decision, review, lifecycle, promotion and integration-key symbols in backend/Features/Docs, ConceptWorkbench* in backend/Features/Pipeline and backend/Shared/Models where safe, and corresponding internal Angular model/service/store symbols. Match existing DossierAuthoringService names and avoid parallel types with the same responsibility.\n2. Update call sites and tests. Leave API payload keys, SignalR events, context kind, typed references, descriptor shape and filename, legacy metadata filename, and placement step ID pinned. Explicitly map any serialized member whose value derives from its CLR or TypeScript identifier.\n\n## Not in this card\n\nThe cards to be created Add Dossier route aliases and Add a compatible Dossier descriptor filename handle transport and storage names.\n\n## Acceptance\n\n- Catalogue discovery, decision confirm, linked-card promotion and dependency order, integration keys, review, and historical descriptors pass focused checks.\n- Frontend build and unit checks pass, and fixtures still resolve the same Dossier, references and chat sessions under old spellings.",
+      "dependsOn": [
+        "baseline"
+      ]
+    },
+    {
+      "id": "namespaces",
+      "title": "Align namespaces with their owners",
+      "summary": "Align namespaces with code ownership after the internal files settle. Separate source-level naming from CLR assembly identity. This slice preserves protocol and deploy identities. Project renames follow.",
+      "promptMarkdown": "## Goal\n\nAlign namespaces with code ownership after the internal files settle. Record the option implemented for each Dossier decision relevant to this card.\n\n## Why\n\nAGT-4867 records finding V4 on develop cb5f239d3a (8 December 2026) and checks the contracts at e0e547cf53 (9 December 2026 inventory). Use the glossary and migration order in docs/naming-glossary/index.html. Recheck exact paths on the implementation base.\n\n## Do\n\n1. Apply the selected vocabulary option and keep qualified legacy namespaces when that option is selected. With the recommended option, rename backend AgentStudio.Runner to AgentStudio.RunExecution for types remaining with that area, and use AgentStudio.Assistant for interactive tooling. Use AgentStudio.RunPolicies for the scoped shared-run files and AgentStudio.WorkspaceBudget for former AgentStudio.Quota. Keep CLI quotas under AgentStudio.Cli and Dossiers under AgentStudio.Docs. Rename AgentRunner to AgentStudio.AgentHost.\n2. Update using and global using directives, the runner RootNamespace, reflection/discovery, logger category filters, embedded-resource lookups, source-linked files and topology guards. Preserve fully qualified external keys with explicit adapters where a CLR name leaks.\n3. Keep AgentStudio.Setup, AgentStudio.OrchestratorEngine and versioned public Task Server or decision-library contract namespaces.\n\n## Not in this card\n\nThe cards to be created Align project and source directory names and Add the Studio API assembly and release entry point handle project and assembly identities.\n\n## Acceptance\n\n- Solution build and guards pass. Both monolith and standalone host load linked and embedded resources.\n- Focused compatibility fixtures still parse historical payloads and publish identical route, pipeline and event identities.",
+      "dependsOn": [
+        "run-names",
+        "quota-names",
+        "dossier-names"
+      ]
+    },
+    {
+      "id": "projects",
+      "title": "Align project and source directory names",
+      "summary": "Align source folders and project files with Studio API, Studio Setup and Agent Host. This removes old role names from build entry points. This slice pins published names explicitly. The Studio API binary change follows in a release slice.",
+      "promptMarkdown": "## Goal\n\nAlign source folders and project files with Studio API, Studio Setup and Agent Host. Record the option implemented for each Dossier decision relevant to this card.\n\n## Why\n\nAGT-4867 records finding V4 on develop cb5f239d3a (8 December 2026) and checks the contracts at e0e547cf53 (9 December 2026 inventory). Use the glossary and migration order in docs/naming-glossary/index.html. Recheck exact paths on the implementation base.\n\n## Do\n\n1. Move backend/OrchestratorApi.csproj to studio-api/StudioApi.csproj with its source tree, setup/AgentOrchestratorSetup.csproj to studio-setup/StudioSetup.csproj, and runner/AgentRunner.csproj to agent-host/AgentHost.csproj. Rename matching test project paths and project labels and keep test assembly identities pinned wherever friend access requires them.\n2. Update agent-taskboard.sln, project references, scripts/agent-check.sh and aliases, Docker contexts and copy paths, api.sh source/content-root discovery, setup/package workflows, launch profiles, lock files and frontend development/e2e references. Make the API AssemblyName and any implicit RootNamespace explicit to preserve existing outputs and resources.\n3. Preserve the old published layout, names, service IDs and install paths. Carry historical source layout detection in release/promotion/proof scripts that operate across commits. Rebase integration with other backend move cards and build from a clean checkout.\n\n## Not in this card\n\nAPI binary cutover belongs to the card to be created Add the Studio API assembly and release entry point. Keep current container/service names, ports and data paths.\n\n## Acceptance\n\n- A clean solution build, release build and locked restore succeed. Setup/runtime, container and Windows package probes still find the old published entry points.\n- Historical runtime-asset verification covers commits before and after the move. Agent Host enrollment, polling and setup install/upgrade still use the same release identities.",
+      "dependsOn": [
+        "namespaces"
+      ]
+    },
+    {
+      "id": "api-artifact",
+      "title": "Add the Studio API assembly and release entry point",
+      "summary": "Introduce StudioApi as the canonical API assembly with a coordinated release path. Older launchers still need their complete artifact set. This slice covers API binaries and launch discovery. Route and data migration remain separate.",
+      "promptMarkdown": "## Goal\n\nIntroduce StudioApi as the canonical API assembly with a coordinated release path. Record the option implemented for each Dossier decision relevant to this card.\n\n## Why\n\nAGT-4867 records finding V4 on develop cb5f239d3a (8 December 2026) and checks the contracts at e0e547cf53 (9 December 2026 inventory). Use the glossary and migration order in docs/naming-glossary/index.html. Recheck exact paths on the implementation base.\n\n## Do\n\n1. Apply the recorded API assembly decision. If it selects the legacy identity, record and verify the pinned OrchestratorApi artifact and finish without introducing a second layout. For the recommended compatible publish, produce a canonical StudioApi assembly and matching apphost, deps and runtimeconfig in the new publish layout. Retain a complete OrchestratorApi compatibility publish from the same source/version in the legacy slots through the rollback window. Preserve signed executable names and manifest checksums. Avoid renaming or copying a DLL alone.\n2. Teach api.sh, systemd/Windows setup, image entrypoints, remote gate workers, artifact probes and updater to select a complete verified layout, canonical first for updated launchers and legacy on old layouts. Ensure exactly one API instance starts. Keep old launch paths for existing installs.\n3. Rehearse Linux and Windows fresh install, upgrade and rollback with both old and new launchers. Roll back by selecting the previous package and its compatible launcher. Record which monitored consumers can still use the compatibility publish.\n\n## Not in this card\n\nThe cards to be created Add Dossier route aliases, Add Studio Assistant routes, and Add a compatible Dossier descriptor filename own external route and data names. Retiring legacy artifacts requires a separate card after the compatibility criteria in the Dossier are met.\n\n## Acceptance\n\n- For compatible publish, canonical and legacy package probes boot the same release and pass readiness, browser/worker smoke checks and checksum/signing checks.\n- Upgrade and rollback preserve service identity, data directory, ports and task continuity. Historical probes resolve the artifact set for the selected release.",
+      "dependsOn": [
+        "projects"
+      ]
+    },
+    {
+      "id": "dossier-routes",
+      "title": "Add Dossier route aliases",
+      "summary": "Expose Dossier terminology at catalogue and document-action entry points. Existing authoring routes already occupy part of that namespace. This slice serves both client generations through shared handlers. Descriptor migration follows separately.",
+      "promptMarkdown": "## Goal\n\nExpose Dossier terminology at catalogue and document-action entry points. Record the option implemented for each Dossier decision relevant to this card.\n\n## Why\n\nAGT-4867 records finding V4 on develop cb5f239d3a (8 December 2026) and checks the contracts at e0e547cf53 (9 December 2026 inventory). Use the glossary and migration order in docs/naming-glossary/index.html. Recheck exact paths on the implementation base.\n\n## Do\n\n1. Inventory verb/path collisions between ProjectDocsEndpoints /api/workbenches and /api/projects/{projectName}/workbenches/* and DossierAuthoringEndpoints /api/dossiers/kinds and /api/projects/{projectName}/dossiers*. Add GET /api/dossiers for the global overview and add unoccupied Dossier action aliases. Keep current project collection/detail authoring contracts and use explicit /catalogue or /document-view suffixes under the project Dossier group if old catalogue payloads differ.\n2. Map legacy and canonical routes to one operation with equal auth, status, response and idempotency. Keep Workbench JSON keys and existing hub event names on /hubs/jobs. Migrate ProjectDocsService and DossierCatalogueService only after the backend aliases are deployed, or retain legacy fallback for older supported servers.\n3. Test catalogue, document, decisions including prepare/confirm, references/cards, tags, state, people and review with the old and new clients. Test a retry of a mutation across aliases.\n\n## Not in this card\n\nThe card to be created Add Studio Assistant routes owns chat context aliases. The card to be created Add a compatible Dossier descriptor filename owns files. Preserve Dossier IDs and already deployed authoring routes.\n\n## Acceptance\n\n- Endpoint enumeration has no duplicate verb/path pair and both clients see equivalent results and authorization. A retry applies one mutation.\n- Focused backend checks and relevant Playwright checks exercise links and decision/promotion flow, with screenshots per the standard frontend verification rules.",
+      "dependsOn": [
+        "projects"
+      ]
+    },
+    {
+      "id": "assistant-routes",
+      "title": "Add Studio Assistant routes",
+      "summary": "Add Assistant paths for chat and Dossier contexts. Old context keys and deep links still need to reach their existing sessions. This slice adds transport aliases for the interactive surface. Run and engine protocols keep their current route names.",
+      "promptMarkdown": "## Goal\n\nAdd Assistant paths for chat and Dossier contexts. Record the option implemented for each Dossier decision relevant to this card.\n\n## Why\n\nAGT-4867 records finding V4 on develop cb5f239d3a (8 December 2026) and checks the contracts at e0e547cf53 (9 December 2026 inventory). Use the glossary and migration order in docs/naming-glossary/index.html. Recheck exact paths on the implementation base.\n\n## Do\n\n1. Add /api/assistant/context and /api/assistant/sessions aliases in the backend for the corresponding /api/orchestrator families. Accept dossier:\u003Cproject\u003E/\u003Ckey\u003E as an input alias for workbench:\u003Cproject\u003E/\u003Ckey\u003E on interactive endpoints, including compatible runner chat and Task Server/BFF adapter paths where exposed.\n2. Normalize before auth, cache lookup, storage encoding and forwarding so both spellings reach one existing Dossier identity and one history. Keep emitted legacy identifiers on legacy surfaces, including current SignalR and context DTO contracts. Keep /api/runner/.../orchestrator-chat for reads, turns and attachments.\n3. Preserve session listing, park/archive, refresh and access checks. Introduce canonical client URLs only after compatible servers can receive them, or keep backend fallback for older supported releases.\n\n## Not in this card\n\nRun-decision feeds, engine and host wire routes, serialized context kind, Task Server tables and journal relocation stay outside this slice. The card to be created Add compatible settings names owns config aliases.\n\n## Acceptance\n\n- Legacy and canonical GET/POST tests prove the same global, project, task and Dossier behavior. Tests exercise restart and archive with an old encoded Dossier key and demonstrate a single session for both spellings.\n- Authorization and idempotency match across aliases. Focused frontend checks and relevant Playwright coverage confirm old links and the chat flow with screenshots per standard rules.",
+      "dependsOn": [
+        "dossier-routes"
+      ]
+    },
+    {
+      "id": "settings",
+      "title": "Add compatible settings names",
+      "summary": "Add qualified settings aliases for API profile, Dossier review intervals and quota TTLs. Existing installations and deployment scripts keep their values. This slice changes configuration binding through compatibility aliases. Stored names retain their own rollout.",
+      "promptMarkdown": "## Goal\n\nAdd qualified settings aliases for API profile, Dossier review intervals and quota TTLs. Record the option implemented for each Dossier decision relevant to this card.\n\n## Why\n\nAGT-4867 records finding V4 on develop cb5f239d3a (8 December 2026) and checks the contracts at e0e547cf53 (9 December 2026 inventory). Use the glossary and migration order in docs/naming-glossary/index.html. Recheck exact paths on the implementation base.\n\n## Do\n\n1. In backend profile and catalogue bindings accept StudioApi:Profile and Dossiers:ReviewDueDays with fallbacks to OrchestratorApi:Profile and Workbenches:ReviewDueDays. Use ProviderQuota:TtlSeconds for local probes in QuotaService and SubscriptionMonitoring:TtlSeconds for HostQuotaCoordinator construction in both backend and Task Server and for the receipt freshness comparison in DecisionReceipts/OrchestratorDecisionEndpoints.cs, each falling back to Quota:TtlSeconds.\n2. Honor deployment provider precedence, including double-underscore env forms. Normalize keys at the owning binder: the highest-priority configured provider wins, and the canonical spelling wins within an equal-priority provider. Validate resolved values and report conflicting names without values. Keep existing defaults if neither is set.\n3. Deploy readers before templates emit canonical keys. Keep a rollback-compatible settings projection while old releases are supported. Keep Runner ID/role, engine env and Orchestration switches, workspace/project model precedence, and setup flags stable.\n\n## Not in this card\n\nThe card to be created Add a compatible Dossier descriptor filename handles on-disk filenames. Budget settings mutation and project-data field additions are outside this card.\n\n## Acceptance\n\n- Tests cover legacy-only, canonical-only, unset, malformed and conflicting inputs through JSON and environment providers. Studio probe and receipt/coordinator freshness use the correct setting.\n- A mixed-version rehearsal verifies that legacy values still work, canonical values follow precedence, and rollback reads the intended values from supported deployment settings.",
+      "dependsOn": [
+        "projects"
+      ]
+    },
+    {
+      "id": "descriptor",
+      "title": "Add a compatible Dossier descriptor filename",
+      "summary": "Allow dossier.json as a future repository descriptor name. Existing Dossiers, references and decision writes must survive upgrade and rollback. This slice updates every reader and keeps a single authoritative file per Dossier. Writer activation follows fleet and rollback verification.",
+      "promptMarkdown": "## Goal\n\nAllow dossier.json as a future repository descriptor name. Record the option implemented for each Dossier decision relevant to this card.\n\n## Why\n\nAGT-4867 records finding V4 on develop cb5f239d3a (8 December 2026) and checks the contracts at e0e547cf53 (9 December 2026 inventory). Use the glossary and migration order in docs/naming-glossary/index.html. Recheck exact paths on the implementation base.\n\n## Do\n\n1. Apply the recorded descriptor decision. If it retains workbench.json, record and verify that sole reader and writer contract. For the recommended read-first option, teach ConceptWorkbenchContract and its renamed equivalents, catalogue discovery, integration-key assignment, authoring, review, promotion, document moves, linked docs and Wiki tooling to recognize dossier.json and workbench.json. Use existing Dossier ID and integration key and resolve all references to the containing Dossier. If both files exist, treat the existing workbench.json as authoritative for backwards compatibility, report the duplicate, and decline writes until it is reconciled.\n2. Read either spelling before any writer changes. Update in place under the repository mutation protocol and preserve decision history, sourceTaskKeys, implementationTasks and dependency graph. Continue writing workbench.json for new Dossiers by default until all supported discovery, build, review, release and rollback readers accept both names. After that gate, new Dossiers can use dossier.json. Keep existing files in place.\n3. Exercise old descriptor versions, historical git revisions, symlink/path policy, duplicate and concurrent mutation scenarios, promotion and archived task references. Preserve references.workbenches, chat context kind, pipeline step IDs, database tables and legacy metadata paths. Avoid parallel writable copies.\n\n## Not in this card\n\nBulk repo file moves, legacy filename removal, new project-data fields and database/schema renames require separate cards. Use the normal Dossier repository mutation path.\n\n## Acceptance\n\n- For the read-first option, both descriptor names discover one Dossier with the same ID, state, decisions and dependencies. Old-only repositories keep working and duplicate names produce a diagnostic without duplicate promotion.\n- For the read-first option, upgrade and rollback are rehearsed. A legacy writer never sees a repository with canonical-only descriptors while it is a supported rollback target. Tests prove default legacy writes until that gate passes.",
+      "dependsOn": [
+        "assistant-routes",
+        "settings",
+        "api-artifact"
+      ]
+    }
+  ],
+  "key": "AGT-W3492"
+}

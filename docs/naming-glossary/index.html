@@ -1,0 +1,773 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Naming glossary and staged rename plan</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+    .source-links { display: block; margin-top: .55rem; font-size: .85em; }
+    .source-links a { overflow-wrap: anywhere; }
+    td code, .decision code { overflow-wrap: anywhere; white-space: normal; }
+    .checks { margin: 0; padding-inline-start: 1.15rem; }
+    .checks li + li { margin-top: .35rem; }
+    .contract-notes { max-width: 76ch; }
+    @media (max-width: 640px) {
+      table :is(td, th) { overflow-wrap: anywhere; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) {
+        grid-template-columns: minmax(0, 29%) minmax(0, 1fr);
+        gap: .6rem;
+      }
+      .jump a { display: inline-flex; align-items: center; min-height: 44px; }
+    }
+  </style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>Orchestrator names six different things in the code.</h1>
+  <p class="lede">Give each responsibility its own name, align source with Studio terminology, and add compatibility aliases before changing what installations, clients or repositories use.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-09">9 December 2026</time></span><span><b>Sources</b> AGT-4867, V4 at cb5f239d3a, assigned develop at e0e547cf53</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>6</b><span>Orchestrator meanings</span></li>
+    <li class="figure"><b>3</b><span>Runner meanings</span></li>
+    <li class="figure"><b>3</b><span>quota responsibilities</span></li>
+    <li class="figure"><b>2</b><span>project identity mismatches in V4</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#glossary">Glossary</a><a href="#alternatives">Alternatives</a><a href="#recommendation">Recommendation</a><a href="#evidence">Evidence</a><a href="#open-decisions">Open decisions</a><a href="#implementation">Card plan</a>
+  </nav>
+</header>
+<main>
+  <section id="glossary">
+    <h2>Glossary</h2>
+    <p class="section-lede">Use the canonical names in new source and documentation. A literal in an installed package, API, persisted record or task artifact follows its compatibility contract.</p>
+
+    <figure class="chart">
+      <ul class="legend" aria-label="Names in the V4 inventory"><li class="c1">Orchestrator</li><li class="c2">Runner</li><li class="c3">Quota</li><li class="c4">Workbench</li></ul>
+      <div class="stack-rows"><div class="stack-row"><span class="stack-label">Source meanings</span>
+      <div class="stack" role="img" aria-label="Orchestrator 6, Runner 3, Quota 3, Workbench 1">
+      <span class="seg c1" style="--n:6" title="Orchestrator">6</span><span class="seg c2" style="--n:3" title="Runner">3</span><span class="seg c3" style="--n:3" title="Quota">3</span><span class="seg c4" style="--n:1" title="Workbench">1</span>
+      </div><span class="stack-total">13</span></div></div>
+      <figcaption>One count per glossary row. Workbench has one document meaning with two terms. The deployable identities are listed separately below.</figcaption>
+    </figure>
+    <table class=""><caption>Glossary and contract inventory at the assigned develop revision. Paths within the contract column are relative to their owning store.</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Canonical name</th><th scope="col">Current name and role</th><th scope="col">Compatibility inventory</th></tr></thead><tbody>
+<tr><td class="id"><span id="o1">O1</span></td><th scope="row">Studio API</th><td><div><code>OrchestratorApi</code>. HTTP application in the legacy monolith. Its project name also supplies the default CLR assembly identity.<span class="source-links"><a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/OrchestratorApi.csproj">OrchestratorApi.csproj</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Host/Program.cs">Program.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Connector/ConnectorOptions.cs">ConnectorOptions.cs</a></span></div></td><td><div><code>OrchestratorApi:Profile</code> selects the host profile. HTTP route groups and <code>/hubs/jobs</code> are bound independently of the project name. <code>appsettings.Local.json</code>, <code>OrchestratorApi.dll</code>, <code>OrchestratorApi.deps.json</code>, <code>OrchestratorApi.runtimeconfig.json</code> are launch/configuration inputs and outputs. The API host also loads workspace and Task Server state through separately configured stores.</div></td></tr>
+<tr><td class="id"><span id="o2">O2</span></td><th scope="row">Orchestrator Engine</th><td><div><code>orchestrator-engine</code>. The separately deployed worker that claims orchestration occurrences, drives stage transitions and reports results. The decision rules live in the shared decision library.<span class="source-links"><a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/orchestrator-engine/OrchestratorEngine.csproj">OrchestratorEngine.csproj</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/orchestrator-engine/OrchestratorEngineService.cs">OrchestratorEngineService.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/orchestrator-engine/EngineTaskServerClient.cs">EngineTaskServerClient.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/orchestrator-engine/EngineOptions.cs">EngineOptions.cs</a></span></div></td><td><div><code>/api/v1/orchestration</code> covers claims, stage completion and lease renewal/release. Preserve <code>--health-check</code>, <code>SERVER_URL</code>, <code>CLIENT_ID</code>, <code>DECISION_PLANE_URL</code>, <code>HEALTH_PORT</code>, <code>ENGINE_MODEL_CALL_STATE_DIR</code>, <code>ENGINE_CONTROL_DIRECTORY</code>, <code>Orchestration:Transitions:&lt;transition&gt;</code>. Task Server owns the <code>orchestration_*</code> rows in <code>task-server.db</code>.</div></td></tr>
+<tr><td class="id"><span id="o3">O3</span></td><th scope="row">Review Decision Service</th><td><div><code>ReviewDecisionOrchestrator</code>. Backend coordinator for post-review decisions, gate evidence and dispositions. Engine-backed decision jobs and receipts cross a separate wire boundary.<span class="source-links"><a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Runner/ReviewDecisionOrchestrator.cs">ReviewDecisionOrchestrator.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Runner/DecisionReceipts/OrchestratorDecisionEndpoints.cs">OrchestratorDecisionEndpoints.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Pipeline/PipelineCatalogue.cs">PipelineCatalogue.cs</a></span></div></td><td><div>Preserve <code>post-orchestrator-review</code>, <code>post-orchestrator-decision</code> pipeline IDs, <code>Orchestration:DecisionModel:*</code>, decision receipts under <code>.orchestrator-decisions/</code>, and <code>logs/decisions/{project}.jsonl</code>. The receipt/job boundary includes <code>/api/orchestration/decision-receipts/*</code>, <code>/api/v1/orchestration/*</code>, <code>/api/runner/orchestrator-decisions/{claim|complete}</code> and has consumers beyond the coordinator.</div></td></tr>
+<tr><td class="id"><span id="o4">O4</span></td><th scope="row">Studio Assistant</th><td><div><code>Orchestrator chat</code>. Interactive conversations for global, project, task and Dossier contexts. Use Assistant in conversational types, for example AssistantChat and AssistantTurnService.<span class="source-links"><a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Runner/OrchestratorChat.cs">OrchestratorChat.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Orchestrator/OrchestratorSessionEndpoints.cs">OrchestratorSessionEndpoints.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Orchestrator/OrchestratorContextKey.cs">OrchestratorContextKey.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/task-server/TaskServerOrchestratorContextStore.cs">TaskServerOrchestratorContextStore.cs</a></span></div></td><td><div><code>/api/orchestrator/{context|sessions}</code>, <code>/api/runner/.../orchestrator-chat</code>, <code>/api/v1/orchestrator-contexts</code> carry the current names. Session and turn storage includes <code>.metadata/orchestrator-sessions/&lt;encoded-key&gt;/session.json</code>, <code>history.jsonl</code>, <code>.orchestrator/orchestrator-chat.jsonl</code>, <code>orchestrator_contexts</code>, <code>orchestrator_context_turns</code>. The persisted context kind <code>workbench</code> participates in identity. Model defaults are shared with O5.</div></td></tr>
+<tr><td class="id"><span id="o5">O5</span></td><th scope="row">Run Decision Round</th><td><div><code>orchestrator round</code>. A model call during automatic run supervision, such as answering a task that requests input. ProjectRunner owns the round. Call the model invocation helper DecisionModelInvoker because chat also calls it.<span class="source-links"><a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Runner/OrchestratorRunner.cs">OrchestratorRunner.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Runner/ProjectRunner.cs">ProjectRunner.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Runner/OrchestratorLog.cs">OrchestratorLog.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Registry/OrchestratorSettingsResolver.cs">OrchestratorSettingsResolver.cs</a></span></div></td><td><div>Retain <code>/api/runner/orchestrator-feed</code>, <code>/api/runner/{projectName}/orchestrator-log</code>, <code>/api/runner/{projectName}/orchestrator-session</code> and <code>/orchestrator-model</code> settings suffixes under projects and workspaces, including <code>orchestratorModel</code>, <code>orchestratorThinkingLevel</code> and their project-over-workspace resolution. Stored paths include <code>.orchestrator/orchestrator-session.json</code>, <code>.runtime/global-orchestrator-session.json</code>, <code>.orchestrator/orchestrator.jsonl</code>, <code>.orchestrator-journal/index-v1</code> and numbered journal parts. Runtime prompt filenames include <code>orchestrator-project-boot.md</code>, <code>orchestrator-decision-oneshot.md</code>.</div></td></tr>
+<tr><td class="id"><span id="o6">O6</span></td><th scope="row">Studio Setup</th><td><div><code>AgentOrchestratorSetup</code>. Installer for Studio deployment profiles and Agent Host enrollment. The project filename carries the old name. The CLR assembly and apphost already use agent-studio-setup.<span class="source-links"><a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/setup/AgentOrchestratorSetup.csproj">AgentOrchestratorSetup.csproj</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/setup/ProductCommand.cs">ProductCommand.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/.github/workflows/release.yml">release.yml</a></span></div></td><td><div>Keep <code>agent-studio-setup</code>, <code>agent-studio-setup.exe</code>, <code>install.sh</code>, <code>SHA256SUMS</code>, existing CLI commands and flags, native service IDs, install directories and release manifest identities. Setup has no HTTP route family of its own.</div></td></tr>
+<tr><td class="id"><span id="r1">R1</span></td><th scope="row">Run Execution</th><td><div><code>backend/Features/Runner</code>. Backend features for pickup, dispatch, continuation, liveness and completion. Keep review and orchestration authority where the current host adapters and decision boundaries define it.<span class="source-links"><a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Runner/TaskRunnerService.cs">TaskRunnerService.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Runner/RunnerEndpoints.cs">RunnerEndpoints.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Runner/RunnerIdentity.cs">RunnerIdentity.cs</a></span></div></td><td><div><code>/api/runner</code> contains backend operator and run endpoints, plus some legacy host/chat endpoints. Keep <code>Runner:Id</code>, <code>Runner:Name</code>, <code>Runner:Role</code>, <code>Runner:BackendName</code>, <code>Runner:RunLiveness:*</code>, <code>RunnerLinks</code> and lease ownership. Existing task artifacts such as <code>.pickup-lock.json</code> must still resolve to the same owner.</div></td></tr>
+<tr><td class="id"><span id="r2">R2</span></td><th scope="row">Run Policies</th><td><div><code>backend/Shared/Runner</code>. Shared outcome and status vocabulary and run policies. Examples include RunOutcome, RunStatusClassifier and RemoteRunStalenessPolicy. The current namespace is AgentStudio.Shared.<span class="source-links"><a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Shared/Runner/RunOutcome.cs">RunOutcome.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Shared/Runner/RunStatusClassifier.cs">RunStatusClassifier.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Shared/Runner/RemoteRunStalenessPolicy.cs">RemoteRunStalenessPolicy.cs</a></span></div></td><td><div>The folder owns no independent routes, configuration section or store. The types feed terminal outcomes, status projections and serialized records. Preserve existing outcome tokens, enum values, status and disposition mapping.</div></td></tr>
+<tr><td class="id"><span id="r3">R3</span></td><th scope="row">Runner</th><td><div><code>runner/ and AgentRunner</code>. Task execution role on an Agent Host. Use Agent Host for the deployable program and service, which also handles supervision, enrollment and other work.<span class="source-links"><a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/runner/AgentRunner.csproj">AgentRunner.csproj</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/runner/RunnerOptions.cs">RunnerOptions.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/runner/RemoteRunnerDaemon.cs">RemoteRunnerDaemon.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/setup/NativeInstaller.cs">NativeInstaller.cs</a></span></div></td><td><div>The actual assembly/apphost is <code>agent-host</code> and the root namespace is <code>AgentRunner</code>. Preserve <code>/api/v1/runners</code>, <code>/api/auth/runner-enroll</code>, <code>--runner-id</code>, <code>RUNNER_ID</code>, <code>RUNNER_STATE_DIR</code>, <code>agent-host.service</code>, <code>agent-host-review.service</code>, <code>host-orchestrator.json</code>, runner IDs and credentials. Host orchestration here means host work supervision, a distinct protocol with versioned state.</div></td></tr>
+<tr><td class="id"><span id="q1">Q1</span></td><th scope="row">Provider Quota</th><td><div><code>backend/Features/Cli/Quota</code>. Local provider usage windows and allowance. Local CLI probes, cache, history and model-selection admission consume these readings. Reserve quota for a provider-imposed usage allowance.<span class="source-links"><a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Cli/Quota/QuotaService.cs">QuotaService.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Cli/CliEndpoints.cs">CliEndpoints.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Cli/Selection/QuotaPaceEndpoints.cs">QuotaPaceEndpoints.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Cli/Quota/QuotaCacheStore.cs">QuotaCacheStore.cs</a></span></div></td><td><div>Keep <code>/api/cli/quota</code>, <code>/api/cli/quota/{history|refresh|caps|wait-policy|model-routes|changes}</code>, <code>/api/model-selection/policy/pace</code> and <code>Quota:Mode</code>, <code>Quota:DemoAnchorUtc</code>, <code>Quota:ClaudePlan</code>, <code>Quota:TtlSeconds</code>. Files include <code>.runtime/quota-cache.json</code>, <code>.runtime/quota-history/&lt;cli&gt;.jsonl</code>, <code>cli-quota-caps.json</code>, <code>cli-quota-wait-policy.json</code>, <code>quota-fallback.json</code>, <code>quota-wait.json</code> and the model-selection policy.</div></td></tr>
+<tr><td class="id"><span id="q2">Q2</span></td><th scope="row">Workspace Budget</th><td><div><code>backend/Features/Quota</code>. Studio policy and accounting for spending or usage at workspace, project and card scope. Task Server consumes its admission verdict.<span class="source-links"><a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Quota/WorkspaceQuotaService.cs">WorkspaceQuotaService.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Quota/WorkspaceQuotaEndpoints.cs">WorkspaceQuotaEndpoints.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/task-server/WorkspaceQuotaAdmission.cs">WorkspaceQuotaAdmission.cs</a></span></div></td><td><div>Keep <code>/api/quota/admission/{project}</code>, <code>/api/workspaces/{workspaceId}/quota</code>, <code>/api/workspaces/{workspaceId}/projects/{projectId}/quota</code> and their audit, admission, card and override subroutes. Discovery uses <code>TaskRepository</code> and Task Server wiring uses <code>TaskServer:QuotaAdmissionBaseUrl</code>, <code>TaskServer:QuotaAdmissionBearerToken</code>. Preserve <code>.metadata/workspace-quotas.json</code>, rules, counters and audit/override history.</div></td></tr>
+<tr><td class="id"><span id="q3">Q3</span></td><th scope="row">Subscription Monitoring</th><td><div><code>HostQuotaPoller / HostQuotaCoordinator</code>. Distributed probe coordination per provider account. A host obtains a lease, reports a reading, and Studio can ingest the reading into provider quota projections.<span class="source-links"><a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/runner/HostQuotaPoller.cs">HostQuotaPoller.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/contracts/TaskServer.Contracts/HostQuotaCoordinator.cs">HostQuotaCoordinator.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/task-server/TaskServerEndpoints.cs">TaskServerEndpoints.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Host/HostQuotaSyncService.cs">HostQuotaSyncService.cs</a></span></div></td><td><div>Keep <code>/api/v1/runners/{runnerId}/quota/claim</code>, <code>/api/v1/runners/{runnerId}/quota/report</code>, <code>/api/v1/quota/readings</code> and <code>Quota:TtlSeconds</code> in Task Server and the monolith coordinator and receipt admission. The coordinator holds probe leases/readings in memory. <code>agent-host-quota/&lt;provider&gt;</code> under the temp root is probe scratch space. Account bindings and Studio-ingested cache/history have separate lifetimes.</div></td></tr>
+<tr><td class="id"><span id="d1">D1</span></td><th scope="row">Dossier</th><td><div><code>Workbench</code>. Versioned repository document with decisions, references and implementation cards. Dossier is the product term in the task and authoring contracts.<span class="source-links"><a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Docs/WorkbenchCatalogueService.cs">WorkbenchCatalogueService.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Docs/ProjectDocsEndpoints.cs">ProjectDocsEndpoints.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/backend/Features/Pipeline/ConceptWorkbenchContract.cs">ConceptWorkbenchContract.cs</a>, <a href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/frontend/src/app/services/dossier-catalogue.service.ts">dossier-catalogue.service.ts</a></span></div></td><td><div>Keep <code>/api/workbenches</code>, <code>/api/projects/{projectName}/workbenches/*</code>, <code>Workbenches:ReviewDueDays</code>, <code>workbench.json</code>, <code>.metadata/concept-workbench.json</code>, <code>.metadata/concept-dossier/</code>, <code>post-concept-workbench-placement</code>. Preserve <code>references.workbenches</code>, <code>task.json.dossier</code>, <code>workbench:&lt;project&gt;/&lt;key&gt;</code>, stable Dossier IDs/keys, and <code>workbench*</code> hub event names such as <code>workbenchUpdated</code> on <code>/hubs/jobs</code>. On the assigned tip, authoring also owns <code>/api/projects/{projectName}/dossiers</code> and nested endpoints.</div></td></tr>
+</tbody></table>
+    <p>Qualified protocol names also appear outside V4. For example, <code>HostOrchestratorJournal</code> and <code>HostOrchestratorStore</code> carry host supervision state. Future internal references can use <b>Host Supervision</b> while retaining <code>host-orchestrator</code> capability negotiation and the journal schema. Likewise, use <b>Update Coordination</b> for the scope of <code>UpdateOrchestrator</code>. Those service changes are outside the proposed slices.</p>
+    <h3>Project and assembly identities</h3>
+    <table class=""><caption>Source and published identity. P1 and P2 are the V4 pairs. P3 is the related Runner identity.</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Deployable</th><th scope="col">Develop source → assembly</th><th scope="col">Proposed source → assembly</th></tr></thead><tbody>
+<tr><td class="id">P1</td><th scope="row">Studio API</th><td><div><code>backend/OrchestratorApi.csproj</code> → <code>OrchestratorApi</code>. The project filename supplies the default assembly name.</div></td><td><div><code>studio-api/StudioApi.csproj</code> → <code>StudioApi</code> after the release gate. Retain the old complete publish for supported launchers through the rollback window.</div></td></tr>
+<tr><td class="id">P2</td><th scope="row">Studio Setup</th><td><div><code>setup/AgentOrchestratorSetup.csproj</code> → <code>agent-studio-setup</code>. Root namespace <code>AgentStudio.Setup</code>.</div></td><td><div><code>studio-setup/StudioSetup.csproj</code> → <code>agent-studio-setup</code>. Keep the existing install executable identity.</div></td></tr>
+<tr><td class="id">P3</td><th scope="row">Agent Host</th><td><div><code>runner/AgentRunner.csproj</code> → <code>agent-host</code>. Root namespace <code>AgentRunner</code>.</div></td><td><div><code>agent-host/AgentHost.csproj</code> → <code>agent-host</code>. Align the root namespace to <code>AgentStudio.AgentHost</code>.</div></td></tr>
+</tbody></table>
+  </section>
+  <section id="alternatives" data-document-section="alternatives" data-concept-section="alternatives">
+    <h2>Alternatives</h2>
+    <div class="variant-grid">
+      <article class="variant"><h3>A · Staged alignment <span class="badge accent">Recommended</span></h3><p>Adopt the glossary in source. Put canonical names beside existing contract names and migrate clients and deployables after the compatibility gates pass.</p></article>
+      <article class="variant"><h3>B · Source alignment</h3><p>Improve code navigation and keep the existing published API assembly, route, settings and file names as permanent contract spellings. This has the smallest rollout cost.</p></article>
+      <article class="variant"><h3>C · Coordinated cutover</h3><p>Change code and contracts in one release. This depends on upgrading and rolling back all clients, hosts and stores together, including callers using historical assets.</p></article>
+    </div>
+  </section>
+  <section id="recommendation" data-document-section="recommendation" data-concept-section="recommendation">
+    <h2>Recommendation</h2>
+    <p class="section-lede">Use staged alignment. Keep the decision library authoritative through every step. Dossier and Assistant can gain compatible entry points, while versioned runner, orchestration, quota and storage protocols keep their current literals.</p>
+    <table class=""><thead><tr><th scope="col" class="id">ID</th><th scope="col">Stage</th><th scope="col" class="num">Cards</th><th scope="col">Change</th><th scope="col">Compatibility gate</th></tr></thead><tbody>
+<tr><td class="id">0</td><th scope="row">Baseline</th><td class="num"><div>1</div></td><td><div>Record consumers and pin representative contracts.</div></td><td><div>Old readers, writers, launchers and start probes pass against their current inputs.</div></td></tr>
+<tr><td class="id">1</td><th scope="row">Internal source</th><td class="num"><div>3</div></td><td><div>Rename private types and feature folders in bounded groups.</div></td><td><div>Solution and architecture guards pass. Pipeline IDs, DTOs, routes, schema and runtime prompt names stay stable.</div></td></tr>
+<tr><td class="id">2</td><th scope="row">Build and deployment</th><td class="num"><div>3</div></td><td><div>Align namespaces and build paths. Publish a compatible API artifact set before switching launchers.</div></td><td><div>Older signed packages and launchers boot. New packages can upgrade and roll back on Linux and Windows with the same service IDs and state.</div></td></tr>
+<tr><td class="id">3</td><th scope="row">External contracts</th><td class="num"><div>4</div></td><td><div>Add Dossier and Assistant aliases and settings bindings. Add filename recognition before enabling canonical writes.</div></td><td><div>Legacy and canonical clients share authorization, identities, payload semantics and mutations. Old settings and repositories survive restart and rollback.</div></td></tr>
+</tbody></table>
+    <h3>Compatibility rules</h3>
+    <ul class="contract-notes">
+      <li><b>Routes.</b> Use the same handler for both spellings and keep auth, verbs, response/status semantics and retry behavior. Preserve already occupied Dossier authoring paths. Normalize context aliases before identity and storage lookup.</li>
+      <li><b>Settings.</b> Resolve canonical and legacy names at the owning binder. Higher-priority configuration providers win, with canonical spelling preferred within the same provider. Deploy readers first and keep legacy rollback settings during the supported overlap. Keep Task Server probe TTL and local CLI probe TTL distinct.</li>
+      <li><b>Stored data.</b> Read both descriptor filenames before changing writers. Keep one authoritative writable descriptor and preserve Dossier IDs, source keys, history and dependency edges. Keep old descriptor versions and the existing SQLite, journal, prompt, pipeline and reference names readable in place.</li>
+      <li><b>Rollback.</b> Keep the previous complete signed release and use the registered updater to select it. Rehearse restored readiness, task continuity and old-state reads on a copy. Switch writers only when every supported rollback build can read their output. Alias retirement needs its own future card after caller inventory, a full supported release and rollback window with no observed legacy use, and coverage of offline or historical clients.</li>
+    </ul>
+  </section>
+  <section id="evidence" data-document-section="evidence" data-concept-section="evidence">
+    <h2>Evidence</h2>
+    <p class="section-lede">The inventory counts roles, not text matches. Local quota probes and distributed subscription monitoring share provider readings, while workspace budgets govern admission using Studio policy. The newer authoring routes are an additional contract on the assigned tip, so they constrain the proposed aliases.</p>
+    <div class="evidence-list"><a class="evidence" href="https://github.com/agent-orc/agent-studio/commit/cb5f239d3a"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>8 December V4 baseline</b><small>The commit named on AGT-4867. The six Orchestrator roles, three Runner roles and quota boundaries are traced from source.</small></span></a><a class="evidence" href="https://github.com/agent-orc/agent-studio/commit/e0e547cf53"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Assigned develop revision</b><small>Code links in the glossary pin this revision. It already contains Dossier authoring alongside the earlier catalogue endpoints.</small></span></a><a class="evidence" href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/docs/system/domains/tasks.md"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Task and Dossier contract</b><small>Names Dossier as the repository document, workbench.json as its descriptor and references.workbenches as a typed reference.</small></span></a><a class="evidence" href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/docs/system/contracts/orchestration-decisions.md"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Orchestration decision boundary</b><small>Defines the transition library, authority profiles and contract guards the renames have to preserve.</small></span></a><a class="evidence" href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/docs/operations/setup/installation-upgrade-contract.md"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Installation upgrade and rollback contract</b><small>Documents installed placement, updater coordination, drain, canary and rollback.</small></span></a><a class="evidence" href="https://github.com/agent-orc/agent-studio/blob/e0e547cf53/.github/workflows/release.yml"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Release workflow</b><small>Binds the API and setup projects to packaged artifacts, including Windows executable names and signing.</small></span></a></div>
+  </section>
+  <section id="open-decisions" data-document-section="open-decisions" data-concept-section="open-decisions">
+    <h2>Open decisions</h2>
+    <p>The card plan uses the recommended choices as working defaults. With qualified legacy terms, retain existing qualified Orchestrator and Runner internals in C02 and C05, and apply the Dossier and quota vocabulary. With the legacy API assembly or descriptor options, C07 or C11 verifies the pinned contract in place.</p>
+    <div class="decision" data-decision-id="canonical-vocabulary" data-decision-kind="single" data-decision-label="Canonical vocabulary"><h3>Canonical vocabulary</h3><p>Which names should new source use?</p><label data-option-id="domain-names" data-option-label="Domain names (recommendation)"><input type="radio" name="canonical-vocabulary" value="domain-names" checked><span><b>Domain names</b> <span class="badge accent">Recommended</span><span class="d">Use the glossary. Reserve Orchestrator for the Engine and Runner for the execution role. Use Studio Assistant for chat and Dossier for repository documents.</span></span></label><label data-option-id="qualified-legacy" data-option-label="Qualified legacy terms"><input type="radio" name="canonical-vocabulary" value="qualified-legacy"><span><b>Qualified legacy terms</b><span class="d">Keep qualified Orchestrator and Runner names across the existing source areas. Use Dossier wherever Workbench is an internal symbol.</span></span></label><div data-comment="Decision note"><textarea aria-label="Decision note" placeholder="Decision note (optional)" rows="2"></textarea></div></div><div class="decision" data-decision-id="api-assembly" data-decision-kind="single" data-decision-label="API assembly"><h3>API assembly</h3><p>How far should the API assembly rename go?</p><label data-option-id="compatible-publish" data-option-label="Canonical assembly with a compatibility publish (recommendation)"><input type="radio" name="api-assembly" value="compatible-publish" checked><span><b>Canonical assembly with a compatibility publish</b> <span class="badge accent">Recommended</span><span class="d">Publish separate complete StudioApi and legacy OrchestratorApi layouts from the same version. Enable canonical startup after mixed-version rehearsal.</span></span></label><label data-option-id="pin-legacy" data-option-label="Legacy assembly identity"><input type="radio" name="api-assembly" value="pin-legacy"><span><b>Legacy assembly identity</b><span class="d">Align source folders, namespaces and project names, and keep OrchestratorApi as the sole published API assembly name.</span></span></label><div data-comment="Decision note"><textarea aria-label="Decision note" placeholder="Decision note (optional)" rows="2"></textarea></div></div><div class="decision" data-decision-id="descriptor-rollout" data-decision-kind="single" data-decision-label="Dossier descriptor filename"><h3>Dossier descriptor filename</h3><p>When should repository authors write dossier.json?</p><label data-option-id="read-first" data-option-label="Read both names before switching writers (recommendation)"><input type="radio" name="descriptor-rollout" value="read-first" checked><span><b>Read both names before switching writers</b> <span class="badge accent">Recommended</span><span class="d">Keep workbench.json as the default until supported readers and rollback targets accept both. After the gate, allow dossier.json for new Dossiers.</span></span></label><label data-option-id="retain-workbench" data-option-label="Retain the current filename"><input type="radio" name="descriptor-rollout" value="retain-workbench"><span><b>Retain the current filename</b><span class="d">Use Dossier in source and compatible routes while workbench.json remains the sole descriptor filename.</span></span></label><div data-comment="Decision note"><textarea aria-label="Decision note" placeholder="Decision note (optional)" rows="2"></textarea></div></div>
+  </section>
+  <section id="implementation">
+    <h2>Card plan</h2>
+    <p class="section-lede">The baseline precedes the three source slices. Namespace and project work follow all three. Release, route and settings work can then proceed through their own verification gates.</p>
+
+<table class="cards">
+<caption>Cards to be created by Dossier promotion. The descriptor contains the briefs and scheduler dependencies.</caption>
+<thead><tr><th class="id" scope="col">ID</th><th scope="col">Card</th><th scope="col">Scope</th><th scope="col">Prerequisites</th><th scope="col">Acceptance</th></tr></thead>
+<tbody><tr><td class="id" id="card-baseline">C01</td><th scope="row">Pin the naming contracts</th><td><div>Capture the contracts that later rename cards must preserve. The baseline makes mixed-version failures visible before any name moves. This slice adds targeted fixtures and an inventory. Internal renames follow.</div></td><td><div>Independent</div></td><td><ul class="checks"><li>The inventory maps each contract to its owner and at least one consumer and specifies exact executable, DLL, deps and runtimeconfig names where applicable.</li><li>Focused checks on the baseline prove that old route payloads, representative old files, and release entry points are accepted before rename branches land.</li></ul></td></tr><tr><td class="id" id="card-run-names">C02</td><th scope="row">Name run execution and orchestration internals</th><td><div>Rename internal run and orchestration symbols to show their owners. Reserve Orchestrator for the Engine and Runner for the execution role. This slice covers code and feature folders within the existing projects. Namespace and assembly work follows.</div></td><td><div><a href="#card-baseline">C01</a></div></td><td><ul class="checks"><li>Build and guards pass, including TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests.</li><li>Focused review, chat and runner tests preserve stage outcomes, one-shot usage, session continuity, runtime prompt selection, task disposition and contract fixtures from Pin the naming contracts.</li></ul></td></tr><tr><td class="id" id="card-quota-names">C03</td><th scope="row">Name quota, budget and subscription internals</th><td><div>Name provider quota, workspace budgeting and distributed subscription monitoring in code. The names distinguish an external allowance, a Studio budget and a probe coordinator. This slice covers private symbols and directories. External settings aliases follow.</div></td><td><div><a href="#card-baseline">C01</a></div></td><td><ul class="checks"><li>Build and focused provider quota, WorkspaceQuotaAdmission and HostQuotaCoordinator checks pass.</li><li>Fixtures show the same admission result, budget audit and override history, probe lease expiry and Studio ingestion for the same readings.</li></ul></td></tr><tr><td class="id" id="card-dossier-names">C04</td><th scope="row">Name Dossier internals</th><td><div>Use Dossier in internal types and files that own repository documents. This makes catalogue, promotion and decisions use the product vocabulary. This slice preserves every serialized Workbench spelling. Route and descriptor compatibility follow.</div></td><td><div><a href="#card-baseline">C01</a></div></td><td><ul class="checks"><li>Catalogue discovery, decision confirm, linked-card promotion and dependency order, integration keys, review, and historical descriptors pass focused checks.</li><li>Frontend build and unit checks pass, and fixtures still resolve the same Dossier, references and chat sessions under old spellings.</li></ul></td></tr><tr><td class="id" id="card-namespaces">C05</td><th scope="row">Align namespaces with their owners</th><td><div>Align namespaces with code ownership after the internal files settle. Separate source-level naming from CLR assembly identity. This slice preserves protocol and deploy identities. Project renames follow.</div></td><td><div><a href="#card-run-names">C02</a>, <a href="#card-quota-names">C03</a>, <a href="#card-dossier-names">C04</a></div></td><td><ul class="checks"><li>Solution build and guards pass. Both monolith and standalone host load linked and embedded resources.</li><li>Focused compatibility fixtures still parse historical payloads and publish identical route, pipeline and event identities.</li></ul></td></tr><tr><td class="id" id="card-projects">C06</td><th scope="row">Align project and source directory names</th><td><div>Align source folders and project files with Studio API, Studio Setup and Agent Host. This removes old role names from build entry points. This slice pins published names explicitly. The Studio API binary change follows in a release slice.</div></td><td><div><a href="#card-namespaces">C05</a></div></td><td><ul class="checks"><li>A clean solution build, release build and locked restore succeed. Setup/runtime, container and Windows package probes still find the old published entry points.</li><li>Historical runtime-asset verification covers commits before and after the move. Agent Host enrollment, polling and setup install/upgrade still use the same release identities.</li></ul></td></tr><tr><td class="id" id="card-api-artifact">C07</td><th scope="row">Add the Studio API assembly and release entry point</th><td><div>Introduce StudioApi as the canonical API assembly with a coordinated release path. Older launchers still need their complete artifact set. This slice covers API binaries and launch discovery. Route and data migration remain separate.</div></td><td><div><a href="#card-projects">C06</a></div></td><td><ul class="checks"><li>For compatible publish, canonical and legacy package probes boot the same release and pass readiness, browser/worker smoke checks and checksum/signing checks.</li><li>Upgrade and rollback preserve service identity, data directory, ports and task continuity. Historical probes resolve the artifact set for the selected release.</li></ul></td></tr><tr><td class="id" id="card-dossier-routes">C08</td><th scope="row">Add Dossier route aliases</th><td><div>Expose Dossier terminology at catalogue and document-action entry points. Existing authoring routes already occupy part of that namespace. This slice serves both client generations through shared handlers. Descriptor migration follows separately.</div></td><td><div><a href="#card-projects">C06</a></div></td><td><ul class="checks"><li>Endpoint enumeration has no duplicate verb/path pair and both clients see equivalent results and authorization. A retry applies one mutation.</li><li>Focused backend checks and relevant Playwright checks exercise links and decision/promotion flow, with screenshots per the standard frontend verification rules.</li></ul></td></tr><tr><td class="id" id="card-assistant-routes">C09</td><th scope="row">Add Studio Assistant routes</th><td><div>Add Assistant paths for chat and Dossier contexts. Old context keys and deep links still need to reach their existing sessions. This slice adds transport aliases for the interactive surface. Run and engine protocols keep their current route names.</div></td><td><div><a href="#card-dossier-routes">C08</a></div></td><td><ul class="checks"><li>Legacy and canonical GET/POST tests prove the same global, project, task and Dossier behavior. Tests exercise restart and archive with an old encoded Dossier key and demonstrate a single session for both spellings.</li><li>Authorization and idempotency match across aliases. Focused frontend checks and relevant Playwright coverage confirm old links and the chat flow with screenshots per standard rules.</li></ul></td></tr><tr><td class="id" id="card-settings">C10</td><th scope="row">Add compatible settings names</th><td><div>Add qualified settings aliases for API profile, Dossier review intervals and quota TTLs. Existing installations and deployment scripts keep their values. This slice changes configuration binding through compatibility aliases. Stored names retain their own rollout.</div></td><td><div><a href="#card-projects">C06</a></div></td><td><ul class="checks"><li>Tests cover legacy-only, canonical-only, unset, malformed and conflicting inputs through JSON and environment providers. Studio probe and receipt/coordinator freshness use the correct setting.</li><li>A mixed-version rehearsal verifies that legacy values still work, canonical values follow precedence, and rollback reads the intended values from supported deployment settings.</li></ul></td></tr><tr><td class="id" id="card-descriptor">C11</td><th scope="row">Add a compatible Dossier descriptor filename</th><td><div>Allow dossier.json as a future repository descriptor name. Existing Dossiers, references and decision writes must survive upgrade and rollback. This slice updates every reader and keeps a single authoritative file per Dossier. Writer activation follows fleet and rollback verification.</div></td><td><div><a href="#card-assistant-routes">C09</a>, <a href="#card-settings">C10</a>, <a href="#card-api-artifact">C07</a></div></td><td><ul class="checks"><li>For the read-first option, both descriptor names discover one Dossier with the same ID, state, decisions and dependencies. Old-only repositories keep working and duplicate names produce a diagnostic without duplicate promotion.</li><li>For the read-first option, upgrade and rollback are rehearsed. A legacy writer never sees a repository with canonical-only descriptors while it is a supported rollback target. Tests prove default legacy writes until that gate passes.</li></ul></td></tr></tbody></table>
+  </section>
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation-log" data-document-section="implementation">
+    <h2>Implementation log</h2>
+    <p class="section-lede">Proposed slices are listed in the card plan. This log records delivered implementation.</p>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

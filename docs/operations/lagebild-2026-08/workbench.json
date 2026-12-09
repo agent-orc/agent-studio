@@ -5,6 +5,8 @@
   "summary": "Datierter Schnappschuss des Betriebs, ausserhalb des Zielbilds. Komponenten und ihre Standorte (lokales Backend 127.0.0.1:5031, Agent Studio [::1]:4011, Linux-Host agent-runner-01 mit Coding- und Review-Daemon, SSH-Rueckwaertstunnel mit Keeper als einzige Strecke, Auslagerung des Task-Servers als Zielbild), Stand der Ausfuehrungsschicht (engine=car produktiv, T1/T2 integriert, T3 auf develop mit pending-Badge, T4 geparkt), Lane-Verteilung der 81 Karten vom Morgen des 03.08. mit Human-Review als groesstem Posten, Host-Log-Befunde zu blockiertem Projekt-Claim und schwingender Review-Zulassung, sowie fuenf offene Grossthemen mit Kartenbezug. Verlinkt Nordstern, Zielbild-Dossier und Brechpunkt-Glossar; ersetzt den Nordstern ausdruecklich nicht.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "research",
+  "state": "outdated",
   "phase": "shaping",
   "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",

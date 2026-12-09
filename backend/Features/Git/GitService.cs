@@ -726,7 +726,7 @@ public record TaskHygieneContext(
 /// Thin wrapper around git CLI for the per-task Git view. Operates on the
 /// project's configured repository path, not on the job folder.
 /// </summary>
-public partial class GitService
+public partial class GitService : IApiBudgetedCache
 {
     private readonly ILogger<GitService> _logger;
     private readonly TaskScannerService _scanner;
@@ -771,6 +771,11 @@ public partial class GitService
         _projectSettings = projectSettings;
         _lockJanitor = lockJanitor;
         _studioCommitIdentity = StudioCommitIdentity.From(config);
+        var budgets = ApiCacheBudgets.From(config);
+        _shaRangeCache = new ByteBudgetLru<object>("git-sha-range", nameof(GitService), budgets.GitShaRangeBytes,
+            CacheEntrySize.Method, ShaRangeCacheLimit, budgets.GitShaRangeBytes / 8);
+        _headKeyedCache = new ByteBudgetLru<HeadKeyedEntry>("git-head-keyed", nameof(GitService),
+            budgets.GitHeadKeyedBytes, CacheEntrySize.Method, HeadKeyedCacheLimit, budgets.GitHeadKeyedBytes / 4);
         _runtimeAssetPublication = runtimeAssetPublication ?? new RuntimeAssetPublication(null, string.Empty,
             _ => throw new InvalidDataException("The deployed reader cohort is unavailable."), typeof(GitService).Assembly);
         // Give the ambient git-spawn telemetry a logger for out-of-scope
@@ -849,64 +854,33 @@ public partial class GitService
     // AGT-4744: the entries are whole diffs and file contents, so the count
     // alone did not bound the memory: 512 large diffs could pin gigabytes.
     // The cache also holds an estimated byte budget, and an answer larger
-    // than one entry's share is returned without being kept.
+    // than one entry's share (an eighth of the budget) is returned without
+    // being kept. AGT-4798: the size is estimated from the whole value
+    // (CacheEntrySize), so commit lists count their message bodies, and the
+    // budget is configurable (ApiCacheBudgets).
     private const int ShaRangeCacheLimit = 512;
-    internal const long ShaRangeCacheBudgetBytes = 64L * 1024 * 1024;
-    internal const long ShaRangeEntryMaxBytes = 8L * 1024 * 1024;
-    private readonly object _shaRangeLock = new();
-    private readonly LinkedList<string> _shaRangeOrder = new();
-    private readonly Dictionary<string, (LinkedListNode<string> Node, object Value, long Bytes)> _shaRangeCache = new(StringComparer.Ordinal);
-    private long _shaRangeBytes;
+    private readonly ByteBudgetLru<object> _shaRangeCache;
 
-    internal long ShaRangeCachedBytes { get { lock (_shaRangeLock) return _shaRangeBytes; } }
+    internal long ShaRangeCachedBytes => _shaRangeCache.Bytes;
+    internal long ShaRangeCacheBudgetBytes => _shaRangeCache.BudgetBytes;
+    internal long ShaRangeEntryMaxBytes => _shaRangeCache.MaxEntryBytes;
 
     internal bool TryGetShaRangeCached<T>(string key, out T value) where T : class
     {
-        lock (_shaRangeLock)
+        if (_shaRangeCache.TryGet(key, out var entry) && entry is T typed)
         {
-            if (_shaRangeCache.TryGetValue(key, out var entry) && entry.Value is T typed)
-            {
-                _shaRangeOrder.Remove(entry.Node);
-                _shaRangeOrder.AddLast(entry.Node);
-                value = typed;
-                return true;
-            }
+            value = typed;
+            return true;
         }
         value = null!;
         return false;
     }
 
     internal void StoreShaRangeCached(string key, object value)
-    {
-        var bytes = EstimatedCacheBytes(value);
-        lock (_shaRangeLock)
-        {
-            if (_shaRangeCache.Remove(key, out var existing))
-            {
-                _shaRangeOrder.Remove(existing.Node);
-                _shaRangeBytes -= existing.Bytes;
-            }
-            if (bytes > ShaRangeEntryMaxBytes) return;
-            var node = _shaRangeOrder.AddLast(key);
-            _shaRangeCache[key] = (node, value, bytes);
-            _shaRangeBytes += bytes;
-            while ((_shaRangeCache.Count > ShaRangeCacheLimit || _shaRangeBytes > ShaRangeCacheBudgetBytes)
-                   && _shaRangeOrder.First is { } first)
-            {
-                _shaRangeOrder.RemoveFirst();
-                if (_shaRangeCache.Remove(first.Value, out var evicted)) _shaRangeBytes -= evicted.Bytes;
-            }
-        }
-    }
+        => _shaRangeCache.Set(key, value, CacheEntrySize.Of(value));
 
-    /// <summary>Retained size estimate: UTF-16 text, or a per-item allowance for lists of commits and files.</summary>
-    internal static long EstimatedCacheBytes(object value) => value switch
-    {
-        string text => 32 + 2L * text.Length,
-        System.Collections.ICollection items => 64 + 256L * items.Count,
-        WikiDocGitInfo info => 64 + 256L * info.Commits.Count,
-        _ => 1024,
-    };
+    /// <inheritdoc />
+    public IEnumerable<ApiCacheReading> CacheReadings() => [_shaRangeCache.Reading(), _headKeyedCache.Reading()];
 
     // ---- HEAD-keyed git memoization (AGT-2013, shared primitive with AGT-2007) ----
     //
@@ -929,11 +903,16 @@ public partial class GitService
     private readonly object _wikiSnapshotLock = new();
     private readonly Dictionary<string, WikiBranchSnapshot> _wikiSnapshots = new(StringComparer.Ordinal);
 
+    // AGT-4798: the values are whole file indexes, commit windows and wiki
+    // payloads of any size, so the 256-entry count is joined by a byte budget.
+    // One entry may take a quarter of it; a larger answer is returned and
+    // computed again on the next call instead of displacing every other entry.
     private const int HeadKeyedCacheLimit = 256;
-    private readonly object _headKeyedLock = new();
-    private readonly LinkedList<string> _headKeyedOrder = new();
-    private readonly Dictionary<string, (LinkedListNode<string> Node, string Head, object Value)> _headKeyedCache =
-        new(StringComparer.Ordinal);
+    private readonly ByteBudgetLru<HeadKeyedEntry> _headKeyedCache;
+    private sealed record HeadKeyedEntry(string Head, object Value);
+
+    internal long HeadKeyedCachedBytes => _headKeyedCache.Bytes;
+    internal long HeadKeyedCacheBudgetBytes => _headKeyedCache.BudgetBytes;
 
     /// <summary>
     /// HEAD sha at <paramref name="root"/>, cached for ~2s so a burst of wiki
@@ -1153,34 +1132,13 @@ public partial class GitService
         var head = GetHeadShaCached(root);
         if (head == null) return compute();
 
-        lock (_headKeyedLock)
-        {
-            if (_headKeyedCache.TryGetValue(logicalKey, out var e) && e.Head == head && e.Value is T hit)
-            {
-                _headKeyedOrder.Remove(e.Node);
-                _headKeyedOrder.AddLast(e.Node);
-                return hit;
-            }
-        }
+        if (_headKeyedCache.TryGet(logicalKey, out var e) && e.Head == head && e.Value is T hit)
+            return hit;
 
         var value = compute();
         if (value == null) return value;
 
-        lock (_headKeyedLock)
-        {
-            if (_headKeyedCache.TryGetValue(logicalKey, out var existing))
-            {
-                _headKeyedOrder.Remove(existing.Node);
-                _headKeyedCache.Remove(logicalKey);
-            }
-            var node = _headKeyedOrder.AddLast(logicalKey);
-            _headKeyedCache[logicalKey] = (node, head, value);
-            while (_headKeyedCache.Count > HeadKeyedCacheLimit && _headKeyedOrder.First is { } first)
-            {
-                _headKeyedOrder.RemoveFirst();
-                _headKeyedCache.Remove(first.Value);
-            }
-        }
+        _headKeyedCache.Set(logicalKey, new HeadKeyedEntry(head, value), CacheEntrySize.Of(value));
         return value;
     }
 
@@ -1204,11 +1162,7 @@ public partial class GitService
     internal void InvalidateHeadKeyedCaches()
     {
         _headShaCache.Clear();
-        lock (_headKeyedLock)
-        {
-            _headKeyedCache.Clear();
-            _headKeyedOrder.Clear();
-        }
+        _headKeyedCache.Clear();
     }
 
     /// <summary>
@@ -8216,58 +8170,6 @@ public partial class GitService
     }
 
     /// <summary>
-    /// Checks the <paramref name="branch"/> out into the worktree at
-    /// <paramref name="worktreePath"/>, creating it off <paramref name="baseRef"/>
-    /// when it does not exist yet. <c>--force</c> is used so a pooled worktree that
-    /// still carries the previous occupant's (already committed / integrated) HEAD
-    /// switches cleanly. This is the "checkout" half of the recycling-pool pre-step
-    /// (Slice A): an existing <c>task/&lt;id&gt;</c> branch is reused with its
-    /// commits (resume), a new one is cut fresh off the integration branch.
-    /// </summary>
-    public GitWorktreeResult CheckoutTaskBranch(string worktreePath, string branch, string baseRef)
-    {
-        if (string.IsNullOrWhiteSpace(worktreePath) || !Directory.Exists(worktreePath))
-            return new GitWorktreeResult(false, null, "Worktree path does not exist.");
-        if (!IsLikelyBranchName(branch))
-            return new GitWorktreeResult(false, null, $"Invalid branch name '{branch}'.");
-        if (!IsLikelyBranchName(baseRef))
-            return new GitWorktreeResult(false, null, $"Invalid base ref '{baseRef}'.");
-
-        var exists = RunGitArgs(worktreePath, "rev-parse", "--verify", "--quiet", $"refs/heads/{branch}").Code == 0;
-        var (_, err, code) = exists
-            ? RunGitArgs(worktreePath, "checkout", "--force", branch)
-            : RunGitArgs(worktreePath, "checkout", "--force", "-b", branch, baseRef);
-        if (code != 0)
-        {
-            _logger.LogWarning("Checkout of {Branch} (base {Base}) at {Path} failed: {Error}", branch, baseRef, worktreePath, err.Trim());
-            return new GitWorktreeResult(false, worktreePath, err.Trim());
-        }
-        return new GitWorktreeResult(true, worktreePath, null);
-    }
-
-    /// <summary>
-    /// Detaches HEAD in the worktree at <paramref name="worktreePath"/>
-    /// (<c>git checkout --detach</c>), freeing whatever branch it had checked out
-    /// so another pooled worktree can claim that branch. Used by the recycling
-    /// pool to release a <c>task/&lt;id&gt;</c> branch left checked out in an idle
-    /// slot before checking it out into the acquired slot (git forbids the same
-    /// branch in two live worktrees).
-    /// </summary>
-    public GitWorktreeResult DetachHead(string worktreePath)
-    {
-        if (string.IsNullOrWhiteSpace(worktreePath) || !Directory.Exists(worktreePath))
-            return new GitWorktreeResult(false, null, "Worktree path does not exist.");
-
-        var (_, err, code) = RunGitArgs(worktreePath, "checkout", "--detach");
-        if (code != 0)
-        {
-            _logger.LogWarning("Detach HEAD at {Path} failed: {Error}", worktreePath, err.Trim());
-            return new GitWorktreeResult(false, worktreePath, err.Trim());
-        }
-        return new GitWorktreeResult(true, worktreePath, null);
-    }
-
-    /// <summary>
     /// Aborts a merge or rebase a previous, interrupted integration left behind
     /// in <paramref name="worktreePath"/>. Preparing the Studio-owned
     /// integration worktree calls this first, so a crashed integration cannot
@@ -9839,27 +9741,6 @@ public partial class GitService
     private static string NormalizeRel(string? rel) =>
         string.IsNullOrWhiteSpace(rel) ? "" : rel.Replace('\\', '/').Trim().TrimStart('/');
 
-    /// <summary>
-    /// Counts commits in the SHA range without deserialising any
-    /// metadata. Cheap enough for the per-job kanban aggregate path
-    /// (one process per non-trivial range). Returns 0 when the range is
-    /// empty, the SHAs are missing, or the repo is unavailable.
-    /// </summary>
-    public int CountCommitsInShaRange(string jobId, string? watchPath, string? beforeSha, string? afterSha)
-    {
-        if (string.IsNullOrWhiteSpace(beforeSha) || string.IsNullOrWhiteSpace(afterSha)) return 0;
-        if (string.Equals(beforeSha, afterSha, StringComparison.OrdinalIgnoreCase)) return 0;
-        if (!IsLikelyShaOrRef(beforeSha!) || !IsLikelyShaOrRef(afterSha!)) return 0;
-        var configured = ResolveRepoRoot(jobId, watchPath);
-        if (configured == null) return 0;
-        var root = ResolveGitToplevel(configured);
-        if (root == null) return 0;
-
-        var (output, _, code) = RunGit(root, $"rev-list --no-merges --count {beforeSha}..{afterSha}");
-        if (code != 0) return 0;
-        return int.TryParse(output.Trim(), out var n) ? n : 0;
-    }
-
     private static (int Files, int Added, int Removed) ParseShortstat(string? line)
     {
         if (string.IsNullOrWhiteSpace(line)) return (0, 0, 0);
@@ -10459,14 +10340,8 @@ public partial class GitService
     /// semantic-version order, or null when the package has never been tagged
     /// (the "first publish pending" case). One <c>git tag</c> spawn. Returns the
     /// raw tag name including the leading <c>v</c> (e.g. <c>v0.3.1</c>); callers
-    /// strip the prefix for display. Read-only; empty/failure yields null.
+    /// strip the prefix for display. Returns false if the tag lookup fails.
     /// </summary>
-    public string? GetLatestVersionTag(string repoRoot)
-    {
-        TryGetLatestVersionTag(repoRoot, out var tag);
-        return tag;
-    }
-
     internal bool TryGetLatestVersionTag(string repoRoot, out string? tag)
     {
         tag = null;
@@ -10537,28 +10412,8 @@ public partial class GitService
     /// to this target?" by set-membership without any per-task git spawn. Scope is
     /// expressed as git pathspecs: <paramref name="includePrefixes"/> (empty =
     /// whole tree) and <paramref name="excludePrefixes"/> (git <c>:(exclude)</c>
-    /// magic). Ref and path arguments are validated so a crafted value yields an
-    /// empty list rather than a smuggled flag. Read-only; one spawn.
+    /// magic). Returns false if validation or the Git query fails.
     /// </summary>
-    public List<GitCommitInfo> GetMainlineCommitsForScope(
-        string repoRoot,
-        string branch,
-        IReadOnlyList<string> includePrefixes,
-        IReadOnlyList<string> excludePrefixes,
-        string? sinceRef = null,
-        string? sinceDateIso = null)
-    {
-        TryGetMainlineCommitsForScope(
-            repoRoot,
-            branch,
-            includePrefixes,
-            excludePrefixes,
-            out var commits,
-            sinceRef,
-            sinceDateIso);
-        return commits;
-    }
-
     internal bool TryGetMainlineCommitsForScope(
         string repoRoot,
         string branch,

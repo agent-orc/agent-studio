@@ -23,6 +23,7 @@ const CATALOGUE = {
       workbench: {
         id: 'decision-cards', key: 'AGT-W54', title: 'Decision cards', summary: '',
         status: 'decision-pending', phase: 'decision-ready',
+        state: 'proposed', stateLabel: 'Proposed', column: 'proposed',
         updatedAtUtc: '2026-09-01T00:00:00Z',
         entryPath: 'docs/operations/decision-cards/index.html',
         valid: true, error: null, sourceTaskKeys: ['AGT-2795'],
@@ -33,6 +34,7 @@ const CATALOGUE = {
       workbench: {
         id: 'quota-probe', key: 'AGT-W60', title: 'Quota probe', summary: '',
         status: 'decided', phase: null, updatedAtUtc: '2026-09-02T00:00:00Z',
+        state: 'in-delivery', stateLabel: 'In delivery', column: 'in-delivery',
         entryPath: 'docs/quality/quota-probe/index.html',
         valid: true, error: null, sourceTaskKeys: [],
       },
@@ -77,7 +79,7 @@ test('a Dossier named by key, path, or descriptor renders as one chip', async ({
   await expect(chips).toHaveCount(3);
   await expect(chips.first()).toContainText('AGT-W54');
   await expect(chips.first()).toContainText('Decision cards');
-  await expect(chips.first()).toContainText('Decision pending');
+  await expect(chips.first()).toContainText('Proposed');
 
   // Unknown paths and a code sample keep their plain rendering.
   await expect(page.locator('code', { hasText: 'not-a-dossier' })).toBeVisible();

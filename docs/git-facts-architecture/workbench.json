@@ -5,6 +5,8 @@
   "summary": "Decision-ready architecture for Git facts in Agent Studio, revised from delivery 997208e00 on develop 029e1cdb5. The inventory covers card reads including delivery claims, file-root probes, project integration and Wiki history, with named adjacent route exclusions. AGT-3086 removed result-history request walks and AGT-3088 pinned board reads to published index generations. The recommendation is a generation-keyed SQLite fact store with one writer per repository, first on the backend and then on the runner host. S1 freezes route-keyed GET exceptions and performance budgets. S2 owns the store schema; S3 and S4 extend it, while S5 persists the slim board for cold start. Eight slices target list and required card-detail handlers under 200 ms with zero request Git after S3 to S5. Other GET owners must remove their manifest debt before universal zero-Git completion.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-07T12:00:00Z",
