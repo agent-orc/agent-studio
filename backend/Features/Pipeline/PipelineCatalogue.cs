@@ -264,7 +264,7 @@ public static class PipelineCatalogue
     /// <summary>
     /// Post-step that runs <c>npx stylelint</c> over the frontend SCSS tree
     /// after the agent run finishes. Verdict drives the
-    /// <see cref="AgentStudio.Pipeline.LintScssRunner"/> mode
+    /// <see cref="AgentStudio.Gates.LintScssRunner"/> mode
     /// (off/warn/fail) and may trigger a reissue back to <c>2-ready</c>
     /// when configured to fail. See ASS-563.
     /// </summary>

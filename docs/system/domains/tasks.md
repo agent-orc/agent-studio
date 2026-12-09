@@ -2394,6 +2394,8 @@ scheduling (PT-3) read these records.
   current catalogue revision plus the fork's own changes, or moves a live
   catalogue activation to the current revision; adopting into a live
   activation needs a step-up. Refusals answer `{ error, message }`.
+  An operator token or session uses the separate [persona change request](../contracts/operator-api.md#list-and-change-workspace-personas)
+  route and applies the change only after the Owner approves that exact request.
 - **Steering build mandate (GP-D8 B).** Team lists Steering as inactive until
   an Owner activates it. Configure one target per workspace in the backend
   configuration under `Steering:Workspaces:<workspaceId>` with `ProjectId`,
@@ -2580,6 +2582,17 @@ scheduling (PT-3) read these records.
   an Owner and fresh step-up, validates focus weights at 100 and A2 only for
   managers, and creates a new activation revision without changing the
   allowance. The Sheet tab states each attribute's effect.
+  The request may set `attributes.modelCategory` to an exact Token Economy
+  tier from `GET /api/model-selection`. The activation override takes priority
+  over the descriptor's optional `model.capabilityClass`, followed by the
+  central persona category. Omitting `modelCategory` preserves an existing
+  override. A category-only edit preserves the other attributes. Send
+  `resetModelCategory: true` alongside `attributes` to remove it
+  and resume descriptor or central inheritance. An unknown tier or a
+  simultaneous set and reset returns `invalid-persona-attributes` before
+  consuming the step-up. Stored descriptors and forks with legacy `balanced`
+  or `frontier` values migrate on load to `Balanced` or `Frontier`, with their
+  activation revisions, grant identities and historical events preserved.
   `GET .../personas/{personaId}/sheet` projects 30-day, lifetime and
   activation-revision records from persona items, occurrence receipts and
   reports. Rates include denominators and hide below five decided items;

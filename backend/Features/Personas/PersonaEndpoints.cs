@@ -29,6 +29,7 @@ public static class PersonaEndpoints
         var personas = app.MapGroup("/api/workspaces/{id}/personas");
         PersonaManagerEndpoints.Map(personas);
         OperatorBriefEndpoints.Map(personas);
+        PersonaOperatorEndpoints.Map(personas);
 
         personas.MapGet("/items", (string id, PersonaItemStore items) => Results.Ok(items.List(id)))
             .RequirePermission(IamPermissions.WorkspaceRead);
@@ -153,7 +154,7 @@ public static class PersonaEndpoints
             var lease = await occurrences.ClaimAsync(request, time.GetUtcNow().UtcDateTime, ct);
             if (lease is null) return Results.NoContent();
             var usageGrant = context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal
-                ? modelCalls.Grant(request.RunnerId, lease.Host ?? request.RunnerId, "claude", lease.Model,
+                ? modelCalls.Grant(request.RunnerId, lease.Host ?? request.RunnerId, lease.CliType!, lease.Model,
                     lease.Thinking, new("persona", lease.WorkspaceId, lease.Project, null, lease.Key,
                         ManifestId: lease.RoleId, ManifestRevision: lease.DescriptorRevision,
                         Persona: lease.PersonaId, Mode: lease.ModelMode), lease.Prompt)

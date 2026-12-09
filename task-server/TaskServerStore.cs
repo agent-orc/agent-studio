@@ -882,6 +882,8 @@ public sealed partial class TaskServerStore
                     """, ct, transaction,
                     ("$task", updated.TaskId),
                     ("$delta", JsonSerializer.Serialize(request.MechanicalDelta)));
+            if (existing.State != updated.State || request.MechanicalDelta is not null)
+                await ClearCodingPreparationFailuresAsync(connection, transaction, updated.TaskId, ct);
             if (existing.State == "5e-escalated" && updated.State == "2-ready")
                 await ExecuteAsync(connection,
                     "DELETE FROM runner_infrastructure_failures WHERE task_id = $task;",
@@ -2124,7 +2126,9 @@ public sealed partial class TaskServerStore
             ValidateLeaseReference(lease, request.RunnerId, request.InstanceId, request.LeaseId, request.Fence);
             var definitionRefusal = ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(request.Outcome);
             var cardDefinitionRefusal = ProjectDefinitionCompatibilityPolicy.ParksCardDefinitionRelease(request.Outcome);
-            if ((definitionRefusal || cardDefinitionRefusal) && lease.Status == "released"
+            var repositoryPreparationFailure = request.Outcome == CodingPreparationFailure.ReleaseOutcome
+                && CodingPreparationFailure.IsPreparationFailure(request.Detail);
+            if ((definitionRefusal || cardDefinitionRefusal || repositoryPreparationFailure) && lease.Status == "released"
                 && string.Equals((string?)await ScalarAsync(connection,
                     "SELECT status FROM runs WHERE id = $run;", ct, transaction, ("$run", runId)),
                     request.Outcome, StringComparison.Ordinal))
@@ -2149,7 +2153,7 @@ public sealed partial class TaskServerStore
                 ("$task", lease.TaskId)), CultureInfo.InvariantCulture), "3-progress", StringComparison.Ordinal);
             var typedInfrastructureFailure = request.Outcome is
                 "runner-environment-preparation-failed" or "runner-salvage-failed" or "runner-results-handling-failed";
-            var infrastructureFailure = typedInfrastructureFailure && taskInProgress;
+            var infrastructureFailure = typedInfrastructureFailure && taskInProgress && !repositoryPreparationFailure;
             var continuationBaseUnavailable = taskInProgress
                 && ContinuationBaseReasons.IsUnavailable(request.Outcome);
             var incompatibleDefinition = taskInProgress && definitionRefusal;
@@ -2160,10 +2164,14 @@ public sealed partial class TaskServerStore
             if (diagnostic.Length > 1000) diagnostic = diagnostic[..1000];
             var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
                 $"{request.Outcome}:{diagnostic}".ToLowerInvariant())))[..16].ToLowerInvariant();
-            var host = Convert.ToString(await ScalarAsync(connection,
-                "SELECT host_id FROM runners WHERE id = $runner;", ct, transaction,
-                ("$runner", request.RunnerId)), CultureInfo.InvariantCulture)
+            var host = (string?)await ScalarAsync(connection,
+                """
+                SELECT COALESCE(coding_host_id, (SELECT host_id FROM runners WHERE id = $runner))
+                  FROM runs WHERE id = $run;
+                """, ct, transaction, ("$runner", request.RunnerId), ("$run", runId))
                 ?? request.RunnerId;
+            if (taskInProgress && repositoryPreparationFailure)
+                await RecordCodingPreparationFailureAsync(connection, transaction, lease, host, diagnostic, ct);
             var attempts = 0;
             if (infrastructureFailure)
             {
@@ -2734,6 +2742,7 @@ public sealed partial class TaskServerStore
                         result_ref = excluded.result_ref,
                         result_sha = excluded.result_sha,
                         reason = excluded.reason;
+                    DELETE FROM coding_preparation_failures WHERE task_id = $task;
                     """, ct, transaction,
                     ("$task", lease.TaskId), ("$run", runId),
                     ("$ref", request.SalvageBranch), ("$sha", request.SalvageCommitSha));
@@ -4162,6 +4171,14 @@ public sealed partial class TaskServerStore
                 reason TEXT NOT NULL,
                 observed_at TEXT NOT NULL,
                 PRIMARY KEY(project_id, runner_id)
+            );
+            CREATE TABLE IF NOT EXISTS coding_preparation_failures(
+                task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                host_id TEXT NOT NULL,
+                attempts INTEGER NOT NULL,
+                last_error TEXT NOT NULL,
+                retry_at TEXT,
+                PRIMARY KEY(task_id, host_id)
             );
             CREATE TABLE IF NOT EXISTS runner_infrastructure_failures(
                 task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,

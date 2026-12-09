@@ -1031,7 +1031,7 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
         Assert.True(harness.Authority.SettleReview(new SettleReviewAttemptRequest(
             new AttemptWriteReference(claimed.AttemptId, claimed.LastFence, claimed.AuthorityEpoch, "settle-" + slug),
             sha, outcome)).Accepted);
-        AgentStudio.Pipeline.ReviewSubjectStore.Write(job.FolderPath, new AgentStudio.Pipeline.ReviewSubjectRecord
+        AgentStudio.Review.ReviewSubjectStore.Write(job.FolderPath, new AgentStudio.Review.ReviewSubjectRecord
         {
             TaskKey = taskKey,
             RunAttemptId = run.AttemptId,

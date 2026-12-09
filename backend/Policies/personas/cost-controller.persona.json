@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "cost-controller",
-  "revision": "2026.11.1",
+  "revision": "2026.12.1",
   "title": "Cost controller",
   "aspect": "cost",
   "kind": "persona",
@@ -35,7 +35,6 @@
     "persona.report.publish"
   ],
   "model": {
-    "capabilityClass": "balanced",
     "thinking": "low"
   },
   "cadence": {

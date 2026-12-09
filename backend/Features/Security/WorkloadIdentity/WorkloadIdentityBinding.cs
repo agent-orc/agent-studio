@@ -22,7 +22,7 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
             "host" => BindHost(runner),
             SecretWorkload.TaskRun => BindRun(runner, workload, review: false),
             "review-attempt" => BindRun(runner, workload, review: true),
-            SecretWorkload.DeployJob => BindDeploy(runner, workload),
+            SecretWorkload.DeployJob => BindDeploy(runner, workload.Project, workload.JobId, workload.LeaseToken, out _),
             _ => (null, "workload-invalid")
         };
 
@@ -62,13 +62,14 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
                 { AttemptId = review.AttemptId, Card = card.Key ?? review.TaskKey };
     }
 
-    private (WorkloadIdentityFacts?, string?) BindDeploy(RunnerPrincipal runner, IdentityWorkloadRequest workload)
+    internal (WorkloadIdentityFacts?, string?) BindDeploy(RunnerPrincipal runner, string? projectName,
+        string? jobId, string? leaseToken, out DeployJob? claimedJob)
     {
-        if (string.IsNullOrWhiteSpace(workload.Project) || string.IsNullOrWhiteSpace(workload.JobId)
-            || string.IsNullOrWhiteSpace(workload.LeaseToken))
+        claimedJob = null;
+        if (string.IsNullOrWhiteSpace(projectName) || string.IsNullOrWhiteSpace(jobId) || string.IsNullOrWhiteSpace(leaseToken))
             return (null, "workload-invalid");
 
-        var job = environments.FindClaimedJob(workload.Project, workload.JobId, workload.LeaseToken);
+        var job = environments.FindClaimedJob(projectName, jobId, leaseToken);
         var decision = SecretWorkloadBinding.AuthorizeDeployLease(runner, job?.HostId, security.DeployHostRunnerId(job?.HostId));
         if (!decision.Allowed || job is null) return (null, decision.Code);
         if (!RunnerProjectBinding.Allows(runner, job.Project, projects)) return (null, "runner-project-denied");
@@ -95,6 +96,7 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
         // Missing or unknown legacy kinds fail closed. FindClaimedJob recovers the kind from the queue.
         var needsApproval = job.EnvironmentKind is not ("stage" or EnvironmentKinds.Staging or EnvironmentKinds.Preview or EnvironmentKinds.Other)
             || record?.NeedsApproval is true;
+        claimedJob = job;
         return (facts, needsApproval && approval is null ? "production-approval-required" : null);
     }
 

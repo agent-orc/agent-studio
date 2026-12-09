@@ -6,7 +6,7 @@ namespace AgentRunner;
 public sealed record PersonaLeaseWire(string Key, string ClaimToken, string WorkspaceId,
     string PersonaId, string RoleId, string Prompt, string Model, string Thinking,
     int TimeoutSeconds, int MaxInputTokens, int MaxOutputTokens, bool Investigation,
-    string? SessionId, IReadOnlyList<string>? RepositoryPaths, bool EvidenceOnly = false, string? UsageGrant = null);
+    string? SessionId, IReadOnlyList<string>? RepositoryPaths, bool EvidenceOnly = false, string? UsageGrant = null, string? CliType = null);
 public sealed record PersonaLeaseCompletionWire(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error, long CacheReadTokens = 0, long CacheWriteTokens = 0, bool? UsageMetered = null);
@@ -42,7 +42,8 @@ internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient
     {
         var directory = Path.Combine(Path.GetTempPath(), "agent-persona", lease.ClaimToken);
         Directory.CreateDirectory(directory);
-        using var capture = ClaimedInvocationCapture.Create(options, lease.UsageGrant, "claude", log);
+        var cli = lease.CliType ?? PersonaLeaseProtocol.LegacyProvider;
+        using var capture = ClaimedInvocationCapture.Create(options, lease.UsageGrant, cli, log);
         var completion = new PersonaLeaseCompletionWire(options.RunnerId, lease.WorkspaceId,
             lease.Key, lease.ClaimToken, false, null, 0, 0, lease.Model, "persona-call-failed");
         try
@@ -54,10 +55,10 @@ internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient
                 Math.Max(1, lease.TimeoutSeconds));
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
             timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
-            // The bounded one-shot runner starts Claude with no tools, strict
-            // empty MCP configuration and stripped runner credentials.
-            var request = new OneShotJobRequest("claude", lease.Model, lease.Prompt,
-                lease.Thinking, seconds, 65_536, ClaudeMaxOutputTokens: lease.EvidenceOnly ? lease.MaxOutputTokens : null);
+            if (!PersonaLeaseProtocol.Supports(cli, providerAware: true))
+                throw new InvalidDataException("persona-provider-unsupported");
+            var request = new OneShotJobRequest(cli, lease.Model, lease.Prompt, lease.Thinking, seconds, 65_536,
+                ClaudeMaxOutputTokens: lease.EvidenceOnly ? lease.MaxOutputTokens : null);
             var readOnlyTools = lease.Investigation && !lease.EvidenceOnly;
             var workingDirectory = readOnlyTools
                 ? await PrepareInvestigationAsync(lease.RepositoryPaths ?? [], directory, timeout.Token)
@@ -67,8 +68,7 @@ internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient
                     readOnlyTools: readOnlyTools, personaIsolation: true,
                     onStarted: capture is null ? null : capture.Started,
                     observeStdout: capture is null ? null : capture.Observe);
-            var parsed = RemoteProjectChatRunner.ParseClaude(process, lease.Model,
-                boundedOutput: lease.EvidenceOnly, requireMeter: lease.EvidenceOnly);
+            var parsed = OneShotJobAdmission.ParseBoundedTurn(request, process, lease.EvidenceOnly);
             completion = completion with { Success = parsed.Success, Response = parsed.ReplyText,
                 InputTokens = parsed.TokenUsage?.InputTokens ?? 0,
                 OutputTokens = parsed.TokenUsage?.OutputTokens ?? 0,

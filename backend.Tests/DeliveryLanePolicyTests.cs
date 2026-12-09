@@ -185,8 +185,8 @@ public sealed class DeliveryLanePolicyTests
         try
         {
             var resultSha = new string('a', 40);
-            AgentStudio.Pipeline.ReviewSubjectStore.Write(folder,
-                new AgentStudio.Pipeline.ReviewSubjectRecord
+            AgentStudio.Review.ReviewSubjectStore.Write(folder,
+                new AgentStudio.Review.ReviewSubjectRecord
                 {
                     TaskKey = "REC-1", RunAttemptId = "epoch-1", AttemptChainId = "chain-1",
                     ResultSha = resultSha,

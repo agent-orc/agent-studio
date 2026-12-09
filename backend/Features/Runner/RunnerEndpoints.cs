@@ -345,7 +345,7 @@ public static class RunnerEndpoints
         // continuable state, routes the new direction through the existing
         // Continue path so the override actually takes effect on the agent.
         runnerGroup.MapPost("/{projectName}/orchestrator-log/override",
-            async (string projectName, OrchestratorOverrideRequest req, TaskScannerService scanner, OrchestratorLog log, TaskRunnerService runner, AgentStudio.Pipeline.BatchIsolationGuard isolation, CancellationToken ct) =>
+            async (string projectName, OrchestratorOverrideRequest req, TaskScannerService scanner, OrchestratorLog log, TaskRunnerService runner, AgentStudio.Gates.BatchIsolationGuard isolation, CancellationToken ct) =>
             {
                 if (string.IsNullOrWhiteSpace(req?.NewDirection))
                     return Results.BadRequest(new { error = "newDirection is required" });
@@ -357,7 +357,7 @@ public static class RunnerEndpoints
                 if (!string.IsNullOrWhiteSpace(req.JobId)
                     && scanner.FindJob(req.JobId, watchEntry.Path) is { } steered
                     && isolation.Find(steered) is { } isolating)
-                    return Results.Json(AgentStudio.Pipeline.BatchIsolationGuardPolicy.Body(isolating),
+                    return Results.Json(AgentStudio.Gates.BatchIsolationGuardPolicy.Body(isolating),
                         statusCode: StatusCodes.Status409Conflict);
 
                 // Always record the intervention in the feed, regardless of

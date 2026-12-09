@@ -1,3 +1,4 @@
+using System.Globalization;
 using AgentStudio.Pipeline;
 using AgentStudio.Projects;
 using AgentStudio.Shared;
@@ -22,7 +23,8 @@ public sealed record ModelSelectionCall(
     string? DecisionKey = null,
     bool RecordEveryCall = true,
     bool Preview = false,
-    Func<string?, QuotaSnapshot?>? SnapshotOverride = null)
+    Func<string?, QuotaSnapshot?>? SnapshotOverride = null,
+    string? PersonaCategory = null)
 {
     /// <summary>The selection call behind a legacy admission request (adapter until MS-6).</summary>
     public static ModelSelectionCall FromAdmission(QuotaAdmissionRequest request)
@@ -64,6 +66,7 @@ public sealed record ModelSelectionCall(
 /// <summary>The shared planner result and its legacy admission view, which the existing launch code applies.</summary>
 public sealed record ModelSelectionDecision(SelectionResult Result, QuotaAdmissionPlan Admission)
 {
+    public PersonaRouteEvidence? PersonaRouting { get; init; }
     public SelectionPinMode PinMode { get; init; }
     public bool HasContinuation { get; init; }
     public string? QuotaSubscriptionKey { get; init; }
@@ -154,14 +157,56 @@ public sealed class ModelSelectionService : IModelSelectionService
     public bool IsOperatorSwitchActive(string? cliType)
         => _preference?.Get(cliType ?? CliTypes.Claude).Active == true;
 
+    private ModelSelectionDecision SelectPersona(ModelSelectionCall call, SelectionRequest request, SelectionFacts facts,
+        ConsumerModelPolicy? policy, ProviderPreference? preference)
+    {
+        var category = call.PersonaCategory ?? policy?.Category ?? PersonaModelCategory.Default;
+        var thinking = request.Pins.ThinkingLevel ?? PersonaModelCategory.DefaultThinking;
+        var preferred = preference is not null
+            && ProviderPreferencePolicy.EndReason(preference, _timeProvider.GetUtcNow(),
+                facts.SnapshotFor(preference.Provider)) is null
+            ? preference.Provider : null;
+        // The category ranking owns the alternatives. The existing planner admits each
+        // exact candidate against provider health, host acceptance, and model quota.
+        facts = facts with { Routing = null, OperatorSwitch = null, ActiveSwitch = null, ConfiguredFallbacks = null };
+        foreach (var candidate in PersonaModelCategory.Rank(category, thinking, facts.NowUtc, _pricing, preferred))
+        {
+            var route = candidate.Route;
+            var snapshot = facts.SnapshotFor(route.CliType);
+            var modelQuota = SelectionQuotaMath.ForModel(snapshot, route.Model);
+            if (modelQuota?.Windows.Any(window => window.UsedPct is not null
+                    && (window.ResetAt is null || window.ResetAt > facts.NowUtc)) != true
+                || facts.HostAccepts?.Invoke(route.CliType, route.Model) != true)
+                continue;
+            var plan = ModelSelectionPlanner.Plan(request with { Pins = new(route.CliType, route.Model, thinking) }, facts);
+            if (!plan.ShouldLaunch || plan.Route != route) continue;
+
+            var release = candidate.ReleaseDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "unknown";
+            var price = candidate.PricePerMillion!.Value.ToString(CultureInfo.InvariantCulture);
+            var reason = $"Token Economy tier {category}. Newest eligible release ({release}), then lowest list price "
+                + $"({price} USD for 1M input plus 1M output tokens at {thinking} thinking).";
+            var result = plan with { Rule = "persona-category", Reason = reason };
+            return new(result, QuotaAdmissionPlan.From(result))
+            {
+                PersonaRouting = new(category, candidate.ReleaseDate, candidate.PricePerMillion, reason),
+            };
+        }
+
+        var unassigned = new SelectionRoute("", null, thinking);
+        var wait = new SelectionResult
+        {
+            Outcome = SelectionOutcome.Wait, Primary = unassigned, Route = unassigned, Rule = "persona-category",
+            Reason = $"No priced model in Token Economy tier {category} supports {thinking} thinking and has both host acceptance and quota.",
+        };
+        return new(wait, QuotaAdmissionPlan.From(wait)) { PersonaRouting = new(category, null, null, wait.Reason) };
+    }
+
     public ModelSelectionDecision Select(ModelSelectionCall call)
     {
         ArgumentNullException.ThrowIfNull(call);
         var request = call.Request;
         if (request.PipelineType is null && request.TaskMode is not null)
             request = request with { PipelineType = PipelineTypes.Resolve(request.TaskType, request.TaskMode) };
-        if (request.Consumer == SelectionConsumers.Persona)
-            request = request with { Required = request.Required with { SameClassOnly = true } };
         var project = string.IsNullOrWhiteSpace(request.Project)
             ? null
             : _projectSettings.Get(request.Project);
@@ -185,13 +230,14 @@ public sealed class ModelSelectionService : IModelSelectionService
             ? "one-shot" : request.Consumer;
         var workspacePolicy = _policy?.Get();
         var consumerPolicy = workspacePolicy?.Consumers.GetValueOrDefault(consumer);
-        var projectOverride = project?.ModelSelectionOverrides?.GetValueOrDefault(consumer);
+        var persona = consumer == SelectionConsumers.Persona;
+        var projectOverride = persona ? null : project?.ModelSelectionOverrides?.GetValueOrDefault(consumer);
         projectOverride = projectOverride?.ByPipelineType?.GetValueOrDefault(
             request.PipelineType ?? PipelineTypes.Task) ?? projectOverride;
         if (request.StepId is not null)
             projectOverride = projectOverride?.ByStep?.GetValueOrDefault(request.StepId) ?? projectOverride;
         var preferred = projectOverride?.Primary ?? consumerPolicy?.Primary?.ToSelectionRoute();
-        if (!request.IsExplicitPin && preferred is not null)
+        if (!persona && !request.IsExplicitPin && preferred is not null)
             request = request with { Pins = new SelectionPins(preferred.CliType, preferred.Model,
                 preferred.ThinkingLevel, request.Pins.Mode) };
         if (projectOverride?.PinMode == "hard")
@@ -276,6 +322,9 @@ public sealed class ModelSelectionService : IModelSelectionService
                 : _pricing?.Estimate(model, 0, 0, 0, 0).PriceBasis is { } price
                     ? price.InputPerMillion + price.OutputPerMillion : null,
         };
+
+        if (persona)
+            return SelectPersona(call, request, facts, consumerPolicy, workspacePolicy?.ProviderPreference);
 
         // AGT-4746: a provider preference moves a fresh coding selection to its equivalent on the
         // preferred provider, as the operator switch does for this one call. Without a usable

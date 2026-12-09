@@ -77,16 +77,11 @@ internal static class RunnerCapabilityProbe
             : Enumerable.Empty<(string, string)>();
         baseline = baseline.Concat(fallbackCandidates).Distinct().ToArray();
         if (claude is not null)
-            baseline = baseline.Concat([
-                (CliSelection.ClaudeCli, "claude-haiku-4-5"),
-                (CliSelection.ClaudeCli, "claude-fable-5-2"),
-            ]).Distinct().ToArray();
-        // Fleet Operator diagnosis can claim either route without a queued coding card.
+            baseline = baseline.Concat([(CliSelection.ClaudeCli, "claude-haiku-4-5"),
+                (CliSelection.ClaudeCli, "claude-fable-5-2")]).Distinct().ToArray();
         if (claude is not null && options.Role == "coding")
-            baseline = baseline.Concat([
-                (CliSelection.ClaudeCli, "claude-sonnet-4-5"),
-                (CliSelection.ClaudeCli, "claude-opus-5"),
-            ]).Distinct().ToArray();
+            baseline = baseline.Concat([(CliSelection.ClaudeCli, "claude-sonnet-4-5"),
+                (CliSelection.ClaudeCli, "claude-opus-5")]).Distinct().ToArray();
         // Include the version-gated models in cached host probes before routing
         // switches to them. Old CLIs cannot serve them, so skip the paid calls.
         var catalogue = codex is null ? null : CodexModels(codex);
@@ -156,6 +151,7 @@ internal static class RunnerCapabilityProbe
                 "executor",
                 typeof(RunnerCapabilityProbe).Assembly.GetName().Version?.ToString(),
                 options.Role),
+            new(PersonaLeaseProtocol.RoutedExecutor, "executor"),
             Capability(CapabilityProtocol.GitFetch, "source", ToolVersion("git"), "git",
                 (options.Role == "gate" || options.IsWorkstation) && !OnPath("git")
                     ? "unavailable" : "ready"),

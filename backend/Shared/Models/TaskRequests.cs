@@ -208,7 +208,7 @@ public record OperatorReissueInstructions
 public record MoveJobOutcome(MoveJobStatus Status, string? Message = null, string? NewFolderPath = null)
 {
     /// <summary>The batch named by an <see cref="MoveJobStatus.ActiveBatchMember"/> refusal.</summary>
-    public AgentStudio.Pipeline.ActiveBatchMembership? ActiveBatch { get; init; }
+    public AgentStudio.Gates.ActiveBatchMembership? ActiveBatch { get; init; }
     /// <summary>The exact content evidence that refused completion, including concern provenance.</summary>
     public AgentStudio.Tasks.CompletionContentFacts? ContentReview { get; init; }
     public string? UncoveredPublication { get; init; }

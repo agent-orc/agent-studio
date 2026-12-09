@@ -5,7 +5,7 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentStudio.Operator;
 
 /// <summary>Projects the host disk monitor's current pressure into Needs you.</summary>
-public sealed class OperatorHostDiskFactSource(V1ReviewExecutorRegistry registry, HostTelemetryStore telemetry, AgentStudio.Pipeline.SshGateHostProbe? gateProbe = null)
+public sealed class OperatorHostDiskFactSource(V1ReviewExecutorRegistry registry, HostTelemetryStore telemetry, AgentStudio.Gates.SshGateHostProbe? gateProbe = null)
     : IOperatorDecisionFactSource
 {
     public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.HostDiskPressure];
