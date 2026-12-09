@@ -97,6 +97,19 @@ public class TimelineLogTests : IDisposable
     }
 
     [Fact]
+    public void ReadLaneHistory_preserves_lane_events_before_the_normal_ledger_tail()
+    {
+        Assert.True(_log.Append(_jobFolder, TimelineEventKinds.PromptCreated, TimelineActors.System, "created"));
+        var filler = new string('x', 64 * 1024);
+        for (var index = 0; index < BoundedFileRead.LedgerBytes / filler.Length; index++)
+            Assert.True(_log.Append(_jobFolder, TimelineEventKinds.AgentRunStarted, TimelineActors.Agent, filler));
+        Assert.True(_log.Append(_jobFolder, TimelineEventKinds.LaneChanged, TimelineActors.System, "moved"));
+
+        Assert.DoesNotContain(_log.ReadAll(_jobFolder), row => row.Kind == TimelineEventKinds.PromptCreated);
+        Assert.Equal(new[] { "created", "moved" }, _log.ReadLaneHistory(_jobFolder).Select(row => row.Summary));
+    }
+
+    [Fact]
     public void ReadAll_MissingFile_ReturnsEmpty()
     {
         Assert.Empty(_log.ReadAll(_jobFolder));
