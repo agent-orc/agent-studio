@@ -33,8 +33,11 @@ It writes a `pending` record in two cases.
    that ran before brief checks were enabled.
 2. The current summary or brief differs from the stored verdict hash, and a
    person or operator agent moves the card from `0-backlog` or
-   `1-preparation` to Ready. The hook uses the hash change and move actor to
-   identify an edited brief.
+   `1-preparation` to Ready. This includes an authorized
+   `POST /api/tasks/{key}/move` with an operator API token, as used by
+   `studio-op move`. The promotion keeps the token's service-account actor
+   and records the lane-change cause `promoted`. The hook uses the hash change
+   and move attribution to identify an edited brief.
 
 The following lane-change causes bypass both cases.
 
@@ -49,7 +52,10 @@ The following lane-change causes bypass both cases.
 An operator continue round on a previously claimed card also enters Ready
 without a fresh check. An unchanged hash makes no new model call. Open
 findings on a card manually promoted without edits still route it to
-Preparation.
+Preparation. If a changed card with open findings enters Ready from Backlog
+or Preparation and its actor is ineligible for a recheck, the Ready entry
+records `details.causeDetail: brief-check-recheck-ineligible-actor` unless the
+move already has a detail or its cause bypasses the check.
 
 ## Record
 

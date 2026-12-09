@@ -52,7 +52,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         };
         http.DefaultRequestHeaders.TryAddWithoutValidation("X-Principal-Consumer-Id", options.RunnerId);
         http.DefaultRequestHeaders.TryAddWithoutValidation("X-Client-Id", clientId);
-        if (string.IsNullOrWhiteSpace(options.AuthTokenFile) && !string.IsNullOrWhiteSpace(options.AuthToken))
+        if (options.HostCertificateFile is null && string.IsNullOrWhiteSpace(options.AuthTokenFile) && !string.IsNullOrWhiteSpace(options.AuthToken))
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", options.AuthToken);
         return http;
     }
@@ -223,7 +223,8 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             {
                 try
                 {
-                    using var releaseTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    using var releaseTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    releaseTimeout.CancelAfter(TimeSpan.FromSeconds(10));
                     using var released = await http.PostAsync(StateUrl(project.ProjectId) + "/grant?release=true", null, releaseTimeout.Token);
                     released.EnsureSuccessStatusCode();
                 }

@@ -11,7 +11,7 @@ using AgentStudio.Cli;
 namespace AgentStudio.Personas;
 
 /// <summary>
-/// One persona descriptor (persona team PT-D1). Mirrors
+/// One versioned Agent role descriptor. Mirrors
 /// <c>docs/app/schemas/persona.schema.json</c>; <see cref="PersonaDescriptorValidator"/>
 /// enforces the schema in code plus the rules a schema cannot state (focus
 /// weights sum to 100, A2 and manager operations only for managers).
@@ -37,9 +37,23 @@ public sealed record PersonaDescriptorV1(
     PersonaDispatchV1? Dispatch = null)
 {
     [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Places { get; init; }
+    [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxPerPlace { get; init; }
+
+    public bool AllowsPlace(string kind) => Places?.Contains(kind, StringComparer.Ordinal) ?? kind == PersonaPlaces.Workspace;
+
+    [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? RequiredCapabilities { get; init; }
     [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, JsonElement>? Extensions { get; init; }
+}
+
+public static class PersonaPlaces
+{
+    public const string Installation = "installation";
+    public const string Workspace = "workspace";
+    public const string Project = "project";
 }
 
 public sealed record PersonaDispatchStrategyV1(string Id, string Revision);
@@ -214,6 +228,11 @@ public static partial class PersonaDescriptorValidator
         Check(d.Kind != PersonaKinds.Manager || d.Aspect == "management", "a manager has aspect management.");
         Check(d.Kind != PersonaKinds.Presenter || d.Aspect == "presentation", "a presenter has aspect presentation.");
         Check(d.Charter is { Length: >= 1 and <= MaxCharterLength }, $"charter must have 1 to {MaxCharterLength} characters.");
+        if (d.Places is { } places)
+            Check(places.Count > 0 && places.Distinct(StringComparer.Ordinal).Count() == places.Count
+                && places.All(place => place is PersonaPlaces.Installation or PersonaPlaces.Workspace or PersonaPlaces.Project),
+                "places must be a non-empty list of distinct installation, workspace, or project values.");
+        Check(d.MaxPerPlace is null or >= 1, "maxPerPlace must be a positive integer.");
         ValidateScope(d.Scope, errors);
         ValidateAttributes(d.Kind, d.Attributes, errors);
         Check(d.Operations is { Count: > 0 } && d.Operations.Distinct().Count() == d.Operations.Count

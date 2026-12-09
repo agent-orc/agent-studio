@@ -19,6 +19,7 @@ public sealed class BriefCheckEntry(IConfiguration configuration, ProjectSetting
     TimeProvider? clock = null)
 {
     public const string EnabledKey = "BriefCheck:Enabled";
+    internal const string IneligibleActorDetail = "brief-check-recheck-ineligible-actor";
 
     private static readonly HashSet<string> ExcludedCauses = new(StringComparer.Ordinal)
     {
@@ -63,40 +64,43 @@ public sealed class BriefCheckEntry(IConfiguration configuration, ProjectSetting
 
     /// <summary>
     /// Records a first check or a recheck of an edited brief promoted by a person
-    /// or operator. Recovery and review rounds never start a check at entry.
+    /// or operator. Returns a lane-change detail when the actor prevents a
+    /// recheck and leaves old findings open. Recovery and review rounds bypass entry.
     /// </summary>
-    public void OnReadyEntry(string folderPath, TaskInfo source, string? actor, string? transitionCause)
+    public string? OnReadyEntry(string folderPath, TaskInfo source, string? actor, string? transitionCause)
     {
         try
         {
-            if (transitionCause is not null && ExcludedCauses.Contains(transitionCause.Trim())) return;
-            if (!Applies(source.ProjectName, source.CreationSource)) return;
+            transitionCause = transitionCause?.Trim();
+            if (transitionCause is not null && ExcludedCauses.Contains(transitionCause)) return null;
+            if (!Applies(source.ProjectName, source.CreationSource)) return null;
             using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(folderPath, "task.json")));
             var raw = document.RootElement;
             var record = BriefCheckGate.Read(raw);
-            if (record?.Status == BriefCheckStatuses.Skipped) return;
+            if (record?.Status == BriefCheckStatuses.Skipped) return null;
 
             var hasVerdict = record?.Status is BriefCheckStatuses.Pass or BriefCheckStatuses.Findings
                 or BriefCheckStatuses.Unavailable or BriefCheckStatuses.Released;
-            if (hasVerdict)
-            {
-                if (source.State is not (TaskStates.Backlog or TaskStates.Preparation)
-                    || !(TimelineActors.IsHuman(actor) || TimelineActors.IsOperatorAgent(actor))) return;
-            }
-            else if (HasBeenClaimed(source, folderPath))
-            {
-                return;
-            }
+            if (hasVerdict && source.State is not (TaskStates.Backlog or TaskStates.Preparation)) return null;
+            if (!hasVerdict && HasBeenClaimed(source, folderPath)) return null;
 
             var hash = BriefCheckGate.Hash(ReadString(raw, "summary"), ReadBrief(folderPath));
-            if (record?.Hash != hash)
-                TaskJsonFile.UpdateField(folderPath, BriefCheckGate.Field, Pending(hash), logger);
+            if (record?.Hash == hash) return null;
+            if (hasVerdict && !IsOperatorPromotion(actor, transitionCause))
+                return record?.Status == BriefCheckStatuses.Findings ? IneligibleActorDetail : null;
+
+            TaskJsonFile.UpdateField(folderPath, BriefCheckGate.Field, Pending(hash), logger);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
             logger.LogWarning(ex, "brief-check entry could not be recorded for {Folder}; the card stays claimable", folderPath);
         }
+        return null;
     }
+
+    private static bool IsOperatorPromotion(string? actor, string? transitionCause) =>
+        TimelineActors.IsHuman(actor) || TimelineActors.IsOperatorAgent(actor)
+        || (transitionCause == LaneChangeCauses.Promoted && TimelineActors.IsServiceAccount(actor));
 
     private JsonElement Pending(string hash) => BriefCheckGate.ToJson(new BriefCheckRecord
     {

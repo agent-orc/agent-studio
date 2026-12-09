@@ -99,7 +99,16 @@ public sealed record DeployJob(string Id, string Project, string EnvironmentId, 
     public HostedDataDeclaration Data { get; init; } = HostedDataDeclaration.Empty;
     public IReadOnlyList<ProjectDeployStep> SshSteps { get; init; } = [];
     public string? SshCredentialMode { get; init; }
-    public string? SshCredentialLifetime => SshCredentialMode switch
+    public FederatedDeployTarget? FederationTarget { get; init; }
+    public string? CredentialMode => FederationTarget is not null ? FederatedDeployCredentials.Federated
+        : Kind == "standard" && RunbookName is null && Template == "container" ? FederatedDeployCredentials.StoredSecret : null;
+    public string? CredentialLifetime => CredentialMode switch
+    {
+        FederatedDeployCredentials.Federated => "short-lived",
+        FederatedDeployCredentials.StoredSecret => "long-lived",
+        _ => null
+    };
+    public string? SshCredentialLifetime => FederationTarget is not null ? null : SshCredentialMode switch
     {
         SshDeployCredentials.Certificate => "short-lived",
         SshDeployCredentials.StoredKey => "long-lived",
@@ -193,7 +202,8 @@ public sealed record DeployReportRequest(string LeaseToken, bool Healthy, string
 public sealed record DeployStepLogRequest(string LeaseToken, string Step, string Message);
 public sealed record DeployLeaseRequest(string LeaseToken);
 public sealed record DeployClaimRequest(string HostId, string? JobId = null,
-    string? RunbookCapability = null, HostBinaryIdentity? HostBinary = null, string? SshCredentialCapability = null);
+    string? RunbookCapability = null, HostBinaryIdentity? HostBinary = null, string? SshCredentialCapability = null,
+    string? FederatedDeployCapability = null);
 public sealed record ReleaseArtifactRequest(string Artifact, string Commit, string? VersionTag = null,
     string? Branch = null, string? Channel = null);
 public sealed record PromotionDecisionRequest(string Artifact, bool ConfirmMissingSecrets = false);
@@ -1231,7 +1241,7 @@ public sealed partial class ProjectEnvironmentService
     /// <param name="jobId">When supplied, only this job can receive a lease.</param>
     public DeployJob? Claim(string hostId, bool requireVerifiedRelease = false, Func<string, bool>? projectAllowed = null,
         string? jobId = null, string? runbookCapability = null, HostBinaryIdentity? hostBinary = null,
-        string? sshCredentialCapability = null)
+        string? sshCredentialCapability = null, string? federatedDeployCapability = null)
     {
         lock (_gate)
         {
@@ -1306,7 +1316,10 @@ public sealed partial class ProjectEnvironmentService
                         Save(project, state);
                         continue;
                     }
-                    var sshMode = verified.SshSteps.Count == 0 || verified.RetryStep is not null || verified.IsStop
+                    var federation = DeployFederationSettings.ForClaim(_configuration, _secretKeys, verified);
+                    if (federation is not null && federatedDeployCapability != FederatedDeployCredentials.Capability)
+                        continue;
+                    var sshMode = federation is not null || verified.SshSteps.Count == 0 || verified.RetryStep is not null || verified.IsStop
                         ? null
                         : verified.SshCredentialMode == SshDeployCredentials.Certificate
                             ? SshDeployCredentials.Certificate : SshDeployTargetSettings.Mode(_configuration, verified.HostId);
@@ -1337,7 +1350,7 @@ public sealed partial class ProjectEnvironmentService
                         Status = "claimed", ClaimedAt = now, LeaseToken = Guid.NewGuid().ToString("N"),
                         Claims = job.Claims + 1, ReservedSlot = job.ReservedSlot || reserved,
                         EnvironmentKind = SnapshotKind(verified, state),
-                        SshCredentialMode = sshMode,
+                        SshCredentialMode = sshMode, FederationTarget = federation,
                         RunbookHostAttempts = verified.RunbookName is null ? verified.RunbookHostAttempts
                             : [.. job.RunbookHostAttempts, new(job.Claims + 1, now, hostBinary!)],
                     };
@@ -1551,7 +1564,9 @@ public sealed partial class ProjectEnvironmentService
                 return false;
             }
             var job = Queue(project, declaration, current.Artifact, state, actor: actor);
-            state.Jobs[state.Jobs.IndexOf(job)] = job with { IsStop = true };
+            var deployed = state.Jobs.LastOrDefault(item => item.EnvironmentId == environmentId
+                && item.Artifact == current.Artifact && item.Status == "healthy");
+            state.Jobs[state.Jobs.IndexOf(job)] = job with { IsStop = true, FederationTarget = deployed?.FederationTarget };
             Save(project, state);
             return true;
         }
@@ -1595,11 +1610,13 @@ public sealed partial class ProjectEnvironmentService
             }
             var now = _clock.GetUtcNow().UtcDateTime;
             // Schema 1 hosts cannot renew against an older backend. Their token remains valid until reclaim.
-            if ((job.RunbookName is not null || job.SshSteps.Count > 0)
-                && job.ClaimedAt < now - LeaseFor(job)) return false;
+            var staleAt = now - LeaseFor(job);
+            if (job.FederationTarget is not null ? job.ClaimedAt <= staleAt
+                : (job.RunbookName is not null || job.SshSteps.Count > 0) && job.ClaimedAt < staleAt)
+                return false;
             if (job.IsStop)
             {
-                ReportStop(project, state, job, report.Healthy, now);
+                ReportStop(project, state, job, report.Healthy, now, report.Evidence);
                 Save(project, state);
                 return true;
             }
@@ -1646,6 +1663,7 @@ public sealed partial class ProjectEnvironmentService
             var evidence = (job.RunbookScriptPlan is null ? null : results.FirstOrDefault()?.ScriptError)
                 ?? (!success && report.Healthy ? "deploy-step-failed"
                 : report.Evidence is "health-http-failed" or "deploy-step-failed" or "health-ok"
+                    || !success && job.FederationTarget is not null && FederatedDeployCredentials.IsFailure(report.Evidence)
                 ? report.Evidence : success ? "health-ok" : "deploy-step-failed");
             // The report settles the reservation: a healthy deploy keeps its slot as a running
             // environment, a failed one returns it below. The reconciler only releases unsettled claims.
@@ -1697,12 +1715,13 @@ public sealed partial class ProjectEnvironmentService
     /// The host acknowledged a stop job: only a confirmed stop marks the environment stopped and
     /// releases its hosting slot. A failed stop leaves the environment running and counted.
     /// </summary>
-    private void ReportStop(string project, State state, DeployJob job, bool stopped, DateTime now)
+    private void ReportStop(string project, State state, DeployJob job, bool stopped, DateTime now, string? reportedEvidence)
     {
         state.Jobs[state.Jobs.IndexOf(job)] = job with
         {
             Status = stopped ? "stopped" : "failed", LeaseToken = null, FinishedAt = now,
-            Evidence = stopped ? "stop-ok" : "stop-failed",
+            Evidence = stopped ? "stop-ok" : job.FederationTarget is not null && FederatedDeployCredentials.IsFailure(reportedEvidence)
+                ? reportedEvidence : "stop-failed",
         };
         _quota?.RecordDeployEnd(project, job.Id);
         if (!stopped) return;

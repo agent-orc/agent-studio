@@ -25,6 +25,12 @@ function lines(...parts) {
   return parts.flat().filter(part => part !== null && part !== undefined && part !== '').join('\n');
 }
 
+export function briefFindingLines(briefCheck) {
+  if (briefCheck?.status !== 'findings') return [];
+  return (briefCheck.findings ?? []).flatMap(({ item, quote, proposal }) =>
+    [`  Item: ${item}`, `  Quote: ${quote}`, `  Proposal: ${proposal}`]);
+}
+
 function refused(code, message, body = {}) {
   return new OperationError(code, message, { exitCode: EXIT.CONFLICT, body: { message, ...body } });
 }

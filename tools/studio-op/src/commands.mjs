@@ -1,5 +1,6 @@
 import { submitBatch } from './batches.mjs';
 import fs from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { evaluateAcceptance } from './accept-policy.mjs';
 import { positiveInteger, required, usage } from './args.mjs';
 import { credentialStatus, describeToken, inspectCredential, isTokenShaped } from './credential.mjs';
@@ -109,14 +110,14 @@ const WARMING_DELAY_MS = 500;
  * `task-index-warming` without the card; that answer is never judged, the
  * read is repeated for a bounded time instead.
  */
-export async function readCard(ctx, card, project) {
+export async function readCard(ctx, card, project, { signal } = {}) {
   for (let attempt = 0; ; attempt++) {
-    const answer = await ctx.client.send('GET', cardPath(card), { query: { project } });
+    const answer = await ctx.client.send('GET', cardPath(card), { query: { project }, signal });
     if (answer.status === 202 && answer.body?.reason === 'task-index-warming') {
       if (attempt >= WARMING_RETRIES)
         throw new OperationError('task-index-warming', `Studio is still indexing cards; ${card} could not be read yet.`,
           { exitCode: EXIT.CONFLICT });
-      await new Promise(resolve => setTimeout(resolve, WARMING_DELAY_MS));
+      await delay(WARMING_DELAY_MS, undefined, { signal });
       continue;
     }
     // The detail route wraps the card as `info` beside its prompt and history.

@@ -20,9 +20,14 @@
         >Referrer-Policy same-origin
         -Server
     }
-    # The authorizer returns 2xx only for an active session that completed MFA.
-    # Every path, including health and sign-in, crosses this check.
-    forward_auth {$STUDIO_ACCESS_AUTH_URL} {
+    # Only the two public identity documents bypass the interactive session check.
+    @studio_session {
+        not {
+            method GET HEAD
+            path {$STUDIO_WORKLOAD_ISSUER_PATH:}/.well-known/openid-configuration {$STUDIO_WORKLOAD_ISSUER_PATH:}/jwks.json
+        }
+    }
+    forward_auth @studio_session {$STUDIO_ACCESS_AUTH_URL} {
         uri /verify
     }
     # The peer check is independent of request headers. Update this list with
@@ -36,7 +41,7 @@
             -X-Agent-Studio-Tag
             -X-Agent-Studio-Commit
         }
-        @api path /healthz /api /api/* /hubs /hubs/* /.well-known/agent-studio/*
+        @api path /healthz /api /api/* /hubs /hubs/* /.well-known/agent-studio/* {$STUDIO_WORKLOAD_ISSUER_PATH:}/.well-known/openid-configuration {$STUDIO_WORKLOAD_ISSUER_PATH:}/jwks.json
         handle @api {
             reverse_proxy api:5031 {
                 # Retry a failed dial within the public origin deadline.

@@ -40,7 +40,7 @@ public sealed partial class ProjectEnvironmentService
                 foreach (var job in state.Jobs.Where(job => job.EnvironmentId == environment.Id && job.HostId == hostId
                              && job.Template == "container" && job.Status == "healthy" && !job.IsStop)
                              .GroupBy(job => job.Tenant, StringComparer.Ordinal)
-                             .Select(group => group.Last()))
+                             .Select(group => group.Last()).Where(job => job.FederationTarget is null))
                     targets.Add(new(watch.Name, environment.Id, ContainerName(job), job.Artifact));
             }
             return targets;

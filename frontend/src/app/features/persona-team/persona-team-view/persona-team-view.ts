@@ -13,12 +13,12 @@ import { stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error'
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { OrchestratorPanelStateService } from '../../orchestrator/state/orchestrator-panel-state.service';
-import { PersonaAttributes, PersonaBudget, PersonaEntry, PersonaItem, PersonaReport, PersonaReportRating, PersonaSheet, type PersonaStatsWindow, type SteeringActivationPreview, isOpenPersonaItem, personaCards, poolTotals } from './persona-team.model';
+import { PersonaAttributes, PersonaBudget, PersonaEntry, PersonaInstance, PersonaItem, PersonaReport, PersonaReportRating, PersonaSheet, type PersonaStatsWindow, type SteeringActivationPreview, belongsToPersona, isOpenPersonaItem, personaCards, poolTotals } from './persona-team.model';
 import { GuardianReviewComponent } from '../guardian-review/guardian-review';
 import { DispatchReviewComponent } from '../dispatch-review/dispatch-review';
 import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
 import { PersonaReportCardComponent } from '../persona-report-card/persona-report-card';
-import { SteeringActivationPreviewComponent } from '../steering-activation-preview/steering-activation-preview';
+import { AgentRoleCatalogueComponent } from '../agent-role-catalogue/agent-role-catalogue';
 import { WeeklyIssueViewComponent } from '../weekly-issue-view/weekly-issue-view';
 import { PersonaInstructionsComponent } from '../persona-instructions/persona-instructions';
 
@@ -36,7 +36,7 @@ export class PersonaStatsTemplateDirective {
 }
 
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, SteeringActivationPreviewComponent, PersonaInstructionsComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, AgentRoleCatalogueComponent, PersonaInstructionsComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
   readonly dispatchRoute = dispatchRoute;
@@ -70,6 +70,7 @@ export class PersonaTeamViewComponent {
   readonly busy = signal('');
   readonly showVerification = signal(true);
   readonly entries = signal<PersonaEntry[]>([]);
+  readonly agentRoles = signal<PersonaEntry[]>([]);
   readonly items = signal<PersonaItem[]>([]);
   readonly reports = signal<PersonaReport[]>([]);
   readonly reportRatings = signal<PersonaReportRating[]>([]);
@@ -86,30 +87,37 @@ export class PersonaTeamViewComponent {
   readonly cards = computed(() => personaCards(this.entries(), this.budget(), this.items(), this.reports()));
   readonly totals = computed(() => poolTotals(this.cards(), this.budget()?.poolTokens ?? 0));
   readonly guardianProjects = computed(() => this.workspaces().find(w => w.id === this.workspaceId())?.projects ?? []);
-  readonly current = computed(() => this.entries().find(entry => entry.id === this.personaId()) ?? null);
+  readonly current = computed(() => this.entries().find(entry => entry.id === this.personaId() || entry.activation?.instanceId === this.personaId()) ?? null);
   readonly pageTitle = computed(() => {
     if (this.personaId() === 'line-guardian') return 'Line guardian';
     if (this.dispatchProject()) return 'Dispatch review';
     if (this.personaId() === 'magazine') return 'Magazine';
     return this.current()?.title ?? 'Team';
   });
-  readonly currentCard = computed(() => this.cards().find(card => card.entry.id === this.personaId()) ?? null);
-  readonly feed = computed(() => this.items().filter(item => item.personaId === this.personaId()
+  readonly currentCard = computed(() => this.cards().find(card => card.entry === this.current()) ?? null);
+  private readonly belongsToCurrent = (record: { personaId: string; instanceId?: string }) => {
+    const current = this.current();
+    return current ? belongsToPersona(current, record) : false;
+  };
+  readonly feed = computed(() => this.items().filter(item => this.belongsToCurrent(item)
     && (this.kind() === 'all' || item.kind === this.kind())
     && (this.state() === 'all' || (this.state() === 'open' ? isOpenPersonaItem(item) : item.state === this.state())))
     .sort((a, b) => this.sort() === 'importance'
       ? b.importance - a.importance || a.createdAtUtc.localeCompare(b.createdAtUtc)
       : b.createdAtUtc.localeCompare(a.createdAtUtc)));
-  readonly personaReports = computed(() => this.reports().filter(report => report.personaId === this.personaId())
+  readonly personaReports = computed(() => this.reports().filter(report => this.belongsToCurrent(report))
     .sort((a, b) => b.publishedAtUtc.localeCompare(a.publishedAtUtc)));
-  readonly proposals = computed(() => this.items().filter(item => item.personaId === this.personaId() && item.kind === 'proposal'));
+  readonly proposals = computed(() => this.items().filter(item => this.belongsToCurrent(item) && item.kind === 'proposal'));
   readonly roleGroups = computed(() => {
     const groups = new Map<string, ReturnType<typeof personaCards>>();
     for (const card of this.cards()) {
       const role = card.entry.activation?.roleId || card.entry.id;
       groups.set(role, [...(groups.get(role) ?? []), card]);
     }
-    return [...groups].map(([role, cards]) => ({ role, cards }));
+    return [...groups].map(([role, cards]) => ({
+      role, cards, title: this.agentRoles().find(entry => entry.id === role)?.title
+        ?? cards[0].entry.activation?.descriptor?.title ?? this.roleLabel(role),
+    }));
   });
   constructor() {
     effect(() => {
@@ -139,13 +147,14 @@ export class PersonaTeamViewComponent {
     const id = this.workspaceId(); if (!id) return;
     this.loading.set(true); this.error.set('');
     const root = `/api/workspaces/${encodeURIComponent(id)}/personas`;
-    return forkJoin({ list: this.http.get<{ personas: PersonaEntry[] }>(root),
+    return forkJoin({ list: this.http.get<{ personas: PersonaEntry[]; instances?: PersonaInstance[] }>(root),
       budget: this.http.get<PersonaBudget>(`${root}/budget`),
       items: this.http.get<PersonaItem[]>(`${root}/items`),
       reports: this.http.get<PersonaReport[]>(`${root}/reports`) }).subscribe({
-      next: data => { this.entries.set(data.list.personas); this.budget.set(data.budget);
-        const current = data.list.personas.find(entry => entry.id === this.personaId());
-        this.editedAttributes.set(current?.activation ? structuredClone(current.activation.attributes) : null);
+      next: data => {
+        this.agentRoles.set(data.list.personas);
+        this.entries.set(this.instanceEntries(data.list.personas, data.list.instances));
+        this.budget.set(data.budget);
         this.items.set(data.items); this.reports.set(data.reports); this.loading.set(false);
         this.http.get<PersonaReportRating[]>(`${root}/reports/ratings`).subscribe({
           next: rows => this.reportRatings.set(rows), error: () => this.reportRatings.set([]),
@@ -153,6 +162,55 @@ export class PersonaTeamViewComponent {
       error: () => { this.error.set('Team data could not be loaded.'); this.loading.set(false); },
     });
   }
+  private instanceEntries(roles: PersonaEntry[], instances?: PersonaInstance[]): PersonaEntry[] {
+    if (!instances) return roles;
+    const byRole = new Map(roles.map(role => [role.id, role]));
+    return [...roles.filter(role => !role.activation), ...instances.flatMap(instance => {
+      const role = byRole.get(instance.roleId ?? instance.personaId);
+      if (!role) return [];
+      const primary = role.activation?.instanceId === instance.instanceId;
+      return [{
+        ...role,
+        id: primary ? role.id : instance.instanceId ?? instance.personaId,
+        title: instance.displayName ?? role.title,
+        descriptor: instance.descriptor ?? role.descriptor,
+        adoptableRevision: primary ? role.adoptableRevision
+          : instance.descriptorRevision !== role.revision ? role.revision : null,
+        activation: instance,
+      }];
+    })];
+  }
+
+  personaPlace(instance: PersonaInstance | null): string {
+    if (!instance?.place) return '';
+    if (instance.place.kind === 'project')
+      return 'Project ' + (this.guardianProjects().find(project => project.id === instance.place?.id)?.displayName ?? instance.place.id);
+    return 'Workspace ' + (this.workspaces().find(workspace => workspace.id === instance.place?.id)?.displayName ?? instance.place.id);
+  }
+
+  async createProjectPersona(selection: { roleId: string; projectId: string }): Promise<void> {
+    this.busy.set('Create Persona'); this.error.set('');
+    try {
+      await firstValueFrom(this.http.post<PersonaInstance>(`/api/workspaces/${encodeURIComponent(this.workspaceId())}/personas/instances`, {
+        roleId: selection.roleId, place: { kind: 'project', id: selection.projectId },
+      }));
+      this.load();
+    } catch (failure) { this.actionFailed(failure, 'The Persona could not be created.'); }
+    finally { this.busy.set(''); }
+  }
+
+  async renamePersona(instance: PersonaInstance, displayName: string, handle: string): Promise<void> {
+    if (!instance.instanceId) return;
+    this.busy.set('Save identity'); this.error.set('');
+    try {
+      await firstValueFrom(this.http.put(
+        `/api/workspaces/${encodeURIComponent(this.workspaceId())}/personas/instances/${encodeURIComponent(instance.instanceId)}/identity`,
+        { displayName, handle }));
+      this.load();
+    } catch (failure) { this.actionFailed(failure, 'The Persona identity could not be saved.'); }
+    finally { this.busy.set(''); }
+  }
+
   loadSheet(workspace: string, persona: string): void {
     this.http.get<PersonaSheet>(`/api/workspaces/${encodeURIComponent(workspace)}/personas/${encodeURIComponent(persona)}/sheet`)
       .subscribe({ next: sheet => this.sheet.set(sheet), error: () => this.sheet.set(null) });
@@ -271,7 +329,11 @@ export class PersonaTeamViewComponent {
   }
 
   change(entry: PersonaEntry, verb: string): void {
-    void this.action(`${encodeURIComponent(entry.id)}/${verb}`, verb);
+    const instance = entry.activation;
+    const path = verb === 'activate' && instance?.instanceId && entry.id === instance.instanceId
+      ? `instances/${encodeURIComponent(instance.instanceId)}`
+      : encodeURIComponent(entry.id);
+    void this.action(`${path}/${verb}`, verb);
   }
   /**
    * Opens the in-app chat on this tab. The composer's location context for a

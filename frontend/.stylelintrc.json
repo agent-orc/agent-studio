@@ -83,6 +83,7 @@
     {
       "comment": "These views use central colour and spacing tokens.",
       "files": ["src/app/features/project-detail/components/isolated-tests/*.scss",
+                "src/app/features/project-detail/components/workload-trust-settings/*.scss",
                 "src/app/features/operator-attention/decision-*/*.scss"],
       "rules": {
         "color-no-hex": true,

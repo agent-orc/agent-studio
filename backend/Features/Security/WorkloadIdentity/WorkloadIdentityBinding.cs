@@ -1,6 +1,6 @@
-using System.Text;
-using System.Text.RegularExpressions;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Deploy;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Security;
 
@@ -11,7 +11,7 @@ internal sealed record IdentityWorkloadRequest(string? Kind, string? TaskKey, st
 
 internal sealed record WorkloadIdentityFacts(string Path, string? Project = null, string? Environment = null,
     string? Release = null, string? Card = null, string? Run = null, string? Approval = null,
-    string? LeaseId = null, string? JobId = null);
+    string? LeaseId = null, string? JobId = null, FederatedDeployTarget? FederationTarget = null);
 
 internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, AttemptAuthorityService authority,
     TaskScannerService scanner, ProjectEnvironmentService environments, DeployStore deployments,
@@ -30,7 +30,7 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
     private static (WorkloadIdentityFacts?, string?) BindHost(RunnerPrincipal runner)
         => runner.Scopes.Contains(RunnerScopes.Lease) || runner.Scopes.Contains(RunnerScopes.Gate)
             || runner.Scopes.Contains(RunnerScopes.Deploy) || runner.Scopes.Contains(RunnerScopes.Release)
-            ? (new($"/host/{PathSegment(runner.RunnerId)}"), null)
+            ? (new(HostCertificateProtocol.HostPath(runner.RunnerId)), null)
             : (null, "runner-scope-denied");
 
     private (WorkloadIdentityFacts?, string?) BindRun(RunnerPrincipal runner, IdentityWorkloadRequest workload, bool review)
@@ -47,7 +47,7 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
 
         var project = CanonicalProject(run.Project);
         var card = run.Card ?? run.TaskKey;
-        return (new($"/run/{PathSegment(project)}/{PathSegment(card)}/{PathSegment(workload.AttemptId)}",
+        return (new($"/run/{HostCertificateProtocol.PathSegment(project)}/{HostCertificateProtocol.PathSegment(card)}/{HostCertificateProtocol.PathSegment(workload.AttemptId)}",
             Project: project, Card: card, Run: workload.AttemptId, LeaseId: run.LeaseId), null);
     }
 
@@ -91,9 +91,9 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
             if (release?.CardKeys is [var onlyCard]) card = onlyCard;
         }
         var project = CanonicalProject(job.Project);
-        var facts = new WorkloadIdentityFacts($"/deploy/{PathSegment(project)}/{PathSegment(job.EnvironmentId)}",
+        var facts = new WorkloadIdentityFacts(DeployPath(project, job.EnvironmentId),
             Project: project, Environment: job.EnvironmentId, Release: releaseId,
-            Card: card, Run: job.Id, Approval: approval, JobId: job.Id);
+            Card: card, Run: job.Id, Approval: approval, JobId: job.Id, FederationTarget: job.FederationTarget);
         // Missing or unknown legacy kinds fail closed. FindClaimedJob recovers the kind from the queue.
         var needsApproval = job.EnvironmentKind is not ("stage" or EnvironmentKinds.Staging or EnvironmentKinds.Preview or EnvironmentKinds.Other)
             || record?.NeedsApproval is true;
@@ -104,11 +104,6 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
     private string CanonicalProject(string name)
         => projects.FindByIdOrDisplayName(name)?.Id ?? name;
 
-    private static string PathSegment(string value)
-    {
-        // SPIFFE paths allow only RFC 3986 unreserved characters, excluding dot segments.
-        // Reserve '~' for encoded names to keep legacy names distinct from legal names.
-        if (value is not ("." or "..") && Regex.IsMatch(value, @"\A[A-Za-z0-9._-]+\z")) return value;
-        return "~" + Convert.ToHexStringLower(Encoding.UTF8.GetBytes(value));
-    }
+    internal static string DeployPath(string project, string environment)
+        => $"/deploy/{HostCertificateProtocol.PathSegment(project)}/{HostCertificateProtocol.PathSegment(environment)}";
 }

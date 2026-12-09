@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -35,6 +36,120 @@ public sealed class RunnerCredentialBindingTests
     private static readonly DateTimeOffset Start = new(2026, 11, 2, 9, 0, 0, TimeSpan.Zero);
     private const string ResultSha = "589c462f589c462f589c462f589c462f589c462f";
     private const string RepositoryId = "repo_sm9binding0001";
+
+    [Fact]
+    public async Task Host_certificate_preserves_binding_and_stops_work_at_expiry_or_revocation()
+    {
+        using var temp = new TempDirectory();
+        await using var server = new BoundServer(Path.Combine(temp.Path, "store"),
+            hostCaFile: Path.Combine(temp.Path, "private", "host-ca.pem"));
+        var (alpha, beta) = await server.SeedProjectsAsync();
+        await server.RegisterRepositoryProjectAsync(alpha.WorkspaceId, alpha.ProjectId, alpha.Name,
+            "ALP", "https://example.invalid/alpha.git");
+        await server.SetPolicyAsync("host-a", alpha.ProjectId);
+        var enrolled = await server.EnrolRunnerAsync("reviewer", RunnerCredentialRoles.Review);
+        using var bearer = server.Client(enrolled.Credential);
+        await RegisterAsync(bearer, Reviewer("reviewer", "host-a"));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var signingRequest = new CertificateRequest("CN=fixture", key, HashAlgorithmName.SHA256);
+        var requestedNames = new SubjectAlternativeNameBuilder();
+        requestedNames.AddUri(new Uri("spiffe://other.example/host/host-b"));
+        signingRequest.CertificateExtensions.Add(requestedNames.Build());
+        var csr = signingRequest.CreateSigningRequestPem();
+        const string issuePath = "/api/v1/runner/host-certificate";
+        var invalidSignature = signingRequest.CreateSigningRequest();
+        invalidSignature[^1] ^= 1;
+        using var malformed = await bearer.PostAsJsonAsync(issuePath,
+            new { signingRequest = PemEncoding.WriteString("CERTIFICATE REQUEST", invalidSignature) });
+        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+        using var issue = await bearer.PostAsJsonAsync(issuePath, new { signingRequest = csr });
+        Assert.Equal(HttpStatusCode.OK, issue.StatusCode);
+        var pem = (await issue.Content.ReadFromJsonAsync<JsonObject>())!["certificate"]!.GetValue<string>();
+        using var publicLeaf = X509Certificate2.CreateFromPem(pem);
+        Assert.False(publicLeaf.HasPrivateKey);
+        using var leaf = publicLeaf.CopyWithPrivateKey(key);
+        Assert.Contains("/host/host-a", leaf.Extensions["2.5.29.17"]!.Format(false));
+        Assert.Equal(TimeSpan.FromHours(24), leaf.NotAfter - leaf.NotBefore);
+
+        var alphaPath = $"/api/v1/projects/{alpha.ProjectId}/repository";
+        var betaPath = $"/api/v1/projects/{beta.ProjectId}/repository";
+        using var allowed = await bearer.GetAsync(alphaPath);
+        allowed.EnsureSuccessStatusCode();
+        Assert.Equal((int)allowed.StatusCode, await server.CertificateRequestAsync(leaf, alphaPath));
+        Assert.Equal(403, await server.CertificateRequestAsync(leaf, betaPath));
+        Assert.Equal(403, await server.CertificateRequestAsync(leaf, "/api/v1/runners/other-runner/claims", "POST",
+            new ClaimRequest("other-runner", "other-runner:1")));
+        Assert.Equal(403, await server.CertificateRequestAsync(leaf, "/api/v1/runners/reviewer/claims", "POST",
+            new ClaimRequest("reviewer", "reviewer:1")));
+        Assert.Equal(403, await server.CertificateRequestAsync(leaf, "/api/v1/runners/reviewer", "PUT",
+            Reviewer("reviewer", "host-b")));
+
+        server.Clock.Advance(TimeSpan.FromHours(24));
+        Assert.Equal(401, await server.CertificateRequestAsync(leaf, alphaPath));
+        using var replacement = await bearer.PostAsJsonAsync(issuePath, new { signingRequest = csr });
+        replacement.EnsureSuccessStatusCode();
+        var replacementPem = (await replacement.Content.ReadFromJsonAsync<JsonObject>())!["certificate"]!.GetValue<string>();
+        using var replacementLeaf = X509Certificate2.CreateFromPem(replacementPem);
+        await server.Store.RevokePrincipalAsync(enrolled.Principal.PrincipalId, "fixture", default);
+        Assert.Equal(401, await server.CertificateRequestAsync(replacementLeaf, alphaPath));
+    }
+
+    [Fact]
+    public async Task Runner_bootstraps_over_https_and_renews_its_local_key_at_half_life_without_bearer()
+    {
+        using var temp = new TempDirectory();
+        using var tlsKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var tlsRequest = new CertificateRequest("CN=localhost", tlsKey, HashAlgorithmName.SHA256);
+        var tlsNames = new SubjectAlternativeNameBuilder();
+        tlsNames.AddIpAddress(IPAddress.Loopback);
+        tlsNames.AddDnsName("localhost");
+        tlsRequest.CertificateExtensions.Add(tlsNames.Build());
+        using var tls = tlsRequest.CreateSelfSigned(Start.AddYears(-10), Start.AddYears(10));
+        await using var server = new BoundServer(Path.Combine(temp.Path, "store"), useKestrel: true,
+            hostCaFile: Path.Combine(temp.Path, "issuer", "host-ca.pem"), tls: tls);
+        var enrolled = await server.EnrolRunnerAsync("reviewer", RunnerCredentialRoles.Review);
+        using var bearer = server.Client(enrolled.Credential);
+        await RegisterAsync(bearer, Reviewer("reviewer", "host-a"));
+
+        var output = Path.Combine(temp.Path, "host", "identity.pem");
+        var bearerFile = Path.Combine(temp.Path, "initial.token");
+        await File.WriteAllTextAsync(bearerFile, enrolled.Credential);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(bearerFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        Runner.RunnerOptions Options(string? bootstrap) => new()
+        {
+            RunnerId = "reviewer", RunnerName = "reviewer", Hostname = "host-a", BackendName = "fixture",
+            Role = "review", WorkDir = Path.Combine(temp.Path, "work"), StateDir = Path.Combine(temp.Path, "state"),
+            BaseBranch = "main", ServerUrl = server.Url, HostCertificateFile = output, AuthTokenFile = bootstrap,
+            TlsServerCertificateSha256 = Convert.ToHexString(SHA256.HashData(tls.RawData)),
+        };
+        using (var migrating = new Runner.TaskServerClient(Options(bearerFile), server.Clock))
+        {
+            await migrating.EnsureCompatibleAsync(default);
+            await migrating.GetArtifactTransferLimitsAsync("ALP-1", default);
+        }
+        using var initial = X509Certificate2.CreateFromPemFile(output);
+        Assert.True(initial.HasPrivateKey);
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(output));
+        File.Delete(bearerFile);
+
+        using var runner = new Runner.TaskServerClient(Options(null), server.Clock);
+        await runner.EnsureCompatibleAsync(default);
+        server.Clock.Advance(TimeSpan.FromHours(12) - TimeSpan.FromSeconds(1));
+        await runner.GetArtifactTransferLimitsAsync("ALP-1", default);
+        using (var before = X509Certificate2.CreateFromPemFile(output))
+            Assert.Equal(initial.Thumbprint, before.Thumbprint);
+
+        server.Clock.Advance(TimeSpan.FromSeconds(1));
+        await runner.GetArtifactTransferLimitsAsync("ALP-1", default);
+        using var renewed = X509Certificate2.CreateFromPemFile(output);
+        Assert.True(renewed.HasPrivateKey);
+        Assert.NotEqual(initial.GetPublicKeyString(), renewed.GetPublicKeyString());
+        Assert.Equal(Start.AddHours(36).UtcDateTime, renewed.NotAfter.ToUniversalTime());
+        Assert.Equal("certificate", (await server.Store.ListPrincipalsAsync(default))
+            .Single(principal => principal.PrincipalId == enrolled.Principal.PrincipalId).AuthenticationMode);
+    }
 
     [Fact]
     public async Task Provisioning_coverage_is_available_to_Studio_before_registration_and_denied_to_runners()
@@ -1038,13 +1153,19 @@ public sealed class RunnerCredentialBindingTests
         private readonly Factory _factory;
         private readonly HttpClient _manager;
         private StudioFactorTestHelper.OwnerStepUp? _owner;
+        private readonly bool _hostCertificatesEnabled;
+        private readonly X509Certificate2? _tls;
 
-        public BoundServer(string dataDirectory, FakeGitHub? github = null, bool useKestrel = false)
+        public BoundServer(string dataDirectory, FakeGitHub? github = null, bool useKestrel = false, string? hostCaFile = null, X509Certificate2? tls = null)
         {
+            _hostCertificatesEnabled = hostCaFile is not null;
+            _tls = tls;
             StudioToken = "studio-" + RandomNumberGenerator.GetHexString(48).ToLowerInvariant();
             _factory = new Factory(dataDirectory, StudioToken, "engine-" + RandomNumberGenerator.GetHexString(48).ToLowerInvariant(),
-                useKestrel ? null : Clock, github);
-            if (useKestrel) _factory.UseKestrel(0);
+                useKestrel && tls is null ? null : Clock, github, hostCaFile, tls);
+            if (tls is not null) _factory.UseKestrel();
+            else if (useKestrel) _factory.UseKestrel(0);
+            using (var listener = _factory.CreateClient()) Url = listener.BaseAddress!.AbsoluteUri;
             _manager = Client(StudioToken);
             Store = _factory.Services.GetRequiredService<TaskServerStore>();
         }
@@ -1052,15 +1173,39 @@ public sealed class RunnerCredentialBindingTests
         public ManualTimeProvider Clock { get; } = new(Start);
         public DateTime UtcNow => _factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         public string StudioToken { get; }
+        public string Url { get; }
         public TaskServerStore Store { get; }
 
         public HttpClient Client(string? credential, DelegatingHandler? handler = null)
         {
-            var client = handler is null ? _factory.CreateClient() : _factory.CreateDefaultClient(handler);
+            var client = _tls is null
+                ? handler is null ? _factory.CreateClient() : _factory.CreateDefaultClient(handler)
+                : new HttpClient(new HttpClientHandler
+                {
+                    ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>
+                        certificate is not null && certificate.RawData.AsSpan().SequenceEqual(_tls.RawData),
+                }) { BaseAddress = new Uri(Url) };
+            if (_tls is null && _hostCertificatesEnabled)
+                client.BaseAddress = new Uri("https://localhost");
             client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
             if (credential is not null)
                 client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential);
             return client;
+        }
+
+        public async Task<int> CertificateRequestAsync(X509Certificate2 certificate, string path,
+            string method = "GET", object? body = null)
+        {
+            using var client = new HttpClient(_factory.Server.CreateHandler(context =>
+                context.Connection.ClientCertificate = certificate))
+            {
+                BaseAddress = new Uri("https://localhost"),
+            };
+            using var request = new HttpRequestMessage(new HttpMethod(method), path);
+            request.Headers.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+            if (body is not null) request.Content = JsonContent.Create(body);
+            using var response = await client.SendAsync(request);
+            return (int)response.StatusCode;
         }
 
         public async Task<(IssuedHostJoinToken Issued, ExchangeEnrolmentRequest Exchange)> IssueGateJoinTokenAsync(string host)
@@ -1226,12 +1371,14 @@ public sealed class RunnerCredentialBindingTests
     }
 
     private sealed class Factory(
-        string dataDirectory, string studioToken, string engineToken, TimeProvider? clock, FakeGitHub? github)
+        string dataDirectory, string studioToken, string engineToken, TimeProvider? clock, FakeGitHub? github, string? hostCaFile, X509Certificate2? tls)
         : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Testing");
+            if (tls is not null)
+                builder.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(tls)));
             builder.ConfigureAppConfiguration((_, configuration) =>
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
@@ -1241,6 +1388,7 @@ public sealed class RunnerCredentialBindingTests
                     ["AUTH"] = "bearer",
                     ["STUDIO_AUTH_TOKEN"] = studioToken,
                     ["ENGINE_AUTH_TOKEN"] = engineToken,
+                    ["HostCertificates:AuthorityFile"] = hostCaFile,
                 }));
             builder.ConfigureServices(services =>
             {

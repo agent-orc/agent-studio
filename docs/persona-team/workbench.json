@@ -2,14 +2,14 @@
   "schemaVersion": 1,
   "id": "persona-team",
   "title": "Persona team for global orchestrator sessions",
-  "summary": "Turns global orchestrator sessions into a team of personas that watch the installation from different aspects (security, operations, reliability, quality, design, product, cost, documentation), each with a versioned charter, an honest character sheet, a budget carved from the workspace token limit, a configurable reporting obligation, its own feed and management page. Two manager personas decide within standing grants; a weekly magazine and a presenter deck rank every item by a 0 to 100 importance number computed from impact, urgency and confidence with fact floors. A dedicated operations warden watches backups and the security posture and reports the magazine\u0027s fifteen-row Operations watch panel, so a missing or stale backup or an expired credential always ranks high. Personas run as short sessions of their own principal on runner hosts, scheduled by the Watcher sweep. Twelve decisions with recommended options, diagrams, mockups, light and dark evidence captures, a phased plan and twelve implementation cards. The owner decided PT-D1 to PT-D12 as recommended on 9 November 2026. A capabilities addendum of 10 November 2026 separates roles from persona instances assigned to an installation, workspace or project, and adds a versioned catalogue of interfaces and actions, per-persona grants on standing grants with explicit time-boxed T2 grants, triggers, usage records and an append-only log per persona (pending PT-D13 to PT-D20, slices PT-13 to PT-20).",
+  "summary": "Turns global orchestrator sessions into a team of personas that watch the installation from different aspects (security, operations, reliability, quality, design, product, cost, documentation), each with a versioned charter, an honest character sheet, a budget carved from the workspace token limit, a configurable reporting obligation, its own feed and management page. Two manager personas decide within standing grants; a weekly magazine and a presenter deck rank every item by a 0 to 100 importance number computed from impact, urgency and confidence with fact floors. A dedicated operations warden watches backups and the security posture and reports the magazine\u0027s fifteen-row Operations watch panel, so a missing or stale backup or an expired credential always ranks high. Personas run as short sessions of their own principal on runner hosts, scheduled by the Watcher sweep. Twelve decisions with recommended options, diagrams, mockups, light and dark evidence captures, a phased plan and twelve implementation cards. The owner decided PT-D1 to PT-D12 as recommended on 9 November 2026. A capabilities addendum of 10 November 2026 separates roles from persona instances assigned to an installation, workspace or project, and adds a versioned catalogue of interfaces and actions, per-persona grants on standing grants with explicit time-boxed T2 grants, triggers, usage records and an append-only log per persona (open PT-D15 to PT-D18 and PT-D20, slices PT-13 to PT-20). The Owner resolved Agent role identity, placement and the memory model in E1 to E9 on 09.12.2026.",
   "entrypoint": "index.html",
   "status": "decision-pending",
   "kind": "plan",
   "state": "proposed",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-12-06T12:00:00Z",
+  "updatedAt": "2026-12-09T00:00:00Z",
   "sourceTaskKeys": [
     "AGT-3573"
   ],
@@ -156,31 +156,27 @@
       "recommendation": "Role template plus persona instances; one role, many personas, each its own principal.",
       "rejectedOption": "One persona per descriptor; free personas without roles.",
       "state": "decided",
-      "ownerDecision": "Pending. Added by the Persona capabilities addendum on 10 November 2026.",
-      "resolved": "Answered on 2026-11-28 by the global personas concept accepted by the Owner (AGT-4377, AGT-W3473): a role has instances at installation, workspace or project scope, each with its own identity, charter revision, budget and grant.",
+      "ownerDecision": "E1, 09.12.2026. A role is a versioned template. A persona is an instance of one role with its own state.",
+      "resolved": "A role is a versioned template. A persona is an instance of one role with its own state.",
       "selectedOption": "B",
       "decidedBy": [
-        "AGT-4377",
-        "AGT-W3473"
+        "AGT-4905"
       ],
-      "decisionNote": "decided by the Owner\u0027s acceptance of the global personas concept (AGT-4377, AGT-W3473) on 2026-11-28; marked decided 2026-12-07"
+      "decisionNote": "Owner decision E1 on 09.12.2026 (persona concept page)."
     },
     {
       "id": "PT-D14",
-      "question": "Where can a persona be assigned, and how does that map onto IAM scopes?",
-      "recommendation": "Installation, workspace or project assignment; new IAM scope kind registry-workspace.",
+      "question": "Which places may an Agent role allow for its Personas?",
+      "recommendation": "One installation, workspace or project per Persona. The Agent role declares the allowed places.",
       "rejectedOption": "Workspace only; project only with listed projects.",
       "state": "decided",
-      "ownerDecision": "Pending. Added by the Persona capabilities addendum on 10 November 2026.",
-      "resolved": "Answered in part on 2026-11-28 by the global personas concept (AGT-4377, AGT-W3473): personas are assigned at installation, workspace or project scope. How the scope maps onto access rights now follows the API token role and rights model (AGT-4747, AGT-4748).",
+      "ownerDecision": "E2, 09.12.2026. A persona lives at exactly one place: installation, workspace or project. The role declares which places it allows.",
+      "resolved": "A persona lives at exactly one place: installation, workspace or project. The role declares which places it allows.",
       "selectedOption": "B",
       "decidedBy": [
-        "AGT-4377",
-        "AGT-W3473",
-        "AGT-4747",
-        "AGT-4748"
+        "AGT-4905"
       ],
-      "decisionNote": "decided by the Owner\u0027s acceptance of the global personas concept (AGT-4377, AGT-W3473) on 2026-11-28; the mapping onto access rights follows the API token role and rights model (AGT-4747, AGT-4748); marked decided 2026-12-07"
+      "decisionNote": "Owner decision E2 on 09.12.2026 (persona concept page)."
     },
     {
       "id": "PT-D15",
@@ -219,8 +215,14 @@
       "question": "How is persona activity recorded and shown?",
       "recommendation": "PersonaUsageRecordV1 per occurrence and an append-only, hash-chained PersonaLogEntryV1 log per persona; timeline, usage and history are projections.",
       "rejectedOption": "Bus messages only; control plane audit only.",
-      "state": "pending",
-      "ownerDecision": "Pending. Added by the Persona capabilities addendum on 10 November 2026."
+      "state": "decided",
+      "ownerDecision": "E4, 09.12.2026. Memory has four layers: log, decisions, notes, goals. A note holds one fact with kind, source, date and expiry.",
+      "resolved": "Memory has four layers: log, decisions, notes, goals. A note holds one fact with kind, source, date and expiry.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4905"
+      ],
+      "decisionNote": "Owner decision E4 on 09.12.2026 (persona concept page)."
     },
     {
       "id": "PT-D20",
@@ -229,6 +231,72 @@
       "rejectedOption": "Prompt only; grounds builder only.",
       "state": "pending",
       "ownerDecision": "Pending. Added by the Persona capabilities addendum on 10 November 2026."
+    },
+    {
+      "id": "PT-D21",
+      "question": "Display name and handle",
+      "state": "decided",
+      "ownerDecision": "E3, 09.12.2026. Display name \"\u003Crole short title\u003E \u00B7 \u003Cplace\u003E\", for example \"Quality \u00B7 AGT\". Handle \"@\u003Crole-short\u003E-\u003Cplace-slug\u003E\", for example @quality-agt. The owner may rename.",
+      "selectedOption": "E3",
+      "decidedBy": [
+        "AGT-4905"
+      ],
+      "decisionNote": "Owner decision E3 on 09.12.2026 (persona concept page)."
+    },
+    {
+      "id": "PT-D22",
+      "question": "Memory storage and batching",
+      "state": "decided",
+      "ownerDecision": "E5, 09.12.2026. Notes live in the project\u0027s Git repository and are written in batches. Log and decisions live in the Studio.",
+      "selectedOption": "E5",
+      "decidedBy": [
+        "AGT-4905"
+      ],
+      "decisionNote": "Owner decision E5 on 09.12.2026 (persona concept page)."
+    },
+    {
+      "id": "PT-D23",
+      "question": "Note authorship and limits",
+      "state": "decided",
+      "ownerDecision": "E6, 09.12.2026. The persona writes its own notes, at most 3 new or changed notes per run. The owner sees every note and can edit or delete it.",
+      "selectedOption": "E6",
+      "decidedBy": [
+        "AGT-4905"
+      ],
+      "decisionNote": "Owner decision E6 on 09.12.2026 (persona concept page)."
+    },
+    {
+      "id": "PT-D24",
+      "question": "Goal ownership",
+      "state": "decided",
+      "ownerDecision": "E7, 09.12.2026. The owner sets a persona\u0027s goals. A persona may propose a goal as a Draft.",
+      "selectedOption": "E7",
+      "decidedBy": [
+        "AGT-4905"
+      ],
+      "decisionNote": "Owner decision E7 on 09.12.2026 (persona concept page)."
+    },
+    {
+      "id": "PT-D25",
+      "question": "Copying a Persona",
+      "state": "decided",
+      "ownerDecision": "E8, 09.12.2026. A copied persona takes its role, settings and owner-preference notes, not its project notes.",
+      "selectedOption": "E8",
+      "decidedBy": [
+        "AGT-4905"
+      ],
+      "decisionNote": "Owner decision E8 on 09.12.2026 (persona concept page)."
+    },
+    {
+      "id": "PT-D26",
+      "question": "Product terminology",
+      "state": "decided",
+      "ownerDecision": "E9, 09.12.2026. Product term for the template: \"Agent role\". \"Persona\" stays the term for the instance. \"Role\" alone is taken by access roles (StudioRoles, IamRoles).",
+      "selectedOption": "E9",
+      "decidedBy": [
+        "AGT-4905"
+      ],
+      "decisionNote": "Owner decision E9 on 09.12.2026 (persona concept page)."
     }
   ],
   "implementationTasks": [
@@ -455,20 +523,21 @@
     },
     {
       "id": "PT-14",
-      "title": "PT-14 \u00B7 Role templates, persona instances and scope assignment",
+      "title": "PT-14 \u00B7 Agent roles and Persona instances",
       "section": "cards",
       "decisionId": "PT-D13",
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
         "slice": "PT-14",
         "criteria": [
-          "Two personas of one role have separate principals, budgets and records",
-          "A registry-workspace scope covers a project added to the workspace later and stops covering a project moved out",
-          "A template containing a T2 or closed capability fails validation",
-          "Each PT-1 activation migrates to exactly one persona instance with unchanged history"
+          "Two Quality lead Personas at different projects have separate principals, allowances, items, reports and history.",
+          "The Agent role’s allowed places and maxPerPlace are enforced.",
+          "Each existing activation migrates to one Persona with unchanged history. Steering migrates to its bound project.",
+          "Existing workspace Persona routes keep working. Instance routes use the new ID.",
+          "The Dossier records E1 to E9 as Owner decisions on 09.12.2026."
         ]
       },
-      "promptMarkdown": "# Role templates, persona instances and scope assignment\n\nSource: docs/persona-team/index.html (AGT-3573, Persona capabilities addendum of 10 November 2026), decisions PT-D13, PT-D14. Read that Dossier\u0027s Persona capabilities section and its workbench.json first, then AGENTS.md, docs/start/contribution-and-style-guide.html, docs/security-model/index.html and docs/operations/security/overview.md (SM-1, SM-4, SM-5). Use the Dossier\u0027s recommended option for each named decision unless a recorded owner decision selects another, and record in results/status.md which option you implemented.\n\nDependencies: PT-1, PT-13. Resolve card ids (PT-n) to promoted task keys before starting dependent work.\n\nEntry points: the PT-1 descriptor and activation code, /api/workspaces/{id}/personas, backend/Features/Security/Iam/ (IamScope, PermissionEvaluator), backend/Features/Registry/.\n\n## Deliver\nTurn the descriptor\u0027s \u0060operations\u0060 into \u0060grants\u0060 defaults (catalogue ids, default scope, limits; T0 and T1 only). Add persona instances with id \u0060prs_*\u0060, display name, mention handle, role id and revision, and assignment scope installation, registry workspace or project, created by the Owner with step-up. Add the IAM scope kind \u0060registry-workspace\u0060, resolved to the workspace\u0027s projects on every request. Migrate each PT-1 activation to one persona instance. Changing a persona\u0027s assignment revokes grants outside the new scope and keeps its history.\n\n## Out of scope\nGrant rows and the policy step (PT-15); UI beyond the existing persona page (PT-20).\n\n## Acceptance\n- Two personas of one role have separate principals, budgets and records\n- A registry-workspace scope covers a project added to the workspace later and stops covering a project moved out\n- A template containing a T2 or closed capability fails validation\n- Each PT-1 activation migrates to exactly one persona instance with unchanged history\n\nThis is one bounded slice. Keep changes to its scope, update the owning docs, and add the Playwright or unit coverage named in Acceptance."
+      "promptMarkdown": "# Agent roles and Persona instances\n\nSource: Owner decisions E1 to E9 of 09.12.2026, recorded in this Dossier. Delivery card AGT-4905. Dependencies: PT-1 and PT-2.\n\n## Deliver\nVersion the Agent role descriptors with allowed places and maxPerPlace. Create, name and manage Persona instances at one installation, workspace or project. Snapshot the Agent role revision and digest. Give each Persona its own principal, allowance and records. Migrate each workspace and installation activation to one instance, including Steering at its bound project, and preserve the existing history and record links. Workspace Persona routes keep accepting Agent role IDs for their workspace Persona or bound Steering Persona. Add instance routes and group the existing Persona page by Agent role.\n\n## Following slices\nPT-13 and PT-15 cover the capability catalogue and grants after PT-D15 and PT-D16. AGT-4906 and AGT-4907 cover memory, AGT-4908 covers studio-op, AGT-4909 covers the Card steward Agent role, and AGT-4910 covers goal drafts.\n\n## Acceptance\n- Two Quality lead Personas at different projects have separate principals, allowances, items, reports and history.\n- The Agent role’s allowed places and maxPerPlace are enforced.\n- Each existing activation migrates to one Persona with unchanged history. Steering migrates to its bound project.\n- Existing workspace Persona routes keep working. Instance routes use the new ID.\n- The Dossier records E1 to E9 as Owner decisions on 09.12.2026.\n"
     },
     {
       "id": "PT-15",
@@ -479,13 +548,14 @@
         "deliveryMode": "bounded-slice",
         "slice": "PT-15",
         "criteria": [
+          "The Agent role template validator refuses T2 or closed capability defaults.",
           "A persona session reading an interface without a grant gets 403 capability-not-granted and the refusal is audited",
           "A design lead persona calling card.create is refused while a chief of staff persona with the template grant is admitted",
           "Narrowing a grant takes effect on the next request without step-up and widening without step-up answers 403 step-up-required",
           "An API token or operator session never satisfies a persona capability check"
         ]
       },
-      "promptMarkdown": "# Persona grant rows, overrides and capability enforcement\n\nSource: docs/persona-team/index.html (AGT-3573, Persona capabilities addendum of 10 November 2026), decisions PT-D16, PT-D20. Read that Dossier\u0027s Persona capabilities section and its workbench.json first, then AGENTS.md, docs/start/contribution-and-style-guide.html, docs/security-model/index.html and docs/operations/security/overview.md (SM-1, SM-4, SM-5). Use the Dossier\u0027s recommended option for each named decision unless a recorded owner decision selects another, and record in results/status.md which option you implemented.\n\nDependencies: PT-2, PT-13, PT-14. Resolve card ids (PT-n) to promoted task keys before starting dependent work.\n\nEntry points: backend/Features/Security/Iam/AccessSecurityStore.StandingGrants.cs, StandingGrantModels.cs, AccessSecurityMiddleware.cs (policy step), the PT-4 grounds builder and validator.\n\n## Deliver\nExtend standing grants with \u0060capability\u0060, \u0060limits\u0060 and \u0060kind\u0060 (\u0060interface\u0060, \u0060action\u0060). Seed a persona\u0027s rows from its role template, apply Owner overrides (narrowing without step-up, widening with step-up) and keep overrides across role revision adoption. For persona sessions, map every request to one catalogue entry and refuse with \u0060capability-not-catalogued\u0060, \u0060capability-not-granted\u0060, \u0060capability-limit-exceeded\u0060 or \u0060capability-expired\u0060. Reads are not ambient for persona principals. Apply the instruction-source rule to every persona grant row. The grounds builder packs only granted interfaces.\n\n## Out of scope\nExplicit T2 grants (PT-16); triggers (PT-17); the grants UI (PT-20).\n\n## Acceptance\n- A persona session reading an interface without a grant gets 403 capability-not-granted and the refusal is audited\n- A design lead persona calling card.create is refused while a chief of staff persona with the template grant is admitted\n- Narrowing a grant takes effect on the next request without step-up and widening without step-up answers 403 step-up-required\n- An API token or operator session never satisfies a persona capability check\n\nThis is one bounded slice. Keep changes to its scope, update the owning docs, and add the Playwright or unit coverage named in Acceptance."
+      "promptMarkdown": "# Persona grant rows, overrides and capability enforcement\n\nSource: docs/persona-team/index.html (AGT-3573, Persona capabilities addendum of 10 November 2026), decisions PT-D16, PT-D20. Read that Dossier\u0027s Persona capabilities section and its workbench.json first, then AGENTS.md, docs/start/contribution-and-style-guide.html, docs/security-model/index.html and docs/operations/security/overview.md (SM-1, SM-4, SM-5). Use the Dossier\u0027s recommended option for each named decision unless a recorded owner decision selects another, and record in results/status.md which option you implemented.\n\nDependencies: PT-2, PT-13, PT-14. Resolve card ids (PT-n) to promoted task keys before starting dependent work.\n\nEntry points: backend/Features/Security/Iam/AccessSecurityStore.StandingGrants.cs, StandingGrantModels.cs, AccessSecurityMiddleware.cs (policy step), the PT-4 grounds builder and validator.\n\n## Deliver\nAdd versioned grants defaults to Agent role descriptors (catalogue IDs, default scope and limits). Validate template defaults against the capability catalogue and refuse T2 or closed capabilities. Extend standing grants with \u0060capability\u0060, \u0060limits\u0060 and \u0060kind\u0060 (\u0060interface\u0060, \u0060action\u0060). Seed a persona\u0027s rows from its role template, apply Owner overrides (narrowing without step-up, widening with step-up) and keep overrides across role revision adoption. For persona sessions, map every request to one catalogue entry and refuse with \u0060capability-not-catalogued\u0060, \u0060capability-not-granted\u0060, \u0060capability-limit-exceeded\u0060 or \u0060capability-expired\u0060. Reads are not ambient for persona principals. Apply the instruction-source rule to every persona grant row. The grounds builder packs only granted interfaces.\n\n## Out of scope\nExplicit T2 grants (PT-16); triggers (PT-17); the grants UI (PT-20).\n\n## Acceptance\n- The Agent role template validator refuses T2 or closed capability defaults.\n- A persona session reading an interface without a grant gets 403 capability-not-granted and the refusal is audited\n- A design lead persona calling card.create is refused while a chief of staff persona with the template grant is admitted\n- Narrowing a grant takes effect on the next request without step-up and widening without step-up answers 403 step-up-required\n- An API token or operator session never satisfies a persona capability check\n\nThis is one bounded slice. Keep changes to its scope, update the owning docs, and add the Playwright or unit coverage named in Acceptance."
     },
     {
       "id": "PT-16",
@@ -579,7 +649,7 @@
     "supersededBy": [],
     "reviewedAt": "2026-12-06T12:00:00Z",
     "reviewedBy": "AGT-4757",
-    "note": "PT-1 to PT-12 are on develop (AGT-3594 to AGT-3605). PT-D13 and PT-D14 are answered by the global personas concept (AGT-W3473). PT-D15 to PT-D20 (capability catalogue, grants, bypass grants, triggers, persona log, enforcement) stay open and should be framed on the API token role and rights model of AGT-4747 and AGT-4748; step-up in PT-D1 is now an Owner-set level per operation."
+    "note": "PT-1 to PT-12 are on develop (AGT-3594 to AGT-3605). The Owner resolved PT-D13, PT-D14 and PT-D19 in E1 to E9 on 09.12.2026 (AGT-4905). PT-D15 to PT-D18 and PT-D20 (capability catalogue, grants, bypass grants, triggers, enforcement) stay open and should be framed on the API token role and rights model of AGT-4747 and AGT-4748; step-up in PT-D1 is now an Owner-set level per operation."
   },
   "reviewHistory": [
     {
@@ -587,7 +657,7 @@
       "supersededBy": [],
       "reviewedAt": "2026-12-06T12:00:00Z",
       "reviewedBy": "AGT-4757",
-      "note": "PT-1 to PT-12 are on develop (AGT-3594 to AGT-3605). PT-D13 and PT-D14 are answered by the global personas concept (AGT-W3473). PT-D15 to PT-D20 (capability catalogue, grants, bypass grants, triggers, persona log, enforcement) stay open and should be framed on the API token role and rights model of AGT-4747 and AGT-4748; step-up in PT-D1 is now an Owner-set level per operation."
+      "note": "PT-1 to PT-12 are on develop (AGT-3594 to AGT-3605). The Owner resolved PT-D13, PT-D14 and PT-D19 in E1 to E9 on 09.12.2026 (AGT-4905). PT-D15 to PT-D18 and PT-D20 (capability catalogue, grants, bypass grants, triggers, enforcement) stay open and should be framed on the API token role and rights model of AGT-4747 and AGT-4748; step-up in PT-D1 is now an Owner-set level per operation."
     }
   ],
   "taggingStatus": "tagged"

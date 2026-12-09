@@ -796,6 +796,25 @@ with `completion-content-gap`, the CLI reports `accept-refused` with reason
 append a `did` entry to the operator log recording the acceptance as the
 operator agent's verdict. The card timeline names the token's own actor.
 
+### Move to Ready
+
+`studio-op move KEY 2-ready` reads the card after Studio accepts the move and
+polls about every two seconds for up to 15 seconds. It reports the observed
+lane when the card reaches `1-preparation` or is in `2-ready` or later with
+no `pending` or `running` brief check. If the card returns to
+`1-preparation` with status `findings`, the command prints each finding's
+item, quote and proposal and exits 16. If the outcome is still unresolved at
+the deadline, it reports the last known lane and the unresolved check, then
+exits 0.
+
+For Ready moves, `--json` reports the last known lane in
+`items[].answer.lane`, the latest brief-check record in
+`items[].answer.briefCheck` (or `null`), and the timeout flag in
+`items[].answer.briefCheckUnresolved`. The original move response remains
+in `items[].answer.answer`. The lane-first form `move 2-ready KEY...` moves
+and checks each card in order and exits 16 if any reported outcome is held
+and all requests succeed.
+
 ### Archive
 
 Archiving is a routine operator operation (Owner decision 06.12.2026,
@@ -829,6 +848,11 @@ These commands replace raw API calls and Studio clicks for one card
 (AGT-4782). They use the advanced exit codes: 2 for local input errors, 5 for
 a missing card, 6 for the refusals below, 12 for an Owner confirmation.
 
+- `studio-op card KEY` prints the lane, route, parked reason, review verdict,
+  integration status and `brief=<status>(<finding count>)`. Cards without a
+  brief-check record show `brief=-(0)`. Status `findings` lists the item,
+  quote and proposal below the summary. With `--json`, each entry in `cards`
+  includes the original `briefCheck` record or `null`.
 - `studio-op attempts AGT-4745` reads the attempt authority. A line
   `Completion pending: run <id> since <time>` means the earlier run still owns
   its completion and the claim skips the card (AGT-4774); report it to the
@@ -1320,7 +1344,7 @@ refusals. A script written before that branches on the numbers below now.
 
 | Code | Meaning |
 |---:|---|
-| 0 | Done. `watch --decisions --timeout`: no event in time. The continuous `watch`: Ctrl-C, SIGTERM or `--timeout`. |
+| 0 | Done, or a Ready move whose brief-check outcome is unresolved after 15 seconds. `watch --decisions --timeout`: no event in time. The continuous `watch`: Ctrl-C, SIGTERM or `--timeout`. |
 | 1 | Failure: Studio 5xx, an unexpected error, `top-not-applied`, `reoffer-not-applied`, a failed `routing drill`, `created-key-missing`, `login-credential-not-active`. |
 | 2 | Usage error or invalid input: `unknown-option`, `unknown-command`, `invalid-json`, `invalid-path`, `body-ambiguous`, `body-too-large`, `use-accept`, `archive-reason-required`, `token-in-content`, `login-credential-outranked`, `reason-required`, `page-too-large`; Studio 400 or 422, such as `unknown-area`, `unknown-kind`, `state-not-in-kind`, `remote-resource`. |
 | 3 | Local credential refusal before any request: the [refusals table](#refusals) (`token-file-*`, `token-environment-*`, `token-argument-refused`, `token-requires-https`, `origin-mismatch`, `signer-unavailable`). |
@@ -1336,6 +1360,7 @@ refusals. A script written before that branches on the numbers below now.
 | 13 | `sign-in-denied`: the Owner denied the `login`, or its session ended before collection. |
 | 14 | `sign-in-expired`: the `login` code expired or was already used. |
 | 15 | Studio answered 401: the session ended, or the token was revoked or expired. Run `studio-op login` or replace the token. |
+| 16 | `move` to Ready observed a brief-check hold in `1-preparation` and reported its findings. |
 | 20 | Watch woke on `escalation.opened`. |
 | 21 | Watch woke on `human-review.ready`. |
 | 22 | Watch woke on `decision-card.opened`. |

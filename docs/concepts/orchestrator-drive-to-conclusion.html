@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4901-coding-daemon-shutdown">
+          <td>2026-12-09</td>
+          <td><code>AGT-4901</code><br><span class="small">coding-daemon-shutdown</span></td>
+          <td>No coding CLI crashed. Seven planned stops of the runner-01 coding daemon reached systemd's 90-second deadline and ended in SIGKILL, including one with no active slots.</td>
+          <td>The idle-daemon regression reproduced a shutdown stall at the in-flight coding claim acknowledgement. The claim used <code>CancellationToken.None</code> to preserve a returned lease fence, while the independent decision poll had already stopped.</td>
+          <td>The daemon closes admission, gives an in-flight claim three seconds to return its acknowledgement, and bounds its final slot and journal write check. It logs the elapsed shutdown time before exit 0. Review claims used the same uncancelled await and now share the acknowledgement deadline.</td>
+        </tr>
         <tr id="case-agt-4827-superseded-review-worker">
           <td>2026-12-08</td>
           <td><code>AGT-4827</code><br><span class="small">superseded-review-worker</span></td>
@@ -4070,6 +4077,13 @@
           <td>No CLI started. The runner on <code>kori-coding</code> claimed AGT-4809 over 40 times. Repository restore stopped at staged conflict markers on each claim.</td>
           <td>The retained checkout's HEAD matched the delivery, and the runner did not inspect its unfinished Git merge before resuming it.</td>
           <td>The operator moved the checkout aside and pruned its old registration. The card returned to Ready. Coding pickup now preserves unfinished checkouts when it cannot abort at the starting commit, and the server holds the failing host after two delayed retries.</td>
+        </tr>
+        <tr id="case-agt-4896-continue-round-merge-conflict">
+          <td>2026-12-09</td>
+          <td><code>AGT-4896</code><br><span class="small">continue-round-merge-conflict</span></td>
+          <td>No CLI started. After the checkout was moved aside, <code>kori-coding</code> claimed AGT-4809 another 110 times on fresh checkouts. The operator moved the card to Backlog.</td>
+          <td>The runner merged develop <code>e1e7ddbd1b</code> into delivery <code>dd3206576b</code>. The <code>continue-round-result</code> claim bypassed conflict handoff and restore read conflict markers in the solution file.</td>
+          <td>Any active coding continuation merge conflict now skips repository preparation and reaches the agent launch boundary. The agent edits the conflicted files and the runner stages and commits the resolution through normal fenced teardown.</td>
         </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">

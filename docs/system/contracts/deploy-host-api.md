@@ -48,6 +48,40 @@ of an unexpected shape, or a refused or unreachable observed-state report is
 written to the host's stderr and never fails the job-less poll. A container
 whose inspect output cannot be read is reported as `failed`.
 
+## Federated deploy claims
+
+An updated deploy host adds `federatedDeployCapability: "federated-deploy-v1"`
+to `POST /api/deploy/jobs/claim`. A federated job requires this capability.
+With no matching job the claim returns the existing `200` with `null`.
+A claimed federated container job carries `credentialMode: "federated"`,
+`credentialLifetime: "short-lived"` and `federationTarget`. The latter
+includes `id`, `kind`, `audience` and the non-secret provider settings
+listed in the [setup guide](../../operations/setup/networked-deploy.md#federated-deploy-targets).
+Stored-mode container jobs carry `credentialMode: "stored-secret"` and
+`credentialLifetime: "long-lived"`. A missing mode from an older Studio
+server uses the stored path. The claim freezes the federated target until the
+job settles, including across a reclaim. A single schema 2 container step
+uses the provider adapter and reports its existing `deploy[0]:container`
+step name.
+
+After reading artifact provenance, the runner requests its assertion from
+`POST /api/runner/workload-identity/token`. It submits `federationTarget.id`
+as `target`, `federationTarget.audience` as `audience` and the claimed
+`project`, `id` (as `jobId`) and `leaseToken` under a `deploy-job`
+workload. See the [issuer contract](../../operations/security/overview.md#workload-identity-issuer-wi-2)
+for the response and approval checks. The provider exchanges use the issued
+assertion without sending the Runner bearer or claim lease to the provider.
+
+A federated failure reports `healthy: false` on the existing report route
+with a recognized issuance code, or one of `federation-target-invalid`,
+`federation-workload-unsupported`, `federation-issuer-refused`,
+`federation-token-refused`, `federation-target-refused`,
+`federation-target-redirect`, `federation-target-unreachable`,
+`federation-target-timeout`, `federation-response-invalid`,
+`federation-credential-lifetime-invalid`, or `federation-rollout-failed`.
+Unrecognized report text is discarded. Federated results require a live lease.
+Cloud deployments are excluded from the Docker container observation list.
+
 ## Run host identity and liveness
 
 On the run host, start `agent-host --request-enrollment <installation-url>

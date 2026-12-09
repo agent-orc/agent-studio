@@ -59,7 +59,8 @@ internal sealed class InstallationTeam(InstallationModelWatch modelWatch, Instal
         if (modelWatch.Roster().FirstOrDefault(entry => entry.Id == roleId) is not { } entry) return null;
         var role = Role(entry);
         var now = clock.GetUtcNow().UtcDateTime;
-        var rowsByDuty = Receipts().Where(row => row.RoleId == roleId)
+        var rowsByDuty = Receipts().Where(row => row.RoleId == roleId &&
+                (entry.Activation is null || entry.Activation.OwnsRecord(row.PersonaId, row.InstanceId)))
             .OrderByDescending(row => row.WindowEndUtc).ThenByDescending(row => row.CreatedAtUtc)
             .GroupBy(DutyId).ToDictionary(group => group.Key, group => group.ToArray());
         var history = assignments.History();
@@ -124,7 +125,7 @@ internal sealed class InstallationTeam(InstallationModelWatch modelWatch, Instal
     private InstallationTeamRole Role(PersonaEntryV1 entry)
     {
         var activation = entry.Activation;
-        var account = security.FindPersonaPrincipal(InstallationModelWatch.ScopeId, entry.Id);
+        var account = activation is null ? null : security.FindPersonaPrincipal(InstallationModelWatch.ScopeId, activation.InstanceId ?? activation.PersonaId);
         var grant = account is null ? null : security.ListStandingGrants(account.Id)
             .OrderBy(row => row.RevokedAt is not null).ThenByDescending(row => row.ExpiresAt).FirstOrDefault();
         var livePrincipal = activation is { State: PersonaStates.Active or PersonaStates.Shadow }

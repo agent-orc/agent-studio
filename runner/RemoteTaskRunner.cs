@@ -327,14 +327,17 @@ public sealed class RemoteTaskRunner
             + $"nextAttempt={pending.NextAttemptAtUtc:o} reason={pending.LastReason}");
     }
 
-    public async Task<bool> ReleaseDeadAsync(PersistedRunnerSlot slot, string reason)
+    public Task<bool> ReleaseDeadAsync(PersistedRunnerSlot slot, string reason)
+        => ReleaseDeadAsync(slot, reason, CancellationToken.None);
+
+    internal async Task<bool> ReleaseDeadAsync(PersistedRunnerSlot slot, string reason, CancellationToken ct)
     {
         _log($"releasing dead persisted attempt task={slot.TaskKey} attempt={slot.AttemptId}: {reason}");
         if (slot.PhysicalGrant is not null) ReleaseWorkerCgroup(slot);
         RunnerPreparationCopies.Release(_options.WorkDir, slot, _log);
         if (slot.ProjectDefinitionRefusal is { } refusal)
         {
-            if (!await ReleaseWithRetryAsync(slot.Lease, ProjectDefinitionIssueText.Incompatibility, detail: refusal))
+            if (!await ReleaseWithRetryAsync(slot.Lease, ProjectDefinitionIssueText.Incompatibility, detail: refusal, ct: ct))
                 return false;
             DeleteSettledSlot(slot);
             return true;
@@ -348,11 +351,11 @@ public sealed class RemoteTaskRunner
         // lease goes: after the release the next claim can only quarantine it.
         var handoff = authorityExhausted
             ? LostWorkerHandoff.None
-            : await SalvageLostWorkerAsync(slot, WorkspaceFor(slot), reason, shipper: null);
+            : await SalvageLostWorkerAsync(slot, WorkspaceFor(slot), reason, shipper: null, ct);
         var outcome = authorityExhausted
             ? "authority-deadline-exhausted"
             : LostWorkerRecoveryPolicy.ReleaseOutcome;
-        if (await ReleaseWithRetryAsync(slot.Lease, outcome, handoff))
+        if (await ReleaseWithRetryAsync(slot.Lease, outcome, handoff, ct: ct))
         {
             DeleteSettledSlot(slot);
             return true;
@@ -503,8 +506,10 @@ public sealed class RemoteTaskRunner
         PersistedRunnerSlot slot,
         GitWorkspace workspace,
         string detail,
-        LogShipper? shipper)
+        LogShipper? shipper,
+        CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var attemptId = slot.RunId ?? slot.Lease.AttemptId ?? slot.AttemptId;
         var evidence = WorkerCrashEvidenceReader.Read(slot.WorkerDirectory);
         foreach (var line in evidence.Describe(attemptId, detail))
@@ -533,7 +538,7 @@ public sealed class RemoteTaskRunner
             var teardown = await workspace.TeardownAsync(
                 LostWorkerRecoveryPolicy.Outcome,
                 attemptId,
-                CancellationToken.None);
+                ct);
             var branch = teardown.Reconciliation?.RecoveryBranch ?? teardown.Branch;
             var sha = teardown.Reconciliation?.RecoveryCommitSha ?? teardown.ResultSha;
             if (string.IsNullOrWhiteSpace(branch) || string.IsNullOrWhiteSpace(sha))
@@ -1585,20 +1590,20 @@ public sealed class RemoteTaskRunner
                 throw new RemoteClaimPreparationException("Claimed Git-read canary failed. " + OneLine(ex.Message), ex);
             }
         }
-        var mechanicalConflictHandoff = slot.MechanicalDelta is not null
+        var mechanicalRound = slot.MechanicalDelta is not null
             || MechanicalRoundFallbackPolicy.RequiresPreparedCheckout(slot.FreshRunReason);
-        ContinuationMergePreparation? conflictPreparation;
+        ContinuationMergePreparation? continuationPreparation;
         bool needsConflictEdits;
         bool hasSavedResolution;
         WorkerCgroup? cgroup = null;
         ProjectPreparationResult? projectPreparation;
         for (var attempt = 0; ; attempt++)
         {
-            conflictPreparation = mechanicalConflictHandoff ? workspace.ContinuationPreparation : null;
-            needsConflictEdits = conflictPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted;
-            hasSavedResolution = !needsConflictEdits && conflictPreparation is not null
+            continuationPreparation = workspace.ContinuationPreparation;
+            needsConflictEdits = continuationPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted;
+            hasSavedResolution = mechanicalRound && !needsConflictEdits && continuationPreparation is not null
                 && slot.PreviousSession is { IntegrationConflictResolved: true } previousSession
-                && string.Equals(previousSession.ResultSha, conflictPreparation.DeliverySha, StringComparison.OrdinalIgnoreCase);
+                && string.Equals(previousSession.ResultSha, continuationPreparation.DeliverySha, StringComparison.OrdinalIgnoreCase);
             Exception? preparationError = null;
             try
             {
@@ -1612,7 +1617,7 @@ public sealed class RemoteTaskRunner
                     preparationLaunch = (cgroup, grant);
                 }
                 projectPreparation = await RunProjectPreparationAsync(
-                    workspace, conflictPreparation, hasSavedResolution, resultsDir, slot.PreparationCopyId,
+                    workspace, hasSavedResolution, resultsDir, slot.PreparationCopyId,
                     message => shipper.Add("system", "[runner] " + message), stopRun.Token, preparationLaunch,
                     workspace.ReadIntegrationTargetDefinitionAsync);
             }
@@ -1785,9 +1790,10 @@ public sealed class RemoteTaskRunner
         }
         if (needsConflictEdits)
         {
-            // An already queued delta can still contain the former full-build instructions.
             var scope = "\n\n## Prepared conflict resolution\n"
-                + conflictPreparation!.Instructions + " " + MechanicalRoundDelta.ConflictVerification
+                + $"The integration target is {continuationPreparation!.IntegrationSha}. "
+                + "List the unresolved paths with `git diff --name-only --diff-filter=U`. "
+                + continuationPreparation.Instructions + " " + MechanicalRoundDelta.ConflictVerification
                 + " Report the resolution and finish with the task terminal sentinel.";
             prompt += scope;
             if (mechanicalPrompt is not null) mechanicalPrompt += scope;
@@ -1949,12 +1955,12 @@ public sealed class RemoteTaskRunner
     }
 
     internal static async Task<ProjectPreparationResult?> RunProjectPreparationAsync(
-        GitWorkspace workspace, ContinuationMergePreparation? conflictPreparation, bool hasSavedResolution,
+        GitWorkspace workspace, bool hasSavedResolution,
         string resultsDir, Guid? copyId, Action<string> log, CancellationToken ct,
         (WorkerCgroup Cgroup, PhysicalHostGrant Grant)? physicalLaunch = null,
         Func<CancellationToken, Task<ProjectDefinitionTarget?>>? readIntegrationTarget = null)
     {
-        if (conflictPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted || hasSavedResolution)
+        if (workspace.ContinuationPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted || hasSavedResolution)
             return null;
 
         Task<ProjectPreparationResult> RunOnceAsync(
@@ -3503,15 +3509,17 @@ public sealed class RemoteTaskRunner
         RunLeaseInfoDto lease,
         string outcome,
         LostWorkerHandoff? handoff = null,
-        string? detail = null)
+        string? detail = null,
+        CancellationToken ct = default)
     {
         const int maximumAttempts = 3;
         for (var attempt = 1; attempt <= maximumAttempts; attempt++)
         {
-            using var requestDeadline = new CancellationTokenSource(
-                TimeSpan.FromSeconds(_options.ServerRequestTimeoutSeconds));
+            using var requestDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            requestDeadline.CancelAfter(TimeSpan.FromSeconds(_options.ServerRequestTimeoutSeconds));
             if (await ReleaseAsync(lease, requestDeadline.Token, outcome, handoff, detail))
                 return true;
+            ct.ThrowIfCancellationRequested();
             if (attempt == maximumAttempts)
                 break;
 
@@ -3521,7 +3529,7 @@ public sealed class RemoteTaskRunner
             _log(
                 $"lease release retry scheduled task={lease.TaskKey} " +
                 $"attempt={attempt + 1}/{maximumAttempts} retrySeconds={delay.TotalSeconds:0}");
-            await Task.Delay(delay);
+            await Task.Delay(delay, ct);
         }
 
         return false;

@@ -1,0 +1,9 @@
+Federated identity credential
+{
+  "name": "studio-fixture",
+  "issuer": "https://issuer.example/oidc",
+  "subject": "spiffe://studio.example/deploy/fixture/stage",
+  "audiences": [
+    "urn:fixture:federation"
+  ]
+}
