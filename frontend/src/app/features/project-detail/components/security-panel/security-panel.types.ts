@@ -50,12 +50,5 @@ export interface SecurityAuditQueueResponse {
   title: string;
 }
 
-export interface SecurityAuditConflictResponse {
-  error: string;
-  message: string;
-  jobId?: string;
-  state?: string;
-}
-
 /** Baseline badge bucket. Drives the badge tone in the panel header. */
 export type SecurityBaselineBadge = 'ok' | 'stale' | 'failing' | 'missing' | 'unknown';

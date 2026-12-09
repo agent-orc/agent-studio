@@ -1,0 +1,1971 @@
+{
+  "area": "Gate and integration",
+  "developSha": "40f1888923802806e48f3442dc69ac64e3c25e22",
+  "entries": [
+    {
+      "id": "GAT-1",
+      "files": [
+        "backend/Features/Pipeline/IntegrationVerification/MergeIntoDevelopRunner.Verification.cs:625-653"
+      ],
+      "decision": "Integration scope recovery probes only root solution files and a Studio frontend package anchor.",
+      "assumes": "repository",
+      "currentValue": "When a fenced subject or delivery diff is unavailable, probe top-level *.sln and *.slnx and frontend/package.json to prevent a false NotApplicable receipt.",
+      "breaksFor": "A Python or nested .NET project can have meaningful build inputs outside these anchors.",
+      "proposedProjectData": "integration.buildAnchors: [pyproject.toml, service/pyproject.toml].",
+      "platformMechanism": "Resolve declared anchors and use Git evidence to compare the checked worktree and candidate.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-2",
+      "files": [
+        "backend/Features/Pipeline/IntegrationBackendGuardCheck.cs:87-106",
+        "backend/Features/Pipeline/IntegrationBackendGuardCheck.cs:127-130",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:1095-1109"
+      ],
+      "decision": "Fast integration reuses a guard build only when a hard-coded .NET output and marker exist.",
+      "assumes": "repository",
+      "currentValue": "Use the test project's bin/integration-build.json and bin/Debug/net10.0/<project name>.dll. Recording recognizes the solution build or explicit scanner-project build.",
+      "breaksFor": "A project with custom output locations or a different target framework cannot reuse its verified artifact.",
+      "proposedProjectData": "stages.backend-scanners-build.outputs: ['backend.Tests/bin/Debug/net10.0/OrchestratorApi.Tests.dll'].",
+      "platformMechanism": "Record and validate artifact identity and provenance for declared build outputs.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-3",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGatePolicy.cs:100-107"
+      ],
+      "decision": "Batch pre-check enablement defaults to true for one project display name.",
+      "assumes": "repository",
+      "currentValue": "PreCheckEnabled ?? equals(project, Agent Studio, OrdinalIgnoreCase).",
+      "breaksFor": "Renaming the same repository changes its default checks.",
+      "proposedProjectData": "batchGate.preCheckEnabled: true.",
+      "platformMechanism": "Read the declared enablement for the project's stage.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-4",
+      "files": [
+        "backend/Features/Pipeline/DeterministicTestScope.cs:274-332",
+        "backend/Features/Pipeline/DeterministicTestScope.cs:120-148",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:92-130"
+      ],
+      "decision": "A selected .NET test project without its own declared command borrows another project's flags and resources without a declared build prerequisite.",
+      "assumes": "toolchain",
+      "currentValue": "The first dotnet test command supplies shell, stage and arguments other than its target and filter, including --no-build. A selected tools/dependency-map/tests/DependencyMap.Tests.csproj can therefore be tested without building its assembly.",
+      "breaksFor": "A .NET tool whose test project is outside the solution can fail or test stale output.",
+      "proposedProjectData": "stages.dependency-map-tests.requires: [dependency-map-build], where the build runs dotnet build tools/dependency-map/tests/DependencyMap.Tests.csproj and the test stage declares its own flags.",
+      "platformMechanism": "Resolve the selected stage's prerequisite graph and require successful build evidence for the same subject.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-5",
+      "files": [
+        "backend/Features/Pipeline/IntegrationCompilePlan.cs:11-37",
+        "backend/Features/Pipeline/IntegrationCompilePlan.cs:40-63"
+      ],
+      "decision": "Compile-only integration falls back to a Studio-specific map of build and prepare stages.",
+      "assumes": "repository",
+      "currentValue": "The fallback requires the exact three commands and seven file anchors in lines 45-50, maps frontend/, .nvmrc and scripts/npm-frontend.sh to build index 2 and frontend preparation, and maps the .NET paths in lines 55-61 to build indexes 0 and 1 and backend preparation.",
+      "breaksFor": "Reordering the build list disables scope selection even on Studio, and split-stack repos with renamed directories cannot reuse the fallback.",
+      "proposedProjectData": "integrationBuild: [{paths: [frontend/, .nvmrc, scripts/npm-frontend.sh], build: [2], prepare: ['bash .agent-studio/prepare-integration.sh frontend']}] plus the backend row with build [0, 1].",
+      "platformMechanism": "Match all changed paths against declared areas and run their ordered union.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-6",
+      "files": [
+        "backend/Features/Pipeline/IntegrationBackendGuardCheck.cs:13-50",
+        "backend/Features/Pipeline/IntegrationBackendGuardCheck.cs:64-84",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:838-866"
+      ],
+      "decision": "Fast integration hard-codes which Studio paths owe backend scanner checks and which command and evidence count.",
+      "assumes": "repository",
+      "currentValue": "Pipeline:FastIntegrationBackendGuards selects backend.Tests/OrchestratorApi.Tests.csproj, CliInvocationCentralizationGuardTests and WikiPathCentralizationGuardTests, excludes MachineBound and uses --no-build. At least two passes across exactly those classes are required. The solution or a synthesized project build supplies the assembly.",
+      "breaksFor": "A .NET project with other guards or Go architecture tests cannot substitute its scanner.",
+      "proposedProjectData": "integration.guardStages: [{paths: [backend/, contracts/], stage: backend-scanners, requires: [backend-scanners-build], minPassed: 2, requiredTests: [CliInvocationCentralizationGuardTests, WikiPathCentralizationGuardTests]}].",
+      "platformMechanism": "Match paths and require declared prerequisite and coverage evidence on the publishable tree.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-7",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchPreCheckPlanner.cs:8-47"
+      ],
+      "decision": "Batch pre-checks synthesize .NET guards and select lint and formatting only for a Studio frontend change.",
+      "assumes": "repository",
+      "currentValue": "Run every build, replace dotnet test filters with (Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard), omit other tests, and add lint plus format only for frontend/.",
+      "breaksFor": "A Node project with web/ or a Python project with pytest architecture checks gets the wrong preflight.",
+      "proposedProjectData": "batchGate.preChecks: [{stages: [compile, architecture-guards]}, {paths: [frontend/], stages: [frontend-lint, frontend-format]}].",
+      "platformMechanism": "Select declared admission stages and record which evidence is owed.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-8",
+      "files": [
+        "backend/Features/Pipeline/GuardFirst/GuardFirstGatePlan.cs:13-66"
+      ],
+      "decision": "The gate injects guard tests using the team's .NET naming and category rule.",
+      "assumes": "toolchain",
+      "currentValue": "Combine FullyQualifiedName~.Architecture.|Category=Guard with the existing filter for eligible blocking dotnet test steps, placing guards before other tests.",
+      "breaksFor": "A pytest project or xUnit project using Category=Architecture can miss its guard step.",
+      "proposedProjectData": "stages: [{id: architecture-guards, kind: test, command: 'pytest -m architecture', before: [routine-tests]}].",
+      "platformMechanism": "Run declared stages in dependency order and preserve their blocking evidence.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-9",
+      "files": [
+        "backend/Features/Pipeline/NarrowCheck/GateNarrowCheck.cs:34-58",
+        "backend/Features/Pipeline/GateFlakyRerun/GateFlakyRerunPolicy.cs:133-157"
+      ],
+      "decision": "Narrow integration checks run every build and select named failures only by rewriting a .NET invocation.",
+      "assumes": "toolchain",
+      "currentValue": "Prepend every build and select injected guards or dotnet test with a FullyQualifiedName filter and --no-build for named failures. Return no plan if no command can be narrowed.",
+      "breaksFor": "A Jest monorepo cannot repeat only its failed tests, and a .NET monorepo may rebuild unrelated projects.",
+      "proposedProjectData": "stages.api-tests.narrow: {command: 'scripts/retest-api.sh', requires: [api-build], input: failedTestNames}.",
+      "platformMechanism": "Pass observed failure identifiers to a declared narrow stage and collect prerequisite and result evidence.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-10",
+      "files": [
+        "contracts/TaskServer.Contracts/ComposeRenderGatePolicy.cs:30-77",
+        "contracts/TaskServer.Contracts/ComposeRenderGatePolicy.cs:92-105",
+        "backend/Features/Pipeline/ComposeRenderGate.cs:51-79"
+      ],
+      "decision": "A gate infers two mandatory Studio Compose render scripts from hard-coded scripts and path triggers.",
+      "assumes": "repository",
+      "currentValue": "Run scripts/scenario.test.sh and scripts/compose-smoke-version.test.sh via bash when either script exists or is touched and the diff matches docker-compose.yml, deploy/compose/, testsupport/scenario/, Dockerfile names, or scripts/compose-*.sh and scripts/scenario*.sh.",
+      "breaksFor": "A service using compose.yaml and ci/render.sh does not get its required render check.",
+      "proposedProjectData": "stages.compose-render: {paths: [docker-compose.yml, 'deploy/compose/**'], command: 'bash scripts/render-compose.sh', capabilities: [compose-render]}.",
+      "platformMechanism": "Select path-triggered stages, require an eligible host and report missing required scripts.",
+      "owningRole": "release",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-11",
+      "files": [
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:1513-1535",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:2698-2719",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.StackedIntegration.cs:65-105",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.StackedIntegration.cs:300-312"
+      ],
+      "decision": "Special integration flows bind branch roles to literal Git refs.",
+      "assumes": "team habit",
+      "currentValue": "The develop-then-main route uses develop as work branch and identifies main by name, and stacked integration admits and builds candidates specifically on develop.",
+      "breaksFor": "A repository using trunk and release/current cannot use the same promotion or stacked flow through its configured branch names.",
+      "proposedProjectData": "integration.branches: {candidate: develop, publish: main, allowStackedOn: [develop]}.",
+      "platformMechanism": "Apply declared branch topology and enforce ancestry and exact-tree publication fencing.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-12",
+      "files": [
+        "backend/Features/Pipeline/DocsOnlyDeliveryPolicy.cs:23-76",
+        "backend/Features/Pipeline/DocsOnlyDeliveryPolicy.cs:3-18"
+      ],
+      "decision": "The platform selects a light gate using fixed documentation, product and test path heuristics.",
+      "assumes": "team habit",
+      "currentValue": "docs/, results/ and attachments/ or any .md qualify unless a dot segment, product folder, .Test/.Tests folder, code extension or listed build filename takes precedence. Empty or unknown diffs use the strict route.",
+      "breaksFor": "Executable docs under docs/ can change behavior and still qualify for the light route.",
+      "proposedProjectData": "integration.documentationOnly: {paths: ['handbook/**', 'README.md'], exclude: ['handbook/examples/**'], gate: docs-checks}.",
+      "platformMechanism": "Require all changed paths to match declared scope before selecting lighter verification.",
+      "owningRole": "release",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-13",
+      "files": [
+        "runner/PostMergeAttributor.cs:34-50",
+        "runner/PostMergeAttributor.cs:62-106",
+        "runner/PostMergeRunCommand.cs:1292-1325"
+      ],
+      "decision": "Post-merge focused checks infer the rerun and its prerequisite from .NET or frontend command text.",
+      "assumes": "toolchain",
+      "currentValue": "Rewrite .NET to a FullyQualifiedName filter and build its .csproj with dotnet build --no-restore. Append Angular --include arguments for Vitest failures to recognized npm, npx, pnpm, yarn, ng or npm wrapper commands and pick a build by launcher match.",
+      "breaksFor": "A Python project needs pytest node IDs and potentially a wheel build, while two Node packages sharing a launcher may have different builds.",
+      "proposedProjectData": "testSuites.api-routine.focused: {command: 'scripts/retest-api.sh', requires: [api-build], input: failedTestIds}.",
+      "platformMechanism": "Run a declared focused check against the requested revision using its own prerequisites.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-14",
+      "files": [
+        "backend/Features/Pipeline/GateSharding/GateShardCommand.cs:29-94",
+        "runner/PostMergeRunCommand.cs:338-372",
+        "runner/PostMergeRunCommand.cs:411-441",
+        "runner/PostMergeShards.cs:39-74"
+      ],
+      "decision": "Gate and post-merge sharding are activated only by recognizing VSTest commands and flags.",
+      "assumes": "toolchain",
+      "currentValue": "Require dotnet test with --no-build. The gate expects one .csproj and partitions by FullyQualifiedName substring or complement. Post-merge writes matching VSTest filters via runsettings.",
+      "breaksFor": "A declared shard count for Playwright or pytest does not yield its native shard commands.",
+      "proposedProjectData": "testSuites.browser.sharding: {partitionBy: runner-index, command: 'npx playwright test --shard={index}/{count}', requires: [browser-build]}.",
+      "platformMechanism": "Allocate declared partitions and combine exact-subject coverage and verdicts.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-15",
+      "files": [
+        "backend/Features/Pipeline/GateFlakyRerun/GateFlakyRerunPolicy.cs:72-108",
+        "backend/Features/Pipeline/GateFlakyRerun/GateFlakyRerunPolicy.cs:111-206",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:1912-1958"
+      ],
+      "decision": "Flaky gate retests are available only for failures that can be parsed and rewritten as one VSTest command.",
+      "assumes": "toolchain",
+      "currentValue": "Parse .NET and xUnit console failure names, require a single filterable dotnet test, replace the original filter with exact FullyQualifiedName alternatives and add --no-build. A confirmed green repeat can clear the initial failure.",
+      "breaksFor": "A pytest or Go test suite cannot declare its own retry selector and result format.",
+      "proposedProjectData": "testSuites.api-routine.rerun: {command: 'scripts/rerun-failures.sh', input: failedTestIds, requires: [api-build], passTreatment: flaky}.",
+      "platformMechanism": "Read declared evidence, run a targeted retry under its policy and preserve both attempts.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-16",
+      "files": [
+        "contracts/TaskServer.Contracts/TestEnvelope.cs:11-32",
+        "contracts/TaskServer.Contracts/TestEnvelope.cs:88-95",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:3126-3137",
+        "runner/PostMergeRunCommand.cs:523-530",
+        "runner/PostMergeRunCommand.cs:1380-1389"
+      ],
+      "decision": "Gate and post-merge canary treatment is tied to a Studio .NET class and suite id.",
+      "assumes": "repository",
+      "currentValue": "A test containing TestEnvelopeCanaryTests supplies environment evidence. The post-merge runner labels it backend-base and treats its failure as a reference-envelope signal.",
+      "breaksFor": "A Python or Node project with its own environment probe cannot supply equivalent evidence through its test id.",
+      "proposedProjectData": "testEnvelope.canary: {suite: backend-base, testId: TestEnvelopeCanaryTests, failureKind: environment}.",
+      "platformMechanism": "Match declared canary evidence and route a failed environment probe separately from product results.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-17",
+      "files": [
+        "backend/Features/Pipeline/GatePreparationPlanner.cs:58-145",
+        "backend/Features/Pipeline/GatePreparationPlanner.cs:183-205"
+      ],
+      "decision": "When a preparation declaration is absent, the gate chooses restore and install commands by inspecting .NET and npm invocations and lockfiles.",
+      "assumes": "toolchain",
+      "currentValue": "Infer dotnet restore at a recognized .NET root and npm ci for each selected npm root with a tracked package-lock.json or npm-shrinkwrap.json. Infer custom npm working roots from --prefix, otherwise root package or discovered packages.",
+      "breaksFor": "A uv or pnpm project may have no preparation, and a workspace-wide npm install can get the wrong scope.",
+      "proposedProjectData": "stages.api-build.requires: [restore-api], with stages.restore-api.command: 'uv sync --locked' and inputs: [uv.lock, pyproject.toml].",
+      "platformMechanism": "Run declared prerequisites and invalidate reusable preparation when declared inputs change.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-18",
+      "files": [
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:15-62",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:75-122",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:136-153",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:261-294"
+      ],
+      "decision": "Frontend work-package selection assumes Studio's Angular workspace layout and generates its npm test arguments.",
+      "assumes": "toolchain",
+      "currentValue": "Use frontend/package.json and frontend/tsconfig.json, scan frontend/src and frontend/projects, treat frontend/src/app/features as the feature boundary and compose --include spec paths for an ng test npm script.",
+      "breaksFor": "A React project under web/ or an Angular monorepo with a different workspace root loses affected-spec selection.",
+      "proposedProjectData": "testSuites.web-affected: {paths: ['web/**'], selector: 'scripts/select-web-tests.sh', command: 'scripts/test-web-selection.sh'}.",
+      "platformMechanism": "Call a declared affected-test selector and verify its resulting coverage.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-19",
+      "files": [
+        "backend/Features/Pipeline/GeneratedTestProjectMap.cs:47-64",
+        "backend/Features/Pipeline/GeneratedTestProjectMap.cs:88-155",
+        "backend/Features/Pipeline/GeneratedTestProjectMap.cs:185-217",
+        "backend/Features/Pipeline/DeterministicTestScope.cs:69-106"
+      ],
+      "decision": "Affected test mapping is inferred from .NET project files and references, npm package roots and fixed global inputs.",
+      "assumes": "toolchain",
+      "currentValue": "Group projects by directory, walk .csproj references to tests, associate named suites with package roots and force full selection for platform-listed global inputs such as Directory.Build.* and .agent-studio/**.",
+      "breaksFor": "A Cargo workspace, Nx monorepo or generated-source project may have a different ownership graph and shared inputs.",
+      "proposedProjectData": "testSelection: {areas: [{paths: ['crates/api/**'], suites: [api-tests]}], globalPaths: [Cargo.lock, Cargo.toml]}.",
+      "platformMechanism": "Resolve declared path ownership and select the union, with a conservative fallback on missing coverage.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-20",
+      "files": [
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:278-316",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:408-434",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:441-501"
+      ],
+      "decision": "Gate command discovery without project declarations is limited to root .NET entry points and shallow npm packages.",
+      "assumes": "toolchain",
+      "currentValue": "A root .sln, .slnx or .csproj yields dotnet build and dotnet test. Root or immediate-child package.json scripts yield npm run build, npm test and npm run lint when recognized.",
+      "breaksFor": "A Rust or Python repository without a platform-specific profile has no inferred gate commands.",
+      "proposedProjectData": "commands: {build: ['cargo build --locked'], test: ['cargo test --locked'], lint: ['cargo fmt --check']}.",
+      "platformMechanism": "Read a declared command plan and report missing coverage.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-21",
+      "files": [
+        "backend/Features/Pipeline/PostMerge/PostMergeIntegrationPolicy.cs:19-53",
+        "backend/Features/Pipeline/PostMerge/PostMergeRunEndpoints.cs:142-166"
+      ],
+      "decision": "Each post-merge strategy fixes the pre-publication and post-publication test levels in code.",
+      "assumes": "team habit",
+      "currentValue": "Fast always compiles before merge and selects affected routine checks in the window. Balanced reruns work-package tests on unproven, replayed or overlapping changes and selects all routine checks after merge.",
+      "breaksFor": "A regulated team that needs its security suite before every merge cannot express a different mix within these strategies.",
+      "proposedProjectData": "integration.strategies.balanced: {before: [{when: any, stages: [compile, security-tests]}, {when: overlap, stages: [affected-tests]}], after: [routine-tests]}.",
+      "platformMechanism": "Evaluate declared placement conditions against review and diff evidence.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-22",
+      "files": [
+        "backend/Features/Pipeline/PreDevelopBuildGate.cs:56-69",
+        "backend/Features/Pipeline/PreDevelopBuildGate.cs:123-150"
+      ],
+      "decision": "Pre-develop verification selects its level using Studio frontend and managed-source conventions even for declared command plans.",
+      "assumes": "repository",
+      "currentValue": "A selection map, unknown diff, frontend touch or managed-source touch gets work-package. Other cases get build-only unless the repository has a declared or discovered test stack without either convention slice.",
+      "breaksFor": "A polyglot repo with any tracked .NET files can get build-only verification for changes to a colocated Python test stack.",
+      "proposedProjectData": "testSelection.areas: [{paths: ['python/**'], suites: [python-tests], build: [0]}], with shared-change fallback declared.",
+      "platformMechanism": "Select a declared test level from diff evidence and report when coverage is unknown.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-23",
+      "files": [
+        "backend/Features/Pipeline/IntegrationContinuationPrompt.cs:13-32"
+      ],
+      "decision": "Integration continuation prompts prescribe Studio's author verification workflow.",
+      "assumes": "repository",
+      "currentValue": "Use scripts/agent-check.sh when present, run the .NET guard filter on every .NET test project, run project lint, and leave whole suites to gates. Rerun only the named failed tests for a red commands.test entry.",
+      "breaksFor": "A Python-only project with tox or a monorepo with its own focused checker gets mismatched instructions.",
+      "proposedProjectData": "integration.continuationVerification: {script: 'scripts/check-change.sh', instructions: '.agent-studio/integration-checks.md'}.",
+      "platformMechanism": "Pass observed failure, revision and project-owned verification guidance to the continuation.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-24",
+      "files": [
+        "runner/RemoteIntegrationDaemon.cs:247-289"
+      ],
+      "decision": "Remote integration fixes how an accepted result is merged and formats the merge message for attribution.",
+      "assumes": "team habit",
+      "currentValue": "Fast-forward when target is an ancestor and use merge --no-ff otherwise using Integrate <task id> (<12-character result SHA>).",
+      "breaksFor": "A squash-only repository, or one requiring its own merge-message format, cannot use this topology as configured.",
+      "proposedProjectData": "integration.git: {merge: squash, message: 'Integrate {taskId}: {title}'}.",
+      "platformMechanism": "Prepare and publish the declared topology under the exact-target fence.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-25",
+      "files": [
+        "runner/PostMergeAttributor.cs:10-31",
+        "runner/PostMergeRunCommand.cs:1100-1127"
+      ],
+      "decision": "Post-merge attribution expects a task identifier in the team's merge subject.",
+      "assumes": "team habit",
+      "currentValue": "Extract the card identifier from the recognized integration merge message and use parent history to attribute candidates.",
+      "breaksFor": "A project that uses squash commits and trailers such as Work-Item: OPS-22 can lose card attribution.",
+      "proposedProjectData": "integration.attribution: {source: trailer, key: Work-Item}.",
+      "platformMechanism": "Read declared attribution metadata and link the observed merge to the delivery.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-26",
+      "files": [
+        "backend/Features/Pipeline/GateShellInvocation.cs:13-49"
+      ],
+      "decision": "Shell-less Windows execution recognizes only direct dotnet or npm commands and hard-codes npm's launcher layout.",
+      "assumes": "toolchain",
+      "currentValue": "When Git Bash is unavailable a platform invocation must begin dotnet or npm. The npm path uses node.exe and node_modules/npm/bin/npm-cli.js found next to npm.cmd.",
+      "breaksFor": "A Windows project using pnpm, cargo or a different npm installation layout cannot use the same direct fallback.",
+      "proposedProjectData": "stages.build.executor: {program: 'cargo.exe', args: ['build', '--locked']}.",
+      "platformMechanism": "Launch declared executables and argument vectors without shell re-interpretation.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-27",
+      "files": [
+        "backend/Features/Pipeline/GateStageTimings.cs:30-51",
+        "backend/Features/Pipeline/IntegrationStageMetrics.cs:9-23"
+      ],
+      "decision": "Gate timing summaries infer a Studio frontend build and report fixed stage columns.",
+      "assumes": "toolchain",
+      "currentValue": "Infer .NET, check-release-build and npm/ng categories from command text. Aggregate a fixed metric set including frontendBuild from the latest 50 rows.",
+      "breaksFor": "A Vue or Rust repository can get a mislabeled or missing build metric.",
+      "proposedProjectData": "integration.metrics.stages: [compile, web-bundle, publish].",
+      "platformMechanism": "Aggregate by declared stage identity and retain raw process samples.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-28",
+      "files": [
+        "backend/Features/Pipeline/GateRunBudgetPolicy.cs:9-48",
+        "backend/Features/Pipeline/GateRunBudgetPolicy.cs:51-60",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:2360-2382"
+      ],
+      "decision": "Gate run budgets fall back to tuned defaults and a recent-duration policy.",
+      "assumes": "tuned number",
+      "currentValue": "Use explicit project override if present, otherwise nearest-rank p95 times 1.5 after 20 samples, or 3600 seconds before sufficient history.",
+      "breaksFor": "A project of quick unit checks waits an hour on a stalled gate, while a large build may need more cold-start budget.",
+      "proposedProjectData": "gate.budget: {defaultSeconds: 3600, minimumSamples: 20, percentile: 95, margin: 1.5}.",
+      "platformMechanism": "Measure duration and enforce the budget selected by declared rules.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-29",
+      "files": [
+        "backend/Features/Pipeline/GateRunBudgetPolicy.cs:74-94",
+        "gate-slots/GateSlotFairnessPolicy.cs:24-45"
+      ],
+      "decision": "Remote gate duration class caps the run at a tuned multiple of the median.",
+      "assumes": "tuned number",
+      "currentValue": "For project, executor and test level, cap configured run time at max(3 times median, 20 minutes) when a median is available, using a minimum of 3 samples and 10-sample history.",
+      "breaksFor": "A project with seldom-run integration migrations can exceed its historically typical compile time legitimately.",
+      "proposedProjectData": "gate.classBudget: {medianMultiplier: 3, floorMinutes: 20, minSamples: 3, historyLength: 10}.",
+      "platformMechanism": "Group duration samples by stage class and enforce the declared cap.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-30",
+      "files": [
+        "backend/Features/Pipeline/GateStageStallWatch.cs:38-42",
+        "backend/Features/Pipeline/GateStageStallWatch.cs:67-96",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:2895-2920"
+      ],
+      "decision": "Gate stall detection applies one silence window and one process CPU progress floor to all stages.",
+      "assumes": "tuned number",
+      "currentValue": "10 minutes without output or CPU equal to 5% of one core over that window is a stall when measurable. Resource samples arrive every 1 or 5 seconds with 250 ms OOM polling when available.",
+      "breaksFor": "A project with quiet I/O-heavy linking can be cancelled during valid work.",
+      "proposedProjectData": "stages.link.stall: {silenceSeconds: 600, minCpuShare: 0.05, progressSource: linker-progress}.",
+      "platformMechanism": "Measure process and explicit progress indicators and enforce the declared threshold.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-31",
+      "files": [
+        "backend/Features/Pipeline/GateContentionBudget.cs:41-59"
+      ],
+      "decision": "The gate applies a tuned contention allowance to a run with measured progress.",
+      "assumes": "tuned number",
+      "currentValue": "One extension of min(50% of original budget, 15 minutes), after at least 60 seconds of contention, 90% host CPU, 25% external CPU and 100 ms of recent process CPU, with no observed failed tests.",
+      "breaksFor": "An IO-bound build on an oversubscribed host may need different contention criteria.",
+      "proposedProjectData": "gate.contention: {maxExtensions: 1, factor: 0.5, capSeconds: 900, hostCpuPercent: 90, externalCpuPercent: 25, sustainedSeconds: 60, minProgressMs: 100}.",
+      "platformMechanism": "Measure contention and apply declared bounded extensions while recording evidence.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-32",
+      "files": [
+        "backend/Features/Pipeline/GateSharding/GateShardPlanner.cs:85-120",
+        "runner/PostMergeShards.cs:16-29"
+      ],
+      "decision": "Automatic shard sizing applies the same duration target and gear limits across suites.",
+      "assumes": "tuned number",
+      "currentValue": "Both planners target 360 seconds per shard and cap automatic sizing at eight. Post-merge also constrains count by slots and discovered classes.",
+      "breaksFor": "A small native test runner or startup-heavy mobile runner needs a different per-shard target.",
+      "proposedProjectData": "testSuites.mobile.sharding.auto: {targetSeconds: 900, maxShards: 4}.",
+      "platformMechanism": "Compute partitions from measured or declared durations and available capacity.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-33",
+      "files": [
+        "backend/Features/Pipeline/GateSharding/GateShardHangPolicy.cs:4-19",
+        "backend/Features/Pipeline/GateSharding/GateShardHangWatch.cs:35-73"
+      ],
+      "decision": "Sharded test hangs use fixed idle and post-completion grace thresholds.",
+      "assumes": "tuned number",
+      "currentValue": "Idle limit is max(10 minutes, min(2 times the estimated duration, one day)). Completion starts a two-minute exit grace.",
+      "breaksFor": "A long-running test without periodic output can be killed or a short suite can take too long to release a hung shard.",
+      "proposedProjectData": "testSuites.api-routine.sharding.watch: {idleFloorSeconds: 600, idleEstimateFactor: 2, estimateCapSeconds: 86400, exitGraceSeconds: 120}.",
+      "platformMechanism": "Observe declared progress and report stuck or incomplete shards.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-34",
+      "files": [
+        "backend/Features/Pipeline/GateFlakyRerun/GateFlakyRerunPolicy.cs:68-108",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:1912-1958"
+      ],
+      "decision": "Gate targeted flaky retests fix both retry count and maximum failed test selection.",
+      "assumes": "tuned number",
+      "currentValue": "One retry with remaining budget and at most ten parsed targetable failures.",
+      "breaksFor": "A browser suite that flakes as a worker group of 12 gets no targeted retry.",
+      "proposedProjectData": "testSuites.browser.rerun: {maxAttempts: 1, maxFailedTests: 10}.",
+      "platformMechanism": "Admit a bounded selective retry and preserve initial and repeat evidence.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-35",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGateBaseCheckPolicy.cs:25-52",
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.BaseCheck.cs:15-53"
+      ],
+      "decision": "Batch base verification limits how far it trusts published history and how many failures it repeats narrowly.",
+      "assumes": "tuned number",
+      "currentValue": "Walk up to 20 ancestor steps for carried evidence and narrow to at most 50 failed tests.",
+      "breaksFor": "A busy monorepo with many clean small merges spends an extra full gate after a base verdict falls just outside the history window.",
+      "proposedProjectData": "batchGate.baseCheck: {maxCarryDepth: 20, maxNarrowTests: 50}.",
+      "platformMechanism": "Search eligible ancestry for exact carried evidence and select a declared diagnostic probe.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-36",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGatePolicy.cs:92-129",
+        "orchestration-decisions/BatchGateStartPolicy.cs:28-39"
+      ],
+      "decision": "Batch admission falls back to one set of formation and deadline defaults.",
+      "assumes": "tuned number",
+      "currentValue": "Disabled by default, documentation scope, threshold planner, minimum 2, close at 4, max 8, deadline 15 minutes, pressure size 2 at review queue 12, 45-minute look-ahead, 150-minute gate, 45-minute wait and 40-minute flight lease deadline.",
+      "breaksFor": "A documentation-heavy project or a slow embedded build has different acceptable batch size and latency.",
+      "proposedProjectData": "batchGate: {enabled: true, minSize: 2, closeSize: 4, maxSize: 8, deadlineMinutes: 15, pressureSize: 2, reviewQueuePressure: 12, lookAheadMinutes: 45, gateTimeoutMinutes: 150, maximumWaitMinutes: 45, flightLeaseDeadlineMinutes: 40}.",
+      "platformMechanism": "Apply declared batch formation thresholds and deadlines.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-37",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGatePolicy.cs:95-109",
+        "backend/Features/Pipeline/BatchGate/BatchGatePolicy.cs:219-249",
+        "orchestration-decisions/BatchGateLookAheadPlanner.cs:18-38"
+      ],
+      "decision": "Batch defaults encode a particular task and queue workflow.",
+      "assumes": "team habit",
+      "currentValue": "Use urgent tag urgent, balanced risk, empirical calibration, adjacent overlap, work-package review and stacking off. Close docs-only promptly when free. A lone due delivery can wait for partners or a busy gate and ages out of backlog after two deadlines.",
+      "breaksFor": "A team with expedited labels, low-latency individual verification or strict disjoint batches gets unexpected admission.",
+      "proposedProjectData": "batchGate.routing: {urgentTags: [expedite], overlap: separate, reviewTestLevel: work-package, backlogAgeOutDeadlines: 2, closeDocsImmediately: true}.",
+      "platformMechanism": "Evaluate declared queue, age and review evidence before selecting batch or per-card flow.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-38",
+      "files": [
+        "orchestration-decisions/BatchGateLookAheadPlanner.cs:40-76",
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.cs:1261-1278"
+      ],
+      "decision": "Batch load sharing reserves a slot and caps concurrent companion full suites.",
+      "assumes": "tuned number",
+      "currentValue": "A known host leaves one slot to the batch while allowing at least one per-task run. An active batch permits one concurrent companion full suite.",
+      "breaksFor": "A large runner fleet with independent test capacity may underuse slots, and a memory-constrained host may need zero companion suites.",
+      "proposedProjectData": "batchGate.admission: {reservedSlots: 1, maxCompanionFullSuites: 1}.",
+      "platformMechanism": "Count available slots and active full suites and enforce declared admission.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-39",
+      "files": [
+        "contracts/TaskServer.Contracts/BatchGate/BatchGateRiskModel.cs:14-48",
+        "orchestration-decisions/BatchGateLookAheadPlanner.cs:269-283"
+      ],
+      "decision": "Batch risk classification uses empirically tuned Studio paths, weights and routing thresholds.",
+      "assumes": "tuned number",
+      "currentValue": "Infrastructure prefixes are backend/Features/Pipeline/, backend/Features/Git/, contracts/ and deploy/. Base .08, changed-path term .20 × paths/(paths+30), changed-line term .15 × lines/(lines+1500), infrastructure .06 plus .02 per path up to five, history .20/.10/.10, unknown .55 and max .95. Routing limits are .35/.55/.75 and multipliers are 1.35/1/.75.",
+      "breaksFor": "A repository with critical code in infra/ could classify risky changes as ordinary.",
+      "proposedProjectData": "batchGate.risk: {criticalPaths: ['infra/**'], unknownScore: 0.55, highRiskLimit: 0.55, changedPathWeight: 0.20, changedLineWeight: 0.15}, with the remaining weights declared in the same profile.",
+      "platformMechanism": "Score measured change and history facts using declared coefficients and cutoffs.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-40",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGatePolicy.cs:370-377"
+      ],
+      "decision": "Candidate assembly uses a fixed conflict cascade stop.",
+      "assumes": "tuned number",
+      "currentValue": "Stop after conflicts exceed one quarter of members or three consecutive conflicts.",
+      "breaksFor": "A repo with frequent independent generated-file conflicts could eject more or fewer cards than its owners want.",
+      "proposedProjectData": "batchGate.assembly: {maxConflictShare: 0.25, consecutiveConflictLimit: 3}.",
+      "platformMechanism": "Count attributable conflicts and apply the declared stop rule.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-41",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.cs:86-93",
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.Settlement.cs:6-15"
+      ],
+      "decision": "Batch and fallback recovery apply fixed start and replay limits.",
+      "assumes": "tuned number",
+      "currentValue": "Two fallback gate starts, two isolation flight retries and three publication recovery attempts.",
+      "breaksFor": "A fleet with routine short outages may run out of retries before a card has meaningful evidence.",
+      "proposedProjectData": "batchGate.recovery: {fallbackStarts: 2, isolationRetries: 2, publicationAttempts: 3}.",
+      "platformMechanism": "Count durable attempts and escalate once the declared budget is spent.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-42",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchIntegrationReservationService.cs:42-73",
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.QueueStalls.cs:114-123"
+      ],
+      "decision": "Integration reservation applies tuned lease, slot queue and alert limits.",
+      "assumes": "tuned number",
+      "currentValue": "Integration gate lease capped at 27 minutes, queue cap two minutes and reservation alert at three minutes by default.",
+      "breaksFor": "A slower gate with a valid 40-minute compile or hardware queue can lose its reservation or raise premature alerts.",
+      "proposedProjectData": "integration.reservation: {gateLeaseMinutes: 27, gateQueueMinutes: 2, alertMinutes: 3}.",
+      "platformMechanism": "Lease the publication resource and report constrained wait or expiry.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-43",
+      "files": [
+        "orchestration-decisions/GateQueueStallPolicy.cs:59-90",
+        "orchestration-decisions/GateQueueStallPolicy.cs:119-149",
+        "backend/Features/Pipeline/PreDevelopBuildGate.cs:188-209"
+      ],
+      "decision": "Gate queue retry and escalation use fixed attempt, wait and reminder policy.",
+      "assumes": "tuned number",
+      "currentValue": "Allow three integration admission attempts with a 15-second retry pause, cap extended wait at four budgets and issue a four-hour reminder.",
+      "breaksFor": "A business-hours gate host and a continuously staffed gate host need different wait and paging thresholds.",
+      "proposedProjectData": "gate.queue: {admissionAttempts: 3, retrySeconds: 15, capBudgets: 4, reminderHours: 4}.",
+      "platformMechanism": "Measure and persist queue delay and enforce declared escalation thresholds.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-44",
+      "files": [
+        "orchestration-decisions/GateHostOutagePolicy.cs:20-45",
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.HostOutage.cs:30-49",
+        "backend/Features/Pipeline/BatchGate/GateHostOutageMonitor.cs:55-60"
+      ],
+      "decision": "Gate host outage handling supplies tuned retry and escalation defaults.",
+      "assumes": "tuned number",
+      "currentValue": "60-minute escalation, unhealthy after three failures, 30-second/1/2/5-minute backoff ladder and one-minute confirming probe cadence.",
+      "breaksFor": "A project with intermittent battery-powered gate hosts or an always-on HA host gets inappropriate outage timing.",
+      "proposedProjectData": "gate.outage: {escalateMinutes: 60, unreachableAfterFailures: 3, backoffSeconds: [30, 60, 120, 300], confirmSeconds: 60}.",
+      "platformMechanism": "Aggregate host health measurements and schedule declared probes and escalation.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-45",
+      "files": [
+        "backend/Features/Pipeline/GateEnvironmentRetry/GateEnvironmentRetryFacts.cs:6-60",
+        "orchestration-decisions/GateEnvironmentRetryPolicy.cs:177-207"
+      ],
+      "decision": "Gate environment recovery enables replay on a fixed default ladder with special one-shot routes.",
+      "assumes": "tuned number",
+      "currentValue": "Enabled by default, 60-second sweep, backoff at 5/15/45 minutes, a single replay for gate evidence failures and a one-attempt park treatment for OOM.",
+      "breaksFor": "A project using leased hardware, or a team wanting all environment retries after manual validation, inherits different timings.",
+      "proposedProjectData": "gate.environmentRecovery: {enabled: true, sweepSeconds: 60, backoffMinutes: [5, 15, 45], evidenceReplays: 1, oomTreatment: park}.",
+      "platformMechanism": "Track attempts and schedule the declared failure-class recovery.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-46",
+      "files": [
+        "orchestration-decisions/IntegrationResultPolicy.cs:18-51",
+        "backend/Features/Pipeline/IntegrationGateHandoff.cs:28-39"
+      ],
+      "decision": "Stale integration results and interrupted handoffs each use a fixed replay budget.",
+      "assumes": "tuned number",
+      "currentValue": "Allow three stale-base attempts and three handoff replays. Held results are rechecked every 30 seconds.",
+      "breaksFor": "A rapidly moving trunk can spend all attempts without a stable candidate, while a quiet repo may prefer earlier intervention.",
+      "proposedProjectData": "integration.replay: {maxStaleBaseAttempts: 3, maxHandoffReplays: 3, holdRecheckSeconds: 30}.",
+      "platformMechanism": "Reconstruct the exact attempt and enforce declared bounded replay.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-47",
+      "files": [
+        "orchestration-decisions/IntegrationConflictPolicy.cs:50-70",
+        "backend/Features/Pipeline/IntegrationConflictRecovery.cs:18-25",
+        "orchestration-decisions/IntegrationBlockerPolicy.cs:48-61"
+      ],
+      "decision": "Integration conflict and blocker handling fixes automatic rounds and wait limits.",
+      "assumes": "tuned number",
+      "currentValue": "Two auto-conflict rounds, a 30-minute reservation, up to 8 reservations and 20 files in the hold observation, dependency wait 30 minutes and capability wait 15 minutes.",
+      "breaksFor": "A branch with slow cross-team dependency reviews or large conflict sets may page early or display incomplete evidence.",
+      "proposedProjectData": "integration.conflicts: {maxAutoRounds: 2, reservationMinutes: 30, maxReportedReservations: 8, maxReportedFiles: 20, dependencyWaitMinutes: 30, capabilityWaitMinutes: 15}.",
+      "platformMechanism": "Record scoped conflicts and apply declared recovery, wait and evidence limits.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-48",
+      "files": [
+        "gate-slots/GateSlotFairnessPolicy.cs:24-65",
+        "backend/Features/Pipeline/GateFairness/GateDurationHistory.cs:27-47"
+      ],
+      "decision": "Fair scheduling reserves the last slot for one hard-coded duration class.",
+      "assumes": "tuned number",
+      "currentValue": "Median of up to 10 samples with at least 3 is short at up to 10 minutes. Long runs can take the last slot after 45 minutes. Single-slot hosts use arrival order.",
+      "breaksFor": "A host dedicated to ten-second checks or multi-hour simulations gets poor queue differentiation.",
+      "proposedProjectData": "gate.fairness: {reservedShortSlots: 1, shortMinutes: 10, longAgeMinutes: 45, minimumSamples: 3, historySamples: 10}.",
+      "platformMechanism": "Classify measured durations and admit queued runs with the selected fairness policy.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-49",
+      "files": [
+        "runner/PostMergeRunPlan.cs:19-29",
+        "runner/PostMergeRunCommand.cs:51-59",
+        "orchestration-decisions/PostMergeSchedulingPolicy.cs:13-23"
+      ],
+      "decision": "Merge windows close by tuned age and merge-count defaults and use a derived express threshold.",
+      "assumes": "tuned number",
+      "currentValue": "Default six merges or 30 minutes. The overdue express threshold is more than three times the configured window with at least one minute as input.",
+      "breaksFor": "High-frequency trunk delivery can require more merges per window or much shorter delay.",
+      "proposedProjectData": "integration.postMerge.window: {maxMerges: 6, maxMinutes: 30, expressMultiplier: 3}.",
+      "platformMechanism": "Close the window when declared count or age predicates are satisfied.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-50",
+      "files": [
+        "runner/PostMergeHostScheduler.cs:15-26",
+        "runner/PostMergeHostScheduler.cs:37-42",
+        "runner/PostMergeHostScheduler.cs:232-242",
+        "orchestration-decisions/PostMergeSchedulingPolicy.cs:99-112"
+      ],
+      "decision": "Post-merge host scheduling applies a fixed coding share, run frequency and deadlines.",
+      "assumes": "tuned number",
+      "currentValue": "Admit under a 50% coding slot share, poll each minute, schedule one nightly per day, use three-hour window and 12-hour nightly worker budgets. Stale runs age out after 4 or 14 hours when lease is gone.",
+      "breaksFor": "A dedicated test machine or a team running hardware suites longer than 12 hours needs a different policy.",
+      "proposedProjectData": "integration.postMerge.schedule: {maxCodingBusyShare: 0.5, pollSeconds: 60, nightlyRunsPerDay: 1, runHours: {window: 3, nightly: 12}, staleHours: {window: 4, nightly: 14}}.",
+      "platformMechanism": "Schedule eligible hosts and expire abandoned run claims using declared budgets.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-51",
+      "files": [
+        "backend/Features/Pipeline/PostMerge/PostMergeCoverage.cs:49-82",
+        "backend/Features/Pipeline/PostMerge/PostMergeCoverage.cs:177-185",
+        "backend/Features/Pipeline/PostMerge/PostMergeCoverage.cs:301-309"
+      ],
+      "decision": "Post-merge coverage alerts use a fixed silence time and reconciliation cadence.",
+      "assumes": "tuned number",
+      "currentValue": "Six-hour missing-coverage limit, one-minute negative ancestry recheck and one-minute coverage scan interval.",
+      "breaksFor": "A repo that integrates many times an hour may need warning in minutes, or a low-traffic project may accept a longer window.",
+      "proposedProjectData": "integration.postMerge.coverage: {limitHours: 6, negativeRecheckSeconds: 60, scanSeconds: 60}.",
+      "platformMechanism": "Track covering receipts and emit a missing-coverage signal at the declared deadline.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-52",
+      "files": [
+        "orchestration-decisions/RedTestTriageFacts.cs:25-39",
+        "orchestration-decisions/RedTestTriagePolicy.cs:93-109",
+        "orchestration-decisions/RedTestTriagePolicy.cs:160-179"
+      ],
+      "decision": "Post-merge quarantine uses fixed admission caps, expiry and recurrence thresholds.",
+      "assumes": "tuned number",
+      "currentValue": "Hold for 24 hours, one 24-hour renewal, report-only for seven days, max three held and eight total, report flaky after three runs in 14 days or a mixed point, and allow report-only on two environment occurrences.",
+      "breaksFor": "A safety-critical suite may allow no automatic quarantine while a high-volume browser suite needs different caps.",
+      "proposedProjectData": "integration.postMerge.quarantine: {heldHours: 24, renewals: 1, renewalHours: 24, reportOnlyDays: 7, maxHeld: 3, maxTotal: 8, flakyWindowDays: 14, flakyRuns: 3, environmentOccurrences: 2}.",
+      "platformMechanism": "Count distinct declared outcomes, expire quarantines and report or block under the declared policy.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-53",
+      "files": [
+        "orchestration-decisions/RedTestTriagePolicy.cs:59-83",
+        "orchestration-decisions/RedTestTriagePolicy.cs:130-158",
+        "orchestration-decisions/RedTestTriageFacts.cs:30-34"
+      ],
+      "decision": "Post-merge triage fixes which failures stop the line and how repairs earn a lift.",
+      "assumes": "team habit",
+      "currentValue": "Confirmed build, preparation or base failure can stop publication. Two consecutive covering passes in the standard envelope lift a stop or quarantine when they cover the repair. Owner prompt delay defaults to 60 minutes and relapse window to seven days.",
+      "breaksFor": "A high-assurance project may require more consecutive runs across different hardware before lifting a stop.",
+      "proposedProjectData": "integration.postMerge.lineStop: {trigger: [build, prepare, base], confirmationRuns: 2, coveringPasses: 2, ownerAskMinutes: 60, relapseDays: 7}.",
+      "platformMechanism": "Resolve declared stop and lift rules against typed exact-subject measurements.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-54",
+      "files": [
+        "backend/Features/Pipeline/GateFailureTriage/GateFailureRoutingPolicy.cs:80-93",
+        "backend/Features/Pipeline/GateFailureTriage/GateFailureRoutingPolicy.cs:113-137",
+        "backend/Features/Pipeline/GateFailureTriage/GateFailureFingerprintCounter.cs:32-49"
+      ],
+      "decision": "Gate repair routing uses fixed per-delivery and repeated-fingerprint limits.",
+      "assumes": "tuned number",
+      "currentValue": "One general fix round per delivery, two definition fix rounds per fingerprint, another card can establish a shared cause, and related occurrences are counted within seven days.",
+      "breaksFor": "A project with long release cycles may miss recurring gate setup problems that occur more than a week apart.",
+      "proposedProjectData": "gate.failureRouting: {maxDeliveryFixRounds: 1, maxDefinitionFixRounds: 2, sharedCauseOtherCards: 1, countingWindowDays: 7}.",
+      "platformMechanism": "Group typed failures and route project-owned repair or escalation based on declared budgets.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-55",
+      "files": [
+        "backend/Features/Pipeline/PostMerge/PostMergeGateScheduler.cs:62-74",
+        "backend/Features/Pipeline/ClaimedGates/ClaimedGateTransport.cs:133-151",
+        "backend/Features/Pipeline/BatchGate/ClaimedBatchGateRunner.cs:89-106",
+        "runner/RemoteGateDaemon.cs:366-385"
+      ],
+      "decision": "Claimed gate work applies fixed time, attempt and admission budgets in addition to the declared stage timeouts.",
+      "assumes": "tuned number",
+      "currentValue": "Post-merge claim plan and command use 21600 seconds, a 24-hour subject deadline and MaxAttempts 2. Claimed transports clamp timeout at 21600 seconds, and post-merge host slot acquisition allows two minutes.",
+      "breaksFor": "A long-running test suite can be terminated before its project deadline, while a short suite gets excessive fixed allowance.",
+      "proposedProjectData": "gate.claimPolicy: {maxRunSeconds: 21600, subjectHours: 24, maxAttempts: 2, slotWaitSeconds: 120}.",
+      "platformMechanism": "Freeze agreed time and attempt budgets into the claimed subject and enforce them on the worker.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-56",
+      "files": [
+        "runner/PostMergeRunCommand.cs:168-185",
+        "runner/CoverageRunCommand.cs:24-30"
+      ],
+      "decision": "Post-merge host admission borrows the coverage runner's load threshold.",
+      "assumes": "tuned number",
+      "currentValue": "Refuse admission when observed load per core exceeds 0.5 or active slots reach the supplied maximum.",
+      "breaksFor": "A dedicated host may safely start windows at a higher baseline load.",
+      "proposedProjectData": "integration.postMerge.admission.maxLoadPerCore: 0.5.",
+      "platformMechanism": "Measure current host load and enforce the declared admission threshold.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-57",
+      "files": [
+        "runner/PostMergeRunCommand.cs:1292-1310",
+        "runner/PostMergeRunCommand.cs:1233-1250",
+        "runner/PostMergeRunCommand.cs:1140-1200"
+      ],
+      "decision": "Post-merge attribution fixes the command budget and replication needed to decide a failing point.",
+      "assumes": "tuned number",
+      "currentValue": "Two focused executions per control or bisect point after its partial build, with a two-hour command timeout. Mixed results stop the search.",
+      "breaksFor": "A costly HIL suite needs fewer attempts or a short flaky suite needs more repeats.",
+      "proposedProjectData": "integration.postMerge.attribution: {runsPerPoint: 2, commandTimeoutSeconds: 7200, mixedResult: inconclusive}.",
+      "platformMechanism": "Run a bounded history search using declared repetition and timeout rules.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-58",
+      "files": [
+        "contracts/TaskServer.Contracts/TestEnvelope.cs:11-32",
+        "runner/PostMergeEnvelopeProbe.cs:34-44",
+        "runner/PostMergeEnvelopeProbe.cs:87-105"
+      ],
+      "decision": "The reference test envelope defaults to a fixed CPU allocation and shard plan.",
+      "assumes": "tuned number",
+      "currentValue": "Three processors unless TEST_ENVELOPE_CORES supplies 1-64, fixed CPU period 100000, reference=1 and one shard on the standard and reference definitions. The probe caches capability for ten minutes.",
+      "breaksFor": "A concurrency-sensitive test needs eight cores or representative reference sharding.",
+      "proposedProjectData": "testEnvelope.reference: {processors: 3, shards: 1, capabilityCacheSeconds: 600}.",
+      "platformMechanism": "Provision the declared envelope and compare measured resource and toolchain fingerprints.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-59",
+      "files": [
+        "backend/Features/Pipeline/GateHostMemory.cs:12-14",
+        "backend/Features/Pipeline/GateHostMemory.cs:41-47",
+        "backend/Features/Pipeline/GateHostMemory.cs:118-148",
+        "backend/Features/Pipeline/GateHostMemory.cs:223-237"
+      ],
+      "decision": "Host memory admission applies fixed headroom and accounting granularity to declared stage memory.",
+      "assumes": "tuned number",
+      "currentValue": "Reserve 10% of detected memory as headroom, with up to 64 admission units and a minimum unit of 1 GiB.",
+      "breaksFor": "A high-density runner using many small native checks can hit the unit limit before actual memory is saturated.",
+      "proposedProjectData": "gate.admission: {memoryHeadroomPercent: 10, maxUnits: 64, minUnitMiB: 1024}, within host limits.",
+      "platformMechanism": "Measure available memory and admit declared reservations without exceeding the host ceiling.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-60",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.PreChecks.cs:8-17",
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.PreChecks.cs:47-58",
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.PreChecks.cs:96-108",
+        "backend/Features/Pipeline/BatchGate/BatchGatePolicy.cs:401-402"
+      ],
+      "decision": "Batch pre-checks infer eligibility and gate cost from tuned slot and history limits.",
+      "assumes": "tuned number",
+      "currentValue": "Use five-minute slot telemetry, a one-second pre-check slot wait, up to 20 recent batch executions and their median duration multiplied by 2 plus ceil(log2(batch size)).",
+      "breaksFor": "An HPC gate host with a minute-long startup may never admit a pre-check with the default slot wait.",
+      "proposedProjectData": "batchGate.preCheckBudget: {telemetryMaxAgeSeconds: 300, slotWaitSeconds: 1, historySamples: 20, fixedRunOverhead: 2}.",
+      "platformMechanism": "Measure admission cost and estimated isolation depth and use the declared limits.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-61",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.cs:4142-4164",
+        "backend/Features/Pipeline/GateDiskPressure.cs:23-45"
+      ],
+      "decision": "Batch admission falls back to fixed free-space warning and critical thresholds.",
+      "assumes": "tuned number",
+      "currentValue": "20 GiB warning and 8 GiB critical default under DiskPressure settings.",
+      "breaksFor": "A small SSD or a build with artifacts measured in hundreds of GiB needs different headroom.",
+      "proposedProjectData": "gate.diskPressure: {warningGiB: 20, criticalGiB: 8}, applied within host-wide limits.",
+      "platformMechanism": "Measure filesystem free space and evaluate declared thresholds before admitting more work.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-62",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGateSnapshotBuilder.cs:173-195",
+        "backend/Features/Pipeline/BatchGate/BatchGateSnapshotBuilder.cs:230-244",
+        "backend/Features/Pipeline/BatchGate/GateQueueStallMonitor.cs:18-21",
+        "backend/Features/Pipeline/BatchGate/GateQueueStallMonitor.cs:187-203"
+      ],
+      "decision": "Batch planning and queue-drain estimates use fixed fallback times and history windows.",
+      "assumes": "tuned number",
+      "currentValue": "Both use a 30-minute estimate without samples. The planner excludes samples of at least 240 minutes, caches missing diff for five minutes and clears above 1024 entries. Queue estimation uses 20 samples and a five-minute cache.",
+      "breaksFor": "A project with repeatable four-hour integration gates is modeled as far faster than it is.",
+      "proposedProjectData": "batchGate.estimates: {defaultMinutes: 30, maximumSampleMinutes: 240, samples: 20, cacheMinutes: 5}.",
+      "platformMechanism": "Estimate queue and run duration from eligible measurements and declare fallback values.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-63",
+      "files": [
+        "orchestration-decisions/IntegrationQueuePriorityPolicy.cs:38-77",
+        "orchestration-decisions/BatchGateStartPolicy.cs:61-86"
+      ],
+      "decision": "Integration and batch queue priority encode the team's repair and continuation ordering.",
+      "assumes": "team habit",
+      "currentValue": "When a red repair waits, conflict reservations lead red repairs and ordinary work. Those priorities share a rank when no red repair is waiting. Batch starts use fixed stacked first, overdue second, normal child third, deferred child fourth, ordinary fifth and deferred ordinary sixth.",
+      "breaksFor": "A team that always prioritizes red-line repair over conflict reservations cannot express that queue order.",
+      "proposedProjectData": "integration.queue.priority: [red-line-repair, conflict-reservation, ordinary], with batchGate.queue priorities declared separately.",
+      "platformMechanism": "Rank typed cases without preempting an active publication and preserve order within rank.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-64",
+      "files": [
+        "backend/Features/Pipeline/ReleaseLineMergePolicy.cs:27-52",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.ReleaseLineMerge.cs:102-129"
+      ],
+      "decision": "Release promotion uses a fixed retry budget when the release tip moves during verification.",
+      "assumes": "tuned number",
+      "currentValue": "Try at most three exact candidate merges and full runs. A red full run refuses immediately.",
+      "breaksFor": "A fast-moving release line can use up all retries during a costly test run.",
+      "proposedProjectData": "release.publication.maxMovingTipAttempts: 3.",
+      "platformMechanism": "Rebuild against the newer base within the declared budget and require exact-target proof.",
+      "owningRole": "release",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-65",
+      "files": [
+        "backend/Features/Pipeline/RemoteBuildTestGateRunner.cs:66-87",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:2375-2383",
+        "backend/Features/Pipeline/RemoteGateTransport.cs:899-906",
+        "backend/Features/Pipeline/RemoteGateTransport.cs:980-985"
+      ],
+      "decision": "Remote gate transport uses fixed retries, handshake deadlines and throughput sizing.",
+      "assumes": "tuned number",
+      "currentValue": "At most three transport attempts, default 120 seconds for integration infrastructure, 120 seconds for detached worker start, transfer floor one second per MiB with a one-hour cap on the size-derived term and gate timeout no longer than 12 hours in the runner.",
+      "breaksFor": "Large source bundles on a slow host can spend all attempts before a worker can start.",
+      "proposedProjectData": "gate.transportBudget: {attempts: 3, infrastructureSeconds: 120, workerStartSeconds: 120, transferSecondsPerMiB: 1, maxDerivedTransferSeconds: 3600, runMaxHours: 12}.",
+      "platformMechanism": "Enforce host-compatible declared delivery and startup budgets and report where transfer failed.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-66",
+      "files": [
+        "backend/Features/Pipeline/GateSharding/ShardedRemoteGateTransport.cs:20-58",
+        "backend/Features/Pipeline/GateSharding/ShardedRemoteGateTransport.cs:75-79",
+        "backend/Features/Pipeline/GateSharding/GateShardContracts.cs:16-23"
+      ],
+      "decision": "Multi-host sharding has a tuned placement cooldown, subject read budget and host ceiling.",
+      "assumes": "tuned number",
+      "currentValue": "Avoid an unreachable shard host for ten minutes, read subject suite data with a 30-second budget and support at most eight hosts in the sharding contract.",
+      "breaksFor": "A geographically distributed test fleet may have slower metadata reads or more independent eligible workers.",
+      "proposedProjectData": "gate.sharding.placement: {unreachableCooldownSeconds: 600, subjectReadSeconds: 30, maxHosts: 8}.",
+      "platformMechanism": "Choose eligible hosts and bound a typed dispatch plan.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-67",
+      "files": [
+        "runner/RemoteIntegrationDaemon.cs:257-268"
+      ],
+      "decision": "Remote integration creates merge commits with a fixed author identity.",
+      "assumes": "team habit",
+      "currentValue": "Agent Studio Integration <integration@agent-studio.invalid> authors merge commits produced by the daemon.",
+      "breaksFor": "A repository that requires a service-account author or corporate signing workflow can reject the resulting commits.",
+      "proposedProjectData": "integration.git.author: {name: 'Integration Bot', email: 'integration@example.invalid'}.",
+      "platformMechanism": "Apply declared author metadata when creating the verified candidate commit.",
+      "owningRole": "release",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-68",
+      "files": [
+        "backend/Features/Pipeline/AcceptedIntegrationBackstopHostedService.cs:201-209",
+        "backend/Features/Pipeline/AcceptedIntegrationBackstopHostedService.cs:356-365",
+        "backend/Features/Pipeline/AcceptedIntegrationBackstopPolicy.cs:237-252",
+        "backend/Features/Pipeline/IntegrationPushBackstopHostedService.cs:242-270"
+      ],
+      "decision": "Accepted integration and push recovery use fixed fallback sweep and warning intervals.",
+      "assumes": "tuned number",
+      "currentValue": "Accepted alert after 30 minutes by default, scan every 15 minutes by default, duplicate warning suppression 30 minutes and push backstop ticks every 15 seconds.",
+      "breaksFor": "A regulated integration process may need a different repair SLO, or a quiet repo may want fewer repeated warnings.",
+      "proposedProjectData": "integration.backstop: {acceptedAlertMinutes: 30, acceptedScanMinutes: 15, repeatWarningMinutes: 30, pushPollSeconds: 15}.",
+      "platformMechanism": "Scan pending durable state, retry unresolved publication and rate-limit declared alerts.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-69",
+      "files": [
+        "runner/PostWorkDaemon.cs:335-355"
+      ],
+      "decision": "The post-work executor proposes fixed retry delays for timed-out or incomplete steps.",
+      "assumes": "tuned number",
+      "currentValue": "Timed-out steps defer two minutes and incomplete step sets defer one minute. An unavailable executor blocks.",
+      "breaksFor": "A hardware-targeted author check that needs a long cooldown may be retried too early.",
+      "proposedProjectData": "postWork.retry: {timedOutSeconds: 120, incompleteSeconds: 60, unavailable: blocked}.",
+      "platformMechanism": "Translate measured step outcomes into proposed actions using the declared recovery policy.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-70",
+      "files": [
+        "runner/PostWorkDaemon.cs:51-67",
+        "runner/PostWorkDaemon.cs:365-395"
+      ],
+      "decision": "Post-work host choices and default container resources assume one image/runtime convention.",
+      "assumes": "toolchain",
+      "currentValue": "Default Windows to process and other hosts to container with Podman and network none. The default container has UID/GID 65532, 1 GiB per granted half-core, 256 PIDs and 256 MiB temporary storage unless supplied resource grants apply.",
+      "breaksFor": "A Linux project needing a non-root image user with a different UID or more scratch space cannot declare that need in its post-work stage.",
+      "proposedProjectData": "postWork.executor: {kind: container, uid: 65532, memoryPerHalfCoreMiB: 1024, pids: 256, tmpMiB: 256}, validated against host isolation policy.",
+      "platformMechanism": "Provision the declared compatible execution environment under host security and physical limits.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-71",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectTestSelectionPolicy.cs:42-57",
+        "contracts/TaskServer.Contracts/ProjectTestSelectionPolicy.cs:82-90"
+      ],
+      "decision": "Even an explicit project selection map cannot override a fixed list of global .NET inputs.",
+      "assumes": "toolchain",
+      "currentValue": "Always select all suites for .agent-studio/, Directory.Build.*, .props, .targets, .proj, .csproj, .sln, .slnx, .slnf, global.json and NuGet.config.",
+      "breaksFor": "A project with multiple independent solutions has to run all suites for a scoped solution change.",
+      "proposedProjectData": "testSelection.globalPaths: ['Directory.Build.*', 'global.json']. Assign independent solution files to explicit areas.",
+      "platformMechanism": "Apply global invalidation to declared paths before evaluating narrower coverage.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-72",
+      "files": [
+        "backend/Features/Pipeline/PostMerge/PostMergeRunEndpoints.cs:148-156",
+        "runner/PostMergeRunCommand.cs:275-288"
+      ],
+      "decision": "Post-merge window closure borrows the batch gate's size and look-ahead settings.",
+      "assumes": "team habit",
+      "currentValue": "For strategies expecting post-merge runs the server uses BatchGate.MaximumSize as the merge count and BatchGate.LookAheadMinutes as the window age.",
+      "breaksFor": "A project that wants four-card batch planning but one merge per test window has to couple unrelated timing policies.",
+      "proposedProjectData": "integration.postMerge.window: {maxMerges: 1, maxMinutes: 10}, independent of batchGate.",
+      "platformMechanism": "Supply each scheduler with its own declared budget.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-73",
+      "files": [
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:75-109"
+      ],
+      "decision": "The Angular affected plan limits the touched-feature spec union to a tuned Studio count.",
+      "assumes": "repository",
+      "currentValue": "Add all specs in a touched feature when it has at most eight. Above eight retain narrower selections and leave full feature coverage after merge.",
+      "breaksFor": "A project with nine fast feature specs may omit useful early coverage even when cheap.",
+      "proposedProjectData": "testSuites.frontend-affected.maxFeatureSpecs: 8.",
+      "platformMechanism": "Cap the declared selection expansion and record deferred coverage.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-74",
+      "files": [
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:2678-2691",
+        "backend/Features/Pipeline/GateSharding/GateShardHangWatch.cs:78-104",
+        "runner/PostMergeRunCommand.cs:451-472"
+      ],
+      "decision": "Test discovery and hang capture inject VSTest diagnostic flags in platform code.",
+      "assumes": "toolchain",
+      "currentValue": "Post-merge runs --list-tests. The gate appends --logger trx, --logger console with normal verbosity, --results-directory, and for shards sets --blame-hang-timeout to 90% of idle and --blame-hang-dump-type none.",
+      "breaksFor": "A .NET project using Microsoft.Testing.Platform or a project requiring a memory dump may need different flags.",
+      "proposedProjectData": "testSuites.backend-routine.diagnostics: {list: 'scripts/list-tests.sh', report: 'trx', hangTimeoutFraction: 0.9, dumpType: none}.",
+      "platformMechanism": "Invoke declared discovery and capture commands and attach their diagnostics.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-75",
+      "files": [
+        "contracts/TaskServer.Contracts/GateContracts.cs:41-47",
+        "backend/Features/Pipeline/PullGateTransport.cs:42-69",
+        "backend/Features/Pipeline/PullGateEndpoints.cs:67-76",
+        "backend/Features/Pipeline/PullGateStore.cs:391-410",
+        "backend/Features/Pipeline/RemoteGateTransport.cs:355-367",
+        "backend/Features/Pipeline/RemoteGateWorker.cs:34-41"
+      ],
+      "decision": "Gate transports impose fixed bundle, request and result size limits on project work.",
+      "assumes": "tuned number",
+      "currentValue": "Claimed and pull gate bundle ceiling 1 GiB, pull upload 512 MiB, SSH gate request 2 MiB and response 16 MiB.",
+      "breaksFor": "A monorepo or generated code project can exceed the ceilings even when its gate commands are valid.",
+      "proposedProjectData": "gate.transportLimits: {bundleMiB: 1024, uploadMiB: 512, requestMiB: 2, resultMiB: 16}, subject to deployment maxima.",
+      "platformMechanism": "Validate announced and streamed sizes and refuse oversize work with evidence.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-76",
+      "files": [
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:61-78",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:93-105",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:135-153"
+      ],
+      "decision": "Required base checks are limited to a recognized .NET routine suite and a bounded inventory.",
+      "assumes": "team habit",
+      "currentValue": "The suite must appear under commands.test, be routine and a targetable dotnet test of one .csproj. The inspector rejects inventory above 64000 bytes.",
+      "breaksFor": "A Go repo or .NET solution-level test workflow cannot declare a required base check in this format.",
+      "proposedProjectData": "review.baseChecks: [{stage: contract-smoke, paths: ['**']}], with maxInventoryBytes: 64000.",
+      "platformMechanism": "Validate ordered, project-declared stages and treat an unresolvable required check as incomplete evidence.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-77",
+      "files": [
+        "orchestration-decisions/BatchFlightClaimPolicy.cs:98-115",
+        "orchestration-decisions/BatchFlightClaimPolicy.cs:180-200"
+      ],
+      "decision": "Batch flight policy applies fixed phase deadlines and retry allowance.",
+      "assumes": "tuned number",
+      "currentValue": "Heartbeat TTL two minutes, assembly deadline 30 minutes, gating grace 15 minutes above gate timeout, publication deadline 15 minutes and one retry.",
+      "breaksFor": "A slow network or unusually large candidate can exceed the allowed assemble or publish phase despite a healthy gate.",
+      "proposedProjectData": "batchGate.flight: {heartbeatTtlMinutes: 2, assembleMinutes: 30, gatingGraceMinutes: 15, publishMinutes: 15, retries: 1}.",
+      "platformMechanism": "Renew and settle a phase claim and enforce declared phase and retry budgets.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-78",
+      "files": [
+        "backend/Features/Pipeline/PostMerge/PostMergeTrain.cs:90-163",
+        "backend/Features/Pipeline/PostMerge/MergeIntoDevelopRunner.PostMergeTrain.cs:45-96"
+      ],
+      "decision": "Fast integration verifies queued work with a fixed combined-compile and sequential isolation strategy.",
+      "assumes": "team habit",
+      "currentValue": "Merge in queue order, compile the combined tip once and on product red add cards individually to the last green tip. Environment failure stops combined search and leaves per-card compile as fallback.",
+      "breaksFor": "A project with very expensive compiles may prefer bisection and a test stage before letting candidates settle.",
+      "proposedProjectData": "integration.train: {checkStage: compile, redIsolation: incremental, environmentFallback: per-card}.",
+      "platformMechanism": "Assemble exact candidate trees and run the declared strategy with attributable receipts.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-79",
+      "files": [
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:60-65",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:195-221"
+      ],
+      "decision": "Integration waits for host Git credentials with a fixed grace period and cadence.",
+      "assumes": "tuned number",
+      "currentValue": "Wait up to five minutes, retry the readiness check every 30 seconds, then continue and let actual Git operations classify the outcome.",
+      "breaksFor": "A controlled Git service issuing credentials after a longer rotation delay may need more grace.",
+      "proposedProjectData": "integration.credentials: {waitSeconds: 300, pollSeconds: 30}.",
+      "platformMechanism": "Poll the host readiness signal without exposing credentials and honor a declared waiting budget.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-80",
+      "files": [
+        "orchestration-decisions/RedTestTriageFacts.cs:31-39",
+        "orchestration-decisions/RedTestTriagePolicy.cs:115-136",
+        "backend/Features/Pipeline/PostMerge/PostMergeIncidentService.Triage.cs:682-696"
+      ],
+      "decision": "Post-merge triage chooses model effort escalation and repair policy in platform code.",
+      "assumes": "team habit",
+      "currentValue": "Start confirmed regressions at high, others at medium and increase one rung at second attempt or relapse. Reevaluate after two hours and prefer a revert for one clean independent suspect. Service fallback uses Codex and medium for an unroutable CLI family.",
+      "breaksFor": "A team with strict rules on automated reverts or a different provider and cost budget needs different settings.",
+      "proposedProjectData": "integration.postMerge.repair: {regressionEffort: high, defaultEffort: medium, escalateOnAttempt: 2, reevaluateHours: 2, allowRevert: true, modelRole: steering}.",
+      "platformMechanism": "Select the declared response and model policy using measured incident facts.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-81",
+      "files": [
+        "orchestration-decisions/BatchFlakySuspectPolicy.cs:12-28"
+      ],
+      "decision": "Isolation uses a fixed retry budget when a red batch cannot be reproduced by its children.",
+      "assumes": "tuned number",
+      "currentValue": "When at least one child ran and every child passed on cohort code, rerun remaining members together once unless this was already a regate or an isolation retry.",
+      "breaksFor": "A flaky hardware farm may need additional evidence or may prohibit passing retries from changing routing.",
+      "proposedProjectData": "batchGate.isolation.flakySuspect: {maxCohortRegates: 1}.",
+      "platformMechanism": "Evaluate child evidence and enforce the declared recheck allowance.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-82",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.PreChecks.cs:61-75"
+      ],
+      "decision": "Batch pre-check evidence selects diagnostic lines using Studio's API route prefix.",
+      "assumes": "repository",
+      "currentValue": "Include only output lines containing /api/ in the extra route excerpt.",
+      "breaksFor": "A service whose route failures are logged under /graphql or /v2/ cannot surface them in this evidence.",
+      "proposedProjectData": "batchGate.preCheckEvidence.selectLinesContaining: ['/api/'].",
+      "platformMechanism": "Extract project-declared diagnostic markers while retaining the complete log separately.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-83",
+      "files": [
+        "backend/Features/Pipeline/GateSharding/GateShardCommand.cs:97-160",
+        "backend/Features/Pipeline/GateSharding/GateShardCommand.cs:175-218"
+      ],
+      "decision": "Shard discovery examines C# source and test attributes to infer runnable class membership.",
+      "assumes": "toolchain",
+      "currentValue": "Discover classes from *.cs under a test project. Scan limits are 4096 directories, 4096 files, 32 MiB total and 1 MiB per file.",
+      "breaksFor": "A generated or custom MSBuild test graph can have a different source tree from its runnable inventory.",
+      "proposedProjectData": "testSuites.api-routine.inventory: {command: 'scripts/list-api-tests.sh', maxItems: 8192}.",
+      "platformMechanism": "Collect a declared test inventory, validate completeness and pass it to partitioning.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-84",
+      "files": [
+        "backend/Features/Pipeline/GateTestTiming.cs:81-153",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:2675-2685",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:2989-3016",
+        "runner/PostMergeTap.cs:91-156"
+      ],
+      "decision": "Gate evidence relies on built-in VSTest and Vitest reporters and console patterns.",
+      "assumes": "toolchain",
+      "currentValue": "Recognized dotnet test commands receive report options. The gate parses TRX with a 64 Mi-character XML limit and recognizes xUnit, dotnet and Vitest console output. The runner parses TAP for frontend test details.",
+      "breaksFor": "JUnit XML from Maven or custom pytest reports cannot supply equivalent timing, completeness or failure IDs through project configuration.",
+      "proposedProjectData": "stages.unit-tests.evidence: {path: 'reports/junit.xml', adapter: junit, maxReportBytes: 67108864}.",
+      "platformMechanism": "Read a declared report and normalize outcomes, test identifiers, timings and completeness.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-85",
+      "files": [
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:142-203",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:370-398"
+      ],
+      "decision": "Review-base overlap prevention rewrites VSTest filters around the team's guard taxonomy.",
+      "assumes": "team habit",
+      "currentValue": "Compose Category and FullyQualifiedName clauses for declared checks, use per-class matching for required classes, and add Category!=Guard and FullyQualifiedName!~.Architecture. to optional checks where the recognized baseline permits it.",
+      "breaksFor": "A project using different labels or no VSTest filter grammar cannot express equivalent partitioning.",
+      "proposedProjectData": "review.baseAndOptional: {baseStage: architecture-guards, optionalStage: affected-tests, deduplicateBy: testId}.",
+      "platformMechanism": "Schedule declared coverage partitions and verify that required checks run once.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-86",
+      "files": [
+        "runner/PostMergeRunPlan.cs:82-109"
+      ],
+      "decision": "The post-merge runner fixes the order and categories of suites in a window or nightly run.",
+      "assumes": "team habit",
+      "currentValue": "Order prepare, build, path checks, lint, then base for full windows, selected routine suites and commands.test for full runs. Nightly is full and skips the separate base insertion. Zero routine suites yields exit 2.",
+      "breaksFor": "A firmware team with a base-only validation stage or nightly-only test dependency cannot express its sequence with these categories alone.",
+      "proposedProjectData": "integration.postMerge.plans: {window: [prepare, build, base, affected], nightly: [prepare, build, routine, hardware]}.",
+      "platformMechanism": "Run a declared stage graph for the requested window mode.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-87",
+      "files": [
+        "runner/PostMergeAttributor.cs:113-143",
+        "runner/PostMergeAttributor.cs:149-240",
+        "runner/PostMergeCoveringFolders.cs:19-100",
+        "backend/Features/Pipeline/PostMerge/PostMergeIncidentService.Triage.cs:256-271"
+      ],
+      "decision": "Post-merge triage infers test ownership and covering folders from .NET/MSBuild and frontend spec layout.",
+      "assumes": "toolchain",
+      "currentValue": "Detect build-surface changes from .NET and platform path patterns, parse project references and infer tests from .csproj directories, C# declarations or Vitest spec paths. Allow at most two covering folders per referenced type.",
+      "breaksFor": "A monorepo with Bazel targets or generated tests can hold unrelated changes or miss the owning files.",
+      "proposedProjectData": "testSuites.api-routine.ownership: {command: 'scripts/test-ownership.sh', maxFoldersPerType: 2, sharedInputs: ['build/**']}.",
+      "platformMechanism": "Resolve declared coverage and use it to scope the hold or an inconclusive finding.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-88",
+      "files": [
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:466-470",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:3381-3397"
+      ],
+      "decision": "Gate code-diff classification uses a fixed .NET and web extension list and Studio path exclusions.",
+      "assumes": "toolchain",
+      "currentValue": "Code extensions are .cs, .csproj, .sln, .slnx, .props, .targets, .ts, .html, .scss, .css, .json, .mjs and .js. Exclude .orchestrator/, docs/ and selected text/image extensions.",
+      "breaksFor": "A Python-only or Rust-only delivery may be reported as having no code diff.",
+      "proposedProjectData": "gate.productPaths: ['src/**/*.py', 'pyproject.toml'].",
+      "platformMechanism": "Classify changed paths from declared rules before deciding stage applicability.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-89",
+      "files": [
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:426-431",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:2749-2773",
+        "contracts/TaskServer.Contracts/TestEnvelope.cs:16-21",
+        "contracts/TaskServer.Contracts/TestEnvelope.cs:34-60"
+      ],
+      "decision": "The gate injects npm, MSBuild and .NET test environment settings independently of stage declarations.",
+      "assumes": "toolchain",
+      "currentValue": "Set per-slot NPM_CONFIG_CACHE, disable MSBuild node/server reuse and shared compilation, set DOTNET_CLI_HOME, DOTNET_PROCESSOR_COUNT and MSBUILDDEBUGPATH, and permit a fixed host-tool variable list including DOTNET_ROOT and PLAYWRIGHT_BROWSERS_PATH.",
+      "breaksFor": "A Java or Rust project needs its own cache and tool variables or a compatible worker image.",
+      "proposedProjectData": "stages.api-tests.environment: {MSBUILDDISABLENODEREUSE: '1', DOTNET_CLI_USE_MSBUILD_SERVER: '0'}, with permitted launcher inputs declared by its toolchain.",
+      "platformMechanism": "Construct an isolated environment from declared tool inputs and retain the platform credential boundary.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-90",
+      "files": [
+        "backend/Features/Pipeline/GateResultCache.cs:169-218"
+      ],
+      "decision": "Gate verdict reuse fingerprints a fixed set of toolchains even when the project chooses a different one.",
+      "assumes": "toolchain",
+      "currentValue": "Probe explicit launchers plus dotnet, node, npm, bash and sh. Run --version for dotnet, node and npm, probing .NET from command directories so global.json can select the SDK.",
+      "breaksFor": "A Python command through a shell wrapper may retain an old verdict after the Python runtime changes.",
+      "proposedProjectData": "gate.toolchainFingerprint: {commands: ['python --version', 'uv --version'], inputs: ['.python-version']}.",
+      "platformMechanism": "Hash declared tool and input evidence into the exact-subject cache key.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-91",
+      "files": [
+        "backend/Features/Pipeline/FastCheckPlanner.cs:27-78",
+        "backend/Features/Pipeline/FastCheckPlanner.cs:83-115"
+      ],
+      "decision": "Fast checks infer extra scripts and their launchers from npm package metadata.",
+      "assumes": "toolchain",
+      "currentValue": "Discover lint, typecheck and format:check, substitute the script into a declared run launcher or use npm run in the package, and treat .NET compile as its typecheck.",
+      "breaksFor": "A pnpm monorepo or Python project can require different type and format stages.",
+      "proposedProjectData": "gate.fastChecks: [{paths: ['web/**'], stages: [web-types, web-format]}].",
+      "platformMechanism": "Match changed paths and execute declared quick checks once.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-92",
+      "files": [
+        "backend/Features/Pipeline/TestSelectionPlanner.cs:503-532",
+        "backend/Features/Pipeline/TestSelectionPlanner.cs:542-575",
+        "backend/Features/Pipeline/DeterministicTestScope.cs:290-328"
+      ],
+      "decision": "Generated .NET selection treats the first declared dotnet filter as a reusable selection baseline.",
+      "assumes": "toolchain",
+      "currentValue": "Take the first matching .NET filter configuration and combine it with selected class predicates. Optional generated commands can add a MachineBound exclusion.",
+      "breaksFor": "A project with distinct smoke, database and UI filters can apply the wrong predicate to a selected test project.",
+      "proposedProjectData": "testSuites.database-tests.selection: {baseline: 'Category=Database', narrowScript: 'scripts/test-db-selection.sh'}.",
+      "platformMechanism": "Use the declared suite's selectors and preserve its coverage and exclusions.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-93",
+      "files": [
+        "backend/Features/Pipeline/DotNetWorkPackagePlanner.cs:25-39",
+        "backend/Features/Pipeline/DotNetWorkPackagePlanner.cs:53-124",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:275-286",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:526-553",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:57-69"
+      ],
+      "decision": ".NET affected selection fixes when a class subset is too broad or too large to run.",
+      "assumes": "toolchain",
+      "currentValue": "Use a 20-file sibling cutoff, at most 50% of test classes, a 16384-character filter ceiling and a 32-file optional Remote Review budget.",
+      "breaksFor": "A .NET project with many short classes or longer native command limits can fall back to unnecessarily broad runs or defer useful checks.",
+      "proposedProjectData": "testSelection.dotnet: {maxSiblingFiles: 20, maxClassShare: 0.5, maxFilterChars: 16384, optionalFileBudget: 32}.",
+      "platformMechanism": "Bound proposed selection and report the fallback or deferral.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-94",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/RefMutationLeaseService.cs:72-92",
+        "backend/Features/Pipeline/IntegrationVerification/PublishedGateEvidenceBackfill.cs:147-166",
+        "backend/Features/Pipeline/PostMerge/PostMergeCoverage.cs:268-280",
+        "backend/Features/Pipeline/PostMerge/PostMergeGateScheduler.cs:117-133",
+        "backend/Features/Pipeline/PostMerge/PostMergeRunEndpoints.cs:101-111",
+        "runner/PostMergeRunCommand.cs:51-59"
+      ],
+      "decision": "Recovery and post-merge paths infer branch identities from develop and, for one lease fallback, main or master.",
+      "assumes": "repository",
+      "currentValue": "Backfill accepts only develop, post-merge uses develop when a project branch is blank, and ref-mutation handoff includes special develop and main/master handling.",
+      "breaksFor": "A repo that uses trunk can lose historical receipt reuse or target a branch it does not have.",
+      "proposedProjectData": "integration.branches: {integration: trunk, release: stable}.",
+      "platformMechanism": "Resolve branch roles consistently in repair, scheduling and lease lookup.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-95",
+      "files": [
+        "backend/Features/Pipeline/PreMainTestGate.cs:19-55",
+        "backend/Features/Pipeline/IntegrationVerification/MergeIntoDevelopRunner.Verification.cs:441-485"
+      ],
+      "decision": "Release promotion fixes full-suite proof as its pre-main gate.",
+      "assumes": "team habit",
+      "currentValue": "Request an exact-subject full test plan and reject an apparently green result unless it confirms the full suite was required and ran.",
+      "breaksFor": "A team publishing release/* from a validated tag or requiring a packaging matrix cannot describe that route through these rules.",
+      "proposedProjectData": "integration.publishRules: [{target: 'release/*', requires: [release-build, package-smoke], acceptableEvidence: same-tree}].",
+      "platformMechanism": "Check declared publication prerequisites and record exact-revision proof.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-96",
+      "files": [
+        "backend/Features/Pipeline/PostMerge/PostMergeRunStore.cs:389-474",
+        "runner/PostMergeShards.cs:39-74"
+      ],
+      "decision": "Post-merge receipt reconciliation hard-codes how to recognize a shard command as evidence for its parent.",
+      "assumes": "toolchain",
+      "currentValue": "Match lowercase dotnet test and --no-build in the original command and require the same command with its existing filter removed and a generated --settings argument that points to post-merge-<run>/shard-*.runsettings.",
+      "breaksFor": "A project using pytest-xdist or native Playwright shard arguments cannot identify equivalent shard evidence.",
+      "proposedProjectData": "testSuites.browser.sharding.receipt: {parentStageId: browser, partitionIdentity: shardIndex}.",
+      "platformMechanism": "Bind each immutable partition to its parent and check coverage by typed identity.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-97",
+      "files": [
+        "backend/Features/Pipeline/GateFailureTriage/GateFailureTriagePolicy.cs:352-430",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:441-464",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:3120-3159"
+      ],
+      "decision": "Failure diagnostics use conventions from Studio's toolchain to infer the kind and identity of a failure.",
+      "assumes": "toolchain",
+      "currentValue": "Look for compiler/MSBuild diagnostics, .NET and xUnit output markers, Vitest frontend failures and missing relative npm modules. Use those signals in routing and fingerprints.",
+      "breaksFor": "A Maven or pytest project can have a reproducible failure sent through a generic or misleading route when its runner output differs.",
+      "proposedProjectData": "stages.unit-tests.failureEvidence: {adapter: junit, report: reports/pytest.xml, classifyScript: 'scripts/classify-test-result.sh'}.",
+      "platformMechanism": "Normalize declared failure evidence and route by typed classification and fingerprint.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-98",
+      "files": [
+        "orchestration-decisions/EmpiricalBatchPolicy.cs:13-83"
+      ],
+      "decision": "Empirical batch calibration hard-codes its prior, sampling schedule, breakpoints and assumed isolation cost.",
+      "assumes": "tuned number",
+      "currentValue": "Start at size four and risk .35/.55/.75. Update once per UTC day with at least 12 observations and prefer eight area/overlap matches. Grow or shrink after six samples at red rates of at most 20% or above 30%. Adjust limits by .05 within [.25,.80], using eight near-limit samples and 20 total for an increase. Smoothed red rate uses weight 12 and prior .08 + .03 times size. Assume 20 candidate and 60 isolation minutes when estimating cost.",
+      "breaksFor": "A hardware project with scarce observations and hours-long isolation gets estimates calibrated for a different fleet.",
+      "proposedProjectData": "batchGate.calibration: {initialSize: 4, minHistory: 12, matchedSamples: 8, growRedRate: 0.20, shrinkRedRate: 0.30, riskStep: 0.05, priorCandidateMinutes: 20, priorIsolationMinutes: 60}.",
+      "platformMechanism": "Estimate risk and savings from measured outcomes using declared calibration parameters.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GAT-99",
+      "files": [
+        "runner/RemoteGateDaemon.cs:199-201",
+        "runner/RemoteIntegrationDaemon.cs:60-65",
+        "runner/RemoteIntegrationDaemon.cs:165-180",
+        "runner/PostWorkDaemon.cs:64-67",
+        "runner/PostWorkDaemon.cs:249-257"
+      ],
+      "decision": "Runner claim renewal and liveness use fixed timing defaults across work roles.",
+      "assumes": "tuned number",
+      "currentValue": "Gate renews every 20 seconds. Integration clamps heartbeat to 1-60 seconds and renews at one third of TTL with a one-second floor. Post work defaults to 120-second lease clamped to 30-900 seconds and one-third renewal with a five-second floor.",
+      "breaksFor": "A project supplied by high-latency remote hosts can require a longer lease while the host maintains its existing fence rules.",
+      "proposedProjectData": "gate.runnerLease: {renewSeconds: 20}. The postWork.lease key could hold {seconds: 120, renewFraction: 0.333333, minRenewSeconds: 5}.",
+      "platformMechanism": "Renew current fenced claims and enforce server-side lease expiry within host bounds.",
+      "owningRole": "test",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-100",
+      "files": [
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:415-419",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:2178-2222",
+        "backend/Features/Pipeline/BuildTestGateRunner.Sharding.cs:68-72",
+        "backend/Features/Pipeline/BatchGate/FallbackGateEvidence.cs:7-12",
+        "runner/RemoteGateDaemon.cs:603-619",
+        "runner/RemoteIntegrationDaemon.cs:345-352",
+        "runner/PostWorkDaemon.cs:478-484"
+      ],
+      "decision": "Gate, integration and post-work evidence tails use fixed formatting and truncation limits.",
+      "assumes": "tuned number",
+      "currentValue": "300 output lines, 60 failed-shard lines, 2000-character gate failure excerpt with 900 per stream and 64 Ki-character diagnostic windows, 64 KiB fallback output, 32768-character remote gate tail, 2000-character integration error and 4000-character post-work tail.",
+      "breaksFor": "Verbose integration tooling can lose the diagnostic needed to reproduce a failure.",
+      "proposedProjectData": "gate.evidence: {tailLines: 300, errorChars: 2000, shardTailLines: 60, remoteTailChars: 32768}. Set postWork.evidence.tailChars to 4000.",
+      "platformMechanism": "Bound evidence at the declared project detail level within transport ceilings.",
+      "owningRole": "test",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-101",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.PreChecks.cs:61-78",
+        "backend/Features/Pipeline/BatchGate/BatchGateFailureRanking.cs:163-185"
+      ],
+      "decision": "Batch pre-check and failure-ranking receipts limit the number and length of diagnostics with fixed sampling.",
+      "assumes": "tuned number",
+      "currentValue": "Keep at most 32 failed test names, 30 selected lines and a 6000-character reason. Search the next 11 lines for the Error Message marker and keep up to four lines or 500 characters of excerpt.",
+      "breaksFor": "A suite with long multiline assertion comparisons cannot surface the needed context in batch evidence.",
+      "proposedProjectData": "batchGate.evidence: {maxFailedTests: 32, precheckLines: 30, reasonChars: 6000, errorScanLines: 11, excerptChars: 500}.",
+      "platformMechanism": "Select bounded diagnostics while keeping the underlying evidence link.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-102",
+      "files": [
+        "runner/PostMergeTestLedger.cs:12-17",
+        "runner/PostMergeTestLedger.cs:106-117",
+        "runner/PostMergeRunCommand.cs:930-989",
+        "runner/PostMergeRunCommand.cs:1089-1132",
+        "backend/Features/Pipeline/PostMerge/PostMergeRunEndpoints.cs:184-209",
+        "backend/Features/Pipeline/PostMerge/PostMergeRunEndpoints.cs:275-295"
+      ],
+      "decision": "Post-merge receipts keep fixed subsets of commands, test results and suspect changes.",
+      "assumes": "tuned number",
+      "currentValue": "Limits include 64 commands/verdicts, 64 failures per verdict, 2000-character output/messages, 128 failing paths, 512 suspect merges, 256 test verdicts, 32 attempts, 512 focused runs and 64 covering folders.",
+      "breaksFor": "A monorepo's failed shard can exceed these bounds and lose some evidence needed for attribution.",
+      "proposedProjectData": "integration.postMerge.evidence: {commands: 64, tests: 256, attemptsPerTest: 32, focusedRuns: 512, suspectMerges: 512, excerptChars: 2000}.",
+      "platformMechanism": "Keep bounded structured summaries and validate receipt size against authority limits.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-103",
+      "files": [
+        "backend/Features/Pipeline/IntegrationVerification/IntegrationPublicationGatePolicy.cs:4-6",
+        "backend/Features/Pipeline/IntegrationVerification/IntegrationVerificationStore.cs:76-82",
+        "backend/Features/Pipeline/IntegrationVerification/PublishedGateEvidenceStore.cs:49-59",
+        "backend/Features/Pipeline/IntegrationVerification/PublishedGateEvidenceStore.cs:119-125",
+        "backend/Features/Pipeline/PostMerge/PostMergeRunStore.cs:155-166",
+        "backend/Features/Pipeline/PostMerge/PostMergeRunStore.cs:210-218"
+      ],
+      "decision": "Integration proof and stop records have fixed retention and ancestry search depths.",
+      "assumes": "tuned number",
+      "currentValue": "4096 in-memory publication notifications and 4096 first-parent steps, 200 published gate proofs per branch, 512 post-merge run records and 64 stop lifts.",
+      "breaksFor": "A high-throughput project can age auditable proof out before its review or release period ends.",
+      "proposedProjectData": "integration.evidenceRetention: {publications: 4096, ancestorSteps: 4096, gateProofsPerBranch: 200, postMergeRuns: 512, stopLifts: 64}.",
+      "platformMechanism": "Bound proof retention and ancestry lookup while preserving provenance on retained receipts.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-104",
+      "files": [
+        "backend/Features/Pipeline/GateResultCache.cs:33-40",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:1424-1445"
+      ],
+      "decision": "Gate verdict reuse and diagnostic baselines use fixed cache budgets.",
+      "assumes": "tuned number",
+      "currentValue": "128 verdicts per project, 2,000,000 bytes per entry, 30-day max age, 4096 retest-window entries and a 15-minute successful diagnostic baseline cache.",
+      "breaksFor": "A fast-moving project can evict exact-proof verdicts quickly or retain more baseline history than it needs.",
+      "proposedProjectData": "gate.cache.verdicts: {maxEntries: 128, maxEntryBytes: 2000000, maxAgeDays: 30, retestEntries: 4096, baselineMinutes: 15}.",
+      "platformMechanism": "Cache matching evidence under declared age and size budgets.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-105",
+      "files": [
+        "backend/Features/Pipeline/GateSourceCacheRetention.cs:4-60",
+        "backend/Features/Pipeline/GateHostCachePruner.cs:20-49"
+      ],
+      "decision": "Gate host cache retention uses fixed thresholds for source mirrors and workspaces.",
+      "assumes": "tuned number",
+      "currentValue": "The source cache uses 4 GiB and eight entries. Warm integration mirrors keep up to eight entries younger than 24 hours. Workspace and Node cache sweeps run hourly with a default age of 24 hours and a 13-hour configured floor.",
+      "breaksFor": "A large monorepo may repeatedly lose its mirror, while a small runner disk needs shorter assigned retention.",
+      "proposedProjectData": "gate.cache.retention: {mirrorGiB: 4, mirrorEntries: 8, maxAgeHours: 24, sweepHours: 1}, within storage policy.",
+      "platformMechanism": "Prune unused artifacts within declared storage budgets while protecting active leases.",
+      "owningRole": "build",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-106",
+      "files": [
+        "backend/Features/Pipeline/GateSharding/GateShardContracts.cs:43-70",
+        "backend/Features/Pipeline/GateSharding/GateShardHangWatch.cs:49-96",
+        "backend/Features/Pipeline/GateSharding/GateShardHangWatch.cs:111-127"
+      ],
+      "decision": "Shard history and hang evidence are bounded with fixed inventory and diagnostic limits.",
+      "assumes": "tuned number",
+      "currentValue": "Timing snapshots hold 16 suites, 8192 classes per suite and 1 MiB serialized. Hang evidence shows eight classes and ignores sequence files over 1 MiB.",
+      "breaksFor": "A large generated test corpus can lose timing history and fall back to less accurate partitioning.",
+      "proposedProjectData": "gate.shardEvidence: {maxSuites: 16, maxClassesPerSuite: 8192, timingBytes: 1048576, sampleClasses: 8, sequenceBytes: 1048576}.",
+      "platformMechanism": "Enforce declared evidence budgets and fall back safely when history is unavailable.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-107",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/GateRunLedger.cs:90-97",
+        "backend/Features/Pipeline/BatchGate/BatchLaneIdle.cs:100-135",
+        "backend/Features/Pipeline/IntegrationLaneHours.cs:39-44",
+        "backend/Features/Pipeline/GateEconomicsEndpoints.cs:41-45"
+      ],
+      "decision": "Gate economics views use fixed history, follow-up and presentation windows.",
+      "assumes": "tuned number",
+      "currentValue": "90-day run ledger retention, two-day follow-up window, latest 20 idle records with 24-hour and seven-day totals, and 24-hour lane reports with a 168-hour allowed maximum.",
+      "breaksFor": "A project shipping monthly can miss relevant gate trends in fixed short query windows.",
+      "proposedProjectData": "gate.economics: {retentionDays: 90, followUpDays: 2, idleRecords: 20, reportHours: 24, maxReportHours: 168}.",
+      "platformMechanism": "Query and aggregate measured gates within declared evidence and view budgets.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-108",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGatePolicy.cs:132-141",
+        "orchestration-decisions/BatchGateAdvisorPolicy.cs:33-46"
+      ],
+      "decision": "The batch advisor carries a fixed provider default and bounded response budget.",
+      "assumes": "tuned number",
+      "currentValue": "Off by default, Codex default, Codex or Claude allowed, 45-second timeout with 5-300 bounds, at most eight reasons of 240 characters each.",
+      "breaksFor": "A project whose steering role uses a different provider or needs larger evidence reasons cannot choose it per project.",
+      "proposedProjectData": "batchGate.advisor: {mode: advise, role: steering, timeoutSeconds: 45, maxReasons: 8, maxReasonChars: 240}.",
+      "platformMechanism": "Invoke a compatible declared advisor and validate its bounded output.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-109",
+      "files": [
+        "backend/Features/Pipeline/IntegrationVerification/OperatorCandidateVerificationEndpoints.cs:156-176",
+        "backend/Features/Pipeline/IntegrationVerification/OperatorCandidateAuditLogSearch.cs:8-15",
+        "runner/RemoteIntegrationDaemon.cs:317-323"
+      ],
+      "decision": "Operator and runner integration evidence readers impose fixed size budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Up to 100 card ids of 128 characters, a 256-character host name, 32 suites with 512 characters per command and 3000 total, 1 MiB audit rows and 8 MiB integration Git capture.",
+      "breaksFor": "A long generated suite command or a large publication payload can fail to attach otherwise valid evidence.",
+      "proposedProjectData": "integration.evidenceLimits: {cardIdChars: 128, hostChars: 256, suiteCommandChars: 512, auditRowBytes: 1048576, publicationCaptureBytes: 8388608}.",
+      "platformMechanism": "Validate evidence sizes before reading, transporting or storing them.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-110",
+      "files": [
+        "runner/PostMergeRunCommand.cs:1408-1441",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.Attribution.cs:328-337"
+      ],
+      "decision": "Publication-related evidence writes retry transient failures on fixed short ladders.",
+      "assumes": "tuned number",
+      "currentValue": "Post-merge receipts try three times with one- and two-second gaps for eligible failures. Integration attribution read retries at 100 and 400 ms.",
+      "breaksFor": "An occasionally unavailable server or a slower workspace can outlast the default recovery window.",
+      "proposedProjectData": "integration.evidenceRetry: {receiptBackoffSeconds: [1, 2], attributionBackoffMs: [100, 400]}.",
+      "platformMechanism": "Retry durable evidence delivery or reads under a bounded declared policy.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-111",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGateLeaseService.cs:22-27",
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.FlightLiveness.cs:27-50",
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.cs:74-82",
+        "orchestration-decisions/PostMergeSchedulingPolicy.cs:99-112"
+      ],
+      "decision": "Batch and post-merge coordinator recovery use fixed lease and liveness timing.",
+      "assumes": "tuned number",
+      "currentValue": "Two-minute lease for both batch and post-merge, 30-second batch heartbeat and 30-second flight recovery delay.",
+      "breaksFor": "A high-latency isolated host can lose a coordinator lease during intermittent pauses.",
+      "proposedProjectData": "integration.coordination: {batchLeaseSeconds: 120, heartbeatSeconds: 30, recoverySeconds: 30, windowLeaseSeconds: 120}.",
+      "platformMechanism": "Renew and recover fenced work using synchronized timing and host-safe limits.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-112",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/HostStorageRetention.cs:8-16",
+        "backend/Features/Pipeline/BatchGate/BatchGateInstanceInspection.cs:8-13",
+        "backend/Features/Pipeline/BatchGate/BatchGateOwnershipStore.cs:101-122"
+      ],
+      "decision": "Batch instance inspection and ownership persistence use tuned retention, scan and lock budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Retain instance evidence 14 days, inspect at most 10000 entries in two seconds and retry the ownership file lock up to 40 times.",
+      "breaksFor": "A busy central store can exceed the scan or lock budget while projects continue to queue work.",
+      "proposedProjectData": "batchGate.storage: {retentionDays: 14, maxInspectionEntries: 10000, maxInspectionSeconds: 2, ownershipLockAttempts: 40}.",
+      "platformMechanism": "Bound storage and inspection while maintaining durable ownership.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-113",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.QueueStalls.cs:26-33",
+        "backend/Features/Pipeline/BatchGate/BatchGateStateSnapshotReader.cs:565-581",
+        "backend/Features/Pipeline/BatchGate/BatchGateStore.FallbackStalls.cs:15-21",
+        "backend/Features/Pipeline/DeliveryIntegrationQueueBoard.cs:50-82"
+      ],
+      "decision": "Queue evidence projections retain and show fixed numbers of rows and details.",
+      "assumes": "tuned number",
+      "currentValue": "Show 10 recent queue stalls, retain 100 fallback stalls, show 20 suite refusals and cap queue names at four, hold paths at three and details at 240 characters.",
+      "breaksFor": "A high-volume queue can hide the blocked cards and paths a team needs to investigate.",
+      "proposedProjectData": "integration.queueEvidence: {recentStalls: 10, retainedFallbackStalls: 100, suiteRefusals: 20, namedCards: 4, holdPaths: 3, detailChars: 240}.",
+      "platformMechanism": "Project declared bounded summaries from durable queue records.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-114",
+      "files": [
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:1374-1425"
+      ],
+      "decision": "Integration caps preservation of legacy tracked status reports at a fixed size.",
+      "assumes": "tuned number",
+      "currentValue": "Keep up to 16 KiB of a legacy status report with its head and tail when necessary. Compact reason text to 300 characters.",
+      "breaksFor": "A repo with long signed acceptance notes in legacy reports may need more retained context.",
+      "proposedProjectData": "integration.legacyEvidence: {reportBytes: 16384, reasonChars: 300}.",
+      "platformMechanism": "Preserve or excerpt legacy evidence within the declared policy.",
+      "owningRole": "release",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-115",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.Planning.cs:18-26",
+        "backend/Features/Pipeline/BatchGate/BatchGateFlightQueue.cs:57-74",
+        "backend/Features/Pipeline/BatchGate/BatchGatePilotService.cs:2806-2824"
+      ],
+      "decision": "Batch coordinator work uses fixed planning-intent lifetime, successor search and waiting cadence.",
+      "assumes": "tuned number",
+      "currentValue": "A planning intent lives five minutes. The flight queue walks at most 32 predecessors and the remote run wait checks every 15 seconds.",
+      "breaksFor": "A slow engine can outlive a planning intent or a high-throughput gate can have deeper successor history.",
+      "proposedProjectData": "batchGate.coordination: {intentMinutes: 5, predecessorLimit: 32, statusPollSeconds: 15}.",
+      "platformMechanism": "Bound asynchronous plans and recover coordinator state using declared timing and search limits.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-116",
+      "files": [
+        "backend/Features/Pipeline/GateSlotUsageTracker.cs:50-70",
+        "backend/Features/Pipeline/GateSlotUsageTracker.cs:82-91",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.StackedIntegration.cs:207-219"
+      ],
+      "decision": "Gate admission interprets slot telemetry with fixed freshness ages.",
+      "assumes": "tuned number",
+      "currentValue": "Use ten-minute remote snapshots for the regular tracker and a 15-second snapshot in stacked integration capacity.",
+      "breaksFor": "A runner reporting every 30 seconds can be repeatedly treated as having no fresh occupancy by stacked admission.",
+      "proposedProjectData": "gate.telemetry: {maxAgeSeconds: 600, stackedMaxAgeSeconds: 15}.",
+      "platformMechanism": "Compare measured observation time with the declared maximum useful age.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GAT-117",
+      "files": [
+        "backend/Features/Pipeline/IntegrationPushBackstopHostedService.cs:262-269",
+        "backend/Features/Pipeline/InterruptedIntegrationGateRecoveryService.cs:245-263",
+        "backend/Features/Pipeline/InterruptedIntegrationGateRecoveryHostedService.cs:11-15"
+      ],
+      "decision": "Backstop and interrupted integration admission use fixed fallback sweep and probe times.",
+      "assumes": "tuned number",
+      "currentValue": "Default push backstop interval 15 minutes, interrupted gate background retry delay 30 seconds and short admission probe 200 ms.",
+      "breaksFor": "A coordinator on a network filesystem can consistently miss 200 ms admission, or a fast team may need a shorter push recovery SLO.",
+      "proposedProjectData": "integration.recovery: {pushSweepMinutes: 15, interruptedRetrySeconds: 30, admissionProbeMs: 200}.",
+      "platformMechanism": "Find stranded work and retry its admission under declared bounded cadence.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    }
+  ],
+  "alreadyProjectData": [
+    "project.yml commands.prepare -> backend/Features/Pipeline/VerifyCommandPlanner.cs:303-308 and runner/PostMergeRunPlan.cs:86-94 read the declared preparation command. The project script .agent-studio/prepare:4-9 owns the exact locked restores, npm install and Chromium setup.",
+    "project.yml commands.build, commands.test and commands.lint -> backend/Features/Pipeline/VerifyCommandPlanner.cs:285-308 and runner/PostMergeRunPlan.cs:94-104 consume the declared command strings and their literal arguments. This includes the solution path, release check, npm wrapper, --no-restore, --no-build and Category!=MachineBound where already present in those strings.",
+    "project.yml testSuites[].id, category and command -> runner/PostMergeRunPlan.cs:82-113 consume the declared inventory, including the project base, routine, release, merge-window and machine-bound suite choices where used. The base-product-start suite's Debug publish and selected Playwright spec live in scripts/base-product-start.sh:12-27.",
+    "project.yml testSuites[].shards and expectedDurationSeconds -> backend/Features/Pipeline/BuildTestGateRunner.Sharding.cs:124-144, backend/Features/Pipeline/GateSharding/GateShardPlanner.cs:92-105 and runner/PostMergeShards.cs:18-27 consume the declared fixed counts and estimates, including backend-routine's four shards and 1440-second estimate.",
+    "project.yml stages[].id, kind, command, memory, measuredFloor, peakMarginPercent, measurementGroup and environment -> backend/Features/Pipeline/VerifyCommandPlanner.cs:365-378 binds the declared stages, backend/Features/Pipeline/GateHostMemory.cs:125-148 sizes their reservations, and backend/Features/Pipeline/BuildTestGateRunner.cs:2725-2751 overlays command environment. The frontend build's 16 GiB reservation and GOMEMLIMIT=8GiB and test-stage memory settings are already declared.",
+    "project.yml environment -> backend/Features/Pipeline/VerifyCommandPlanner.cs:303-308 and runner/PostMergeRunCommand.cs:457-476 pass on project values, including DOTNET_NOLOGO, NUGET_XMLDOC_MODE and SystemRoot.",
+    "project.yml toolVersions.node and toolVersions.dotnetSdk -> contracts/TaskServer.Contracts/ProjectPreparation.cs:2036-2075 reads the declared .nvmrc and global.json inputs for preparation.",
+    ".agent-studio/merge-window-checks.json checks[].paths and suites -> runner/PostMergeRunPlan.cs:46-79 reads the explicit path-to-suite rows for project.yml and frontend/.",
+    ".agent-studio/review-base.json paths, suite, category, classes and requiredClasses -> backend/Features/Pipeline/ReviewBaseChecks.cs:35-68 and backend/Features/Pipeline/ReviewBaseChecks.cs:135-203 read declared required scope and names. The filter grammar and optional guard exclusions remain in code.",
+    ".agent-studio/test-quarantine.json tests[].test, card, expiresOn and resolvedOn -> backend/Features/Pipeline/BuildTestGateRunner.cs:759-760 and runner/PostMergeRunCommand.cs:1038-1041 consume curated entries. Automatic post-merge quarantine has separate policy.",
+    ".agent-studio/prepare-integration.sh backend and frontend branches -> backend/Features/Pipeline/IntegrationCompilePlan.cs:30-37 and backend/Features/Pipeline/IntegrationCompilePlan.cs:53-62 pass the selected scripts to the gate. The restore command, package input fingerprint, marker validity and npm install flags are implemented in that project script. The platform still owns the fallback mapping that invokes it.",
+    "scripts/npm-frontend.sh -> backend/Features/Pipeline/VerifyCommandPlanner.cs:285-308 executes the declared wrapper string. The script owns the frontend working directory and Corepack npm launcher."
+  ],
+  "openQuestions": []
+}

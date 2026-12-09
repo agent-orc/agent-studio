@@ -1139,7 +1139,7 @@ export class StudioShellComponent {
       case 'magazine':
         return `${this.magazineLabel(tab)} · Magazine`;
       case 'workbenches':
-        return 'Dossiers';
+        return 'Documents';
       case 'task': {
         const job = this.findJob(tab.taskKey);
         return job?.title || job?.key || job?.id || taskIdFromKey(tab.taskKey);

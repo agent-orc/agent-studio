@@ -10,6 +10,9 @@ namespace AgentStudio.Personas;
 
 public sealed record PersonaRatingRequest(string Rating);
 
+/// <summary>GP-D9 B: <c>revert</c> or <c>keep</c>, confirmed against the current integration revision.</summary>
+public sealed record SteeringReconcileRequest(string? Resolution, string? Head);
+
 /// <summary>
 /// Workspace persona catalogue and activation (persona team PT-1). The list
 /// shows every catalogue entry and custom persona with its activation state.
@@ -26,6 +29,7 @@ public static class PersonaEndpoints
         var personas = app.MapGroup("/api/workspaces/{id}/personas");
         PersonaManagerEndpoints.Map(personas);
         OperatorBriefEndpoints.Map(personas);
+        PersonaOperatorEndpoints.Map(personas);
 
         personas.MapGet("/items", (string id, PersonaItemStore items) => Results.Ok(items.List(id)))
             .RequirePermission(IamPermissions.WorkspaceRead);
@@ -221,6 +225,39 @@ public static class PersonaEndpoints
         personas.MapGet("/steering/activation-preview", (string id, HttpContext context,
             AccessSecurityStore security, PersonaActivationStore store) => AccessSecurityEndpoints.Execute(() =>
                 Results.Ok(store.PreviewSteering(id, AccessSecurityEndpoints.RequireHuman(context, security)))))
+            .RequirePermission(IamPermissions.WorkspaceAdminister);
+
+        // GP-D8 B: the case-to-card linkage, held decisions with their unknowns, and steering updates.
+        personas.MapGet("/steering/cases", (string id, HttpContext context, AccessSecurityStore security,
+            WorkspaceRegistry workspaces, SteeringCaseLedger ledger) => AccessSecurityEndpoints.Execute(() =>
+            {
+                security.RequirePersonaOwner(AccessSecurityEndpoints.RequireHuman(context, security));
+                return workspaces.Find(id) is null
+                    ? Results.NotFound(new { error = "workspace-not-found" })
+                    : Results.Ok(ledger.Read(id));
+            }))
+            .RequirePermission(IamPermissions.WorkspaceAdminister);
+
+        // GP-D9 B: the Owner reconciles a newer human edit that holds a Steering revert.
+        personas.MapPost("/steering/experiments/{experimentId}/reconcile", async (string id, string experimentId,
+            SteeringReconcileRequest? request, HttpContext context, AccessSecurityStore security, WorkspaceRegistry workspaces,
+            SteeringCaseCards cards, CancellationToken ct) =>
+        {
+            try
+            {
+                var owner = AccessSecurityEndpoints.RequireHuman(context, security);
+                security.RequirePersonaOwner(owner);
+                if (workspaces.Find(id) is null) return Results.NotFound(new { error = "workspace-not-found" });
+                var experiment = await cards.ReconcileInterveningEditAsync(id, experimentId, request?.Resolution, request?.Head, ct);
+                security.AppendPersonaAudit(owner.User.Id, "persona.steering.reconcile", id, SteeringPolicy.Id,
+                    new { experimentId, request?.Resolution, request?.Head });
+                return Results.Ok(experiment);
+            }
+            catch (SecurityOperationException ex)
+            {
+                return Results.Json(new { error = ex.Code, message = ex.Message }, statusCode: ex.Status);
+            }
+        })
             .RequirePermission(IamPermissions.WorkspaceAdminister);
 
         personas.MapPost("/{personaId}/activate", (string id, string personaId, PersonaActivateRequest? request,

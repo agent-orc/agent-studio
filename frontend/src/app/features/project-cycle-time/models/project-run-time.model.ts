@@ -283,3 +283,69 @@ export interface ProjectRunTimeCardsResponse {
   days: RunTimeCardDay[];
   rows: RunTimeCardRow[];
 }
+
+/** Time sinks of a docs-only card (AGT-4771), in the backend's key names. */
+export type RunTimeDocsOnlyStageKey =
+  | 'ready' | 'coding' | 'reviewWait' | 'review' | 'integrationWait' | 'integration' | 'human';
+
+export interface RunTimeDocsOnlyStage {
+  key: RunTimeDocsOnlyStageKey;
+  label: string;
+  p50Seconds: number | null;
+  p90Seconds: number | null;
+  totalSeconds: number;
+  share: number;
+}
+
+export interface RunTimeDocsOnlyRow {
+  taskId: string;
+  taskKey: string;
+  watchPath: string;
+  title: string;
+  completedAt: string;
+  changedPaths: number | null;
+  readySeconds: number;
+  codingRuns: number;
+  codingSeconds: number;
+  codingPreparationSeconds: number;
+  codingCheckSeconds: number;
+  reviewWaitSeconds: number;
+  reviews: number;
+  reviewSteps: number;
+  reviewAspects: number;
+  reviewModels: string[];
+  reviewSeconds: number;
+  reviewCheckSeconds: number;
+  integrationWaitSeconds: number;
+  integrationChecks: number;
+  integrationSeconds: number;
+  humanWaitSeconds: number;
+  claimToIntegratedSeconds: number | null;
+  costUsd: number;
+  tokens: number;
+  unpricedCalls: number;
+}
+
+/** `GET /api/projects/{project}/cycle-time/run-time/docs-only`: the newest accepted docs-only cards. */
+export interface ProjectRunTimeDocsOnlyResponse {
+  project: string;
+  window: string;
+  capturedAt: string;
+  since: string | null;
+  until: string;
+  completedSince: string | null;
+  limit: number;
+  completedCards: number;
+  docsOnlyCards: number;
+  excludedCards: number;
+  unclassifiedCards: number;
+  targetSeconds: number;
+  p50ClaimToIntegratedSeconds: number | null;
+  p90ClaimToIntegratedSeconds: number | null;
+  cardsWithinTarget: number;
+  p50CostUsd: number | null;
+  totalCostUsd: number;
+  stages: RunTimeDocsOnlyStage[];
+  largestTimeSinks: RunTimeDocsOnlyStageKey[];
+  rows: RunTimeDocsOnlyRow[];
+}

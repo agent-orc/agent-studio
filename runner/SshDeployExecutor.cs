@@ -16,13 +16,18 @@ public sealed class SshDeployExecutor
     private static readonly Regex RemotePath = new(ProjectDeploymentVocabulary.RemotePathPattern, RegexOptions.CultureInvariant);
     private static readonly Regex Host = new(ProjectDeploymentVocabulary.IdentifierPattern, RegexOptions.CultureInvariant);
     private readonly Func<string, IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>> _run;
+    private readonly string? _artifactRegistry;
 
-    public SshDeployExecutor(Func<string, IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>>? run = null)
-        => _run = run ?? ((file, args, input, ct) => ProcessRunner.RunAsync(file, args, stdin: input, ct: ct));
+    public SshDeployExecutor(Func<string, IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>>? run = null,
+        string? artifactRegistry = null)
+    {
+        _run = run ?? ((file, args, input, ct) => ProcessRunner.RunAsync(file, args, stdin: input, ct: ct));
+        _artifactRegistry = artifactRegistry ?? Environment.GetEnvironmentVariable("STUDIO_ARTIFACT_REGISTRY");
+    }
 
     public async Task ExecuteAsync(string host, ProjectDeployStep step, string artifact, string artifactStore,
         IReadOnlyDictionary<string, string> variables, Func<string, Task> log, CancellationToken ct,
-        string? bundlePath = null, string? composeProject = null)
+        string? bundlePath = null, string? composeProject = null, Func<CancellationToken, Task<string[]>>? credentials = null)
     {
         if (!Host.IsMatch(host) || step.Target != host || step.Step is not ("static-site" or "container"))
             throw new InvalidOperationException("Invalid SSH deploy target or step.");
@@ -45,17 +50,21 @@ public sealed class SshDeployExecutor
                         throw new InvalidDataException("Invalid static artifact path.");
                     var source = Path.Combine(bundle, relative);
                     if (!Directory.Exists(source)) throw new InvalidDataException("Static bundle is missing from release package.");
+                    var options = await SshOptionsAsync(credentials, limit.Token);
                     try
                     {
-                        await Remote(host, new { action = "prepare", path = staging }, limit.Token, log);
-                        await Command("scp", ["-r", .. SshOptions(), source + "/.", host + ":" + staging], null,
+                        await Remote(host, new { action = "prepare", path = staging }, options, limit.Token, log);
+                        await Command("scp", ["-r", .. await SshOptionsAsync(credentials, limit.Token),
+                            source + "/.", host + ":" + staging], null,
                             limit.Token, log);
-                        await Remote(host, new { action = "switch", path = step.Directory, staging, version }, limit.Token, log);
+                        await Remote(host, new { action = "switch", path = step.Directory, staging, version },
+                            await SshOptionsAsync(credentials, limit.Token), limit.Token, log);
                     }
                     catch
                     {
                         using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                        await Remote(host, new { action = "cleanup", path = staging }, cleanup.Token, log);
+                        await Remote(host, new { action = "cleanup", path = staging },
+                            await SshOptionsAsync(credentials, cleanup.Token), cleanup.Token, log);
                         throw;
                     }
                 }
@@ -74,11 +83,12 @@ public sealed class SshDeployExecutor
                     || IsReservedVariable(item.Key)
                     || item.Value.Contains('\n') || item.Value.Contains('\r')))
                     throw new InvalidOperationException("Invalid deploy variable.");
-                Digest(artifact);
+                var image = DeployImageDelivery.Resolve(artifact, _artifactRegistry);
                 // M5: Studio's telemetry variables reach the container even when the compose file does not map them.
                 var inject = DeployTelemetryVocabulary.Variables.Where(variables.ContainsKey).ToArray();
                 await Remote(host, new { action = "compose", file = step.ComposeFile, service = step.Service,
-                    image = artifact, variables, project = composeProject, inject }, limit.Token, log, variables);
+                    image, variables, project = composeProject, inject },
+                    await SshOptionsAsync(credentials, limit.Token), limit.Token, log, variables);
             }
             await log($"Completed {step.Step} on {host}.");
         }
@@ -95,19 +105,20 @@ public sealed class SshDeployExecutor
             || name.StartsWith("LD_", StringComparison.Ordinal)
             || name.StartsWith("XDG_", StringComparison.Ordinal);
 
-    private async Task Remote(string host, object payload, CancellationToken ct, Func<string, Task> log,
+    private async Task Remote(string host, object payload, string[] options, CancellationToken ct, Func<string, Task> log,
         IReadOnlyDictionary<string, string>? secrets = null)
     {
         // The base64 script is constant. SSH invokes a remote shell, but no value from the repository or job
         // appears in its command. The helper parses one JSON line and calls OS programs with argument arrays.
         var script = Convert.ToBase64String(Encoding.UTF8.GetBytes(RemoteScript));
         var command = "python3 -c \"exec(__import__('base64').b64decode('" + script + "'))\"";
-        await Command("ssh", [.. SshOptions(), host, command], JsonSerializer.Serialize(payload) + "\n", ct,
+        await Command("ssh", [.. options, host, command], JsonSerializer.Serialize(payload) + "\n", ct,
             log, secrets);
     }
 
-    private static string[] SshOptions() => ["-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes",
-        "-o", "ConnectTimeout=10", "-o", "ForwardAgent=no"];
+    private static async Task<string[]> SshOptionsAsync(Func<CancellationToken, Task<string[]>>? credentials, CancellationToken ct)
+        => ["-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ForwardAgent=no",
+            .. (credentials is null ? [] : await credentials(ct))];
 
     private async Task Command(string file, IReadOnlyList<string> args, string? input, CancellationToken ct,
         Func<string, Task> log,
@@ -230,7 +241,14 @@ public sealed class SshDeployExecutor
             variables = p['variables']
             environment = {'PATH': '/usr/bin:/bin', 'HOME': os.path.expanduser('~'), 'LANG': 'C.UTF-8'}
             environment.update(variables)
-            with locked('compose:' + p['file'] + ':' + p['service']):
+            with locked('compose:' + p['file'] + ':' + p['service']), tempfile.TemporaryDirectory() as registry:
+                with open(os.path.join(registry, 'config.json'), 'w', encoding='utf-8') as config:
+                    json.dump({'auths': {'https://index.docker.io/v1/': {}}}, config)
+                docker = ['docker', '--config', registry, '--host', 'unix:///var/run/docker.sock']
+                try:
+                    subprocess.run(docker + ['pull', p['image']], check=True, timeout=120, env=environment)
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                    sys.exit('Release image unavailable: ' + p['image'] + '; verify registry identity and digest replication.')
                 with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', suffix='.yml', delete=False) as override:
                     os.chmod(override.name, 0o600)
                     override.write('services:\n  ' + json.dumps(p['service']) + ':\n    image: ' + json.dumps(p['image']) + '\n')
@@ -239,12 +257,12 @@ public sealed class SshDeployExecutor
                         override.write('    environment:\n' + ''.join('      - ' + json.dumps(name) + '\n' for name in inject))
                     overridefile = override.name
                 try:
-                    base = ['docker', 'compose']
+                    base = docker + ['compose']
                     if p.get('project'):
                         base += ['-p', p['project']]
                     base += ['-f', p['file'], '-f', overridefile]
-                    subprocess.run(base + ['pull', p['service']], check=True, timeout=120, env=environment)
-                    subprocess.run(base + ['up', '-d', '--no-deps', p['service']], check=True, timeout=120, env=environment)
+                    subprocess.run(base + ['up', '-d', '--no-deps', '--no-build', '--pull', 'never', p['service']],
+                                   check=True, timeout=120, env=environment)
                 finally:
                     os.unlink(overridefile)
         else:

@@ -364,6 +364,13 @@ public sealed class MonolithOrchestrationApplier(
             if (baseRecord is not null && !ContinuationBaseStore.Save(task.FolderPath, baseRecord))
                 throw new IOException("The reviewed continuation base could not be saved.");
         }
+        var diagnosisRound = decision?.Action == TransitionAction.FindingRound
+            && occurrence.Profile == "ReviewReport"
+            && JsonSerializer.Deserialize<StagePayload>(occurrence.Run.PayloadJson, Json)
+                ?.DiagnosisRepeat is { TaskState: TaskStates.Ready };
+        if (diagnosisRound && task.State == occurrence.ExpectedSourceState)
+            RemoteReviewContinuationProjection.WriteRoundPrompt(task.FolderPath, occurrence.AuthorityAttemptId,
+                decision!.Reason, isPlanMerge: false);
         var structuredFindingRound = decision?.Action == TransitionAction.FindingRound
             && decision.Findings.Any(finding => ReviewFindingIdentity.IsId(finding.FindingId));
         if (structuredFindingRound && task.State == occurrence.ExpectedSourceState)
@@ -394,25 +401,24 @@ public sealed class MonolithOrchestrationApplier(
             // The gate payload already carries the typed park reason. Preserve
             // it when the engine applies the escalation, even if the batch
             // member receipt was cleared before this decision arrived.
-            var batchInfrastructurePark = target == TaskStates.Escalated
-                && GateReason(occurrence.Run.PayloadJson).StartsWith(
-                    HumanReviewEscalation.FormatReason(
-                        HumanReviewEscalationCategories.GateInfrastructure, ""),
-                    StringComparison.Ordinal);
+            var gateReason = target == TaskStates.Escalated ? GateReason(occurrence.Run.PayloadJson) : "";
+            var batchParkCategory = target == TaskStates.Escalated
+                ? new[] { HumanReviewEscalationCategories.GateInfrastructure, ProjectDefinitionIssueText.Incompatibility }
+                    .FirstOrDefault(category => gateReason.StartsWith(
+                        HumanReviewEscalation.FormatReason(category, ""), StringComparison.Ordinal))
+                : null;
             var move = await transitions.MoveAsync(task.Id, target, task.WatchPath, ct,
                 cause: "engine-decision",
-                reason: batchInfrastructurePark ? GateReason(occurrence.Run.PayloadJson)
+                reason: batchParkCategory is not null ? gateReason
                     : decision?.Reason ?? "Engine stage completed.",
                 authorityWrite: new AttemptWriteReference(occurrence.AuthorityAttemptId,
                     occurrence.AuthorityFence, occurrence.AuthorityEpoch, key),
                 suppressProductExecution: true,
                 expectedSourceState: occurrence.ExpectedSourceState,
-                transitionCause: batchInfrastructurePark ? LaneChangeCauses.Escalated
+                transitionCause: batchParkCategory is not null ? LaneChangeCauses.Escalated
                     : decision?.Action is TransitionAction.FindingRound or TransitionAction.ConcernRound
                         ? LaneChangeCauses.QualityLoop : LaneChangeCauses.Delivered,
-                transitionDetail: batchInfrastructurePark
-                    ? HumanReviewEscalationCategories.GateInfrastructure
-                    : decision?.Action.ToString() ?? completion.Action.ToString(),
+                transitionDetail: batchParkCategory ?? decision?.Action.ToString() ?? completion.Action.ToString(),
                 engineDecisionRequeue: activeChoice is { Action: DecisionActionKinds.Retry,
                     Target: "card:ready" } or { Action: DecisionActionKinds.Adapt,
                     Target: "salvage-handoff" },
@@ -497,7 +503,7 @@ public sealed class MonolithOrchestrationApplier(
             }
         }
 
-        if (!structuredFindingRound && decision?.Action is
+        if (!diagnosisRound && !structuredFindingRound && decision?.Action is
             (TransitionAction.FindingRound or TransitionAction.ConcernRound or TransitionAction.ReturnToReady))
         {
             var marker = $"<!-- engine-decision:{occurrence.Run.RunId} -->";

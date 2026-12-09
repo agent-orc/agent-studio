@@ -99,6 +99,12 @@
         "aa04095c3c57517f"
       ]
     },
+    "src/app/features/project-detail/components/project-wiki-section/wiki-page-stewardship/wiki-page-stewardship.component.html": {
+      "reason": "Dense mark in Wiki tree rows (AGT-4786): the product state as a dot in the shared badge's tone, its label as tooltip and aria-label; the page header and folder rows show the full sui-product-state-badge.",
+      "signatures": [
+        "b9b8ebb6b7d80469"
+      ]
+    },
     "src/app/features/project-detail/components/project-wiki-section/wiki-pulse/wiki-pulse.component.html": {
       "reason": "Attention and live-run badges are counts on section headings, not states.",
       "signatures": [

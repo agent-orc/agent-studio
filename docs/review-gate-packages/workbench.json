@@ -5,6 +5,8 @@
   "summary": "Answers Robert\u0027s request of 1 November 2026. The operator batch gate census of 2 November 2026 confirms 186 batches with a mean of 2.18 from 13 to 29 October: the look-ahead planner sent a lone card to a per-task gate whenever no batch was running (999 per-task decisions against 184 closes) and capped its target at the cards it could see; the threshold planner on the new Linux-host store formed 13 batches with a mean of 3.92 in its first few hours; non-batched cards pay two full suites. Gate package: the post-merge T3 window of the accepted D1. Review package: one Dossier wave for the context-heavy aspects, with build, T1, deterministic checks and requirement fit per card and one verdict per member. D1 activation saves about 31 to 42 runner-hours a week and 33 to 66 minutes per card; parallel Remote Review aspects save more review wall time than packaging; packages save 15 to 33 % of package-tier tokens and add a cross-card check. Nine decisions PK1 to PK9 and six slices; first step: activate post-merge testing for Agent Studio. Status 9 November 2026: S2, S3 (AGT-3424) and S4 in shadow are built on develop; S1, S5 and S6 are not; AGT-3434 fallback verdict reuse, empirical calibration and one-step stacking (AGT-3546) changed parts of section 02.",
   "entrypoint": "index.html",
   "status": "decision-pending",
+  "kind": "plan",
+  "state": "proposed",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",
@@ -135,5 +137,9 @@
       "reviewedBy": "AGT-4757",
       "note": "Gate side answered: testing strategy fast is the default for all projects (Owner, 20./22.11.), so PK1, PK2 and PK8 are superseded and the two-hour pre-merge fallback is gone (RT-1, AGT-4002). Built: S2 baseline, S3 parallel review aspects (AGT-3424), S4 package review in shadow (runner/PackageReviewExecutor.cs). Still open: whether package review goes live (S5 with PK6 and PK9). Checked 2026-12-06 (AGT-4757)."
     }
-  ]
+  ],
+  "tags": [
+    "gates-and-review"
+  ],
+  "taggingStatus": "tagged"
 }

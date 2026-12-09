@@ -5,6 +5,8 @@
   "summary": "An opt-in pilot sends a named solution build from a running coding session to spare KORI capacity using a fenced snapshot and a model-free wait. An advisory receipt and card log identify the checked source.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",
@@ -35,8 +37,32 @@
       "recommended": "B",
       "recommendation": "B. Send a lease-scoped Git bundle",
       "rationale": "The Task Server can grant access to one immutable source artifact and expire it without remote repository writes.",
-      "status": "open",
-      "resolved": "Answered on 2026-12-04 by the delivered slices (AuthorCheckWorker with lease-scoped Git bundle; AGT-4457 named check contract, AGT-4459 pilot measurement and opt-in routing, follow-ups AGT-4478, AGT-4479, AGT-4535, AGT-4620): option B"
+      "status": "assumed",
+      "resolved": "Answered on 2026-12-04 by the delivered slices (AuthorCheckWorker with lease-scoped Git bundle; AGT-4457 named check contract, AGT-4459 pilot measurement and opt-in routing, follow-ups AGT-4478, AGT-4479, AGT-4535, AGT-4620): option B",
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4457",
+            "AGT-4459",
+            "AGT-4478",
+            "AGT-4479",
+            "AGT-4535",
+            "AGT-4620"
+          ]
+        }
+      ]
     },
     {
       "id": "AC-D2",
@@ -51,8 +77,32 @@
       "recommended": "C",
       "recommendation": "C. Add an author-check kind using post-work claim mechanics",
       "rationale": "Post-work mechanics already support bounded execution without a model and can host a distinct advisory receipt.",
-      "status": "open",
-      "resolved": "Answered on 2026-12-04 by the delivered slices (AuthorCheckWorker with lease-scoped Git bundle; AGT-4457 named check contract, AGT-4459 pilot measurement and opt-in routing, follow-ups AGT-4478, AGT-4479, AGT-4535, AGT-4620): option C"
+      "status": "assumed",
+      "resolved": "Answered on 2026-12-04 by the delivered slices (AuthorCheckWorker with lease-scoped Git bundle; AGT-4457 named check contract, AGT-4459 pilot measurement and opt-in routing, follow-ups AGT-4478, AGT-4479, AGT-4535, AGT-4620): option C",
+      "assumedOption": "C",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "C"
+          },
+          "cards": [
+            "AGT-4457",
+            "AGT-4459",
+            "AGT-4478",
+            "AGT-4479",
+            "AGT-4535",
+            "AGT-4620"
+          ]
+        }
+      ]
     },
     {
       "id": "AC-D3",
@@ -67,8 +117,13 @@
       "recommended": "A",
       "recommendation": "A. One KORI slot with review and gate priority, a reserve and hard request limits",
       "rationale": "A single slot uses spare capacity while the shared host budget and admission reserve protect delivery work.",
-      "status": "open",
-      "superseded": "Superseded on 2026-12-06 by the k3s execution platform decision (AGT-W3479, AGT-4731): the pilot\u0027s own KORI slot reservation (option A, built) moves to Kubernetes requests, limits and priority classes, with checks above coding and review"
+      "status": "superseded",
+      "superseded": "Superseded on 2026-12-06 by the k3s execution platform decision (AGT-W3479, AGT-4731): the pilot\u0027s own KORI slot reservation (option A, built) moves to Kubernetes requests, limits and priority classes, with checks above coding and review",
+      "supersededBy": [
+        "AGT-W3479",
+        "AGT-4731"
+      ],
+      "decisionNote": "superseded; marked 2026-12-07"
     },
     {
       "id": "AC-D4",
@@ -83,8 +138,32 @@
       "recommended": "A",
       "recommendation": "A. Approved named checks, one exact test class and five-minute receipt reuse",
       "rationale": "The plan identifies what ran and lets repeated requests reuse the same bounded, comparable result.",
-      "status": "open",
-      "resolved": "Answered on 2026-12-04 by the delivered slices (AuthorCheckWorker with lease-scoped Git bundle; AGT-4457 named check contract, AGT-4459 pilot measurement and opt-in routing, follow-ups AGT-4478, AGT-4479, AGT-4535, AGT-4620): option A"
+      "status": "assumed",
+      "resolved": "Answered on 2026-12-04 by the delivered slices (AuthorCheckWorker with lease-scoped Git bundle; AGT-4457 named check contract, AGT-4459 pilot measurement and opt-in routing, follow-ups AGT-4478, AGT-4479, AGT-4535, AGT-4620): option A",
+      "assumedOption": "A",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "A"
+          },
+          "cards": [
+            "AGT-4457",
+            "AGT-4459",
+            "AGT-4478",
+            "AGT-4479",
+            "AGT-4535",
+            "AGT-4620"
+          ]
+        }
+      ]
     },
     {
       "id": "AC-D5",
@@ -99,8 +178,32 @@
       "recommended": "A",
       "recommendation": "A. Explicit remote selection in the pilot, measured routing after the pilot",
       "rationale": "An explicit pilot establishes real cost. Measured routing preserves fast local feedback as host load changes.",
-      "status": "open",
-      "resolved": "Answered on 2026-12-04 by the delivered slices (AuthorCheckWorker with lease-scoped Git bundle; AGT-4457 named check contract, AGT-4459 pilot measurement and opt-in routing, follow-ups AGT-4478, AGT-4479, AGT-4535, AGT-4620): option A"
+      "status": "assumed",
+      "resolved": "Answered on 2026-12-04 by the delivered slices (AuthorCheckWorker with lease-scoped Git bundle; AGT-4457 named check contract, AGT-4459 pilot measurement and opt-in routing, follow-ups AGT-4478, AGT-4479, AGT-4535, AGT-4620): option A",
+      "assumedOption": "A",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "A"
+          },
+          "cards": [
+            "AGT-4457",
+            "AGT-4459",
+            "AGT-4478",
+            "AGT-4479",
+            "AGT-4535",
+            "AGT-4620"
+          ]
+        }
+      ]
     },
     {
       "id": "AC-D6",
@@ -114,8 +217,32 @@
       "recommended": "A",
       "recommendation": "A. Author feedback with independent review and gate evidence",
       "rationale": "An unfinished attempt requests author feedback. Release evidence has separate subject provenance and authority.",
-      "status": "open",
-      "resolved": "Answered on 2026-12-04 by the delivered slices (AuthorCheckWorker with lease-scoped Git bundle; AGT-4457 named check contract, AGT-4459 pilot measurement and opt-in routing, follow-ups AGT-4478, AGT-4479, AGT-4535, AGT-4620): option A"
+      "status": "assumed",
+      "resolved": "Answered on 2026-12-04 by the delivered slices (AuthorCheckWorker with lease-scoped Git bundle; AGT-4457 named check contract, AGT-4459 pilot measurement and opt-in routing, follow-ups AGT-4478, AGT-4479, AGT-4535, AGT-4620): option A",
+      "assumedOption": "A",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "A"
+          },
+          "cards": [
+            "AGT-4457",
+            "AGT-4459",
+            "AGT-4478",
+            "AGT-4479",
+            "AGT-4535",
+            "AGT-4620"
+          ]
+        }
+      ]
     }
   ],
   "implementationTasks": [
@@ -173,5 +300,9 @@
       "reviewedBy": "AGT-4757",
       "note": "The author-check path is built as designed (bundle transfer, post-work claim kind, advisory receipts). Its capacity rule (AC-D3: one KORI slot with priority and a reserve) is replaced by k3s scheduling with requests, limits and priority classes (AGT-W3479); the Task Server claim and evidence contracts stay."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -1,4 +1,5 @@
-
+using AgentStudio.TaskServer.Contracts;
+using ReviewSubjectDto = AgentStudio.Shared.ReviewSubjectDto;
 
 namespace AgentStudio.Projects;
 
@@ -52,12 +53,6 @@ public record SetPipelineStepOrderRequest
 {
     public string PipelineType { get; init; } = PipelineTypes.Task;
     public List<string> StepIds { get; init; } = [];
-}
-
-/// <summary>Body for project-level boolean feature toggles.</summary>
-public record SetCrashRecoveryRequest
-{
-    public bool Enabled { get; init; }
 }
 
 /// <summary>
@@ -131,7 +126,7 @@ public static class ProjectSettingsEndpoints
         app.MapPost("/api/projects/{projectName}/execution-readiness-probe", async Task<IResult> (
             string projectName, ProjectExecutionProbeRequest request,
             ProjectSettingsService settings, TaskScannerService scanner, ProjectRegistry projects,
-            ClientIdentityStore clients, AgentStudio.Runner.V1ReviewExecutorRegistry hosts,
+            ClientIdentityStore clients, AgentStudio.Review.V1ReviewExecutorRegistry hosts,
             IConfiguration configuration, IHttpClientFactory httpClients, CancellationToken ct) =>
         {
             var entry = scanner.GetWatchPaths().FirstOrDefault(item =>
@@ -936,10 +931,11 @@ public static class ProjectSettingsEndpoints
             var known = scanner.GetWatchPaths().Any(e => string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (!known) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
 
-            if (!AutoPushStrategies.All.Contains(req.Strategy, StringComparer.OrdinalIgnoreCase))
-                return Results.BadRequest(new { error = $"Unsupported auto-push strategy '{req.Strategy}'" });
+            var strategy = req.HasStrategy ? req.Strategy : AutoPushStrategies.AlwaysImmediate;
+            if (!AutoPushStrategies.All.Contains(strategy, StringComparer.OrdinalIgnoreCase))
+                return Results.BadRequest(new { error = $"Unsupported auto-push strategy '{strategy}'" });
 
-            var normalized = AutoPushStrategies.Normalize(req.Strategy);
+            var normalized = AutoPushStrategies.Normalize(strategy);
             settings.SetAutoPushStrategy(projectName, normalized);
             return Results.Ok(settings.Get(projectName));
         });
@@ -1053,7 +1049,7 @@ public static class ProjectSettingsEndpoints
             var known = scanner.GetWatchPaths().Any(e => string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (!known) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
 
-            if (!CliTypes.IsValid(req.CliType))
+            if (req.CliType is null || !CliTypes.IsValid(req.CliType))
                 return Results.BadRequest(new { error = $"Unknown CLI '{req.CliType}'" });
             // Empty clears; a non-empty value must be a known mode.
             if (!string.IsNullOrWhiteSpace(req.Mode) && !CliPermissionModes.IsValid(req.Mode))
@@ -1123,7 +1119,7 @@ public static class ProjectSettingsEndpoints
             var known = scanner.GetWatchPaths().Any(e => string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (!known) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
 
-            if (!CliTypes.IsValid(req.CliType))
+            if (req.CliType is null || !CliTypes.IsValid(req.CliType))
                 return Results.BadRequest(new { error = $"Unknown CLI '{req.CliType}'" });
             // Empty clears; a non-empty value must be a known mode.
             if (!string.IsNullOrWhiteSpace(req.Mode) && !CliContextModes.IsValid(req.Mode))
@@ -2110,7 +2106,7 @@ public static class ProjectSettingsEndpoints
         };
     }
 
-    private static void ReplanQueuedReviewAttempts(
+    internal static void ReplanQueuedReviewAttempts(
         string projectName,
         ProjectSettingsService settings,
         ProjectRegistry projects,
@@ -2205,7 +2201,7 @@ public static class ProjectSettingsEndpoints
             .Any(step => string.Equals(step.Id, stepId, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static string? ResolveKnownPipelineStepId(string stepId, string pipelineType)
+    internal static string? ResolveKnownPipelineStepId(string stepId, string pipelineType)
     {
         var known = KnownPipelineSteps(pipelineType).ToArray();
         var full = known.FirstOrDefault(step =>

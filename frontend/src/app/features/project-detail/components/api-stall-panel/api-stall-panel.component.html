@@ -15,6 +15,55 @@
         </p>
         <span class="api-stalls__state" data-testid="api-memory-status" [attr.data-status]="m.status">{{ memoryLabel() }}</span>
       </div>
+      @if (m.churnStatus) {
+        <div class="api-stalls__memory" data-testid="api-memory-churn" [attr.data-status]="m.churnStatus">
+          <p class="api-stalls__note" data-testid="api-memory-churn-summary">
+            @if (allocationRate() !== null) {
+              Allocation <strong class="api-stalls__num">{{ mib(allocationRate() ?? 0) }} MiB/s</strong>,
+              <span class="api-stalls__num">{{ m.gen2PerMinute }}</span> gen2 collections per minute,
+              <span class="api-stalls__num">{{ m.gcPausePercent }}</span> % of the time in GC pauses
+              over the last <span class="api-stalls__num">{{ minutes(m.churnWindowSeconds ?? 0) }}</span> minutes.
+            } @else {
+              Allocation rate appears after the second reading.
+            }
+            A warning is raised when the {{ m.churnWindowMinutes }}-minute average passes
+            {{ mib(m.allocationWarningBytesPerSecond ?? 0) }} MiB/s or one gen2 collection every {{ m.gen2WarningIntervalSeconds }} s.
+          </p>
+          <span class="api-stalls__state" data-testid="api-memory-churn-status" [attr.data-status]="m.churnStatus">{{ churnLabel() }}</span>
+        </div>
+      }
+      @if (caches(); as k) {
+        <p class="api-stalls__note" data-testid="api-memory-caches-summary">
+          Budgeted caches hold <span class="api-stalls__num">{{ mibExact(k.estimatedBytes) }}</span> of
+          <span class="api-stalls__num">{{ mib(k.budgetBytes) }}</span> MiB.
+        </p>
+        <table class="api-stalls__table" data-testid="api-memory-caches">
+          <thead>
+            <tr><th scope="col">Cache</th><th scope="col">Entries</th><th scope="col">Estimated MiB</th><th scope="col">Budget MiB</th></tr>
+          </thead>
+          <tbody>
+            @for (cache of k.items; track cache.name) {
+              <tr [attr.data-cache]="cache.name">
+                <td [attr.title]="cache.estimateMethod">{{ cacheLabel(cache.name) }}</td>
+                <td class="api-stalls__num">{{ cache.entries }}</td>
+                <td class="api-stalls__num">{{ mibExact(cache.estimatedBytes) }}</td>
+                <td class="api-stalls__num">{{ mib(cache.budgetBytes) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
+      @if (m.fileWatches; as w) {
+        <p class="api-stalls__note" data-testid="api-file-watches">
+          File watchers cover <span class="api-stalls__num">{{ w.watchedDirectories }}</span> directories.
+          @for (owner of w.owners; track owner.owner; let last = $last) {
+            {{ owner.owner }} <span class="api-stalls__num">{{ owner.watchedDirectories }}</span>{{ last ? '.' : ',' }}
+          }
+          @if (w.excludedSubtrees > 0) {
+            Left out: <span class="api-stalls__num">{{ w.excludedSubtrees }}</span> folders such as archived cards and Git object stores.
+          }
+        </p>
+      }
       @if (m.lastCrossing; as c) {
         <p class="api-stalls__note" data-testid="api-memory-crossing">
           Passed <span class="api-stalls__num">{{ c.percent }}</span> % at {{ time(c.detectedAtUtc) }}.
@@ -25,6 +74,23 @@
             }
           }
         </p>
+      }
+      @if (boundedCaches().length > 0) {
+        <table class="api-stalls__table" data-testid="api-memory-bounded-caches" aria-label="Largest bounded caches">
+          <thead>
+            <tr><th scope="col">Bounded cache</th><th scope="col">Entries</th><th scope="col">Size (MiB)</th><th scope="col">Limit</th></tr>
+          </thead>
+          <tbody>
+            @for (cache of boundedCaches(); track cache.owner + cache.cache) {
+              <tr [attr.title]="'Evicted entries are read again from ' + cache.onMiss">
+                <td>{{ cache.owner }} {{ cache.cache }}</td>
+                <td class="api-stalls__num">{{ count(cache.entries) }}</td>
+                <td class="api-stalls__num">{{ size(cache.estimatedBytes) }}</td>
+                <td class="api-stalls__num">{{ limit(cache) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
       }
     }
     @if (s.recent.length === 0) {

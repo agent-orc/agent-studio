@@ -4,10 +4,12 @@
   "title": "Operator persona",
   "summary": "A bounded fleet operator in the existing persona team: 25 journal-derived situations with current code and gap evidence, explicit role and permission boundaries, a paired human/shadow record before operational effects, measured promotion, and thirteen dependency-ordered implementation slices.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-12-06T12:00:00Z",
+  "updatedAt": "2026-12-07T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-4056"
   ],
@@ -17,99 +19,154 @@
       "question": "Role",
       "options": "A keep manual journal; B bounded fleet-operator persona; C autonomous Admin.",
       "recommendation": "B: Normal persona and case coordinator, with existing dispatcher, guardian, manager and acceptance owners.",
-      "state": "pending",
+      "state": "decided",
       "ownerDecision": null,
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended."
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4056"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4056 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "FO-D2",
       "question": "Authority",
       "options": "A inherit Admin; B narrow capability and host/project grants; C read-only forever.",
       "recommendation": "B: Start with observe, record and publish. Add individually reviewed T1 families; exact-request T2 stays with the Owner. No self-issued grants.",
-      "state": "pending",
+      "state": "decided",
       "ownerDecision": null,
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended."
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4056"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4056 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "FO-D3",
       "question": "Shadow review",
       "options": "A time only; B time plus family-specific evidence; C agreement percentage alone.",
       "recommendation": "B: At least seven days, thirty prospective cases, five per candidate family, 90 percent complete provenance, zero unsafe eligible advice and 90 percent useful recommendations/correct deferrals. Owner decides family promotion; quiet families stay shadow.",
-      "state": "pending",
+      "state": "decided",
       "ownerDecision": null,
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended."
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4056"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4056 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "FO-D4",
       "question": "Budget",
       "options": "A use spare subscription freely; B capped allowance within the persona pool; C no diagnostic model.",
       "recommendation": "B: 60,000 tokens/week; seven five-minute ordinary sessions and one fifteen-minute investigation. Model-free hot path. Existing card-first and workspace limits prevail.",
-      "state": "pending",
+      "state": "decided",
       "ownerDecision": null,
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended."
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4056"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4056 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "FO-D5",
       "question": "First operational family",
       "options": "A automatic acceptance and global tuning; B after-settlement feedback/diagnostic request; C all host actions first.",
       "recommendation": "B: Build one idempotent continuation handler, closed by default, with new evidence, current brief/attempt and existing recovery-owner checks. Ordinary acceptance remains on its current rail.",
-      "state": "pending",
+      "state": "decided",
       "ownerDecision": null,
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended."
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4056"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4056 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "FO-D6",
       "question": "Settings experiments",
       "options": "A autonomous multivariable tuning; B one-field confirmed experiments; C no tuning.",
       "recommendation": "B: One active experiment per project, target-context proof, saved baseline/revision, fixed cohort and stop/rollback rules. Start with batch deadline before other timing fields or stacking. Rollback needs its approved authority too.",
-      "state": "pending",
+      "state": "decided",
       "ownerDecision": null,
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended."
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4056"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4056 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "FO-D7",
       "question": "Deploy and host work",
       "options": "A arbitrary shell and cleanup; B typed plans with protected references; C manual host work forever.",
       "recommendation": "B: Canary and rollout outcome evidence first. One classifier-bounded exact-artifact build retry can later be delegated. Cleanup initially stays a confirmed human runbook, protecting active/current plus two rollback releases and referenced evidence.",
-      "state": "pending",
+      "state": "superseded",
       "ownerDecision": null,
-      "superseded": "Superseded on 2026-12-06 in part by the k3s execution platform decision (AGT-W3479, AGT-4731): deploys, rollbacks and image cleanup become cluster rollouts and node garbage collection, so typed plans and canary evidence apply to those instead of host shell work. Accepted as B on 2026-11-27 before that."
+      "superseded": "Superseded on 2026-12-06 in part by the k3s execution platform decision (AGT-W3479, AGT-4731): deploys, rollbacks and image cleanup become cluster rollouts and node garbage collection, so typed plans and canary evidence apply to those instead of host shell work. Accepted as B on 2026-11-27 before that.",
+      "supersededBy": [
+        "AGT-W3479",
+        "AGT-4731"
+      ],
+      "decisionNote": "superseded; marked 2026-12-07"
     },
     {
       "id": "FO-D8",
       "question": "Evidence retention",
       "options": "A rely on 72-hour events; B durable cases with bounded detail; C retain all raw logs.",
       "recommendation": "B: Retain sanitized case detail and revisions for 90 days, weekly aggregate outcomes for 52 weeks, and decision/audit references under existing audit policy. Store receipt ids and small redacted excerpts, never tokens or whole host logs. A legal hold follows existing authority.",
-      "state": "pending",
+      "state": "decided",
       "ownerDecision": null,
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended."
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4056"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4056 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "FO-D9",
       "question": "Unavailable hardware",
       "options": "A waive silently; B disabled/unverified capability plus manual probe after owner scope decision; C leave every dependent card blocked.",
       "recommendation": "B: Record missing capability, owner choice and the manual validation requirement. Never label unsupported hardware tested. Persona drafts; Owner changes the acceptance scope.",
-      "state": "pending",
+      "state": "decided",
       "ownerDecision": null,
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended."
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4056"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4056 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "FO-D10",
       "question": "Response and requests",
       "options": "A model on every poll; B model-free collector with explicit owner requests; C weekly reports only.",
       "recommendation": "B: Consume the existing event stream, reconcile at start/cursor gap and at least each minute while active. Persist new advice within ten seconds of a fresh event when sources are ready. Authority-blocked fleet cases request the Owner immediately, remind once after thirty minutes if still unacknowledged, then include them in the daily pending list. Missing source facts remain explicit.",
-      "state": "pending",
+      "state": "decided",
       "ownerDecision": null,
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended."
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4056"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4056 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "FO-D11",
       "question": "Evaluation",
       "options": "A maximize quota and agreement; B useful delivery, cost and safety with denominators; C a single weighted rank immediately.",
       "recommendation": "B: Report measured rates, comparable cohorts, own cost, misses and disagreements. No invented savings and no aggregate operator rank until measurements are trustworthy.",
-      "state": "pending",
+      "state": "decided",
       "ownerDecision": null,
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended."
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4056): option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4056"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4056 on 2026-11-27; marked decided 2026-12-07"
     }
   ],
   "implementationTasks": [
@@ -222,7 +279,7 @@
     }
   ],
   "key": "AGT-W3472",
-  "editedBy": "AGT-4056",
+  "editedBy": "operator-cleanup-2026-12-07",
   "review": {
     "verdict": "partially-superseded",
     "supersededBy": [
@@ -242,5 +299,19 @@
       "reviewedBy": "AGT-4757",
       "note": "Accepted as recommended on 27 November 2026. Built so far: paired advice and outcome (AGT-4291), scoped fleet-operator persona (AGT-4292), operator decisions publication (AGT-4303). FO-D7 deploy and host work must be recut for the k3s platform (AGT-W3479)."
     }
-  ]
+  ],
+  "statusReason": "FO-D1 to FO-D11 were decided by the Owner\u0027s acceptance on 2026-11-27 (AGT-4056), FO-D7 is superseded by k3s, and every referenced card is terminal (2026-12-07, AGT-4762)",
+  "lifecycleHistory": [
+    {
+      "state": "documented",
+      "editedBy": "operator-cleanup-2026-12-07",
+      "editedAt": "2026-12-07T12:00:00Z",
+      "note": "all implementation cards terminal"
+    }
+  ],
+  "tags": [
+    "observation",
+    "operations"
+  ],
+  "taggingStatus": "tagged"
 }

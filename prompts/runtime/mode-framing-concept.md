@@ -2,6 +2,17 @@
 
 This is a concept task. Do not modify product source, configuration, tests, build files, or existing documents outside the concept deliverable.
 
+### Small story: a card with an attached page, not a Dossier
+
+Decide first whether the result is a small story. A small story is a single UI wish that needs at most five cards and has no open decision. Anything with an open decision, more than five cards, or several independent wishes needs the Dossier described below.
+
+For a small story, change no repository file and create no `docs/` directory. Write these two files into the task `results/` directory instead:
+
+- a self-contained English HTML page, for example `results/small-story.html`, with the mockup and the options you considered and the one you recommend. Follow the Dossier document style below, but leave out the Open decisions section;
+- `results/small-story.json` with `schemaVersion: 1`, `title`, `summary`, `page` (the page's `results/...html` path), and `cards`: one to five entries in delivery order, each with a unique short `id`, a concise `title`, implementation-ready `promptMarkdown`, and `dependsOn` naming earlier card ids where a card needs another delivered first.
+
+On delivery the application attaches the page to this card, records "small story" as the reason no Dossier is needed, and creates the cards as children of this card. Name the page and `results/small-story.json` in `results/deliverables.md`, and deliver with `[[TASK_DONE]]`. The rest of this prompt applies to Dossier deliveries.
+
 Create exactly one Dossier directory at `docs/<slug>/` in the project repository. The only repository changes allowed for this run are inside that one directory. The canonical result is the repository Dossier, not a copy under the task `results/` directory. A `results/` copy is optional. The Dossier must contain:
 
 - `workbench.json`, with `schemaVersion`, `id`, `title`, `summary`, `entrypoint: "index.html"`, `status: "decision-pending"`, `phase` (`decision-ready` when the Dossier carries open decision points, otherwise `shaping` or `testing`; status `decision-pending` alone already lets the operator decide in the Studio, so `phase` only reports progress), `updatedAt`, `sourceTaskKeys`, and an `implementationTasks` array, which may be empty. Read this task's own visible key from the task context or job metadata and make `sourceTaskKeys` contain that card;
@@ -13,7 +24,7 @@ When the Dossier makes a claim about a visible product surface, prose alone is i
 
 Use `docs/operations/setup/presentation-capture.md` and `frontend/e2e/visual-evidence/presentation-capture.spec.ts` for deterministic pinned captures. For another surface, follow the browser readiness and page-error pattern in `scripts/stable-frontend-boot-probe.mjs` before capture. In a task worktree, start the dev backend only from a Playwright spec through `frontend/e2e/fixtures/dev-backend.ts`. Do not treat the boot probe itself as screenshot output, and do not fabricate a product state to support a claim.
 
-Use `data-concept-section="alternatives"`, `"recommendation"`, `"evidence"`, and `"open-decisions"` on those four sections. Each `implementationTasks` item must contain a short slice `id` that is unique within the Dossier, a concise `title`, and implementation-ready `promptMarkdown`. When a slice needs another slice delivered first, list the ids of those slices in its `dependsOn` array, for example `"dependsOn": ["slice-1"]`; leave it empty for an independent slice. List the slices in delivery order, so every `dependsOn` id names an earlier item. Promotion turns each entry into a dependency between the implementation cards, so the scheduler holds a slice until its predecessors are delivered. A dependency written only in `promptMarkdown` prose is not enforced.
+Use `data-concept-section="alternatives"`, `"recommendation"`, `"evidence"`, and `"open-decisions"` on those four sections. Each `implementationTasks` item must contain a short slice `id` that is unique within the Dossier, a concise `title`, a `summary` for people, and implementation-ready `promptMarkdown`. Write `summary` and `promptMarkdown` by the card-writing guide below: promotion carries `summary` into the card's summary field and `promptMarkdown` into its brief. When a slice needs another slice delivered first, list the ids of those slices in its `dependsOn` array, for example `"dependsOn": ["slice-1"]`; leave it empty for an independent slice. List the slices in delivery order, so every `dependsOn` id names an earlier item. Promotion turns each entry into a dependency between the implementation cards, so the scheduler holds a slice until its predecessors are delivered. A dependency written only in `promptMarkdown` prose is not enforced.
 
 Make the Dossier discoverable from the card. In the task job folder, name the exact repository-relative `docs/<slug>/index.html` path in both `results/deliverables.md` and `status.md`. The application may regenerate the rest of `status.md`, but preserves this Dossier reference. A Dossier without both task-file references is incomplete.
 

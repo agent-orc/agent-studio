@@ -64,7 +64,7 @@ import {
   collectDocumentPaths,
   collectDirectDocumentNames,
   collectFolderIds,
-  filterWikiSearchByTags,
+  filterWikiSearchToTree,
   filterWikiTree,
   filterWikiTreeByTags,
   findFirstWikiDocument,
@@ -75,6 +75,10 @@ import {
   reorderWikiFiles,
 } from './wiki-tree';
 import { WikiStarsService } from './wiki-stars.service';
+import { WikiPageStewardshipComponent } from './wiki-page-stewardship/wiki-page-stewardship.component';
+import { WikiStewardshipFiltersComponent } from './wiki-stewardship-filters/wiki-stewardship-filters.component';
+import { WikiPageStatesService } from './wiki-page-states.service';
+import { WIKI_STEWARDSHIP_FILTER_NONE, filterWikiTreeByStewardship, wikiFilterActive } from './wiki-stewardship';
 import {
   WikiDeepLinkTarget,
   buildWikiRouteHash,
@@ -182,6 +186,8 @@ interface WikiResizeState {
     WikiSearchResultsComponent,
     WikiSourceBadgeComponent,
     WikiDriftModalComponent,
+    WikiPageStewardshipComponent,
+    WikiStewardshipFiltersComponent,
     StatusIndicatorComponent,
   ],
   providers: [
@@ -189,6 +195,7 @@ interface WikiResizeState {
     WikiMetaPanelStateService,
     WikiSearchService,
     WikiGradingService,
+    WikiPageStatesService,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-wiki-section.html',
@@ -219,6 +226,7 @@ export class ProjectWikiSectionComponent implements OnDestroy {
   private readonly wikiLiveRefresh = inject(WikiLiveRefreshService);
   private readonly search = inject(WikiSearchService);
   private readonly grading = inject(WikiGradingService);
+  protected readonly pageStates = inject(WikiPageStatesService);
 
 
   readonly tree = signal<WikiTree | null>(null);
@@ -395,6 +403,7 @@ export class ProjectWikiSectionComponent implements OnDestroy {
       if (this.sameWikiTarget(target, this.currentDeepLinkTarget())) return;
       this.applyDeepLinkTarget(tree, target);
     });
+    effect(() => this.pageStates.load(this.projectName(), this.wikiDocumentOrder()));
     if (typeof window !== 'undefined') {
       window.addEventListener('hashchange', this.onHashChange);
     }
@@ -426,9 +435,12 @@ export class ProjectWikiSectionComponent implements OnDestroy {
 
   readonly roots = computed<WikiTreeNode[]>(() => this.tree()?.root ?? []);
   readonly selectedTagIds = this.tagFilters.activeTagFilter;
-  readonly tagFilteredRoots = computed(() => filterWikiTreeByTags(this.roots(), this.selectedTagIds()));
-  readonly filteredSearchResponse = computed(() =>
-    filterWikiSearchByTags(this.searchResponse(), this.tagFilteredRoots(), this.selectedTagIds()));
+  // Kind, owner and product state of the pages (AGT-4786).
+  readonly stewardshipFilter = signal(WIKI_STEWARDSHIP_FILTER_NONE);
+  readonly tagFilteredRoots = computed(() => filterWikiTreeByStewardship(
+    filterWikiTreeByTags(this.roots(), this.selectedTagIds()), this.stewardshipFilter(), this.pageStates.states()));
+  readonly filteredSearchResponse = computed(() => filterWikiSearchToTree(this.searchResponse(), this.tagFilteredRoots(),
+    this.selectedTagIds().size > 0 || wikiFilterActive(this.stewardshipFilter())));
   readonly wikiDocumentOrder = computed<string[]>(() => collectDocumentPaths(this.roots()));
   readonly selectedFolderDocumentOrder = computed<string[]>(() => {
     const rel = this.selectedFolderRel();
@@ -440,21 +452,11 @@ export class ProjectWikiSectionComponent implements OnDestroy {
 
   readonly rows = computed<WikiTreeRow[]>(() => {
     const roots = this.filteredRoots();
-    const exp = this.filter().trim() ? new Set(collectFolderIds(roots)) : this.expanded();
+    const exp = this.filter().trim() || wikiFilterActive(this.stewardshipFilter()) ? new Set(collectFolderIds(roots)) : this.expanded();
     return flattenWikiTree(roots, exp);
   });
 
-  readonly docCount = computed(() => {
-    let n = 0;
-    const walk = (nodes: readonly WikiTreeNode[]): void => {
-      for (const node of nodes) {
-        if (node.type === 'folder') walk(node.children);
-        else n++;
-      }
-    };
-    walk(this.roots());
-    return n;
-  });
+  readonly docCount = computed(() => this.wikiDocumentOrder().length);
 
   readonly menuItems = computed<MenuItem[]>(() => {
     const t = this.menuTarget();

@@ -5,6 +5,8 @@
   "summary": "Use Kubernetes as the default execution substrate for qualified server installations. Keep a native, Docker-free start for a single developer. The Task Server owns the same work and evidence contracts on both.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T23:22:56Z",
@@ -222,5 +224,11 @@
       "reviewedBy": "AGT-4757",
       "note": "Owner decision of 2026-12-06 (operator log): k3s with gVisor and Kata. Substrate is answered for servers (E1 rejected); runtime is answered (gVisor where no KVM, Kata where KVM); review-boundary follows AGT-W3477 CO-D1 option B. Still open: native start for a single developer (H versus K), Jobs versus Agent Sandbox, and reclaim rules on shared nodes. No slice is built yet."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "architecture",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

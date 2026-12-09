@@ -63,6 +63,8 @@ public sealed record OperatorAccessEnded(DateTime At, IReadOnlyList<string> Oper
     public IReadOnlyList<string> StandingGrantIds { get; init; } = [];
     /// <summary>The open approval requests (SM-5) the kill cancelled; a per-session kill cancels those of its session.</summary>
     public IReadOnlyList<string> ApprovalIds { get; init; } = [];
+    /// <summary>The operator API tokens the kill revoked (AGT-4747); a per-session kill and a drill revoke none.</summary>
+    public IReadOnlyList<string> ApiTokenIds { get; init; } = [];
 }
 
 public sealed record OperatorKillPropagation(
@@ -89,6 +91,8 @@ public sealed record OperatorKillRecord
     public IReadOnlyList<string> StandingGrantIds { get; init; } = [];
     /// <summary>The open approval requests (SM-5) the kill cancelled.</summary>
     public IReadOnlyList<string> ApprovalIds { get; init; } = [];
+    /// <summary>The operator API tokens the kill revoked (AGT-4747); a record from before has none.</summary>
+    public IReadOnlyList<string> ApiTokenIds { get; init; } = [];
     /// <summary><c>true</c> when the kill covered every operator agent rather than named ones.</summary>
     public bool AllOperators { get; init; }
     public OperatorKillPropagation OperationsServer { get; init; } = new(OperatorKillPropagationStates.NotRequired);

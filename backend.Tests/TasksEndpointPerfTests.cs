@@ -281,7 +281,7 @@ public class JobsEndpointPerfTests : IDisposable
                     expectedResultSha = $"result-{index:D4}", sourceRunAttemptId = $"run-{index:D4}",
                     evidenceDigestInputs = evidence, createdAt = budgetNow,
                 });
-            var authorityPath = Path.Combine(workspace, AgentStudio.Runner.AttemptAuthorityService.RelativePath);
+            var authorityPath = Path.Combine(workspace, AgentStudio.Review.AttemptAuthorityService.RelativePath);
             Directory.CreateDirectory(Path.GetDirectoryName(authorityPath)!);
             File.WriteAllText(authorityPath, JsonSerializer.Serialize(new
             {
@@ -327,10 +327,10 @@ public class JobsEndpointPerfTests : IDisposable
                     });
                     builder.ConfigureTestServices(services =>
                     {
-                        services.RemoveAll<AgentStudio.Runner.AttemptAuthorityService>();
-                        services.AddSingleton(provider => new AgentStudio.Runner.AttemptAuthorityService(
+                        services.RemoveAll<AgentStudio.Review.AttemptAuthorityService>();
+                        services.AddSingleton(provider => new AgentStudio.Review.AttemptAuthorityService(
                             provider.GetRequiredService<IConfiguration>(),
-                            provider.GetRequiredService<ILogger<AgentStudio.Runner.AttemptAuthorityService>>(),
+                            provider.GetRequiredService<ILogger<AgentStudio.Review.AttemptAuthorityService>>(),
                             utcNow: () => budgetNow));
                     });
                 });
@@ -420,7 +420,7 @@ public class JobsEndpointPerfTests : IDisposable
 
             // Reproduce the board read over 400 migrated attempts while lease
             // writes are active, through the actual HTTP path.
-            var authority = factory.Services.GetRequiredService<AgentStudio.Runner.AttemptAuthorityService>();
+            var authority = factory.Services.GetRequiredService<AgentStudio.Review.AttemptAuthorityService>();
             var active = authority.AcquireRun(
                 "PERF-1", "PROJ-002", null, "runner", "host", 600, "board-budget-create").RunAttempt!;
             var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -18,6 +18,7 @@
     "src/app/features/github-app/github-app-panel/github-app-panel.component.html", "projects/studio-ui/src/components/section-header/section-header.component.html",
     "projects/studio-ui/src/components/error-dialog/error-dialog.component.html",
     "src/app/features/board/components/delivery-section/delivery-section.html",
+    "src/app/features/board/components/create-task-dialog/create-task-dialog.component.html",
     "src/app/features/deployments/components/delivery-lanes/delivery-lanes.html",
     "src/app/features/cli/components/cli-models-panel/cli-models-panel.html",
     "src/app/features/cli/components/model-selection-view/model-selection-view.component.html",
@@ -26,6 +27,7 @@
     "src/app/features/project-detail/components/managed-database-backups/managed-database-backups.html",
     "src/app/features/project-detail/components/dossier-card-list/dossier-card-list.component.html",
     "src/app/features/quota/components/workspace-quota-disclosure/workspace-quota-disclosure.html",
+    "src/app/features/project-detail/components/document-board/document-board.component.html",
     "src/app/features/project-detail/components/workbench-overview/workbench-overview.component.html",
     "src/app/features/remote-hosts/components/host-credentials/host-credentials.html",
     "src/app/features/remote-hosts/components/environment-attention/environment-attention.html",
@@ -114,10 +116,6 @@
       "reason": "Panel-header context actions trigger; opens the pin, debug, settings, and refresh popover as an overlay."
     },
     "src/app/features/project-cycle-time/components/project-cycle-time-panel/project-cycle-time-panel.component.html": {
-      "kind": "staged-adoption",
-      "reason": "In-place disclosure that ADM-17 covers. AGT-2813 converted the reported surfaces only; adoption stays incremental per the chapter 05 contract. Adopt <app-disclosure-marker> and move this file to \"enforced\" the next time the surface is touched."
-    },
-    "src/app/features/project-detail/components/project-git-cleanup/project-git-cleanup.component.html": {
       "kind": "staged-adoption",
       "reason": "In-place disclosure that ADM-17 covers. AGT-2813 converted the reported surfaces only; adoption stays incremental per the chapter 05 contract. Adopt <app-disclosure-marker> and move this file to \"enforced\" the next time the surface is touched."
     },
@@ -272,6 +270,10 @@
     "src/app/features/studio-shell/components/studio-tab-overflow/studio-tab-overflow.html": {
       "kind": "popup-trigger",
       "reason": "The phone tab overflow opens an anchored menu of the open tabs; nothing expands in place."
+    },
+    "src/app/features/project-detail/components/document-state-menu/document-state-menu.component.html": {
+      "kind": "popup-trigger",
+      "reason": "The document state button opens an anchored Set state dialog with the kind's states, a reason field and the recent history; nothing expands in the header row."
     }
   }
 }

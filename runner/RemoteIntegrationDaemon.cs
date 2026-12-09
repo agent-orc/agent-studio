@@ -224,14 +224,15 @@ public static class IntegrationPublisher
         PostMergeProjectState? develop = null, RuntimeAssetPublication? compatibility = null)
     {
         var branch = BranchRef(command.IntegrationRef);
+        var repository = RepositoryCredentialRouting.RepositoryUrl(command.RepositoryUrl);
         var directory = Path.Combine(root, $"{SafeSegment(command.IntegrationId)}-{fence}");
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         Directory.CreateDirectory(directory);
         try
         {
             await Git(["init", "-q"], directory, ct);
-            await Git(["fetch", "--no-tags", "-q", command.RepositoryUrl, $"+{branch}:{TargetRef}"], directory, ct);
-            await Git(["fetch", "--no-tags", "-q", command.RepositoryUrl, $"+{command.ResultRef}:{ResultRef}"],
+            await Git(["fetch", "--no-tags", "-q", repository, $"+{branch}:{TargetRef}"], directory, ct);
+            await Git(["fetch", "--no-tags", "-q", repository, $"+{command.ResultRef}:{ResultRef}"],
                 directory, ct);
             var resultSha = (await Git(["rev-parse", ResultRef + "^{commit}"], directory, ct)).StdOut.Trim();
             if (!string.Equals(resultSha, command.ResultSha, StringComparison.OrdinalIgnoreCase))
@@ -275,11 +276,12 @@ public static class IntegrationPublisher
             var evidence = await compatibility.VerifyAsync((args, token) => ReadPublicationGitAsync(directory, args, token),
                 branch, target, tip, ct);
             if (!evidence.Allowed)
-                return new(IntegrationOutcomeKinds.RuntimeCompatibilityHeld, null, $"{evidence.Status}: {evidence.Detail}");
+                return new(evidence.ProjectDefinitionIncompatible ? IntegrationOutcomeKinds.ProjectDefinitionIncompatible
+                    : IntegrationOutcomeKinds.RuntimeCompatibilityHeld, null, $"{evidence.Status}: {evidence.Detail}");
 
             // Both possible candidate topologies above are descendants of target.
             var push = await ProcessRunner.RunAsync("git",
-                ["push", "-q", $"--force-with-lease={branch}:{target}", command.RepositoryUrl, $"{tip}:{branch}"],
+                ["push", "-q", $"--force-with-lease={branch}:{target}", repository, $"{tip}:{branch}"],
                 workingDirectory: directory, ct: ct);
             if (push.Success)
                 return new(IntegrationOutcomeKinds.Integrated, tip, $"{branch} advanced from {target} to {tip}.")

@@ -36,11 +36,14 @@ internal enum SteeringCardChange
     PublicRepository,
 }
 
+// A revert card (GP-D9 B) is bounded by one request per experiment instead of the weekly draft allowance,
+// so containment is never blocked by the card that is being reverted.
 internal sealed record SteeringRequest(string PrincipalId, string WorkspaceId, string ProjectId,
     string Area, string Operation, int ActivationRevision, string Confirmation,
     IReadOnlyList<string> Paths, string? EvidenceSource = null, bool Redacted = false,
     string? ExpectedRevision = null, string? CurrentRevision = null,
-    int? CardsUsed = null, int? SteeringUpdatesUsed = null, SteeringCardChange? CardChange = null);
+    int? CardsUsed = null, int? SteeringUpdatesUsed = null, SteeringCardChange? CardChange = null,
+    int? RevertsRequested = null);
 
 internal static partial class SteeringPolicy
 {
@@ -75,8 +78,11 @@ internal static partial class SteeringPolicy
                 && request.ExpectedRevision is { } expected && ReviewSubjectStore.IsValidResultSha(expected)
                 && expected == request.CurrentRevision
                 && (request.Operation == Create
-                    ? request.CardsUsed >= 0 && request.CardsUsed < scope.Allowance.DraftCardsPerWeek
-                    : request.SteeringUpdatesUsed >= 0 && request.SteeringUpdatesUsed < scope.Allowance.ProposalsPerWeek),
+                    ? request.RevertsRequested is { } reverts
+                        ? reverts == 0
+                        : request.CardsUsed >= 0 && request.CardsUsed < scope.Allowance.DraftCardsPerWeek
+                    : request.RevertsRequested is null
+                      && request.SteeringUpdatesUsed >= 0 && request.SteeringUpdatesUsed < scope.Allowance.ProposalsPerWeek),
             _ => false,
         };
     }
@@ -106,7 +112,7 @@ internal static partial class SteeringPolicy
 
 public sealed class SteeringScopeResolver(
     IConfiguration config, ProjectRegistry projects, ProjectSettingsService settings,
-    ProjectRepositoryVisibility visibility, GateRunLedger gateRuns, TimeProvider time)
+    ProjectRepositoryVisibility visibility, GateRunLedger gateRuns, TimeProvider time, SteeringEvidence evidence)
 {
     internal (SteeringBinding Scope, ProjectRecord Project)? Resolve(string workspaceId, PersonaCatalogueEntry entry)
     {
@@ -143,7 +149,7 @@ public sealed class SteeringScopeResolver(
             "verification-receipts" => new SteeringEvidenceCoverage(source,
                 receipts.Length > 0 ? "retained-green-receipts" : "missing",
                 receipts.Length, receipts.Length == 0 ? null : receipts.Max(receipt => receipt.RecordedAtUtc)),
-            _ => new SteeringEvidenceCoverage(source, "source-join-pending"),
+            _ => evidence.PreviewCoverage(project, source),
         }).ToArray();
     }
 

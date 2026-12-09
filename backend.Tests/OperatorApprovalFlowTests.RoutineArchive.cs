@@ -111,23 +111,17 @@ public sealed partial class OperatorApprovalFlowTests
     }
 
     [Fact]
-    public async Task An_operator_session_archives_under_its_standing_grant()
+    public async Task An_operator_session_archives_without_a_standing_grant_at_level_free()
     {
         _guardedDelivery = true;
         using var factory = BuildFactory();
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();
         var (agentId, sessionId, sessionToken) = StartSession(factory, new IamGrantRequest(IamRoles.OperatorAgent, IamScope.ForProject("alpha")));
         using var agent = BearerClient(factory, sessionToken);
-        Task<HttpResponseMessage> Archive() => Move(agent, "alpha-card", new { targetState = TaskStates.Archive, reason = StaleReason });
 
-        await AssertRefused(Archive(), OperatorPolicyReasons.GrantRequired);
-        var login = store.Login("first.owner", Password, "archive grant", CurrentCode());
-        var human = store.AuthenticateSession(login.SessionToken)!;
-        store.VerifyStepUp(human, CurrentCode());
-        store.CreateStandingGrant(new CreateStandingGrantRequest(agentId, [OperatorOperationIds.CardArchive],
-            new StandingGrantScope(OperatorScopeKinds.Project, "alpha"), 30, null, null, "Routine archive"), human);
-
-        await ReadOk(Archive());
+        // AGT-4747: card.archive is free by default; no standing grant is needed.
+        Assert.Empty(store.ListStandingGrants(agentId));
+        await ReadOk(Move(agent, "alpha-card", new { targetState = TaskStates.Archive, reason = StaleReason }));
         Assert.Equal(TaskStates.Archive, CardState(factory, "alpha-card"));
         var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob("alpha-card", ProjectPath("alpha"))!;
         var moved = factory.Services.GetRequiredService<TimelineLog>().ReadAll(card.FolderPath)

@@ -1,0 +1,46 @@
+@use '../../../../../styles/mixins' as m;
+
+:host { display: block; }
+
+.brief-check-card {
+  @include m.deck-panel;
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-2);
+  color: var(--studio-fg);
+}
+
+.brief-check-card__head,
+.brief-check-card__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+}
+
+.brief-check-card__head app-status-indicator { margin-left: auto; }
+
+.brief-check-card__icon {
+  font-size: var(--studio-compat-type-39);
+  line-height: 1;
+}
+
+.brief-check-card__title {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-compat-type-8);
+  font-weight: 600;
+}
+
+.brief-check-card__desc {
+  margin: var(--studio-spacing-0);
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+}
+
+.brief-check-card__toggle { color: var(--studio-fg-strong); font-size: var(--studio-font-size-sm); }
+
+.brief-check-card__error {
+  margin: var(--studio-spacing-0);
+  color: var(--studio-error);
+  font-size: var(--studio-font-size-sm);
+}

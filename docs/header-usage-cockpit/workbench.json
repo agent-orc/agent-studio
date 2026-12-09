@@ -5,6 +5,8 @@
   "summary": "Responsive usage-first Studio header, shared visual rhythm and seven bounded implementation slices. Five operator decisions settled; reconstructed before/after evidence and human sight review pending.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
@@ -134,5 +136,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Archived on 2026-12-06 (AGT-4757). Slices HUC-S1 to HUC-S5 are on develop; the usage display now lives in the Studio footer (Owner, 2026-11-01), so the header row decision HUC-04 is historical. The feature README is the current reference."
     }
-  ]
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux"
+  ],
+  "taggingStatus": "tagged"
 }

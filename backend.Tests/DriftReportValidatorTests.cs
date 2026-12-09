@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 
 using Xunit;
 
@@ -14,14 +15,14 @@ public class DriftReportValidatorTests
     public void Accepts_canonical_report()
     {
         var report = MakeCanonical();
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
     }
 
     [Fact]
     public void Rejects_missing_producer()
     {
         var report = MakeCanonical() with { Producer = null };
-        Assert.False(DriftReportValidator.TryValidate(report, out var error));
+        Assert.False(ReportValidator.TryValidate(report, out var error));
         Assert.Contains("producer", error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -30,10 +31,10 @@ public class DriftReportValidatorTests
     {
         var report = MakeCanonical() with
         {
-            ParseStatus = DriftReportParseStatus.MalformedJson,
+            ParseStatus = ReportParseStatus.MalformedJson,
             ParseError = null,
         };
-        Assert.False(DriftReportValidator.TryValidate(report, out var error));
+        Assert.False(ReportValidator.TryValidate(report, out var error));
         Assert.Contains("parseError", error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -42,17 +43,17 @@ public class DriftReportValidatorTests
     {
         var report = MakeCanonical() with
         {
-            ParseStatus = DriftReportParseStatus.MalformedJson,
+            ParseStatus = ReportParseStatus.MalformedJson,
             ParseError = "Unexpected token at index 42",
         };
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
     }
 
     [Fact]
     public void Rejects_overall_score_out_of_range()
     {
         var report = MakeCanonical() with { OverallScore = 101 };
-        Assert.False(DriftReportValidator.TryValidate(report, out var error));
+        Assert.False(ReportValidator.TryValidate(report, out var error));
         Assert.Contains("overallScore", error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -61,7 +62,7 @@ public class DriftReportValidatorTests
     {
         var dim = MakeDimension() with { Confidence = 1.2 };
         var report = MakeCanonical() with { Dimensions = new[] { dim } };
-        Assert.False(DriftReportValidator.TryValidate(report, out var error));
+        Assert.False(ReportValidator.TryValidate(report, out var error));
         Assert.Contains("confidence", error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -69,7 +70,7 @@ public class DriftReportValidatorTests
     public void Rejects_empty_dimensions()
     {
         var report = MakeCanonical() with { Dimensions = Array.Empty<DriftDimension>() };
-        Assert.False(DriftReportValidator.TryValidate(report, out var error));
+        Assert.False(ReportValidator.TryValidate(report, out var error));
         Assert.Contains("dimensions", error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -77,7 +78,7 @@ public class DriftReportValidatorTests
     public void Rejects_short_report_id()
     {
         var report = MakeCanonical() with { ReportId = "abc" };
-        Assert.False(DriftReportValidator.TryValidate(report, out var error));
+        Assert.False(ReportValidator.TryValidate(report, out var error));
         Assert.Contains("reportId", error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -91,7 +92,7 @@ public class DriftReportValidatorTests
                 TotalFindings: 2),
         };
         var report = MakeCanonical() with { Dimensions = new[] { dim } };
-        Assert.False(DriftReportValidator.TryValidate(report, out var error));
+        Assert.False(ReportValidator.TryValidate(report, out var error));
         Assert.Contains("trackedFindings", error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -102,12 +103,12 @@ public class DriftReportValidatorTests
         {
             Findings = new[]
             {
-                new DriftFinding("dup-1", DriftSeverity.Warn, "first", DriftFindingStatus.New),
-                new DriftFinding("dup-1", DriftSeverity.High, "second", DriftFindingStatus.New),
+                new DriftFinding("dup-1", ReportSeverity.Warn, "first", DriftFindingStatus.New),
+                new DriftFinding("dup-1", ReportSeverity.High, "second", DriftFindingStatus.New),
             },
         };
         var report = MakeCanonical() with { Dimensions = new[] { dim } };
-        Assert.False(DriftReportValidator.TryValidate(report, out var error));
+        Assert.False(ReportValidator.TryValidate(report, out var error));
         Assert.Contains("not unique", error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -120,7 +121,7 @@ public class DriftReportValidatorTests
                 Label: $"Element {i}",
                 ExpectedRole: "owns x",
                 Score: 90,
-                Severity: DriftSeverity.Info,
+                Severity: ReportSeverity.Info,
                 SourceCoverage: 0.7,
                 Status: DriftFindingStatus.New,
                 EvidenceRefs: new[] { "docs/foo.md" }))
@@ -132,7 +133,7 @@ public class DriftReportValidatorTests
                 Title: "Test Model",
                 Elements: elements),
         };
-        Assert.False(DriftReportValidator.TryValidate(report, out var error));
+        Assert.False(ReportValidator.TryValidate(report, out var error));
         Assert.Contains("ten", error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -147,14 +148,14 @@ public class DriftReportValidatorTests
                 Elements: new[]
                 {
                     new DriftArchitectureElement(
-                        "dup", "A", "x", 80, DriftSeverity.Info, 0.8, DriftFindingStatus.New,
+                        "dup", "A", "x", 80, ReportSeverity.Info, 0.8, DriftFindingStatus.New,
                         new[] { "docs/a.md" }),
                     new DriftArchitectureElement(
-                        "dup", "B", "y", 80, DriftSeverity.Info, 0.8, DriftFindingStatus.New,
+                        "dup", "B", "y", 80, ReportSeverity.Info, 0.8, DriftFindingStatus.New,
                         new[] { "docs/b.md" }),
                 }),
         };
-        Assert.False(DriftReportValidator.TryValidate(report, out var error));
+        Assert.False(ReportValidator.TryValidate(report, out var error));
         Assert.Contains("not unique", error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -168,11 +169,11 @@ public class DriftReportValidatorTests
                 new DriftFollowUpSuggestion(
                     Title: "Bogus",
                     Summary: "x",
-                    Priority: DriftFollowUpPriority.Normal,
+                    Priority: ReportFollowUpPriority.Normal,
                     TargetState: "3-progress"),
             },
         };
-        Assert.False(DriftReportValidator.TryValidate(report, out var error));
+        Assert.False(ReportValidator.TryValidate(report, out var error));
         Assert.Contains("targetState", error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -180,20 +181,20 @@ public class DriftReportValidatorTests
         ReportId: "01HX0000000000000000000DRFT",
         Project: "agent-taskboard",
         CreatedAt: new DateTime(2026, 5, 5, 10, 0, 0, DateTimeKind.Utc),
-        Trigger: DriftReportTrigger.Manual,
+        Trigger: ReportTrigger.Manual,
         Scope: new DriftReportScope(DriftReportScopeKind.Project),
         OverallScore: 80,
         ScoreBand: DriftScoreBand.Watch,
         Dimensions: new[] { MakeDimension() },
         Summary: "Two ADR assumptions drifted.",
         FollowUpTaskSuggestions: Array.Empty<DriftFollowUpSuggestion>(),
-        Producer: DriftReportDefaults.ManualProducer,
-        ParseStatus: DriftReportParseStatus.Structured);
+        Producer: new ReportProducer(ReportProducerKind.Manual),
+        ParseStatus: ReportParseStatus.Structured);
 
     private static DriftDimension MakeDimension() => new(
         Type: DriftDimensionType.Architecture,
         Score: 75,
-        Severity: DriftSeverity.Warn,
+        Severity: ReportSeverity.Warn,
         Confidence: 0.8,
         SourceCoverage: 0.7,
         Status: DriftFindingStatus.New,

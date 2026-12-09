@@ -5,6 +5,8 @@
   "summary": "The SSH reverse tunnel between the Windows control plane and agent-runner-01 is today an operations script outside the product: a scheduled task that nothing in Studio observes, supervises, or can restart. Evidence from six outages (August stalls, 05.08. sleep outage, the disabled keeper task on 02.09. that Ready reported as a missing Codex sign-in), the failure classes, requirements for a link the application owns, four options, a two-stage recommendation (LinkSupervisor inside the Task Server process now, tunnel retired with the remote Task Server in Phase B), the LinkSupervisor design, the programme table, and three decisions.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "testing",
   "statusReason": "D1 is built (LinkSupervisor, AGT-2763; link status in host detail, AGT-3402); hosts now connect outbound, and the tunnel retirement and Phase B plan are replaced by the any-host decision of 28.11.2026 and the k3s platform AGT-W3479 (2026-12-06, AGT-4757)",
   "updatedAt": "2026-12-06T12:00:00Z",
@@ -55,5 +57,11 @@
       "reviewedBy": "AGT-4757",
       "note": "Historical record of the Windows reverse SSH link. AGT-2763 delivered the LinkSupervisor; AGT-2764 (migration and tunnel retirement) was not found on develop. Phase B (task-server-01, WireGuard) and the SSH emergency path are replaced by the any-host decision of 28.11.2026 (host identity plus GitHub App, no access by hand per host) and the k3s decision of 06.12.2026 (AGT-W3479, AGT-4731)."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "reliability",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

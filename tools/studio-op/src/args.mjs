@@ -2,7 +2,9 @@ import { EXIT } from './exit-codes.mjs';
 import { OperationError } from './studio.mjs';
 
 /** Options every command accepts. */
-export const GLOBAL_OPTIONS = Object.freeze({ json: 'boolean', url: 'string', config: 'string', tokenFile: 'string', help: 'boolean' });
+export const GLOBAL_OPTIONS = Object.freeze({ json: 'boolean', url: 'string', config: 'string', tokenFile: 'string', help: 'boolean',
+  // AGT-4747: wait for the Owner's decision on a click or second-factor request and repeat it once approved.
+  wait: 'boolean' });
 
 /**
  * Parses `argv` against an option spec ({ name: 'string' | 'boolean' |

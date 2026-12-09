@@ -5,6 +5,8 @@
   "summary": "Inventory of model execution and host requirements, a portable Codex review boundary, capability-aware defaults and a live delivery proof for supported deployment types.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T23:22:56Z",
@@ -30,8 +32,15 @@
       "recommended": "B",
       "recommendation": "B. Use a proven container boundary with a separate authenticated transport",
       "rationale": "Use the container boundary on qualified images, with C if the pinned client cannot prove separation. Keep native sandbox support and qualify A only under Owner-approved site policy.",
-      "status": "open",
-      "resolved": "Answered on 2026-12-06 by the k3s execution platform decision (AGT-W3479) and the Codex-only decision (AGT-4729): option B, a per-attempt review Job under a gVisor or Kata RuntimeClass with a separate authenticated transport; C stays the fallback if the pinned client fails the separation proof; A is not pursued."
+      "status": "decided",
+      "resolved": "Answered on 2026-12-06 by the k3s execution platform decision (AGT-W3479) and the Codex-only decision (AGT-4729): option B, a per-attempt review Job under a gVisor or Kata RuntimeClass with a separate authenticated transport; C stays the fallback if the pinned client fails the separation proof; A is not pursued.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4729",
+        "AGT-4731",
+        "AGT-W3479"
+      ],
+      "decisionNote": "decided by the Owner decisions of 2026-12-06 (Codex-only on every host, AGT-4729; k3s with gVisor and Kata, AGT-4731); marked decided 2026-12-07"
     },
     {
       "id": "CO-D2",
@@ -45,8 +54,15 @@
       "recommended": "B",
       "recommendation": "B. Resolve verified installation providers and use capability-aware placement with a typed hold",
       "rationale": "Keep quality and modality floors, preserve explicit pins, and recover the same immutable subject on fresh capability evidence.",
-      "status": "open",
-      "resolved": "Answered on 2026-12-06 by the Owner decision that the product must work Codex-only on every host (AGT-4729) and the any-host decision of 28.11.: option B, verified installation providers with capability-aware routing and a typed hold."
+      "status": "decided",
+      "resolved": "Answered on 2026-12-06 by the Owner decision that the product must work Codex-only on every host (AGT-4729) and the any-host decision of 28.11.: option B, verified installation providers with capability-aware routing and a typed hold.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4729",
+        "AGT-4731",
+        "AGT-W3479"
+      ],
+      "decisionNote": "decided by the Owner decisions of 2026-12-06 (Codex-only on every host, AGT-4729; k3s with gVisor and Kata, AGT-4731); marked decided 2026-12-07"
     },
     {
       "id": "CO-D3",
@@ -60,8 +76,15 @@
       "recommended": "B",
       "recommendation": "B. Use admission-backed native Codex jobs and keep service API adapters optional",
       "rationale": "Use the existing worker execution and accounting rails while preserving authority, budgets and schema validation.",
-      "status": "open",
-      "resolved": "Answered on 2026-12-06 by the Owner decision that the product must work Codex-only on every host (AGT-4729): option B, admission-backed native Codex jobs; service API adapters stay optional."
+      "status": "decided",
+      "resolved": "Answered on 2026-12-06 by the Owner decision that the product must work Codex-only on every host (AGT-4729): option B, admission-backed native Codex jobs; service API adapters stay optional.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4729",
+        "AGT-4731",
+        "AGT-W3479"
+      ],
+      "decisionNote": "decided by the Owner decisions of 2026-12-06 (Codex-only on every host, AGT-4729; k3s with gVisor and Kata, AGT-4731); marked decided 2026-12-07"
     },
     {
       "id": "CO-D4",
@@ -75,8 +98,15 @@
       "recommended": "B",
       "recommendation": "B. Require deterministic coverage and a live Codex-only run per supported target",
       "rationale": "A real login, file and image access, worker claims and exact-tree integration receipts prove separate parts of the delivery.",
-      "status": "open",
-      "resolved": "Answered on 2026-12-06 by the Owner decision that the product must work Codex-only on every host (AGT-4729): option B, deterministic coverage plus a live Codex-only run per supported target, now the k3s profile."
+      "status": "decided",
+      "resolved": "Answered on 2026-12-06 by the Owner decision that the product must work Codex-only on every host (AGT-4729): option B, deterministic coverage plus a live Codex-only run per supported target, now the k3s profile.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4729",
+        "AGT-4731",
+        "AGT-W3479"
+      ],
+      "decisionNote": "decided by the Owner decisions of 2026-12-06 (Codex-only on every host, AGT-4729; k3s with gVisor and Kata, AGT-4731); marked decided 2026-12-07"
     }
   ],
   "implementationTasks": [
@@ -242,5 +272,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Owner decisions of 2026-12-06: Codex-only on every host (AGT-4729) and k3s with gVisor and Kata (AGT-W3479). CO-D1 B uses a gVisor or Kata RuntimeClass as the proven boundary, with C as the fallback if the pinned client cannot separate credentials; option A (Docker seccomp profile) is no longer pursued. CO-D2 to CO-D4 B follow from the every-host requirement. AGT-4730 fixed the review sandbox probe; the eight slices are not found on develop."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

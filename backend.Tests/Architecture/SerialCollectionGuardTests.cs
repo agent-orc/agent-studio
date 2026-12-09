@@ -28,12 +28,15 @@ public sealed partial class SerialCollectionGuardTests
 {
     private const string Project = "backend.Tests";
     private const string ListingPath = "backend.Tests/Architecture/Fixtures/serial-collections.txt";
+    // The listing checks share read-only repository facts; synthetic guard inputs remain independent.
+    private static readonly Lazy<ScanResult> ProjectScan = new(() =>
+        ScanProject(CSharpSourceScanner.RepoRoot()));
 
     [Fact]
     public void Serial_collections_their_members_and_environment_writes_are_listed()
     {
         var root = CSharpSourceScanner.RepoRoot();
-        var violations = Violations(ScanProject(root), ReadListing(root));
+        var violations = Violations(ProjectScan.Value, ReadListing(root));
 
         Assert.True(
             violations.Count == 0,
@@ -44,7 +47,7 @@ public sealed partial class SerialCollectionGuardTests
     public void Listing_only_names_what_still_needs_it()
     {
         var root = CSharpSourceScanner.RepoRoot();
-        var stale = Stale(ScanProject(root), ReadListing(root));
+        var stale = Stale(ProjectScan.Value, ReadListing(root));
 
         Assert.True(
             stale.Count == 0,

@@ -12,6 +12,10 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "remote-runner-reattach", Guid.NewGuid().ToString("N"));
 
+    // AGT-4829: bounds every runner call of one test, so a wait that never
+    // ends fails that test with its stack instead of hanging the test host.
+    private readonly CancellationTokenSource _deadline = new(TimeSpan.FromSeconds(60));
+
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public async Task Result_push_recovery_replays_the_original_rejection_without_settling_the_unacknowledged_slot()
@@ -22,7 +26,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         var options = Options(Path.Combine(_root, "runner-work"), Path.Combine(_root, "state"), origin);
         var lease = Lease(attemptId: "rat-rejected-push") with { AuthorityEpoch = 7 };
         var workspace = new GitWorkspace(options, lease.TaskKey, _ => { });
-        await workspace.PrepareAsync(CancellationToken.None);
+        await workspace.PrepareAsync(_deadline.Token);
         await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "retained.txt"), "finished work");
         var hook = Path.Combine(origin, "hooks", "pre-receive");
         await File.WriteAllTextAsync(hook, "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n");
@@ -43,7 +47,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         using var client = new TaskServerClient(http, options.RunnerId);
         var runner = new RemoteTaskRunner(options, client, _ => { }, store);
 
-        Assert.Equal(1, await runner.ReattachAsync(slot, CancellationToken.None));
+        Assert.Equal(1, await runner.ReattachAsync(slot, _deadline.Token));
         Assert.Equal(slot.AttemptId, Assert.Single(store.LoadAll()).AttemptId);
         Assert.True(Directory.Exists(workspace.RepoPath));
         Assert.DoesNotContain("/api/runner/completion", server.Paths);
@@ -58,8 +62,8 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         Assert.StartsWith("refs/heads/agent-studio/salvage/", rejected.Ref);
 
         server.RejectResultPushReceipt = false;
-        await new MonolithResultPushOutbox(options, client, _ => { }).ReplayAsync(CancellationToken.None);
-        await new MonolithResultPushOutbox(options, client, _ => { }).ReplayAsync(CancellationToken.None);
+        await new MonolithResultPushOutbox(options, client, _ => { }).ReplayAsync(_deadline.Token);
+        await new MonolithResultPushOutbox(options, client, _ => { }).ReplayAsync(_deadline.Token);
         Assert.Equal(new[] { rejected, rejected }, server.ResultPushReceipts);
     }
 
@@ -76,7 +80,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         var options = Options(work, stateRoot, origin, useCarStub: true);
         var lease = Lease();
         var workspace = new GitWorkspace(options, lease.TaskKey, _ => { });
-        await workspace.PrepareAsync(CancellationToken.None);
+        await workspace.PrepareAsync(_deadline.Token);
         var results = Path.Combine(work, "tasks", GitWorkspace.SafeSegment(lease.TaskKey), "results");
         Directory.CreateDirectory(results);
 
@@ -99,7 +103,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         using var client = new TaskServerClient(http, options.RunnerId);
         var replacement = new RemoteTaskRunner(options, client, _ => { }, replacementStore);
 
-        var exitCode = await replacement.ReattachAsync(recovered, CancellationToken.None);
+        var exitCode = await replacement.ReattachAsync(recovered, _deadline.Token);
 
         Assert.Equal(0, exitCode);
         Assert.Contains("/api/runner/lease/renew", server.Paths);
@@ -127,7 +131,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         var options = Options(work, stateRoot, origin);
         var lease = Lease(attemptId: "attempt-legacy-refusal");
         var workspace = new GitWorkspace(options, lease.TaskKey, _ => { });
-        await workspace.PrepareAsync(CancellationToken.None);
+        await workspace.PrepareAsync(_deadline.Token);
         await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "finished.txt"), "finished work");
         var results = Path.Combine(work, "tasks", GitWorkspace.SafeSegment(lease.TaskKey), "results");
         Directory.CreateDirectory(results);
@@ -181,11 +185,11 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
             }),
         };
 
-        Assert.Equal(5, await runner.ReattachAsync(slot, CancellationToken.None));
+        Assert.Equal(5, await runner.ReattachAsync(slot, _deadline.Token));
         var deferred = Assert.Single(store.LoadAll());
         Assert.Equal(FinalizationRetryPolicy.Phase, deferred.Phase);
         Assert.Equal(1, deferred.Finalization?.Attempts);
-        Assert.Equal(5, await runner.ReattachAsync(deferred, CancellationToken.None));
+        Assert.Equal(5, await runner.ReattachAsync(deferred, _deadline.Token));
 
         deferred = Assert.Single(store.LoadAll());
         Assert.Equal(slot.AttemptId, deferred.AttemptId);
@@ -195,7 +199,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         Assert.DoesNotContain("/api/runner/lease/release", server.Paths);
 
         Directory.Move(offlineOrigin, origin);
-        Assert.Equal(0, await runner.ReattachAsync(deferred, CancellationToken.None));
+        Assert.Equal(0, await runner.ReattachAsync(deferred, _deadline.Token));
         Assert.Single(server.Paths, path => path == "/api/runner/completion");
         Assert.Single(server.Paths, path => path == "/api/runner/lease/release");
         Assert.Single(logs, line => line.StartsWith("worktree-push-refused ", StringComparison.Ordinal));
@@ -217,7 +221,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         var options = Options(work, stateRoot, origin);
         var lease = Lease();
         var workspace = new GitWorkspace(options, lease.TaskKey, _ => { });
-        await workspace.PrepareAsync(CancellationToken.None);
+        await workspace.PrepareAsync(_deadline.Token);
         var results = Path.Combine(work, "tasks", GitWorkspace.SafeSegment(lease.TaskKey), "results");
         Directory.CreateDirectory(results);
 
@@ -238,7 +242,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         var runner = new RemoteTaskRunner(options, client, _ => { }, store);
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            runner.ReattachAsync(slot, CancellationToken.None));
+            runner.ReattachAsync(slot, _deadline.Token));
 
         Assert.Contains("/api/runner/completion", server.Paths);
         Assert.DoesNotContain("runner-results-handling-failed", server.ReleaseBodies.ToString());
@@ -261,7 +265,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         var options = Options(work, stateRoot, origin, useCarStub: true);
         var lease = Lease(attemptId: "rat-reattach-envelope");
         var workspace = new GitWorkspace(options, lease.TaskKey, _ => { });
-        await workspace.PrepareAsync(CancellationToken.None);
+        await workspace.PrepareAsync(_deadline.Token);
         var baseSha = workspace.BaseSha;
         Assert.False(string.IsNullOrWhiteSpace(baseSha));
         var results = Path.Combine(work, "tasks", GitWorkspace.SafeSegment(lease.TaskKey), "results");
@@ -288,7 +292,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         using var client = new TaskServerClient(http, options.RunnerId);
         var replacement = new RemoteTaskRunner(options, client, _ => { }, replacementStore);
 
-        await replacement.ReattachAsync(recovered, CancellationToken.None);
+        await replacement.ReattachAsync(recovered, _deadline.Token);
 
         // Deliberately no assertion on the run outcome: the envelope trio is
         // assembled from the workspace and teardown facts on every completion,
@@ -379,7 +383,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         using var client = new TaskServerClient(http, options.RunnerId);
         var replacement = new RemoteTaskRunner(options, client, _ => { }, replacementStore);
 
-        var released = await replacement.ReleaseDeadAsync(recovered, reason);
+        var released = await replacement.ReleaseDeadAsync(recovered, reason).WaitAsync(_deadline.Token);
 
         Assert.True(released);
         Assert.Equal(["/api/runner/lease/release"], server.Paths);
@@ -405,7 +409,8 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         using var client = new TaskServerClient(http, options.RunnerId);
         var replacement = new RemoteTaskRunner(options, client, _ => { }, replacementStore);
 
-        var released = await replacement.ReleaseDeadAsync(recovered, "lease expired during daemon downtime");
+        var released = await replacement.ReleaseDeadAsync(recovered, "lease expired during daemon downtime")
+            .WaitAsync(_deadline.Token);
 
         Assert.True(released);
         Assert.Equal(["/api/runner/lease/release"], server.Paths);
@@ -431,7 +436,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
 
         var released = await replacement.ReleaseDeadAsync(
             slot,
-            "local autonomy deadline exhausted after generation death proof");
+            "local autonomy deadline exhausted after generation death proof").WaitAsync(_deadline.Token);
 
         Assert.True(released);
         using var body = System.Text.Json.JsonDocument.Parse(server.ReleaseBodies.ToString());
@@ -574,5 +579,6 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
     public void Dispose()
     {
         ResilientDirectory.TryDelete(_root);
+        _deadline.Dispose();
     }
 }

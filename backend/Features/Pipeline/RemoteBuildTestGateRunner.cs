@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.Runner;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Pipeline;
 
@@ -133,6 +134,16 @@ public sealed class RemoteBuildTestGateRunner(
                         && !string.Equals(result.TestedSha, request.ExpectedSha, StringComparison.OrdinalIgnoreCase)))
                     return Finish(Failure(request, BuildTestGateFailureKind.MissingSource,
                         "Remote gate evidence does not prove the requested commit and gate."), attempt, incomplete: true);
+                if (result.Verdict == BuildTestGateVerdict.Fail && result.ProjectDefinitionIncompatible)
+                {
+                    if (relocation is null) ReportHost(false, string.Empty);
+                    return Finish(result with
+                    {
+                        Repository = request.RepositoryPath,
+                        FailureKind = BuildTestGateFailureKind.Code,
+                        Reason = ProjectDefinitionIssueText.RefusalReason(result.ProjectDefinitionIssues),
+                    }, attempt);
+                }
                 if (MonolithTransitionAdapter.GateEnvironmentRetryPolicyShouldReplayOomKill(
                         result.TerminationSignal, oomReplayed))
                 {

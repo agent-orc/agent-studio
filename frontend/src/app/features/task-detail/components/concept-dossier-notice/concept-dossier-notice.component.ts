@@ -1,12 +1,14 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   computed,
   effect,
   inject,
   input,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { TaskInfo, TaskState, type ConceptDossierSummary } from '../../../../models/task.model';
@@ -18,8 +20,16 @@ import { ProjectDocsService } from '../../../../services/project-docs.service';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { discoverWorkbenchDecisionMarkup } from '../../../../services/workbench-decision-markup.util';
 import { catchError, of, switchMap } from 'rxjs';
+import { buildIsolatedHtmlSrcdoc } from '../../../../services/sandboxed-html.util';
+import { resolveTaskArtifactLink } from '../task-artifact-links/task-artifact-link';
 
 type EditorKind = 'path' | 'no-dossier' | null;
+
+interface AttachedPageSource {
+  jobId: string;
+  watchPath: string;
+  page: string;
+}
 
 @Component({
   selector: 'app-concept-dossier-notice',
@@ -73,6 +83,23 @@ export class ConceptDossierNoticeComponent {
   readonly missing = computed(() =>
     this.eligibleLane() && !this.dossierPath() && !this.summary()?.noDossierNeeded);
 
+  /** The small-story page attached to the card instead of a Dossier. */
+  readonly attachedPage = computed(() => this.dossierPath() || !this.summary()?.noDossierNeeded
+    ? null : this.summary()?.attachedPage?.trim() || null);
+  private readonly attachedPageSource = computed<AttachedPageSource | null>(() => {
+    const page = this.attachedPage();
+    const job = this.job();
+    return page ? { jobId: job.id, watchPath: job.watchPath, page } : null;
+  }, {
+    equal: (a, b) => a?.jobId === b?.jobId && a?.watchPath === b?.watchPath && a?.page === b?.page,
+  });
+  readonly attachedPageHref = computed(() => {
+    const source = this.attachedPageSource();
+    return source ? resolveTaskArtifactLink(source.page, source)?.href ?? null : null;
+  });
+  private readonly attachedPageHtml = signal<string | null>(null);
+  private readonly attachedPageFrame = viewChild<ElementRef<HTMLIFrameElement>>('attachedPageFrame');
+
   readonly editor = signal<EditorKind>(null);
   readonly pathDraft = signal('');
   readonly reasonDraft = signal('');
@@ -112,6 +139,22 @@ export class ConceptDossierNoticeComponent {
       });
     });
     onCleanup(() => subscription.unsubscribe());
+  });
+
+  private readonly loadAttachedPage = effect(onCleanup => {
+    const source = this.attachedPageSource();
+    this.attachedPageHtml.set(null);
+    if (!source) return;
+    const subscription = this.tasks.readTaskFile(source.jobId, source.page, source.watchPath, 'workspace')
+      .pipe(catchError(() => of(null)))
+      .subscribe(html => this.attachedPageHtml.set(html));
+    onCleanup(() => subscription.unsubscribe());
+  });
+
+  private readonly renderAttachedPage = effect(() => {
+    const frame = this.attachedPageFrame();
+    const html = this.attachedPageHtml();
+    if (frame) frame.nativeElement.srcdoc = html ? buildIsolatedHtmlSrcdoc(html) : '';
   });
 
   openPathEditor(): void {

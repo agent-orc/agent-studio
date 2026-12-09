@@ -67,7 +67,8 @@ filters exclude the cases that command covers. The plan retains the rest of
 an affected filter, including classes with the same short name in another
 namespace. Existing `ReviewBase` trait checks and the standalone engine
 contract remain in the plan. An unavailable delivery diff retains the required
-command. A known documentation-only diff keeps its usual plan.
+command. A known documentation-only diff keeps its usual fixed-check
+selection.
 
 When the planner can prove that a selected .NET class is wholly excluded by
 its command filter, it removes that class selector. A slice with no remaining
@@ -79,7 +80,38 @@ Machine-bound tests follow the declared suite's filter.
 A successful VSTest command that explicitly reports no match records
 `EmptyTestSelection` as not applicable. The verdict includes the full filter
 even when VSTest abbreviates it in the console. A silent exit still needs a
-report. Required classes still need completed case receipts.
+report. Required classes still need completed case receipts. The review
+projection's build-tests result reads such a step as neither failed nor
+passed: the other build-tests verdicts decide, and a review whose only
+build-tests verdict is an empty selection stays `not-proven` (AGT-4808).
+
+## Documentation-only coding deliveries (AGT-4771)
+
+Remote Review checks the immutable result against its merge base with the
+selected integration target. A non-empty diff that satisfies
+`DocsOnlyDeliveryPolicy` can run one low-effort `requirement-fit` model
+aspect. It checks the card's acceptance scope and reviews changed
+`workbench.json` descriptors, external resource loads, local links and
+language rules. The recorded verdict uses the existing requirement-fit
+contract for settlement and acceptance.
+
+A mixed or unavailable delivery diff uses the normal semantic plan. Both
+paths of a rename count when classifying a delivery. Projects that disable
+requirement-fit or configure its custom prompt or non-blocking reviewer keep
+the normal plan. Concept cards use their own review.
+
+When that documentation-fit reviewer runs, the plan also drops the `build-tests`,
+`lint` and `review-verification` tool commands and the dependency preparation
+(restore, `npm ci`) they needed. Each dropped aspect is listed in
+`skippedAspects` with the reason that every changed path is documentation. A
+docs-only diff cannot change a build, test or lint signal; the same rule
+already integrates it through the light gate, and a batch or per-task gate
+still runs its build-only level. A plan command that carries required fixed
+tests, or a declared `testSelection` that selects a suite for the changed
+paths (a project's own docs check), keeps the whole tool plan. A mixed, renamed-from-code or unknown diff
+never reaches this branch, so it keeps every tool command. See
+[Docs-only delivery timing](../../operations/performance/docs-only-delivery-timing.md)
+for the measurement and the before-and-after procedure.
 
 The runner records the filter, checkout and tree, VSTest report digest, and
 individual case outcomes. Every required class must have an executed case.
@@ -257,8 +289,10 @@ global reuse proof; its merge measurements still have to agree on their own
 target and tree. Duplicate measurements and mismatched heads, trees or target
 SHAs remain infrastructure evidence failures.
 
-ReviewInfra successors execute deterministic verification again and bypass
-stored baseline results from their failed chain. Cached dependency preparation
+ReviewInfra successors bypass stored baseline results from their failed
+chain. Since AGT-4753, any review reuses green verification receipts of an
+identical command on an identical tree, toolchain and check definition (see
+[Verification receipts](../contracts/review-plane.md#verification-receipts-agt-4753)). Cached dependency preparation
 keeps its existing invalidation rules. Report replays and reattachment of the
 same live attempt retain their fencing and idempotency contract.
 
@@ -291,6 +325,10 @@ an automatic preparation round whose prompt names the full immutable result
 ref and exact plan commit. Git and workspace preparation remain platform-owned;
 the run resolves content conflicts and submits the prepared delivery. The skew
 attempt runs no review commands and spends no review infrastructure retry.
+Settlement keeps the `DeliveryPredatesReviewPlan` outcome and the worker's
+missing-file message even if the frozen plan contains required tests. Those
+tests run when the prepared delivery reaches review. The established required
+test evidence checks still apply to that review.
 A shell exit 127 with no such Git-tree skew remains
 `ReviewInfra/ToolUnavailable` when the host lacks the declared binary. A delivery
 that contains the file runs its plan as before.
@@ -1557,11 +1595,10 @@ budget.
   subject re-proves that repository's read key on the next advertisement
   instead of reporting a `repository-access` failure, so a bad token pauses
   only that repository, not the executor for every project.
-- **Executor profile.** `RUNNER_REVIEW_GIT_CREDENTIALS_FILE` holds one
-  read-only, repository-scoped `https://` credential per line
-  (`runner/ReviewRepositoryCredentials.cs`). The review daemon registers and
-  advertises one read key per line and passes only the file path to the
-  detached worker.
+- **Executor profile.** The enrolled review role reads its current broker-issued
+  store beneath `RUNNER_STATE_DIR/github-app/review/`. The detached spec carries
+  the state directory and enrolled-route flag. Older detached specs default to
+  the managed store. Explicit local-profile specs can use local setup credentials.
 - **Credential boundary.** `RemoteReviewWorkspace` hands the credential only to
   the git clone and fetch child processes (`CredentialedGitArguments`,
   `CredentialedGitEnvironment`). Inherited helpers, the attempt's global
@@ -1781,15 +1818,22 @@ upgrade the review host. A current worker's own infrastructure exits
 (`CommandStalled`, `NoCpuProgress`, `ToolUnavailable`, `TmpMountTornDown`)
 keep `DiagnosisMissing` and the bounded retry.
 
-AGT-4099 supersedes the verify-result reuse rule introduced by AGT-2841.
-The plan may still name infrastructure predecessors in
-`ReviewPlanDto.VerifyReuseFromAttemptIds` for wire compatibility, but the
-executor treats that list as a fresh-measurement fence: no candidate verify or
-stored baseline result from that failed chain is reused. Agent aspects also
-run again. Dependency preparation retains its separate cache contract. Verify
-cache files and older historical reuse receipts remain readable, but completed
-attempts discard their candidate-result entries. Reattachment within the same
-live attempt retains its checkpoint; a successor is a new measurement.
+AGT-4099 superseded the verify-result reuse rule introduced by AGT-2841, and
+AGT-4753 (owner decision K2a, 6 December 2026) replaces both for candidate
+verification. The plan may still name infrastructure predecessors in
+`ReviewPlanDto.VerifyReuseFromAttemptIds` for wire compatibility. The executor
+does not read it for candidate results, and no stored baseline result from that
+failed chain is reused. Candidate results come only from Task Server
+verification receipts. A receipt is keyed by the tree, not the attempt chain.
+It is written only by review executors under a live lease. A successor, a
+review on another host, or a review of another commit with the same tree reuses
+green results of identical commands and runs the rest
+([contract](../contracts/review-plane.md#verification-receipts-agt-4753)).
+Agent aspects always run again. The per-host `.verify-cache` store is gone.
+Workspace retention still removes old directories of it. Dependency
+preparation keeps its separate cache contract, and is skipped only when every
+pending tool step is reused. Reattachment within the same live attempt keeps
+its checkpoint.
 
 Before that per-card retry runs, the fleet-wide cause breaker
 (`backend/Features/Runner/CauseBreaker/`, AGT-W57) counts the failure by its
@@ -1934,6 +1978,16 @@ summary, evidence checked, missing, and classification. The last complete
 marker wins. Within that marker the first value for a key is canonical;
 duplicates are preserved as detail and classified `malformed: duplicate-key`,
 so a repeated `summary` cannot silently replace the original conclusion.
+
+`AspectVerdictMarkerParser.NormalizeStatusToken` maps case-insensitive
+`pass`, `concerns` or `concern`, and `block` or `blocked` to the canonical
+report values `pass`, `concerns`, and `block`. A token can be quoted or bold.
+A comma followed by a field assignment ends the status token. Comma-delimited
+`summary`, `classification`, `evidence_checked`, and `missing` values
+supply fields absent from the semicolon form. Other status tokens, including
+literal template placeholders, make the marker unparseable. The remote
+runner reports `concerns` with classification `review:unparseable` and
+includes the raw status in the summary.
 
 `contracts/TaskServer.Contracts/ReviewContracts.cs` owns the shared
 `ReviewVerdictCitationPolicy`. A semantic block without both meaningful
@@ -2603,6 +2657,15 @@ the Result-SHA against the integration ref directly, so all three freeze the
 same no-change decision. The replan no longer diffs the result ref, which
 usually exists only under `refs/remotes/origin` in the Studio checkout.
 
+When a card delivers again with an empty round or a clean merge of the
+integration branch, the current integration diff can be empty because it
+already contains the card's changes. If a prior settled review supplies a
+non-empty range for that same work, Remote Review selects the build and
+affected tests from those paths using the current integration branch's
+verification plan. The per-card gate runs again even when batch deferral is
+enabled. Earlier agent verdicts can still carry over under the existing
+rules.
+
 The operator decision stream reports one installation-wide
 `review-retry.scheduler-stalled` fact when a scheduled retry is more than two
 default scheduler intervals overdue, or while the retry scheduler is disabled
@@ -2675,12 +2738,20 @@ park deadlines. The fact clears when the retries start or their schedules end.
   (`Monolith_v1_review_plane_schedules_a_named_retry_for_a_fake_aspect_timeout_without_an_operator_move`):
   the backoff schedule, the two-retry cap, and the
   `review_infrastructure_retry_scheduled` timeline entry.
-- `backend/Features/Runner/ReviewVerifyReusePolicy.cs`,
-  `runner/ReviewVerifyResultCache.cs`, `backend.Tests/ReviewVerifyReusePolicyTests.cs`
-  and `runner.Tests/ReviewVerifyResultReuseTests.cs`: which failed attempts a
-  `ReviewInfra` predecessor identities, the historical per-host store, and the
-  fake-aspect-timeout reproduction proving that every command executes again
-  in the successor.
+- `backend/Features/Runner/ReviewVerifyReusePolicy.cs` and
+  `backend.Tests/ReviewVerifyReusePolicyTests.cs`: which failed attempts a
+  `ReviewInfra` successor names (wire compatibility only since AGT-4753).
+- `contracts/TaskServer.Contracts/ReviewVerifyReceiptContracts.cs`,
+  `backend/Features/Runner/ReviewVerifyReceiptStore.cs`,
+  `backend/Features/Runner/ReviewVerifyReceiptEndpoints.cs`,
+  `runner/RemoteReviewWorkspace.VerifyReceipts.cs` and
+  `runner/ReviewVerifyReceiptExchange.cs`: verification receipts (AGT-4753).
+  Tests: `runner.Tests/ReviewVerifyReceiptPolicyTests.cs` (key composition,
+  publish and summary rules), `runner.Tests/ReviewVerifyReceiptReuseTests.cs`
+  (hit, miss, partial reuse after a failed command, preparation skipping, red
+  conflict), `backend.Tests/ReviewVerifyReceiptEndpointTests.cs` (trust
+  boundary, conflicts, restart, expiry) and
+  `backend.Tests/ReviewVerifyReceiptReplayTests.cs` (two hosts, same tree).
 - `contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs` and
   `runner.Tests/ReviewAspectBudgetPolicyTests.cs`: the derived per-aspect budget.
 - `contracts/TaskServer.Contracts/ReviewPlanResourcePolicy.cs` and

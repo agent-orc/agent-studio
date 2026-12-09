@@ -127,7 +127,7 @@ public sealed class AccessSecurityLoginThrottleTests : IDisposable
             hashes++;
             workFactor = string.Join('$', hash.Split('$').Take(2));
             return password == Password;
-        });
+        }, productionHash: true);
         store.Bootstrap(new BootstrapRequest("owner", Password, null));
         Assert.Equal(401, Assert.Throws<SecurityOperationException>(() =>
             store.Login("invented", "wrong", "192.0.2.1")).Status);
@@ -627,14 +627,18 @@ public sealed class AccessSecurityLoginThrottleTests : IDisposable
     }
 
     private AccessSecurityStore NewStore(Dictionary<string, string?>? overrides = null,
-        Func<string, string, bool>? verifyPassword = null)
+        Func<string, string, bool>? verifyPassword = null, bool productionHash = false)
     {
+        // State files stay atomic; these cases do not simulate power loss.
+        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         var values = new Dictionary<string, string?> { ["TaskRepository"] = _root };
         if (overrides is not null)
             foreach (var (key, value) in overrides) values[key] = value;
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         return new AccessSecurityStore(configuration, NullLogger<AccessSecurityStore>.Instance,
-            _clock, verifyPassword ?? PasswordSecretHasher.VerifyPassword);
+            // Keep verifier synchronization and invocation counts, and lower setup cost only.
+            _clock, verifyPassword ?? PasswordSecretHasher.VerifyPassword,
+            productionHash ? null : LowCostPasswordHashes.Hash);
     }
 
     public void Dispose()

@@ -30,9 +30,8 @@ is `batch-isolation-active`.
 | `modeOverride` | no | Echo of a concept or planning card's mode, to confirm an implementation-shaped prompt. |
 | `baseRef` | no | One of the card's own result refs, full (`refs/heads/...`) or short, to start from instead of the latest. |
 
-A round that is queued for a runner claim starts from the card's latest
-recorded result ref; the operator no longer types refs into the prompt. The
-answer names the base the run starts from:
+A round queued for a runner claim can use the card's latest recorded result
+ref. The answer names the base the run starts from:
 
 ```json
 {
@@ -48,8 +47,14 @@ answer names the base the run starts from:
 ```
 
 `base.source` is `latest-result`, `explicit` (the `baseRef` you sent),
-`review-fix-round` (the delivery a `ProductFailure` review graded) or
-`existing` (a base another round already saved, such as a salvage). `base` is
+`review-fix-round` (the delivery a `ProductFailure` review graded),
+`existing` (a base another round already saved, such as a salvage), or
+`conflict-resolution`. With no `baseRef`, `conflict-resolution` replaces
+the original delivery saved on an integration repair card with the card's
+recorded resolution when the card owns that conflict and the current conflict
+has no publication or approved candidate. This default applies on the next
+round on an existing card and preserves review fix-round bases and bases that
+already match the resolution. `base` is
 absent when the round keeps today's checkout: the card has no result ref, the
 round starts on this host, or it joins a run that is still live. The card
 timeline shows the same base as a "Run base" entry with the base SHA.
@@ -133,6 +138,47 @@ Eject stays the member action during isolation:
 `POST /api/projects/{project}/batch-gate/members/{taskKey}/eject` answers
 `202` and the batch gate ejects the member on its next pass. Read the
 flight with `GET /api/projects/{project}/batch-gate/state`.
+
+### List and change workspace personas
+
+`GET /api/workspaces` returns workspace rows with `id` and `isDefault`.
+`GET /api/workspaces/{id}/personas` returns `workspaceId` and `personas`.
+Each entry includes `id`, `title`, the catalogue or custom `descriptor` and
+its optional `activation`. Read effective state, autonomy and weekly tokens
+from `activation.state`, `activation.attributes.autonomy` and
+`activation.allowance.tokensPerWeek`. With no activation, use `inactive`,
+`descriptor.attributes.autonomy` and `descriptor.budget.tokensPerWeek`.
+`GET /api/workspaces/{id}/personas/reports` returns report rows. The latest
+`publishedAtUtc` for the matching `personaId` is the last report. These reads
+use `workspace.read`.
+
+`POST /api/workspaces/{id}/personas/{personaId}/change-requests` accepts a
+workspace-bound operator token or session with `workspace.operate`. Send an
+`action` of `activate`, `pause`, `resume`, `deactivate` or `attributes`.
+`reason` is optional and limited to 500 characters. For `attributes`, send
+exactly one field in the `attributes` object: `autonomy`, `riskAppetite`,
+`thoroughness`, `signalThreshold` or `focus`. The server validates the
+result with the persona descriptor rules and retains the other overrides.
+
+For catalogue Steering activation, first read
+`GET /api/workspaces/{id}/personas/steering/operator-activation-preview`
+with `workspace.operate`. Copy the returned `steering` object
+(`projectId`, `area`, `confirmation`) into the activation request. This read
+returns `409 steering-preview-unavailable` without an eligible scope and
+`steering: null` for a custom persona using the Steering ID. A changed scope
+at execution yields `409 steering-preview-required`.
+
+Without `X-Operator-Approval`, a request from an eligible credential returns
+`403 approval-required` with `approvalId`, `link` and the fixed
+`second-factor` level for `persona.change-request`. The Owner sees the path
+and parameters in Needs you and decides through the existing operator
+approvals surface. To apply, resend the same method, path, query and body
+under the same credential and put the returned `approvalId` in
+`X-Operator-Approval`. Pending, changed and reused approvals return
+`approval-pending`, `approval-digest-mismatch` and `approval-used`
+respectively. Success returns 200 with the resulting activation, including
+`state`, `attributes` and `allowance`. The existing human activation and
+attribute routes retain their Owner and session verification requirements.
 
 ## Operator shadow cases
 

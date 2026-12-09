@@ -1,0 +1,12 @@
+@if (open()) {
+  <section class="guide-help" aria-label="How to write a card">
+    @if (state()?.guide; as guide) {
+      <cac-markdown data-testid="create-card-guide-body" [source]="guide.markdown" [dense]="true" />
+      <p class="guide-help__meta" data-testid="create-card-guide-version">Guide version {{ guide.version }}</p>
+    } @else if (state()?.error; as error) {
+      <p class="guide-help__meta" role="status" data-testid="create-card-guide-error">{{ error }}</p>
+    } @else {
+      <p class="guide-help__meta" role="status">Loading the guide…</p>
+    }
+  </section>
+}

@@ -4,7 +4,9 @@ on:
   pull_request:
     paths:
       - 'README.md'
-      - 'docs/operations/setup/install.md'
+      - 'docs/**'
+      - 'scripts/check-doc-index*.mjs'
+      - 'scripts/doc-index-baseline.txt'
       - 'scripts/check-public-docs.mjs'
       - 'scripts/check-public-docs.test.mjs'
       - '.github/workflows/documentation-truth.yml'
@@ -16,6 +18,8 @@ on:
     paths:
       - 'README.md'
       - 'docs/**'
+      - 'scripts/check-doc-index*.mjs'
+      - 'scripts/doc-index-baseline.txt'
       - 'scripts/check-public-docs.mjs'
       - 'scripts/check-public-docs.test.mjs'
       - '.github/workflows/documentation-truth.yml'
@@ -35,12 +39,19 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
+
+      - name: Check documentation indexes
+        run: |
+          node --test scripts/check-doc-index.test.mjs
+          node scripts/check-doc-index.mjs
 
       - name: Check public documentation
         env:

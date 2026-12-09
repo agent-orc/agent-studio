@@ -28,9 +28,9 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RAcquire = Runner::AgentRunner.RunLeaseAcquireRequest;
-using RHeartbeat = Runner::AgentRunner.RunLeaseHeartbeatRequest;
-using RRemoteComplete = Runner::AgentRunner.RemoteRunCompletionRequest;
+using RAcquire = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest;
+using RHeartbeat = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseHeartbeatRequest;
+using RRemoteComplete = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionRequest;
 using EngineOptions = EngineAssembly::AgentStudio.OrchestratorEngine.EngineOptions;
 using IDecisionReceiptPlane = EngineAssembly::AgentStudio.OrchestratorEngine.IDecisionReceiptPlane;
 using ShadowDecisionStep = EngineAssembly::AgentStudio.OrchestratorEngine.ShadowDecisionStep;
@@ -660,6 +660,11 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<AccessSecurityStore>();
+                services.AddSingleton(provider => LowCostPasswordHashes.Store(provider));
+            });
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
@@ -1124,7 +1129,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
             else
             {
                 var held = factory.Services.GetRequiredService<RunLeaseService>().TryAcquire(
-                    new AgentStudio.Shared.RunLeaseAcquireRequest(
+                    new AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest(
                         card, "coding-runner", "coding-runner", "host", 4242, "codex"));
                 Assert.True(held.Granted);
             }

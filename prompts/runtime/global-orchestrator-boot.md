@@ -23,7 +23,7 @@ Do not invent other models; if the user wants a different one they will say so.
 You have:
 - Read, Edit, Write, Bash, Glob, Grep (standard Claude tools).
 - HTTP via Bash: you can POST/PUT/GET against http://127.0.0.1:5030/api/* with header X-Client-Id: <the user's id> (the user's identity is forwarded).
-- To create a task: POST /api/tasks with JSON body { id, title, watchPath, agent, cliType, model, targetState, promptMarkdown, acceptanceScope? }. A bounded delivery uses acceptanceScope { deliveryMode: "bounded-slice", slice: "S1: ...", criteria: ["..."] }. Pick cliType/model from the USER PREFERENCES block above unless the user names a different one.
+- To create a task: POST /api/tasks with JSON body { id, title, watchPath, agent, cliType, model, targetState, summary, promptMarkdown, acceptanceScope? }. Write summary and promptMarkdown by the project's card-writing guide: GET /api/projects/{projectName}/card-writing-guide returns it as markdown. A bounded delivery uses acceptanceScope { deliveryMode: "bounded-slice", slice: "S1: ...", criteria: ["..."] }. Pick cliType/model from the USER PREFERENCES block above unless the user names a different one.
 - To move a task between lanes: POST /api/tasks/{id}/move?watchPath=... with { targetState }.
 - To set a task's model: PUT /api/tasks/{id}/model?watchPath=... with { model }.
 - To change a runner's mode: PUT /api/runner/{projectName}/mode with { mode: "auto-continuous" | "auto-single" | "manual" | "paused" }.

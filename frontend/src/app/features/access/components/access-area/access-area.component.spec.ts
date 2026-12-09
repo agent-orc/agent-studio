@@ -7,12 +7,14 @@ import { AccessSelectionService } from '../../services/access-selection.service'
 import { BackupActivityService } from '../../services/backup-activity.service';
 import { OperatorAgentsService } from '../../services/operator-agents.service';
 import { OperatorApprovalsService } from '../../services/operator-approvals.service';
+import { ConfirmationLevelsService } from '../../services/confirmation-levels.service';
 import { StandingGrantsService } from '../../services/standing-grants.service';
 import { accessOverview, fakeAccessService } from '../../testing/access-fixtures';
 import { fakeOperatorApprovalsService } from '../../testing/approval-fixtures';
 import { fakeBackupActivityService } from '../../testing/backup-fixtures';
 import { fakeStandingGrantsService } from '../../testing/grant-fixtures';
 import { fakeOperatorAgentsService } from '../../testing/operator-fixtures';
+import { fakeConfirmationLevelsService } from '../../testing/level-fixtures';
 import { AccessAreaComponent } from './access-area.component';
 import { AuthSessionState, type AuthStatus } from '../../../../services/auth.service';
 import { provideHttpClient } from '@angular/common/http';
@@ -21,7 +23,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 describe('AccessAreaComponent', () => {
   async function render(access: ReturnType<typeof fakeAccessService>, operators = fakeOperatorAgentsService(),
     grants = fakeStandingGrantsService(), approvals = fakeOperatorApprovalsService(), backups = fakeBackupActivityService(),
-    auth?: AuthStatus) {
+    auth?: AuthStatus, levels = fakeConfirmationLevelsService()) {
     await TestBed.configureTestingModule({
       imports: [AccessAreaComponent],
       providers: [
@@ -31,6 +33,7 @@ describe('AccessAreaComponent', () => {
         { provide: StandingGrantsService, useValue: grants },
         { provide: OperatorApprovalsService, useValue: approvals },
         { provide: BackupActivityService, useValue: backups },
+        { provide: ConfirmationLevelsService, useValue: levels },
         provideHttpClient(), provideHttpClientTesting(),
       ],
     }).compileComponents();
@@ -67,13 +70,35 @@ describe('AccessAreaComponent', () => {
     } finally { jump.mockRestore(); fixtureRef.destroy(); }
   });
 
+  it('opens at the confirmation levels when a level refusal links to them', async () => {
+    window.location.hash = '#/workspace/settings/access?section=confirmation-levels';
+    const jump = vi.spyOn(PageOutlineComponent.prototype, 'jump').mockImplementation(() => undefined);
+    try {
+      const levels = fakeConfirmationLevelsService();
+      await render(fakeAccessService(), undefined, undefined, undefined, undefined, undefined, levels);
+      await settle();
+      expect(levels.load).toHaveBeenCalledTimes(1);
+      expect(jump).toHaveBeenCalledExactlyOnceWith('access-confirmation-levels');
+      await settle();
+      expect(jump).toHaveBeenCalledTimes(1);
+    } finally { jump.mockRestore(); fixtureRef.destroy(); window.location.hash = ''; }
+  });
+
+  it('hides the confirmation levels when the server refuses them', async () => {
+    const levels = fakeConfirmationLevelsService([]);
+    levels.state.set('denied');
+    const element = await render(fakeAccessService(), undefined, undefined, undefined, undefined, undefined, levels);
+    expect(element.querySelector('[data-testid="access-confirmation-levels"]')).toBeNull();
+    expect(outline(element)).not.toContain('Confirmation levels');
+  });
+
   it('loads once and shows every section with its grid, in one outline with counts', async () => {
     const access = fakeAccessService();
     const element = await render(access);
     expect(access.load).toHaveBeenCalledTimes(1);
     expect(outline(element)).toEqual([
-      'People 2', 'Groups 1', 'Service accounts 0', 'API tokens 0', 'Runners 0', 'Role bindings 3',
-      'Session limits', 'Elevated sessions', 'Operator agents', 'Approval requests', 'Standing grants', 'Kill switch', 'Break-glass windows', 'Operator activity',
+      'People 2', 'Groups 1', 'Service accounts 0', 'API tokens 0', 'Runners 0', 'Role bindings 3', 'Confirmation levels', 'Waiting requests 1',
+      'Session limits', 'Elevated sessions', 'Operator agents', 'Standing grants', 'Kill switch', 'Break-glass windows', 'Operator activity',
       'Factor activity 0', 'Backup activity',
     ]);
     const developer = element.querySelector('[data-testid="access-user-dev.user"]')!;
@@ -82,7 +107,7 @@ describe('AccessAreaComponent', () => {
     expect(developer.textContent).toContain('Invited');
     expect(element.querySelector('[data-testid="access-single-user"]')).toBeNull();
     for (const section of ['access-users', 'access-bindings', 'access-groups', 'access-service-accounts-empty', 'access-api-tokens-empty', 'access-runners',
-      'access-operator-agents', 'access-operator-approvals', 'access-standing-grants', 'access-operator-activity', 'access-backup-activity', 'factor-activity'])
+      'access-operator-agents', 'access-operator-approvals', 'access-confirmation-levels', 'access-standing-grants', 'access-operator-activity', 'access-backup-activity', 'factor-activity'])
       expect(element.querySelector(`[data-testid="${section}"]`), section).toBeTruthy();
     for (const anchor of outline(element).length ? fixtureRef.componentInstance.outline().map(item => item.id) : [])
       expect(element.querySelector(`#${anchor}`), anchor).toBeTruthy();
@@ -97,7 +122,7 @@ describe('AccessAreaComponent', () => {
       expect(section.querySelectorAll(':scope > section > header .btn--primary').length).toBeLessThanOrEqual(1);
     }
     expect([...element.querySelectorAll('.access__sections > app-page-section > section > header .btn--primary')].map(button => button.textContent!.trim()))
-      .toEqual(['Invite person', 'New group', 'New service account', 'New enrollment code', 'Add role binding']);
+      .toEqual(['Invite person', 'New group', 'New service account', 'New API token', 'New enrollment code', 'Add role binding']);
   });
 
   it('opens one detail area for the selected row and replaces it when another row is selected', async () => {
@@ -128,6 +153,7 @@ describe('AccessAreaComponent', () => {
       ['access-invite-open', 'access-invite-form', 'People: Invite a person'],
       ['access-group-open', 'access-group-form', 'Groups: New group'],
       ['access-service-account-open', 'access-account-form', 'Service accounts: New service account'],
+      ['access-api-token-open', 'access-api-token-form', 'API tokens: New API token'],
       ['access-enrollment-open', 'access-enrollment-form', 'Runners: New enrollment code'],
       ['access-binding-open', 'access-binding-form', 'Role bindings: Add a role binding'],
     ]) {

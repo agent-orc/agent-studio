@@ -234,9 +234,13 @@ public sealed partial class PersonaActivationStore
     }
 
     public PersonaActivationV1 Activate(string workspaceId, string personaId, PersonaActivateRequest request, HumanPrincipal owner)
+        => Activate(workspaceId, personaId, request, owner.User.Id, () => _security.ConsumePersonaActivationStepUp(owner));
+
+    private PersonaActivationV1 Activate(string workspaceId, string personaId, PersonaActivateRequest request,
+        string ownerId, Action? stepUp, PersonaSteeringChangePreview? approvedSteering = null)
     {
         var reason = Reason(request.Reason);
-        _security.RequirePersonaOwner(owner);
+        _security.RequirePersonaOwner(ownerId);
         lock (_gate)
         {
             var state = StateLocked(Workspace(workspaceId));
@@ -247,24 +251,26 @@ public sealed partial class PersonaActivationStore
                 throw new SecurityOperationException(409, "persona-active",
                     "This persona is already activated. Deactivate it first, or adopt a newer revision.");
             var steering = personaId == SteeringPolicy.Id && source == PersonaSources.Catalogue
-                ? ConfirmSteering(state.WorkspaceId, request) : null;
+                ? ConfirmSteering(state.WorkspaceId, request, approvedSteering) : null;
+            if (approvedSteering is not null && steering is null)
+                throw new SecurityOperationException(409, "steering-preview-required", "The Steering scope has changed.");
             var settings = new PersonaActivationSettingsV1(request.Attributes, request.Allowance,
                 steering is null ? request.Scope : new([steering.ProjectId], [steering.Area]));
             var (attributes, allowance, scope) = Effective(descriptor, settings, "invalid-activation");
             ValidatePool(state, personaId, allowance);
-            _security.ConsumePersonaActivationStepUp(owner);
+            stepUp?.Invoke();
             var now = Now;
             var revision = (existing?.ActivationRevision ?? 0) + 1;
             var operations = PersonaAutonomy.Grantable(descriptor, attributes.Autonomy);
             var activation = new PersonaActivationV1(personaId, source, PersonaStates.Shadow, revision, descriptor.Revision, digest,
-                descriptor, settings, attributes, allowance, scope, operations, now, owner.User.Id,
+                descriptor, settings, attributes, allowance, scope, operations, now, ownerId,
                 now + (descriptor.Id == "operations-warden" ? TimeSpan.FromDays(14)
                     : PersonaDescriptorValidator.ReportPeriod(descriptor.Cadence)), null, null,
-                [.. (existing?.History ?? []), new PersonaActivationEventV1(now, owner.User.Id, "activate", PersonaStates.Shadow,
+                [.. (existing?.History ?? []), new PersonaActivationEventV1(now, ownerId, "activate", PersonaStates.Shadow,
                     revision, descriptor.Revision, digest, reason)]) { RoleId = descriptor.Id, Steering = steering };
-            _security.ActivatePersonaPrincipal(state.WorkspaceId, activation, owner.User.Id);
+            _security.ActivatePersonaPrincipal(state.WorkspaceId, activation, ownerId);
             SaveLocked(state with { Activations = Replace(state.Activations, activation) });
-            _security.AppendPersonaAudit(owner.User.Id, "persona.activate", state.WorkspaceId, personaId, new
+            _security.AppendPersonaAudit(ownerId, "persona.activate", state.WorkspaceId, personaId, new
             {
                 source, state = activation.State, activationRevision = revision, descriptorRevision = descriptor.Revision,
                 descriptorDigest = digest, attributes, allowance, scope, operations, activation.ShadowUntil, reason, steering,
@@ -275,37 +281,73 @@ public sealed partial class PersonaActivationStore
 
     public PersonaActivationV1 ChangeAttributes(string workspaceId, string personaId,
         PersonaAttributeChangeRequest request, HumanPrincipal owner)
+        => ChangeAttributes(workspaceId, personaId, request, owner.User.Id,
+            () => _security.ConsumePersonaActivationStepUp(owner), patch: false);
+
+    internal PersonaActivationV1 ApplyApprovedChange(string workspaceId, string personaId,
+        PersonaOperatorChangeRequest request, string ownerId)
     {
-        _security.RequirePersonaOwner(owner);
+        var change = new PersonaChangeRequest(request.Reason);
+        return request switch
+        {
+            { Action: "activate", Attributes: null } when request.Steering is null || personaId == SteeringPolicy.Id =>
+                Activate(workspaceId, personaId, new(Reason: request.Reason, SteeringConfirmation: request.Steering?.Confirmation),
+                    ownerId, stepUp: null, approvedSteering: request.Steering),
+            { Action: "pause", Attributes: null, Steering: null } => Pause(workspaceId, personaId, change, ownerId),
+            { Action: "resume", Attributes: null, Steering: null } => Resume(workspaceId, personaId, change, ownerId),
+            { Action: "deactivate", Attributes: null, Steering: null } => Deactivate(workspaceId, personaId, change, ownerId),
+            { Action: "attributes", Attributes: { } attributes, Steering: null } when IsSingleAttribute(attributes) =>
+                ChangeAttributes(workspaceId, personaId, new(attributes, request.Reason), ownerId, stepUp: null, patch: true),
+            _ => throw new SecurityOperationException(400, "invalid-persona-change",
+                "Choose activate, pause, resume, deactivate, or a change to one attribute."),
+        };
+    }
+
+    private static bool IsSingleAttribute(PersonaAttributesOverrideV1 attributes)
+        => new object?[] { attributes.Focus, attributes.Autonomy, attributes.RiskAppetite,
+            attributes.Thoroughness, attributes.SignalThreshold }.Count(value => value is not null) == 1;
+
+    private PersonaActivationV1 ChangeAttributes(string workspaceId, string personaId,
+        PersonaAttributeChangeRequest request, string ownerId, Action? stepUp, bool patch)
+    {
+        _security.RequirePersonaOwner(ownerId);
         lock (_gate)
         {
             var state = StateLocked(Workspace(workspaceId));
             var current = ActivationOf(state, personaId) ?? throw NotActive();
             if (current.Steering is not null) throw SteeringReactivationRequired();
             if (current.State is PersonaStates.Inactive or PersonaStates.Retired) throw NotActive();
-            var settings = current.Settings with { Attributes = request.Attributes };
+            var change = request.Attributes;
+            if (patch && current.Settings.Attributes is { } saved)
+                change = new(change.Focus ?? saved.Focus, change.Autonomy ?? saved.Autonomy,
+                    change.RiskAppetite ?? saved.RiskAppetite, change.Thoroughness ?? saved.Thoroughness,
+                    change.SignalThreshold ?? saved.SignalThreshold);
+            var settings = current.Settings with { Attributes = change };
             var (attributes, _, _) = Effective(current.Descriptor, settings, "invalid-persona-attributes");
-            _security.ConsumePersonaActivationStepUp(owner);
+            stepUp?.Invoke();
             var now = Now;
             var revision = current.ActivationRevision + 1;
             var changed = current with
             {
                 ActivationRevision = revision, Settings = settings, Attributes = attributes,
                 Operations = PersonaAutonomy.Grantable(current.Descriptor, attributes.Autonomy),
-                History = [.. current.History, new PersonaActivationEventV1(now, owner.User.Id,
+                History = [.. current.History, new PersonaActivationEventV1(now, ownerId,
                     "attributes", current.State, revision, current.DescriptorRevision,
                     current.DescriptorDigest, Reason(request.Reason))],
             };
-            _security.ActivatePersonaPrincipal(state.WorkspaceId, changed, owner.User.Id);
+            _security.ActivatePersonaPrincipal(state.WorkspaceId, changed, ownerId);
             SaveLocked(state with { Activations = Replace(state.Activations, changed) });
-            _security.AppendPersonaAudit(owner.User.Id, "persona.attributes.change", state.WorkspaceId,
+            _security.AppendPersonaAudit(ownerId, "persona.attributes.change", state.WorkspaceId,
                 personaId, new { revision, attributes, request.Reason });
             return changed;
         }
     }
 
     public PersonaActivationV1 Pause(string workspaceId, string personaId, PersonaChangeRequest request, HumanPrincipal owner)
-        => Transition(workspaceId, personaId, request, owner, "pause", (activation, now) => activation.State switch
+        => Pause(workspaceId, personaId, request, owner.User.Id);
+
+    private PersonaActivationV1 Pause(string workspaceId, string personaId, PersonaChangeRequest request, string ownerId)
+        => Transition(workspaceId, personaId, request, ownerId, "pause", (activation, now) => activation.State switch
         {
             PersonaStates.Paused => null,
             PersonaStates.Inactive or PersonaStates.Retired => throw NotActive(),
@@ -360,7 +402,10 @@ public sealed partial class PersonaActivationStore
     }
 
     public PersonaActivationV1 Resume(string workspaceId, string personaId, PersonaChangeRequest request, HumanPrincipal owner)
-        => Transition(workspaceId, personaId, request, owner, "resume", (activation, now) => activation.State switch
+        => Resume(workspaceId, personaId, request, owner.User.Id);
+
+    private PersonaActivationV1 Resume(string workspaceId, string personaId, PersonaChangeRequest request, string ownerId)
+        => Transition(workspaceId, personaId, request, ownerId, "resume", (activation, now) => activation.State switch
         {
             PersonaStates.Paused => activation with
             {
@@ -372,7 +417,10 @@ public sealed partial class PersonaActivationStore
 
     /// <summary>Needs no step-up: taking authority away never waits for a second factor.</summary>
     public PersonaActivationV1 Deactivate(string workspaceId, string personaId, PersonaChangeRequest request, HumanPrincipal owner)
-        => Transition(workspaceId, personaId, request, owner, "deactivate", (activation, now) => activation.State switch
+        => Deactivate(workspaceId, personaId, request, owner.User.Id);
+
+    private PersonaActivationV1 Deactivate(string workspaceId, string personaId, PersonaChangeRequest request, string ownerId)
+        => Transition(workspaceId, personaId, request, ownerId, "deactivate", (activation, now) => activation.State switch
         {
             PersonaStates.Inactive => null,
             PersonaStates.Retired => throw NotActive(),
@@ -380,7 +428,7 @@ public sealed partial class PersonaActivationStore
         });
 
     public PersonaActivationV1 Retire(string workspaceId, string personaId, PersonaChangeRequest request, HumanPrincipal owner)
-        => Transition(workspaceId, personaId, request, owner, "retire", (activation, now) => activation.State switch
+        => Transition(workspaceId, personaId, request, owner.User.Id, "retire", (activation, now) => activation.State switch
         {
             PersonaStates.Retired => null,
             _ => activation with { State = PersonaStates.Retired, PausedAt = null, DeactivatedAt = now },
@@ -519,10 +567,10 @@ public sealed partial class PersonaActivationStore
     }
 
     private PersonaActivationV1 Transition(string workspaceId, string personaId, PersonaChangeRequest request,
-        HumanPrincipal owner, string action, Func<PersonaActivationV1, DateTime, PersonaActivationV1?> change)
+        string ownerId, string action, Func<PersonaActivationV1, DateTime, PersonaActivationV1?> change)
     {
         var reason = Reason(request.Reason);
-        _security.RequirePersonaOwner(owner);
+        _security.RequirePersonaOwner(ownerId);
         lock (_gate)
         {
             var state = StateLocked(Workspace(workspaceId));
@@ -531,15 +579,15 @@ public sealed partial class PersonaActivationStore
             var current = ActivationOf(state, personaId) is { } stored ? Project(stored, now) : throw NotActive();
             var changed = change(current, now);
             if (changed is null) return current;
-            if (action is "deactivate" or "retire") _security.StopPersonaPrincipal(state.WorkspaceId, personaId, owner.User.Id,
+            if (action is "deactivate" or "retire") _security.StopPersonaPrincipal(state.WorkspaceId, personaId, ownerId,
                 action == "retire" ? "persona retired" : "persona deactivated");
             changed = changed with
             {
-                History = [.. current.History, new PersonaActivationEventV1(now, owner.User.Id, action, changed.State,
+                History = [.. current.History, new PersonaActivationEventV1(now, ownerId, action, changed.State,
                     current.ActivationRevision, current.DescriptorRevision, current.DescriptorDigest, reason)],
             };
             SaveLocked(state with { Activations = Replace(state.Activations, changed) });
-            _security.AppendPersonaAudit(owner.User.Id, "persona." + action, state.WorkspaceId, personaId, new
+            _security.AppendPersonaAudit(ownerId, "persona." + action, state.WorkspaceId, personaId, new
             {
                 from = current.State, state = changed.State, activationRevision = current.ActivationRevision,
                 descriptorRevision = current.DescriptorRevision, descriptorDigest = current.DescriptorDigest, reason,

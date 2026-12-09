@@ -23,7 +23,9 @@ public sealed record AttemptLeaseDto(
     string? BackendName = null,
     int ProcessId = 0,
     string? ClientId = null,
-    string? LeaseInstanceId = null);
+    string? LeaseInstanceId = null,
+    string? AdoptedByInstanceId = null,
+    AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? WorkerRelease = null);
 
 public sealed record ReviewSubjectDto(
     string SubjectId,
@@ -196,7 +198,8 @@ public sealed record SettleReviewAttemptRequest(
     string MaterializedResultSha,
     ReviewTerminalOutcome Outcome,
     string? FailureClassification = null,
-    string? Reason = null);
+    string? Reason = null,
+    bool? DiagnosisRetryAllowed = null);
 
 public sealed record AttemptAuthorityProjection(
     string TaskKey,

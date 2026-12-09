@@ -6,7 +6,12 @@ import type {
   ProjectCycleTimeResponse,
   ProjectCycleTimeTaskResponse,
 } from '../models/project-cycle-time.model';
-import type { ProjectRunTimeCardsResponse, ProjectRunTimeResponse, ProjectRunTimeTaskResponse } from '../models/project-run-time.model';
+import type {
+  ProjectRunTimeCardsResponse,
+  ProjectRunTimeDocsOnlyResponse,
+  ProjectRunTimeResponse,
+  ProjectRunTimeTaskResponse,
+} from '../models/project-run-time.model';
 
 /**
  * Reads the per-project cycle-time projection. One GET per (project, window);
@@ -41,6 +46,14 @@ export class ProjectCycleTimeService {
     return this.http.get<ProjectRunTimeCardsResponse>(
       `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/cycle-time/run-time/cards`,
       { params: new HttpParams().set('window', window) },
+    );
+  }
+
+  /** The newest accepted documentation-only cards of the window and where their time goes (AGT-4771). */
+  loadRunTimeDocsOnly(projectName: string, window: CycleTimeWindow, limit = 20): Observable<ProjectRunTimeDocsOnlyResponse> {
+    return this.http.get<ProjectRunTimeDocsOnlyResponse>(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/cycle-time/run-time/docs-only`,
+      { params: new HttpParams().set('window', window).set('limit', limit) },
     );
   }
 

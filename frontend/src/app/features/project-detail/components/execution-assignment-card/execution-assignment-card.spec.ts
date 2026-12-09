@@ -4,6 +4,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ExecutionAssignmentCardComponent } from './execution-assignment-card';
 import { RemoteHostsService, type RemoteHost } from '../../../remote-hosts';
+import { AuthSessionState } from '../../../../services/auth.service';
 import { TaskService } from '../../../../services/task.service';
 
 describe('ExecutionAssignmentCardComponent', () => {
@@ -60,6 +61,45 @@ describe('ExecutionAssignmentCardComponent', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[data-testid="project-execution-save-confirmation"]')?.textContent)
       .toContain('Execution location saved.');
+    flushRunnerInfrastructureFailures(http);
+    http.verify();
+  });
+
+  it('updates the Task Server pin while preserving managed placement requirements and slots', () => {
+    TestBed.configureTestingModule({
+      imports: [ExecutionAssignmentCardComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+    });
+    TestBed.inject(AuthSessionState).status.set({ profile: 'networked', standaloneTaskServer: true,
+      authenticated: true, bootstrapRequired: false, user: null });
+    const fixture = TestBed.createComponent(ExecutionAssignmentCardComponent);
+    fixture.componentRef.setInput('projectName', 'Demo');
+    fixture.detectChanges();
+
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/v1/projects').flush([{ projectId: 'demo-id', name: 'Demo', workspaceId: 'ws' }]);
+    const url = '/api/v1/projects/demo-id/placement';
+    const current = { pinnedRunnerId: 'runner-a', requiredCapabilities: ['platform:linux'], maxParallelism: 3, version: 4 };
+    http.expectOne(url).flush(current);
+    http.match('/api/v1/management/remote-hosts').forEach(request => request.flush([], { status: 503, statusText: 'Unavailable' }));
+    TestBed.inject(RemoteHostsService).hosts.set([{
+      id: 'host-b', clientId: 'runner-b', role: 'remote', serviceRole: 'coding', status: 'online',
+    } as RemoteHost]);
+    fixture.componentInstance.assign('runner-b');
+    const update = http.expectOne({ method: 'PUT', url });
+    expect(update.request.body).toEqual({ pinnedRunnerId: 'runner-b', requiredCapabilities: ['platform:linux'],
+      maxParallelism: 3, expectedVersion: 4 });
+    update.flush({}, { status: 409, statusText: 'Conflict' });
+    http.expectOne('/api/v1/projects').flush([{ projectId: 'demo-id', name: 'Demo', workspaceId: 'ws' }]);
+    http.expectOne(url).flush({ ...current, version: 5 });
+    expect(fixture.componentInstance.selectedHostId()).toBe('runner-a');
+    fixture.componentInstance.assign('runner-b');
+    const retry = http.expectOne({ method: 'PUT', url });
+    expect(retry.request.body.expectedVersion).toBe(5);
+    retry.flush({ ...current, pinnedRunnerId: 'runner-b', version: 6 });
+    expect(fixture.componentInstance.selectedHostId()).toBe('runner-b');
+    http.expectOne('/api/v1/management/host-releases').flush([]);
+    http.expectOne('/api/v1/management/provider-refusals?days=14').flush([]);
     flushRunnerInfrastructureFailures(http);
     http.verify();
   });

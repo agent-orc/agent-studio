@@ -343,7 +343,7 @@ public sealed partial class GitWorkspace
             if (!existingClone)
             {
                 _log($"git clone origin -> {SharedRepoPath}");
-                await Git(["clone", _gitRemote, SharedRepoPath], ProjectCachePath, ct);
+                await Git(["clone", TransportUrl(_gitRemote), SharedRepoPath], ProjectCachePath, ct);
             }
             await ConfigureOriginAsync(ct);
             if (existingClone)
@@ -663,6 +663,31 @@ public sealed partial class GitWorkspace
         return failure;
     }
 
+    /// <summary>
+    /// AGT-4822: the definition at the tip of this card's integration branch,
+    /// read from git objects with the target commit's own file list, so a card
+    /// checkout whose definition is invalid can be prepared with it. Null when
+    /// the target has no definition or its objects cannot be read.
+    /// </summary>
+    internal async Task<ProjectDefinitionTarget?> ReadIntegrationTargetDefinitionAsync(CancellationToken ct)
+    {
+        var trackingRef = $"refs/remotes/origin/{ToBranchName(IntegrationBranchRef)}";
+        var resolved = await ProjectGitAsync(["rev-parse", "--verify", trackingRef + "^{commit}"], RepoPath, ct);
+        if (!resolved.Success) return null;
+        var sha = resolved.StdOut.Trim();
+        var blob = await ProjectGitAsync(["show", $"{sha}:{ProjectPreparationPaths.Definition}"], RepoPath, ct);
+        if (!blob.Success || string.IsNullOrWhiteSpace(blob.StdOut)) return null;
+        var listing = await ProjectGitAsync(["ls-tree", "-r", "--name-only", "-z", sha], RepoPath, ct);
+        // A listing at the capture bound may be truncated; it cannot prove a
+        // referenced file absent, so only the definition's shape is checked.
+        const int captureLimit = 2 * 1024 * 1024;
+        Func<string, bool>? files = listing.Success && listing.StdOut.Length < captureLimit
+            ? listing.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .ToHashSet(StringComparer.Ordinal).Contains
+            : null;
+        return new ProjectDefinitionTarget(IntegrationBranchRef, sha, blob.StdOut, files);
+    }
+
     private static string ToBranchName(string value)
     {
         var branch = value.Trim();
@@ -698,7 +723,7 @@ public sealed partial class GitWorkspace
         RunnerGitDeadlines deadlines,
         CancellationToken ct)
     {
-        var expected = repositoryUrl.Trim();
+        var expected = RepositoryCredentialRouting.RepositoryUrl(repositoryUrl.Trim(), options.EnrolledRepositoryIdentity);
         if (string.IsNullOrWhiteSpace(projectId) || string.IsNullOrWhiteSpace(expected)
             || string.IsNullOrWhiteSpace(defaultBranch))
             return new(false, expected, expected, "project id and repository URL are required");
@@ -710,8 +735,9 @@ public sealed partial class GitWorkspace
         Task<ProcessResult> ProjectGit(IReadOnlyList<string> args, string directory, CancellationToken token,
             Action<Task>? onTerminationPending = null)
         {
-            var (selected, environment) = RunnerFirstRunGitCredentials.ForProjectGit(
-                options.StateDir, expected, args);
+            var (selected, environment) = options.EnrolledRepositoryIdentity
+                ? (args, null)
+                : RunnerFirstRunGitCredentials.ForProjectGit(options.StateDir, expected, args);
             var command = args[0] == "fetch"
                 ? (IReadOnlyList<string>)["-c", "fetch.writeCommitGraph=false", "-c", "maintenance.auto=false", .. selected]
                 : selected;
@@ -720,7 +746,8 @@ public sealed partial class GitWorkspace
         }
         var probes = new PendingGitProbeCleanup(projectPath, expected,
             $"refs/heads/runner/{SafeSegment(options.RunnerId)}/delivery-preflight-", deadlines,
-            (args, token, onTerminationPending) => ProjectGit(args, sharedRepoPath, token, onTerminationPending));
+            (args, token, onTerminationPending) => ProjectGit(args, sharedRepoPath, token, onTerminationPending),
+            repositoryUrl.Trim());
         PendingGitProbeCleanup.ProbeLease? pendingProbe = null;
         var deleteAttempted = false;
 
@@ -739,9 +766,9 @@ public sealed partial class GitWorkspace
                 if (!clone.Success) return Failed("clone", clone, expected, expected);
             }
 
-            var fetchSet = await ProjectGit(["remote", "set-url", "origin", expected], sharedRepoPath, ct);
+            var fetchSet = await ProjectGit(["config", "--replace-all", "remote.origin.url", expected], sharedRepoPath, ct);
             if (!fetchSet.Success) return Failed("set fetch URL", fetchSet, expected, expected);
-            var pushSet = await ProjectGit(["remote", "set-url", "--push", "origin", expected], sharedRepoPath, ct);
+            var pushSet = await ProjectGit(["config", "--replace-all", "remote.origin.pushurl", expected], sharedRepoPath, ct);
             if (!pushSet.Success) return Failed("set push URL", pushSet, expected, expected);
 
             var fetch = await ProjectGit(["config", "--get", "remote.origin.url"], sharedRepoPath, ct);
@@ -826,7 +853,9 @@ public sealed partial class GitWorkspace
 
         var configured = await ProcessRunner.RunAsync("git",
             ["config", "--local", "--get-all", "remote.origin.url"], cache, ct: ct);
-        if (!configured.Success || !SameRemote(configured.StdOut, origin)) return false;
+        if (!configured.Success || !SameRemote(
+            RepositoryCredentialRouting.RepositoryUrl(configured.StdOut.Trim(), options.EnrolledRepositoryIdentity),
+            RepositoryCredentialRouting.RepositoryUrl(origin, options.EnrolledRepositoryIdentity))) return false;
 
         var trackingRef = $"refs/remotes/origin/{ToBranchName(integrationRef)}";
         var local = await ProcessRunner.RunAsync("git",
@@ -836,12 +865,11 @@ public sealed partial class GitWorkspace
 
     private async Task ConfigureOriginAsync(CancellationToken ct)
     {
-        var fetchUrl = _gitRemote
-            ?? throw new InvalidOperationException("Cannot configure origin without a repository URL.");
+        var fetchUrl = TransportUrl(RegisteredRepositoryUrl());
         // Enforce the project-clone invariant at the mutation point as well as
         // in constructor resolution. A later caller or fallback change must
         // never make a project push anywhere except its registered fetch URL.
-        var pushUrl = _isProjectClone ? fetchUrl : _gitPushRemote ?? fetchUrl;
+        var pushUrl = _isProjectClone || _gitPushRemote is null ? fetchUrl : TransportUrl(_gitPushRemote);
         var source = _isProjectClone ? "project-registry" : "runner-fallback";
         // replace-all repairs clones that accumulated more than one stale fetch
         // or push URL. `remote set-url` refuses either multi-value configuration.
@@ -1766,8 +1794,8 @@ public sealed partial class GitWorkspace
         string remoteRef, string expectedHead, ResultPushCustody custody, bool immutable, CancellationToken ct)
     {
         var refspec = $"{expectedHead}:{remoteRef}";
-        IReadOnlyList<string> args = ["push", "origin", refspec];
         var pushRemote = _gitPushRemote ?? RegisteredRepositoryUrl();
+        IReadOnlyList<string> args = ["push", _options.EnrolledRepositoryIdentity ? TransportUrl(pushRemote) : "origin", refspec];
         // Store progress in worktree metadata so both durable recovery and
         // compatibility finalization can resume it without touching the checkout.
         string? checkpoint = null;
@@ -1926,7 +1954,7 @@ public sealed partial class GitWorkspace
         {
             // The registered repository still determines delivery custody. Only
             // evidence from the affected push remote can resolve its refusal.
-            var result = await ProjectGitAsync(["ls-remote", "--refs", _gitPushRemote, targetRef],
+            var result = await ProjectGitAsync(["ls-remote", "--refs", TransportUrl(_gitPushRemote), targetRef],
                 SharedRepoPath, ct);
             if (!result.Success)
             {
@@ -2021,7 +2049,7 @@ public sealed partial class GitWorkspace
     private async Task<string?> ReadRemoteRefAsync(string remote, string targetRef, CancellationToken ct)
     {
         var result = await ProjectGitAsync(
-            ["ls-remote", "--refs", remote, targetRef],
+            ["ls-remote", "--refs", TransportUrl(remote), targetRef],
             SharedRepoPath, ct);
         if (!result.Success)
             throw new RepositoryRefLookupException(
@@ -2066,7 +2094,7 @@ public sealed partial class GitWorkspace
     private async Task<bool> BranchExistsOnOrigin(string branch, CancellationToken ct)
     {
         var result = await ProjectGitAsync(
-            ["ls-remote", "--heads", RegisteredRepositoryUrl(), branch],
+            ["ls-remote", "--heads", TransportUrl(RegisteredRepositoryUrl()), branch],
             SharedRepoPath, ct);
         return result.Success && result.StdOut.Contains($"refs/heads/{branch}", StringComparison.Ordinal);
     }
@@ -2075,6 +2103,9 @@ public sealed partial class GitWorkspace
         => _gitRemote
            ?? throw new InvalidOperationException(
                "Cannot verify delivery because the project registration has no repository URL.");
+
+    private string TransportUrl(string url)
+        => RepositoryCredentialRouting.RepositoryUrl(url, _options.EnrolledRepositoryIdentity);
 
     private async Task<string?> OriginDefaultBranch(CancellationToken ct)
     {
@@ -2092,7 +2123,7 @@ public sealed partial class GitWorkspace
     {
         IReadOnlyList<string> selected = args;
         IReadOnlyDictionary<string, string?>? environment = null;
-        if (_isProjectClone && _gitRemote is not null)
+        if (_isProjectClone && _gitRemote is not null && !_options.EnrolledRepositoryIdentity)
             (selected, environment) = RunnerFirstRunGitCredentials.ForProjectGit(
                 _options.StateDir, _gitRemote, selected);
         if (args.Count > 0 && args[0] == "fetch")

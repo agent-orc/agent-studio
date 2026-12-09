@@ -234,6 +234,12 @@ public sealed record SecurityState
     /// <summary>Terminal sign-ins (ES-3): pending ones and the outcome of recent ones.</summary>
     public List<OperatorSignIn> OperatorSignIns { get; init; } = [];
     public OperatorSessionLimits OperatorSessionLimits { get; set; } = new();
+    /// <summary>
+    /// The Owner's confirmation levels per catalogued operation (AGT-4747).
+    /// An operation without an entry has its default; a state written before
+    /// the levels loads with none.
+    /// </summary>
+    public List<OperatorConfirmationLevelSetting> OperatorConfirmationLevels { get; init; } = [];
     /// <summary>Hash of the Owner's once-shown offline break-glass credential.</summary>
     public string? BreakGlassCredentialHash { get; set; }
     public List<BreakGlassWindow> BreakGlassWindows { get; init; } = [];
@@ -282,7 +288,6 @@ public sealed record TelemetryIngestToken
     public DateTime? RevokedAt { get; init; }
 }
 
-public sealed record ApiTokenPrincipal(StudioApiToken Token, StudioUser User);
 /// <summary><see cref="ExpiresAt"/> is optional: without it a token lives 30 days, at most 365 (OP-1).</summary>
 public sealed record CreateApiTokenRequest(string Name, string Role, IReadOnlyList<string>? Projects, DateTime? ExpiresAt = null);
 public sealed record ApiTokenResponse(string Id, string Name, string Role, IReadOnlyList<string> Projects,

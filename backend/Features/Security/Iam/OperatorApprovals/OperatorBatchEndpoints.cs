@@ -35,17 +35,24 @@ public static class OperatorBatchEndpoints
         })).RequirePermission(IamPermissions.ProjectRead);
     }
 
+    /// <summary>
+    /// The batch's principal: a live operator session with its device proof,
+    /// or (AGT-4747) a live operator API token, which needs no session.
+    /// </summary>
     private static ServiceAccountPrincipal Authenticate(HttpContext context, AccessSecurityStore store, ILogger logger)
     {
         context.Response.Headers.CacheControl = "no-store";
         var header = context.Request.Headers.Authorization.ToString();
         var bearer = header.StartsWith("Bearer ", StringComparison.Ordinal) ? header[7..] : null;
+        if (bearer?.StartsWith("api.", StringComparison.Ordinal) == true)
+            return store.AuthenticateServiceAccount(bearer, recordOperatorUse: false) is { Origin: ServiceAccountOrigins.ApiToken } token
+                ? token
+                : throw new SecurityOperationException(401, "operator-principal-required", "A live operator token or session is required.");
         var principal = store.AuthenticateOperatorSession(bearer, recordUse: false)
             ?? throw new SecurityOperationException(401, "operator-session-required", "A live operator session is required.");
         if (principal.Operator is null)
             throw new SecurityOperationException(403, "operator-session-required", "An operator session is required.");
-        if (principal.BoundKeyThumbprint is { } thumb && context.Items["OperatorSession.ProofThumbprint"] as string != thumb
-            && store.ValidateOperatorProof(context.Request, bearer!, thumb) is { } refusal)
+        if (store.BoundOperatorProofRefusal(context, bearer!, principal) is { } refusal)
             throw new SecurityOperationException(401, refusal, "A valid device proof is required.");
         // AGT-4743: recording the session use rewrites the whole access state
         // on every poll. A failed bookkeeping write answered the status read

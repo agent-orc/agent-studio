@@ -636,7 +636,6 @@ public sealed class ReviewHandoffAdoptionTests : IDisposable
         var server = new FakeReviewServer
         {
             RenewFailure = (HttpStatusCode.Conflict, "Superseded"),
-            ReportFailure = (HttpStatusCode.Conflict, "Superseded"),
         };
         using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
         var options = Options();
@@ -652,12 +651,189 @@ public sealed class ReviewHandoffAdoptionTests : IDisposable
         Assert.Equal(3, exitCode);
         Assert.Empty(server.ReClaims);
         Assert.Empty(server.Registrations);
+        Assert.Empty(server.Reports);
+        Assert.Empty(state.LoadAll());
         Assert.Contains(logs, line =>
             line.Contains("review lease authority lost", StringComparison.Ordinal)
             && line.Contains("scope=adoption", StringComparison.Ordinal));
         Assert.Contains(logs, line =>
             line.Contains("review-report-terminal", StringComparison.Ordinal)
-            && line.Contains("classification=Superseded", StringComparison.Ordinal));
+            && line.Contains("classification=ReportRejected", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_report_already_sent_can_replay_after_its_lease_is_refused()
+    {
+        var server = new FakeReviewServer
+        {
+            RenewFailure = (HttpStatusCode.Conflict, "review-attempt-not-leased"),
+            ReAdoptionStatus = "stale-authority",
+            ReClaimErrorCode = "review-attempt-not-leased",
+        };
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
+        var options = Options();
+        using var client = new TaskServerClient(http, options.RunnerId, usesDurableTaskServer: true, options: options);
+        var state = new ReviewStateStore(options.StateDir);
+        var slot = await CreateHandedOffSlotAsync(state);
+        slot = state.Save(slot with
+        {
+            Phase = "report-submitting",
+            ReportSubmissionAttempts = 1,
+        });
+
+        var exitCode = await new RemoteReviewExecutor(options, client, state, _ => { })
+            .ReattachAsync(slot, CancellationToken.None);
+
+        Assert.Equal(0, exitCode);
+        Assert.Single(server.Reports);
+        Assert.Empty(state.LoadAll());
+    }
+
+    [SkippableTheory]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    [InlineData("Superseded", null)]
+    [InlineData("review-attempt-not-leased", "Superseded")]
+    [InlineData("LeaseExpired", "LeaseExpired")]
+    public async Task Terminal_heartbeat_refusal_stops_the_worker_and_reaps_the_slot(
+        string renewCode, string? reclaimCode)
+    {
+        PlatformGate.LinuxOnly("the review worker fixture uses /bin/sleep");
+        var server = new FakeReviewServer
+        {
+            RenewFailureSequence = [null, (HttpStatusCode.Conflict, renewCode)],
+            ReAdoptionStatus = "stale-authority",
+            ReClaimErrorCode = reclaimCode,
+        };
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
+        var options = Options(heartbeatSeconds: 1);
+        using var client = new TaskServerClient(http, options.RunnerId, usesDurableTaskServer: true, options: options);
+        var state = new ReviewStateStore(options.StateDir);
+        var slot = CreateWorkerSlot(state);
+        using var worker = StartLivingWorker(slot.WorkspacePath);
+        slot = SaveWorkerIdentity(state, slot, worker);
+        using var shutdown = new CancellationTokenSource();
+        var terminal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executor = new RemoteReviewExecutor(options, client, state, line =>
+        {
+            if (line.Contains("scope=heartbeat", StringComparison.Ordinal)
+                && line.Contains("review lease authority lost", StringComparison.Ordinal))
+                terminal.TrySetResult();
+        });
+        var execution = executor.ReattachAsync(slot, shutdown.Token);
+        try
+        {
+            await terminal.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await worker.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(options.HeartbeatSeconds));
+            Assert.Equal(3, await execution.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Empty(state.LoadAll());
+            Assert.Empty(server.Reports);
+            Assert.Equal(reclaimCode is null ? 0 : 1, server.ReClaims.Count);
+        }
+        finally
+        {
+            if (!worker.HasExited) worker.Kill(entireProcessTree: true);
+            await shutdown.CancelAsync();
+            await execution.WaitAsync(TimeSpan.FromSeconds(10));
+            await worker.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    [SkippableTheory]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    [InlineData(false, "leased", 1)]
+    [InlineData(false, "superseded", 0)]
+    [InlineData(true, "leased", 0)]
+    public async Task Daemon_restart_does_not_relaunch_a_superseded_slot(
+        bool lossAlreadyRecorded, string lookupStatus, int expectedRenewals)
+    {
+        PlatformGate.LinuxOnly("the review worker fixture uses /bin/sleep");
+        var options = Options();
+        var state = new ReviewStateStore(options.StateDir);
+        var slot = CreateWorkerSlot(state);
+        using (var worker = StartLivingWorker(slot.WorkspacePath))
+        {
+            slot = SaveWorkerIdentity(state, slot, worker);
+            worker.Kill();
+            await worker.WaitForExitAsync();
+        }
+        if (lossAlreadyRecorded)
+            slot = state.Save(slot with
+            {
+                Phase = ReviewStateStore.AuthorityLostPhase,
+                TerminalClassification = "ReportRejected",
+            });
+        var server = new FakeReviewServer
+        {
+            // A leased read can precede the continue round and be stale by renewal.
+            StartupAttempt = slot.Claim.Attempt! with { Status = lookupStatus },
+            RenewFailure = (HttpStatusCode.Conflict, "Superseded"),
+        };
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, options.RunnerId, usesDurableTaskServer: true, options: options);
+        var logs = new ConcurrentQueue<string>();
+        var reaped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var daemon = new RemoteReviewDaemon(options, client, line =>
+        {
+            logs.Enqueue(line);
+            if (line.Contains("review slot state deleted", StringComparison.Ordinal))
+                reaped.TrySetResult();
+        });
+        using var shutdown = new CancellationTokenSource();
+        var run = daemon.RunAsync(shutdown.Token);
+        try
+        {
+            await reaped.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal(expectedRenewals, server.Renewals.Count);
+            Assert.Empty(state.LoadAll());
+            Assert.Empty(server.Reports);
+            Assert.DoesNotContain(logs, line => line.Contains("review worker relaunch", StringComparison.Ordinal));
+            Assert.DoesNotContain(logs, line => line.Contains("detached review worker started", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await shutdown.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(15));
+            if (state.Find(slot.AttemptId) is { } remaining
+                && DurableReviewProcess.VerifyLive(remaining, out _))
+                DurableReviewProcess.Attach(remaining).Kill();
+        }
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task A_502_on_heartbeat_keeps_the_worker_running_and_retries()
+    {
+        PlatformGate.LinuxOnly("the review worker fixture uses /bin/sleep");
+        var server = new FakeReviewServer
+        {
+            RenewFailureSequence = [null, (HttpStatusCode.BadGateway, "bad-gateway")],
+            BlockRenewalNumber = 3,
+        };
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
+        var options = Options(heartbeatSeconds: 1);
+        using var client = new TaskServerClient(http, options.RunnerId, usesDurableTaskServer: true, options: options);
+        var state = new ReviewStateStore(options.StateDir);
+        var slot = CreateWorkerSlot(state);
+        using var worker = StartLivingWorker(slot.WorkspacePath);
+        slot = SaveWorkerIdentity(state, slot, worker);
+        using var shutdown = new CancellationTokenSource();
+        var execution = new RemoteReviewExecutor(options, client, state, _ => { })
+            .ReattachAsync(slot, shutdown.Token);
+        try
+        {
+            await server.BlockedRenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.False(worker.HasExited);
+            Assert.False(execution.IsCompleted);
+            Assert.Equal(worker.Id, Assert.Single(state.LoadAll()).ProcessId);
+        }
+        finally
+        {
+            server.ReleaseBlockedRenewal.TrySetResult();
+            await shutdown.CancelAsync();
+            await execution.WaitAsync(TimeSpan.FromSeconds(10));
+            if (!worker.HasExited) worker.Kill(entireProcessTree: true);
+            await worker.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        }
     }
 
     // Linux-only: proving the detached worker alive reads /proc/<pid>/cwd.
@@ -774,6 +950,26 @@ public sealed class ReviewHandoffAdoptionTests : IDisposable
         return worker;
     }
 
+    private PersistedReviewSlot CreateWorkerSlot(ReviewStateStore state)
+    {
+        var workspace = Path.Combine(_root, "review-attempt-1-f17", "repository");
+        Directory.CreateDirectory(workspace);
+        var claim = Claim();
+        claim = claim with
+        {
+            Lease = claim.Lease! with { ExpiresAt = DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc) },
+        };
+        return state.Create(claim, workspace);
+    }
+
+    private static PersistedReviewSlot SaveWorkerIdentity(ReviewStateStore state, PersistedReviewSlot slot, Process worker)
+        => state.Save(slot with
+        {
+            ProcessId = worker.Id,
+            ProcessStartedAtUtc = worker.StartTime.ToUniversalTime(),
+            Phase = "running",
+        });
+
     private async Task<PersistedReviewSlot> CreateHandedOffSlotAsync(ReviewStateStore state)
     {
         var workspace = Path.Combine(_root, "review-attempt-1-f17", "repository");
@@ -868,6 +1064,8 @@ public sealed class ReviewHandoffAdoptionTests : IDisposable
         public (HttpStatusCode Status, string Code)? ReportFailure { get; init; }
         public IReadOnlyList<(HttpStatusCode Status, string Code)?>? ReportFailureSequence { get; init; }
         public string ReAdoptionStatus { get; init; } = "adopted";
+        public string? ReClaimErrorCode { get; init; }
+        public ReviewAttemptDto? StartupAttempt { get; init; }
         public bool LoseFirstReClaimResponseAfterCommit { get; init; }
         public bool EnforceReClaimInstanceGeneration { get; init; }
         public string StaleReClaimCode { get; init; } = "runner-instance-stale";
@@ -900,6 +1098,23 @@ public sealed class ReviewHandoffAdoptionTests : IDisposable
             CancellationToken cancellationToken)
         {
             var path = request.RequestUri?.AbsolutePath ?? string.Empty;
+
+            if (StartupAttempt is { } startupAttempt)
+            {
+                if (request.Method == HttpMethod.Get
+                    && path.EndsWith($"/reviews/attempts/{startupAttempt.AttemptId}", StringComparison.Ordinal))
+                    return JsonResponse(startupAttempt);
+                if (path.EndsWith("/review-claims", StringComparison.Ordinal))
+                    return JsonResponse(new ReviewClaimResponse("empty"));
+                if (path.EndsWith("/capabilities", StringComparison.Ordinal))
+                {
+                    var advertisement = await ReadAsync<CapabilityAdvertisementRequest>(request);
+                    return JsonResponse(new RunnerCapabilitySnapshotDto(
+                        advertisement.RunnerId, "review-runner", "review-host", advertisement.InstanceId,
+                        "test", TaskServerProtocol.Current, "active", Now, Now,
+                        new RemoteHostAdmissionDto("review-host", "open", null, null, null, null), [], null));
+                }
+            }
 
             if (request.Method == HttpMethod.Put && path.StartsWith("/api/v1/runners/", StringComparison.Ordinal))
             {
@@ -951,6 +1166,8 @@ public sealed class ReviewHandoffAdoptionTests : IDisposable
             {
                 var reclaim = await ReadAsync<ReviewReClaimRequest>(request);
                 ReClaims.Add(reclaim);
+                if (ReClaimErrorCode is { } errorCode)
+                    return ApiError(HttpStatusCode.Conflict, errorCode);
                 if (EnforceReClaimInstanceGeneration
                     && _committedReClaimRequest is not null)
                 {
