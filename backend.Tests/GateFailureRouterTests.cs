@@ -269,6 +269,33 @@ public sealed class GateFailureRouterTests : IDisposable
     }
 
     [Fact]
+    public async Task BudgetError_RetypesEnvironmentFailure_AndStartsFixRound()
+    {
+        var prompts = new List<string>();
+        var stack = Build((_, prompt, _) =>
+        {
+            prompts.Add(prompt);
+            return Task.CompletedTask;
+        });
+        var id = SeedRedGate(stack, "frontend budget", "frontend-budget.AGT-4906.log", TaskStates.AutoReview,
+            failureCode: AcceptedIntegrationFailureCodes.GateEnvironmentFailure);
+
+        await stack.Reconciler.RunOnceAsync();
+
+        var card = Card(stack, id);
+        var step = stack.Integration.ReadLatestMergeStep(card)!;
+        Assert.Equal(AcceptedIntegrationFailureCodes.BuildGateFailed, step.FailureCode);
+        Assert.StartsWith("[gate-triage product]", step.Reason);
+        Assert.Equal(GateFailureRouteAction.FixRound, GateFailureRouter.ReadReceipt(card.FolderPath)!.Route!.Action);
+
+        await stack.Reconciler.RunOnceAsync();
+
+        var startedPrompt = Assert.Single(prompts);
+        Assert.Contains("bundle initial exceeded maximum budget", startedPrompt);
+        Assert.Contains("596 bytes", startedPrompt);
+    }
+
+    [Fact]
     public async Task InvalidDefinition_SameFingerprintAcrossDeliveryShas_StopsAfterTwoFixRounds()
     {
         var started = 0;
