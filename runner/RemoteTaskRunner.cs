@@ -3801,12 +3801,6 @@ internal sealed class RemoteEnvironmentPreparationException : Exception
     public int Attempts { get; }
 }
 
-internal sealed class RunnerResultsPreparationException : Exception
-{
-    public RunnerResultsPreparationException(string message, Exception innerException)
-        : base(message, innerException) { }
-}
-
 internal sealed record RemoteExecutionResult(
     RunOutcome Outcome,
     IReadOnlyList<string> OutputLines,

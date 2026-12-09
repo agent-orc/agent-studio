@@ -2263,15 +2263,6 @@ public sealed partial class GitWorkspace
     }
 }
 
-public sealed record ProjectDeliveryPreflightResult(
-    bool Succeeded,
-    string FetchUrl,
-    string PushUrl,
-    string Detail)
-{
-    public RunnerGitOperation? TimedOutOperation { get; init; }
-}
-
 public enum RunnerGitOperation { Network, Local, Cleanup }
 
 public sealed class RunnerGitTimeoutException(

@@ -30,7 +30,7 @@ namespace AgentStudio.Tasks;
 /// guard until the runner split (ADR-0059) cuts over.
 /// </para>
 /// </summary>
-public static class LeaseEndpoints
+public static partial class LeaseEndpoints
 {
     internal static readonly SemaphoreSlim ClaimGate = new(1, 1);
 
@@ -4016,14 +4016,6 @@ public static class LeaseEndpoints
         return string.IsNullOrWhiteSpace(framing) ? null : framing;
     }
 
-    private static RunSpecDto AddPromptEnrichment(RunSpecDto runSpec, string? enrichmentContext)
-        => runSpec with
-        {
-            ModeFraming = PromptEnrichmentService.ComposeModeFraming(
-                runSpec.ModeFraming,
-                enrichmentContext),
-        };
-
     private static RunSpecDto AddStashedFollowUp(
         RunSpecDto runSpec,
         PendingIntent? intent,
@@ -4041,27 +4033,6 @@ public static class LeaseEndpoints
                     intent.Author,
                     claimId),
             };
-
-    private static RunSpecDto AddPersistedPromptEnrichment(RunSpecDto runSpec, TaskInfo task)
-    {
-        try
-        {
-            var report = PromptEnrichmentService.ReadReport(task.FolderPath);
-            if (report is null || report.Status != PromptEnrichmentStatuses.Enriched)
-                return runSpec;
-            var contextPath = Path.Combine(
-                task.FolderPath,
-                IntakeRunner.EnrichedContextRelativePath.Replace('/', Path.DirectorySeparatorChar));
-            return File.Exists(contextPath)
-                ? AddPromptEnrichment(runSpec, File.ReadAllText(contextPath))
-                : runSpec;
-        }
-        catch (Exception ex)
-        {
-            SilentCatch.Note(ex, "AddPersistedPromptEnrichment: replay uses base mode framing");
-            return runSpec;
-        }
-    }
 
     private static QuotaAdmissionPlan? ReadPersistedQuotaPlan(TaskInfo task)
     {
