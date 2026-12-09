@@ -26,9 +26,9 @@ backend/Features/Tasks/TaskTransitionService.cs	3440
 backend/Host/Program.cs	2970
 contracts/TaskServer.Contracts/ProjectPreparation.cs	2534
 runner.Tests/GitWorkspaceTests.cs	2126
-runner.Tests/RemoteReviewWorkspaceTests.cs	5327
+runner.Tests/RemoteReviewWorkspaceTests.cs	5302
 runner/GitWorkspace.cs	2489
-runner/RemoteReviewWorkspace.cs	5373
+runner/RemoteReviewWorkspace.cs	5332
 runner/RemoteTaskRunner.cs	3812
 runner/RunnerCapabilityProbe.cs	2334
 runner/TaskServerClient.cs	2906

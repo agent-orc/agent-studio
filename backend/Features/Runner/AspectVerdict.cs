@@ -172,15 +172,10 @@ public static class AspectVerdictParsing
 
         // Preferred path: the canonical [[ASPECT_VERDICT: ...]] sentinel.
         var marker = AspectVerdictMarkerParser.ParseLast(cleaned);
-        if (marker != null)
+        if (marker is not null && ParseStatusToken(marker.Status) is { } markerStatus)
         {
-            var summary = marker.Summary.Trim();
-            var status = ParseStatusToken(marker.Status);
-            if (status != null)
-            {
-                structuredVerdict = marker;
-                return (status.Value, summary);
-            }
+            structuredVerdict = marker;
+            return (markerStatus, marker.Summary);
         }
 
         // Tolerant fallback: scan for a "Status: <pass|concerns|block>"
@@ -202,11 +197,12 @@ public static class AspectVerdictParsing
         return null;
     }
 
-    internal static AspectStatus? ParseStatusToken(string? token) => token?.Trim().ToLowerInvariant() switch
+    internal static AspectStatus? ParseStatusToken(string? token) =>
+        AspectVerdictMarkerParser.NormalizeStatusToken(token) switch
     {
         "pass" => AspectStatus.Pass,
-        "concerns" or "concern" => AspectStatus.Concerns,
-        "block" or "blocked" => AspectStatus.Block,
+        "concerns" => AspectStatus.Concerns,
+        "block" => AspectStatus.Block,
         _ => null,
     };
 
