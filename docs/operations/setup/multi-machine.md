@@ -242,9 +242,9 @@ GitHub access step:
 
 - Prefer a fine-grained PAT owned by the organization or account that owns the
   repository. Limit it to assigned repositories and grant **Contents: Read and
-  write** plus **Workflows: Read and write**.
-- Use a classic PAT only as a compatibility fallback. It needs `repo` and
-  `workflow`, plus organization SSO authorization when required.
+  write**. Route CI deliveries through [protected publication](github-app.md#protected-repository-publication-sm-10).
+- Use a classic PAT only as a compatibility fallback. It needs `repo` or
+  `public_repo`, plus organization SSO authorization when required.
 - Prefer a dedicated machine account. A PAT belongs to the user who creates it,
   not to the organization.
 
@@ -307,10 +307,10 @@ journalctl -u agent-host --since '-5 minutes' --no-pager
 In the Studio, open **Workspace Settings -> Execution Hosts**. The host name and
 role must match the values entered in setup. Git capability can be:
 
-- `ready`: read, push, and workflow updates are available;
-- `ready-no-workflow-scope`: ordinary code work is available, but the PAT
-  checklist must be completed before a task can change workflow files;
-- `read-only`: the host is registered but new coding claims are blocked.
+- `ready` means the host credential passed the repository and workflow probes.
+  Rotate legacy credentials with standing workflow permission on managed repositories.
+- `ready-no-workflow-scope` is the expected contents-only capability.
+- `read-only` means the host is registered and new coding claims are blocked.
 
 Add project repository URLs and assign projects to the Agent Host only after
 the host is visible. The daemon always takes each project's Git origin from the

@@ -61,7 +61,7 @@ const CLASSES: readonly AttentionClassSpec[] = [
   { key: 'elevation', label: 'Elevated access', action: 'Review elevated sessions', target: 'access' },
   { key: 'incident', label: 'Environment incidents', action: 'Open incident card', target: 'card' },
   { key: 'decision', label: 'Decision cards', action: 'Decide', target: 'card' },
-  { key: 'dossier', label: 'Dossiers', action: 'Open Dossiers', target: 'dossiers' },
+  { key: 'dossier', label: 'Documents', action: 'Open documents', target: 'dossiers' },
   { key: 'escalation', label: laneName(TaskState.Escalated), action: 'Open card', target: 'card' },
   { key: 'human-review', label: laneName(TaskState.HumanReview), action: 'Review', target: 'card' },
   { key: 'push-blocked', label: 'Push blocked', action: 'Open card', target: 'card' },

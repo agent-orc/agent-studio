@@ -15,7 +15,10 @@ namespace AgentRunner;
 public static class DeployHostCommand
 {
     private sealed class RetryableRegistryException : Exception;
-    private sealed record Claim(string HostId, string? RunbookCapability, HostBinaryIdentity HostBinary);
+    private sealed class ImageUnavailableException(string image, Exception cause) :
+        Exception($"Release image unavailable: {image}. Check registry identity and digest replication.", cause);
+    private sealed record Claim(string HostId, string? RunbookCapability, HostBinaryIdentity HostBinary,
+        string SshCredentialCapability);
     private sealed record Job(string Id, string Project, string EnvironmentId, string HostId,
         string Artifact, string Template, string Destination, string? HealthUrl,
         string[] SecretRefs, int ContainerPort, string? PreviousArtifact, string Status, string LeaseToken,
@@ -38,6 +41,7 @@ public static class DeployHostCommand
         public string? Address { get; init; }
         public string[] BuildCommands { get; init; } = [];
         public ProjectDeployStep[] SshSteps { get; init; } = [];
+        public string? SshCredentialMode { get; init; }
         public ProjectVariableDefinition[] Variables { get; init; } = [];
         public ProjectArtifactDefinition[] Artifacts { get; init; } = [];
         public JobTelemetry? Telemetry { get; init; }
@@ -70,7 +74,7 @@ public static class DeployHostCommand
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var claimed = await client.PostAsJsonAsync("api/deploy/jobs/claim",
             new Claim(args[1], OperatingSystem.IsLinux() ? PortableScriptCapabilities.BoundRunbook : null,
-                RunnerReleaseIdentity.CurrentBinary), cancellationToken);
+                RunnerReleaseIdentity.CurrentBinary, SshDeployCredentials.CertificateCapability), cancellationToken);
         if (claimed.StatusCode == System.Net.HttpStatusCode.Forbidden)
         {
             // F6: the refusal names the job's host and the credential's host; no step has run.
@@ -170,6 +174,13 @@ public static class DeployHostCommand
                 if (job.RetryStep is null && job.SshSteps.Length > 0)
                 {
                     var executor = sshExecutor ?? new SshDeployExecutor();
+                    using var certificate = job.SshCredentialMode switch
+                    {
+                        null or SshDeployCredentials.StoredKey => null,
+                        SshDeployCredentials.Certificate => new SshDeployCertificateSession(client,
+                            job.HostId, job.Project, job.Id, job.LeaseToken, clock ?? TimeProvider.System),
+                        _ => throw new InvalidOperationException("Unsupported SSH deploy credential mode."),
+                    };
                     for (var index = 0; index < job.SshSteps.Length; index++)
                     {
                         var step = job.SshSteps[index];
@@ -185,7 +196,7 @@ public static class DeployHostCommand
                                 message => AppendLog(client, job, name, message, lease.Token), lease.Token,
                                 bundlePath, job.Tenant is null ? null : "tenant-" + Convert.ToHexString(
                                     SHA256.HashData(Encoding.UTF8.GetBytes(job.Project + "|" + job.EnvironmentId + "|" + job.Tenant)))[..16]
-                                    .ToLowerInvariant());
+                                    .ToLowerInvariant(), certificate is null ? null : certificate.OptionsAsync);
                             if (step.HealthUrl is { } stepHealth)
                             {
                                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(lease.Token);
@@ -244,6 +255,10 @@ public static class DeployHostCommand
             lease.Cancel();
             await renewal;
             return 0;
+        }
+        catch (ImageUnavailableException ex)
+        {
+            Console.Error.WriteLine($"Deploy job {job.Id}: {ex.Message}");
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException
             or HttpRequestException or System.ComponentModel.Win32Exception or OperationCanceledException
@@ -336,7 +351,7 @@ public static class DeployHostCommand
         try
         {
             if (job.Template == "container")
-                await Command("docker", ["rm", "-f", ContainerName(job)], ct);
+                await Command("docker", ["--host", DeployImageDelivery.LocalDocker, "rm", "-f", ContainerName(job)], ct);
             else if (job.Template == "static")
             {
                 if (!Path.IsPathFullyQualified(job.Destination) || job.Destination.Contains("..", StringComparison.Ordinal))
@@ -506,6 +521,9 @@ public static class DeployHostCommand
     private static async Task DeployContainer(Job job, HttpClient client, string secretRoot, CancellationToken ct,
         Func<string, IReadOnlyList<string>, CancellationToken, bool, Task> runCommand)
     {
+        var image = DeployImageDelivery.Resolve(job.Artifact,
+            Environment.GetEnvironmentVariable("STUDIO_ARTIFACT_REGISTRY"));
+        if (job.ContainerPort is < 1 or > 65535) throw new InvalidOperationException("Invalid container port.");
         if (!int.TryParse(job.Destination, out var port) || port is < 1 or > 65535)
             throw new InvalidOperationException("Invalid proxy port.");
         var name = ContainerName(job);
@@ -573,11 +591,19 @@ public static class DeployHostCommand
                 await using var writer = new StreamWriter(file);
                 foreach (var line in lines) await writer.WriteLineAsync(line.AsMemory(), ct);
             }
-            await runCommand("docker", ["pull", job.Artifact], ct, false);
-            await runCommand("docker", ["rm", "-f", name], ct, true);
-            if (job.ContainerPort is < 1 or > 65535) throw new InvalidOperationException("Invalid container port.");
-            await runCommand("docker", ["run", "-d", "--name", name, "--restart", "unless-stopped",
-                "--publish", $"127.0.0.1:{port}:{job.ContainerPort}", "--env-file", envFile, job.Artifact], ct, false);
+            await File.WriteAllTextAsync(Path.Combine(envDirectory, "config.json"), DeployImageDelivery.RegistryConfig, ct);
+            string[] docker = ["--config", envDirectory, "--host", DeployImageDelivery.LocalDocker];
+            try
+            {
+                await runCommand("docker", [.. docker, "pull", image], ct, false);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
+            {
+                throw new ImageUnavailableException(image, ex);
+            }
+            await runCommand("docker", [.. docker, "rm", "-f", name], ct, true);
+            await runCommand("docker", [.. docker, "run", "--pull=never", "-d", "--name", name, "--restart", "unless-stopped",
+                "--publish", $"127.0.0.1:{port}:{job.ContainerPort}", "--env-file", envFile, image], ct, false);
         }
         finally
         {

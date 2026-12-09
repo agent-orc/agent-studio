@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { CATALOG } from '../instruction-catalogue/testing/instruction-fixtures';
+import type { InstructionDetail } from '../../../../services/instruction-catalog.service';
 
 import { PromptAdminPanelComponent } from './prompt-admin-panel.component';
 import {
@@ -92,7 +94,7 @@ function coverage(): PromptCoverageResponse {
     pendingSites: 2,
     items: [
       { component: 'backend/Features/Runner/ProjectRunner.cs', status: 'covered', detail: 'Migrated to templates.' },
-      { component: 'backend/Features/Runner/ReviewDecisionOrchestrator.cs', status: 'covered', detail: 'Template-backed.' },
+      { component: 'backend/Features/Review/ReviewDecisionOrchestrator.cs', status: 'covered', detail: 'Template-backed.' },
       { component: 'backend/Features/Runner/GlobalOrchestratorBootstrap.cs', status: 'covered', detail: 'Template-backed.' },
       { component: 'backend/Features/Drift/CodePatternDriftAnalysisService.cs', status: 'covered', detail: 'Template-backed.' },
       { component: 'backend/Features/Runner/OrchestratorChat.cs', status: 'pending', detail: 'Still inline.' },
@@ -298,6 +300,50 @@ describe('PromptAdminPanelComponent', () => {
     expect(runnerHead!.getAttribute('aria-expanded')).toBe('false');
     expect(host.querySelector(`[data-testid="prompt-admin-item-${FRESH}"]`)).toBeNull();
     expect(host.querySelector(`[data-testid="prompt-admin-item-${DRIFT}"]`)).not.toBeNull();
+  });
+
+  it('opens a skill from the Instructions catalogue and shows a prompt with its release history', async () => {
+    const fixture = await mount();
+    const host = fixture.nativeElement as HTMLElement;
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/admin/instructions').flush(CATALOG);
+    await flush();
+    fixture.detectChanges();
+
+    const skill = CATALOG.items.find(entry => entry.type === 'skill')!;
+    const skillDetail: InstructionDetail = {
+      item: skill,
+      content: '# Visual design',
+      contentTruncated: false,
+      history: [
+        { sha: 'c'.repeat(40), committedAt: '2026-12-01T10:00:00Z', subject: 'Add rubric', release: null },
+        { sha: 'b'.repeat(40), committedAt: '2026-09-20T10:00:00Z', subject: 'First skill', release: 'v0.9.5' },
+      ],
+      historyStatus: CATALOG.history,
+    };
+    host.querySelector<HTMLButtonElement>(`[data-testid="instruction-row-${skill.id}"] button`)!.click();
+    http.expectOne(req => req.url === '/api/admin/instructions/detail' && req.params.get('id') === skill.id)
+      .flush(skillDetail);
+    await flush();
+    fixture.detectChanges();
+
+    expect(host.querySelector('[data-testid="instruction-detail-content"]')?.textContent).toContain('# Visual design');
+    expect(host.querySelector('[data-testid="instruction-detail-owner"]')?.textContent).toContain('Design lead');
+    expect(host.querySelector('[data-testid="instruction-release-unreleased"]')?.textContent)
+      .toContain('Changed since the last release');
+    expect(host.querySelector('[data-testid="instruction-release-v0.9.5"]')?.textContent).toContain('First skill');
+
+    await fixture.componentInstance.select(FRESH);
+    http.expectOne(req => req.url === '/api/admin/instructions/detail' && req.params.get('id') === `prompt:${FRESH}`)
+      .flush({ ...skillDetail, item: { ...CATALOG.items[0], owner: 'reliability-engineer', ownerTitle: 'Reliability engineer' } });
+    await flush();
+    fixture.detectChanges();
+
+    expect(host.querySelector('[data-testid="instruction-detail"]')).toBeNull();
+    expect(host.querySelector('.prompts__detail-title')?.textContent).toContain('Runner: fresh start');
+    expect(host.querySelector('[data-testid="instruction-release-history"] [data-testid="instruction-detail-owner"]')?.textContent)
+      .toContain('Reliability engineer');
+    expect(host.querySelector('[data-testid="instruction-release-v0.9.5"]')).not.toBeNull();
   });
 
   it('starts on the landing and opens a prompt with slots + registered usages', async () => {

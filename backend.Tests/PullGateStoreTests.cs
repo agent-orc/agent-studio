@@ -145,7 +145,7 @@ public sealed class PullGateStoreTests : IDisposable
         store.Register("gate-1", "KORI");
         var runId = Enqueue(store);
         Assert.Equal((0, 1), store.Workload("gate-1")!.Value);
-        var fence = Assert.IsAssignableFrom<AgentStudio.Runner.IRestartClaimFence>(store.TryFenceHostClaims("gate-1"));
+        var fence = Assert.IsAssignableFrom<AgentStudio.Review.IRestartClaimFence>(store.TryFenceHostClaims("gate-1"));
         fence.Retain(); // The Operations Server accepted the command but its status cannot be read.
         Assert.Null(store.Claim("gate-1"));
 

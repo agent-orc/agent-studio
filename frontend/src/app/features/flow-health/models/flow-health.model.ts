@@ -7,7 +7,6 @@ import type { FlowFigureKey, FlowFigureUnit, FlowStageKey, FlowTarget } from './
 export type FlowWindow = '7d' | '30d';
 /** The gate-economics row that aggregates every visible project. */
 export const ALL_PROJECTS_ROW = 'All projects';
-export const FLOW_WINDOWS: readonly FlowWindow[] = ['7d', '30d'];
 export const FLOW_WINDOW_DAYS: Readonly<Record<FlowWindow, number>> = { '7d': 7, '30d': 30 };
 
 /** Busy and total slots of one execution plane; null fields are unknown. */

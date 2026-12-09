@@ -76,6 +76,7 @@
                 <dt>Process</dt><dd>{{ release.processVersion }}</dd>
                 <dt>Variables</dt><dd>{{ release.variablesVersion }}</dd>
                 <dt>Cards</dt><dd>{{ release.cardKeys.length ? release.cardKeys.join(', ') : 'No linked cards' }}</dd>
+                <dt>Release page</dt><dd><a [href]="releasePageHref(release)" data-testid="deploy-release-page-link">What shipped in {{ release.version }}</a></dd>
                 <dt>Artifacts</dt>
                 <dd><ul class="releases__digests">@for (digest of release.artifactDigests; track digest) { <li><code>{{ digest }}</code></li> }</ul></dd>
                 <dt>Running in</dt><dd data-testid="deploy-release-live-in">{{ liveIn().length ? liveIn().join(', ') : 'No environment' }}</dd>

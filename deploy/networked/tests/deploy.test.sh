@@ -31,7 +31,7 @@ digest="$(printf 'b%.0s' {1..64})"
 case "$action" in
   build:api|build:web|build:engine)
     name="${action#build:}"
-    printf '{"commit":"%s","ref":"example/%s@sha256:%s","sha256":"%s"}\n' "$1" "$name" "$digest" "$digest" ;;
+    printf '{"commit":"%s","ref":"registry.example/%s@sha256:%s","sha256":"%s"}\n' "$1" "$name" "$digest" "$digest" ;;
   build:agent_host|build:gate_worker)
     printf '{"commit":"%s","ref":"/release/%s-%s","sha256":"%s"}\n' "$1" "${action#build:}" "$1" "$digest" ;;
   snapshot:server)
@@ -44,6 +44,13 @@ case "$action" in
   snapshot:engine) printf '{"value":{"engineVersion":"old-engine"}}\n' ;;
   snapshot:coding) printf '{"value":{"agentHostRelease":"old-agent"}}\n' ;;
   snapshot:review) printf '{"value":{"agentHostRelease":"old-agent","image":"old-review"}}\n' ;;
+  prepare_images)
+    if [[ "${FAKE_MISSING_IMAGE:-}" == "$1" ]]; then
+      printf '{"error":"internal artifact unavailable: registry.example/%s@sha256:%s; check registry identity and digest replication"}\n' "$1" "$digest"
+      exit 1
+    fi
+    [[ "$2" == *"registry.example/"*"@sha256:$digest"* ]]
+    printf '{"prepared":true}\n' ;;
   preflight)
     if [[ "$FAKE_BLOCKED" == 1 ]]; then
       printf '{"allowed":false,"blockers":[{"code":"pending-push"}]}\n'
@@ -97,10 +104,10 @@ case "$action" in
     printf '{"healthy":true,"commit":"%s"}\n' "$1" ;;
   engine_health) printf '{"healthy":true,"commit":"%s"}\n' "$1" ;;
   model_probe) printf '{"accepted":true}\n' ;;
-  review_build) [[ "$3" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]]; printf '{"commit":"%s","agentHostSha256":"%s","planDigest":"plan-123","imageRef":"example/review@sha256:%s","releaseId":"review-%s"}\n' "$1" "$digest" "$digest" "$2" ;;
+  review_build) [[ "$3" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ && "$4" == /release/agent_host-* ]]; printf '{"commit":"%s","agentHostSha256":"%s","planDigest":"plan-123","imageRef":"registry.example/review@sha256:%s","releaseId":"review-%s"}\n' "$1" "$digest" "$digest" "$2" ;;
   review_idle)
     if [[ "$FAKE_BUSY_REVIEW" == 1 ]]; then printf '{"idle":false}\n'; else printf '{"idle":true}\n'; fi ;;
-  review_verify) printf '{"commit":"%s","planDigest":"plan-123","imageRef":"example/review@sha256:%s"}\n' "$1" "$digest" ;;
+  review_verify) printf '{"commit":"%s","planDigest":"plan-123","imageRef":"registry.example/review@sha256:%s"}\n' "$1" "$digest" ;;
   rollback:server)
     if [[ "$FAKE_ROLLBACK_OWNED" == 0 ]]; then
       printf '{"owned":false,"restored":false}\n'
@@ -138,7 +145,10 @@ commands['server_switch'].extend(['{gate_worker_path}', '{switch_fence}'])
 commands['server_health'].append('{switch_fence}')
 commands['rollback']['server'].append('{switch_fence}')
 commands['recovery_observation'] = cmd('recovery_observation', '{commit}')
-commands['review_build'].append('{built_at}')
+commands['review_build'].extend(['{built_at}', '{agent_host_ref}'])
+commands['review_recreate'].append('{previous}')
+commands['engine_switch'].append('{commit}')
+commands['prepare_images'] = cmd('prepare_images', '{host_id}', '{image_plan}')
 commands['runtime_catalog'] = cmd('runtime_catalog', '{commit}', '{host}', '{runtime_catalog}')
 for action in ('host_drain', 'host_status', 'host_resume'):
     commands[action] = cmd(action, '{commit}', '{host}', '{client_id}')
@@ -147,6 +157,7 @@ hosts[3]['drainClients'] = ['agent-runner-01']
 hosts[4]['drainClients'] = ['agent-runner-01-review', 'kori-review-2']
 commands['availability_probe'] = cmd('availability_probe')
 manifest = {'schema': 1, 'targetEnvironment': 'fake-production', 'hosts': hosts, 'commands': commands, 'availabilityIntervalSeconds': 0.2,
+            'artifactRegistry': 'registry.example', 'images': {key: 'registry.example/' + key for key in ('api', 'web', 'engine')},
             'quietPoint': {'deadlineSeconds': 2, 'pollSeconds': 0.1}}
 with open(os.environ['MANIFEST'], 'w') as file: json.dump(manifest, file)
 PY
@@ -174,8 +185,8 @@ folder = Path(folder)
 request = json.loads((folder / "snapshot.json").read_text())
 fixture = json.loads(Path(os.environ["FAKE_FIXTURE"]).read_text())
 now = dt.datetime.now(dt.timezone.utc)
-candidate = {"commit": target, "apiImage": "example/api@sha256:" + "b" * 64,
-             "webImage": "example/web@sha256:" + "b" * 64}
+candidate = {"commit": target, "apiImage": "registry.example/api@sha256:" + "b" * 64,
+             "webImage": "registry.example/web@sha256:" + "b" * 64}
 preflight = fixture.get(scenario, fixture["healthy"])
 request.update(requestId="request-" + scenario, candidate=candidate, runnerMode="auto",
                rollbackCommit=request["liveIdentities"]["server"]["commit"],
@@ -205,6 +216,24 @@ apply_plan() {
 }
 
 make_plan "$commit" "$MANIFEST"
+
+export FAKE_MISSING_IMAGE=review
+if apply_plan "$commit" "$MANIFEST" "$scratch/mirror-unavailable.json" >"$scratch/mirror.out" 2>"$scratch/mirror.err"; then
+  echo 'Deploy passed despite a missing review image' >&2
+  exit 1
+fi
+grep -q 'registry.example/review.*check registry identity and digest replication' "$scratch/mirror.err"
+! grep -Eq '^(host_drain|drain|gate_publish|server_switch|engine_switch|review_recreate)$' "$FAKE_LOG"
+python3 - "$scratch/mirror-unavailable.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as file:
+    record = json.load(file)
+assert record["deployRecord"]["outcome"] == "stopped-before-switch"
+failure = record["deployRecord"]["steps"][-1]
+assert failure["name"] == "prepare_images:review" and "digest replication" in failure["note"]
+PY
+unset FAKE_MISSING_IMAGE
+: >"$FAKE_LOG"
 
 export FAKE_BLOCKED=1
 if apply_plan "$commit" "$MANIFEST" "$scratch/blocked.json" >"$scratch/blocked.out" 2>"$scratch/blocked.err"; then
@@ -276,6 +305,7 @@ names = [step['step'] for step in record['steps']]
 assert names.index('server_switch') < names.index('coding_install:coding') < names.index('review_recreate:review')
 assert names.index('server_health') < names.index('engine_switch') < names.index('coding_install:coding')
 assert names.index('review_idle:review') < names.index('review_recreate:review')
+assert names.index('review_build:review') < names.index('prepare_images:review') < names.index('host_drain:coding:agent-runner-01')
 # AGT-3647: drain first, wait for the quiet point, switch the server, then
 # update and resume each host on its own.
 assert names.index('host_drain:coding:agent-runner-01') < names.index('host_drain:review:kori-review-2') \
@@ -299,7 +329,7 @@ assert spec['owner'] == record['id'] and spec['commit'] == record['commit']
 assert spec['apiImage'] == record['artifacts']['api']['ref']
 assert [(r['role'], r['release'], r.get('integrity')) for r in spec['readers']] == [
     ('gate', record['commit'], None), ('runner', 'coding-coding', None),
-    ('runner', 'review-review', 'example/review@sha256:' + 'b' * 64)]
+    ('runner', 'review-review', 'registry.example/review@sha256:' + 'b' * 64)]
 assert record['switch']['gateRelease'] == record['commit']
 assert record['runtimeCatalog']['catalogSha256'] == 'b' * 64
 PY

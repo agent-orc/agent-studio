@@ -5,6 +5,8 @@
   "summary": "Operator-Befund 12.09.2026: die Sicht „Alle Projekte“ wird oft benutzt, braucht aber zwei Klicks; Kopfzeile (Projekt-Pill mit eingebettetem Auto-Pickup-Schalter und Parallelität) und Explorer-Kopf (Rasterknopf „All projects“) sind zwei Bedienelemente mit verschiedener Optik, und ein Effekt setzt den Scope beim Tab-Wechsel still neu. Sechs Anforderungen, drei Alternativen mit Mockups (A Segment „Alle | Projekt“ in der Kopfzeile mit getrenntem Status-Chip, B Explorer als einziger Besitzer, C nur Tastenkürzel), Empfehlung A in zwei Schritten, Entscheidungen D1 Bedienelement, D2 Scope beim Tab-Wechsel, D3 Platz des Auto-Pickup-Schalters, Karten K1/K2.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "story",
+  "state": "done",
   "statusReason": "Archived after consolidation into AGT-W60, which owns the open project-scope decisions.",
   "phase": "decision-ready",
   "pattern": "ui",

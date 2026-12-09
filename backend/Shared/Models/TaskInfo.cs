@@ -531,7 +531,7 @@ public record TaskInfo
 
     /// <summary>
     /// AGT-2003 — read-time projection of the runner holding this task's active
-    /// <b>run lease</b> (ADR-0060, <see cref="AgentStudio.Runner.RunLeaseService"/>).
+    /// <b>run lease</b> (ADR-0060, <see cref="RunLeaseService"/>).
     /// Folded on by <c>TaskEndpointHelpers.WithRuntime</c> only while the task is
     /// in <see cref="TaskStates.Progress"/> and a lease is held; null otherwise.
     /// Never persisted to <c>task.json</c>. A remote runner acquires the run

@@ -11,6 +11,7 @@ public sealed class RunnerGitSetupAgent(RunnerOptions options, TaskServerClient 
 
     public async Task PollAsync(CancellationToken shutdown)
     {
+        if (options.EnrolledRepositoryIdentity || client.UsesEnrolledRepositoryIdentity) return;
         var pacer = new ClaimPollPacer("git setup", log);
         while (!shutdown.IsCancellationRequested)
         {

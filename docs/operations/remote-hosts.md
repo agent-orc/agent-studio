@@ -227,9 +227,9 @@ batch gates. Confirm a successful claim before restoring claimed routing.
 | Join request `serverUrl`, `runnerName`, `role` | Required. Use `role=gate`. | Installation owner. |
 | `host-agent.json` `gate` | Absent. A configured role remains disabled until explicitly enabled. | Host administrator configures it. The host service user runs the role commands. |
 | `gate.environmentFile`, `gate.homeDirectory`, `gate.additionalEnvironmentFiles` | First two required when configured. Additional files default to none. | Host administrator. |
-| `RUNNER_ID`, `RUNNER_NAME`, `RUNNER_HOSTNAME` | Machine-derived runner ID, `agent-runner-01`, machine name. Set the issued ID and the existing host identity explicitly. | Host administrator. |
+| `RUNNER_ID`, `RUNNER_NAME`, `RUNNER_HOSTNAME` | Machine-derived runner ID, `example-runner`, machine name. Set the issued ID and the existing host identity explicitly. | Host administrator. |
 | `RUNNER_ROLE` | `coding` for a standalone runner. The supervisor sets `gate` for this child. | Set by the supervisor for managed adapters. |
-| `RUNNER_SERVER_URL`, `RUNNER_AUTH_TOKEN_FILE` | `http://127.0.0.1:5030`, unset. Use the installation URL and protected role credential. | Host administrator. |
+| `RUNNER_SERVER_URL`, `RUNNER_AUTH_TOKEN_FILE` | IPv4 loopback on port 5030, unset. Use the installation URL and protected role credential. | Host administrator. |
 | `RUNNER_WORKDIR`, `RUNNER_REVIEW_WORKDIR`, `RUNNER_STATE_DIR` | `agent-runner-work` and `agent-review-work` under the temporary directory, and `.runner-state` in the work directory. Set dedicated persistent paths for the adapter. | Host administrator. |
 | `RUNNER_DRAIN_TIMEOUT_SECONDS` | 3600 seconds. | Host administrator. |
 | Host project policy | No project on a newly authenticated host. | Owner in Execution Hosts. |
@@ -254,7 +254,7 @@ override it with the absolute path `AGENT_STUDIO_LOCAL_STATE_ROOT`. Look up
 
 The SSH gate worker uses `RemoteGate:GateSlots` numbered file locks on the gate
 host. The default is one slot. Set both values on the dispatching API host, for
-example in its environment for kori-gate (24 cores, 48 GB Docker VM):
+example for a gate VM with 24 cores and 48 GB of memory:
 
 ```bash
 RemoteGate__GateSlots=3
@@ -263,7 +263,7 @@ RemoteGate__ProcessorCount=6
 
 Budget `GateSlots × ProcessorCount` below the host's online core count and
 leave cores and memory for Git transport, Docker, and the operating system.
-Three six-processor suites reserve up to 18 of KORI's 24 cores. Watch peak
+Three six-processor suites reserve up to 18 of the example VM's 24 cores. Watch peak
 memory per suite before raising the slot count. The remote worker warns at
 startup if the product exceeds online cores. Local gates use
 `LocalGate:GateSlots` (environment variable `LocalGate__GateSlots`), also
@@ -281,6 +281,12 @@ cache paths are separated by slot. Playwright uses its isolated workspace and
 dynamic ports, and the .NET test hosts use ephemeral loopback ports or in-memory
 servers. Avoid fixed listener ports in new gate tests.
 
+- Give the gate container higher CPU weight than the review containers on
+  a shared host and check the weights after recreating any container.
+  Review load can extend gate runs substantially (measured 21.10.2026:
+  2.5-hour gate runs before weighting, then Docker CPU shares set to
+  `4096` for the gate and `768` per review container, AGT-3242).
+
 ### Sharded suites and additional shard hosts (AGT-3232)
 
 The gate splits a declared `.NET` suite that opts in with a `shards` field
@@ -292,7 +298,7 @@ dispatching API host. Every value except `SshHost` defaults to the
 `RemoteGate` value:
 
 ```bash
-RemoteGate__ShardHosts__0__SshHost=agent-runner-01
+RemoteGate__ShardHosts__0__SshHost=example-runner
 RemoteGate__ShardHosts__0__GateSlots=1
 RemoteGate__ShardHosts__0__ProcessorCount=6
 ```
@@ -366,7 +372,7 @@ remote_gate_cache_pruned target=node-compile-cache path=/tmp/node-compile-cache 
 Angular CLI, Vite, ESLint and TypeScript enable Node's compile cache. Node keys
 each entry by the module file name and never evicts one, and every gate run
 loads `node_modules` from a fresh workspace path, so without the prune the
-cache grows by every run (51 GB on kori-gate on 16 November 2026).
+cache grows by every run (measured 16.11.2026: 51 GB on the gate host).
 
 A gate run that fails while the gate host's run directory or workspace root is
 below the critical disk threshold (8 GiB or 5 % free) reports
@@ -429,6 +435,29 @@ under this cause. Deploy the receiving API before the runner so the new outcome
 parks the card on its first refusal. Existing runners can keep sending their
 current outcomes.
 
+When the card's own branch carries an invalid `.agent-studio/project.yml` that
+is not a compatibility refusal, the coding claim does not report a runner
+environment failure (AGT-4822). Preparation of the card checkout returns
+`definition:invalid`; the runner then reads the definition at the tip of the
+card's integration branch (`refs/remotes/origin/<integration branch>`) and
+validates it against that commit's own files. If it is valid, the run is
+prepared with it and the agent starts. The round prompt opens with a
+`First: repair .agent-studio/project.yml` block that carries the card's issue
+text (`ProjectDefinitionIssueText.RefusalReason`). The run log line and, on the
+legacy API, a `diagnostic` runner event with code `card-definition-substituted`
+name the card SHA, the target ref and SHA, and the issues. If the target's
+definition is invalid too or cannot be read, the runner does not start the
+agent and sends `outcome: "card-definition-invalid"`. Its `detail` holds the
+card's issue text and why the target could not stand in. Both planes move a
+card still in `3-progress` to `5e-escalated` on this first release, with cause
+`card-definition-invalid` and recovery `send a continue round to this card`.
+The durable Task Server records `runner.card-definition.invalid` and an audit
+row of the same name. A repeat of the same fenced release returns the released
+lease without another transition. This outcome spends no runner
+infrastructure budget and never produces `runner-environment-broken`. Gates
+never use the target's definition and keep refusing an invalid one. Deploy the
+receiving API before the runner.
+
 Other release outcomes retain their existing handling. For infrastructure
 failures, `Detail` is an optional single-line diagnostic. The
 runner sends the error message plus `worktree=<path>` and `host=<runner host>`
@@ -463,9 +492,14 @@ operator can repair it before moving the card to Ready.
 
 ## Add a host
 
-Open **Workspace Settings > Execution Hosts > Add execution host**. The wizard introduced in
-AGT-1922 asks for a stable runner name such as `agent-runner-01` and an SSH
-target such as `runner@host.example.com`.
+For a central or LAN standalone Task Server, use **Environment > Add host**
+to [attach a coding role to an observed Linux machine](./setup/linux-runner-host.md#attach-coding-to-an-observed-linux-machine).
+The wizard stages the Owner-approved join on the target. The execution host
+list changes when the daemon registers.
+
+The local-profile wizard asks for a stable runner name such as
+`example-runner` and an SSH target such as `runner@host.example.com`.
+Finishing the checklist refreshes the registry.
 
 On Ubuntu, install the base tools and the agent host dependencies:
 
@@ -496,12 +530,12 @@ one feed alarm after more than one hour.
 
 The rollout targets are Codex CLI `0.172.0` and Claude Code `2.1.332`. Follow the [CLI rollout runbook](cli-rollout.md).
 
-1. On `agent-runner-01`, deploy the updated Task Server target and host
+1. On the central run host, deploy the updated Task Server target and host
    hardening assets, then use **Update CLIs**. The managed action drains both
    `agent-runner.service` and `agent-runner-review.service` before activating
    both CLIs and restarting the units. Active attempts finish during the drain.
-2. On KORI, build the pinned review image through the networked deploy for each
-   KORI review container. Drain its review claims (`studio-op host drain
+2. Build the pinned review image through the networked deploy for each
+   review container. Drain its review claims (`studio-op host drain
    <client-id>`) and wait until `studio-op host status <client-id>` reports
    `drained` before replacing the container; resume it with `studio-op host
    resume <client-id>` once the new container is verified. A drained container
@@ -585,7 +619,7 @@ of the release clears its pending retry. Deduplication remains process-local. Se
 `HostReleaseDrift:IntervalSeconds` to change the sweep period.
 
 Why this exists: on 15.09.2026 Stable and the Task Server ran v0.3.0 while
-agent-runner-01 still ran an agent-host release from 23.08. Remote review
+the central run host still ran an agent-host release from 23.08. Remote review
 aspects received no diff, every larger delivery drew a code-quality "no unified
 diff" concern, and the drift was found only by reading the host release symlink.
 On 9.11.2026 (AGT-3648 S4-F12) a review image built from develop of 5 November
@@ -633,7 +667,7 @@ each host and repository:
 
 ```bash
 install -d -m 700 ~/.ssh
-ssh-keygen -t ed25519 -f ~/.ssh/agent-studio-deploy -C 'agent-runner-01:agent-taskboard' -N ''
+ssh-keygen -t ed25519 -f ~/.ssh/agent-studio-deploy -C 'example-runner:agent-taskboard' -N ''
 cat ~/.ssh/agent-studio-deploy.pub
 ```
 
@@ -690,16 +724,16 @@ Register the host identity once and use its returned `id` as
 ```bash
 curl -sS -X POST https://tasks.example.com/api/clients/register \
   -H 'Content-Type: application/json' \
-  -d '{"displayName":"agent-runner-01","kind":"service"}'
+  -d '{"displayName":"example-runner","kind":"service"}'
 ```
 
 Write `/etc/agent-runner/runner.env` with at least:
 
 ```bash
 RUNNER_SERVER_URL=https://tasks.example.com
-RUNNER_ID=agent-runner-01
-RUNNER_NAME=agent-runner-01
-RUNNER_CLIENT_ID=agent-runner-01
+RUNNER_ID=example-runner
+RUNNER_NAME=example-runner
+RUNNER_CLIENT_ID=example-runner
 RUNNER_GIT_REMOTE=https://github.com/ORG/REPO.git
 RUNNER_GIT_PUSH_REMOTE=git@github-agent-studio:ORG/REPO.git
 # Seeds a newly registered host and remains the fallback for an older server.
@@ -721,7 +755,7 @@ Enable and verify the service:
 sudo systemctl enable --now agent-host
 sudo systemctl is-active agent-host
 sudo journalctl -u agent-host -n 100 --no-pager
-curl -sS https://tasks.example.com/api/clients/agent-runner-01
+curl -sS https://tasks.example.com/api/clients/example-runner
 ```
 
 The host card reports daemon state (`running`, `read-only`, or `stopped`), last
@@ -985,7 +1019,7 @@ route follow the
 [runner provenance and host handoff contract](../concepts/completion-review-and-remote-runner-stability.html#provenance).
 
 ```bash
-curl -sS -X POST https://tasks.example.com/api/clients/agent-runner-01/drain \
+curl -sS -X POST https://tasks.example.com/api/clients/example-runner/drain \
   -H 'X-Client-Id: local-default'
 ```
 
@@ -1066,7 +1100,7 @@ immediately. Retired roles are hidden by default. Use **Show retired** in the
 table summary to reveal them; historical attribution remains intact.
 
 ```bash
-curl -sS -X POST https://tasks.example.com/api/clients/agent-runner-01/retire \
+curl -sS -X POST https://tasks.example.com/api/clients/example-runner/retire \
   -H 'X-Client-Id: local-default'
 ```
 
@@ -1076,7 +1110,7 @@ Choose **Show retired**, then **Revive** on the role row. Start or re-register t
 afterward so `LastSeenAt`, daemon state, and the push probe become fresh again.
 
 ```bash
-curl -sS -X POST https://tasks.example.com/api/clients/agent-runner-01/revive \
+curl -sS -X POST https://tasks.example.com/api/clients/example-runner/revive \
   -H 'X-Client-Id: local-default'
 sudo systemctl restart agent-host
 ```
@@ -1102,7 +1136,7 @@ A client that has not been retired first is refused with `400 Bad Request`
 (`client-must-be-retired-before-delete`), not `409`.
 
 ```bash
-curl -sS -X DELETE https://tasks.example.com/api/clients/agent-runner-01/permanent \
+curl -sS -X DELETE https://tasks.example.com/api/clients/example-runner/permanent \
   -H 'X-Client-Id: local-default'
 ```
 

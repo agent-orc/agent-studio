@@ -80,9 +80,12 @@ built from it at once. Neither cache changes the shard files.
 Timeline ledger (`logs/timeline.jsonl`) and orchestrator journal reads
 (AGT-4796) keep the parsed rows and the byte position read so far in one
 in-memory cache for all logs, bounded by estimated bytes
-(`AppendOnlyLogCache:BudgetBytes`, default 32 MiB, estimated as twice the
-retained text plus a per-row overhead); least recently used logs are evicted
-and `0` disables the cache. A log whose files keep their length and write time
+(`AppendOnlyLogCache:BudgetBytes`, default 256 MiB since AGT-4821, estimated
+as twice the retained text plus a per-row overhead); least recently used logs
+are evicted, a log estimated above the budget is read without caching, and `0`
+disables the cache. Journal readers that show only recent entries read the
+newest 2 MiB (`OrchestratorLog.ReadLatest`) and fall back to the whole journal
+when that tail holds fewer entries than they need. A log whose files keep their length and write time
 is not read again. A log that only grew reads the appended bytes, after the
 last 64 bytes before the old position are compared. A shrunk, replaced, or
 same-length rewritten log is read again. The `BoundedFileRead.LedgerBytes`

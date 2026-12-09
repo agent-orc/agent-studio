@@ -5,6 +5,8 @@
   "summary": "Measured with the compiler, 58 of 59 backend areas form one cycle and 8 areas with 315,193 lines remain at 10 files. Recommend a layered split into 17 projects, cut bottom-up from Shared and a thin Host, that lowers the mean compiled backend lines per change by 36 %, paired with AGT-4750 test projects that follow the layers. Re-checked on develop bd7222515b on 8 December 2026: the plan is current.",
   "entrypoint": "index.html",
   "status": "decision-pending",
+  "kind": "plan",
+  "state": "proposed",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-07T23:58:34Z",

@@ -8,6 +8,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 stack="$repo_root/deploy/compose/monolith-networked"
 caddy_image="${CADDY_IMAGE:-caddy:2-alpine}"
+export STUDIO_IMAGE_PREFIX=registry.example/studio
 export STUDIO_API_DIGEST="$(openssl rand -hex 32)"
 export STUDIO_WEB_DIGEST="$(openssl rand -hex 32)"
 export STUDIO_EDGE_DIGEST="$(openssl rand -hex 32)"
@@ -126,6 +127,13 @@ for name, (caddyfile, allow_direct, public_edge, restart_policy) in expected.ite
     assert mounts(frontend)['/etc/caddy/Caddyfile'].endswith('/Caddyfile.frontend'), frontend['volumes']
     assert frontend['networks']['website']['ipv4_address'] == '172.30.83.3', frontend['networks']
     api = rendered['services']['api']
+    for service, repository, digest in (
+        ('api', 'agent-studio-api', 'STUDIO_API_DIGEST'),
+        ('frontend', 'agent-studio-web', 'STUDIO_WEB_DIGEST'),
+        ('operations-server', 'agent-operations-server', 'STUDIO_OPERATIONS_SERVER_DIGEST'),
+    ):
+        assert rendered['services'][service]['image'] == 'registry.example/studio/' + repository + '@sha256:' + env[digest]
+        assert rendered['services'][service]['pull_policy'] == 'never'
     key_file = os.path.join(work, name, 'stack', 'keys', 'secrets.kek')
     assert env['STUDIO_SECRETS_KEY_FILE'] == key_file, (name, env)
     assert os.stat(key_file).st_mode & 0o777 == 0o600, oct(os.stat(key_file).st_mode)
