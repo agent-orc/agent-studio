@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Text;
 
 using Xunit;
@@ -252,17 +253,17 @@ public class RecurringOutputPatternServiceTests : IDisposable
         var svc = new RecurringOutputPatternService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AnalysisReportParseStatus.Structured, parse.Status);
-        Assert.Equal(AnalysisReportSeverity.High, parse.Severity);
+        Assert.Equal(ReportParseStatus.Structured, parse.Status);
+        Assert.Equal(ReportSeverity.High, parse.Severity);
         Assert.Equal(0.85, parse.Confidence);
         Assert.Single(parse.Findings!);
         Assert.Equal("blocked-reason", parse.Findings![0].Topic);
         Assert.Single(parse.FollowUps!);
-        Assert.Equal(AnalysisReportFollowUpPriority.High, parse.FollowUps![0].Priority);
+        Assert.Equal(ReportFollowUpPriority.High, parse.FollowUps![0].Priority);
         Assert.Equal(AnalysisReportFollowUpRelatedTopic.DocsDrift, parse.FollowUps![0].RelatedTopic);
         // Constraint: agent-supplied targetState=2-ready is coerced to
         // 1-preparation. Producer must not bypass user review.
-        Assert.Equal(AnalysisReportFollowUpTargetStates.OnePreparation, parse.FollowUps![0].TargetState);
+        Assert.Equal(TaskStates.Preparation, parse.FollowUps![0].TargetState);
         Assert.Null(parse.ParseError);
     }
 
@@ -280,7 +281,7 @@ public class RecurringOutputPatternServiceTests : IDisposable
         var svc = new RecurringOutputPatternService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AnalysisReportParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
         Assert.Null(parse.ParseError);
         Assert.Equal("Recurring output pattern review", parse.Summary);
         Assert.Null(parse.Findings);
@@ -301,7 +302,7 @@ public class RecurringOutputPatternServiceTests : IDisposable
         var svc = new RecurringOutputPatternService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AnalysisReportParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
         Assert.False(string.IsNullOrWhiteSpace(parse.ParseError));
         Assert.Equal("Recurring output pattern review", parse.Summary);
     }
@@ -319,7 +320,7 @@ public class RecurringOutputPatternServiceTests : IDisposable
         var svc = new RecurringOutputPatternService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AnalysisReportParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
         Assert.Contains("severity", parse.ParseError, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -328,10 +329,10 @@ public class RecurringOutputPatternServiceTests : IDisposable
     {
         var svc = new RecurringOutputPatternService();
         var parse = svc.TryParseAgentResponse(null);
-        Assert.Equal(AnalysisReportParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
 
         parse = svc.TryParseAgentResponse("");
-        Assert.Equal(AnalysisReportParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
     }
 
     // ------------------------------------------------------------------
@@ -359,7 +360,7 @@ public class RecurringOutputPatternServiceTests : IDisposable
             reportId: "01HX0000000000000000000RPL",
             createdAt: new DateTime(2026, 5, 5, 12, 0, 0, DateTimeKind.Utc));
 
-        Assert.True(AnalysisReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal("recurring-output-pattern", report.Topic);
         Assert.Equal(AnalysisReportScopeKind.Project, report.Scope.Kind);
         Assert.Equal("agent-taskboard", report.Scope.Project);
@@ -399,8 +400,8 @@ public class RecurringOutputPatternServiceTests : IDisposable
             reportId: "01HX0000000000000000000RPM",
             createdAt: DateTime.UtcNow);
 
-        Assert.True(AnalysisReportValidator.TryValidate(report, out var error), error);
-        Assert.Equal(AnalysisReportSeverity.Info, report.Severity);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
+        Assert.Equal(ReportSeverity.Info, report.Severity);
         Assert.Empty(report.FollowUpTaskSuggestions);
         Assert.NotNull(report.Findings);
         Assert.Empty(report.Findings!);

@@ -46,13 +46,10 @@ public sealed partial class PromptLineEndingGuardTests
             ["backend/Features/Orchestrator/OrchestratorContextDigestService.cs"] = ["RenderDigest"],
             ["backend/Features/Orchestrator/OrchestratorTaskPromptContextComposer.cs"] = ["Compose"],
             ["backend/Features/Orchestrator/OrchestratorWorkbenchPromptContextComposer.cs"] = ["Compose"],
-            ["backend/Features/Drift/AdrCodeDriftAnalysisService.cs"] = ["RenderRefList", "RenderRecentTasks", "RenderReportPointers"],
-            ["backend/Features/Drift/DocsMarketingDriftAnalysisService.cs"] =
-                ["RenderRefList", "RenderQueueJobs", "RenderRecentTasks", "RenderMarketingDocs", "RenderReportPointers"],
-            ["backend/Features/Drift/SoftwareArchitectureDriftAnalysisService.cs"] =
-                ["RenderRefList", "RenderRecentTasks", "RenderReportPointers", "RenderArchitectureModel"],
-            ["backend/Features/Drift/SpecTaskDriftAnalysisService.cs"] =
-                ["RenderRefList", "RenderActiveJobs", "RenderJobRefs", "RenderDuplicates", "RenderReportPointers"],
+            ["backend/Features/Drift/DriftAnalysisService.cs"] = ["RenderRefList", "RenderTasks", "RenderReportPointers"],
+            ["backend/Features/Drift/DocsMarketingDriftAnalysisService.cs"] = ["RenderQueueJobs", "RenderMarketingDocs"],
+            ["backend/Features/Drift/SoftwareArchitectureDriftAnalysisService.cs"] = ["RenderArchitectureModel"],
+            ["backend/Features/Drift/SpecTaskDriftAnalysisService.cs"] = ["RenderActiveJobs", "RenderDuplicates"],
             ["backend/Features/Runtime/SkillReadinessService.cs"] = ["BuildFixTaskContent"],
             ["backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs"] = ["Generate", "AppendList"],
             ["backend/Features/Analysis/RoadmapAlignmentReviewService.cs"] =
