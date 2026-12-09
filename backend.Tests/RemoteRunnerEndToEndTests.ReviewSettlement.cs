@@ -231,9 +231,14 @@ public sealed partial class RemoteRunnerEndToEndTests
     }
 
     [Theory]
-    [InlineData("Monolith")]
-    [InlineData("Engine")]
-    public async Task Oversize_review_report_settles_as_infrastructure_and_accepts_cleanup(string mode)
+    [InlineData("Monolith", "toolchain", "ReviewReportOversize")]
+    [InlineData("Engine", "toolchain", "ReviewReportOversize")]
+    [InlineData("Monolith", "workspace", "ReviewReportOversize")]
+    [InlineData("Engine", "workspace", "ReviewReportOversize")]
+    [InlineData("Monolith", "verdict", "ToolUnavailable")]
+    [InlineData("Engine", "verdict", "ToolUnavailable")]
+    public async Task Oversize_review_report_settles_and_accepts_cleanup(
+        string mode, string oversizedField, string expectedClassification)
     {
         const string reviewer = "oversize-reviewer";
         const string instance = "oversize-reviewer:4243";
@@ -252,13 +257,32 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal("claimed", claim.Status);
         var attemptId = claim.Attempt!.AttemptId;
         var passing = PassingV1ReviewReport(claim, "oversize-report");
-        var request = passing with
+        var oversized = new string('x', RemoteReviewSettlementJournal.MaximumFileBytes);
+        var workspace = passing.Workspace with
         {
-            Environment = passing.Environment with
+            MergeBaseSha = new string('b', 40),
+            IntegrationTipSha = new string('c', 40),
+        };
+        var request = oversizedField switch
+        {
+            "workspace" => passing with
             {
-                Toolchain = new Dictionary<string, string>
+                Workspace = workspace with { TreeHash = oversized, IntegrationTipSha = oversized },
+            },
+            "verdict" => passing with
+            {
+                Workspace = workspace,
+                Outcome = "ReviewInfra",
+                FailureClassification = "ToolUnavailable",
+                Summary = "The declared review tool was unavailable.",
+                Verdicts = [new("build-tests", "concerns", "ToolUnavailable", oversized)],
+            },
+            _ => passing with
+            {
+                Workspace = workspace,
+                Environment = passing.Environment with
                 {
-                    ["inventory"] = new string('x', RemoteReviewSettlementJournal.MaximumFileBytes),
+                    Toolchain = new Dictionary<string, string> { ["inventory"] = oversized },
                 },
             },
         };
@@ -266,14 +290,14 @@ public sealed partial class RemoteRunnerEndToEndTests
         var response = await client.ReportReviewAsync(attemptId, request, CancellationToken.None);
 
         Assert.Equal("ReviewInfra", response.Outcome);
-        Assert.Equal("ReviewReportOversize", response.FailureClassification);
+        Assert.Equal(expectedClassification, response.FailureClassification);
         Assert.Equal(mode == "Monolith", response.RetryScheduled);
         if (mode == "Engine")
         {
             var store = services.GetRequiredService<MonolithOrchestrationStore>();
             var run = store.GetByIdempotencyKey($"review-report:{attemptId}:{request.IdempotencyKey}")!;
             Assert.True(store.GetOccurrence(run.RunId)!.Claimable);
-            Assert.Contains("ReviewReportOversize", run.PayloadJson, StringComparison.Ordinal);
+            Assert.Contains(expectedClassification, run.PayloadJson, StringComparison.Ordinal);
         }
         var attempt = services.GetRequiredService<AttemptAuthorityService>().GetReview(attemptId)!;
         Assert.Equal(ReviewTerminalOutcome.InfrastructureFailure, attempt.Outcome);
@@ -283,9 +307,19 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(RemoteReviewSettlementReadStatus.Ready, read.Status);
         Assert.Equal(response.Outcome, read.Entry!.Report.Outcome);
         Assert.Equal(response.FailureClassification, read.Entry.Report.FailureClassification);
+        Assert.Equal(passing.Workspace.ActualHead, read.Entry.Report.Workspace.ActualHead);
+        Assert.Equal(request.Workspace.MergeBaseSha, read.Entry.Report.Workspace.MergeBaseSha);
+        Assert.Equal(oversizedField == "workspace" ? "unknown" : request.Workspace.TreeHash,
+            read.Entry.Report.Workspace.TreeHash);
+        Assert.Equal(oversizedField == "workspace" ? null : request.Workspace.IntegrationTipSha,
+            read.Entry.Report.Workspace.IntegrationTipSha);
         Assert.Null(read.Entry.Delivery);
         Assert.Null(read.Entry.Continuation);
-        Assert.Empty(read.Entry.Report.Verdicts);
+        if (oversizedField == "verdict")
+            Assert.Contains("[truncated, original length", Assert.Single(read.Entry.Report.Verdicts).Summary,
+                StringComparison.Ordinal);
+        else
+            Assert.Empty(read.Entry.Report.Verdicts);
         Assert.InRange(new FileInfo(RemoteReviewSettlementJournal.PathFor(task.FolderPath, attemptId)).Length,
             1, RemoteReviewSettlementJournal.MaximumFileBytes);
 
@@ -293,7 +327,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(response.ReportId, replay.ReportId);
         Assert.Equal(response.ReportSha256, replay.ReportSha256);
         Assert.Equal(response.Outcome, replay.Outcome);
-        var changed = request with { Environment = passing.Environment };
+        var changed = request with { Workspace = request.Workspace with { WorkspaceIdentity = "different-workspace" } };
         var conflict = await Assert.ThrowsAsync<Runner::AgentRunner.TaskServerException>(() =>
             client.ReportReviewAsync(attemptId, changed, CancellationToken.None));
         Assert.Equal(409, conflict.StatusCode);
