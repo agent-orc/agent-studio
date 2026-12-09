@@ -1,7 +1,7 @@
 using System.Text.Json;
 using AgentStudio.Shared;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.Concept;
 
 public static class ConceptPromotionRecoveryStore
 {

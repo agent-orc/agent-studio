@@ -1,6 +1,6 @@
 using AgentStudio.Runner;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.Concept;
 
 /// <summary>
 /// The concept post-steps of a reviewed Remote delivery: Dossier placement,

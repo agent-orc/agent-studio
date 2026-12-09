@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.Concept;
 
 /// <summary>
 /// The declaration a concept run writes when its result is a small story:

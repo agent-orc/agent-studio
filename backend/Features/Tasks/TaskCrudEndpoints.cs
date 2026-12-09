@@ -523,7 +523,7 @@ public static class TaskCrudEndpoints
         group.MapGet("/{jobId}/promote-concept", (string jobId, string? project, string? watchPath,
             TaskScannerService scanner,
             AgentStudio.Registry.ProjectRegistry projects,
-            AgentStudio.Pipeline.ConceptPromotionService promotion) =>
+            AgentStudio.Concept.ConceptPromotionService promotion) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var info = scanner.FindJob(jobId, watchPath);
@@ -536,7 +536,7 @@ public static class TaskCrudEndpoints
                 ? Results.Conflict(new { error = read.Refusal, code = read.RefusalCode })
                 : Results.Ok(promotion.WithPromotedSlices(info, plan) with
                 {
-                    Recovery = AgentStudio.Pipeline.ConceptPromotionRecoveryStore.Read(info.FolderPath) is null
+                    Recovery = AgentStudio.Concept.ConceptPromotionRecoveryStore.Read(info.FolderPath) is null
                         ? null : promotion.GetRecovery(info),
                 });
         });
@@ -548,7 +548,7 @@ public static class TaskCrudEndpoints
             PromoteConceptRequest request,
             TaskScannerService scanner,
             AgentStudio.Registry.ProjectRegistry projects,
-            AgentStudio.Pipeline.ConceptPromotionService promotion) =>
+            AgentStudio.Concept.ConceptPromotionService promotion) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var info = scanner.FindJob(jobId, watchPath);

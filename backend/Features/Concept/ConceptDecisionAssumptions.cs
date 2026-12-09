@@ -1,7 +1,7 @@
 using System.Text.Json;
 using AngleSharp.Html.Parser;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.Concept;
 
 /// <summary>Reads Dossier option labels and recorded operator responses for promoted cards.</summary>
 public static class ConceptDecisionAssumptions

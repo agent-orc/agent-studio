@@ -52,16 +52,16 @@ public static class ReadOnlyContainmentPolicy
                 .ToList();
             var outside = normalized
                 .Where(path => !path.StartsWith(
-                    AgentStudio.Pipeline.ConceptWorkbenchContract.DossierPrefix,
+                    AgentStudio.Concept.ConceptWorkbenchContract.DossierPrefix,
                     StringComparison.OrdinalIgnoreCase))
                 .ToList();
             var topicRoots = normalized
                 .Where(path => path.StartsWith(
-                    AgentStudio.Pipeline.ConceptWorkbenchContract.DossierPrefix,
+                    AgentStudio.Concept.ConceptWorkbenchContract.DossierPrefix,
                     StringComparison.OrdinalIgnoreCase))
                 .Select(path =>
                 {
-                    var remainder = path[AgentStudio.Pipeline.ConceptWorkbenchContract.DossierPrefix.Length..];
+                    var remainder = path[AgentStudio.Concept.ConceptWorkbenchContract.DossierPrefix.Length..];
                     var slash = remainder.IndexOf('/');
                     return slash <= 0 ? path : remainder[..slash];
                 })

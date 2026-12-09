@@ -2675,7 +2675,7 @@ public sealed class TaskTransitionService
         });
         // Promotion is its own action and records the promotion step itself.
         // Only an acceptance with no promoted slice marks the step skipped.
-        if (!AgentStudio.Pipeline.ConceptPromotionService.HasPromotedSlices(folder, _logger))
+        if (!AgentStudio.Concept.ConceptPromotionService.HasPromotedSlices(folder, _logger))
         {
             _pipelineLog?.RecordStep(folder, new PipelineStepExecution
             {
@@ -2698,7 +2698,7 @@ public sealed class TaskTransitionService
         {
             try
             {
-                _services?.GetService<AgentStudio.Pipeline.ConceptPromotionService>()
+                _services?.GetService<AgentStudio.Concept.ConceptPromotionService>()
                     ?.MarkDossierAccepted(moved ?? original, plan);
             }
             catch (Exception ex)

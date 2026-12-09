@@ -4,7 +4,7 @@ using System.Text;
 using AgentStudio.Git;
 using AgentStudio.Shared;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.Concept;
 
 /// <summary>
 /// Creates coding cards from the implementation proposals embedded in a

@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.Concept;
 
 /// <summary>
 /// Card-cutting policy for approved Dossier recommendations. One descriptor

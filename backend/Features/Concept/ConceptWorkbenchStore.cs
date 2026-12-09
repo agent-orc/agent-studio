@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.Concept;
 
 public sealed record ConceptWorkbenchRecord
 {

@@ -15,6 +15,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Using Include="AgentStudio.Concept" />
     <Using Include="AgentStudio.TaskServer.Contracts.RunnerWire" />
   </ItemGroup>
 

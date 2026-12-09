@@ -1,4 +1,4 @@
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.Concept;
 
 /// <summary>
 /// A checkout-shaped copy of one concept Dossier's contract files

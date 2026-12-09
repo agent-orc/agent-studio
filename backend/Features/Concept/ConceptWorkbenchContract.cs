@@ -3,7 +3,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.Concept;
 
 public sealed record ConceptWorkbenchReview(
     bool IsComplete,

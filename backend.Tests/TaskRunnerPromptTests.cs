@@ -950,10 +950,10 @@ public class TaskRunnerPromptTests
     {
         var framing = Prompts().RenderModeFraming("concept", allowWebAccess: false);
 
-        Assert.Equal(5, AgentStudio.Pipeline.ConceptSmallStoryContract.MaxCards);
+        Assert.Equal(5, AgentStudio.Concept.ConceptSmallStoryContract.MaxCards);
         Assert.Contains("single UI wish that needs at most five cards and has no open decision", framing);
-        Assert.Contains(AgentStudio.Pipeline.ConceptSmallStoryContract.DeclarationRelativePath, framing);
-        Assert.Contains($"records \"{AgentStudio.Pipeline.ConceptSmallStoryContract.Reason}\"", framing);
+        Assert.Contains(AgentStudio.Concept.ConceptSmallStoryContract.DeclarationRelativePath, framing);
+        Assert.Contains($"records \"{AgentStudio.Concept.ConceptSmallStoryContract.Reason}\"", framing);
         Assert.Contains("creates the cards as children of this card", framing);
         Assert.Contains("create no `docs/` directory", framing);
     }
