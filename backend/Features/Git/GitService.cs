@@ -3600,6 +3600,10 @@ public partial class GitService : IApiBudgetedCache
             _logger.LogInformation("Auto-push did not find origin/{Branch} before pushing {Sha}: {Error}", targetBranch, sha, remoteErr.Trim());
         }
 
+        if (targetBranch is ("develop" or "main") && PlatformPublicationRepository(root) is not null)
+            return Task.FromResult(new GitPushResult(false, sha, "platform-push-required",
+                "Protected branches require gated platform publication."));
+
         var lineageFailure = ValidateDirectMainAdvance(root, sha, targetBranch, ct);
         if (lineageFailure is not null)
             return Task.FromResult(lineageFailure);
@@ -3765,7 +3769,10 @@ public partial class GitService : IApiBudgetedCache
         CancellationToken ct = default,
         string? approvedSha = null,
         string? expectedOrigin = null,
-        string? candidateParent = null)
+        string? candidateParent = null,
+        string? deliveryTaskKey = null,
+        string? deliveryWatchPath = null,
+        string? deliveryAttempt = null)
     {
         if (ct.IsCancellationRequested)
             return Task.FromResult(new GitPushResult(false, string.Empty, "cancelled", "Push cancelled."));
@@ -3871,8 +3878,10 @@ public partial class GitService : IApiBudgetedCache
 
         // An explicit lease is a compare-and-swap on the target used by the receipt.
         // An ancestry check above ensures this remains a fast-forward.
-        var (pushOut, pushErr, pushCode) = RunGitArgs(
-            repoRoot, ct, "push", $"--force-with-lease={refName}:{target}", "origin", $"{sha}:{refName}");
+        var (pushOut, pushErr, pushCode) = PushGatedIntegration(
+            repoRoot, branch, target, sha, ct, !string.IsNullOrWhiteSpace(approvedSha), () => deliveryTaskKey is null
+                ? []
+                : [new GatedDeliveryRange(sha, deliveryTaskKey, deliveryWatchPath, deliveryAttempt)]);
         if (pushCode == 0)
         {
             // A push by object ID does not advance origin/<branch> in every Git
@@ -3898,12 +3907,17 @@ public partial class GitService : IApiBudgetedCache
             return Task.FromResult(new GitPushResult(false, sha, "cancelled", pushErr.Trim()));
 
         var err = string.IsNullOrWhiteSpace(pushErr) ? pushOut.Trim() : pushErr.Trim();
-        var status = err.Contains("non-fast-forward", StringComparison.OrdinalIgnoreCase)
-            || err.Contains("stale info", StringComparison.OrdinalIgnoreCase)
-            || err.Contains("fetch first", StringComparison.OrdinalIgnoreCase)
-            || err.Contains("rejected", StringComparison.OrdinalIgnoreCase)
+        var status = pushCode switch
+        {
+            42 => "ci-review-required",
+            43 => "platform-push-required",
+            _ => err.Contains("non-fast-forward", StringComparison.OrdinalIgnoreCase)
+                || err.Contains("stale info", StringComparison.OrdinalIgnoreCase)
+                || err.Contains("fetch first", StringComparison.OrdinalIgnoreCase)
+                || err.Contains("rejected", StringComparison.OrdinalIgnoreCase)
                 ? "remote-rejected"
-                : "failed";
+                : "failed",
+        };
         if (candidateParent is not null && status == "remote-rejected")
         {
             var (_, _, refreshed) = RunGitArgs(repoRoot, ct, "fetch", "origin", branch);
@@ -3929,25 +3943,6 @@ public partial class GitService : IApiBudgetedCache
                 RuntimeCompatibilityReceipt = receipt,
             });
         }
-    }
-
-    private bool RecordPushedIntegrationTip(string repoRoot, string branch, string pushedSha)
-    {
-        var trackingRef = $"refs/remotes/origin/{branch}";
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            var current = GetRefShaFresh(repoRoot, trackingRef);
-            if (string.Equals(current, pushedSha, StringComparison.OrdinalIgnoreCase)
-                || current is not null && IsAncestor(repoRoot, pushedSha, current))
-                return true;
-            var (_, _, code) = RunGitArgs(repoRoot, "update-ref", trackingRef, pushedSha, current ?? string.Empty);
-            if (code == 0)
-            {
-                GetRefShaFresh(repoRoot, trackingRef);
-                return true;
-            }
-        }
-        return false;
     }
 
     /// <summary>
@@ -4961,11 +4956,11 @@ public partial class GitService : IApiBudgetedCache
     public string? GetRootCommit(string repoRoot, string commitSha)
     {
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)
-            || !AgentStudio.Pipeline.ReviewSubjectStore.IsValidResultSha(commitSha)) return null;
+            || !AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(commitSha)) return null;
         var (output, _, code) = RunGitArgs(repoRoot, "rev-list", "--max-parents=0", commitSha);
         if (code != 0) return null;
         var roots = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-        return roots.Length == 1 && AgentStudio.Pipeline.ReviewSubjectStore.IsValidResultSha(roots[0]) ? roots[0] : null;
+        return roots.Length == 1 && AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(roots[0]) ? roots[0] : null;
     }
 
     /// <summary>
@@ -7344,7 +7339,8 @@ public partial class GitService : IApiBudgetedCache
     /// <summary>Publish only the tested batch SHA with an exact remote pre-tip lease.</summary>
     public GitPushResult PublishBatchCandidate(
         string repoRoot, string integrationBranch, string preTipSha,
-        string testedCandidateSha, CancellationToken ct, Func<bool>? mutationFenceCurrent = null)
+        string testedCandidateSha, CancellationToken ct, Func<bool>? mutationFenceCurrent = null,
+        Func<IReadOnlyList<GatedDeliveryRange>>? deliveries = null)
     {
         if (!IsLikelyBranchName(integrationBranch)
             || !ReviewSubjectStore.IsValidResultSha(preTipSha)
@@ -7368,15 +7364,19 @@ public partial class GitService : IApiBudgetedCache
         if (mutationFenceCurrent is not null && !mutationFenceCurrent())
             return new GitPushResult(false, testedCandidateSha, "lease-lost",
                 "Publication lease expired before the remote mutation.");
-        var refName = $"refs/heads/{integrationBranch}";
         // The candidate is a fast-forward of preTipSha. An explicit expected
         // ref turns this into a remote compare-and-swap even against writers
         // outside the shared ref lease.
-        var (_, pushError, pushCode) = RunGitArgs(repoRoot, ct,
-            "push", $"--force-with-lease={refName}:{preTipSha}", "origin",
-            $"{testedCandidateSha}:{refName}");
+        var (_, pushError, pushCode) = PushGatedIntegration(repoRoot, integrationBranch, preTipSha,
+            testedCandidateSha, ct, hasGateSubject: true, deliveries ?? (() => []), mutationFenceCurrent);
         if (pushCode != 0)
-            return new GitPushResult(false, testedCandidateSha, "stale-base", pushError.Trim());
+            return new GitPushResult(false, testedCandidateSha, pushCode switch
+            {
+                42 => "ci-review-required",
+                43 => "platform-push-required",
+                44 => "lease-lost",
+                _ => "stale-base",
+            }, pushError.Trim());
         var (after, verifyError, verifyCode) = RunGitArgs(
             repoRoot, ct, "ls-remote", "--heads", "origin", integrationBranch);
         var remoteAfter = verifyCode == 0 ? after.Split('\t')[0].Trim() : null;

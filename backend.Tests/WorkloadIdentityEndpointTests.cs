@@ -1,3 +1,5 @@
+extern alias Runner;
+
 using AgentStudio.Secrets;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
@@ -8,6 +10,7 @@ using AgentStudio.Deploy;
 using AgentStudio.Projects;
 using AgentStudio.Security;
 using AgentStudio.Shared;
+using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -161,6 +164,108 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Deploy_ssh_certificate_refuses_unauthenticated_and_foreign_leases()
+    {
+        using var factory = Factory();
+        using var client = Client(factory);
+        var (host, bearer) = Enroll(factory, "deploy-host", [RunnerScopes.Deploy]);
+        var (_, other) = Enroll(factory, "different-host", [RunnerScopes.Deploy]);
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var job = new DeployJob("ssh-job", Project, "prod", host, "artifact", "ssh-v2", "fixture", null,
+            [], 0, null, "claimed", now, now, Guid.NewGuid().ToString("N"), EnvironmentKind: "production");
+        var directory = Directory.CreateDirectory(Path.Combine(Workspace, "deployments"));
+        File.WriteAllText(Path.Combine(directory.FullName, $"{Project}.json"),
+            JsonSerializer.Serialize(new { jobs = new[] { job } }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+
+        foreach (var (credential, status, code) in new[]
+        {
+            ((string?)null, HttpStatusCode.Unauthorized, "runner-authentication-required"),
+            (other, HttpStatusCode.Forbidden, "workload-identity-denied"),
+            (bearer, HttpStatusCode.Forbidden, "production-approval-required")
+        })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/runner/workload-identity/ssh-certificate")
+            {
+                Content = JsonContent.Create(new { project = Project, jobId = job.Id, job.LeaseToken, publicKey = "fixture" })
+            };
+            if (credential is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+            using var response = await client.SendAsync(request);
+            Assert.Equal(status, response.StatusCode);
+            using var body = await response.Content.ReadFromJsonAsync<JsonDocument>();
+            Assert.Equal(code, body!.RootElement.GetProperty("error").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task Deploy_ssh_certificate_uses_the_configured_login_and_audits_the_signature()
+    {
+        var ca = Path.Combine(_root, "ssh-ca");
+        var userKey = Path.Combine(_root, "job-key");
+        var hostKey = Path.Combine(_root, "host-key");
+        var tokenFile = Path.Combine(_root, "operations-token");
+        Directory.CreateDirectory(_root);
+        foreach (var path in new[] { ca, userKey, hostKey })
+        {
+            var result = await Runner::AgentRunner.ProcessRunner.RunAsync(
+                "ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", path]);
+            Assert.Equal(0, result.ExitCode);
+        }
+        File.WriteAllText(tokenFile, Guid.NewGuid().ToString("N"));
+        using var factory = Factory(ssh: new Dictionary<string, string?>
+        {
+            ["HostCertificates:CaPrivateKeyFile"] = ca,
+            ["HostCertificates:StateDirectory"] = Path.Combine(_root, "ssh-state"),
+            ["Operations:ServiceTokenFile"] = tokenFile,
+            ["Operations:Url"] = "https://operations.example.test",
+            ["DeploySsh:Targets:deploy-host:CredentialMode"] = "certificate",
+            ["DeploySsh:Targets:deploy-host:Login"] = "deploy-fixture",
+            ["DeploySsh:Targets:deploy-host:HostPublicKey"] = File.ReadAllText(hostKey + ".pub"),
+        });
+        using var client = Client(factory);
+        var (_, bearer) = Enroll(factory, "deploy-host", [RunnerScopes.Deploy]);
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var job = new DeployJob("ssh-job", Project, "stage", "deploy-host", "artifact", "ssh-v2", "fixture", null,
+            [], 0, null, "claimed", now, now, Guid.NewGuid().ToString("N"), EnvironmentKind: "stage")
+        {
+            SshCredentialMode = "certificate",
+            SshSteps = [new ProjectDeployStep("container", "app", "deploy-host", null, null, null, [], ["staging"])],
+        };
+        var directory = Directory.CreateDirectory(Path.Combine(Workspace, "deployments"));
+        File.WriteAllText(Path.Combine(directory.FullName, $"{Project}.json"),
+            JsonSerializer.Serialize(new { jobs = new[] { job } }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        var request = new SshDeployCertificateRequest(Project, job.Id, job.LeaseToken, File.ReadAllText(userKey + ".pub"));
+        using var response = await client.PostAsJsonAsync(SshDeployCredentials.IssuePath, request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        var issued = (await response.Content.ReadFromJsonAsync<SshDeployCertificate>())!;
+        Assert.Equal("deploy-fixture", issued.Login);
+        Assert.Equal("deploy-host", issued.Address);
+        Assert.StartsWith($"deploy:{job.Id}:", issued.KeyId);
+        Assert.Equal(_clock.GetUtcNow().AddMinutes(5), issued.ExpiresAt);
+        Assert.True(issued.TrustHostCertificate);
+        Assert.StartsWith("ssh-ed25519 ", issued.HostTrustKey);
+
+        var audit = factory.Services.GetRequiredService<ControlPlaneAuditLog>();
+        var entry = Assert.Single(audit.Read(1, 100), item => item.Operation == "deploy-ssh-certificate-issue");
+        Assert.Equal("issued", entry.Outcome);
+        var details = entry.Details!.Value;
+        Assert.Equal(job.Id, details.GetProperty("jobId").GetString());
+        Assert.Equal(issued.Login, details.GetProperty("principal").GetString());
+        Assert.Equal(issued.KeyId, details.GetProperty("keyId").GetString());
+        Assert.Equal(issued.ExpiresAt, details.GetProperty("expiresAt").GetDateTimeOffset());
+        Assert.True(audit.VerifyChain().Ok);
+        Assert.False(entry.Raw.Contains(issued.Certificate.Trim(), StringComparison.Ordinal));
+        Assert.False(entry.Raw.Contains(job.LeaseToken!, StringComparison.Ordinal));
+
+        _clock.Advance(ProjectEnvironmentService.LeaseDuration);
+        using var expired = await client.PostAsJsonAsync(SshDeployCredentials.IssuePath, request);
+        Assert.Equal(HttpStatusCode.Forbidden, expired.StatusCode);
+        using var error = await expired.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.Equal("workload-lease-invalid", error!.RootElement.GetProperty("error").GetString());
+    }
+
+    [Fact]
     public async Task Discovery_rotation_and_restart_publish_public_keys_only()
     {
         string bearer;
@@ -246,7 +351,7 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
     }
 
     private WebApplicationFactory<Program> Factory(string? publicHost = null, string? keyFile = null,
-        string? installationId = "fixture", string? auditPath = null)
+        string? installationId = "fixture", string? auditPath = null, Dictionary<string, string?>? ssh = null)
         => new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
@@ -265,6 +370,7 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
                 [$"WorkloadIdentity:Targets:{Target}:Audiences:0"] = Audience,
                 ["WorkloadIdentity:Targets:other:Audiences:0"] = "urn:fixture:other"
             }));
+            if (ssh is not null) builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(ssh));
             if (Directory.Exists(ProjectPath))
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
@@ -275,6 +381,8 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
                 }));
             builder.ConfigureTestServices(services =>
             {
+                if (ssh is not null)
+                    services.AddHttpClient("operations-server").ConfigurePrimaryHttpMessageHandler(() => new RevocationReceiver());
                 TestHostFactory.RemoveBackgroundHostedServices(services);
                 services.RemoveAll<AccessSecurityStore>();
                 services.AddSingleton(provider => LowCostPasswordHashes.Store(provider));
@@ -294,6 +402,12 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
                 }
             });
         });
+
+    private sealed class RevocationReceiver : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+    }
 
     private void SeedCard()
     {

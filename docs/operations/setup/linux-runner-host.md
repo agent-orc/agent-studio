@@ -2701,13 +2701,14 @@ admission still uses its own registered repository preflight.
 
 The following token and deploy-key procedures apply to local-profile legacy Git.
 
-The coding runner must be able to publish ordinary source changes and changes
-under `.github/workflows`. Use one of these exact permission sets:
+The coding runner publishes ordinary source changes. Workflow deliveries use
+the [protected publication and retained result procedure](github-app.md#protected-repository-publication-sm-10).
+Use one of these permission sets for the ordinary credential:
 
 | Token type | Repository selection | Required permissions |
 |---|---|---|
-| Fine-grained personal access token, preferred | Resource owner: the organization that owns the repository, or the personal account for a personally owned repository. Select only repositories assigned to this runner. | Repository permissions: **Contents: Read and write** and **Workflows: Read and write**. Metadata read access is added by GitHub. |
-| Personal access token (classic), compatibility fallback | The token follows all repository access of its user. Use only when organization policy or a fine-grained-token limitation requires it. | Scopes: **`repo`** and **`workflow`**. For a public-only repository, `public_repo` plus `workflow` is sufficient, but the runner baseline uses `repo` because private repositories are supported. |
+| Fine-grained personal access token, preferred | Resource owner: the organization that owns the repository, or the personal account for a personally owned repository. Select only repositories assigned to this runner. | Repository permissions: **Contents: Read and write**. GitHub adds Metadata read access. |
+| Personal access token (classic), compatibility fallback | The token follows all repository access of its user. Use only when organization policy or a fine-grained-token limitation requires it. | Scope **`repo`** for a private repository or **`public_repo`** for public-only access. |
 
 PATs are always tied to the user that creates them. A personal token is not an
 organization identity. For an organization repository, prefer a dedicated
@@ -2770,8 +2771,8 @@ the issuer does not supply it. Rotate before a known expiry:
    unset runner_repo_slug runner_repo_path
    ```
 
-3. Re-run both `git ls-remote` checks, restart `agent-host.service`, and confirm
-   `Fallback repo: ok` plus `Fallback workflow: ok` in
+3. Re-run both `git ls-remote` checks and restart `agent-host.service`.
+   Confirm `Fallback repo: ok` and the contents-only workflow status in
    **Workspace Settings -> Execution Hosts**.
 4. Revoke the old token only after every assigned repository and runner is
    green and all deploy keys created with that token have been checked.
@@ -2966,12 +2967,12 @@ The runner publishes one of three statuses:
   depend on their own repository delivery preflight.
 
 Execution Hosts shows separate **Fallback repo** and **Fallback workflow**
-badges without presenting either as fleet-wide delivery truth. A missing
-workflow permission links back to this section. The same error classifier also
-recognizes GitHub's first real workflow rejection; if salvage fails, its
-`worktree-blocked` message includes the exact permission checklist and this
-documentation path. Restore or rotate credentials and restart the unit; the
-next startup probe replaces the fallback status.
+badges for the fallback repository. Contents-only is the expected status
+for managed repositories. The same classifier recognizes a workflow rejection
+when publishing retained work. Its `worktree-blocked` message directs the
+operator to the [reviewed publication procedure](github-app.md#recover-a-retained-remote-workflow-result).
+Restarting the unit after an ordinary credential rotation refreshes the
+fallback status.
 
 ### Remote completion protocol
 

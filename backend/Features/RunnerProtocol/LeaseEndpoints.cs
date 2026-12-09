@@ -30,7 +30,7 @@ namespace AgentStudio.RunnerProtocol;
 /// guard until the runner split (ADR-0059) cuts over.
 /// </para>
 /// </summary>
-public static class LeaseEndpoints
+public static partial class LeaseEndpoints
 {
     internal static readonly SemaphoreSlim ClaimGate = new(1, 1);
 
@@ -2236,6 +2236,9 @@ public static class LeaseEndpoints
                 title: "Status command receipt persistence failed",
                 detail: $"The card counters for run {attemptId} could not be saved. Retry completion.");
 
+            var abandonmentReceipt = MonolithTransitionAdapter.AbandonsCodingCompletion(task.State)
+                ? AttemptAuthorityService.BacklogCompletionReceipt(req.TaskKey, attemptId)
+                : null;
             var settled = authority.SettleRun(new SettleRunAttemptRequest
             {
                 Write = new AttemptWriteReference(
@@ -2261,7 +2264,7 @@ public static class LeaseEndpoints
                     preparationHolds.Record(task, CodingPreparationHolds.Host(leasedRun?.Lease?.HostId, req.RunnerId),
                         attemptId, req.Reason!, mutations.ReadStashedPendingIntent(task.FolderPath));
                 return true;
-            });
+            }, abandonmentReceipt);
             if (settled.Status == AttemptWriteStatus.ReceiptPersistenceFailed)
                 return ReceiptPersistenceFailure();
             if (!settled.Accepted)
@@ -2292,6 +2295,14 @@ public static class LeaseEndpoints
                         req.TaskKey, reportedOutcome, task.State, recovered.Message,
                         RunAttemptId: attemptId,
                         FailureClassification: AttemptWriteStatus.InvalidState.ToString()));
+            }
+            if (abandonmentReceipt is not null)
+            {
+                var abandoned = authority.AbandonSettledCodingCompletion(attemptId);
+                return abandoned is not null ? Results.Ok(abandoned)
+                    : Results.Conflict(new RemoteRunCompletionResponse(
+                        req.TaskKey, reportedOutcome, task.State, "The coding attempt is no longer current.",
+                        RunAttemptId: attemptId, FailureClassification: AttemptWriteStatus.Superseded.ToString()));
             }
 
             IResult Acknowledge(RemoteRunCompletionResponse response)
@@ -2656,16 +2667,16 @@ public static class LeaseEndpoints
                 // either side of a rename or a deleted path, never reaches review.
                 if (unverifiedDelivery is null && !string.IsNullOrWhiteSpace(repoRoot)
                     && !string.IsNullOrWhiteSpace(resultSha)
-                    && context.RequestServices.GetService<AgentStudio.Pipeline.SteeringDeliveryScope>() is { } steeringScope
+                    && context.RequestServices.GetService<AgentStudio.Integration.SteeringDeliveryScope>() is { } steeringScope
                     && steeringScope.RefuseBeforeReview(task, repoRoot,
                         ReviewSubjectStore.IsValidResultSha(deliveryRange?.MergeBaseSha)
                             ? deliveryRange!.MergeBaseSha!
                             : "refs/remotes/origin/" + TaskIntegrationBranch.Name(deliveryRange?.IntegrationBranch ?? req.IntegrationBranch),
                         resultSha) is { } steeringRefusal)
                 {
-                    unverifiedDelivery = AgentStudio.Pipeline.SteeringDeliveryScope.ParkPrefix + steeringRefusal;
+                    unverifiedDelivery = AgentStudio.Integration.SteeringDeliveryScope.ParkPrefix + steeringRefusal;
                     targetState = TaskStates.Escalated;
-                    mutations.AddJobTag(task.Id, AgentStudio.Pipeline.SteeringDeliveryScope.RefusedTag, task.WatchPath);
+                    mutations.AddJobTag(task.Id, AgentStudio.Integration.SteeringDeliveryScope.RefusedTag, task.WatchPath);
                 }
             }
 
@@ -4359,61 +4370,5 @@ public static class LeaseEndpoints
     private static bool IsSha256(string? value)
         => value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
-    private static (string Category, string Reason) RemoteEscalation(
-        string outcome,
-        string? reportedReason,
-        string? needsInputMessage,
-        IReadOnlyList<string>? gateItems,
-        RunSalvageReference? salvage = null,
-        int automaticContinuationRoundsUsed = 0)
-    {
-        var reason = CredentialRedactor.Redact(reportedReason)
-            .Replace('\r', ' ')
-            .Replace('\n', ' ')
-            .Trim();
-        if ((gateItems ?? []).Any(item =>
-                item.TrimStart().StartsWith(
-                    HumanReviewEscalationCategories.WorktreeBlocked + ":",
-                    StringComparison.OrdinalIgnoreCase)))
-        {
-            return (
-                HumanReviewEscalationCategories.WorktreeBlocked,
-                reason.Length == 0
-                    ? "The remote runner retained an unsecured worktree because its salvage fence could not be published."
-                    : reason);
-        }
-        return outcome switch
-        {
-            "blocked" when reason.StartsWith(
-                "Remote environment preparation failed after ",
-                StringComparison.OrdinalIgnoreCase)
-                => (
-                    HumanReviewEscalationCategories.RemoteEnvironmentPreparation,
-                    reason),
-            "blocked" => (
-                HumanReviewEscalationCategories.AgentBlocked,
-                reason.Length == 0
-                    ? "The remote agent reported that it could not continue."
-                    : $"The remote agent reported a blocker: {reason}"),
-            "needsinput" => (
-                HumanReviewEscalationCategories.NeedsHumanInput,
-                FirstNonEmptyLine(needsInputMessage) is { } question
-                    ? question
-                    : reason.Length == 0
-                    ? "The remote agent requires operator input before it can continue."
-                    : $"The remote agent requires operator input: {reason}"),
-            // A parked non-terminal outcome names its salvage and the automatic
-            // rounds already spent, so the manual recovery path needs no journal
-            // reading (AGT-2861).
-            _ => (
-                HumanReviewEscalationCategories.RemoteOutcomeUnknown,
-                MonolithTransitionAdapter.RunTimeoutSalvageContinuationPolicyComposeEscalationReason(
-                    reason, salvage, automaticContinuationRoundsUsed)),
-        };
-    }
 
-    private static string? FirstNonEmptyLine(string? text)
-        => text?.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => line.Trim())
-            .FirstOrDefault(line => line.Length > 0);
 }

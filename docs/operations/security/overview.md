@@ -1567,10 +1567,10 @@ agent, operation, and digest; a mismatch emits
 spool and replay path.
 
 For a command outside this catalogue, an operator session with a covering
-host grant may request a user certificate at
+host grant may request an operations user certificate at
 `POST /api/hosts/{id}/certificates`. Studio's CA private key is mounted from a
-host secret outside the API data directory. It signs only `agent-operations`
-certificates with a fixed forced command, no extensions, and a validity
+host secret outside the API data directory. Operations certificates have the
+sole principal `agent-operations`, a fixed forced command, no extensions, and a validity
 interval ending 59 minutes after issue. The forced command accepts only the
 exact commands listed in `deploy/agent-host/agent-operations-command`.
 `POST /api/hosts/{id}/certificates/{certificateId}/revoke` builds an OpenSSH
@@ -1674,7 +1674,7 @@ decide the route family; the binding decides which work inside it.
 
 Security-model Dossier SM-11 implements decision SM-D6 option H2 (one host,
 separate users, per-attempt containers) and SM-D10 option A (no workflow
-permission on attempt tokens). The executor code is in
+permission by default on attempt tokens). The executor code is in
 [`runner/WorkContainers/`](../../../runner/WorkContainers/); the host setup is in
 the [work-container section of the Linux runner guide](../setup/linux-runner-host.md#per-attempt-containment-by-default-sm-11).
 
@@ -2024,6 +2024,43 @@ Known credential shapes and named authorization, cookie, and password fields
 are redacted from Runner log ingestion. Production exceptions omit stack
 traces. Plaintext session, enrollment, and Runner secrets are never persisted
 and are returned only by their creation response.
+
+## Protected publication and continuous security checks (SM-10)
+
+SM-D3 option A keeps protected publication with the platform. Active GitHub
+rules split universal integrity checks from the platform App exception.
+`develop` and `main` reject deletion and non-fast-forward changes for every
+identity. Release tags are immutable. Only the dedicated platform App creates
+or advances a protected branch or creates a release tag. The integration
+publisher requires a gated candidate for `develop`. The promotion train
+requires full gate evidence on the commit already on `develop`, then signs
+and publishes `main` and the tags as one transaction. The Release workflow
+verifies the version tag against the platform's public signing allowlist.
+See the [GitHub App setup](../setup/github-app.md#protected-repository-publication-sm-10)
+and [promotion procedure](../develop-main-promotion.md#release-git-authority).
+
+SM-D10 option A gives regular repository tokens only Contents and Metadata.
+A delivery that changed workflow history needs the `changing-ci` card tag
+and a human SSH signature over the repository, ref transition and exact
+attempt. Verified transactions receive a dedicated one-repository token with
+Workflows write for the push. The transport revokes it on exit. Changed
+attempts or candidate ranges need new review. A retained fenced runner
+result uses a separately signed, create-only publication of its result and
+salvage refs. Integration still requires its own gate and approval.
+Promotion relies on review at protected `develop` and requests Workflows write
+only when the range from the current `main` tip to the gated candidate touches
+workflow history. The atomic push checks that `main` still has that tip.
+
+The release and nightly posture workflow checks full commit pins for external
+actions and reusable workflows, SHA-256 pins for container jobs and Dockerfile
+bases, active repository rules and bypass lists, HTTPS headers and certificate
+trust and expiry, and the declared route permission inventory. Refresh nearby
+pins with `python3 scripts/security/refresh-pins.py --write` and review the
+diff as a CI change. The Compose edge's Caddy version changes through its
+pinned image reference. Release checks preserve each status with the exact
+commit and publish to Quality Studio through its SARIF sensor. A missing
+check or unconfirmed Quality Studio import fails publication. See the
+[website setup](../setup/studio-website.md#release-security-posture-in-quality-studio).
 
 ## Repository hygiene (Quality Studio sensors)
 
@@ -2452,3 +2489,37 @@ on Studio. The JWKS lists the public RSA verification parameters and key IDs.
 The next signing key becomes available in the JWKS at least 24 hours before
 activation. Studio retains the old public key through the latest expiry
 recorded before rotation. See the [issuer setup](../setup/networked-deploy.md#workload-identity-issuer).
+
+### SSH deploy certificates (WI-5)
+
+An SSH target can use `certificate` or `stored-key` in the installation's
+deploy target settings. The latter is the long-lived default for existing
+targets. In certificate mode, a claimed deploy job holds one ephemeral
+Ed25519 private key in a private temporary directory. Studio signs the
+public key with the host CA after the WI-2 checks for Runner scope, project,
+live lease, matching host and recorded production approval. The configured
+deploy login is the sole principal. The certificate has no extensions and
+expires five minutes after issuance. Its key ID contains the job ID and a
+unique certificate ID. The runner refreshes the certificate when a new
+connection needs more time and deletes the job's key directory on exit.
+OpenSSH reads the ephemeral identity with agent use and ambient SSH config
+disabled.
+
+An operator with the existing host certificate grant can request a server
+certificate using `kind: "deploy-host"` at `POST /api/hosts/{id}/certificates`.
+Studio signs the enrolled target's configured Ed25519 host public key for
+that target ID only. The server certificate lasts up to 30 days and is
+limited by any active break-glass window. The runner requires the matching
+host certificate and CA, or a pinned host key if the target explicitly uses
+`known-hosts`. A trust failure ends the connection. Revoke either SSH
+certificate by its receipt ID through the existing host KRL route. The deploy
+runner uses the current KRL when it obtains a certificate. Target Operations
+Agents distribute the KRL used by `sshd` to revoke deploy logins.
+
+Studio appends `deploy-ssh-certificate-issue` to the hash-chained run audit.
+Each issuance records job ID, principal, validity, key ID and receipt ID.
+Operator host signing records the corresponding target ID and signature
+metadata in `deploy-ssh-host-certificate-issue`. The audits omit certificate
+bytes and credentials. Studio withholds the response when audit persistence
+fails. See the [deploy host API contract](../../system/contracts/deploy-host-api.md#ssh-certificate-issuance)
+and [SSH target setup](../setup/networked-deploy.md#ssh-deploy-certificates).
