@@ -592,12 +592,6 @@ export interface WorkbenchDocumentationProjection {
   blockedReason?: string | null;
 }
 
-export interface DocumentWorkbenchRequest {
-  actor: string;
-  expectedRevision: string | null;
-  expectedFingerprint: string | null;
-}
-
 export interface DocumentWorkbenchResult {
   success: boolean;
   errorCode: string | null;

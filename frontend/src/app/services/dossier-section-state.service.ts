@@ -60,10 +60,6 @@ export class DossierSectionStateService {
   }
 }
 
-export function dossierSectionStorageKey(projectId: string, section: DossierSectionId): string {
-  return storageKey(projectId, section);
-}
-
 function storageKey(projectId: string, section: DossierSectionId): string {
   return `dossier-overview:${projectId}:${section}`;
 }
