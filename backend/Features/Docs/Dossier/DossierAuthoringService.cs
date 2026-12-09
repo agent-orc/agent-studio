@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json.Nodes;
 
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 /// <summary>Body of <c>POST /api/projects/{project}/dossiers</c>: a new draft Dossier.</summary>
 public sealed record CreateDossierRequest

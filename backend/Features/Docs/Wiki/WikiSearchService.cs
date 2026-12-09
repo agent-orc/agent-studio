@@ -6,7 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Docs.Wiki;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Lexical search over the project's wiki (<c>docs/</c>) pages with an optional

@@ -1,4 +1,4 @@
-namespace AgentStudio.Security.PublicDemo;
+namespace AgentStudio.Security;
 
 /// <summary>
 /// Explicit path roots the public-demo edge accepts on GET/HEAD/OPTIONS.

@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Collections.Concurrent;
 
-namespace AgentStudio.Projects.HostedData;
+namespace AgentStudio.Projects;
 
 public sealed record HostedVolumeSchedule(string Project, string Environment, string Volume, int? HourUtc,
     DateTimeOffset? LastAttemptAt, string? LastError, IReadOnlyList<HostedVolumeBackup> Backups)

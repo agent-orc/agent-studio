@@ -203,7 +203,7 @@ public sealed class BatchGatePilotFlightLivenessTests : BatchGatePilotServiceTes
         int flightLeaseDeadlineMinutes)
     {
         factory.Services.GetRequiredService<BatchGatePilotService>().HeartbeatInterval = Timeout.InfiniteTimeSpan;
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
         settings.SetIntegrationBranch(ProjectName, "develop");
         settings.SetBatchGate(ProjectName, new BatchGateFormationOptions(
             Enabled: true, Scope: "code", Planner: "threshold", CloseSize: 2,

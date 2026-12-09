@@ -6,7 +6,7 @@ namespace AgentStudio.Registry;
 /// <summary>
 /// AGT-1812 — persistence for the per-workspace default settings that sit beside
 /// a <see cref="WorkspaceRecord"/> (keyed by <see cref="WorkspaceRecord.Id"/>),
-/// the workspace analog of <see cref="AgentStudio.Projects.Settings.ProjectSettingsService"/>.
+/// the workspace analog of <see cref="AgentStudio.Projects.ProjectSettingsService"/>.
 ///
 /// <para>Stored as a single JSON file
 /// (<c>&lt;TaskRepository&gt;/.metadata/workspace-settings.json</c>) so it lives
@@ -124,7 +124,7 @@ public sealed class WorkspaceSettingsService
     /// level). A blank model clears the model default; a null
     /// <paramref name="thinkingLevel"/> leaves the stored thinking level
     /// untouched, a blank one clears it. Mirrors
-    /// <see cref="AgentStudio.Projects.Settings.ProjectSettingsService.SetOrchestratorModel"/>.
+    /// <see cref="AgentStudio.Projects.ProjectSettingsService.SetOrchestratorModel"/>.
     /// </summary>
     public void SetOrchestratorModel(string workspaceId, string? model, string? thinkingLevel = null)
     {

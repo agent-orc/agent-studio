@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 /// <summary>One board column of the Dossier map.</summary>
 public sealed record DossierColumn(string Id, string Label);

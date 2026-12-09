@@ -272,7 +272,7 @@ public sealed class PermissionEvaluatorTests
         Assert.Equal((400, "invalid-scope"), (invalid.Status, invalid.Code));
 
         // A route that names an environment id resolves to its declaration's kind.
-        AgentStudio.Projects.Environments.EnvironmentDeclaration[] declarations =
+        AgentStudio.Projects.EnvironmentDeclaration[] declarations =
         [
             new("stage-eu", "Stage", "stage", "host-a", "https://stage.example.test", "container", "8081", "https://stage.example.test/health", "person", [], 8080),
             new("prod-eu", "Production", "production", "host-b", "https://prod.example.test", "container", "8082", "https://prod.example.test/health", "person", [], 8080),

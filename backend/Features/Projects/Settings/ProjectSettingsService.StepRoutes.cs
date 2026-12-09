@@ -1,6 +1,6 @@
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Projects.Settings;
+namespace AgentStudio.Projects;
 
 public enum StepRouteUndoStatus { Undone, AlreadyUndone, NotFound, TargetChanged }
 

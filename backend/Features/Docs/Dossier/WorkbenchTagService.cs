@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 using AgentStudio.Tags;
 using AgentStudio.Infrastructure.Persistence;
 
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 /// <summary>Body of <c>PUT /api/projects/{project}/workbenches/{id}/tags</c>: replace-all.</summary>
 public sealed record SetWorkbenchTagsRequest

@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Pipeline;
 
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Read-only Wiki-source discovery for Dossiers. Canonical items

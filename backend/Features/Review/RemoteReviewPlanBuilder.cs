@@ -86,7 +86,7 @@ public sealed partial class RemoteReviewPlanBuilder
     private readonly ModelRoutingPolicyRegistry? _routing;
     private readonly ReviewObservationStore? _observations;
     private readonly PostMergeModeService? _postMergeMode;
-    private readonly AgentStudio.Projects.Settings.ProjectRepositoryVisibility? _visibility;
+    private readonly AgentStudio.Projects.ProjectRepositoryVisibility? _visibility;
     private readonly int _reviewBaseReaderVersion;
 
     public RemoteReviewPlanBuilder(
@@ -101,7 +101,7 @@ public sealed partial class RemoteReviewPlanBuilder
         ModelRoutingPolicyRegistry? routing = null,
         ReviewObservationStore? observations = null,
         PostMergeModeService? postMergeMode = null,
-        AgentStudio.Projects.Settings.ProjectRepositoryVisibility? visibility = null,
+        AgentStudio.Projects.ProjectRepositoryVisibility? visibility = null,
         int reviewBaseReaderVersion = ReviewBaseChecks.ReaderVersion)
     {
         _aspects = aspects;

@@ -1,6 +1,6 @@
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Security.PublicDemo;
+namespace AgentStudio.Security;
 
 /// <summary>
 /// The single narrow mutation the public demo exposes to a replay credential. It

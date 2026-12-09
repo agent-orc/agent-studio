@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects.CycleTime;
+namespace AgentStudio.Projects;
 
 /// <summary>
 /// <c>GET /api/projects/{projectName}/cycle-time?window=1d|7d|30d|all[&amp;detail=transitions]</c>:

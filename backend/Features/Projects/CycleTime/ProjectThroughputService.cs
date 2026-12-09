@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using AgentStudio.Pipeline;
 
-namespace AgentStudio.Projects.CycleTime;
+namespace AgentStudio.Projects;
 
 public sealed record ProjectCompletionItem(
     string TaskId,

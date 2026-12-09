@@ -138,7 +138,7 @@ public sealed partial class BatchGatePilotRecoveryTests
         _ = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 4);
         var member = SeedMember(factory, "DOC-THROW", "docs/throw.md");
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         var calls = 0;
         _gate.Fallback = request => ++calls == 1
@@ -176,7 +176,7 @@ public sealed partial class BatchGatePilotRecoveryTests
         _ = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 4);
         var member = SeedMember(factory, "DOC-RESTART", "docs/restart.md");
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         var store = factory.Services.GetRequiredService<BatchGateStore>();
         var cuts = 0;

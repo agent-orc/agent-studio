@@ -1,6 +1,6 @@
 using Contract = AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Projects.CycleTime.RunTime;
+namespace AgentStudio.Projects;
 
 /// <summary>
 /// Builds the run-time breakdown of one review attempt from its settled report

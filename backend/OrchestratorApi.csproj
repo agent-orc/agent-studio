@@ -124,11 +124,7 @@
     <Using Include="AgentStudio.Configuration" />
     <Using Include="AgentStudio.Design" />
     <Using Include="AgentStudio.Diagnostics" />
-    <Using Include="AgentStudio.Docs.Dossier" />
-    <Using Include="AgentStudio.Docs.ProjectDocs" />
-    <Using Include="AgentStudio.Docs.Wiki" />
-    <Using Include="AgentStudio.Docs.Wiki.Grading" />
-    <Using Include="AgentStudio.Docs.Wiki.Publication" />
+    <Using Include="AgentStudio.Docs" />
     <Using Include="AgentStudio.Drift" />
     <Using Include="AgentStudio.Git" />
     <Using Include="AgentStudio.Host" />
@@ -140,13 +136,6 @@
     <Using Include="AgentStudio.ProjectChat" />
     <Using Include="AgentStudio.Projection" />
     <Using Include="AgentStudio.Projects" />
-    <Using Include="AgentStudio.Projects.CycleTime" />
-    <Using Include="AgentStudio.Projects.CycleTime.RunTime" />
-    <Using Include="AgentStudio.Projects.Environments" />
-    <Using Include="AgentStudio.Projects.HealthChecks" />
-    <Using Include="AgentStudio.Projects.HostedData" />
-    <Using Include="AgentStudio.Projects.RunTargets" />
-    <Using Include="AgentStudio.Projects.Settings" />
     <Using Include="AgentStudio.ProjectGraph" />
     <Using Include="AgentStudio.Prompts" />
     <Using Include="AgentStudio.Publishing" />
@@ -158,7 +147,6 @@
     <Using Include="AgentStudio.Runtime" />
     <Using Include="AgentStudio.Secrets" />
     <Using Include="AgentStudio.Security" />
-    <Using Include="AgentStudio.Security.PublicDemo" />
     <Using Include="AgentStudio.SecurityReview" />
     <Using Include="AgentStudio.Shared" />
     <Using Include="AgentStudio.Infrastructure.State" />

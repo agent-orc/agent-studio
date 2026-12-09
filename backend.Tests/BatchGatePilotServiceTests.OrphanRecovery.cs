@@ -193,7 +193,7 @@ public sealed class BatchGatePilotOrphanRecoveryTests : BatchGatePilotServiceTes
             BatchGateOwnershipStore.Write(item.JobFolderPath,
                 new BatchGateOwnership(item.ReviewAttemptId, item.Subject, newer.BatchId));
         // Keep both closed snapshots distinct while testing the start queue.
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
         settings.SetBatchGate(ProjectName, Settings(factory) with { Planner = "look-ahead" });
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _gate.BatchAsync = async (request, ct) =>

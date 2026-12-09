@@ -679,13 +679,13 @@ builder.Services.AddSingleton(sp => new AgentStudio.Gates.PullGateStore(
     sp.GetRequiredService<AgentStudio.Gates.GateCapacitySettings>()));
 builder.Services.AddSingleton<ProjectCycleTimeService>();
 // AGT-4740: run-time breakdowns are computed once per attempt and kept in local state.
-builder.Services.AddSingleton(sp => new AgentStudio.Projects.CycleTime.RunTime.RunTimeStore(
+builder.Services.AddSingleton(sp => new AgentStudio.Projects.RunTimeStore(
     AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "run-time")));
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineStepRecordedRelay>();
-builder.Services.AddSingleton<AgentStudio.Projects.CycleTime.RunTime.RunTimeRecorder>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Projects.CycleTime.RunTime.RunTimeRecorder>());
-builder.Services.AddSingleton<AgentStudio.Projects.CycleTime.RunTime.ProjectRunTimeService>();
+builder.Services.AddSingleton<AgentStudio.Projects.RunTimeRecorder>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>());
+builder.Services.AddSingleton<AgentStudio.Projects.ProjectRunTimeService>();
 builder.Services.AddSingleton<ProjectVisualEvidenceService>();
 builder.Services.AddSingleton<ProjectGraphDiscoveryService>();
 // T2b (ASS-1740): the single per-task read layer. Loads all raw sources
@@ -732,9 +732,9 @@ builder.Services.AddSingleton<IAutoReviewPostProcessingQueue>(sp =>
 builder.Services.AddSingleton<RemoteReviewEvidenceProjectionQueue>();
 // AGT-4740: the run-time report records each accepted review next to its evidence projection.
 builder.Services.AddSingleton<IRemoteReviewEvidenceProjectionQueue>(sp =>
-    new AgentStudio.Projects.CycleTime.RunTime.RunTimeReviewQueue(
+    new AgentStudio.Projects.RunTimeReviewQueue(
         sp.GetRequiredService<RemoteReviewEvidenceProjectionQueue>(),
-        sp.GetRequiredService<AgentStudio.Projects.CycleTime.RunTime.RunTimeRecorder>()));
+        sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>()));
 builder.Services.AddSingleton<TaskProvenanceService>();
 builder.Services.AddSingleton<BoardMergeStatusService>();
 builder.Services.AddSingleton<ProjectGitGraphService>();
@@ -1194,7 +1194,7 @@ builder.Services.AddSingleton<AgentStudio.Cli.CliOneShotRegistry>();
 builder.Services.AddSingleton<CodePatternDriftAnalysisService>();
 builder.Services.AddSingleton<AgentStudio.Infrastructure.Persistence.IJsonlAppender, AgentStudio.Infrastructure.Persistence.JsonlAppender>();
 builder.Services.AddSingleton<AgentStudio.Diagnostics.RunnerEventJournal>();
-builder.Services.AddSingleton<AgentStudio.Security.PublicDemo.DemoReplayEpochLedger>();
+builder.Services.AddSingleton<AgentStudio.Security.DemoReplayEpochLedger>();
 builder.Services.AddSingleton<AgentStudio.Runtime.ProductRuntimeEventStore>();
 builder.Services.AddSingleton<AgentStudio.Infrastructure.State.SupervisorAdvisoryStore>();
 builder.Services.AddSingleton<AgentStudio.Infrastructure.State.SupervisorInterventionStore>();
@@ -1348,7 +1348,7 @@ builder.Services.AddSingleton(sp => new AgentStudio.Gates.BatchIntegrationReserv
     alertAfter: TimeSpan.FromMinutes(Math.Clamp(
         builder.Configuration.GetValue<int?>("BatchGate:PendingPushAlertMinutes") ?? 3,
         1, 24 * 60))));
-builder.Services.AddSingleton<AgentStudio.Docs.ProjectDocs.FileGenerationIndex>();
+builder.Services.AddSingleton<AgentStudio.Docs.FileGenerationIndex>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.ProjectPipelineCostService>();
 builder.Services.AddSingleton<AgentStudio.Tokens.TokenAnalysisService>();
 builder.Services.AddSingleton<AgentStudio.Gates.ILintScssRunner,
@@ -1902,12 +1902,12 @@ builder.Services.AddSingleton<AgentStudio.Design.ProjectProposalDraftingService>
 // Wiki-grading maintenance run (AGT-2051): the maintenance-model default (its own
 // config class in the CLI-management area), the companion sidecar writer, the
 // grader seam (production = the one-shot CLI rail), and the run orchestrator.
-builder.Services.AddSingleton<AgentStudio.Docs.Wiki.Grading.WikiMaintenanceModelService>();
-builder.Services.AddSingleton<AgentStudio.Docs.Wiki.WikiAgentReadStore>();
-builder.Services.AddSingleton<AgentStudio.Docs.Wiki.Grading.WikiCompanionStore>();
-builder.Services.AddSingleton<AgentStudio.Docs.Wiki.WikiAgentReadService>();
-builder.Services.AddSingleton<AgentStudio.Docs.Wiki.Grading.IWikiPageGrader, AgentStudio.Docs.Wiki.Grading.CliWikiPageGrader>();
-builder.Services.AddSingleton<AgentStudio.Docs.Wiki.Grading.WikiGradingService>();
+builder.Services.AddSingleton<AgentStudio.Docs.WikiMaintenanceModelService>();
+builder.Services.AddSingleton<AgentStudio.Docs.WikiAgentReadStore>();
+builder.Services.AddSingleton<AgentStudio.Docs.WikiCompanionStore>();
+builder.Services.AddSingleton<AgentStudio.Docs.WikiAgentReadService>();
+builder.Services.AddSingleton<AgentStudio.Docs.IWikiPageGrader, AgentStudio.Docs.CliWikiPageGrader>();
+builder.Services.AddSingleton<AgentStudio.Docs.WikiGradingService>();
 builder.Services.AddSingleton<ProjectSteeringDocsService>();
 builder.Services.AddSingleton<AgentDocsReadAnalyticsService>();
 builder.Services.AddSingleton<SkillReadinessService>();
@@ -2388,7 +2388,7 @@ catch (Exception ex)
 if (runRepairSweeps) try
 {
     startupPhases.Run("WikiAgentReadBackfill",
-        () => app.Services.GetRequiredService<AgentStudio.Docs.Wiki.WikiAgentReadService>().EnsureBackfilled());
+        () => app.Services.GetRequiredService<AgentStudio.Docs.WikiAgentReadService>().EnsureBackfilled());
 }
 catch (Exception ex)
 {
@@ -2860,7 +2860,7 @@ watcher.OnJobChanged += path => runnerForTransitions.ReconcileRunnerForPath(path
 
 // Wire up CLI events → SignalR push (across all CLI backends via the router)
 var cliRouter = app.Services.GetRequiredService<CliRouter>();
-var wikiAgentReads = app.Services.GetRequiredService<AgentStudio.Docs.Wiki.WikiAgentReadService>();
+var wikiAgentReads = app.Services.GetRequiredService<AgentStudio.Docs.WikiAgentReadService>();
 cliRouter.OnOutput += (cliType, jobId, line) =>
 {
     try { wikiAgentReads.ProcessOutput(jobId, new[] { line }); }

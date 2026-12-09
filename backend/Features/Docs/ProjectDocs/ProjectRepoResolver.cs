@@ -1,4 +1,4 @@
-namespace AgentStudio.Docs.ProjectDocs;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Resolves a project's repository checkout root. The docs-backed wiki surface is

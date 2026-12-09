@@ -1,4 +1,3 @@
-using AgentStudio.Security.PublicDemo;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
 

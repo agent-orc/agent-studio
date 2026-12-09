@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Projects.RunTargets;
+namespace AgentStudio.Projects;
 
 /// <summary>
 /// Boundary validation for the optional hosting fields of a container

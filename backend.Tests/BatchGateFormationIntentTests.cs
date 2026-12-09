@@ -188,7 +188,7 @@ public sealed class BatchGateFormationIntentTests : BatchGatePilotServiceTests
 
     private static void Configure(WebApplicationFactory<Program> factory)
     {
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
         settings.SetIntegrationBranch(ProjectName, "develop");
         settings.SetBatchGate(ProjectName, new BatchGateFormationOptions(
             Enabled: true, Scope: "code", Planner: "threshold", CloseSize: 6,

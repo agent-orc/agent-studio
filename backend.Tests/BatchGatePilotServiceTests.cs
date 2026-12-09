@@ -306,7 +306,7 @@ public abstract partial class BatchGatePilotServiceTests
             factory.Services.GetRequiredService<AttemptAuthorityService>(),
             factory.Services.GetRequiredService<TaskScannerService>(),
             factory.Services.GetRequiredService<AgentStudio.Git.GitService>());
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .Get(ProjectName).BatchGate;
         return builder.Build(ProjectName, "develop", store.ListPending(), settings, _clock,
             idleGateHost: idleGateHost);
@@ -346,7 +346,7 @@ public abstract partial class BatchGatePilotServiceTests
     private protected static void EnableBatchGate(WebApplicationFactory<Program> factory, int closeSize,
         string scope = "documentation")
     {
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
         settings.SetIntegrationBranch(ProjectName, "develop");
         settings.SetBatchGate(ProjectName, new BatchGateFormationOptions(
             Enabled: true, Scope: scope, CloseSize: closeSize,
@@ -361,7 +361,7 @@ public abstract partial class BatchGatePilotServiceTests
             factory.Services.GetRequiredService<AgentStudio.Git.GitService>(), logger);
 
     private protected static BatchGateFormationOptions Settings(WebApplicationFactory<Program> factory)
-        => factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        => factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .Get(ProjectName).BatchGate;
 
     // A fresh builder per call so a moved integration ref is read again.
@@ -572,7 +572,7 @@ public abstract partial class BatchGatePilotServiceTests
         factory.Services.GetRequiredService<BatchGatePilotService>().WaitForFlightsInTick = true;
         // AGT-3965: these tests pin the pre-merge batch gate, which only strict keeps;
         // a project without a stored strategy is fast and integrates post-merge.
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetTestingStrategy(ProjectName, TestingStrategies.Strict);
         return factory;
     }
@@ -767,7 +767,7 @@ public abstract partial class BatchGatePilotServiceTests
 
     // A disabled pilot hands every queued member to its per-task gate.
     private protected static void DisableBatchGate(WebApplicationFactory<Program> factory)
-        => factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        => factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
 
     // A code commit on top of origin's develop that is not published there.

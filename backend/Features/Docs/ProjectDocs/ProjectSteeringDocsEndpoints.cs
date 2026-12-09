@@ -1,5 +1,5 @@
 
-namespace AgentStudio.Docs.ProjectDocs;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Project Steering Docs surface: read-only inventory of agent-facing

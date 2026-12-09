@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects.RunTargets;
+namespace AgentStudio.Projects;
 
 // Wire contract between Studio and a run-target host (IP-1). The host polls
 // GET desired-state and POSTs observed-state and deploy-job reports; Studio
