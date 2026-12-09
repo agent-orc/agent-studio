@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Persistence;
 
 namespace AgentStudio.Personas;
@@ -19,13 +20,81 @@ public static class SteeringCaseStates
 public sealed record SteeringUpdateRecord(string OperationId, string EvidenceDigest, string State, DateTime AtUtc,
     IReadOnlyList<SteeringSourceRef> Sources, string? Reason = null);
 
-/// <summary>The linkage between one Steering condition and its one ordinary card.</summary>
+/// <summary>
+/// The linkage between one Steering condition and its one ordinary card. A
+/// revert card has its own record whose <see cref="RevertOf"/> names the
+/// condition of the tested change; its allowed paths are the tested paths.
+/// </summary>
 public sealed record SteeringCaseRecord(
     string ConditionKey, string WorkspaceId, string ProjectId, string Area, string CardId, int ActivationRevision,
     string OccurrenceId, string State, DateTime CreatedAtUtc, string EvidenceDigest,
     IReadOnlyList<SteeringSourceRef> Sources, SteeringIdentity Identity, string? FailureClass,
     IReadOnlyList<string> AllowedPaths, string RevertTarget, string BaseRevision,
-    IReadOnlyList<SteeringUpdateRecord> Updates, string? Reason = null, SteeringBaseline? Baseline = null);
+    IReadOnlyList<SteeringUpdateRecord> Updates, string? Reason = null, SteeringBaseline? Baseline = null,
+    SteeringExperimentRecord? Experiment = null, string? RevertOf = null);
+
+public static class SteeringExperimentStates
+{
+    /// <summary>The tested change is integrated; no gate receipt has proved the declaration in use yet.</summary>
+    public const string AwaitingDeployment = "awaiting-deployment";
+    public const string Trial = "trial";
+    /// <summary>A stop or a measured regression requested the revert; the trial is paused.</summary>
+    public const string Reverting = "reverting";
+    public const string Retained = "retained";
+    public const string Inconclusive = "inconclusive";
+    public const string Reverted = "reverted";
+    /// <summary>The Owner kept a newer human revision of a tested path instead of reverting.</summary>
+    public const string Superseded = "superseded";
+
+    public static bool IsOpen(string state) => state is AwaitingDeployment or Trial or Reverting;
+}
+
+public static class SteeringRevertStates
+{
+    public const string Held = "held";
+    public const string Requested = "requested";
+    public const string Restored = "restored";
+    public const string KeptHumanRevision = "kept-human-revision";
+}
+
+/// <summary>The first gate-stage receipt that proves the declaration at the trial revision is in use.</summary>
+public sealed record SteeringDeploymentEvidence(string Attempt, string Revision, string StageId, string Host,
+    string DeclarationSource, DateTimeOffset AtUtc);
+
+/// <summary>One arm of a comparison with the gate attempts (gate run IDs) it counted.</summary>
+public sealed record SteeringArmReceipt(DateTimeOffset FromUtc, DateTimeOffset ToUtc, SteeringArm Facts,
+    IReadOnlyList<string> Attempts);
+
+/// <summary>The latest GP-D9 B evaluation, with the exact evidence that produced it.</summary>
+public sealed record SteeringOutcomeReceipt(string Verdict, string Reason, IReadOnlyList<string> Regressions,
+    bool Improved, SteeringArmReceipt? Baseline, SteeringArmReceipt? Trial, DateTimeOffset? EvidenceThroughUtc,
+    string EvidenceDigest, DateTime AtUtc);
+
+public sealed record SteeringInterveningEdit(string Commit, IReadOnlyList<string> Paths);
+
+/// <summary>The revert request of one experiment. The revert card has its own case record.</summary>
+public sealed record SteeringRevertRecord(string State, string Reason, DateTime AtUtc, string ConditionKey,
+    string? CardId = null, IReadOnlyList<SteeringInterveningEdit>? InterveningEdits = null,
+    string? AcknowledgedHead = null, string? RecoveryCard = null, string? RestoredRevision = null,
+    string? RestoredVerification = null);
+
+/// <summary>
+/// GP-D9 B experiment receipt of one integrated Steering card. The trial
+/// revision, revert target, stage cohort, tested paths, rule, denominators and
+/// stop rules are pinned when the card's delivery is integrated; the
+/// deployment receipt, window bounds and host cohort are pinned once when a
+/// gate receipt proves the declaration is in use. Later passes only add the
+/// outcome and the revert.
+/// </summary>
+public sealed record SteeringExperimentRecord(
+    string ExperimentId, string State, DateTime PinnedAtUtc, string CardId, string TrialRevision,
+    DateTime IntegratedAtUtc, string? RevertTarget, string? RevertTargetEvidence,
+    IReadOnlyList<string> StageCohort, IReadOnlyList<string> TestedPaths, string TestedPathsSource,
+    SteeringOutcomeRule Rule, IReadOnlyList<string> Denominators, IReadOnlyList<string> StopRules,
+    SteeringDeploymentEvidence? Deployment = null, IReadOnlyList<string>? HostCohort = null,
+    DateTimeOffset? BaselineFromUtc = null, DateTimeOffset? TrialFromUtc = null, DateTimeOffset? TrialToUtc = null,
+    SteeringOutcomeReceipt? Outcome = null, SteeringRevertRecord? Revert = null,
+    DateTime? StoppedAtUtc = null, DateTime? ClosedAtUtc = null);
 
 /// <summary>The latest decision for one condition, including holds with their reason and unknowns.</summary>
 public sealed record SteeringDecisionRecord(string ConditionKey, string Action, string Reason,

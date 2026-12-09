@@ -24,8 +24,8 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RAcquire = Runner::AgentRunner.RunLeaseAcquireRequest;
-using RRemoteComplete = Runner::AgentRunner.RemoteRunCompletionRequest;
+using RAcquire = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest;
+using RRemoteComplete = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionRequest;
 
 /// <summary>
 /// AGT-3797: every research delivery took <c>engine-decision 3-progress -&gt;

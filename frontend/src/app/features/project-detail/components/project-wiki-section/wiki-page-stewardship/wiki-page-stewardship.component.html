@@ -1,0 +1,44 @@
+@if (kindLabel() || ownerLabel() || state()) {
+  <span class="wiki-stewardship"
+        [class.wiki-stewardship--compact]="compact()"
+        [attr.data-testid]="testId()">
+    @if (kindLabel(); as label) {
+      <span class="wiki-stewardship__kind"
+            [attr.data-kind]="stewardship()?.kind"
+            [attr.data-testid]="testId() + '-kind'"
+            [cacTooltip]="kindTooltip()">{{ label }}</span>
+    }
+    @if (ownerLabel(); as owner) {
+      @if (compact()) {
+        <span class="wiki-stewardship__owner-glyph"
+              role="img"
+              [attr.aria-label]="'Owner ' + owner"
+              [attr.data-owner]="stewardship()?.owner"
+              [attr.data-testid]="testId() + '-owner'"
+              [cacTooltip]="owner + '\n' + ownerTooltip()">🎭</span>
+      } @else {
+        <app-identity-chip class="wiki-stewardship__owner"
+                           kind="persona"
+                           [id]="stewardship()?.owner"
+                           [name]="owner"
+                           [tooltipPrefix]="ownerTooltip()"
+                           [attr.data-owner]="stewardship()?.owner"
+                           [attr.data-testid]="testId() + '-owner'" />
+      }
+    }
+    @if (state(); as value) {
+      @if (compact()) {
+        <span class="wiki-stewardship__state-dot"
+              role="img"
+              [attr.aria-label]="stateLabel()"
+              [attr.data-tone]="stateTone()"
+              [attr.data-product-state]="value.state"
+              [attr.data-changed-after-release]="value.changedAfterRelease || null"
+              [attr.data-testid]="testId() + '-state'"
+              [cacTooltip]="stateDetail()"></span>
+      } @else {
+        <sui-product-state-badge [value]="value" [testId]="testId() + '-state'" />
+      }
+    }
+  </span>
+}

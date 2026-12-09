@@ -14,6 +14,8 @@ export type ProjectRailKey =
   | 'deploy'
   | 'operations'
   | 'studio-releases'
+  // AGT-4788 release pages: what shipped per release, its notes and the changelog.
+  | 'releases'
   | 'project-urls'
   | 'git'
   | 'integration'
@@ -274,9 +276,9 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
   {
     key: 'prompts',
     group: 'context',
-    label: 'Prompts',
-    panelTitle: 'Prompts',
-    description: 'Prompt registry for this project: inventory, source / override matrix, and coverage.',
+    label: 'Instructions',
+    panelTitle: 'Instructions',
+    description: 'Everything agents read: prompts and overrides, skills, agent docs and persona charters, with owner and release history.',
     empty: 'Prompts shell — navigation only. Step 2 (T5b) moves the prompt-admin surface here unchanged: registry inventory, source/override matrix, and coverage.',
     icon: '✎',
     railIcon: 'file',
@@ -360,7 +362,7 @@ export const PROJECT_RAIL_PARENT_KEYS: readonly ProjectRailKey[] = Array.from(
 // project-level Deploy and Operations areas instead of the Deck rail.
 const RAIL_KEY_SET = new Set<string>([
   ...PROJECT_RAIL_ITEMS.map(i => i.key),
-  'deploy', 'operations', 'studio-releases', 'pipeline', 'observability',
+  'deploy', 'operations', 'studio-releases', 'releases', 'pipeline', 'observability',
 ]);
 
 export function isProjectRailKey(value: string | null | undefined): value is ProjectRailKey {
@@ -392,6 +394,7 @@ export function resolveProjectSection(section: string | null | undefined): Proje
 /** Canonical user-facing label for a Deck rail section. */
 export function projectRailLabel(section: string | null | undefined): string {
   if (section === 'studio-releases') return 'Releases';
+  if (section === 'releases') return 'Release pages';
   if (section === 'deploy' || section === 'deployment' || section === 'pipeline') return 'Deploy';
   if (section === 'operations' || section === 'observability') return 'Operations';
   const key = isProjectRailKey(section) ? section : DEFAULT_PROJECT_RAIL_KEY;

@@ -5,6 +5,8 @@
   "summary": "Target security model for the move to a public website: threat model per actor, five trust zones, the operator agent as a first-class actor (own identity, scoped short-lived credentials, tiers T0 to T3, recorded standing grants, owner approval with step-up, hash-chained audit with an off-host sink, break-glass, kill switch, rules for untrusted content and several sessions), agent containment, credential placement with a takeover runbook, a public deployment baseline and four stages. Alternatives compare five operator credential models, four host separation options and three audit stores. Recommended: typed operations with short-lived certificates as transition, hash-chained audit with a write-once sink, separate users and per-attempt containers now and a separate control-plane host before a second user. Thirteen slices ordered by stage; the first gives the operator agent its own identity and audit trail.",
   "entrypoint": "index.html",
   "status": "decision-pending",
+  "kind": "plan",
+  "state": "proposed",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-07T10:00:00Z",
@@ -214,5 +216,7 @@
       }
     }
   ],
-  "key": "AGT-W3488"
+  "key": "AGT-W3488",
+  "tags": [],
+  "taggingStatus": "tagged"
 }

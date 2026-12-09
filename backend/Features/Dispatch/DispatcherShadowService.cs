@@ -44,6 +44,7 @@ public sealed class DispatcherShadowService(DispatchStore store, PersonaActivati
                 && (c.State == TaskStates.Ready || c.Id == candidate.Id && c.State == TaskStates.Progress
                     || planningWave is not null && c.State == TaskStates.Backlog && c.WaveId == planningWave) && AgentTypes.IsAutoPickupEligible(c.Agent)
                 && !c.WaitingForEngineDecision
+                && c.OperatorPark is null
                 && (c.WaveId is null || c.WaveId == planningWave
                     || store.ReadWaveRelease(c.ProjectName, c.WaveId)?.Complete == true)).Select(c =>
                 {

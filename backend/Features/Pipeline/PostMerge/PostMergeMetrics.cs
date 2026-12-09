@@ -9,7 +9,7 @@ public static class PostMergeMetrics
     {
         var samples = new List<double>();
         DateTimeOffset? redAt = null;
-        foreach (var run in state.Runs.Where(run => run.FinishedAtUtc is not null)
+        foreach (var run in state.Runs.Where(run => run.FinishedAtUtc is not null && !run.HasMissingEnvelopeEvidence())
                      .OrderBy(run => run.FinishedAtUtc))
         {
             if (run.Status == "red") redAt ??= run.FinishedAtUtc;
@@ -34,7 +34,7 @@ public static class PostMergeMetrics
     {
         var red = states.SelectMany(state => RedMinutes(state, since, now)).ToArray();
         var nightly = states.Sum(state => state.Runs.Count(run => run.Kind == "nightly"
-            && run.Status is ("green" or "red")
+            && run.Status is ("green" or "red") && !run.HasMissingEnvelopeEvidence()
             && run.Verdicts.Count >= run.Commands.Count
             && run.FinishedAtUtc >= since && run.FinishedAtUtc <= now));
         int? full = baseline.FullSuiteRuns is null && nightly == 0 ? null

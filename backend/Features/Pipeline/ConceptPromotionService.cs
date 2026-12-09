@@ -137,6 +137,30 @@ public sealed class ConceptPromotionService
         }
     }
 
+    /// <summary>
+    /// Creates the cards of a small story (<see cref="ConceptSmallStoryContract"/>)
+    /// as children of the concept card. The cards share the promotion ledger
+    /// and its reason prefix, so a repeated call returns the same cards and
+    /// acceptance counts the concept as promoted. A small story has no Dossier,
+    /// so the children carry no Dossier relation.
+    /// </summary>
+    public IReadOnlyList<PromotedConceptTask> PromoteSmallStory(TaskInfo source, ConceptSmallStory story)
+    {
+        var spawns = story.Cards.Select((item, index) => new ConceptCardSpawn(
+            ReasonFor(ConceptSmallStoryContract.DeclarationRelativePath, index),
+            SmallStoryRequest(source, story, item),
+            DossierImplementationCardPolicy.PredecessorIndexes(story.Cards, index)
+                .Select(predecessor => ReasonFor(ConceptSmallStoryContract.DeclarationRelativePath, predecessor))
+                .ToList(),
+            item.ExternalDependsOn)).ToList();
+        lock (_gate)
+        {
+            var created = CreateCards(source, spawns);
+            RecordPromotionStep(source, created.Count);
+            return created;
+        }
+    }
+
     public ConceptPromotionRecovery GetRecovery(TaskInfo source, string? phase = null)
     {
         var state = ConceptPromotionRecoveryStore.Read(source.FolderPath) ?? new ConceptPromotionRecovery();
@@ -460,6 +484,26 @@ public sealed class ConceptPromotionService
         Title = item.Title.Trim(),
         Summary = item.Summary,
         PromptMarkdown = BuildPrompt(source, item),
+        AcceptanceScope = DossierImplementationCardPolicy.AcceptanceScopeFor(item),
+        Mode = TaskModes.Coding,
+        TargetState = TaskStates.Preparation,
+    };
+
+    private static CreateTaskRequest SmallStoryRequest(
+        TaskInfo source, ConceptSmallStory story, ConceptImplementationTask item) => new()
+    {
+        Title = item.Title.Trim(),
+        Summary = item.Summary,
+        PromptMarkdown = $"""
+           Implement this card of the small story "{story.Title.Trim()}" from concept card
+           {source.Key ?? source.Id}. The story's page (mockup and options) is attached to
+           that card as `{story.Page}`. The concept decided this story needs no Dossier.
+
+           Sight review and operator acceptance follow delivery in the pipeline; do not
+           stop this run to request those approvals.
+
+           {item.PromptMarkdown.Trim()}
+           """,
         AcceptanceScope = DossierImplementationCardPolicy.AcceptanceScopeFor(item),
         Mode = TaskModes.Coding,
         TargetState = TaskStates.Preparation,

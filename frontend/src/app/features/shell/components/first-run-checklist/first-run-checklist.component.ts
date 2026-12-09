@@ -12,13 +12,14 @@ import { ClaudeSignInDialogService, CodexSignInDialogService, DeviceLoginCodeEnt
 import { claudeSignInTarget, providerAuthTone, signInTarget, type ProviderAuthBadge } from '../../../remote-hosts/models/provider-auth.model';
 import { normalizeProjectRegistryEntries } from '../../../remote-hosts/models/deployment-checkpoints';
 import type { InstallationIdentity, ProjectRegistryEntry, ProjectRegistryRead, RepositoryStatus } from '../../../remote-hosts/models/deployment-checkpoints';
-import { credentialFreeRepositoryUrl, deviceLoginTone, downloadTextFile, gitSetupTone, pickProject, providerBadgeWaitReason, savedProof, type DeviceLogin, type GitSetup, type HostJoinToken, type NetworkProof, type Probe, type ProofCard } from './first-run-checklist.models';
+import { credentialFreeRepositoryUrl, deviceLoginTone, downloadTextFile, gitSetupTone, pickProject, providerBadgeWaitReason, savedProof, type DeviceLogin, type GitSetup, type HostJoinToken, type Probe, type ProofCard } from './first-run-checklist.models';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { firstRunReadiness, scheduleCapabilityExpiry } from './first-run-readiness';
 import { readInstallationIdentity } from './first-run-installation';
 import { ServerCheckoutNoticeComponent, ServerCheckoutStore } from '../../../server-checkout';
 import { LocalOwnerSignInComponent } from '../../../../components/local-owner-sign-in/local-owner-sign-in';
 import { requestHostJoin } from './first-run-host-join';
+import { createNetworkProof } from './first-run-network-proof';
 
 /** Installation facts are re-read from the authority and runner probes on every refresh. */
 @Component({
@@ -53,11 +54,27 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
   readonly taskServerUnavailable = computed(() => !this.localProfile() && this.identity().error);
   readonly projects = signal<Probe<readonly ProjectRegistryEntry[]>>({ value: null, error: false });
   readonly repository = signal<Probe<RepositoryStatus>>({ value: null, error: false });
-  readonly proof = signal<ProofCard | null>(savedProof());
-  readonly proofDetail = signal<TaskDetail | null>(null);
-  readonly networkProof = signal<NetworkProof | null>(null);
+  private readonly localProof = signal<ProofCard | null>(savedProof());
+  private readonly networkScope = computed(() => {
+    const installationId = this.identity().value?.installationId;
+    const project = this.projectRepository();
+    const runnerId = project?.codingPlacement?.pinnedRunnerId;
+    if (this.localProfile() || !installationId || !project || !runnerId) return null;
+    const { projectId, repositoryUrl, integrationRef } = project.registration;
+    return { installationId, projectId, runnerId, repositoryUrl, integrationRef,
+      requireDifferentHostFailureDomain: project.requireDifferentHostFailureDomain === true };
+  });
   readonly proofError = signal<string | null>(null);
-  readonly creatingProof = signal(false);
+  private readonly networkProof = createNetworkProof(this.networkScope, this.proofError);
+  readonly proofRunnerName = computed(() => {
+    const id = this.networkScope()?.runnerId ?? null;
+    return this.hosts.hosts().find(host => host.id === id || host.clientId === id)?.name || id;
+  });
+  readonly proof = computed(() => this.localProfile() ? this.localProof() : this.networkProof.card());
+  readonly proofDetail = signal<TaskDetail | null>(null);
+  readonly networkReceipt = this.networkProof.receipt;
+  private readonly creatingLocalProof = signal(false);
+  readonly creatingProof = computed(() => this.creatingLocalProof() || this.networkProof.creating());
   readonly demoRepositoryConfirmed = signal(false);
   readonly repositoryUrl = signal('');
   readonly integrationRef = signal('main');
@@ -116,23 +133,23 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
   readonly repositoryReady = computed(() => !!this.projectRepository()
     && (!this.localProfile() || !!this.selectedProject()?.repositoryPath));
   readonly gitReady = computed(() => !!this.projectRepository() && !this.readiness().gitReasons.length);
-  readonly canStartProof = computed(() => this.ownerReady() && this.providersReady()
-    && this.repositoryReady() && this.gitReady() && this.readiness().hostsReady
-    && this.demoRepositoryConfirmed()
-    && !this.proof() && !this.creatingProof());
-  readonly proofRan = computed(() => this.networkProof()?.attempts.some(attempt =>
-    !!attempt.run.finishedAt && (attempt.run.status?.toLowerCase() === 'done' || !!attempt.run.resultSha)) === true
-    || this.proofReviewed()
-    || (!!this.proofDetail()?.info
-      && this.proofDetail()!.info.state !== '2-ready' && this.proofDetail()!.info.state !== '1-preparation'));
-  readonly proofReviewed = computed(() => this.networkProof()?.integrations.some(command => !!command.reviewAttemptId) === true
-    || this.proofDetail()?.info.reviewProjection?.latestOutcome?.toLowerCase() === 'pass'
-    || ['6-completed', '7-archive'].includes(this.proofDetail()?.info.state ?? ''));
-  readonly proofIntegrated = computed(() => this.networkProof()?.integrations.some(command =>
-    command.status === 'integrated' && !!command.integratedSha) === true
-    || this.proofDetail()?.info.integration?.status === 'integrated'
-    || (this.proofDetail()?.info.integration?.verification?.state === 'integrated-verified'
-      && !!this.proofDetail()?.info.integration?.verification?.sha));
+  readonly canStartProof = computed(() => this.ownerReady() && !!this.identity().value
+    && this.providersReady() && this.repositoryReady() && this.gitReady() && this.readiness().hostsReady
+    && this.demoRepositoryConfirmed() && !this.proof() && !this.creatingProof() && !this.loading()
+    && (this.localProfile() ? !!this.selectedProject()?.storageLocation : !!this.networkScope()));
+  readonly proofRan = computed(() => this.localProfile()
+    ? this.proofReviewed() || (!!this.proofDetail()?.info
+      && this.proofDetail()!.info.state !== '2-ready' && this.proofDetail()!.info.state !== '1-preparation')
+    : !!this.networkReceipt());
+  readonly proofReviewed = computed(() => this.localProfile()
+    ? this.proofDetail()?.info.reviewProjection?.latestOutcome?.toLowerCase() === 'pass'
+      || ['6-completed', '7-archive'].includes(this.proofDetail()?.info.state ?? '')
+    : !!this.networkReceipt()?.reviewAttemptId);
+  readonly proofIntegrated = computed(() => this.localProfile()
+    ? this.proofDetail()?.info.integration?.status === 'integrated'
+      || (this.proofDetail()?.info.integration?.verification?.state === 'integrated-verified'
+        && !!this.proofDetail()?.info.integration?.verification?.sha)
+    : !!this.networkReceipt()?.integratedSha);
 
   constructor() {
     effect(onCleanup => {
@@ -144,7 +161,7 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.reload();
     if (localStorage.getItem('studio-first-run-git-setup-id')) this.refreshGitSetup();
-    this.poll = setInterval(() => { this.reload(); this.refreshProof(); }, 30_000);
+    this.poll = setInterval(() => this.reload(), 30_000);
   }
   ngOnDestroy(): void {
     if (this.poll) clearInterval(this.poll);
@@ -168,13 +185,6 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
     forkJoin({ identity, projects }).pipe(switchMap(result => {
       this.identity.set(result.identity);
       this.projects.set(result.projects);
-      if (this.proof() && result.identity.value
-          && this.proof()!.installationId !== result.identity.value.installationId) {
-        this.proof.set(null);
-        this.proofDetail.set(null);
-        this.networkProof.set(null);
-        localStorage.removeItem('studio-first-run-proof');
-      }
       const project = pickProject(result.projects.value?.filter(item => !item.archived) ?? [], this.selectedProjectId());
       if (!project) return of({ value: null, error: false } as Probe<RepositoryStatus>);
       const repositoryUrl = this.localProfile()
@@ -199,6 +209,8 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
   selectProject(id: string): void {
     if (id === this.selectedProject()?.id) return;
     this.selectedProjectId.set(id);
+    this.demoRepositoryConfirmed.set(false);
+    this.proofError.set(null);
     // A pending access setup belongs to the project it was started for.
     if (this.gitPoll) { clearInterval(this.gitPoll); this.gitPoll = null; }
     localStorage.removeItem('studio-first-run-git-setup-id');
@@ -372,22 +384,30 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
   badgeHostOnline(badge: ProviderAuthBadge): boolean {
     return this.activeHosts().some(host => badge.runnerId === host.id || badge.runnerId === host.clientId);
   }
-
   badgeWaitReason(badge: ProviderAuthBadge): string | null {
     return providerBadgeWaitReason(badge, this.badgeHostOnline(badge), this.nowMs());
   }
-
   startProof(): void {
     this.nowMs.set(Date.now());
     if (!this.canStartProof()) return;
     const project = this.selectedProject()!;
     const provider = this.selectedProvider()!;
-    const watchPath = this.localProfile() ? project.storageLocation : undefined;
-    this.creatingProof.set(true);
+    const scope = this.networkScope();
     this.proofError.set(null);
     const prompt = 'Read the README and top-level folders. Add docs/project-overview.md with a short overview of the project and how to run it. Keep it under 80 lines. End your reply with [[TASK_DONE]].';
-    const creation = watchPath ? this.tasks.createJob({
-      title: 'First-run proof: add a project overview',
+    const title = 'First-run proof: add a project overview';
+    if (scope) {
+      const body = 'Read the README and top-level folders. Add docs/project-overview.md with a short overview of the project and how to run it. '
+        + `Add a short verification entry for coding runner ${scope.runnerId}, preserving any existing overview and entries for other runners. `
+        + 'End your reply with [[TASK_DONE]].';
+      this.networkProof.refresh({ title, body, cliType: provider.provider });
+      return;
+    }
+    const watchPath = project.storageLocation!;
+    const installationId = this.identity().value!.installationId;
+    this.creatingLocalProof.set(true);
+    this.tasks.createJob({
+      title,
       watchPath,
       agent: provider.provider,
       cliType: provider.provider as 'codex' | 'claude',
@@ -395,51 +415,31 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
       taskType: 'chore',
       requiresIntegration: true,
       promptMarkdown: prompt,
-    }).pipe(map(response => response.id))
-      : this.http.post<{ taskId: string }>(`/api/v1/projects/${encodeURIComponent(project.id)}/tasks`, {
-        title: 'First-run proof: add a project overview', body: prompt, state: '2-ready', cliType: provider.provider,
-      }).pipe(map(response => response.taskId));
-    creation.subscribe({
-      next: id => {
-        const proof = { id, projectId: project.id, watchPath,
-          installationId: this.identity().value!.installationId };
-        this.proof.set(proof);
+    }).subscribe({
+      next: ({ id }) => {
+        const proof = { id, projectId: project.id, watchPath, installationId };
+        this.localProof.set(proof);
         localStorage.setItem('studio-first-run-proof', JSON.stringify(proof));
-        this.creatingProof.set(false);
-        if (watchPath) this.http.post(`/api/runner/${encodeURIComponent(project.displayName)}/start`, {}).subscribe({
+        this.creatingLocalProof.set(false);
+        this.http.post(`/api/runner/${encodeURIComponent(project.displayName)}/start`, {}).subscribe({
           error: () => this.proofError.set('The sample card was created, but its local runner could not start.'),
         });
         this.refreshProof();
       },
       error: () => {
         this.proofError.set('The sample card could not be created. Check project routing and try again.');
-        this.creatingProof.set(false);
+        this.creatingLocalProof.set(false);
       },
     });
   }
 
   refreshProof(): void {
-    const proof = this.proof();
-    if (!proof) return;
-    if (!proof.watchPath) {
-      const root = `/api/v1/projects/${encodeURIComponent(proof.projectId)}/tasks/${encodeURIComponent(proof.id)}`;
-      forkJoin({
-        task: this.http.get<{ taskId: string }>(root),
-        attempts: this.http.get<NetworkProof['attempts']>(`${root}/attempts`),
-        integrations: this.http.get<NetworkProof['integrations']>(`/api/v1/integrations?taskId=${encodeURIComponent(proof.id)}`),
-      }).subscribe({
-        next: value => {
-          this.networkProof.set({ taskId: value.task.taskId, attempts: value.attempts,
-            integrations: value.integrations.filter(command => !!command.reviewAttemptId) });
-          this.proofError.set(null);
-        },
-        error: () => {
-          this.networkProof.set(null);
-          this.proofError.set('The proof card could not be read. Retry after the Task Server reconnects.');
-        },
-      });
+    if (!this.localProfile()) {
+      this.networkProof.refresh();
       return;
     }
+    const proof = this.localProof();
+    if (!proof?.watchPath) return;
     this.tasks.getDetail(proof.id, proof.watchPath, proof.projectId).subscribe({
       next: detail => { this.proofDetail.set(detail); this.proofError.set(null); },
       error: () => this.proofError.set('The proof card could not be read. Retry after the Task Server reconnects.'),

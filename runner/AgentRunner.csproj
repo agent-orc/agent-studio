@@ -9,9 +9,8 @@
     external-completion endpoints. See docs/operations/setup/linux-runner-host.md.
 
     Deliberately independent of OrchestratorApi: the runner ships to a different
-    host and consumes the versioned TaskServer.Contracts package. WireModels.cs
-    retains only the protocol-v0 declarations needed by the local compatibility
-    fallback while mixed installations upgrade.
+    host and consumes the versioned TaskServer.Contracts package for both the
+    versioned API and the monolith lease protocol.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -35,6 +34,10 @@
     runner binary changes.
   -->
   <ItemGroup>
+    <Using Include="AgentStudio.TaskServer.Contracts.RunnerWire" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="OrchestratorApi.Tests" />
     <InternalsVisibleTo Include="AgentRunner.Tests" />
     <InternalsVisibleTo Include="TaskServer.Tests" />
@@ -45,16 +48,11 @@
     <EmbeddedResource Include="StatusGuard/*" />
   </ItemGroup>
 
-  <!-- Post-merge shares the existing cross-process gate slot locks with bridge workers. -->
-  <ItemGroup>
-    <Compile Include="../backend/Features/Pipeline/MachineGateSlots.cs" Link="GateCapacity/MachineGateSlots.cs" />
-    <Compile Include="../backend/Features/Pipeline/GateFairness/GateSlotFairnessPolicy.cs" Link="GateCapacity/GateSlotFairnessPolicy.cs" />
-  </ItemGroup>
-
   <ItemGroup>
     <ProjectReference Include="..\contracts\TaskServer.Contracts\TaskServer.Contracts.csproj" />
     <ProjectReference Include="..\orchestration-decisions\Orchestration.Decisions.csproj" />
     <ProjectReference Include="..\cli-hosting\AgentStudio.CliHosting.csproj" />
+    <ProjectReference Include="..\gate-slots\AgentStudio.GateSlots.csproj" />
     <!--
       T1 (AGT-2370): the detached worker drives the coding CLI through the
       CodingAgentRunner library. PackageReference with an exact pin, NOT a
@@ -68,9 +66,5 @@
     <PackageReference Include="Porta.Pty" Version="1.0.7" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Compile Include="../cli-hosting/HostSources/ModelInvocationOutbox.cs" Link="ModelCalls/ModelInvocationOutbox.cs" />
   </ItemGroup>
 </Project>

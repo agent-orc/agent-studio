@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -20,6 +21,8 @@ namespace TaskServer.Tests;
 /// </summary>
 public sealed class WorkspaceExportTests
 {
+    private const string WorkspaceUrl = "https://github.com/example/workspace.git";
+    private const string WorkspaceRepository = "github.com/example/workspace";
     [Theory]
     [InlineData("Agent Studio", "AGT-3320", "projects/Agent Studio/tasks/003/AGT-3320")]
     [InlineData("demo", "DEMO-7", "projects/demo/tasks/000/DEMO-7")]
@@ -131,6 +134,89 @@ public sealed class WorkspaceExportTests
         Assert.Contains("git push", failed.LastError);
     }
 
+    [Fact]
+    [Trait("Category", "Git")]
+    public async Task Workspace_recovery_clones_and_fetches_then_replays_an_interrupted_brokered_export()
+    {
+        using var temp = new TempDirectory();
+        var (store, remote, seed, project, taskKey) = await SeedRepositoryAsync(temp.Path);
+        var recovered = Path.Combine(temp.Path, "recovered");
+        const string branch = "workspace-audit";
+        Git(seed, "checkout", "-b", branch);
+        Git(seed, "-c", "user.name=seed", "-c", "user.email=seed@local", "commit", "--allow-empty", "-m", "History");
+        Git(seed, "push", "origin", branch);
+        var firstSha = Git(seed, "rev-parse", "HEAD").Trim();
+
+        var transport = new LocalGitHubTransport(WorkspaceUrl, remote);
+        var git = new WorkspaceExportGit("git", remoteGit: transport.Create(), repositoryUrl: WorkspaceUrl);
+        var cloneCommand = TaskServerCommandLine.Parse(["workspace-git", "clone", "--target", recovered]);
+        Assert.Equal(TaskServerCommandKind.WorkspaceGit, cloneCommand.Kind);
+        Assert.Equal(0, (await git.SynchronizeAsync(cloneCommand.WorkspaceGitOperation!, cloneCommand.ExportTarget!,
+            branch, TimeSpan.FromSeconds(15), default)).Code);
+        Assert.Equal(firstSha, Git(recovered, "rev-parse", "HEAD").Trim());
+
+        // The recovered checkout may still name the old SSH route. App Git uses HTTPS.
+        Git(recovered, "remote", "set-url", "origin", "git@github.com:example/workspace.git");
+        Git(recovered, "config", "core.sshCommand", "old-deploy-key");
+        Git(recovered, "config", "credential.helper", "store --file=old-host-store");
+        Git(seed, "-c", "user.name=seed", "-c", "user.email=seed@local", "commit", "--allow-empty", "-m", "New history");
+        Git(seed, "push", "origin", branch);
+        var secondSha = Git(seed, "rev-parse", "HEAD").Trim();
+        var fetchCommand = TaskServerCommandLine.Parse(["workspace-git", "fetch", "--target", recovered]);
+        Assert.Equal(0, (await git.SynchronizeAsync(fetchCommand.WorkspaceGitOperation!, fetchCommand.ExportTarget!,
+            branch, TimeSpan.FromSeconds(15), default)).Code);
+        Assert.Equal(firstSha, Git(recovered, "rev-parse", "HEAD").Trim());
+        Assert.Equal(secondSha, Git(recovered, "rev-parse", $"origin/{branch}").Trim());
+        Git(recovered, "merge", "--ff-only", $"origin/{branch}");
+
+        Git(recovered, "remote", "set-url", "--push", "origin", "https://github.com/example/unapproved.git");
+        var options = Options.Create(new TaskServerOptions
+        {
+            WorkspaceExportRoot = recovered, WorkspaceExportBranch = branch, WorkspaceExportPush = true,
+        });
+        var status = new WorkspaceExportStatus();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero));
+        var job = new WorkspaceExportHostedService(new WorkspaceExportService(store), status, options,
+            clock, NullLogger<WorkspaceExportHostedService>.Instance, git, store);
+        var refused = await job.RunOnceAsync(default);
+        Assert.False(refused.LastPushSucceeded);
+        Assert.Contains("push destination", refused.LastError);
+        Assert.Equal(2, transport.Grants.Count);
+        Assert.Equal(secondSha, Git(remote, "rev-parse", $"refs/heads/{branch}").Trim());
+
+        Git(recovered, "remote", "set-url", "--push", "origin", WorkspaceUrl);
+        const string rewrite = "url.https://github.com/example/unapproved.git.pushInsteadOf";
+        Git(recovered, "config", rewrite, WorkspaceUrl);
+        Assert.Contains("rewrites", (await job.RunOnceAsync(default)).LastError);
+        Assert.Equal(2, transport.Grants.Count);
+        Git(recovered, "config", "--unset", rewrite);
+
+        transport.AfterTransport = (_, result) => result.Code == 0
+            ? throw new OperationCanceledException("Simulated loss after Git acknowledged the push.") : result;
+        await Assert.ThrowsAsync<OperationCanceledException>(() => job.RunOnceAsync(default));
+        var published = Git(remote, "rev-parse", $"refs/heads/{branch}").Trim();
+        Assert.Equal(refused.LastCommitSha, published);
+        Assert.Equal(secondSha, Git(remote, "rev-parse", $"{published}^").Trim());
+        Assert.Contains($"projects/{project}/tasks/000/{taskKey}/task.json", Git(remote, "ls-tree", "-r", "--name-only", published));
+        var intent = Path.Combine(store.DataDirectory, "workspace-push.intent.json");
+        Assert.True(File.Exists(intent));
+
+        var reopened = TaskArtifactsContentTests.Store(Path.Combine(temp.Path, "store"));
+        await reopened.InitializeAsync();
+        transport.AfterTransport = null;
+        var rebooted = new WorkspaceExportHostedService(new WorkspaceExportService(reopened), new WorkspaceExportStatus(),
+            options, clock, NullLogger<WorkspaceExportHostedService>.Instance, git, reopened);
+        Assert.Equal(0, (await rebooted.RunOnceAsync(default)).AheadCommits);
+        Assert.Equal(published, Git(recovered, "rev-parse", $"origin/{branch}").Trim());
+        var inventory = await reopened.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
+        var write = Assert.Single(inventory.GitHubOperations!.Writes);
+        Assert.Equal(("workspace-export", WorkspaceRepository, "https", 1),
+            (write.Caller, write.Target.Repository, write.Target.Transport, write.CommitsToPublish));
+        Assert.False(File.Exists(intent));
+        Assert.Equal([(WorkspaceUrl, RepositoryAccess.Read), (WorkspaceUrl, RepositoryAccess.Read),
+            (WorkspaceUrl, RepositoryAccess.Write), (WorkspaceUrl, RepositoryAccess.Write)], transport.Grants);
+    }
+
     [Theory]
     [InlineData(' ', 0, true)]
     [InlineData('=', 0, false)]
@@ -140,14 +226,14 @@ public sealed class WorkspaceExportTests
         using var temp = new TempDirectory();
         var (store, _, clone, _, _) = await SeedRepositoryAsync(temp.Path);
         var userInfo = Guid.NewGuid().ToString("N");
-        var git = new WorkspaceExportGit("git", (_, args, _, _) => Task.FromResult(args[0] switch
+        var git = TestGit((_, args, _, _) => Task.FromResult(args[0] switch
         {
             "diff" => new WorkspaceExportGitResult(1, "", ""),
             "rev-list" => new WorkspaceExportGitResult(0, "4", ""),
             "push" => new WorkspaceExportGitResult(exitCode,
-                $"To ssh://git@github.com/example/backup.git\n{flag}\tHEAD:refs/heads/main\tstatus\n",
+                $"To ssh://git@github.com/example/workspace.git\n{flag}\tHEAD:refs/heads/main\tstatus\n",
                 userInfo),
-            "remote" => new WorkspaceExportGitResult(0, $"https://user:{userInfo}@github.com/example/source.git\n", ""),
+            "remote" => new WorkspaceExportGitResult(0, $"https://user:{userInfo}@github.com/example/workspace.git\n", ""),
             _ => new WorkspaceExportGitResult(0, "test", ""),
         }));
         var job = Job(store, new WorkspaceExportStatus(), clone, push: true, git, evidence: true);
@@ -166,9 +252,9 @@ public sealed class WorkspaceExportTests
             return;
         }
         var write = Assert.Single(writes);
-        Assert.Equal(("workspace-export", "ssh", "github.com/example/backup", 4),
+        Assert.Equal(("workspace-export", "https", WorkspaceRepository, 4),
             (write.Caller, write.Target.Transport, write.Target.Repository, write.CommitsToPublish));
-        Assert.Equal("github.com/example/source", write.Fetch?.Repository);
+        Assert.Equal(WorkspaceRepository, write.Fetch?.Repository);
     }
 
     [Fact]
@@ -177,10 +263,10 @@ public sealed class WorkspaceExportTests
     {
         using var temp = new TempDirectory();
         var (store, remote, clone, _, _) = await SeedRepositoryAsync(temp.Path);
-        var git = new WorkspaceExportGit("git", (_, args, _, _) =>
+        var git = TestGit((_, args, _, _) =>
         {
             if (args[0] == "remote")
-                return Task.FromResult(new WorkspaceExportGitResult(0, "git@github.com:example/backup.git\n", ""));
+                return Task.FromResult(new WorkspaceExportGitResult(0, "git@github.com:example/workspace.git\n", ""));
             var result = RunGit(clone, args);
             // The remote acknowledged the update; the process stops before any evidence is staged.
             if (args[0] == "push") throw new OperationCanceledException("simulated process loss");
@@ -198,7 +284,7 @@ public sealed class WorkspaceExportTests
         Assert.Equal(0, cycle.AheadCommits);
         var inventory = await reopened.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
         var observation = Assert.Single(inventory.GitHubOperations!.Writes);
-        Assert.Equal(("workspace-export", "github.com/example/backup", "ssh", 1),
+        Assert.Equal(("workspace-export", WorkspaceRepository, "https", 1),
             (observation.Caller, observation.Target.Repository, observation.Target.Transport, observation.CommitsToPublish));
         Assert.False(File.Exists(Path.Combine(reopened.DataDirectory, "workspace-push.intent.json")));
     }
@@ -227,17 +313,17 @@ public sealed class WorkspaceExportTests
 
         var userInfo = Guid.NewGuid().ToString("N");
         var pushes = 0;
-        var git = new WorkspaceExportGit("git", (_, args, _, _) =>
+        var git = TestGit((_, args, _, _) =>
         {
             if (args[0] == "remote")
-                return Task.FromResult(new WorkspaceExportGitResult(0, "git@github.com:example/source.git\n", ""));
+                return Task.FromResult(new WorkspaceExportGitResult(0, "git@github.com:example/workspace.git\n", ""));
             var result = RunGit(clone, args);
             if (args[0] != "push") return Task.FromResult(result);
             pushes++;
             return Task.FromResult(result with
             {
                 Output = string.Join('\n', result.Output.Split('\n').Select(line => line.StartsWith("To ", StringComparison.Ordinal)
-                    ? $"To https://user:{userInfo}@github.com/example/backup.git" : line)),
+                    ? $"To https://user:{userInfo}@github.com/example/workspace.git" : line)),
             });
         });
         var status = new WorkspaceExportStatus();
@@ -280,10 +366,10 @@ public sealed class WorkspaceExportTests
         Assert.Equal(1, pushes);
         var inventory = await reopened.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
         var observation = Assert.Single(inventory.GitHubOperations!.Writes);
-        Assert.Equal("github.com/example/backup", observation.Target.Repository);
+        Assert.Equal(WorkspaceRepository, observation.Target.Repository);
         Assert.Equal("https", observation.Target.Transport);
-        Assert.Equal("github.com/example/source", observation.Fetch?.Repository);
-        Assert.Equal("ssh", observation.Fetch?.Transport);
+        Assert.Equal(WorkspaceRepository, observation.Fetch?.Repository);
+        Assert.Equal("https", observation.Fetch?.Transport);
         Assert.Equal(1, observation.CommitsToPublish);
         Assert.Equal(status.Current.LastRemoteUpdateAt ?? cycle.LastRemoteUpdateAt, observation.SucceededAt.UtcDateTime);
         Assert.DoesNotContain(userInfo, JsonSerializer.Serialize(inventory));
@@ -313,7 +399,7 @@ public sealed class WorkspaceExportTests
         Directory.CreateDirectory(Path.Combine(clone, ".git"));
         var pushStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releasePush = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var git = new WorkspaceExportGit("git", async (_, args, _, ct) =>
+        var git = TestGit(async (_, args, _, ct) =>
         {
             if (args[0] == "push")
             {
@@ -323,6 +409,7 @@ public sealed class WorkspaceExportTests
             }
             return args[0] switch
             {
+                "remote" => new WorkspaceExportGitResult(0, WorkspaceUrl, ""),
                 "diff" => new WorkspaceExportGitResult(1, "", ""),
                 "rev-list" => new WorkspaceExportGitResult(0, "2000\n", ""),
                 _ => new WorkspaceExportGitResult(0, "abc\n", ""),
@@ -419,7 +506,30 @@ public sealed class WorkspaceExportTests
                 WorkspaceExportBranch = "main",
                 WorkspaceExportPushTimeoutSeconds = timeoutSeconds,
             }), new ManualTimeProvider(new DateTimeOffset(2026, 10, 27, 9, 0, 0, TimeSpan.Zero)),
-            NullLogger<WorkspaceExportHostedService>.Instance, git, evidence ? store : null);
+            NullLogger<WorkspaceExportHostedService>.Instance, git ?? TestGit(async (cwd, args, timeout, ct) =>
+            {
+                if (args[0] == "remote")
+                {
+                    var origin = RunGit(cwd, args);
+                    return origin with { Output = WorkspaceUrl };
+                }
+                return await GitHubRepositoryGit.RunProcessAsync(GitHubRepositoryGit.StartInfo("git", cwd, args), timeout, ct);
+            }), evidence ? store : null);
+
+    private static WorkspaceExportGit TestGit(
+        Func<string, IReadOnlyList<string>, TimeSpan, CancellationToken, Task<WorkspaceExportGitResult>> local)
+        => new("git", local, new GitHubRepositoryGit("git", IssueFakeToken, (start, timeout, ct) =>
+        {
+            var args = start.ArgumentList.ToArray();
+            if (args[0] == "ls-remote") return Task.FromResult(new WorkspaceExportGitResult(0, WorkspaceUrl, ""));
+            if (args[0] == "config") return Task.FromResult(new WorkspaceExportGitResult(1, "", ""));
+            args[^2] = "origin";
+            return local(start.WorkingDirectory, args, timeout, ct);
+        }), WorkspaceUrl);
+
+    private static Task<GitHubInstallationToken?> IssueFakeToken(
+        GitHubRepositoryName repository, string access, CancellationToken ct)
+        => Task.FromResult<GitHubInstallationToken?>(new(Guid.NewGuid().ToString("N"), DateTime.MaxValue));
 
     private static async Task<(TaskServerStore Store, string Remote, string Clone, string Project, string TaskKey)> SeedRepositoryAsync(
         string root, int tasks = 1)

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 
@@ -24,6 +23,7 @@ public readonly record struct IndexedCommit(string Sha, string ShortSha, string 
 /// process. Matching happens in memory against the cached corpus.</para>
 /// </summary>
 public sealed class GlobalSearchIndexes(IConfiguration config, GitService git, ILogger<GlobalSearchIndexes> logger)
+    : IApiBudgetedCache
 {
     /// <summary>
     /// Upper bound on the per-card text blob. A runaway prompt must not be able
@@ -34,7 +34,22 @@ public sealed class GlobalSearchIndexes(IConfiguration config, GitService git, I
 
     private const int DefaultCommitWindow = 2_000;
 
-    private readonly ConcurrentDictionary<string, TaskTextEntry> _taskText = new(StringComparer.Ordinal);
+    internal const string TaskTextEstimateMethod = "2 bytes per char of the card text and its key";
+
+    /// <summary>
+    /// Card text by task key. AGT-4798: this held the text of every card with
+    /// no bound. It is now a least recently used map within
+    /// <see cref="ApiCacheBudgets.SearchTaskTextBytes"/>; a card whose text was
+    /// evicted is read from disk again on its next query.
+    /// </summary>
+    private readonly ByteBudgetLru<TaskTextEntry> _taskText = new("search-task-text", nameof(GlobalSearchIndexes),
+        ApiCacheBudgets.From(config).SearchTaskTextBytes, TaskTextEstimateMethod);
+
+    internal long TaskTextCachedBytes => _taskText.Bytes;
+    internal int TaskTextCachedEntries => _taskText.Count;
+    internal long TaskTextBudgetBytes => _taskText.BudgetBytes;
+
+    public IEnumerable<ApiCacheReading> CacheReadings() => [_taskText.Reading()];
 
     /// <summary>
     /// How many commits per repository enter the index. Bounded so a repository
@@ -93,12 +108,12 @@ public sealed class GlobalSearchIndexes(IConfiguration config, GitService git, I
     /// </summary>
     public string TaskText(TaskInfo task)
     {
-        if (_taskText.TryGetValue(task.TaskKey, out var cached) && cached.Stamp == task.LastActivity)
+        if (_taskText.TryGet(task.TaskKey, out var cached) && cached.Stamp == task.LastActivity)
             return cached.Text;
 
         var text = ReadTaskText(task);
         Interlocked.Increment(ref TaskTextReads);
-        _taskText[task.TaskKey] = new TaskTextEntry(task.LastActivity, text);
+        _taskText.Set(task.TaskKey, new TaskTextEntry(task.LastActivity, text), EstimatedBytes(task.TaskKey, text));
         return text;
     }
 
@@ -110,10 +125,12 @@ public sealed class GlobalSearchIndexes(IConfiguration config, GitService git, I
     {
         if (_taskText.Count <= live.Count) return;
         var keep = live.Select(task => task.TaskKey).ToHashSet(StringComparer.Ordinal);
-        foreach (var key in _taskText.Keys)
-            if (!keep.Contains(key))
-                _taskText.TryRemove(key, out _);
+        _taskText.RemoveWhere(key => !keep.Contains(key));
     }
+
+    /// <summary>The text, its key and the entry record that holds them.</summary>
+    internal static long EstimatedBytes(string taskKey, string text)
+        => CacheEntrySize.OfString(text) + CacheEntrySize.OfString(taskKey) + 40;
 
     private List<string> BuildFileIndex(string root)
     {

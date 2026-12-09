@@ -5,6 +5,8 @@
   "summary": "Decision dossier based on 1,782 unique task records and 485 Result scaffolds. It separates 341 operator backfills from 144 transition-path scaffolds, identifies the remote V1 finalization contract gap as the primary cause, distinguishes the MKT-21 terminal-signal reissue defect, and recommends an awaited application-owned Result-finalization gate with a typed degraded fallback. [Curation 2026-08-17: stays decided. Slices 1, 2 and 4 are delivered (task-server/TaskServerResultFinalizationStore.cs with the Ready and Degraded statuses, ResultFinalizationSummaryGenerator.cs, the post-result-finalization step in contracts/TaskServer.Contracts/HostOrchestratorContracts.cs, and backend/Features/Tasks/ConceptDossierContract.cs). Slice 3, the terminal-evidence parsing fix for the MKT-21 defect, is NOT delivered: backend/Features/Runner/ReviewDecisionParsing.cs still exempts only the marker \"Runner active state cleared:\", so an orchestrator worker-head-advanced line after the done sentinel still resolves that sentinel away. Slice 3 has no owning card. AGT-2355 and AGT-2514 are also still in lane 5-human-review.]",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "decision",
+  "state": "superseded",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
@@ -48,5 +50,10 @@
       "note": "Consolidated into AGT-W60 Task and board UI decisions (AGT-2802, AGT-W55 D1). The decision for option A and the AGT-2585 delivery are kept as decided history here and restated in AGT-W60."
     }
   ],
-  "statusReason": "Superseded by AGT-W60 (restated there as decided history); slices 1, 2 and 4 delivered by AGT-2585, slice 3 (MKT-21 terminal-evidence parsing) not found on develop and has no card (2026-12-06, AGT-4757)"
+  "statusReason": "Superseded by AGT-W60 (restated there as decided history); slices 1, 2 and 4 delivered by AGT-2585, slice 3 (MKT-21 terminal-evidence parsing) not found on develop and has no card (2026-12-06, AGT-4757)",
+  "tags": [
+    "dossiers-and-documentation",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

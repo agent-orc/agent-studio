@@ -1,4 +1,6 @@
 using System.Text.Json;
+using ProjectDefinitionIssueText = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssueText;
+using ProjectPreparationPaths = AgentStudio.TaskServer.Contracts.ProjectPreparationPaths;
 
 namespace AgentStudio.Pipeline;
 
@@ -38,6 +40,7 @@ public sealed partial class MergeIntoDevelopRunner
     private readonly AttemptAuthorityService? _attemptAuthority;
     private readonly TaskMutationService? _taskMutations;
     private readonly TaskScannerService? _taskScanner;
+    private readonly TaskStateMachine? _taskStates;
     private readonly FailureInterventionService? _failureInterventions;
     private readonly AgentStudio.Git.GitStateIndexService? _gitStateIndex;
     private readonly AgentStudio.Tasks.AcceptanceRailHostedService? _acceptanceRail;
@@ -135,7 +138,8 @@ public sealed partial class MergeIntoDevelopRunner
         GateSlotUsageTracker? gateSlots = null,
         PullGateStore? pullGates = null,
         GateCapacitySettings? gateCapacity = null,
-        SteeringDeliveryScope? steeringScope = null)
+        SteeringDeliveryScope? steeringScope = null,
+        TaskStateMachine? taskStates = null)
     {
         _steeringScope = steeringScope;
         _startupRepairs = startupRepairs;
@@ -156,6 +160,7 @@ public sealed partial class MergeIntoDevelopRunner
         _attemptAuthority = attemptAuthority;
         _taskMutations = taskMutations;
         _taskScanner = taskScanner;
+        _taskStates = taskStates;
         _failureInterventions = failureInterventions;
         _gitStateIndex = gitStateIndex;
         _acceptanceRail = acceptanceRail;
@@ -504,8 +509,18 @@ public sealed partial class MergeIntoDevelopRunner
             var conflictCard = _taskScanner?.FindJob(jobId, watchPath);
             var conflictOwnership = _taskScanner is null ? null : new IntegrationConflictOwnership(_taskScanner);
             var sharedConflict = conflictCard is null ? null : conflictOwnership!.ForDelivery(conflictCard, branch);
-            if (resumed is null && sharedConflict?.Owner is not null
-                && ReconcileConflictPublication(conflictOwnership!, conflictCard!, sharedConflict, developerRoot, publicationFence, ct)
+            LinkedIntegrationConflict? FindRepairConflict(string repo)
+                => sharedConflict is null && conflictCard is not null
+                    ? conflictOwnership!.ForRepairResult(conflictCard, branch, _git, repo, delivery.ExpectedResultSha)
+                    : null;
+            var repairConflict = FindRepairConflict(developerRoot);
+            var repairReceipt = repairConflict?.Publication ?? repairConflict?.Candidate;
+            var replayConflict = sharedConflict ?? (repairReceipt is not null
+                && PublicationContainsRepairResult(developerRoot, delivery.ExpectedResultSha!, repairReceipt.Sha)
+                    ? repairConflict : null);
+            if (resumed is null && replayConflict?.EvidenceOwner is not null
+                && ReconcileConflictPublication(conflictOwnership!, conflictCard!, replayConflict,
+                    developerRoot, publicationFence, ct, isRepairResult: sharedConflict is null)
                     is { } conflictReplay)
             {
                 return await ConcludeAsync(
@@ -796,12 +811,26 @@ public sealed partial class MergeIntoDevelopRunner
             else if (candidate is null && result.Outcome.IsFreshMerge()
                 && !PublishWithinGate(project, pipelineType, repoRoot, branch))
             {
-                RecordFreshMergeVerification(
-                    jobFolderPath,
-                    repoRoot,
-                    pushBranch ?? branch,
-                    result,
-                    preMainResult ?? preDevelopResult);
+                var target = pushBranch ?? branch;
+                var candidateSha = approvedPushSha ?? result.MergedSha;
+                var before = fenceAnchors.GetValueOrDefault(target) ?? result.PreviousIntegrationSha;
+                if (candidateSha is not null && (before is null
+                    || ReadPublicationPaths(repoRoot, before, candidateSha)?.Contains(
+                        ProjectPreparationPaths.Definition, StringComparer.Ordinal) != false))
+                {
+                    if (before is not null) fenceAnchors.TryAdd(target, before);
+                    var refusal = await CheckLocalMergeDefinitionAsync(repoRoot, target, before, candidateSha)
+                        .ConfigureAwait(false);
+                    if (refusal is { } blocked)
+                    {
+                        result = RefuseCompatibilityPublication(repoRoot, fenceAnchors,
+                            blocked.Status, blocked.Detail);
+                        pushBranch = null;
+                        approvedPushSha = null;
+                    }
+                }
+                if (result.Outcome.IsFreshMerge())
+                    RecordFreshMergeVerification(jobFolderPath, repoRoot, target, result, preMainResult ?? preDevelopResult);
             }
 
             if (!mechanicalAttributionHandled
@@ -931,21 +960,28 @@ public sealed partial class MergeIntoDevelopRunner
             string? conflictApprovalError = null;
             bool SaveConflictApproval(string publicationBranch, string? publicationSha)
             {
-                if (sharedConflict?.Owner is null || sharedConflict.Target != publicationBranch)
-                    return true;
                 try
                 {
-                    if (!conflictOwnership!.IsResolution(conflictCard!, sharedConflict))
+                    // The lane may have fetched the immutable delivery since the first read.
+                    var conflict = sharedConflict ?? FindRepairConflict(repoRoot);
+                    if (conflict?.Owner is null || conflict.Target != publicationBranch
+                        || sharedConflict is null && conflict.Publication is not null)
+                        return true;
+                    if (sharedConflict is not null && !conflictOwnership!.IsResolution(conflictCard!, sharedConflict))
                         return false;
+                    if (sharedConflict is null && (!ReviewSubjectStore.IsValidResultSha(publicationSha)
+                        || !PublicationContainsRepairResult(repoRoot, delivery.ExpectedResultSha!, publicationSha!)))
+                        return true;
                     var gate = IsReleaseBranch(publicationBranch) ? preMainResult : preDevelopResult;
                     if (!ReviewSubjectStore.IsValidResultSha(publicationSha)
                         || ConflictGateApproval(jobFolderPath, repoRoot, publicationBranch,
-                            publicationSha!, gate, sharedConflict) is not { } approval)
+                            publicationSha!, gate, conflict) is not { } approval)
                     {
+                        if (sharedConflict is null) return true;
                         conflictApprovalError = "The conflict resolution has no matching gate approval for publication.";
                         return false;
                     }
-                    return conflictOwnership.Approve(conflictCard!, sharedConflict, approval);
+                    return conflictOwnership!.Approve(conflictCard!, conflict, approval);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
                 {
@@ -1082,6 +1118,11 @@ public sealed partial class MergeIntoDevelopRunner
                 {
                     return InvalidateStackedCandidate();
                 }
+                else if (inlinePush.Status == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible)
+                {
+                    result = RefuseCompatibilityPublication(repoRoot, fenceAnchors, inlinePush.Status, inlinePush.Error);
+                    approvedPushSha = null;
+                }
                 else
                 {
                     var repair = candidateParent is null && inlinePush.Status == "remote-rejected"
@@ -1127,12 +1168,22 @@ public sealed partial class MergeIntoDevelopRunner
                             refMutationLease, inlinePush, result);
                 }
             }
-            if (noOpIntegration && sharedConflict?.Resolution is not null && conflictCard is not null
-                && conflictOwnership!.IsResolution(conflictCard, sharedConflict)
+            var containedConflict = noOpIntegration ? sharedConflict ?? FindRepairConflict(repoRoot) : null;
+            if (noOpIntegration && result.Outcome.IsSuccessfulIntegration()
+                && containedConflict is { Resolution: { } resolution, Publication: null } && conflictCard is not null
+                && (sharedConflict is null || conflictOwnership!.IsResolution(conflictCard, containedConflict))
                 && result.ContainmentSha is { } contained && !result.VerificationPending
+                && (sharedConflict is null
+                    ? PublicationContainsRepairResult(repoRoot, delivery.ExpectedResultSha!, contained)
+                    : PublicationContainsRepairResult(repoRoot, resolution.CommitSha, contained))
                 && ConflictGateApproval(jobFolderPath, repoRoot, branch, contained,
-                    verification?.Gate, sharedConflict) is { } containedApproval)
-                conflictOwnership.Confirm(conflictCard, sharedConflict, containedApproval);
+                    verification?.Gate, containedConflict) is { } containedApproval)
+            {
+                void Confirm() => ConfirmAndSettleConflict(conflictOwnership!, conflictCard, containedConflict,
+                    containedApproval, repoRoot, contained);
+                if (publicationFence is null) Confirm();
+                else publicationFence(Confirm);
+            }
 
             // A cleanly rolled-back supersession is routine, not a failure; only
             // a failed rollback needs the operator.
@@ -1315,7 +1366,7 @@ public sealed partial class MergeIntoDevelopRunner
         if (recordStep)
             Record(jobFolderPath, project, jobId, integrationBranch, result, preMainResult,
                 preDevelopResult, approvedPushSha, startedAt, expectedAttempt);
-        if (raiseIntervention)
+        if (raiseIntervention && failureCode != AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible)
             await MaybeRaiseInterventionAsync(project, jobId, watchPath, result,
                 preMainResult, preDevelopResult, startedAt, ct).ConfigureAwait(false);
         return result;
@@ -2073,6 +2124,9 @@ public sealed partial class MergeIntoDevelopRunner
         var outcome = gate.FailureKind == BuildTestGateFailureKind.Environment
             ? MergeIntoIntegrationOutcome.GateEnvironmentFailure
             : MergeIntoIntegrationOutcome.GateFailed;
+        if (gate.ProjectDefinitionIncompatible)
+            return (MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible,
+                gate.Reason + (reset.Success ? "" : $" Rolling {integrationBranch} back failed: {reset.Error}.")), gate);
         var error = reset.Success
             ? $"The build gate blocked the merge into {integrationBranch}: {gate.Reason}. " +
               (outcome == MergeIntoIntegrationOutcome.GateEnvironmentFailure
@@ -2628,7 +2682,9 @@ public sealed partial class MergeIntoDevelopRunner
     /// the transport recovery read every gate path alike instead of an Error.
     /// </summary>
     internal static MergeIntoIntegrationResult PreMainGateBlocked(BuildTestGateResult gate, string error)
-        => gate.FailureKind == BuildTestGateFailureKind.Environment
+        => gate.ProjectDefinitionIncompatible
+            ? MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible, error)
+            : gate.FailureKind == BuildTestGateFailureKind.Environment
             ? MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.GateEnvironmentFailure, error: error)
             : MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.BuildGateFailed, error);
 
@@ -2669,7 +2725,8 @@ public sealed partial class MergeIntoDevelopRunner
         string repoRoot,
         IReadOnlyDictionary<string, string> anchors,
         out bool rolledBack,
-        bool preservePublishedCommits = false)
+        bool preservePublishedCommits = false,
+        string? refusal = null)
     {
         var failures = new List<string>();
         foreach (var (anchoredBranch, anchorSha) in anchors)
@@ -2686,11 +2743,37 @@ public sealed partial class MergeIntoDevelopRunner
             if (!reset.Success) failures.Add($"{anchoredBranch}: {reset.Error ?? "reset failed"}");
         }
         rolledBack = failures.Count == 0;
+        var reason = refusal ?? $"{SupersededReviewGenerationError}: a successor review owns the task";
         return MergeIntoIntegrationResult.Of(
             MergeIntoIntegrationOutcome.Error,
             error: failures.Count == 0
-                ? $"{SupersededReviewGenerationError}: a successor review owns the task; the unpublished merge was rolled back and nothing was pushed."
-                : $"{SupersededReviewGenerationError}: a successor review owns the task and the unpublished merge rollback failed ({string.Join("; ", failures)}); manual repair is required.");
+                ? $"{reason}; the unpublished merge was rolled back and nothing was pushed."
+                : $"{reason} and the unpublished merge rollback failed ({string.Join("; ", failures)}); manual repair is required.");
+    }
+
+    private MergeIntoIntegrationResult RefuseCompatibilityPublication(string repoRoot,
+        IReadOnlyDictionary<string, string> anchors, string status, string? detail)
+        => RollBackSupersededPublication(repoRoot, anchors, out _, preservePublishedCommits: true,
+            refusal: $"Publication refused ({status}). {detail?.TrimEnd('.')}") with
+        {
+            FailureCode = status == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible
+                || status == AcceptedIntegrationFailureCodes.BuildGateFailed
+                ? status : AcceptedIntegrationFailureCodes.IntegrationPushBlocked,
+        };
+
+    private async Task<(string Status, string? Detail)?> CheckLocalMergeDefinitionAsync(string root,
+        string target, string? before, string candidate)
+    {
+        if (_git.HasOriginRemote(root))
+        {
+            var result = await _git.VerifyRuntimeAssetPublicationAsync(
+                root, target, before, candidate, CancellationToken.None).ConfigureAwait(false);
+            return result.Allowed ? null : (result.Status, result.Detail);
+        }
+        var refusal = RepositoryFileCompatibility.LocalDefinitionRefusal(_git, root, candidate);
+        if (refusal is null) return null;
+        return (ProjectDefinitionIssueText.IsCompatibilityRefusal(refusal)
+            ? ProjectDefinitionIssueText.Incompatibility : AcceptedIntegrationFailureCodes.BuildGateFailed, refusal);
     }
 
     /// <summary>
@@ -3196,6 +3279,9 @@ public sealed partial class MergeIntoDevelopRunner
         if (result.Status == "sha-not-on-branch"
             && AcceptedIntegrationFailurePolicy.DescribeApprovedMergeOffLane(result.Error) is { } offLane)
             return (PipelineStepStatus.Failed, "error", offLane, result.Error);
+
+        if (result.Status == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible)
+            return (PipelineStepStatus.Failed, result.Status, result.Error ?? ProjectDefinitionIssueText.CompatibilityRecovery, null);
 
         return (PipelineStepStatus.Failed, "error", $"Push of the integration branch to origin failed ({result.Status}).", result.Error);
     }

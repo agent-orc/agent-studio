@@ -5,6 +5,8 @@
   "summary": "Review the shared page-head action bar across document, concept, Dossier, incident, and report page types in light and dark themes. [Closed to History 2026-08-17: the delivering card AGT-2282 is terminal (lane 7-archive) and the review is implemented, not pending. Verified in code: frontend/src/app/features/project-detail/components/page-action-bar/ carries the four fixed actions in the mandated order (Create Task in Project, Archive, Open in Orchestrator Chat, Pin to Home) plus the bounded per-type extras Build as feature and Create follow-up, with the pin-writes-home.json rule backed by backend/Features/Docs/ProjectDocsService.cs and covered by backend.Tests/WikiHomeTests.cs and frontend/e2e/project/page-action-bar.spec.ts. The stale phase decision-ready did not mean an operator decision was outstanding. Status moves active to documented, so the Dossier leaves the active list and stays readable under History.]",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "guide",
+  "state": "archived",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
@@ -27,5 +29,11 @@
       "note": "AGT-W53 matrix approved by the operator on 2026-09-13; consolidation, archiving with artefacts and area tags follow AGT-W55."
     }
   ],
-  "statusReason": "Finished point-in-time review: the page action bar was delivered by AGT-2282 and lives in page-action-bar; closed to History on 2026-08-17 (2026-12-06, AGT-4757)"
+  "statusReason": "Finished point-in-time review: the page action bar was delivered by AGT-2282 and lives in page-action-bar; closed to History on 2026-08-17 (2026-12-06, AGT-4757)",
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux",
+    "guideline"
+  ],
+  "taggingStatus": "tagged"
 }

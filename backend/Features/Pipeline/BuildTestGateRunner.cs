@@ -381,7 +381,9 @@ public sealed record BuildTestGateResult(
     /// <summary>AGT-3232: every suite this gate ran in shards, with shards, hosts, durations and test counts.</summary>
     public IReadOnlyList<GateShardSuiteEvidence> TestShards { get; init; } = [];
 
-    public bool IsInfrastructureFailure => FailureKind is not BuildTestGateFailureKind.None
+    public bool ProjectDefinitionIncompatible => ProjectDefinitionIssues.Any(ProjectDefinitionIssueText.IsCompatibilityIssue);
+
+    public bool IsInfrastructureFailure => !ProjectDefinitionIncompatible && FailureKind is not BuildTestGateFailureKind.None
         and not BuildTestGateFailureKind.Code;
 }
 
@@ -706,6 +708,17 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             {
                 workspace = repositoryPath;
                 testedSha = await ReadHeadShaAsync(repositoryPath, infrastructureTimeout, ct).ConfigureAwait(false);
+            }
+
+            if (completed is null)
+            {
+                var definition = ProjectDefinitionReader.ReadWorkspace(workspace!, strict: true);
+                if (definition.Issues.Any(ProjectDefinitionIssueText.IsCompatibilityIssue))
+                    completed = WithFailure(new BuildTestGateResult(BuildTestGateVerdict.Fail, null, 0,
+                        string.Empty, ProjectDefinitionIssueText.RefusalReason(definition.Issues), false, false)
+                    {
+                        ProjectDefinitionIssues = definition.Issues,
+                    }, BuildTestGateFailureKind.Code);
             }
 
             var resolvedPlan = completed is not null ? null : request.RequireExactSubject && testedSha is { } revision
@@ -1067,7 +1080,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 && completed.TerminationSignal != GateEnvironmentKinds.OomKilled
                 && !string.IsNullOrWhiteSpace(request.JobId)
                 && completed.FailureKind is not (BuildTestGateFailureKind.InvalidStageDeclaration or BuildTestGateFailureKind.StageCapacity)
-                && !IsDefinitionFailure(projectPreparation) && completed.BackendGuards?.TestMs is null
+                && completed.ProjectDefinitionIssues.Count == 0 && completed.BackendGuards?.TestMs is null
                 && (request.BackendGuardTree is null || completed.FailedStepKind == VerifyCommandKind.Build))
             {
                 completed = await DiagnoseGateFailureAsync(
@@ -1257,9 +1270,6 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             .ToLowerInvariant()[..24];
         return Path.Combine(cacheRoot, "manifests", key, "latest.json");
     }
-
-    private static bool IsDefinitionFailure(ProjectPreparationResult? preparation)
-        => preparation is { Configured: true, Succeeded: false, FailureKind: PreparationFailureKind.Definition };
 
     private static bool HasHealthContext(BuildTestGateRequest request)
         => !string.IsNullOrWhiteSpace(request.Project)
@@ -1849,8 +1859,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     output,
                     ct,
                     phase: "verification",
-                    projectPreparation, verification: command,
-                    useMeasurement: !guardStep && (command.Stage is null || command.Stage.Command.Trim() == command.Command.Trim()))
+                    projectPreparation,
+                    verification: backendGuardStep ? IntegrationBackendGuardCheck.Bound(stageContext?.Plan) : command)
                     .ConfigureAwait(false);
             }
             process = process with { CommandKind = command.Kind, CommandEcosystem = command.Ecosystem };
@@ -1926,7 +1936,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                         output,
                         ct,
                         phase: FlakyRerunPhase,
-                        projectPreparation, verification: command, useMeasurement: false)
+                        projectPreparation, verification: command)
                         .ConfigureAwait(false);
                     evidence.Add(rerunProcess);
                     if (rerunProcess.OomKilled)
@@ -2660,8 +2670,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         ProjectPreparationResult? projectPreparation,
         GateShardHangWatch? shardWatch = null,
         VerifyCommand? verification = null,
-        bool useMeasurement = true,
-        string? shardMeasurementCommand = null)
+        bool stageMeasurement = false)
     {
         var executableCommand = command;
         string? reportDirectory = null;
@@ -2694,7 +2703,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         return RunProcessAsync(
             workingDirectory, command, fileName, args,
             budget, elapsedBefore, output, ct, phase, projectPreparation, reportDirectory, reportPrefix, shardWatch, verification,
-            useMeasurement, shardMeasurementCommand);
+            stageMeasurement);
     }
 
     private async Task<BuildTestGateProcessEvidence> RunProcessAsync(
@@ -2712,16 +2721,13 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         string? reportPrefix,
         GateShardHangWatch? shardWatch,
         VerifyCommand? verification,
-        bool useMeasurement,
-        string? shardMeasurementCommand)
+        bool stageMeasurement)
     {
         var startedAt = DateTimeOffset.UtcNow;
-        var stage = verification?.Stage;
         var context = budget.Stages;
         var hostMemory = context?.Memory;
-        var allowExclusive = context?.Plan.HasStageDeclarations == true
-            && verification?.Kind is VerifyCommandKind.Build or VerifyCommandKind.Test;
-        var admission = GateHostMemory.Request.Resolve(stage, command, shardMeasurementCommand, allowExclusive);
+        var admission = GateHostMemory.Request.Resolve(context?.Plan, verification, command, stageMeasurement);
+        var stage = admission.Stage;
         var resourcesDeclaration = stage?.Resources;
         var stageId = stage?.Id ?? GateStageContext.LegacyStageId(
             verification is null ? phase : $"{verification.Kind}:{verification.WorkingSubdir}",
@@ -2765,7 +2771,6 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         // command does needs an inherited listener, so the boundary is unconditional
         // and runs after every layer that builds this environment.
         HostListenerEnvironment.RemoveFrom(psi.Environment);
-        if (hostMemory is not null) admission.ApplyEnvironment(psi.Environment, stage);
         var queueClock = Stopwatch.StartNew();
         var admissionBudget = budget.Limit - elapsedBefore;
         GateHostMemory.CapacityException? refusal = null;
@@ -2810,9 +2815,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             try
             {
                 return await hostMemory.AcquireAsync(context!.Project, stageId,
-                    useMeasurement && stage is not null ? context.Plan.MeasurementRevision(stage) : null,
+                    stage is null ? null : context.Plan.MeasurementRevision(stage),
                     admission.Resources, deadline.Token, trackStage: stage is not null,
-                    centralFallback: admission.CentralFallback, legacyMeasuredCommand: admission.LegacyMeasuredCommand).ConfigureAwait(false);
+                    sharedDefault: admission.SharedDefault, invocation: admission.Invocation).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested)
             {
@@ -3293,88 +3298,6 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         {
             ViolatedBudget = violatedBudget,
         }, kind);
-    }
-
-    private static BuildTestGateResult SaveDependencyCache(
-        BuildTestGateResult result,
-        GateDependencyCacheSession? session,
-        bool reranFromScratch)
-    {
-        if (session is null) return result;
-        // Only a fully green gate can create the positive integrity marker.
-        // Any failure, including an ordinary Code failure, removes the tree
-        // instead of making the next run trust dependencies from a red build.
-        var messages = result.Verdict == BuildTestGateVerdict.Ok
-            ? session.Save()
-            : session.Evict(result.FailureKind == BuildTestGateFailureKind.Environment
-                ? "gate-environment-failure"
-                : "gate-build-failure");
-        var output = result.Output;
-        foreach (var message in messages)
-            output = AppendOutput(output, $"# {message}");
-        var decision = session.Decision(reranFromScratch);
-        var cacheSummary = DependencyCacheDecisionSummary(decision);
-        return result with
-        {
-            Output = output,
-            Reason = result.Reason + "; dependency cache: " + cacheSummary,
-            DependencyCacheDecision = decision,
-        };
-    }
-
-    private static bool ShouldRetryFromScratch(BuildTestGateResult result)
-    {
-        if (result.TestShards.SelectMany(suite => suite.Shards).Any(shard => shard.Hang is not null))
-            return false;
-        var failedVerification = result.Processes.LastOrDefault(process =>
-            string.Equals(process.Phase, "verification", StringComparison.OrdinalIgnoreCase)
-            && (process.ExitCode != 0
-                || process.TimedOut
-                || process.Cancelled
-                || process.LaunchError is not null));
-        return failedVerification is not null
-               && !failedVerification.TimedOut
-               && !failedVerification.Cancelled
-               && failedVerification.LaunchError is null;
-    }
-
-    private static BuildTestGateResult CombineFromScratchRetry(
-        BuildTestGateResult cachedTreeResult,
-        BuildTestGateResult cleanTreeResult)
-    {
-        var reason = cleanTreeResult.Verdict == BuildTestGateVerdict.Ok
-            ? cleanTreeResult.Reason + " after dependency cache eviction and one from-scratch rerun"
-            : cleanTreeResult.Reason +
-              "; cached-tree failure was evicted and the one from-scratch rerun also failed";
-        var combined = cleanTreeResult with
-        {
-            DurationMs = cachedTreeResult.DurationMs + cleanTreeResult.DurationMs,
-            Output = BoundOutput(
-                cachedTreeResult.Output,
-                "# dependency-cache evicted, rerun from scratch",
-                cleanTreeResult.Output),
-            Reason = reason,
-            RanBackendBuild = cachedTreeResult.RanBackendBuild || cleanTreeResult.RanBackendBuild,
-            RanFrontendBuild = cachedTreeResult.RanFrontendBuild || cleanTreeResult.RanFrontendBuild,
-            Processes = cachedTreeResult.Processes.Concat(cleanTreeResult.Processes).ToArray(),
-            Findings = cachedTreeResult.Findings.Concat(cleanTreeResult.Findings).ToArray(),
-            DependencyCache = cachedTreeResult.DependencyCache.Concat(cleanTreeResult.DependencyCache).ToArray(),
-            FailureFingerprint = null,
-        };
-        return cleanTreeResult.FailureKind == BuildTestGateFailureKind.None
-            ? combined
-            : WithFailure(combined, cleanTreeResult.FailureKind);
-    }
-
-    private static string BoundOutput(params string[] blocks)
-    {
-        var output = new RingOutput(MaxOutputLines);
-        foreach (var block in blocks)
-        {
-            using var reader = new StringReader(block ?? string.Empty);
-            while (reader.ReadLine() is { } line) output.AppendLine(line);
-        }
-        return output.Text;
     }
 
     internal static string DependencyCacheDecisionSummary(

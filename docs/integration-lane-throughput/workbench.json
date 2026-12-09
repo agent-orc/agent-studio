@@ -5,6 +5,8 @@
   "summary": "Only publication must be serial per project. Today one process-wide merge semaphore and one machine gate slot serialise every project, and nothing is prepared ahead. Recommends a speculative merge train: prepare-ahead of 4, chained candidates gated on a core-bounded token pool (2 tokens of 3 cores on the 12-core host), ordered publication, agent rounds ejected and re-entered at the tail, and a backlog mode that gates the train tip. Modelled busy-project throughput rises from 1.20 to 2.34 merges per hour, or 4.60 in backlog mode. Five cards, starting with lane metrics in the Ops view.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",
@@ -89,8 +91,11 @@
     }
   ],
   "key": "AGT-W70",
-  "tags": [],
-  "taggingStatus": "tags-proposed",
+  "tags": [
+    "delivery-chain",
+    "performance"
+  ],
+  "taggingStatus": "tagged",
   "statusReason": "Built in its core: lane metrics (AGT-3070), lane throughput (AGT-4173) and a stacked merge queue of up to four parallel gates merged in order (AGT-4689); conflict ejection and Studio placement are superseded (2026-12-06, AGT-4757)",
   "review": {
     "verdict": "historical",

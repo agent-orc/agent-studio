@@ -277,7 +277,23 @@ public sealed class ModelSelectionService : IModelSelectionService
                     ? price.InputPerMillion + price.OutputPerMillion : null,
         };
 
-        var result = ModelSelectionPlanner.Plan(request, facts);
+        // AGT-4746: a provider preference moves a fresh coding selection to its equivalent on the
+        // preferred provider, as the operator switch does for this one call. Without a usable
+        // equivalent the card keeps the decision it would get without the preference.
+        var providerPreference = workspacePolicy?.ProviderPreference;
+        var preferenceSwitch = ProviderPreferencePolicy.SwitchFor(providerPreference, request, _timeProvider.GetUtcNow(),
+            cli => facts.SnapshotFor(cli));
+        var onPreferredProvider = preferenceSwitch is null ? null
+            : ModelSelectionPlanner.Plan(request, facts with { OperatorSwitch = preferenceSwitch });
+        var result = onPreferredProvider is { Outcome: SelectionOutcome.Fallback }
+                     && string.Equals(onPreferredProvider.Route.CliType, providerPreference!.Provider, StringComparison.OrdinalIgnoreCase)
+            ? onPreferredProvider with
+            {
+                Reason = $"{onPreferredProvider.Reason}; provider preference {providerPreference.Provider}"
+                    + (providerPreference.Until is { } until ? $" until {until:yyyy-MM-ddTHH:mm}Z" : "")
+                    + (providerPreference.UntilUsedPercent is { } limit ? $" or {limit} percent quota" : ""),
+            }
+            : ModelSelectionPlanner.Plan(request, facts);
         // Missing account evidence has an explicit recovery action. It must not
         // renew a provider-unavailable wait on every pickup tick. The planner
         // still chooses any usable equivalent before this recovery is surfaced.

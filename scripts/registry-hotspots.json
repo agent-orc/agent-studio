@@ -283,6 +283,13 @@
       "bytes": 37421
     },
     {
+      "path": "docs/operations/setup/studio-op.md",
+      "status": "measured-backlog",
+      "strategy": "Move each command reference section under Commands (working set, hosts, login, watcher, accept, archive, overrides, magazine, routing, provider preference) into its own page under docs/operations/setup/studio-op/. Keep install, token setup, confirmation levels, exit codes and the command table in this page and preserve existing anchor targets.",
+      "lines": 994,
+      "bytes": 69220
+    },
+    {
       "path": "docs/operator-elevated-session/index.html",
       "status": "measured-backlog",
       "strategy": "Assemble feature fragments at publication; narrative edits require ordinary merging.",
@@ -379,6 +386,20 @@
       "strategy": "Extract route mappings for project and task intake, runner and permit lifecycle, and run completion into feature-owned extensions. Preserve the shared API group, route order, and per-endpoint authorization and protocol metadata.",
       "lines": 1708,
       "bytes": 109418
+    },
+    {
+      "path": "docs/operations/setup/studio-op.md",
+      "status": "measured-backlog",
+      "strategy": "Split the command reference by feature into pages beside it (board working set, single-card operations, login and session, decision watcher, batches, routing, hosts), linked from this page. Keep install, credentials and the one exit code table here as the single entry point that tools/studio-op/README.md points to.",
+      "lines": 975,
+      "bytes": 67649
+    },
+    {
+      "path": "CHANGELOG.md",
+      "status": "measured-backlog",
+      "strategy": "Released sections are already generated from the release record (AGT-4788, scripts/release/changelog-section.sh). Move the hand-written [Unreleased] entries into the Studio's release notes so that section is generated the same way. Until then each card adds its own bullet at the top of its subsection and never rewrites another card's bullet, so integration conflicts stay add/add.",
+      "lines": 663,
+      "bytes": 58166
     }
   ]
 }

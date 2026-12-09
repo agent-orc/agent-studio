@@ -5,6 +5,8 @@
   "summary": "Inventory of model execution and host requirements, a portable Codex review boundary, capability-aware defaults and a live delivery proof for supported deployment types.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T23:22:56Z",
@@ -270,5 +272,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Owner decisions of 2026-12-06: Codex-only on every host (AGT-4729) and k3s with gVisor and Kata (AGT-W3479). CO-D1 B uses a gVisor or Kata RuntimeClass as the proven boundary, with C as the fallback if the pinned client cannot separate credentials; option A (Docker seccomp profile) is no longer pursued. CO-D2 to CO-D4 B follow from the every-host requirement. AGT-4730 fixed the review sandbox probe; the eight slices are not found on develop."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

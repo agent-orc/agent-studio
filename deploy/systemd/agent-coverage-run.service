@@ -12,7 +12,8 @@ Type=oneshot
 User=agent-runner
 Group=agent-runner
 WorkingDirectory=/var/lib/agent-runner
-# COVERAGE_RUN_CHECKOUT, COVERAGE_RUN_STATE_DIRS and the QUALITY_STUDIO_* values.
+# RUNNER_STATE_DIR, COVERAGE_RUN_CHECKOUT, COVERAGE_RUN_REPOSITORY_URL,
+# COVERAGE_RUN_STATE_DIRS and the QUALITY_STUDIO_* values.
 # runner.env is deliberately not read: the test processes never see runner credentials.
 EnvironmentFile=/etc/agent-runner/coverage-run.env
 ExecStart=/opt/agent-host/current/agent-host coverage-run

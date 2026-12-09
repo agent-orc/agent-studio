@@ -5,6 +5,8 @@
   "summary": "Operator brief of 17 November 2026: one control that steers cost and usage by selecting model and reasoning level per task kind from the Token Economy ladder; usage follows from the position, no weekly budget target; medium as standard, high for hard cards, xhigh deliberately, reviews on Opus 5.5 low for now. Current state at 2adbb4f5d: nine controls, most applied at card creation (the recommendation is stamped onto unpinned cards and usually decides at launch), Claude tiers still mapped to Sonnet 5 and Haiku 4.5, economy mode a one-step boolean, cost per accepted card review-scoped, no Codex credits probe. Proposal: five positions (Frugal, Lean, Balanced, Thorough, Strong), provider-neutral rungs owned by Token Economy, matrix per task kind with floors, claim-time resolution inside model selection, same-rung quota fallback, provider preference following headroom, CLI Management surface with expected cost per accepted card and weekly percent per provider, controlled measurement of Claude weights, migration of the scattered controls. Operator addition of 17 November 21:50 and 22:00 UTC: creative and visual work is task kind (i) with its own Token Economy ladder (TE-83); (b) splits into feature logic and UI work accepted on visual quality; detection by explicit kind, project default, card origin and signals with UI pipeline routing; provisional creative ladder with Sonnet 5.5 max at the top rung; four-dimension acceptance raster (originality, design, game feel, technical) with automatic, agent and operator raters; per-card evidence records and blind pairwise picks back to TE-83; coding benchmark conclusions limited to coding kinds. Decisions D1 to D17; slices ED-1 to ED-11.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",
@@ -134,5 +136,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Accepted on 27 November 2026; no slice ED-1 to ED-11 found on develop. Since the Codex-only decision of 6 December 2026 (AGT-4729) every rung and floor must resolve on Codex alone: D6 same-rung fallback to the other provider, D11 Claude weight measurement and the Claude rungs of the D15 creative ladder apply only where Claude is signed in."
     }
-  ]
+  ],
+  "tags": [
+    "token-economy",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

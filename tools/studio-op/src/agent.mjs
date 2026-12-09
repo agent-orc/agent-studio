@@ -137,6 +137,9 @@ export async function serveAgent(configDir, ready = () => {}, {
   let server;
   let bridge;
   let checking = false;
+  // The next key of a renewal whose answer did not arrive (AGT-4734). Studio may already hold it,
+  // so the resident retries with this same key; Studio accepts the previous key for that renewal retry only (AGT-4813).
+  let pendingKey = null;
   const sessionFile = path.join(configDir, 'operator-session');
   const hasSessionFile = token => {
     try { return fs.readFileSync(sessionFile, 'utf8').trim() === token; }
@@ -201,9 +204,16 @@ export async function serveAgent(configDir, ready = () => {}, {
       }
       session.fileObserved = true;
       const root = session.baseUrl.endsWith('/') ? session.baseUrl : session.baseUrl + '/';
+      const statusUrl = new URL('api/auth/operator-session/status', root);
+      const statusWith = (key, jwk) => fetchImpl(statusUrl, { headers: { Authorization: `Bearer ${session.token}`,
+        DPoP: proofFor(key, jwk, 'GET', statusUrl.href, session.token) }, redirect: 'manual', signal: AbortSignal.timeout(5000) });
       if (session.sessionId && session.keyExpires - now() <= 10 * 60_000) {
-        const next = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+        const next = pendingKey ??= crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
         const nextJwk = next.publicKey.export({ format: 'jwk' });
+        const adopt = keyExpiresAt => {
+          privateKey = next.privateKey; publicJwk = nextJwk; pendingKey = null;
+          session.keyExpires = Date.parse(keyExpiresAt) || session.keyExpires;
+        };
         const issuedAt = Math.floor(now() / 1000);
         const statement = `studio-op-session-renewal-v1\n${session.sessionId}\n${keyThumbprint(nextJwk)}\n${issuedAt}`;
         const renewalUrl = new URL('api/auth/operator-session/renew', root);
@@ -214,18 +224,19 @@ export async function serveAgent(configDir, ready = () => {}, {
         if (!renewed.ok) {
           await renewed.body?.cancel();
           if (renewed.status === 401 || renewed.status === 403) {
+            // A retry after the grace period: Studio may hold the next key already. If it proves the status, keep it.
+            const held = await statusWith(next.privateKey, nextJwk).catch(() => null);
+            if (held?.status === 200) return adopt((await held.json().catch(() => ({}))).keyExpiresAt);
+            await held?.body?.cancel();
             fs.writeFileSync(path.join(configDir, 'operator-session-ended'), 'Session renewal refused. Run studio-op login.\n', { mode: 0o600 });
             return close();
           }
+          // A 5xx answer: retry on the next check with the same next key.
           return;
         }
-        const answer = await renewed.json();
-        privateKey = next.privateKey; publicJwk = nextJwk;
-        session.keyExpires = Date.parse(answer.keyExpiresAt);
+        adopt((await renewed.json()).keyExpiresAt);
       }
-      const url = new URL('api/auth/operator-session/status', root);
-      const response = await fetchImpl(url, { headers: { Authorization: `Bearer ${session.token}`,
-        DPoP: proofFor(privateKey, publicJwk, 'GET', url.href, session.token) }, redirect: 'manual', signal: AbortSignal.timeout(5000) });
+      const response = await statusWith(privateKey, publicJwk);
       await response.body?.cancel();
       if (response.status === 401) close();
     } catch { /* transport loss grants no authority; the server still enforces expiry and revocation */ }

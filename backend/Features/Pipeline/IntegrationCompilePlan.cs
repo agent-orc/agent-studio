@@ -56,7 +56,7 @@ internal static class IntegrationCompilePlan
                 "Directory.Packages.props", "agent-taskboard.sln", "backend/", "backend.Tests/", "runner/",
                 "runner.Tests/", "task-server/", "task-server.Tests/", "contracts/", "orchestration-decisions/",
                 "orchestrator-engine/", "orchestrator-engine.Tests/", "studio-bff/", "update-service/",
-                "cli-hosting/", "testsupport/", "retention/", "retention.Tests/", "setup/", "setup.Tests/",
+                "cli-hosting/", "gate-slots/", "testsupport/", "retention/", "retention.Tests/", "setup/", "setup.Tests/",
                 "demo-replay-runner/", "demo-replay-runner.Tests/", "operations-server/", "operations-server.Tests/",
                 "operations-agent/", "tools/SilentCatchAnalyzer/"], [], [0, 1], [])
             { Prepare = ["bash .agent-studio/prepare-integration.sh backend"] },

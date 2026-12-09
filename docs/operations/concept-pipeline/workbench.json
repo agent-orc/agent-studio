@@ -5,6 +5,8 @@
   "summary": "Ein eigener Pipeline-Typ für Konzept-/Design-Karten. Ihr Ergebnis ist ein erstklassiges Dossier-Konzept (Ordner + workbench.json + Hausstil-Seite), nicht gemergter Code. Gate ist Konzept-Review + Sichtblick statt Build/Test/Merge. Baut additiv auf den Planning/Research-Task-Kinds (2026-05) auf und schließt die Lücke, an der Design-Karten heute bouncen.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",
@@ -38,5 +40,9 @@
       "reviewedBy": "AGT-4757",
       "note": "Built in August 2026 (TaskModes concept, ConceptWorkbench, promote-concept). The three open questions (lane, agent autonomy, one Dossier per card) were settled by the shipped defaults and later by decision cards (AGT-W54). Kept as the origin record of the concept pipeline."
     }
-  ]
+  ],
+  "tags": [
+    "dossiers-and-documentation"
+  ],
+  "taggingStatus": "tagged"
 }

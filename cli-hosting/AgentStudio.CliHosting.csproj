@@ -12,7 +12,17 @@
     <ProjectReference Include="../contracts/TaskServer.Contracts/TaskServer.Contracts.csproj" />
     <ProjectReference Include="../orchestration-decisions/Orchestration.Decisions.csproj" />
   </ItemGroup>
+
   <ItemGroup>
-    <Compile Remove="HostSources/**/*.cs" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="OrchestratorApi" />
+    <InternalsVisibleTo Include="agent-host" />
+    <InternalsVisibleTo Include="orchestrator-engine" />
+    <InternalsVisibleTo Include="OrchestratorApi.Tests" />
+    <InternalsVisibleTo Include="AgentRunner.Tests" />
   </ItemGroup>
 </Project>

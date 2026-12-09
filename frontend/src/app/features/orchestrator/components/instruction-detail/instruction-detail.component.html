@@ -1,0 +1,20 @@
+<article class="instruction-detail" data-testid="instruction-detail">
+  <header>
+    <span class="instruction-detail__type">{{ typeLabels[detail().item.type] }} · {{ detail().item.group }}</span>
+    <h3>{{ detail().item.title }}</h3>
+    <p>{{ detail().item.description }}</p>
+    @if (detail().item.path; as path) { <code>{{ path }}</code> }
+  </header>
+
+  <app-instruction-release-history [detail]="detail()" />
+
+  <section class="instruction-detail__content" aria-label="Content">
+    <h4>Content</h4>
+    @if (detail().content; as content) {
+      <pre data-testid="instruction-detail-content">{{ content }}</pre>
+      @if (detail().contentTruncated) { <p>Content shortened; open the file for the rest.</p> }
+    } @else {
+      <p>The file could not be read.</p>
+    }
+  </section>
+</article>

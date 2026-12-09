@@ -560,15 +560,8 @@ public sealed partial class TaskServerStore
                 await ApplyDecisionFollowUpAsync(connection, transaction, run, decision.Transition, actorId, now, ct);
             if (decision.Transition?.ContinuationBase is { } continuationBase
                 && stagePayload?.RunAttemptId is { } sourceRunId)
-                await ExecuteAsync(connection, """
-                    INSERT INTO task_starting_points(task_id, source_run_id, result_ref, result_sha, reason)
-                    VALUES ($task, $run, $ref, $sha, $reason)
-                    ON CONFLICT(task_id) DO UPDATE SET source_run_id = excluded.source_run_id,
-                        result_ref = excluded.result_ref, result_sha = excluded.result_sha,
-                        reason = excluded.reason;
-                    """, ct, transaction, ("$task", run.TaskId), ("$run", sourceRunId),
-                    ("$ref", continuationBase.ResultRef), ("$sha", continuationBase.ResultSha),
-                    ("$reason", ContinuationBaseReasons.ReviewFixRound));
+                await SaveReviewFixBaseAsync(connection, transaction, run.TaskId, sourceRunId,
+                    continuationBase.ResultRef, continuationBase.ResultSha, ct);
             if (decision.TaskState == AgentStudio.Shared.TaskStates.Ready
                 && decision.Transition is { Action: TransitionAction.FindingRound or TransitionAction.ConcernRound })
                 await QueueFixRoundPromptAsync(connection, transaction, run, decision.Transition, stagePayload,

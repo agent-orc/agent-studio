@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+using ArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 using System.Buffers;
 using System.Buffers.Text;
 using System.Text.RegularExpressions;
@@ -28,10 +30,11 @@ public static class ArtifactIngestionEndpoints
         {
             var task = ResolveTask(scanner, taskKey);
             if (task is null) return Results.NotFound();
-            return Results.Ok(ArtifactTransferPolicy.Resolve(
+            var limits = ArtifactTransferPolicy.Resolve(
                 requestLimits.MaxRequestBodyBytes,
                 settings.Get(task.ProjectName).ResultArtifactMaxFileBytes,
-                settings.Get(task.ProjectName).ResultArtifactMaxTotalBytes));
+                settings.Get(task.ProjectName).ResultArtifactMaxTotalBytes);
+            return Results.Ok(new { limits.MaxRequestBodyBytes, limits.MaxFileBytes, limits.MaxTotalBytes });
         });
 
         app.MapPost("/api/runner/artifacts/outcome", (

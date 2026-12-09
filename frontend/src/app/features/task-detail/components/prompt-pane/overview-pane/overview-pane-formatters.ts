@@ -91,16 +91,6 @@ export function formatDuration(seconds: number): string {
   return remMin > 0 ? `${hrs}h ${remMin}m` : `${hrs}h`;
 }
 
-export function runStatusIcon(status: string): string {
-  switch (status) {
-    case 'completed': return '✅';
-    case 'failed':    return '❌';
-    case 'cancelled': return '⚠️';
-    case 'running':   return '▶️';
-    default:          return '❓';
-  }
-}
-
 /**
  * Per-step duration for the pipeline rows. Sub-second steps (most deterministic
  * Tool steps) show in ms; longer steps fall through to the coarser m/s/h

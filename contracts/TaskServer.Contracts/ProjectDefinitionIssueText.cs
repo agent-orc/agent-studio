@@ -14,6 +14,34 @@ public static partial class ProjectDefinitionIssueText
 {
     /// <summary>Start of every invalid-definition reason; the merge-gate triage matches on it.</summary>
     public const string InvalidPrefix = "Repository execution definition is invalid";
+    public const string Incompatibility = "project-definition-incompatible";
+    public const string RequiresPlatform = "requires-platform";
+    public const string CompatibilityRecovery =
+        "Split the change. Integrate and deploy platform support to the runner and gate hosts first, then deliver the project definition.";
+
+    /// <summary>
+    /// Escalation cause of a coding claim refused because the card's own branch
+    /// carries an invalid definition and no valid integration target definition
+    /// could stand in (AGT-4822). A delivery defect of the card, never a host
+    /// fault: it does not spend the runner-environment budget.
+    /// </summary>
+    public const string CardDefinitionInvalid = "card-definition-invalid";
+    public const string CardDefinitionRecovery =
+        "Recovery: send a continue round to this card; the round starts with the integration target's definition "
+        + "and repairs " + ProjectPreparationPaths.Definition + " on the card branch first. "
+        + "If the integration target's definition is invalid too, repair it on the integration branch first. "
+        + "The runner host is not at fault.";
+
+    public static bool IsCompatibilityIssue(ProjectDefinitionIssue issue)
+        => issue.Code is "unknown-field" or RequiresPlatform or "unsupported-capability";
+
+    public static string RefusalReason(IReadOnlyList<ProjectDefinitionIssue> issues)
+        => issues.Any(IsCompatibilityIssue)
+            ? $"{Incompatibility}. {CompatibilityRecovery} {InvalidReason(issues)}"
+            : InvalidReason(issues);
+
+    public static bool IsCompatibilityRefusal(string? reason)
+        => reason?.StartsWith(Incompatibility + ".", StringComparison.Ordinal) == true;
 
     /// <summary>Upper bound of the reason text. Issues that do not fit are counted, not listed.</summary>
     public const int MaxLength = 1200;

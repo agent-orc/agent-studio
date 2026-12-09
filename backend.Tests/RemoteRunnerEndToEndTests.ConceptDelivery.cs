@@ -10,8 +10,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using Contract = AgentStudio.TaskServer.Contracts;
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RClaim = Runner::AgentRunner.RunnerClaimRequest;
-using RRemoteComplete = Runner::AgentRunner.RemoteRunCompletionRequest;
+using RClaim = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimRequest;
+using RRemoteComplete = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionRequest;
 
 namespace AgentStudio.Tests;
 

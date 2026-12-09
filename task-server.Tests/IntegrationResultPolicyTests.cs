@@ -16,6 +16,7 @@ public sealed class IntegrationResultPolicyTests
     [InlineData(IntegrationOutcomeKinds.BlockedFailingArea, 99, IntegrationResultAction.Requeue, null)]
     [InlineData("BlockedFailingArea", 99, IntegrationResultAction.Requeue, null)]
     [InlineData(IntegrationOutcomeKinds.Conflict, 1, IntegrationResultAction.Escalate, "5e-escalated")]
+    [InlineData(IntegrationOutcomeKinds.ProjectDefinitionIncompatible, 1, IntegrationResultAction.Escalate, "5e-escalated")]
     [InlineData(IntegrationOutcomeKinds.Failed, 1, IntegrationResultAction.Escalate, "5e-escalated")]
     [InlineData("unknown", 1, IntegrationResultAction.Escalate, "5e-escalated")]
     public void Integration_outcome_selects_one_lane(

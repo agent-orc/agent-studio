@@ -18,7 +18,5 @@ public sealed record ListFullBackupsResponse(IReadOnlyList<FullBackupSummaryDto>
 public sealed record VerifyFullBackupResult(string BackupId, bool Verified, FullBackupSummaryDto Summary,
     string? IdentitySha256 = null);
 
-public sealed record RestoreFullBackupRequest(string BackupId);
-
 public sealed record RestoreFullBackupResult(string BackupId, bool Restored, string Message,
     string? IdentitySha256 = null);

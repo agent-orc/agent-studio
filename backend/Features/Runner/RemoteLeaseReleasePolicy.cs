@@ -9,6 +9,15 @@ public enum RemoteLeaseReleaseRoute
     /// <summary>The required reviewed base cannot be used; escalate without an automatic retry.</summary>
     ContinuationBaseUnavailable,
 
+    ProjectDefinitionIncompatible,
+
+    /// <summary>
+    /// The card's own branch carries an invalid definition and no valid
+    /// integration target definition could stand in (AGT-4822). Escalate as a
+    /// card delivery defect without spending the runner-environment budget.
+    /// </summary>
+    CardDefinitionInvalid,
+
     /// <summary>A started detached worker disappeared; the AGT-2870 continuation applies.</summary>
     LostWorker,
 
@@ -32,6 +41,10 @@ public static class RemoteLeaseReleasePolicy
 
     public static RemoteLeaseReleaseRoute Classify(string? outcome)
     {
+        if (MonolithTransitionAdapter.ParksIncompatibleProjectDefinition(outcome))
+            return RemoteLeaseReleaseRoute.ProjectDefinitionIncompatible;
+        if (MonolithTransitionAdapter.ParksInvalidCardDefinition(outcome))
+            return RemoteLeaseReleaseRoute.CardDefinitionInvalid;
         if (AgentStudio.TaskServer.Contracts.ContinuationBaseReasons.IsUnavailable(outcome))
             return RemoteLeaseReleaseRoute.ContinuationBaseUnavailable;
         if (outcome is EnvironmentPreparationFailed or SalvageFailed or ResultsHandlingFailed)

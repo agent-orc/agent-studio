@@ -30,6 +30,7 @@ public sealed class ProductionFailureCardTests
         Assert.Contains("Cards added since 2026.11.16.1: SHOP-5, SHOP-6", card.Prompt);
         Assert.DoesNotContain("SHOP-4", card.Prompt);
         Assert.Contains("- health: failed", card.Prompt);
+        CardBriefAssert.HasSummaryAndSections(card.Summary, card.Prompt);
     }
 
     [Fact]
@@ -78,7 +79,8 @@ public sealed class ProductionFailureCardTests
 
         Assert.Equal("Rollback to release 2026.11.16.1 failed in Production", card.Title);
         Assert.DoesNotContain("Investigate Production deployment", card.Title);
-        Assert.Contains("# Production rollback failed", card.Prompt);
+        Assert.Contains("Production rollback failed.", card.Prompt);
+        CardBriefAssert.HasSummaryAndSections(card.Summary, card.Prompt);
         Assert.Contains(requested, card.Prompt);
         Assert.Contains("Rolled back from: release 2026.11.16.3, deployment `d3` (failed)", card.Prompt);
         Assert.Contains("Failure card: `production-deploy-failed-d3`", card.Prompt);

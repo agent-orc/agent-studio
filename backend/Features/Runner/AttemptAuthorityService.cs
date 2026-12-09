@@ -1,10 +1,12 @@
 using AgentStudio.OrchestrationDecisions;
 using ExecutionAttemptLease = AgentStudio.TaskServer.Contracts.ExecutionAttemptLease;
 using ExecutionLeaseObservation = AgentStudio.TaskServer.Contracts.ExecutionLeaseObservation;
+using RunnerProcessInventory = AgentStudio.TaskServer.Contracts.RunnerProcessInventory;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.Shared;
 using System.Text.Json.Serialization;
 using System.Text.Json.Nodes;
 using AgentStudio.OrchestrationDecisions;
@@ -162,8 +164,6 @@ public sealed partial class AttemptAuthorityService
     private readonly Dictionary<string, JsonObject> _recordSnapshots = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dirtyRecordIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _terminalTaskKeys = new(StringComparer.OrdinalIgnoreCase);
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> _subjectBytes =
-        new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _metadataHashes = new(StringComparer.Ordinal);
     private long _journalSequence;
     private int _journalEntries;
@@ -291,6 +291,9 @@ public sealed partial class AttemptAuthorityService
             ArchiveCacheBudget(configuration, ArchiveShardCacheBytesKey, DefaultArchiveShardCacheBytes),
             StringComparer.OrdinalIgnoreCase,
             () => _utcNow().Ticks);
+        _subjectCache = new ByteBudgetLruCache<ReviewSubjectPayload>(
+            ArchiveCacheBudget(configuration, SubjectCacheBytesKey, DefaultSubjectCacheBytes),
+            StringComparer.OrdinalIgnoreCase);
         _useJournal = _writer is AtomicJsonFileWriter;
         var root = configuration["TaskRepository"];
         _path = string.IsNullOrWhiteSpace(root) ? null : Path.Combine(root, RelativePath);
@@ -528,7 +531,8 @@ public sealed partial class AttemptAuthorityService
         int processId = 0,
         string? clientId = null,
         string? leaseInstanceId = null,
-        string? briefVersion = null)
+        string? briefVersion = null,
+        RunnerProcessInventory? inventory = null)
     {
         if (Blank(taskKey) || Blank(repositoryId) || Blank(executorId) || Blank(hostId) || Blank(idempotencyKey))
             return InvalidRun("TaskKey, RepositoryId, ExecutorId, HostId, and IdempotencyKey are required.");
@@ -582,7 +586,7 @@ public sealed partial class AttemptAuthorityService
                 BriefVersion = NormalizeNull(briefVersion),
                 CreatedAt = now,
                 Lease = NewLease(executorId, hostId, fence, requestedTtlSeconds, now,
-                    executorDisplayName, backendName, processId, clientId, leaseInstanceId),
+                    executorDisplayName, backendName, processId, clientId, leaseInstanceId, inventory),
                 IdempotencyKeys = [deliveryKey],
             };
             _state.RunAttempts.Add(attempt);
@@ -655,7 +659,8 @@ public sealed partial class AttemptAuthorityService
         string? leaseId = null,
         Func<string?>? beforeRenew = null,
         string? expectedTaskKey = null,
-        bool finalizing = false)
+        bool finalizing = false,
+        RunnerProcessInventory? inventory = null)
     {
         lock (_gate)
         {
@@ -686,6 +691,7 @@ public sealed partial class AttemptAuthorityService
             var now = _utcNow();
             run.Lease!.ExpiresAt = now.Add(NormalizeTtl(requestedTtlSeconds));
             run.Lease.LastHeartbeat = now;
+            if (inventory is not null) run.Lease.Inventory = inventory;
             MarkCompletionPending(run, finalizing, now);
             run.IdempotencyKeys.Add(DeliveryKey("renew", write.IdempotencyKey));
             PersistLocked();
@@ -1921,8 +1927,7 @@ public sealed partial class AttemptAuthorityService
         {
             var review = FindReview(attemptId);
             return review is not null && review.LeaseExpiryRecovery is not { Held: true }
-                && (string.Equals(review.FailureClassification, "DiskFull", StringComparison.OrdinalIgnoreCase)
-                || ReviewInfrastructureRetryCountLocked(review) < ReviewInfrastructureRetryBudget);
+                && NextReviewInfrastructureRetryNumberLocked(review) is not null;
         }
     }
 
@@ -2070,6 +2075,16 @@ public sealed partial class AttemptAuthorityService
     private static bool ChargesReviewInfrastructureRetry(ReviewAttemptRecord failed)
         => !Same(failed.FailureClassification, "DiskFull");
 
+    private int? NextReviewInfrastructureRetryNumberLocked(ReviewAttemptRecord review)
+    {
+        // A terminal diagnosis vetoes a retry. An unmatched grade follows the
+        // ordinary budget, including when a stored grade explicitly allowed retry.
+        if (review.DiagnosisRetryAllowed == false) return null;
+        if (!ChargesReviewInfrastructureRetry(review)) return 1;
+        var retryCount = ReviewInfrastructureRetryCountLocked(review);
+        return retryCount < ReviewInfrastructureRetryBudget ? retryCount + 1 : null;
+    }
+
     /// <summary>
     /// Schedules the next linked infrastructure retry for the terminal,
     /// current, InfrastructureFailure <paramref name="attemptId"/> after its
@@ -2094,14 +2109,11 @@ public sealed partial class AttemptAuthorityService
                 return new ReviewInfrastructureRetryScheduleResult(
                     AttemptWriteStatus.InvalidState, attemptId, ReviewAttempt: ToDto(review));
 
-            var retryCount = string.Equals(review.FailureClassification, "DiskFull", StringComparison.OrdinalIgnoreCase)
-                ? 0 : ReviewInfrastructureRetryCountLocked(review);
-            if (retryCount >= ReviewInfrastructureRetryBudget)
+            if (NextReviewInfrastructureRetryNumberLocked(review) is not { } retryNumber)
                 return new ReviewInfrastructureRetryScheduleResult(
                     AttemptWriteStatus.InvalidState, attemptId,
                     "Review infrastructure retry budget is exhausted.", ToDto(review));
 
-            var retryNumber = retryCount + 1;
             var backoff = ReviewInfrastructureRetryBackoff[
                 Math.Min(retryNumber, ReviewInfrastructureRetryBackoff.Count) - 1];
             var now = _utcNow();
@@ -2479,6 +2491,7 @@ public sealed partial class AttemptAuthorityService
             review.Outcome = request.Outcome;
             review.FailureClassification = NormalizeNull(request.FailureClassification);
             review.TerminalReason = NormalizeNull(request.Reason);
+            review.DiagnosisRetryAllowed = request.DiagnosisRetryAllowed;
             review.State = request.Outcome switch
             {
                 ReviewTerminalOutcome.Pass => AttemptLifecycleState.Completed,
@@ -3194,6 +3207,13 @@ public sealed partial class AttemptAuthorityService
                 .ToDictionary(group => group.Key, group => group.Max(run => run.CreatedAt), StringComparer.OrdinalIgnoreCase);
     }
 
+    /// <summary>Returns the current review ID, including when its record has been archived.</summary>
+    internal string? GetCurrentReviewAttemptId(string taskKey)
+    {
+        lock (_gate)
+            return _state.CurrentReviewByTask.GetValueOrDefault(Normalize(taskKey));
+    }
+
     public AttemptAuthorityProjection GetTaskProjection(string taskKey, bool includeArchived = false)
     {
         var key = Normalize(taskKey);
@@ -3479,7 +3499,8 @@ public sealed partial class AttemptAuthorityService
         string? backendName = null,
         int processId = 0,
         string? clientId = null,
-        string? leaseInstanceId = null) => new()
+        string? leaseInstanceId = null,
+        RunnerProcessInventory? inventory = null) => new()
     {
         LeaseId = Guid.NewGuid().ToString("N"),
         Fence = fence,
@@ -3489,6 +3510,7 @@ public sealed partial class AttemptAuthorityService
         AcquiredAt = now,
         ExpiresAt = now.Add(NormalizeTtl(ttlSeconds)),
         LastHeartbeat = now,
+        Inventory = inventory,
         ExecutorDisplayName = NormalizeNull(executorDisplayName),
         BackendName = NormalizeNull(backendName),
         ProcessId = processId,
@@ -3890,17 +3912,19 @@ public sealed partial class AttemptAuthorityService
         if (subject.Digest is null || subject.SubjectId.Length != 0) return subject;
         if (!ValidContentDigest(subject.Digest))
             throw new InvalidDataException("Attempt authority subject digest is invalid.");
-        var bytes = _subjectBytes.GetOrAdd(subject.Digest, digest =>
+        // AGT-4799: the cache keeps the parsed payload, so a hit costs one
+        // record copy instead of a JSON parse; a miss reads the subject file.
+        if (!_subjectCache.TryGet(subject.Digest, static _ => true, out var payload))
         {
-            var path = SubjectPath(digest);
+            var path = SubjectPath(subject.Digest);
             var content = File.ReadAllBytes(path);
-            if (!string.Equals(Convert.ToHexString(SHA256.HashData(content)), digest,
+            if (!string.Equals(Convert.ToHexString(SHA256.HashData(content)), subject.Digest,
                     StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Attempt authority subject digest mismatch: {path}");
-            return content;
-        });
-        var payload = JsonSerializer.Deserialize<ReviewSubjectPayload>(bytes, JsonOptions)
-            ?? throw new InvalidDataException($"Attempt authority subject is null: {subject.Digest}");
+            payload = JsonSerializer.Deserialize<ReviewSubjectPayload>(content, JsonOptions)
+                ?? throw new InvalidDataException($"Attempt authority subject is null: {subject.Digest}");
+            _subjectCache.Set(subject.Digest, payload, SubjectCacheBytes(content.Length));
+        }
         return payload.ToRecord(subject.Digest);
     }
 
@@ -3951,7 +3975,10 @@ public sealed partial class AttemptAuthorityService
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             _writer.Write(path, Encoding.UTF8.GetString(bytes));
         }
-        _subjectBytes.TryAdd(digest, bytes);
+        _subjectCache.Set(digest, new ReviewSubjectPayload(subject)
+        {
+            EvidenceDigestInputs = [.. subject.EvidenceDigestInputs ?? []],
+        }, SubjectCacheBytes(bytes.Length));
         subject.Digest = digest;
     }
 
@@ -5078,6 +5105,8 @@ public sealed partial class AttemptAuthorityService
         public DateTime AcquiredAt { get; set; }
         public DateTime ExpiresAt { get; set; }
         public DateTime LastHeartbeat { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public RunnerProcessInventory? Inventory { get; set; }
         public DateTime? LastSuccessfulReviewHeartbeatAt { get; set; }
         public string? ExecutorDisplayName { get; set; }
         public string? BackendName { get; set; }
@@ -5159,6 +5188,8 @@ public sealed partial class AttemptAuthorityService
         public DateTime? TerminalAt { get; set; }
         public ReviewTerminalOutcome? Outcome { get; set; }
         public string? FailureClassification { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? DiagnosisRetryAllowed { get; set; }
         public string? TestedResultSha { get; set; }
         public string? TerminalReason { get; set; }
         public DateTime? ClaimDeferredUntil { get; set; }
@@ -5271,7 +5302,8 @@ public sealed partial class AttemptAuthorityService
             SourceRunAttemptId = SourceRunAttemptId,
             TaskRequirementsHash = TaskRequirementsHash,
             ReviewPolicyHash = ReviewPolicyHash,
-            EvidenceDigestInputs = EvidenceDigestInputs,
+            // A cached payload is shared; each record gets its own list.
+            EvidenceDigestInputs = [.. EvidenceDigestInputs ?? []],
             RepositoryUrl = RepositoryUrl,
             ResultRef = ResultRef,
             CodingHostId = CodingHostId,
