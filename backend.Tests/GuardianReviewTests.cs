@@ -87,7 +87,7 @@ public sealed class GuardianReviewTests
         {
             var store = new LineGuardianStore(Path.Combine(root, "guardian"));
             var runs = new AgentStudio.Integration.PostMergeRunStore(Path.Combine(root, "runs"));
-            var quarantine = new AgentStudio.Pipeline.TestQuarantineStore(Path.Combine(root, "quarantine"));
+            var quarantine = new AgentStudio.Gates.TestQuarantineStore(Path.Combine(root, "quarantine"));
             var first = Monday.AddHours(1);
             runs.UpdateIncidents("PROJ-001", _ => [
                 new("one", "card1", "FixForward", first, first.AddMinutes(60), null, ["Test.A"], [])
@@ -218,7 +218,7 @@ public sealed class GuardianReviewTests
         {
             var guardian = new LineGuardianStore(Path.Combine(root, "guardian"));
             var runs = new AgentStudio.Integration.PostMergeRunStore(Path.Combine(root, "runs"));
-            var quarantines = new AgentStudio.Pipeline.TestQuarantineStore(Path.Combine(root, "quarantines"));
+            var quarantines = new AgentStudio.Gates.TestQuarantineStore(Path.Combine(root, "quarantines"));
             quarantines.Start("PROJ-001", new("expiry", "Test.A", "card", DateOnly.FromDateTime(Monday.UtcDateTime),
                 null, "Confirmed red", "held", "system", Monday.AddHours(-12), Monday.AddHours(12), "fp", [], []), []);
             var report = new GuardianReviewService(guardian, runs, quarantines,

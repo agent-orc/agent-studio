@@ -1104,8 +1104,8 @@ public sealed class ProjectEnvironmentServiceTests : IDisposable
                 TestHostFactory.RemoveBackgroundHostedServices(services);
                 services.RemoveAll<AgentStudio.Integration.PostMergeRunStore>();
                 services.AddSingleton(new AgentStudio.Integration.PostMergeRunStore(Path.Combine(_root, "post-merge")));
-                services.RemoveAll<AgentStudio.Pipeline.TestQuarantineStore>();
-                services.AddSingleton(new AgentStudio.Pipeline.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
+                services.RemoveAll<AgentStudio.Gates.TestQuarantineStore>();
+                services.AddSingleton(new AgentStudio.Gates.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
         });
         using var client = factory.CreateClient();

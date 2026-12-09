@@ -46,8 +46,8 @@ public sealed class TaskTransitionService
     private readonly ReviewAttemptTaskLifecycleService? _reviewAttemptLifecycle;
     private readonly ResultVersionStore? _resultVersions;
     private readonly BranchReclaimTriggerService? _branchReclaim;
-    private readonly AgentStudio.Pipeline.BatchGateStore? _batchGateStore;
-    private readonly AgentStudio.Pipeline.FailureInterventionService? _failureInterventions;
+    private readonly AgentStudio.Gates.BatchGateStore? _batchGateStore;
+    private readonly AgentStudio.Gates.FailureInterventionService? _failureInterventions;
     private readonly IServiceProvider? _services;
     private readonly TimeProvider _time;
     private readonly bool _guardedDelivery;
@@ -97,8 +97,8 @@ public sealed class TaskTransitionService
         BranchReclaimTriggerService? branchReclaim = null,
         TimeProvider? timeProvider = null,
         IConfiguration? configuration = null,
-        AgentStudio.Pipeline.BatchGateStore? batchGateStore = null,
-        AgentStudio.Pipeline.FailureInterventionService? failureInterventions = null,
+        AgentStudio.Gates.BatchGateStore? batchGateStore = null,
+        AgentStudio.Gates.FailureInterventionService? failureInterventions = null,
         IServiceProvider? services = null)
     {
         _scanner = scanner;
@@ -2072,7 +2072,7 @@ public sealed class TaskTransitionService
                 return null;
             return new MoveJobOutcome(
                 MoveJobStatus.IntegrationFailed,
-                AgentStudio.Pipeline.VerifyDefinitionPolicy.DescribesMissingDefinition(verification?.Reason)
+                AgentStudio.Gates.VerifyDefinitionPolicy.DescribesMissingDefinition(verification?.Reason)
                     ? "Acceptance needs verification, but `.agent-studio/project.yml` is missing a usable `commands.build` or `commands.test` setting; ask a project Admin or Owner to configure it and rerun verification."
                     : DescribeVerificationRefusal(verification),
                 reviewed.FolderPath);
@@ -2098,15 +2098,15 @@ public sealed class TaskTransitionService
         string? cause, string? batchWithdrawalId)
     {
         if (_batchGateStore is null
-            || !AgentStudio.Pipeline.ActiveBatchMemberGuardPolicy.IsOperatorCause(cause)
-            || !AgentStudio.Pipeline.ActiveBatchMemberGuardPolicy.LeavesAutoReview(info.State, targetState))
+            || !AgentStudio.Gates.ActiveBatchMemberGuardPolicy.IsOperatorCause(cause)
+            || !AgentStudio.Gates.ActiveBatchMemberGuardPolicy.LeavesAutoReview(info.State, targetState))
             return null;
-        var membership = new AgentStudio.Pipeline.ActiveBatchMemberGuard(_batchGateStore).Find(info, targetState);
+        var membership = new AgentStudio.Gates.ActiveBatchMemberGuard(_batchGateStore).Find(info, targetState);
         if (membership is null
             || string.Equals(membership.BatchId, batchWithdrawalId, StringComparison.Ordinal))
             return null;
         return new MoveJobOutcome(MoveJobStatus.ActiveBatchMember,
-            AgentStudio.Pipeline.ActiveBatchMemberGuardPolicy.Message(membership), info.FolderPath)
+            AgentStudio.Gates.ActiveBatchMemberGuardPolicy.Message(membership), info.FolderPath)
         {
             ActiveBatch = membership,
         };
@@ -2116,8 +2116,8 @@ public sealed class TaskTransitionService
         out bool recordedContainment, bool repairContainedFallback, bool preview = false)
     {
         recordedContainment = false;
-        AgentStudio.Pipeline.BatchGateOwnership? ownership;
-        try { ownership = AgentStudio.Pipeline.BatchGateOwnershipStore.Read(task.FolderPath); }
+        AgentStudio.Gates.BatchGateOwnership? ownership;
+        try { ownership = AgentStudio.Gates.BatchGateOwnershipStore.Read(task.FolderPath); }
         catch { return "batch-gate-evidence-missing"; }
         if (ownership is null) return null;
         if (_attemptAuthority is null || _batchGateStore is null)
@@ -2129,19 +2129,19 @@ public sealed class TaskTransitionService
             .FirstOrDefault(value => !_attemptAuthority.GetTaskProjection(value!).LegacyTask)
             ?? task.Key ?? task.Id;
         var projection = _attemptAuthority.GetTaskProjection(authorityKey);
-        var failure = AgentStudio.Pipeline.BatchGateOwnershipStore.ReleaseFailure(
+        var failure = AgentStudio.Gates.BatchGateOwnershipStore.ReleaseFailure(
             ownership, projection, _batchGateStore, task.FolderPath);
         if (failure is null)
         {
             if (!preview && ownership.ContainedInSha is not null
-                && AgentStudio.Pipeline.BatchGateOwnershipStore.IsCurrentGeneration(ownership, projection))
+                && AgentStudio.Gates.BatchGateOwnershipStore.IsCurrentGeneration(ownership, projection))
                 recordedContainment = RecordContainmentMapping(task, ownership);
             return null;
         }
         // Batch publication recovery owns Auto Review release. Repairing its
         // marker here can move a card before the published batch is recovered.
         if (!repairContainedFallback) return failure;
-        if (!AgentStudio.Pipeline.BatchGateOwnershipStore.IsCurrentGeneration(
+        if (!AgentStudio.Gates.BatchGateOwnershipStore.IsCurrentGeneration(
                 ownership, projection)) return failure;
         try
         {
@@ -2152,12 +2152,12 @@ public sealed class TaskTransitionService
                 return failure;
             // The review and marker can both change while the network fetch runs.
             projection = _attemptAuthority.GetTaskProjection(authorityKey);
-            if (!AgentStudio.Pipeline.BatchGateOwnershipStore.IsCurrentGeneration(
+            if (!AgentStudio.Gates.BatchGateOwnershipStore.IsCurrentGeneration(
                     ownership, projection)) return failure;
-            var contained = AgentStudio.Pipeline.BatchGateOwnershipStore.TryRecordContainment(
+            var contained = AgentStudio.Gates.BatchGateOwnershipStore.TryRecordContainment(
                 task.FolderPath, ownership, tip, _time);
             if (contained is null) return failure;
-            var release = AgentStudio.Pipeline.BatchGateOwnershipStore.ReleaseFailure(
+            var release = AgentStudio.Gates.BatchGateOwnershipStore.ReleaseFailure(
                 contained, projection, _batchGateStore, task.FolderPath);
             if (release is null) recordedContainment = RecordContainmentMapping(task, contained);
             return release;
@@ -2178,9 +2178,9 @@ public sealed class TaskTransitionService
     /// record was added.
     /// </summary>
     private bool RecordContainmentMapping(TaskInfo task,
-        AgentStudio.Pipeline.BatchGateOwnership contained)
+        AgentStudio.Gates.BatchGateOwnership contained)
     {
-        var mapping = AgentStudio.Pipeline.BatchGateOwnershipStore.ContainmentMapping(
+        var mapping = AgentStudio.Gates.BatchGateOwnershipStore.ContainmentMapping(
             contained, _time.GetUtcNow());
         if (task.IntegrationRecords.Any(record =>
                 string.Equals(record.Id, mapping.Id, StringComparison.OrdinalIgnoreCase)))
@@ -2886,7 +2886,7 @@ public sealed class TaskTransitionService
                 {
                     JobId = item.JobId,
                     Status = "refused",
-                    Message = $"{AgentStudio.Pipeline.ActiveBatchMemberGuardPolicy.Code}: {outcome.Message}",
+                    Message = $"{AgentStudio.Gates.ActiveBatchMemberGuardPolicy.Code}: {outcome.Message}",
                 },
             _ =>
                 new BatchMoveItemResult { JobId = item.JobId, Status = "failed", Message = outcome.Message }

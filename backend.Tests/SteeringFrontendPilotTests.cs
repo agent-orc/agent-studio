@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using GateFailureClasses = AgentStudio.Pipeline.GateFailureClasses;
+using GateFailureClasses = AgentStudio.Gates.GateFailureClasses;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;

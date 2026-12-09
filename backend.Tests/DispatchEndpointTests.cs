@@ -645,16 +645,16 @@ public sealed class DispatchEndpointTests : IDisposable
         using var client = factory.CreateClient();
         var at = new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.Zero);
         const string sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        var scope = new AgentStudio.Pipeline.BatchGateScope("Forecast Project", "repo", "develop", "full", "digest", "v1");
-        AgentStudio.Pipeline.BatchGateSubject Subject(string key, int order) => new(
+        var scope = new AgentStudio.Gates.BatchGateScope("Forecast Project", "repo", "develop", "full", "digest", "v1");
+        AgentStudio.Gates.BatchGateSubject Subject(string key, int order) => new(
             key, scope.Project, "repo", "develop", "full", "digest", "v1", "refs/heads/result", sha, "attempt", 1, 1,
             sha, true, true, true, true, false, null, true, at, order);
         var members = new[] { Subject("AGT-1", 1), Subject("AGT-2", 2), Subject("AGT-3", 3) };
-        var parent = new AgentStudio.Pipeline.BatchGateManifest("dispatch-parent", scope, sha,
-            AgentStudio.Pipeline.BatchGatePolicy.MembershipDigest(sha, scope, members), at, members, [], members.Select(member => member.TaskKey).ToArray());
-        var child = parent with { BatchId = "dispatch-pair", MembershipDigest = AgentStudio.Pipeline.BatchGatePolicy.MembershipDigest(sha, scope, members.Take(2).ToArray()),
+        var parent = new AgentStudio.Gates.BatchGateManifest("dispatch-parent", scope, sha,
+            AgentStudio.Gates.BatchGatePolicy.MembershipDigest(sha, scope, members), at, members, [], members.Select(member => member.TaskKey).ToArray());
+        var child = parent with { BatchId = "dispatch-pair", MembershipDigest = AgentStudio.Gates.BatchGatePolicy.MembershipDigest(sha, scope, members.Take(2).ToArray()),
             Members = members.Take(2).ToArray(), ParentBatchId = parent.BatchId, EligibleKeys = ["AGT-1", "AGT-2"], Diagnostic = true };
-        var batch = factory.Services.GetRequiredService<AgentStudio.Pipeline.BatchGateStore>();
+        var batch = factory.Services.GetRequiredService<AgentStudio.Gates.BatchGateStore>();
         batch.CloseManifest(parent);
         batch.CloseManifest(child);
         BatchGateStates.Reach(batch, new(child.BatchId, child.MembershipDigest,
@@ -668,7 +668,7 @@ public sealed class DispatchEndpointTests : IDisposable
         var dispatch = factory.Services.GetRequiredService<DispatchStore>();
         dispatch.Write(scope.Project, "AGT-1", new([], ["shared.cs"], [], [], "high", "revision"));
         dispatch.Write(scope.Project, "AGT-2", new([], [overlaps ? "shared.cs" : "other.cs"], [], [], "high", "revision"));
-        var pilot = factory.Services.GetRequiredService<AgentStudio.Pipeline.BatchGatePilotService>();
+        var pilot = factory.Services.GetRequiredService<AgentStudio.Gates.BatchGatePilotService>();
         var conflictFolder = Path.Combine(_root, ".dispatch",
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                 System.Text.Encoding.UTF8.GetBytes(scope.Project.ToUpperInvariant()))), "conflicts");

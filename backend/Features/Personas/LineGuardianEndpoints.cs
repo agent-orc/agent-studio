@@ -12,7 +12,7 @@ public static class LineGuardianEndpoints
     {
         app.MapGet("/api/projects/{name}/line-guardian/review", (string name, DateTimeOffset? week,
             ProjectRegistry projects, LineGuardianStore store, AgentStudio.Integration.PostMergeRunStore runs,
-            AgentStudio.Pipeline.TestQuarantineStore quarantines, TimeProvider clock,
+            AgentStudio.Gates.TestQuarantineStore quarantines, TimeProvider clock,
             AgentStudio.Tasks.TaskScannerService scanner, AgentStudio.Pipeline.PipelineExecutionLog executions, AgentStudio.Tasks.TimelineLog timeline) =>
         {
             var project = projects.FindByIdOrDisplayName(name) ?? projects.FindByShortCode(name);

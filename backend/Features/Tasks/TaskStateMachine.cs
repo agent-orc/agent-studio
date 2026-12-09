@@ -45,11 +45,11 @@ public class TaskStateMachine
             && task.References?.DependsOn.Count is > 0);
     private readonly TaskIntegrationStatusService? _integrationStatus;
     private readonly AgentStudio.Review.AttemptAuthorityService? _attemptAuthority;
-    private readonly AgentStudio.Pipeline.TaskGateCancellationRegistry? _gateCancellation;
+    private readonly AgentStudio.Gates.TaskGateCancellationRegistry? _gateCancellation;
     private readonly TaskMutationService? _mutations;
     private readonly bool _guardedDelivery;
     private readonly CliRouter? _cliRouter;
-    private readonly AgentStudio.Pipeline.BatchGateStore? _batchStore;
+    private readonly AgentStudio.Gates.BatchGateStore? _batchStore;
     // Checks Ready entry eligibility under the lane lock.
     private readonly BriefCheckEntry? _briefCheck;
 
@@ -64,10 +64,10 @@ public class TaskStateMachine
         TaskIntegrationStatusService? integrationStatus = null,
         IConfiguration? configuration = null,
         AgentStudio.Review.AttemptAuthorityService? attemptAuthority = null,
-        AgentStudio.Pipeline.TaskGateCancellationRegistry? gateCancellation = null,
+        AgentStudio.Gates.TaskGateCancellationRegistry? gateCancellation = null,
         TaskMutationService? mutations = null,
         CliRouter? cliRouter = null,
-        AgentStudio.Pipeline.BatchGateStore? batchStore = null,
+        AgentStudio.Gates.BatchGateStore? batchStore = null,
         BriefCheckEntry? briefCheck = null)
     {
         _scanner = scanner;
@@ -1003,7 +1003,7 @@ public class TaskStateMachine
             return "run attempt";
         // Deletion ends membership regardless of the card's current lane, so
         // inspect even a member whose lane was changed outside the batch path.
-        if (_batchStore is not null && new AgentStudio.Pipeline.ActiveBatchMemberGuard(_batchStore)
+        if (_batchStore is not null && new AgentStudio.Gates.ActiveBatchMemberGuard(_batchStore)
             .Find(card with { State = TaskStates.AutoReview }, TaskStates.Archive) is not null)
             return "active batch membership";
         if (card.Commit is not null) return "task.json commit";
@@ -1016,7 +1016,7 @@ public class TaskStateMachine
         if (File.Exists(pickupLock)) return Path.GetRelativePath(card.FolderPath, pickupLock);
         var reviewSubject = AgentStudio.Review.ReviewSubjectStore.PathFor(card.FolderPath);
         if (File.Exists(reviewSubject)) return Path.GetRelativePath(card.FolderPath, reviewSubject);
-        if (AgentStudio.Pipeline.BatchGateOwnershipStore.Read(card.FolderPath) is not null)
+        if (AgentStudio.Gates.BatchGateOwnershipStore.Read(card.FolderPath) is not null)
             return "batch gate ownership";
         if (File.Exists(TaskPaths.CliOutputLog(card.FolderPath))) return "logs/cli-output.log";
         if (File.Exists(TaskPaths.SessionEventsLog(card.FolderPath))) return "logs/session-events.jsonl";

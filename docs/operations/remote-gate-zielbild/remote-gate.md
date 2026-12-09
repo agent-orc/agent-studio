@@ -51,11 +51,11 @@ evidence, not proof of the installed Windows binary.
   `TryMechanicalMerge` and `TryMechanicalRebase`, supplies the Git operations.
 - [RemoteDeliveryIntegration.cs](../../../backend/Features/Integration/RemoteDeliveryIntegration.cs),
   `RemoteDeliveryIntegrationCoordinator.EnqueueAsync`, serialises deliveries
-  per project. [BuildTestGateRunner.cs](../../../backend/Features/Pipeline/BuildTestGateRunner.cs),
+  per project. [BuildTestGateRunner.cs](../../../backend/Features/Gates/BuildTestGateRunner.cs),
   `ProcessGate` and `ReviewWorkspaceRoot`, serialises local gate execution and
   roots disposable exact-subject workspaces at
   `Path.GetTempPath()/agentstudio-review-gates` (`%TEMP%` on Windows).
-- [PreDevelopBuildGate.cs](../../../backend/Features/Pipeline/PreDevelopBuildGate.cs),
+- [PreDevelopBuildGate.cs](../../../backend/Features/Gates/PreDevelopBuildGate.cs),
   `ResolveTestLevel`, `LevelFor`, `RunAsync`, uses AGT-2854 work-package
   verification for code diffs, build-only otherwise, and compile-only when
   AGT-2839 reuse is granted. The local gate is not universally a full suite.

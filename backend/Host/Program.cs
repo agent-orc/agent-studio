@@ -46,13 +46,13 @@ if (args is ["--downgrade-attempt-authority-schema6", var taskRepository])
 
 if (args is ["--remote-build-test-gate-worker", var remoteGateRequest])
 {
-    Environment.ExitCode = await AgentStudio.Pipeline.RemoteGateWorker.RunAsync(remoteGateRequest);
+    Environment.ExitCode = await AgentStudio.Gates.RemoteGateWorker.RunAsync(remoteGateRequest);
     return;
 }
 
 if (args is ["--pull-build-test-gate-worker", var serverUrl])
 {
-    Environment.ExitCode = await AgentStudio.Pipeline.PullGateDaemon.RunAsync(serverUrl);
+    Environment.ExitCode = await AgentStudio.Gates.PullGateDaemon.RunAsync(serverUrl);
     return;
 }
 
@@ -77,9 +77,9 @@ if (args is [AgentStudio.Security.BreakGlassWindowCommand.RecordFlag, .. var bre
 
 if (HostStartupConfiguration.TryRunBackupOrRootKeyCommand(args)) return;
 
-if (args is [AgentStudio.Pipeline.BatchGateInstanceInspection.Command, .. var inspectionArgs])
+if (args is [AgentStudio.Gates.BatchGateInstanceInspection.Command, .. var inspectionArgs])
 {
-    Environment.ExitCode = AgentStudio.Pipeline.BatchGateInstanceInspection.RunCommand(inspectionArgs, Console.Out);
+    Environment.ExitCode = AgentStudio.Gates.BatchGateInstanceInspection.RunCommand(inspectionArgs, Console.Out);
     return;
 }
 
@@ -167,7 +167,7 @@ builder.Services.AddSingleton<AgentStudio.Review.ReviewBaselineService>();
 // claims land: the standalone Task Server when the v1 plane is proxied, else
 // the monolith's package store. The formation log stays on this instance.
 builder.Services.AddSingleton(sp => new AgentStudio.Review.ReviewPackageStore(
-    AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
+    AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "review-packages"),
     sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<AgentStudio.Review.IReviewPackageAuthority>(sp =>
@@ -326,7 +326,7 @@ if (underTestHost)
 
 try
 {
-    AgentStudio.Pipeline.BatchGateStorageRoot.Prepare(
+    AgentStudio.Gates.BatchGateStorageRoot.Prepare(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"],
         new Serilog.Extensions.Logging.SerilogLoggerFactory(Log.Logger)
             .CreateLogger("AgentStudio.Pipeline.BatchGateStorageRoot"));
@@ -628,7 +628,7 @@ builder.Services.AddSingleton<LaneMutexRegistry>();
 // See backend/Services/Jobs/TaskChangeNotifier.cs.
 builder.Services.AddSingleton<TaskChangeNotifier>();
 builder.Services.AddSingleton<TaskStateMachine>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.TaskGateCancellationRegistry>();
+builder.Services.AddSingleton<AgentStudio.Gates.TaskGateCancellationRegistry>();
 builder.Services.AddSingleton<TaskMutationService>();
 builder.Services.AddSingleton<ITaskHistoryGitRunner, ProcessTaskHistoryGitRunner>();
 // AGT-3318: card-open provenance and source file history read the derived
@@ -662,24 +662,24 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Integr
 builder.Services.AddSingleton<AgentStudio.Integration.PublishedGateEvidenceBackfill>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Integration.PublishedGateEvidenceBackfill>());
 builder.Services.AddSingleton<ProjectThroughputService>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.GateSlotUsageTracker>();
-builder.Services.AddHostedService<AgentStudio.Pipeline.AuthorCheckProtectedWorkPublisher>();
-builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.GateCapacitySettings(
+builder.Services.AddSingleton<AgentStudio.Gates.GateSlotUsageTracker>();
+builder.Services.AddHostedService<AgentStudio.Gates.AuthorCheckProtectedWorkPublisher>();
+builder.Services.AddSingleton(sp => new AgentStudio.Gates.GateCapacitySettings(
     sp.GetRequiredService<IConfiguration>(),
-    Path.Combine(AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
+    Path.Combine(AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "settings"),
         "gate-capacity.json"),
     sp.GetRequiredService<AgentStudio.Security.ControlPlaneAuditLog>()));
-builder.Services.AddSingleton<AgentStudio.Pipeline.GateDurationHistory>();
-builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.PullGateStore(
-    AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
+builder.Services.AddSingleton<AgentStudio.Gates.GateDurationHistory>();
+builder.Services.AddSingleton(sp => new AgentStudio.Gates.PullGateStore(
+    AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "pull-gates"),
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<IConfiguration>(),
-    sp.GetRequiredService<AgentStudio.Pipeline.GateCapacitySettings>()));
+    sp.GetRequiredService<AgentStudio.Gates.GateCapacitySettings>()));
 builder.Services.AddSingleton<ProjectCycleTimeService>();
 // AGT-4740: run-time breakdowns are computed once per attempt and kept in local state.
 builder.Services.AddSingleton(sp => new AgentStudio.Projects.RunTimeStore(
-    AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
+    AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "run-time")));
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineStepRecordedRelay>();
 builder.Services.AddSingleton<AgentStudio.Projects.RunTimeRecorder>();
@@ -1278,15 +1278,15 @@ builder.Services.AddSingleton<AgentStudio.Pipeline.IPipelineModelCatalogueProvid
     AgentStudio.Pipeline.CliPipelineModelCatalogueProvider>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineStepEconomyAdvisor>();
 builder.Services.AddSingleton<AgentStudio.Integration.MergeIntoDevelopRunner>();
-builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.BatchGateStore(
-    AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
+builder.Services.AddSingleton(sp => new AgentStudio.Gates.BatchGateStore(
+    AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "batch-gates")));
-builder.Services.AddSingleton<AgentStudio.Pipeline.ActiveBatchMemberGuard>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.BatchIsolationGuard>();
-builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.BatchGateLeaseService(
-    AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
+builder.Services.AddSingleton<AgentStudio.Gates.ActiveBatchMemberGuard>();
+builder.Services.AddSingleton<AgentStudio.Gates.BatchIsolationGuard>();
+builder.Services.AddSingleton(sp => new AgentStudio.Gates.BatchGateLeaseService(
+    AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "batch-gate-leases")));
-builder.Services.AddSingleton<AgentStudio.Pipeline.RefMutationLeaseService>();
+builder.Services.AddSingleton<AgentStudio.Gates.RefMutationLeaseService>();
 builder.Services.AddSingleton<AgentStudio.Runner.IGateExecutorDirectory>(sp =>
     sp.GetRequiredService<V1ReviewExecutorRegistry>());
 builder.Services.AddSingleton(sp => new AgentStudio.Runner.MonolithGateStore(
@@ -1298,12 +1298,12 @@ builder.Services.AddSingleton(sp => new AgentStudio.Runner.MonolithGateStore(
 // gate work; unset keeps the SSH bridge. The claimed subject lives where runner
 // gate claims land: the standalone Task Server when the versioned plane is
 // proxied, else the monolith gate store.
-AgentStudio.Pipeline.ClaimedBatchGateRunner.Mode(builder.Configuration);
-builder.Services.AddSingleton<AgentStudio.Pipeline.IBatchGateSubjectAuthority>(sp =>
+AgentStudio.Gates.ClaimedBatchGateRunner.Mode(builder.Configuration);
+builder.Services.AddSingleton<AgentStudio.Gates.IBatchGateSubjectAuthority>(sp =>
     TaskServerPlaneProxy.IsConfigured(sp.GetRequiredService<IConfiguration>())
-        ? new AgentStudio.Pipeline.TaskServerBatchGateSubjectAuthority(() => sp
+        ? new AgentStudio.Gates.TaskServerBatchGateSubjectAuthority(() => sp
             .GetRequiredService<IHttpClientFactory>().CreateClient(TaskServerPlaneProxy.ClientName))
-        : new AgentStudio.Pipeline.MonolithBatchGateSubjectAuthority(
+        : new AgentStudio.Gates.MonolithBatchGateSubjectAuthority(
             sp.GetRequiredService<AgentStudio.Runner.MonolithGateStore>()));
 // DP-S8 (AGT-3171): post-work subjects live where host claims land, the
 // standalone Task Server. Without it PostWork:Mode stays off.
@@ -1314,12 +1314,12 @@ builder.Services.AddSingleton(sp => new AgentStudio.Runner.PostWorkSubjectCoordi
         ? new AgentStudio.Runner.TaskServerPostWorkAuthorityClient(() => sp
             .GetRequiredService<IHttpClientFactory>().CreateClient(TaskServerPlaneProxy.ClientName))
         : null));
-builder.Services.AddSingleton<AgentStudio.Pipeline.ClaimedBatchGateRunner>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.BatchGatePilotService>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.GateEconomicsProjection>();
+builder.Services.AddSingleton<AgentStudio.Gates.ClaimedBatchGateRunner>();
+builder.Services.AddSingleton<AgentStudio.Gates.BatchGatePilotService>();
+builder.Services.AddSingleton<AgentStudio.Gates.GateEconomicsProjection>();
 builder.Services.AddSingleton<AgentStudio.Integration.PostMergeRunStore>();
 builder.Services.AddSingleton<AgentStudio.Integration.PostMergeGateScheduler>();
-builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.TestQuarantineStore(
+builder.Services.AddSingleton(sp => new AgentStudio.Gates.TestQuarantineStore(
     Path.Combine(sp.GetRequiredService<AgentStudio.Integration.PostMergeRunStore>().Root, "..", "test-quarantines")));
 // SM-4: the operator policy step reads gate evidence to classify stage deploys and promotions (D2).
 builder.Services.AddSingleton<AgentStudio.Security.IOperatorGateEvidence, AgentStudio.Security.PostMergeGateEvidence>();
@@ -1336,11 +1336,11 @@ builder.Services.AddSingleton<AgentStudio.Integration.IDevelopCoverageGit, Agent
 builder.Services.AddSingleton<AgentStudio.Integration.PostMergeCoverageService>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<AgentStudio.Integration.PostMergeCoverageRefresher>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.BatchGateAdvisorService>();
+builder.Services.AddSingleton<AgentStudio.Gates.BatchGateAdvisorService>();
 builder.Services.AddSingleton<AgentStudio.Operator.BatchTriageReader>();
 builder.Services.AddSingleton<AgentStudio.Operator.DeployPreflightService>();
-builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.BatchIntegrationReservationService(
-    AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
+builder.Services.AddSingleton(sp => new AgentStudio.Gates.BatchIntegrationReservationService(
+    AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"],
         "batch-push-reservations"),
     timeProvider: sp.GetRequiredService<TimeProvider>(),
@@ -1350,8 +1350,8 @@ builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.BatchIntegrationRes
 builder.Services.AddSingleton<AgentStudio.GeneratedFiles.FileGenerationIndex>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.ProjectPipelineCostService>();
 builder.Services.AddSingleton<AgentStudio.Tokens.TokenAnalysisService>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.ILintScssRunner,
-    AgentStudio.Pipeline.RemoteRequiredLintScssRunner>();
+builder.Services.AddSingleton<AgentStudio.Gates.ILintScssRunner,
+    AgentStudio.Gates.RemoteRequiredLintScssRunner>();
 builder.Services.AddHttpClient("quality-studio-analysis", client => client.Timeout = TimeSpan.FromMinutes(5));
 builder.Services.AddTransient<AgentStudio.Pipeline.IQualityStudioAnalysisCore>(sp =>
     new AgentStudio.Pipeline.QualityStudioAnalysisCoreAdapter(
@@ -1366,56 +1366,56 @@ builder.Services.AddSingleton<AgentStudio.Pipeline.IQualityAnalysisStepRunner,
 // AGT-3792: the one gate host health state. Gate transport attempts, the
 // orphan sweep and the batch gate report to it; the SSH probe checks an
 // unreachable host with backoff instead of a gate run.
-builder.Services.AddSingleton<AgentStudio.Pipeline.SshGateHostProbe>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.IGateHostProbe>(sp => sp.GetRequiredService<AgentStudio.Pipeline.SshGateHostProbe>());
-builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.GateHostOutageMonitor(
-    sp.GetRequiredService<TimeProvider>(), sp.GetService<AgentStudio.Pipeline.IGateHostProbe>(),
+builder.Services.AddSingleton<AgentStudio.Gates.SshGateHostProbe>();
+builder.Services.AddSingleton<AgentStudio.Gates.IGateHostProbe>(sp => sp.GetRequiredService<AgentStudio.Gates.SshGateHostProbe>());
+builder.Services.AddSingleton(sp => new AgentStudio.Gates.GateHostOutageMonitor(
+    sp.GetRequiredService<TimeProvider>(), sp.GetService<AgentStudio.Gates.IGateHostProbe>(),
     sp.GetRequiredService<IConfiguration>().GetValue<int?>(
         AgentStudio.OrchestrationDecisions.GateHostOutagePolicy.UnreachableAfterConfigKey)
         ?? AgentStudio.OrchestrationDecisions.GateHostOutagePolicy.DefaultUnreachableAfterFailures));
-builder.Services.AddSingleton<AgentStudio.Pipeline.RemoteGateTransport>();
-builder.Services.AddHostedService<AgentStudio.Pipeline.RemoteGateOrphanSweepService>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.PullGateTransport>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.ConventionalGateTransport>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.GateShardTimingStore>();
+builder.Services.AddSingleton<AgentStudio.Gates.RemoteGateTransport>();
+builder.Services.AddHostedService<AgentStudio.Gates.RemoteGateOrphanSweepService>();
+builder.Services.AddSingleton<AgentStudio.Gates.PullGateTransport>();
+builder.Services.AddSingleton<AgentStudio.Gates.ConventionalGateTransport>();
+builder.Services.AddSingleton<AgentStudio.Gates.GateShardTimingStore>();
 // AGT-3232: the conventional pull-or-SSH transport stays the primary gate host;
 // a subject that declares a sharded suite also spreads shards across
 // RemoteGate:ShardHosts (SSH) with a free slot.
-builder.Services.AddSingleton<AgentStudio.Pipeline.ShardedRemoteGateTransport>();
+builder.Services.AddSingleton<AgentStudio.Gates.ShardedRemoteGateTransport>();
 // DP-S4: RemoteGate:Transport selects the SSH bridge (default), a claimed
 // canary, or claimed merge/promotion/batch gates at the Task Server. An unknown
 // mode, or a claimed mode without TaskServer:BaseUrl, fails closed here.
-AgentStudio.Pipeline.GateTransportSelectionPolicy.Mode(builder.Configuration,
+AgentStudio.Gates.GateTransportSelectionPolicy.Mode(builder.Configuration,
     TaskServerPlaneProxy.IsConfigured(builder.Configuration));
-builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.ClaimedGateCanaryLedger(
-    AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
+builder.Services.AddSingleton(sp => new AgentStudio.Gates.ClaimedGateCanaryLedger(
+    AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "claimed-gate-canary"),
     sp.GetRequiredService<IConfiguration>()));
-builder.Services.AddSingleton<AgentStudio.Pipeline.ClaimedGateTransport>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.GateTransportSelector>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.IRemoteGateTransport>(services =>
-    services.GetRequiredService<AgentStudio.Pipeline.GateTransportSelector>());
-builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.GateRunLedger(
-    AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
+builder.Services.AddSingleton<AgentStudio.Gates.ClaimedGateTransport>();
+builder.Services.AddSingleton<AgentStudio.Gates.GateTransportSelector>();
+builder.Services.AddSingleton<AgentStudio.Gates.IRemoteGateTransport>(services =>
+    services.GetRequiredService<AgentStudio.Gates.GateTransportSelector>());
+builder.Services.AddSingleton(sp => new AgentStudio.Gates.GateRunLedger(
+    AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "gate-run-ledger"),
-    logger: sp.GetRequiredService<ILogger<AgentStudio.Pipeline.GateRunLedger>>(),
+    logger: sp.GetRequiredService<ILogger<AgentStudio.Gates.GateRunLedger>>(),
     structure: sp.GetRequiredService<AgentStudio.Management.StructureHistoryBuffer>()));
-builder.Services.AddSingleton<AgentStudio.Pipeline.RemoteBuildTestGateRunner>();
+builder.Services.AddSingleton<AgentStudio.Gates.RemoteBuildTestGateRunner>();
 // AGT-3856: while a batch gate runs, at most one other full suite starts.
-builder.Services.AddSingleton<AgentStudio.Pipeline.BatchLaneAdmission>(sp =>
-    new AgentStudio.Pipeline.BatchLaneAdmission(
-        logger: sp.GetRequiredService<ILogger<AgentStudio.Pipeline.BatchLaneAdmission>>()));
-builder.Services.AddSingleton<AgentStudio.Pipeline.IBuildTestGateRunner>(sp =>
-    new AgentStudio.Pipeline.LedgeredBuildTestGateRunner(
-        new AgentStudio.Pipeline.BatchLaneAdmissionGateRunner(
-            sp.GetRequiredService<AgentStudio.Pipeline.RemoteBuildTestGateRunner>(),
-            sp.GetRequiredService<AgentStudio.Pipeline.BatchLaneAdmission>()),
-        sp.GetRequiredService<AgentStudio.Pipeline.GateRunLedger>(),
-        sp.GetRequiredService<AgentStudio.Pipeline.BatchGateStore>(),
-        sp.GetRequiredService<ILogger<AgentStudio.Pipeline.LedgeredBuildTestGateRunner>>()));
-builder.Services.AddSingleton<AgentStudio.Pipeline.PreMainTestGate>();
+builder.Services.AddSingleton<AgentStudio.Gates.BatchLaneAdmission>(sp =>
+    new AgentStudio.Gates.BatchLaneAdmission(
+        logger: sp.GetRequiredService<ILogger<AgentStudio.Gates.BatchLaneAdmission>>()));
+builder.Services.AddSingleton<AgentStudio.Gates.IBuildTestGateRunner>(sp =>
+    new AgentStudio.Gates.LedgeredBuildTestGateRunner(
+        new AgentStudio.Gates.BatchLaneAdmissionGateRunner(
+            sp.GetRequiredService<AgentStudio.Gates.RemoteBuildTestGateRunner>(),
+            sp.GetRequiredService<AgentStudio.Gates.BatchLaneAdmission>()),
+        sp.GetRequiredService<AgentStudio.Gates.GateRunLedger>(),
+        sp.GetRequiredService<AgentStudio.Gates.BatchGateStore>(),
+        sp.GetRequiredService<ILogger<AgentStudio.Gates.LedgeredBuildTestGateRunner>>()));
+builder.Services.AddSingleton<AgentStudio.Gates.PreMainTestGate>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineStepProbeService>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.PreDevelopBuildGate>();
+builder.Services.AddSingleton<AgentStudio.Gates.PreDevelopBuildGate>();
 builder.Services.AddSingleton<AgentStudio.Wiki.WikiMaintenancePostStepRunner>();
 builder.Services.AddSingleton<AgentStudio.Wiki.WikiLearningsPostStepRunner>();
 // Opt-in AGENTS.md <-> wiki designated-topics sync (AGT-1782): keeps the
@@ -1433,7 +1433,7 @@ builder.Services.AddSingleton<AgentStudio.Wiki.WikiTaskCrossReferenceService>();
 // orchestrator; default-OFF per project (ProjectSettings.TaskSpawner + the
 // post-task-spawner pipeline-step enable flag).
 builder.Services.AddSingleton<AgentStudio.Pipeline.TaskSpawnerPostStepRunner>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.FailureInterventionService>();
+builder.Services.AddSingleton<AgentStudio.Gates.FailureInterventionService>();
 builder.Services.AddSingleton<AspectRunnerService>();
 builder.Services.AddSingleton<RemoteReviewPlanBuilder>();
 builder.Services.AddSingleton<RemoteReviewChangeSizeMeter>();
@@ -1498,7 +1498,7 @@ if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<AgentStudio.Integration.RuntimeCompatibilityStartupCheck>();
 builder.Services.AddSingleton(sp => new RuntimeAssetPublication(
     builder.Configuration["RuntimeCompatibility:ArtifactRoot"],
-    AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(builder.Environment.ContentRootPath,
+    AgentStudio.Gates.BatchGateStorageRoot.ForInstance(builder.Environment.ContentRootPath,
         builder.Configuration["TaskRepository"], "runtime-compatibility-receipts"),
     ct => sp.GetRequiredService<AgentStudio.Integration.StudioRuntimeReaders>().ReadAsync(ct), typeof(Program).Assembly));
 builder.Services.AddSingleton<GitService>();
@@ -1610,15 +1610,15 @@ builder.Services.AddSingleton<IAiOperatorEffect>(sp => sp.GetRequiredService<Acc
 // and the acceptance rail only reacts to conflict-skipped, so the bounded
 // ladder that actually performs that retry lives in its own service. It replays
 // the integration for the unchanged delivery SHA and never starts a review.
-builder.Services.AddSingleton<AgentStudio.Pipeline.GateEnvironmentRetryService>();
+builder.Services.AddSingleton<AgentStudio.Gates.GateEnvironmentRetryService>();
 builder.Services.AddSingleton<IAiOperatorEffect>(sp =>
-    sp.GetRequiredService<AgentStudio.Pipeline.GateEnvironmentRetryService>());
+    sp.GetRequiredService<AgentStudio.Gates.GateEnvironmentRetryService>());
 // AGT-3009: a red merge gate is classified (environment, product, integration
 // branch, undecidable) and routed by the delivery-chain reconciler before it may
 // park. The fingerprint counter is the Task Server store the cause breaker reads.
-builder.Services.AddSingleton<AgentStudio.Pipeline.IGateFailureFingerprintCounter,
-    AgentStudio.Pipeline.TaskServerGateFailureFingerprintCounter>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.GateFailureRouter>();
+builder.Services.AddSingleton<AgentStudio.Gates.IGateFailureFingerprintCounter,
+    AgentStudio.Gates.TaskServerGateFailureFingerprintCounter>();
+builder.Services.AddSingleton<AgentStudio.Gates.GateFailureRouter>();
 // AGT-2849: a build gate that never reached a verdict left an un-gated merge on
 // the integration branch, and the next delivery merged on top of it. Startup
 // recovery rolls that branch back to the exact pre-merge tip (or resumes the
@@ -1639,7 +1639,7 @@ if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<AgentStudio.Integration.IntegrationPushBackstopHostedService>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<AcceptanceRailHostedService>());
     builder.Services.AddHostedService<AcceptanceCandidateObserver>();
-    builder.Services.AddHostedService<AgentStudio.Pipeline.GateEnvironmentRetryHostedService>();
+    builder.Services.AddHostedService<AgentStudio.Gates.GateEnvironmentRetryHostedService>();
 }
 // AGT-3011: the fix-round, gate-triage and salvage sweeps that used to run from
 // an operator shell loop. One supervised tick, the shared per-card round
@@ -1725,10 +1725,10 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorRev
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorWatcherCaseFactSource(
     sp.GetRequiredService<AgentStudio.Watcher.WatcherCaseStore>(), sp.GetRequiredService<IConfiguration>()["TaskRepository"]));
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorBatchGateFactSource(
-    sp.GetRequiredService<AgentStudio.Pipeline.BatchGateStore>(),
-    sp.GetRequiredService<AgentStudio.Pipeline.BatchGatePilotService>()));
+    sp.GetRequiredService<AgentStudio.Gates.BatchGateStore>(),
+    sp.GetRequiredService<AgentStudio.Gates.BatchGatePilotService>()));
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorPendingPushFactSource(
-    sp.GetRequiredService<AgentStudio.Pipeline.BatchIntegrationReservationService>(),
+    sp.GetRequiredService<AgentStudio.Gates.BatchIntegrationReservationService>(),
     // The card key comes from the published board, like the task facts
     // above, so a sweep never refreshes the task index.
     jobId => sp.GetRequiredService<TaskScannerService>().TryGetPublishedBoard()?.Live is { } live
@@ -1742,8 +1742,8 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorPro
     sp.GetRequiredService<ProviderLimitRegistry>(), sp.GetRequiredService<AgentStudio.Cli.ModelSelectionLedger>(),
     sp.GetRequiredService<AgentStudio.Cli.QuotaService>()));
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorGateHostFactSource(
-    sp.GetRequiredService<AgentStudio.Pipeline.GateHostOutageMonitor>(),
-    sp.GetRequiredService<AgentStudio.Pipeline.BatchGateStore>()));
+    sp.GetRequiredService<AgentStudio.Gates.GateHostOutageMonitor>(),
+    sp.GetRequiredService<AgentStudio.Gates.BatchGateStore>()));
 builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorIntegrationConflictHoldFactSource>();
 builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorReviewHostDriftFactSource>();
 builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorHostDiskFactSource>();
