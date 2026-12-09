@@ -254,7 +254,9 @@ In `auth status --json`, `credential.ownerOnly` reports the file permissions
 and `credential.ownedByUser` reports ownership, including on an ownership or
 permissions refusal. On Windows, `credential.mode` is null and both checks
 use the ACL. If the ACL cannot be read, the check results are null and
-selecting that credential file fails with `token-file-permissions`.
+selecting that credential file fails with `token-file-permissions`. If the
+Windows ACL check reports an error, the message includes its first line and
+the `icacls` command for inspecting the ACL.
 
 A prompt, title or log text that contains a token-shaped value is refused with
 `token-in-content` (exit 2). Every line `studio-op` writes, including Studio
