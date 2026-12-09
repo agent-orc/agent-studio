@@ -62,7 +62,7 @@ public class TaskRunnerService : BackgroundService
     private readonly AgentStudio.Pipeline.PipelineExecutionLog? _pipelineLog;
     private readonly AgentStudio.ModelRouting.ModelQualificationService? _modelQualification;
     private readonly AgentStudio.ModelRouting.ModelMigrationCatalogRegistry? _modelMigrationCatalog;
-    private readonly AgentStudio.Pipeline.IntegrationPushQueue? _integrationPushQueue;
+    private readonly AgentStudio.Integration.IntegrationPushQueue? _integrationPushQueue;
     private readonly PromptEnrichmentService? _promptEnrichment;
     private readonly DossierMaintenanceService? _dossierMaintenance;
     private readonly IVisualQaService? _visualQa;
@@ -171,7 +171,7 @@ public class TaskRunnerService : BackgroundService
         ILoadThrottleGate? loadThrottle = null,
         AgentStudio.ModelRouting.ModelQualificationService? modelQualification = null,
         AgentStudio.ModelRouting.ModelMigrationCatalogRegistry? modelMigrationCatalog = null,
-        AgentStudio.Pipeline.IntegrationPushQueue? integrationPushQueue = null,
+        AgentStudio.Integration.IntegrationPushQueue? integrationPushQueue = null,
         AgentStudio.Clients.ClientIdentityStore? clients = null,
         CliQuotaWaitPolicyService? quotaWaitPolicy = null,
         PromptEnrichmentService? promptEnrichment = null,

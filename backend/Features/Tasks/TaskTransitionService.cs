@@ -916,7 +916,7 @@ public sealed class TaskTransitionService
                     AgentStudio.Pipeline.PipelineCatalogue.MergeIntoDevelopStepId,
                     StringComparison.Ordinal));
             return step is not null
-                && AgentStudio.Pipeline.AcceptedIntegrationFailurePolicy.Classify(
+                && AgentStudio.Integration.AcceptedIntegrationFailurePolicy.Classify(
                     step.Status,
                     step.Verdict,
                     step.Reason,
@@ -1965,7 +1965,7 @@ public sealed class TaskTransitionService
             && completionIntegrationStatus?.Verification is { State: IntegrationVerificationStates.Verified } gate)
         {
             var gateStep = string.Equals(completionIntegrationStatus.IntegrationBranch, "main", StringComparison.OrdinalIgnoreCase)
-                ? "pre-main-test-gate" : AgentStudio.Pipeline.IntegrationGateJournal.PreDevelopBuildGateStep;
+                ? "pre-main-test-gate" : AgentStudio.Integration.IntegrationGateJournal.PreDevelopBuildGateStep;
             var gateName = gate.Evidence == IntegrationVerificationEvidence.PublishedGate
                 ? gate.Reason
                 : gate.Evidence is IntegrationVerificationEvidence.MergeGate
@@ -2535,8 +2535,8 @@ public sealed class TaskTransitionService
             .Select(commit => commit.Sha)
             .ToList();
         if (verifiedTree is null && commits.Any(commit => !_git.IsDeliveryPublished(root, commit, published!))) return null;
-        var external = AgentStudio.Pipeline.ExternalPublishedVerificationStore.Read(accepted.WatchPath)
-            .FirstOrDefault(item => AgentStudio.Pipeline.IntegrationVerificationProjection.SameBranch(item.IntegrationBranch, branch)
+        var external = AgentStudio.Integration.ExternalPublishedVerificationStore.Read(accepted.WatchPath)
+            .FirstOrDefault(item => AgentStudio.Integration.IntegrationVerificationProjection.SameBranch(item.IntegrationBranch, branch)
                 && _git.IsAncestor(root, item.CandidateSha, published!)
                 && _git.IsDeliveryPublished(root, delivery!, item.CandidateSha));
         var record = new TaskIntegrationRecord

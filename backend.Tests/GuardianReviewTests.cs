@@ -86,7 +86,7 @@ public sealed class GuardianReviewTests
         try
         {
             var store = new LineGuardianStore(Path.Combine(root, "guardian"));
-            var runs = new AgentStudio.Pipeline.PostMergeRunStore(Path.Combine(root, "runs"));
+            var runs = new AgentStudio.Integration.PostMergeRunStore(Path.Combine(root, "runs"));
             var quarantine = new AgentStudio.Pipeline.TestQuarantineStore(Path.Combine(root, "quarantine"));
             var first = Monday.AddHours(1);
             runs.UpdateIncidents("PROJ-001", _ => [
@@ -130,12 +130,12 @@ public sealed class GuardianReviewTests
         using var timeline = new AgentStudio.Tasks.TimelineLog(Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentStudio.Tasks.TimelineLog>.Instance);
         try
         {
-            AgentStudio.Pipeline.GuardianIntegrationWaitJournal.Record(timeline, folder, false, true, Monday, "delivery");
+            AgentStudio.Integration.GuardianIntegrationWaitJournal.Record(timeline, folder, false, true, Monday, "delivery");
             Assert.Empty(timeline.ReadAll(folder));
-            AgentStudio.Pipeline.GuardianIntegrationWaitJournal.Record(timeline, folder, true, true, Monday, "delivery");
-            AgentStudio.Pipeline.GuardianIntegrationWaitJournal.Record(timeline, folder, true, true, Monday.AddMinutes(5), "delivery");
+            AgentStudio.Integration.GuardianIntegrationWaitJournal.Record(timeline, folder, true, true, Monday, "delivery");
+            AgentStudio.Integration.GuardianIntegrationWaitJournal.Record(timeline, folder, true, true, Monday.AddMinutes(5), "delivery");
             Assert.Single(timeline.ReadAll(folder));
-            AgentStudio.Pipeline.GuardianIntegrationWaitJournal.Record(timeline, folder, false, true, Monday.AddMinutes(15), "delivery");
+            AgentStudio.Integration.GuardianIntegrationWaitJournal.Record(timeline, folder, false, true, Monday.AddMinutes(15), "delivery");
             var events = timeline.ReadAll(folder);
             Assert.Equal(2, events.Count);
             Assert.Equal("blocked", events[0].Details!["state"]);
@@ -177,11 +177,11 @@ public sealed class GuardianReviewTests
         using var otherWriter = new AgentStudio.Tasks.TimelineLog(Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentStudio.Tasks.TimelineLog>.Instance);
         try
         {
-            AgentStudio.Pipeline.GuardianIntegrationWaitJournal.Record(timeline, folder, true, true, Monday, "delivery");
+            AgentStudio.Integration.GuardianIntegrationWaitJournal.Record(timeline, folder, true, true, Monday, "delivery");
             var first = timeline.ReadIntegrationWaitHistory(folder);
             for (var poll = 0; poll < 20; poll++)
             {
-                AgentStudio.Pipeline.GuardianIntegrationWaitJournal.Record(timeline, folder, true, true, Monday.AddMinutes(poll), "delivery");
+                AgentStudio.Integration.GuardianIntegrationWaitJournal.Record(timeline, folder, true, true, Monday.AddMinutes(poll), "delivery");
                 Assert.Same(first, timeline.ReadIntegrationWaitHistory(folder));
             }
             Assert.Single(first);
@@ -217,7 +217,7 @@ public sealed class GuardianReviewTests
         try
         {
             var guardian = new LineGuardianStore(Path.Combine(root, "guardian"));
-            var runs = new AgentStudio.Pipeline.PostMergeRunStore(Path.Combine(root, "runs"));
+            var runs = new AgentStudio.Integration.PostMergeRunStore(Path.Combine(root, "runs"));
             var quarantines = new AgentStudio.Pipeline.TestQuarantineStore(Path.Combine(root, "quarantines"));
             quarantines.Start("PROJ-001", new("expiry", "Test.A", "card", DateOnly.FromDateTime(Monday.UtcDateTime),
                 null, "Confirmed red", "held", "system", Monday.AddHours(-12), Monday.AddHours(12), "fp", [], []), []);

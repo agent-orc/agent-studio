@@ -37,7 +37,7 @@ public class TaskStateMachine
     // debounced, off-thread, by WorkspaceEvidenceWorker — NEVER synchronously in
     // this move path. Optional for the same test-compat reason as the others;
     // when null the move still lands, just without an evidence nudge.
-    private readonly AgentStudio.Pipeline.WorkspaceEvidenceQueue? _evidenceQueue;
+    private readonly AgentStudio.Integration.WorkspaceEvidenceQueue? _evidenceQueue;
 
     private static bool DecisionGuardApplies(TaskInfo task, string targetState) =>
         TaskKinds.IsDecision(task.Kind)
@@ -60,7 +60,7 @@ public class TaskStateMachine
         TaskChangeNotifier? notifier = null,
         ProjectRegistry? projectRegistry = null,
         TimelineLog? timeline = null,
-        AgentStudio.Pipeline.WorkspaceEvidenceQueue? evidenceQueue = null,
+        AgentStudio.Integration.WorkspaceEvidenceQueue? evidenceQueue = null,
         TaskIntegrationStatusService? integrationStatus = null,
         IConfiguration? configuration = null,
         AgentStudio.Review.AttemptAuthorityService? attemptAuthority = null,
@@ -94,14 +94,14 @@ public class TaskStateMachine
     /// Transition-Committer hook. Best-effort, non-blocking: a channel write
     /// that must never throw into — and therefore never break — the lane move
     /// that already landed on disk. The actual git commit is debounced and runs
-    /// on <see cref="AgentStudio.Pipeline.WorkspaceEvidenceWorker"/>.
+    /// on <see cref="AgentStudio.Integration.WorkspaceEvidenceWorker"/>.
     /// </summary>
     private void EnqueueEvidence(string? watchPath, string? project, string? slug, string? fromState, string? toState)
     {
         if (_evidenceQueue == null || string.IsNullOrWhiteSpace(watchPath)) return;
         try
         {
-            _evidenceQueue.Enqueue(new AgentStudio.Pipeline.WorkspaceEvidenceRequest(
+            _evidenceQueue.Enqueue(new AgentStudio.Integration.WorkspaceEvidenceRequest(
                 watchPath!, project ?? string.Empty, slug ?? string.Empty,
                 fromState ?? string.Empty, toState ?? string.Empty));
         }
@@ -521,7 +521,7 @@ public class TaskStateMachine
     private void ReleaseSettledConflict(TaskInfo card, string targetState, string folder)
     {
         if (targetState is TaskStates.Completed or TaskStates.Archive)
-            new AgentStudio.Pipeline.IntegrationConflictOwnership(_scanner)
+            new AgentStudio.Integration.IntegrationConflictOwnership(_scanner)
                 .ReleaseSettledOwner(card with { State = targetState, FolderPath = folder });
     }
 

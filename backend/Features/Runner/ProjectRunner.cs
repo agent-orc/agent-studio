@@ -117,7 +117,7 @@ public class ProjectRunner
     // always supplies an instance. Null => the auto-migration check at run
     // admission is skipped (no catalog available), same as _modelQualification.
     private readonly AgentStudio.ModelRouting.ModelMigrationCatalogRegistry? _modelMigrationCatalog;
-    private readonly AgentStudio.Pipeline.IntegrationPushQueue? _integrationPushQueue;
+    private readonly AgentStudio.Integration.IntegrationPushQueue? _integrationPushQueue;
     private readonly PromptEnrichmentService? _promptEnrichment;
     private readonly DossierMaintenanceService? _dossierMaintenance;
     private readonly IVisualQaService? _visualQa;
@@ -485,7 +485,7 @@ public class ProjectRunner
         CliQuotaFallbackService? quotaFallback = null,
         ILoadThrottleGate? loadThrottle = null,
         AgentStudio.ModelRouting.ModelQualificationService? modelQualification = null,
-        AgentStudio.Pipeline.IntegrationPushQueue? integrationPushQueue = null,
+        AgentStudio.Integration.IntegrationPushQueue? integrationPushQueue = null,
         CliQuotaWaitPolicyService? quotaWaitPolicy = null,
         PromptEnrichmentService? promptEnrichment = null,
         DossierMaintenanceService? dossierMaintenance = null,
@@ -5525,7 +5525,7 @@ public class ProjectRunner
             _logger.LogWarning("integration-push enqueue skipped project={Project} job={JobId} reason=repository-root-unavailable", ProjectName, info.Id);
             return;
         }
-        var enqueued = _integrationPushQueue.Enqueue(new AgentStudio.Pipeline.IntegrationPushRequest(
+        var enqueued = _integrationPushQueue.Enqueue(new AgentStudio.Integration.IntegrationPushRequest(
             ProjectName, info.Id, info.FolderPath, repositoryRoot, branch));
         if (!enqueued)
             _logger.LogWarning("integration-push enqueue failed project={Project} job={JobId} branch={Branch}", ProjectName, info.Id, branch);

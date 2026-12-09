@@ -489,7 +489,7 @@ public record ProjectSettings
     /// verdict when the integration tip and tested tree match the review? When
     /// it may, the gate keeps only the compile step on the merge result and
     /// skips the test and lint commands the review just ran. Null resolves
-    /// through <see cref="AgentStudio.Pipeline.IntegrationGateReusePolicy.IsEnabled"/>:
+    /// through <see cref="AgentStudio.Integration.IntegrationGateReusePolicy.IsEnabled"/>:
     /// on for a project that executes remotely (and therefore has Remote
     /// Review), off for one that does not. A moved integration tip, a changed tree, a
     /// mechanically replayed delivery, conflict resolution, or incomplete review proof

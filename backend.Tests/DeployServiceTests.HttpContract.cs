@@ -62,8 +62,8 @@ public sealed partial class DeployServiceTests
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.RemoveAll<AgentStudio.Pipeline.PostMergeRunStore>();
-                services.AddSingleton(new AgentStudio.Pipeline.PostMergeRunStore(Path.Combine(_root, "post-merge")));
+                services.RemoveAll<AgentStudio.Integration.PostMergeRunStore>();
+                services.AddSingleton(new AgentStudio.Integration.PostMergeRunStore(Path.Combine(_root, "post-merge")));
                 services.RemoveAll<AgentStudio.Pipeline.TestQuarantineStore>();
                 services.AddSingleton(new AgentStudio.Pipeline.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
@@ -338,8 +338,8 @@ public sealed partial class DeployServiceTests
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.RemoveAll<AgentStudio.Pipeline.PostMergeRunStore>();
-                services.AddSingleton(new AgentStudio.Pipeline.PostMergeRunStore(Path.Combine(_root, "post-merge")));
+                services.RemoveAll<AgentStudio.Integration.PostMergeRunStore>();
+                services.AddSingleton(new AgentStudio.Integration.PostMergeRunStore(Path.Combine(_root, "post-merge")));
                 services.RemoveAll<AgentStudio.Pipeline.TestQuarantineStore>();
                 services.AddSingleton(new AgentStudio.Pipeline.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
@@ -410,8 +410,8 @@ public sealed partial class DeployServiceTests
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.RemoveAll<AgentStudio.Pipeline.PostMergeRunStore>();
-                services.AddSingleton(new AgentStudio.Pipeline.PostMergeRunStore(Path.Combine(_root, "post-merge")));
+                services.RemoveAll<AgentStudio.Integration.PostMergeRunStore>();
+                services.AddSingleton(new AgentStudio.Integration.PostMergeRunStore(Path.Combine(_root, "post-merge")));
                 services.RemoveAll<AgentStudio.Pipeline.TestQuarantineStore>();
                 services.AddSingleton(new AgentStudio.Pipeline.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
@@ -485,8 +485,8 @@ public sealed partial class DeployServiceTests
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.RemoveAll<AgentStudio.Pipeline.PostMergeRunStore>();
-                services.AddSingleton(new AgentStudio.Pipeline.PostMergeRunStore(Path.Combine(_root, "post-merge")));
+                services.RemoveAll<AgentStudio.Integration.PostMergeRunStore>();
+                services.AddSingleton(new AgentStudio.Integration.PostMergeRunStore(Path.Combine(_root, "post-merge")));
                 services.RemoveAll<AgentStudio.Pipeline.TestQuarantineStore>();
                 services.AddSingleton(new AgentStudio.Pipeline.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });

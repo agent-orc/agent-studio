@@ -94,7 +94,7 @@ public sealed record PipelineStep
     /// real <c>task/&lt;id&gt; -&gt; develop</c> merge only when the operator
     /// runs the "Merge into Develop" action, so it sits in the pipeline as a
     /// not-yet-run step until then. Implemented by
-    /// <c>AgentStudio.Pipeline.MergeIntoDevelopRunner</c>.
+    /// <c>AgentStudio.Integration.MergeIntoDevelopRunner</c>.
     /// </summary>
     public bool Deferred { get; init; }
     /// <summary>

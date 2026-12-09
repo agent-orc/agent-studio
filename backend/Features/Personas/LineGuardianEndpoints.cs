@@ -11,7 +11,7 @@ public static class LineGuardianEndpoints
     public static void MapLineGuardianEndpoints(this WebApplication app)
     {
         app.MapGet("/api/projects/{name}/line-guardian/review", (string name, DateTimeOffset? week,
-            ProjectRegistry projects, LineGuardianStore store, AgentStudio.Pipeline.PostMergeRunStore runs,
+            ProjectRegistry projects, LineGuardianStore store, AgentStudio.Integration.PostMergeRunStore runs,
             AgentStudio.Pipeline.TestQuarantineStore quarantines, TimeProvider clock,
             AgentStudio.Tasks.TaskScannerService scanner, AgentStudio.Pipeline.PipelineExecutionLog executions, AgentStudio.Tasks.TimelineLog timeline) =>
         {

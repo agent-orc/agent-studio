@@ -198,8 +198,8 @@ builder.Services.AddSingleton<AgentStudio.Personas.SteeringCaseLedger>();
 builder.Services.AddSingleton<AgentStudio.Personas.ISteeringProjectRevision, AgentStudio.Personas.GitSteeringProjectRevision>();
 builder.Services.AddSingleton<AgentStudio.Personas.ISteeringRevisionHistory, AgentStudio.Personas.GitSteeringRevisionHistory>();
 builder.Services.AddSingleton<AgentStudio.Personas.SteeringCaseCards>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.ISteeringDeliveryDiff, AgentStudio.Pipeline.GitSteeringDeliveryDiff>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.SteeringDeliveryScope>();
+builder.Services.AddSingleton<AgentStudio.Integration.ISteeringDeliveryDiff, AgentStudio.Integration.GitSteeringDeliveryDiff>();
+builder.Services.AddSingleton<AgentStudio.Integration.SteeringDeliveryScope>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaActivationStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaSchedulingService>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaItemStore>();
@@ -657,10 +657,10 @@ builder.Services.AddSingleton<TaskSessionLog>();
 // AGT-4796: one byte budget for the parsed timeline and orchestrator journal tails.
 builder.Services.AddSingleton<AgentStudio.Shared.AppendOnlyLogCache>();
 builder.Services.AddSingleton<TimelineLog>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.OperatorCandidateAuditRepair>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Pipeline.OperatorCandidateAuditRepair>());
-builder.Services.AddSingleton<AgentStudio.Pipeline.PublishedGateEvidenceBackfill>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Pipeline.PublishedGateEvidenceBackfill>());
+builder.Services.AddSingleton<AgentStudio.Integration.OperatorCandidateAuditRepair>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Integration.OperatorCandidateAuditRepair>());
+builder.Services.AddSingleton<AgentStudio.Integration.PublishedGateEvidenceBackfill>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Integration.PublishedGateEvidenceBackfill>());
 builder.Services.AddSingleton<ProjectThroughputService>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.GateSlotUsageTracker>();
 builder.Services.AddHostedService<AgentStudio.Pipeline.AuthorCheckProtectedWorkPublisher>();
@@ -1072,11 +1072,11 @@ if (!publicDemoExecutionProfile)
     // AGT-4660: receipts of remote coding attempts that ended without a completion.
     builder.Services.AddHostedService<RemoteAttemptReceiptSweep>();
 }
-builder.Services.AddSingleton<AgentStudio.Pipeline.IntegrationConflictOwnership>();
+builder.Services.AddSingleton<AgentStudio.Integration.IntegrationConflictOwnership>();
 builder.Services.AddSingleton(sp => new RunLeaseService(
     sp.GetRequiredService<ILogger<RunLeaseService>>(),
     sp.GetRequiredService<AttemptAuthorityService>(), utcNow: null,
-    sp.GetRequiredService<AgentStudio.Pipeline.IntegrationConflictOwnership>()));
+    sp.GetRequiredService<AgentStudio.Integration.IntegrationConflictOwnership>()));
 builder.Services.AddSingleton(sp => RunnerIdentity.Resolve(sp.GetRequiredService<IConfiguration>()));
 // ASS-1729: keep the host awake while >=1 agent run is active. Default ON;
 // disable via "KeepAwakeDuringRuns": false. Uses the Windows Power Request API
@@ -1241,18 +1241,18 @@ if (!publicDemoExecutionProfile)
 }
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineExecutionLog>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineHealthDetector>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.ResultPushJournal>();
+builder.Services.AddSingleton<AgentStudio.Integration.ResultPushJournal>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineHealthService>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.IPipelineHealthSensor>(sp =>
     sp.GetRequiredService<AgentStudio.Pipeline.PipelineHealthService>());
-builder.Services.AddSingleton<AgentStudio.Pipeline.IEvidenceFlushAlarm>(sp =>
+builder.Services.AddSingleton<AgentStudio.Integration.IEvidenceFlushAlarm>(sp =>
     sp.GetRequiredService<AgentStudio.Pipeline.PipelineHealthService>());
 // AGT-3095: artifact writes refused after settlement raise one alarm per runner.
-builder.Services.AddSingleton<AgentStudio.Pipeline.IArtifactUploadAfterSettlementAlarm>(sp =>
+builder.Services.AddSingleton<AgentStudio.Integration.IArtifactUploadAfterSettlementAlarm>(sp =>
     sp.GetRequiredService<AgentStudio.Pipeline.PipelineHealthService>());
 builder.Services.AddSingleton(sp => new AgentStudio.Diagnostics.ArtifactUploadAfterSettlementSensor(
     sp.GetRequiredService<TimeProvider>(),
-    sp.GetRequiredService<AgentStudio.Pipeline.IArtifactUploadAfterSettlementAlarm>(),
+    sp.GetRequiredService<AgentStudio.Integration.IArtifactUploadAfterSettlementAlarm>(),
     sp.GetService<V1ReviewExecutorRegistry>()));
 // AGT-3000: clears git locks left by dead git processes before a server-owned write.
 builder.Services.AddSingleton<AgentStudio.Git.GitStaleLockGuard>();
@@ -1261,7 +1261,7 @@ builder.Services.AddSingleton<AgentStudio.Git.IntegrationWorktreeStartupLockSwee
 builder.Services.AddSingleton<AgentStudio.Git.GitRefLockJanitor>();
 builder.Services.AddHostedService(sp =>
     sp.GetRequiredService<AgentStudio.Pipeline.PipelineHealthService>());
-builder.Services.AddSingleton<AgentStudio.Pipeline.DeliveryIntegrationQueueBoard>();
+builder.Services.AddSingleton<AgentStudio.Integration.DeliveryIntegrationQueueBoard>();
 builder.Services.AddSingleton<AgentStudio.Tasks.TaskLiveStatusProjection>();
 builder.Services.AddSingleton<AgentStudio.ModelRouting.IModelEconomyAdvisor,
     AgentStudio.ModelRouting.CatalogueModelEconomyAdvisor>();
@@ -1277,7 +1277,7 @@ builder.Services.AddSingleton<AgentStudio.ModelRouting.ModelQualificationService
 builder.Services.AddSingleton<AgentStudio.Pipeline.IPipelineModelCatalogueProvider,
     AgentStudio.Pipeline.CliPipelineModelCatalogueProvider>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineStepEconomyAdvisor>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.MergeIntoDevelopRunner>();
+builder.Services.AddSingleton<AgentStudio.Integration.MergeIntoDevelopRunner>();
 builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.BatchGateStore(
     AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "batch-gates")));
@@ -1317,25 +1317,25 @@ builder.Services.AddSingleton(sp => new AgentStudio.Runner.PostWorkSubjectCoordi
 builder.Services.AddSingleton<AgentStudio.Pipeline.ClaimedBatchGateRunner>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.BatchGatePilotService>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.GateEconomicsProjection>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.PostMergeRunStore>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.PostMergeGateScheduler>();
+builder.Services.AddSingleton<AgentStudio.Integration.PostMergeRunStore>();
+builder.Services.AddSingleton<AgentStudio.Integration.PostMergeGateScheduler>();
 builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.TestQuarantineStore(
-    Path.Combine(sp.GetRequiredService<AgentStudio.Pipeline.PostMergeRunStore>().Root, "..", "test-quarantines")));
+    Path.Combine(sp.GetRequiredService<AgentStudio.Integration.PostMergeRunStore>().Root, "..", "test-quarantines")));
 // SM-4: the operator policy step reads gate evidence to classify stage deploys and promotions (D2).
 builder.Services.AddSingleton<AgentStudio.Security.IOperatorGateEvidence, AgentStudio.Security.PostMergeGateEvidence>();
 // SM-5: approval requests of T2 operator requests notify the Owner through the operator feed and an optional push link.
 builder.Services.AddOperatorApprovals();
 builder.Services.AddSingleton<AgentStudio.Personas.ILineGuardianClassifier, AgentStudio.Personas.LineGuardianClassifier>();
 builder.Services.AddSingleton(sp => new AgentStudio.Personas.LineGuardianStore(
-    Path.Combine(sp.GetRequiredService<AgentStudio.Pipeline.PostMergeRunStore>().Root, "..", "line-guardian"),
+    Path.Combine(sp.GetRequiredService<AgentStudio.Integration.PostMergeRunStore>().Root, "..", "line-guardian"),
     sp.GetRequiredService<AgentStudio.Personas.ILineGuardianClassifier>()));
-builder.Services.AddSingleton<AgentStudio.Pipeline.PostMergeIncidentService>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.PostMergeModeService>();
+builder.Services.AddSingleton<AgentStudio.Integration.PostMergeIncidentService>();
+builder.Services.AddSingleton<AgentStudio.Integration.PostMergeModeService>();
 // AGT-3965: fast and balanced say visibly when develop gets no post-merge runs.
-builder.Services.AddSingleton<AgentStudio.Pipeline.IDevelopCoverageGit, AgentStudio.Pipeline.DevelopCoverageGit>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.PostMergeCoverageService>();
+builder.Services.AddSingleton<AgentStudio.Integration.IDevelopCoverageGit, AgentStudio.Integration.DevelopCoverageGit>();
+builder.Services.AddSingleton<AgentStudio.Integration.PostMergeCoverageService>();
 if (!publicDemoExecutionProfile)
-    builder.Services.AddHostedService<AgentStudio.Pipeline.PostMergeCoverageRefresher>();
+    builder.Services.AddHostedService<AgentStudio.Integration.PostMergeCoverageRefresher>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.BatchGateAdvisorService>();
 builder.Services.AddSingleton<AgentStudio.Operator.BatchTriageReader>();
 builder.Services.AddSingleton<AgentStudio.Operator.DeployPreflightService>();
@@ -1422,8 +1422,8 @@ builder.Services.AddSingleton<AgentStudio.Wiki.WikiLearningsPostStepRunner>();
 // designated-topic pointers consistent and collects each topic's current state.
 // Injected into the review orchestrator; default-OFF per project.
 builder.Services.AddSingleton<AgentStudio.Wiki.AgentsWikiSyncPostStepRunner>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.IManagedProjectArtifactCommitService,
-    AgentStudio.Pipeline.ManagedProjectArtifactCommitService>();
+builder.Services.AddSingleton<AgentStudio.Integration.IManagedProjectArtifactCommitService,
+    AgentStudio.Integration.ManagedProjectArtifactCommitService>();
 builder.Services.AddSingleton<AgentStudio.Concept.ConceptDeliveryPostSteps>();
 builder.Services.AddSingleton<AgentStudio.Concept.ConceptPromotionService>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.OnDemandPostStepService>();
@@ -1440,29 +1440,29 @@ builder.Services.AddSingleton<RemoteReviewChangeSizeMeter>();
 builder.Services.AddSingleton<IntegrationBranchGateReporter>();
 builder.Services.AddSingleton<RemotePipelineReviewEvidenceProjector>();
 builder.Services.AddSingleton<AgentStudio.Review.CodeReviewStepService>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.WorkspaceArtifactPushQueue>();
+builder.Services.AddSingleton<AgentStudio.Integration.WorkspaceArtifactPushQueue>();
 if (!publicDemoExecutionProfile)
-    builder.Services.AddHostedService<AgentStudio.Pipeline.WorkspaceArtifactPushWorker>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.WorkspaceArtifactCommitService>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.WorkspaceRepositoryMaintenanceService>();
+    builder.Services.AddHostedService<AgentStudio.Integration.WorkspaceArtifactPushWorker>();
+builder.Services.AddSingleton<AgentStudio.Integration.WorkspaceArtifactCommitService>();
+builder.Services.AddSingleton<AgentStudio.Integration.WorkspaceRepositoryMaintenanceService>();
 if (!publicDemoExecutionProfile)
-    builder.Services.AddHostedService<AgentStudio.Pipeline.WorkspaceRepositoryMaintenanceWorker>();
+    builder.Services.AddHostedService<AgentStudio.Integration.WorkspaceRepositoryMaintenanceWorker>();
 // Transition-Committer (WorkspaceEvidence): every successful lane transition
 // enqueues an evidence-commit wish (TaskStateMachine.EnqueueEvidence); the
 // worker debounces and commits the touched projects/<name> data paths per
 // workspace repo off the request path, plus a one-shot boot catch-up. Reuses
 // WorkspaceArtifactCommitService's git plumbing and (when Push=true) the
 // existing WorkspaceArtifactPushQueue.
-builder.Services.AddSingleton<AgentStudio.Pipeline.WorkspaceEvidenceQueue>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.WorkspaceEvidenceBatcher>(sp =>
-    new AgentStudio.Pipeline.WorkspaceEvidenceBatcher(
-        sp.GetRequiredService<AgentStudio.Pipeline.WorkspaceArtifactCommitService>(),
+builder.Services.AddSingleton<AgentStudio.Integration.WorkspaceEvidenceQueue>();
+builder.Services.AddSingleton<AgentStudio.Integration.WorkspaceEvidenceBatcher>(sp =>
+    new AgentStudio.Integration.WorkspaceEvidenceBatcher(
+        sp.GetRequiredService<AgentStudio.Integration.WorkspaceArtifactCommitService>(),
         sp.GetRequiredService<IConfiguration>(),
         sp.GetRequiredService<ILoggerFactory>().CreateLogger("AgentStudio.Pipeline.WorkspaceEvidence"),
         sp.GetService<TimeProvider>(),
-        sp.GetService<AgentStudio.Pipeline.WorkspaceArtifactPushQueue>()));
+        sp.GetService<AgentStudio.Integration.WorkspaceArtifactPushQueue>()));
 if (!publicDemoExecutionProfile)
-    builder.Services.AddHostedService<AgentStudio.Pipeline.WorkspaceEvidenceWorker>();
+    builder.Services.AddHostedService<AgentStudio.Integration.WorkspaceEvidenceWorker>();
 // Intelligente Abbruch-Bewertung (ADR-0032): the post-abort LLM review step.
 // Forwarded into ProjectRunner via TaskRunnerService; default-OFF per project.
 builder.Services.AddSingleton<AgentStudio.Runner.PostAbortReviewStepService>();
@@ -1493,14 +1493,14 @@ builder.Services.AddSingleton<BriefCheckService>();
 builder.Services.AddSingleton<IAiOperatorEffect, BriefCheckRoutingEffect>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService(sp => sp.GetRequiredService<BriefCheckService>());
-builder.Services.AddSingleton<AgentStudio.Pipeline.StudioRuntimeReaders>();
+builder.Services.AddSingleton<AgentStudio.Integration.StudioRuntimeReaders>();
 if (!publicDemoExecutionProfile)
-    builder.Services.AddHostedService<AgentStudio.Pipeline.RuntimeCompatibilityStartupCheck>();
+    builder.Services.AddHostedService<AgentStudio.Integration.RuntimeCompatibilityStartupCheck>();
 builder.Services.AddSingleton(sp => new RuntimeAssetPublication(
     builder.Configuration["RuntimeCompatibility:ArtifactRoot"],
     AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(builder.Environment.ContentRootPath,
         builder.Configuration["TaskRepository"], "runtime-compatibility-receipts"),
-    ct => sp.GetRequiredService<AgentStudio.Pipeline.StudioRuntimeReaders>().ReadAsync(ct), typeof(Program).Assembly));
+    ct => sp.GetRequiredService<AgentStudio.Integration.StudioRuntimeReaders>().ReadAsync(ct), typeof(Program).Assembly));
 builder.Services.AddSingleton<GitService>();
 // AGT-2832: the Studio-owned worktree every delivery is merged in, so a dirty
 // developer checkout can no longer refuse an integration.
@@ -1588,20 +1588,20 @@ if (!publicDemoExecutionProfile)
 // it to ordinary Human Review with durable evidence. Both queues are latency
 // optimizations; the backstops recover from phase and pipeline facts. Remote
 // deliveries use the same merge runner before Human Review.
-builder.Services.AddSingleton<AgentStudio.Pipeline.AcceptedIntegrationQueue>();
+builder.Services.AddSingleton<AgentStudio.Integration.AcceptedIntegrationQueue>();
 builder.Services.AddSingleton<AcceptedIntegrationInventorySweep>();
 builder.Services.AddSingleton<HistoricalIntegrationVerificationSweep>();
 if (!publicDemoExecutionProfile)
-    builder.Services.AddHostedService<AgentStudio.Pipeline.AcceptedIntegrationWorker>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.IntegrationAgentRoundService>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.RemoteDeliveryIntegrationCoordinator>();
-builder.Services.AddSingleton<AgentStudio.Pipeline.IntegrationPushQueue>();
+    builder.Services.AddHostedService<AgentStudio.Integration.AcceptedIntegrationWorker>();
+builder.Services.AddSingleton<AgentStudio.Integration.IntegrationAgentRoundService>();
+builder.Services.AddSingleton<AgentStudio.Integration.RemoteDeliveryIntegrationCoordinator>();
+builder.Services.AddSingleton<AgentStudio.Integration.IntegrationPushQueue>();
 if (!publicDemoExecutionProfile)
-    builder.Services.AddHostedService<AgentStudio.Pipeline.IntegrationPushWorker>();
+    builder.Services.AddHostedService<AgentStudio.Integration.IntegrationPushWorker>();
 // The channel is intentionally in-memory. Durable phase and pipeline facts
 // recover both an interrupted accept transaction and a successful merge whose
 // queued origin push was dropped by restart.
-builder.Services.AddSingleton<AgentStudio.Pipeline.AcceptedIntegrationBackstopHostedService>();
+builder.Services.AddSingleton<AgentStudio.Integration.AcceptedIntegrationBackstopHostedService>();
 builder.Services.AddSingleton<IntegrationGenerationReconcileSweep>();
 builder.Services.AddSingleton<AcceptanceRailHostedService>();
 builder.Services.AddSingleton<IAiOperatorEffect>(sp => sp.GetRequiredService<AcceptanceRailHostedService>());
@@ -1627,16 +1627,16 @@ builder.Services.AddSingleton<AgentStudio.Pipeline.GateFailureRouter>();
 // The hosted repair constructor closes the shared singleton's admission.
 // Merge and push await its repository completion signals; registration order
 // and yielding are not readiness guarantees.
-builder.Services.AddSingleton<AgentStudio.Pipeline.InterruptedIntegrationGateRecoveryService>();
+builder.Services.AddSingleton<AgentStudio.Integration.InterruptedIntegrationGateRecoveryService>();
 // AGT-4239: Git-backed commit and attribution repairs run after the host has
 // started and keep only integration and push admission closed until they end.
-builder.Services.AddSingleton<AgentStudio.Pipeline.StartupRepairAdmission>();
+builder.Services.AddSingleton<AgentStudio.Integration.StartupRepairAdmission>();
 if (!publicDemoExecutionProfile)
 {
-    builder.Services.AddHostedService<AgentStudio.Pipeline.InterruptedIntegrationGateRecoveryHostedService>();
+    builder.Services.AddHostedService<AgentStudio.Integration.InterruptedIntegrationGateRecoveryHostedService>();
     builder.Services.AddHostedService(sp =>
-        sp.GetRequiredService<AgentStudio.Pipeline.AcceptedIntegrationBackstopHostedService>());
-    builder.Services.AddHostedService<AgentStudio.Pipeline.IntegrationPushBackstopHostedService>();
+        sp.GetRequiredService<AgentStudio.Integration.AcceptedIntegrationBackstopHostedService>());
+    builder.Services.AddHostedService<AgentStudio.Integration.IntegrationPushBackstopHostedService>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<AcceptanceRailHostedService>());
     builder.Services.AddHostedService<AcceptanceCandidateObserver>();
     builder.Services.AddHostedService<AgentStudio.Pipeline.GateEnvironmentRetryHostedService>();
@@ -1754,11 +1754,11 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorDep
     sp.GetRequiredService<AgentStudio.Quota.WorkspaceQuotaService>(), sp.GetRequiredService<ProjectRegistry>(),
     project => sp.GetRequiredService<AgentStudio.Deploy.DeployStore>().JobLabels(project)));
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorPostMergeCoverageFactSource(
-    () => sp.GetRequiredService<AgentStudio.Pipeline.PostMergeCoverageService>().Missing()));
+    () => sp.GetRequiredService<AgentStudio.Integration.PostMergeCoverageService>().Missing()));
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorPostMergeRedIncidentFactSource(
     () => sp.GetRequiredService<ProjectRegistry>().List().Where(project => !project.Archived)
         .Select(project => (project.DisplayName,
-            sp.GetRequiredService<AgentStudio.Pipeline.PostMergeRunStore>().Read(project.Id))),
+            sp.GetRequiredService<AgentStudio.Integration.PostMergeRunStore>().Read(project.Id))),
     (project, cardId) => sp.GetRequiredService<TaskScannerService>().TryGetPublishedBoard()?.Live is { } live
         && TaskScannerService.FindMatches(live.Where(task => string.Equals(task.ProjectName, project,
             StringComparison.OrdinalIgnoreCase)), cardId, null) is [var task, ..]
@@ -2403,7 +2403,7 @@ catch (Exception ex)
 // admission closed until it ends (MergeIntoDevelopRunner logs the waiting
 // reason). Hosts that do not run hosted services (plain test hosts) keep the
 // synchronous order so their assertions still see the repaired state.
-var startupRepairs = app.Services.GetRequiredService<AgentStudio.Pipeline.StartupRepairAdmission>();
+var startupRepairs = app.Services.GetRequiredService<AgentStudio.Integration.StartupRepairAdmission>();
 var deferStartupRepairs = !underTestHost || app.Configuration.GetValue("Startup:HostedServices", false);
 void StartupRepair(string name, Action repair)
 {
@@ -2415,7 +2415,7 @@ void StartupRepair(string name, Action repair)
     if (deferStartupRepairs)
     {
         startupRepairs.Enqueue(name,
-            AgentStudio.Pipeline.StartupAdmission.Integration | AgentStudio.Pipeline.StartupAdmission.Push, Guarded);
+            AgentStudio.Integration.StartupAdmission.Integration | AgentStudio.Integration.StartupAdmission.Push, Guarded);
         return;
     }
     try { startupPhases.Run(name, Guarded); }
