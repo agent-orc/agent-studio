@@ -36,6 +36,7 @@ public static class EndpointMapping
         app.MapHostCertificateEndpoints();
         app.MapHostOperationEndpoints();
         app.MapQualityStudioEndpoints();
+        app.MapWorkloadIdentityEndpoints();
         app.MapSecretEndpoints();
         app.MapPullGateEndpoints();
         app.MapGateCapacityEndpoints();
@@ -143,6 +144,7 @@ public static class EndpointMapping
         app.MapCrashRecoveryEndpoints();
         app.MapProjectRegressionRadarEndpoints();
         app.MapProjectDocsEndpoints();
+        app.MapDossierAuthoringEndpoints();
         app.MapBriefCheckProjectEndpoints();
         app.MapProjectProposalEndpoints();
         app.MapWikiGradingEndpoints();
@@ -176,6 +178,7 @@ public static class EndpointMapping
         app.MapDeployRecordEndpoints();
         app.MapInstanceDeployEndpoints();
         app.MapStudioReleasesEndpoints();
+        app.MapProductStateEndpoints();
         app.MapProjectPipelineDefinitionEndpoints();
         app.MapEnvironmentHealthEndpoints();
         app.MapHostedVolumeBackupEndpoints();

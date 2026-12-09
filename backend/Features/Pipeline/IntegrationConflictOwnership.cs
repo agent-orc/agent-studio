@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Persistence;
@@ -12,21 +14,32 @@ internal sealed record QuarantinedIntegrationDelivery(
 
 internal sealed record ConflictPublication(string Sha, string GateId, string Reason);
 
+internal sealed record ConflictOwnerRelease(ConflictOwner Owner, string Reason, DateTime AtUtc,
+    ContinuationBaseRecord? Resolution, bool Audited = false);
+
 internal sealed record LinkedIntegrationConflict(
     string Id, string OriginalCardId, string? RepairCardId, ReviewSubjectRecord Delivery,
     string Target, string TargetTip, IReadOnlyList<string> Paths,
     ConflictOwner? Owner = null, ContinuationBaseRecord? Resolution = null,
     ConflictPublication? Candidate = null, ConflictPublication? Publication = null,
-    string? SupersededBy = null, string? Supersedes = null);
+    string? SupersededBy = null, string? Supersedes = null, ConflictOwnerRelease? LastRelease = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal ConflictOwner? EvidenceOwner => Owner ?? (Publication is null ? null : LastRelease?.Owner);
+}
 
 /// <summary>Shares the original card's quarantine across its explicit repair link.</summary>
-public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
+public sealed partial class IntegrationConflictOwnership(TaskScannerService scanner)
 {
+    private readonly TaskScannerService _scanner = scanner;
     internal const string QuarantineFile = "integration-delivery-quarantine.json";
     internal const string RepairSourcePrefix = "integration-conflict-repair:";
     private const string OwnershipPrefix = "integration-conflict-ownership";
     private static string ConflictPath(string folder, string id) => Path.Combine(folder, $"{OwnershipPrefix}-{id}.json");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    // The host scanner is shared by the singleton and by short-lived ownership readers.
+    private static readonly ConditionalWeakTable<TaskScannerService,
+        ConcurrentDictionary<(string WatchPath, string CardId, string CreationSource), LegacyOriginalLookup>> LegacyOriginals = new();
 
     private static QuarantinedIntegrationDelivery? ReadQuarantine(string folder)
         => Read<QuarantinedIntegrationDelivery>(Path.Combine(folder, QuarantineFile));
@@ -73,11 +86,39 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
     {
         if (!IsRepair(card)) return card;
         if (Read<string>(Path.Combine(card.FolderPath, OwnershipPrefix + ".original.json")) is { } originalId)
-            return scanner.FindJob(originalId, card.WatchPath);
-        return scanner.ScanAutomationJobsWithArchive(card.WatchPath).FirstOrDefault(original =>
-            !IsRepair(original) && ReadQuarantine(original.FolderPath) is { } link
-            && link.RepairCardId == card.Id && link.RepairSource == card.CreationSource
-            && link.RepairSource == RepairSource(original, link.IntegrationBranch));
+            return _scanner.FindJobInPublication(originalId, card.WatchPath);
+
+        var originals = LegacyOriginals.GetValue(_scanner, static _ => new());
+        var lookup = originals.GetOrAdd((card.WatchPath, card.Id, card.CreationSource!), static _ => new());
+        return lookup.Resolve(_scanner, card);
+    }
+
+    private sealed class LegacyOriginalLookup
+    {
+        private readonly object _gate = new();
+        private List<TaskInfo>? _candidates;
+        private TaskInfo? _original;
+        private bool _resolved;
+
+        public TaskInfo? Resolve(TaskScannerService scanner, TaskInfo card)
+        {
+            lock (_gate)
+            {
+                if (_resolved)
+                    return _original is { } original && !Directory.Exists(original.FolderPath)
+                        ? scanner.FindJobInPublication(original.Id, card.WatchPath) : _original;
+
+                // Retain the scan if a record read fails so the next call can retry the read.
+                _candidates ??= scanner.ScanAutomationJobsWithArchive(card.WatchPath);
+                _original = _candidates.FirstOrDefault(original =>
+                    !IsRepair(original) && ReadQuarantine(original.FolderPath) is { } link
+                    && link.RepairCardId == card.Id && link.RepairSource == card.CreationSource
+                    && link.RepairSource == RepairSource(original, link.IntegrationBranch));
+                _resolved = true;
+                _candidates = null;
+                return _original;
+            }
+        }
     }
 
     /// <summary>
@@ -166,6 +207,14 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
     private (string Path, LinkedIntegrationConflict Conflict)? Find(
         TaskInfo card, Func<LinkedIntegrationConflict, bool> matches)
     {
+        foreach (var entry in CurrentConflicts(card))
+            if (matches(entry.Conflict))
+                return entry;
+        return null;
+    }
+
+    private IEnumerable<(string Path, LinkedIntegrationConflict Conflict)> CurrentConflicts(TaskInfo card)
+    {
         foreach (var entry in ReadConflicts(card))
         {
             var (path, conflict) = entry;
@@ -181,10 +230,9 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
                 conflict = Read<LinkedIntegrationConflict>(path)
                     ?? throw new IOException("Missing integration conflict successor.");
             }
-            if ((conflict.OriginalCardId == card.Id || conflict.RepairCardId == card.Id) && matches(conflict))
-                return (path, conflict);
+            if (conflict.OriginalCardId == card.Id || conflict.RepairCardId == card.Id)
+                yield return (path, conflict);
         }
-        return null;
     }
 
     private static bool IsCommitted(string folder, LinkedIntegrationConflict conflict)
@@ -207,6 +255,8 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
     {
         var found = Find(card, conflict => conflict.Target == TargetOf(branch)
             && Matches(subject, conflict.Delivery));
+        if (found is { } existing)
+            found = (existing.Path, ReconcileOwner(card, existing, previousRetired: null));
         var conflict = found?.Conflict;
         if (report is not null && ReviewSubjectStore.IsValidResultSha(report.IntegrationTipSha)
             && (string.IsNullOrEmpty(report.DeliverySha) || SameSha(report.DeliverySha, subject.ResultSha))
@@ -269,25 +319,41 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
         return successor;
     }
 
-    private static string? HoldReason(LinkedIntegrationConflict conflict, TaskInfo card)
-        => conflict.Publication is { } published
-            ? $"The linked conflict was published at {published.Sha}."
-            : conflict.Owner is { } owner && owner.CardId != card.Id
-                ? $"The linked integration conflict is owned by card {owner.CardId}."
-                : null;
+    private string? HoldReason(LinkedIntegrationConflict conflict, TaskInfo card)
+        => conflict.SupersededBy is not null
+            ? "The linked integration conflict changed. Retry the claim."
+            : conflict.Publication is { } published
+            ? conflict.OriginalCardId == card.Id
+                ? $"The linked integration conflict was published at {published.Sha} by gate {published.GateId}. "
+                    + "Review this card in Human Review. Move it there if it is still queued."
+                : $"The linked conflict was published at {published.Sha}."
+            : conflict.RepairCardId == card.Id && conflict.Owner?.CardId != card.Id
+                && ActiveSourceRecovery(card, conflict) is { } sourceRecovery
+                ? ActiveSourceRecoveryReason(sourceRecovery)
+                : conflict.Owner is { } owner && owner.CardId != card.Id
+                    ? $"The linked integration conflict is owned by card {owner.CardId}."
+                    : null;
 
     internal string? ClaimHold(TaskInfo card, string branch, Func<ConflictOwner, bool>? previousRetired = null)
     {
         try
         {
-            if (ForClaim(card, branch) is not { } entry) return null;
-            if (HoldReason(entry.Conflict, card) is { } hold) return hold;
+            var pin = ContinuationBaseStore.Read(card.FolderPath);
+            if (ForClaim(card, branch, pin) is not { } entry) return null;
+            var conflict = ReconcileOwner(card, entry, previousRetired);
+            if (HoldReason(conflict, card) is { } hold) return hold;
             // AGT-4815: ask the same claim decision Acquire applies after its
             // lease, before any lease is taken. A Wait here would otherwise
             // spend the claim's delivery key on an attempt that is released at
             // once, and the claim would end empty instead of offering the next card.
-            return previousRetired is not null && WaitsForResolution(card, entry.Conflict, previousRetired)
-                ? FencedResolutionHold : null;
+            if (previousRetired is null || !WaitsForResolution(card, conflict, pin, previousRetired))
+                return null;
+            return pin is not null && conflict.Resolution is { CommitSha.Length: > 0, Ref.Length: > 0 } resolution
+                && !MatchesResolution(pin, resolution)
+                ? $"The linked integration conflict is waiting for its fenced resolution: "
+                    + $"the saved base {ShortSha(pin.CommitSha)} does not match the recorded resolution "
+                    + $"{ShortSha(resolution.CommitSha)} ({resolution.Ref})."
+                : FencedResolutionHold;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -297,36 +363,79 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
     }
 
     private (string Path, LinkedIntegrationConflict Conflict)? ForClaim(TaskInfo card, string branch)
+        => ForClaim(card, branch, ContinuationBaseStore.Read(card.FolderPath));
+
+    private (string Path, LinkedIntegrationConflict Conflict)? ForClaim(
+        TaskInfo card, string branch, ContinuationBaseRecord? pin)
     {
-        var pin = ContinuationBaseStore.Read(card.FolderPath);
         if (pin is not { RetainUntilIntegrated: true }) return null;
         var subject = ReviewSubjectStore.Read(card.FolderPath);
         var target = TargetOf(branch);
 
         bool MatchesClaim(LinkedIntegrationConflict conflict)
-            => conflict.Target == target
-               && (subject is null || Matches(subject, conflict.Delivery) || IsResolution(card, conflict, subject))
-               && (Matches(pin, conflict.Delivery) || conflict.Owner?.CardId == card.Id
-                   && MatchesResolution(pin, conflict.Resolution));
+        {
+            var releasedResolution = conflict.RepairCardId == card.Id && conflict.LastRelease is { } release
+                && release.Owner.CardId == card.Id && release.Reason == "source-recovery-active" ? release.Resolution : null;
+            var usesReleasedResolution = MatchesResolution(pin, releasedResolution);
+            return conflict.Target == target
+                && (subject is null || Matches(subject, conflict.Delivery) || IsResolution(card, conflict, subject)
+                    || usesReleasedResolution && MatchesResolutionSubject(releasedResolution, subject))
+                && (Matches(pin, conflict.Delivery) || conflict.EvidenceOwner?.CardId == card.Id
+                    && MatchesResolution(pin, conflict.Resolution) || usesReleasedResolution);
+        }
 
-        if (Read<string>(SelectedPath(card)) is { } selected
-            && Find(card, conflict => conflict.Id == selected && MatchesClaim(conflict)) is { } entry)
-            return entry;
-        return Find(card, MatchesClaim);
+        var selected = Read<string>(SelectedPath(card));
+        (string Path, LinkedIntegrationConflict Conflict)? fallback = null;
+        foreach (var entry in CurrentConflicts(card))
+        {
+            if (!MatchesClaim(entry.Conflict)) continue;
+            if (selected is null || entry.Conflict.Id == selected) return entry;
+            fallback ??= entry;
+        }
+        return fallback;
+    }
+
+    /// <summary>The resolution of the same conflict that holds the repair card's saved delivery.</summary>
+    internal ContinuationBaseRecord? ResolutionForContinue(TaskInfo card, string branch, ContinuationBaseRecord pin)
+    {
+        if (!IsRepair(card)) return null;
+        try
+        {
+            var conflict = ForClaim(card, branch, pin)?.Conflict;
+            return conflict is { Publication: null, Candidate: null, SupersededBy: null,
+                    Resolution: { CommitSha.Length: > 0, Ref.Length: > 0, AttemptId.Length: > 0 } resolution }
+                && conflict.RepairCardId == card.Id && conflict.Owner?.CardId == card.Id
+                && !MatchesResolution(pin, resolution) ? resolution : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Linked integration resolution read for continue");
+            return null;
+        }
     }
 
     internal RunLeaseResponse Acquire(TaskInfo card, string branch, Func<RunLeaseResponse> acquire,
         Func<ConflictOwner, bool> previousRetired, Action<RunLeaseInfoDto> release)
     {
         (string Path, LinkedIntegrationConflict Conflict)? entry;
-        try { entry = ForClaim(card, branch); }
+        string? hold = null;
+        try
+        {
+            entry = ForClaim(card, branch);
+            if (entry is { } found)
+            {
+                var conflict = ReconcileOwner(card, found, previousRetired);
+                entry = (found.Path, conflict);
+                hold = HoldReason(conflict, card);
+            }
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             AgentStudio.Diagnostics.SilentCatch.Note(ex, "Linked integration conflict claim read");
             return Refused("The linked integration conflict record could not be read. Retry the claim.");
         }
         if (entry is not { } linked) return acquire();
-        if (HoldReason(linked.Conflict, card) is { } hold) return Refused(hold);
+        if (hold is not null) return Refused(hold);
         var retired = linked.Conflict.Owner is null || previousRetired(linked.Conflict.Owner);
         var acquired = acquire();
         if (!acquired.Granted || acquired.Lease is not { AttemptId: { } attempt } lease)
@@ -334,17 +443,31 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
         var claimant = new ConflictOwner(card.Id, attempt, lease.FencingToken, lease.AuthorityEpoch);
         try
         {
+            string? changedHold = null;
             var updated = Update(linked.Path, linked.Conflict, current =>
             {
                 if (current.SupersededBy is not null) return current;
+                if (current.Publication is not null)
+                {
+                    changedHold = HoldReason(current, card);
+                    return current;
+                }
+                if (card.Id == current.RepairCardId && current.Owner != claimant
+                    && (current.Owner is null || current.Owner == linked.Conflict.Owner && retired)
+                    && ActiveSourceRecovery(card, current) is { } sourceRecovery)
+                {
+                    changedHold = ActiveSourceRecoveryReason(sourceRecovery);
+                    return current;
+                }
                 var pin = ContinuationBaseStore.Read(card.FolderPath);
                 var action = MonolithTransitionAdapter.ClaimIntegrationConflict(current.Owner, claimant,
                     previousAttemptRetired: current.Owner == linked.Conflict.Owner && retired,
-                    hasPublication: current.Publication is not null || current.Candidate is not null,
+                    hasPublication: current.Candidate is not null,
                     usesRecordedResolution: current.Resolution is null || MatchesResolution(pin, current.Resolution));
                 return action == ConflictClaimAction.Acquire ? current with { Owner = claimant } : current;
             });
             if (updated.SupersededBy is null && updated.Owner == claimant) return acquired;
+            hold = changedHold;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -352,21 +475,22 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
             return Refused("The linked integration conflict ownership could not be persisted. Retry the claim.");
         }
         release(lease);
-        return Refused(FencedResolutionHold);
+        return Refused(hold ?? FencedResolutionHold);
     }
 
     internal const string FencedResolutionHold = "The linked integration conflict is waiting for its fenced resolution.";
+
+    private static string ShortSha(string sha) => sha[..Math.Min(9, sha.Length)];
 
     /// <summary>
     /// The decision <see cref="Acquire"/> takes for a new attempt of this card,
     /// read from the stored record. A new attempt never equals the recorded
     /// owner, so only <c>Acquire</c> admits it.
     /// </summary>
-    private static bool WaitsForResolution(TaskInfo card, LinkedIntegrationConflict conflict,
+    private static bool WaitsForResolution(TaskInfo card, LinkedIntegrationConflict conflict, ContinuationBaseRecord? pin,
         Func<ConflictOwner, bool> previousRetired)
     {
         if (conflict.Owner is not { } owner) return false;
-        var pin = ContinuationBaseStore.Read(card.FolderPath);
         var action = MonolithTransitionAdapter.ClaimIntegrationConflict(owner,
             new ConflictOwner(card.Id, AttemptId: "", Fence: 0, AuthorityEpoch: 0),
             previousAttemptRetired: previousRetired(owner),
@@ -415,8 +539,16 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
         if (!IsRepair(card) && !File.Exists(Path.Combine(card.FolderPath, QuarantineFile))
             && !File.Exists(SelectedPath(card))) return null;
         var subject = ReviewSubjectStore.Read(card.FolderPath);
-        if (subject is null) return ForClaim(card, branch)?.Conflict;
         var selected = ForClaim(card, branch)?.Conflict;
+        if (subject is null)
+        {
+            if (selected is not null) return selected;
+            return !IsRepair(card) && ContinuationBaseStore.Read(card.FolderPath) is null
+                && ReadQuarantine(card.FolderPath) is { } quarantine
+                ? Find(card, conflict => conflict.Target == TargetOf(branch) && conflict.Publication is not null
+                    && Matches(quarantine.Subject, conflict.Delivery))?.Conflict
+                : null;
+        }
         if (selected is not null && Matches(subject, selected.Delivery)) return selected;
         return Find(card, conflict => conflict.Target == TargetOf(branch)
             && (Matches(subject, conflict.Delivery) || IsResolution(card, conflict, subject)))?.Conflict;
@@ -432,13 +564,38 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
         }
     }
 
+    internal LinkedIntegrationConflict? ForRepairResult(TaskInfo card, string branch,
+        GitService git, string repo, string? resultSha)
+        => IsRepair(card) && ReviewSubjectStore.IsValidResultSha(resultSha)
+            ? Find(card, conflict => IsRepairOwner(card, conflict) && conflict.Target == TargetOf(branch)
+                && git.TryIsAncestor(repo, conflict.Resolution!.CommitSha, resultSha!) == true)?.Conflict
+            : null;
+
+    internal LinkedIntegrationConflict? ForRepairApproval(TaskInfo card, string branch, string approvedSha)
+        => IsRepair(card)
+            ? Find(card, conflict => IsRepairOwner(card, conflict) && conflict.Target == TargetOf(branch)
+                && SameSha((conflict.Publication ?? conflict.Candidate)?.Sha, approvedSha))?.Conflict
+            : null;
+
+    private static bool IsRepairOwner(TaskInfo card, LinkedIntegrationConflict conflict)
+        => conflict.RepairCardId == card.Id && conflict.EvidenceOwner?.CardId == card.Id
+            && conflict.Resolution is not null;
+
+    internal bool IsCurrentOriginalDelivery(TaskInfo original, LinkedIntegrationConflict conflict,
+        ConflictPublication publication)
+        => original.Id == conflict.OriginalCardId
+            && ReadQuarantine(original.FolderPath) is { } quarantine
+            && Matches(quarantine.Subject, conflict.Delivery)
+            && (ReviewSubjectStore.Read(original.FolderPath) is not { } subject || Matches(subject, conflict.Delivery))
+            && (ContinuationBaseStore.Read(original.FolderPath) is not { } pin || Matches(pin, conflict.Delivery))
+            && Find(original, current => current.Id == conflict.Id)?.Conflict.Publication == publication;
+
     internal bool IsResolution(TaskInfo card, LinkedIntegrationConflict conflict)
         => ReviewSubjectStore.Read(card.FolderPath) is { } subject && IsResolution(card, conflict, subject);
 
     private static bool IsResolution(TaskInfo card, LinkedIntegrationConflict conflict, ReviewSubjectRecord subject)
-        => conflict.Resolution is { } result && result.AttemptId == subject.RunAttemptId
-           && result.Ref == SubjectRef(subject) && SameSha(result.CommitSha, subject.ResultSha)
-           && MonolithTransitionAdapter.OwnsIntegrationConflict(conflict.Owner, card.Id, subject.RunAttemptId, subject.FencingToken);
+        => MatchesResolutionSubject(conflict.Resolution, subject)
+           && MonolithTransitionAdapter.OwnsIntegrationConflict(conflict.EvidenceOwner, card.Id, subject.RunAttemptId, subject.FencingToken);
 
     internal bool Approve(TaskInfo card, LinkedIntegrationConflict conflict, ConflictPublication candidate)
         => SavePublication(card, conflict, candidate, confirmed: false);
@@ -455,34 +612,46 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
             || !IsCommitted(original.FolderPath, stored)) return false;
         bool CanSave(LinkedIntegrationConflict current) => current.SupersededBy is null
             && (current.OriginalCardId == card.Id || current.RepairCardId == card.Id)
-            && current.Owner is not null && current.Owner == conflict.Owner
+            && current.EvidenceOwner is not null && current.EvidenceOwner == conflict.EvidenceOwner
             && MatchesResolution(current.Resolution, conflict.Resolution);
 
         var updated = Update(path, stored, current =>
         {
             if (!CanSave(current) || current.Publication is not null) return current;
             return confirmed
-                ? current with { Candidate = candidate, Publication = candidate }
+                ? ReleaseOwner(current with { Candidate = candidate, Publication = candidate }, ConflictOwnerReleaseReason.Integrated)
                 : current with { Candidate = candidate };
-        });
-        return CanSave(updated) && (confirmed ? updated.Publication : updated.Candidate) == candidate;
+        }, auditRelease: !confirmed);
+        var saved = CanSave(updated) && (confirmed ? updated.Publication : updated.Candidate) == candidate;
+        if (saved && confirmed && updated.LastRelease is { Audited: false })
+        {
+            try { Update(path, updated, current => current); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                AgentStudio.Diagnostics.SilentCatch.Note(ex, "Published conflict release audit will retry on admission");
+            }
+        }
+        return saved;
     }
 
     private static LinkedIntegrationConflict Update(string path, LinkedIntegrationConflict seed,
-        Func<LinkedIntegrationConflict, LinkedIntegrationConflict> edit)
+        Func<LinkedIntegrationConflict, LinkedIntegrationConflict> edit, bool auditRelease = true)
     {
         using var gate = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var previous = Read<LinkedIntegrationConflict>(path);
+        if (auditRelease && previous is not null) previous = AuditRelease(path, previous);
         var current = previous ?? seed;
         var updated = edit(current);
         if (previous != updated) Write(path, updated);
-        return updated;
+        return auditRelease ? AuditRelease(path, updated) : updated;
     }
 
     private static T? Read<T>(string path) where T : class
     {
         try
         {
+            // Attributes reports absence without hiding access errors or treating a directory as missing.
+            if (new FileInfo(path).Attributes == (FileAttributes)(-1)) return null;
             return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json)
                 ?? throw new JsonException($"Missing conflict ownership record at {path}.");
         }

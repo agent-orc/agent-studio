@@ -52,6 +52,7 @@ public sealed record RuntimeAssetContract(string PathPattern, IReadOnlyList<int>
 public static class RuntimeAssetContracts
 {
     public const string ReviewPath = ".agent-studio/review-base.json";
+    public const string MergeWindowChecksPath = ".agent-studio/merge-window-checks.json";
     public const string QualityPath = ".quality/agent-studio.json";
     public const string PromptRuleFolder = ".agent-studio/prompt-rules";
     public const string PlatformPromptRulePattern = "backend/Policies/prompt-rules/*.md";
@@ -73,6 +74,9 @@ public static class RuntimeAssetContracts
     public static readonly RuntimeAssetContract Review = new(ReviewPath, [1, 2], [new("review.required-classes", "requiredClasses on a check")],
         [new("Fixed review check planner", RuntimeAssetSource.Checkout, "Planner's project checkout", "Applicable review plan")]);
 
+    public static readonly RuntimeAssetContract MergeWindowChecks = new(MergeWindowChecksPath, [1], [],
+        [new("Post-merge runner", RuntimeAssetSource.Checkout, "Pinned integration tip", "Applicable merge-window plan")]);
+
     public static readonly RuntimeAssetContract Persona = new(PersonaPattern, [1], [new("persona.operations", "operations")],
         [new("Built-in persona catalogue", RuntimeAssetSource.EmbeddedResource, "Installed Studio assembly", "Construction of that catalogue")]);
 
@@ -91,5 +95,6 @@ public static class RuntimeAssetContracts
     public static readonly RuntimeAssetContract PlatformPromptRule = new(PlatformPromptRulePattern, [1], [],
         [new("Prompt enrichment", RuntimeAssetSource.EmbeddedResource, "Installed Studio assembly", "Reject host startup")]);
 
-    public static IReadOnlyList<RuntimeAssetContract> All { get; } = [Project, Quality, Review, Persona, RunbookSource, Runbook, ProjectPromptRule, PlatformPromptRule];
+    public static IReadOnlyList<RuntimeAssetContract> All { get; } =
+        [Project, Quality, Review, MergeWindowChecks, Persona, RunbookSource, Runbook, ProjectPromptRule, PlatformPromptRule];
 }

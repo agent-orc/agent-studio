@@ -1,5 +1,6 @@
 using AgentRunner;
 using AgentStudio.TaskServer.Contracts;
+using ArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 using System.Text.Json;
 using Xunit;
 
@@ -707,7 +708,11 @@ public class TaskServerClientHealthTests
         var durableClaim = await durable.ClaimAsync(request, CancellationToken.None);
 
         Assert.Equal(legacyClaim.TaskKey, durableClaim.TaskKey);
-        Assert.Equal(legacyClaim.RunSpec, durableClaim.RunSpec);
+        Assert.NotNull(legacyClaim.RunSpec);
+        Assert.NotNull(durableClaim.RunSpec);
+        Assert.Null(legacyClaim.RunSpec.LedgerProjectId);
+        Assert.Equal("project-v1", durableClaim.RunSpec.LedgerProjectId);
+        Assert.Equal(legacyClaim.RunSpec, durableClaim.RunSpec with { LedgerProjectId = null });
         Assert.Equal("Continue refused run", legacyClaim.RunSpec?.TaskTitle);
         Assert.Equal("Continue refused run", durableClaim.RunSpec?.TaskTitle);
         Assert.Null(durableClaim.RunSpec?.CommitCoAuthor);

@@ -30,6 +30,44 @@ Use this page as the first stop when you need the right document quickly.
 | [proposals/](../concepts/proposals/README.md) | Dated improvement proposals with durable approval status and implementation-card references. |
 | [docs-drift-audit-2026-09-29/](../docs-drift-audit-2026-09-29/index.html) | Documentation drift audit and its evidence inventory. |
 
+### Additional root folders
+
+| Folder | What lives there |
+|---|---|
+| [.drift/](../.drift/) | Generated findings on documentation drift. |
+| [backend-class-seams/](../backend-class-seams/index.html) | Refactoring seams for large backend classes, with extraction order and verification. |
+| [backend-cross-cutting-concepts/](../backend-cross-cutting-concepts/index.html) | Proposed backend ownership for hosts, credentials, quota, usage and tokens, watchers, and atomic file writes. |
+| [backend-cut-plan/](../backend-cut-plan/index.html) | Measured backend dependency cycles and the proposed project boundaries. |
+| [backend-cross-cutting-concepts/](../backend-cross-cutting-concepts/index.html) | Proposed backend ownership for six cross-cutting concepts. |
+| [codex-only-installation/](../codex-only-installation/index.html) | Coding, review and integration with only a Codex sign-in across supported installations. |
+| [deployment-dashboard-charts/](../deployment-dashboard-charts/index.html) | Deployment dashboard chart designs and interactive prototypes. |
+| [deployment-structure-view/](../deployment-structure-view/index.html) | Graphical deployment inventory and topology across hosts, workloads and stores. |
+| [dossier-review-round-2-2026-09/](../dossier-review-round-2-2026-09/index.html) | September Dossier review reconciliation and remaining metadata corrections. |
+| [economy-dial/](../economy-dial/index.html) | Proposed workspace control for model, reasoning level and quota use. |
+| [execution-patterns/](../execution-patterns/index.html) | Single-run execution, cross-family critique and escalation experiments. |
+| [execution-platform/](../execution-platform/index.html) | Kubernetes and native execution options and their shared Task Server contract. |
+| [fluid-capacity/](../fluid-capacity/index.html) | Host resource allocation across coding, review, gates and post-processing. |
+| [frontend-layering/](../frontend-layering/index.html) | Frontend dependency layers, feature-owned clients and lazy entry points. |
+| [git-facts-architecture/](../git-facts-architecture/index.html) | Durable Git facts and publication outside the request path. |
+| [header-usage-cockpit/](../header-usage-cockpit/index.html) | Header designs and prototypes for quota and daily cost. |
+| [look-and-feel-overhaul/](../look-and-feel-overhaul/index.html) | Shared component usage audit and proposed Studio design changes. |
+| [luhmann-systems-theory/](../luhmann-systems-theory/index.html) | An analysis of Studio roles, decisions and feedback using Luhmann's systems theory. |
+| [media/](../media/) | Architecture diagrams and board and task-detail screenshots. |
+| [model-call-ledger/](../model-call-ledger/index.html) | Per-response model costs and attribution to cards, steps and hosts. |
+| [naming-glossary/](../naming-glossary/index.html) | Studio terminology, overloaded orchestrator names and the staged rename plan. |
+| [naming-integration-release-check/](../naming-integration-release-check/index.html) | Integration and Release check terminology and migration inventory. |
+| [orchestrator-improvement-scout/](../orchestrator-improvement-scout/index.html) | Periodic analysis of operational evidence for proposals operators can review. |
+| [orchestrator-rule-core/](../orchestrator-rule-core/index.html) | Typed decisions between orchestration steps and the boundaries that constrain them. |
+| [pipeline-simulator/](../pipeline-simulator/index.html) | Pipeline observation, simulation and capacity experiments. |
+| [quality-studio-integration/](../quality-studio-integration/index.html) | Quality Studio navigation, card verdicts and shared sign-in. |
+| [remote-author-checks/](../remote-author-checks/index.html) | Running focused author builds and tests on a remote runner against unfinished source. |
+| [run-budget-per-card/](../run-budget-per-card/index.html) | Per-card time budgets and continuation after a host timeout. |
+| [security-model/](../security-model/index.html) | Studio trust zones, operator authority and public deployment boundaries. |
+| [studio-chat-claude-code-parity/](../studio-chat-claude-code-parity/index.html) | Studio chat capability comparison, turn measurements and target interaction design. |
+| [studio-route-ownership/](../studio-route-ownership/index.html) | Route ownership and migration inventory for Studio, its local connector and the Task Server. |
+| [style-rule-delivery/](../style-rule-delivery/index.html) | Selecting and delivering applicable style rules to coding cards. |
+| [task-server-bus/](../task-server-bus/index.html) | Authority between the orchestration engine, Task Server and runner hosts. |
+
 ## Code-Vertrag (`app/`)
 
 `docs/app/` is **not** knowledge content and is deliberately hidden from the Wiki
@@ -51,7 +89,9 @@ path either under `app/` or registered in `WikiProducerTargets`.
 
 | Topic | Start here |
 |---|---|
+| Repository and frontend scripts | [Script index](../../scripts/README.md) |
 | Studio release history, ancestry mapping, pending deliveries and card live state | [studio-releases.md](../system/contracts/studio-releases.md) |
+| Product state of cards, documents and files (planned, on develop, released, live since), `GET /api/product-state`, deploy release to product version mapping, the shared product-state badge (AGT-4785) | [product-state.md](../system/contracts/product-state.md) |
 | Card-writing guide: card format, platform default and project addition, delivery to authoring runs, system card builder and read endpoint (AGT-4726) | [system/contracts/card-writing-guide.md](../system/contracts/card-writing-guide.md) |
 | Brief check before Ready: trigger, pickup hold, verdict and fail-open rules, model setting, run anyway and skip, evaluation endpoint (AGT-4727) | [system/contracts/brief-check.md](../system/contracts/brief-check.md) |
 | Manual Windows TPM and macOS Secure Enclave probe | [operator-elevated-session/hardware-probe.md](../operator-elevated-session/hardware-probe.md) |
@@ -69,15 +109,17 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Deployment attempt history, chain reports and historical import | [operations/deploy-records.md](../operations/deploy-records.md) |
 | Route usage counter: per-route call counts by caller class, audit-log seed, retention and the Owner report to read before a route removal card (AGT-4739) | [operations/route-usage.md](../operations/route-usage.md) |
 | Report Studio deploys to the Studio: deploy reporter token, `curl` recipe for start, steps and end, live release and "integrated, not live yet" in Bereitstellung (AGT-3879) | [operations/instance-deploy-records.md](../operations/instance-deploy-records.md) |
-| Studio website scheduled encrypted backups, off-host copy (SFTP, S3, mounted directory), Operations page state, backup and secret store key escrow, restore onto a new host (AGT-3574), and the host-level timer (AGT-3365) | [operations/setup/studio-backup-restore.md](../operations/setup/studio-backup-restore.md) |
+| Studio website scheduled encrypted backups, off-host copy (SFTP, S3, mounted directory), Operations page state, root key escrow and rotation, restore onto a new host (AGT-3574), and the host-level timer (AGT-3365) | [operations/setup/studio-backup-restore.md](../operations/setup/studio-backup-restore.md) |
 | Contribution and style conventions for all agents | [contribution-and-style-guide.html](contribution-and-style-guide.html) |
 | Windows process spawn safety and repository guards | [operations/windows-process-spawn-safety.md](../operations/windows-process-spawn-safety.md) |
 | Access page pilot of the UI standard: section, outline, grid, row detail, action placement, chips, confirm in place, empty state, secret reveal, and the shared components (AGT-4029) | [system/ui-standard/access-page-pilot.md](../system/ui-standard/access-page-pilot.md) |
 | Runner | [domains/runner.md](../system/domains/runner.md) |
+| Backend cross-cutting concepts Dossier (AGT-4866) | [backend-cross-cutting-concepts/index.html](../backend-cross-cutting-concepts/index.html) |
 | Pipeline, including post-merge gate placement, window deadlines and measurement coverage (AGT-4075) | [domains/pipeline.md](../system/domains/pipeline.md) |
 | After-merge host API, including project discovery, window grants, placement and run history (AGT-4433) | [contracts/post-merge-api.md](../system/contracts/post-merge-api.md) |
 | Host enrollment by Owner approval, including host proof, project grants, and one-time credential redemption (AGT-4482) | [contracts/host-enrollment-api.md](../system/contracts/host-enrollment-api.md) |
 | Dispatcher personas: admission role, replay evidence and testing strategy boundaries | [decision Dossier](../dispatcher-personas/index.html) |
+| Project data boundary: ranked inventory and proposed follow-up cards for the Owner (AGT-4890) | [global-personas/boundary-inventory/index.html](../global-personas/boundary-inventory/index.html) |
 | Steering frontend pilot: Owner readiness, frontend cap and esbuild service-death card briefs, GP-D9 B plan and canary dry run (AGT-4718) | [global-personas/frontend-pilot/README.md](../global-personas/frontend-pilot/README.md) |
 | Integration conflict history, record version 1, rates and selection evidence (AGT-3969) | [contract](../system/contracts/integration-conflicts.md) |
 | Orchestrator | [domains/orchestrator.md](../system/domains/orchestrator.md) |
@@ -91,16 +133,19 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Runtime prompt registry, review companions, call telemetry, and costs | [contracts/runtime-prompts.md](../system/contracts/runtime-prompts.md) |
 | Instructions catalogue: prompts, skills, agent docs and persona charters with owner persona, owner map, release history and the persona link (AGT-4787) | [contracts/instructions.md](../system/contracts/instructions.md) |
 | Workspace repository lifecycle and backlog recovery | [operations/workspace-repository-lifecycle.md](../operations/workspace-repository-lifecycle.md) |
+| Solution project placement and Compose stack roles for production, execution hosts, development, and the distributed target (AGT-4863) | [operations/runtime-inventory.md](../operations/runtime-inventory.md) |
 | Board read model on the Task Server: `Board:Source` shadow and cutover, change feed, differences card and 7-day gate (pipeline delivery target M1 and M2, AGT-3317) | [operations/board-source-cutover.md](../operations/board-source-cutover.md) |
 | Board card window: generated 20, 830 and 3,000-card browser measurements and comparison limits (AGT-3534) | [operations/board-window-performance-2026-11-05.md](../operations/board-window-performance-2026-11-05.md) |
 | Board startup bundle: per-chunk before and after inventories, gzip network traces, and first-paint measurements (AGT-3535) | [operations/performance/board-startup-bundle-2026-11.md](../operations/performance/board-startup-bundle-2026-11.md) |
 | Temp and cache hygiene on a runner host: the suite temp root, the review executor's per-command purge, the bounded product-owned preparation cache, and how to reset each (AGT-2858) | [operations/temp-and-cache-hygiene.md](../operations/temp-and-cache-hygiene.md) |
 | API stalls on a real-size workspace: measured causes, numbers before and after, the `api-stall` warning and the Operations stall panel (AGT-3369) | [operations/api-stalls.md](../operations/api-stalls.md) |
-| API memory: the 6 December 2026 OOM, the causes fixed, the measured footprint against the container limit, the 70 % `api-memory-pressure` warning, the production heap-dump procedure (AGT-4744) and the byte budgets of the large API caches (AGT-4798) | [operations/api-memory.md](../operations/api-memory.md) |
+| Production configuration inventory for the backend, runner, Task Server, and frontend | [operations/production-configuration.md](../operations/production-configuration.md) |
+| API memory: the 6 December 2026 OOM, the causes fixed, the measured footprint against the container limit, the 70 % `api-memory-pressure` warning and the production heap-dump procedure (AGT-4744); the byte budgets of the large API caches (AGT-4798); the 7 December 2026 allocation churn, the `api-memory-churn` warning, the production-shaped load test, the churn diagnosis method and the GC settings decision (AGT-4797) | [operations/api-memory.md](../operations/api-memory.md) |
 | Torn NuGet preparation cache: recognition, automatic eviction, and integration replay (AGT-2901) | [operations/common-problems/torn-preparation-cache/](../operations/common-problems/torn-preparation-cache/README.md) |
 | `localhost` costs 0.2 to 2 s per new connection: Studio ports serve both loopbacks, backend 5030/5031 stays on `127.0.0.1`, API clients spell `127.0.0.1` (AGT-3092) | [operations/common-problems/localhost-ipv6-connect-delay/](../operations/common-problems/localhost-ipv6-connect-delay/README.md) |
 | Stale git `index.lock` or ref lock: what the lock means, how the Task Server clears it before a write, and the `evidence-flush-stalled` alarm (AGT-3000) | [operations/common-problems/stale-git-lock/](../operations/common-problems/stale-git-lock/README.md) |
 | Integration worktree: where delivery merges run, why the developer checkout is never used, when the developer checkout's `develop` moves (only after the gated push, AGT-2996), and how to clean the slot up (AGT-2832) | [operations/git/integration-worktree.md](../operations/git/integration-worktree.md) |
+| Linked integration conflicts, repair-card ownership, recovery priority, and release audit | [operations/git/merge-and-integration.md](../operations/git/merge-and-integration.md) |
 | Human co-author on Studio commits: the owner-only project setting that adds one `Co-authored-by` trailer to every Studio and runner commit, and GitHub's default-branch counting rule (AGT-4784) | [operations/git/commit-co-author.md](../operations/git/commit-co-author.md) |
 | Interrupted integration gate: the in-flight gate record, restart rollback-or-resume, and why `integrated` requires the pushed remote branch (AGT-2849) | [operations/git/interrupted-integration-gate.md](../operations/git/interrupted-integration-gate.md) |
 | Branch lifecycle and automatic reclamation (AGT-2793) | [concepts/task-integration-and-merge-workflow.md#branch-cleanup-agt-2009-agt-2793](../concepts/task-integration-and-merge-workflow.md#branch-cleanup-agt-2009-agt-2793) |
@@ -127,6 +172,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Card detail deferred loading: interleaved DEMO-9 fixture and live seeded API comparisons (AGT-3536) | [measurement](../operations/performance/card-detail-deferred-loading-2026-11-05.md) |
 | Tokens | [domains/tokens.md](../system/domains/tokens.md) |
 | Areas and tags (classification vocabulary, glossaries, tag filters; AGT-2803) | [domains/areas-and-tags.md](../system/domains/areas-and-tags.md) |
+| Area guides: one Guide per product area with what the product does today, where it is in the Studio, commands, limits and gaps (Owner decision E18, AGT-4789) | [areas/README.md](../areas/README.md) |
 | Magazine (agent-maintained articles and immutable persona issues, revisions, viewer, export, API and permissions; MAG-1, MAG-2, PT-8) | [domains/magazine.md](../system/domains/magazine.md) |
 | Proposed tagging golden set: 60 cards, 20 Dossiers, item rationales and area glossaries (AGT-2804) | [quality/tagging-golden-set/index.html](../quality/tagging-golden-set/index.html) |
 | Operator decision on the proposed tagging golden set and glossaries (AGT-2804) | [operations/tagging-golden-set-approval/index.html](../operations/tagging-golden-set-approval/index.html) |

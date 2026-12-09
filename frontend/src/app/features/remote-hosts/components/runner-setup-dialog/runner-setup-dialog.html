@@ -10,7 +10,7 @@
       <div>
         <span class="setup__eyebrow">Agent host process</span>
         <h2 id="runner-setup-title">Set up agent host on {{ host().name }}</h2>
-        <p>Confirm connectivity, provision provider authentication through the protected host channel, then queue the visible setup task. Provider credentials never enter the task conversation.</p>
+        <p>Verify the target and queue setup. For an attached coding role, sign in to the provider and authorize repository access after registration.</p>
       </div>
       <button class="setup__close" type="button" aria-label="Close agent host setup" (click)="cancelled.emit()">×</button>
     </header>
@@ -31,17 +31,9 @@
             <input data-testid="runner-setup-ssh"
                    autocomplete="off"
                    [ngModel]="sshTarget()"
-                   (ngModelChange)="sshTarget.set($event)" />
+                   [disabled]="handoffBusy()"
+                   (ngModelChange)="sshTarget.set($event); resetHandoff()" />
             <small>Alias or user@host accepted by the workstation's SSH client.</small>
-          </label>
-
-          <label>
-            <span>Client identity / X-Client-Id</span>
-            <input data-testid="runner-setup-client-id"
-                   autocomplete="off"
-                   [ngModel]="clientId()"
-                   (ngModelChange)="clientId.set($event)" />
-            <small>The existing Task Server identity assigned to this host.</small>
           </label>
 
           <label>
@@ -50,7 +42,8 @@
                    autocomplete="off"
                    inputmode="url"
                    [ngModel]="taskServerUrl()"
-                   (ngModelChange)="taskServerUrl.set($event)" />
+                   [disabled]="handoffBusy()"
+                   (ngModelChange)="taskServerUrl.set($event); resetHandoff()" />
             <small>This URL must be reachable from the remote host, not just from this browser.</small>
           </label>
 
@@ -58,38 +51,54 @@
             <span>Connection mode</span>
             <select data-testid="runner-setup-connection-mode"
                     [ngModel]="connectionMode()"
+                    [disabled]="handoffBusy()"
                     (ngModelChange)="setConnectionMode($event)">
               <option value="">Choose a mode</option>
               <option value="central">Central URL</option>
               <option value="lan">LAN binding</option>
-              <option value="tunnel">Reverse tunnel</option>
+              @if (!networkedOnly()) {
+                <option value="tunnel">Reverse tunnel</option>
+              }
             </select>
             <small>Loopback is valid only when the host owns the tunnel endpoint.</small>
           </label>
 
-          <label class="setup__field--wide">
-            <span>Git fetch URL</span>
-            <input data-testid="runner-setup-git-remote"
-                   autocomplete="off"
-                   [ngModel]="gitRemote()"
-                   (ngModelChange)="gitRemote.set($event)" />
-            <small>Use a credential-free HTTPS URL for clone and fetch.</small>
-          </label>
+          @if (networked()) {
+            @if (attachmentTarget(); as target) {
+              <label class="setup__field--wide">
+                <span>Verified Linux machine fingerprint</span>
+                <input data-testid="runner-setup-fingerprint" autocomplete="off" spellcheck="false"
+                  [disabled]="handoffBusy()" [ngModel]="machineFingerprint()"
+                  (ngModelChange)="machineFingerprint.set($event); resetHandoff()" />
+                <small>Verify the fingerprint on the host. This attaches coding to {{ target.hostId }} using {{ target.observedRunnerId }}.</small>
+              </label>
+            }
+          } @else if (!networkedOnly()) {
+            <label>
+              <span>Client identity / X-Client-Id</span>
+              <input data-testid="runner-setup-client-id"
+                     autocomplete="off"
+                     [ngModel]="clientId()"
+                     (ngModelChange)="clientId.set($event)" />
+              <small>The existing Task Server identity assigned to this host.</small>
+            </label>
 
-          <label class="setup__field--wide">
-            <span>Git push URL</span>
-            <input data-testid="runner-setup-git-push-remote"
-                   autocomplete="off"
-                   [ngModel]="gitPushRemote()"
-                   (ngModelChange)="gitPushRemote.set($event)" />
-            <small>Use the SSH URL backed by this host's write deploy key, or a fine-grained token credential helper fallback.</small>
-          </label>
-          @if (connectionMode() === 'central' || connectionMode() === 'lan') {
-            <label class="setup__field">
-              <span>Project IDs for enrollment</span>
-              <input data-testid="runner-setup-projects" [value]="requestedProjects()"
-                (input)="requestedProjects.set($any($event.target).value)" />
-              <small>Separate IDs with commas. With no project IDs, the host receives no project access.</small>
+            <label class="setup__field--wide">
+              <span>Git fetch URL</span>
+              <input data-testid="runner-setup-git-remote"
+                     autocomplete="off"
+                     [ngModel]="gitRemote()"
+                     (ngModelChange)="gitRemote.set($event)" />
+              <small>Use a credential-free HTTPS URL for clone and fetch.</small>
+            </label>
+
+            <label class="setup__field--wide">
+              <span>Git push URL</span>
+              <input data-testid="runner-setup-git-push-remote"
+                     autocomplete="off"
+                     [ngModel]="gitPushRemote()"
+                     (ngModelChange)="gitPushRemote.set($event)" />
+              <small>Use the SSH URL backed by this host's write deploy key, or a fine-grained token credential helper fallback.</small>
             </label>
           }
         </div>
@@ -102,6 +111,28 @@
         }
       </section>
 
+      @if (networked()) {
+          <section class="setup__authentication" aria-labelledby="runner-setup-handoff-title">
+            <div class="setup__section-head">
+              <div>
+                <h3 id="runner-setup-handoff-title">Owner approval</h3>
+                <p>Studio stages the join file over verified SSH. The coding role appears after Task Server observes its registration.</p>
+              </div>
+            </div>
+            @if (staged(); as approval) {
+              <p data-testid="runner-setup-handoff-staged" role="status">Handoff staged for {{ approval.runnerId }}. Start the task before {{ approval.expiresAt | date:'shortTime' }}.</p>
+            } @else if (canAuthorize()) {
+              <app-owner-step-up codeLabel="Verify and stage handoff" inputTestId="runner-setup-owner-code"
+                [disabled]="staging()" (pendingChange)="verifying.set($event)" (verified)="stageHandoff()" />
+            }
+            @if (staging()) { <p role="status">Staging the handoff on the host…</p> }
+            @if (handoffError()) { <p data-testid="runner-setup-handoff-error" role="alert">{{ handoffError() }}</p> }
+            @if (!staged() && !resuming() && issues().length === 0) {
+              <button type="button" class="btn" data-testid="runner-setup-resume"
+                [disabled]="handoffBusy()" (click)="resuming.set(true)">Resume staged setup</button>
+            }
+          </section>
+        } @else if (!networkedOnly()) {
       <section class="setup__authentication" aria-labelledby="runner-setup-auth-title">
         <div class="setup__section-head">
           <span class="setup__step">2</span>
@@ -153,6 +184,7 @@
         </div>
         <p class="setup__auth-detail">{{ providerAuthVerified() ? currentProviderAuth()?.detail : providerAuthDetail() }}</p>
       </section>
+      }
 
       <section class="setup__execution" aria-labelledby="runner-setup-execution-title">
         <div class="setup__section-head">
@@ -166,7 +198,7 @@
         @if (ready()) {
           <app-visible-cli-task-card
             [request]="request()"
-            [workspaces]="workspaces()"
+            [workspaces]="setupWorkspaces()"
             (taskCreated)="taskCreated.emit($event)" />
         } @else {
           <div class="setup__blocked" data-testid="runner-setup-blocked">
@@ -175,7 +207,9 @@
               @for (issue of issues(); track issue) {
                 <li>{{ issue }}</li>
               }
-              @if (!providerAuthGateSatisfied()) {
+              @if (networked() && issues().length === 0) {
+                <li>Stage the handoff with Owner approval, or resume a handoff already on the host.</li>
+              } @else if (!networkedOnly() && !providerAuthGateSatisfied()) {
                 <li>Provision provider authentication through the protected SSH channel.</li>
               }
             </ul>

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-taskboard.local/schemas/wiki-page-rules.schema.json",
+  "title": "Wiki Page Rules",
+  "description": "Owner and kind of Wiki pages by folder, stored as docs/app/wiki-page-rules.json in a project repository (AGT-4786). A page's .meta.json sidecar overrides both values.",
+  "type": "object",
+  "required": ["schemaVersion"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "description": { "type": "string" },
+    "defaultOwner": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Owner persona id of every page no owner rule matches."
+    },
+    "owners": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "owner"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "$ref": "#/$defs/path" },
+          "owner": { "type": "string", "minLength": 1, "description": "Persona id." }
+        }
+      }
+    },
+    "kinds": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "kind"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "$ref": "#/$defs/path" },
+          "kind": { "type": "string", "enum": ["plan", "decision", "research", "guide", "story"] }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Folder or page path relative to docs/. '*' stands for one folder. The rule applies at and below the path; the rule with the most segments wins, the earlier one between equals."
+    }
+  }
+}

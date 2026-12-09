@@ -16,6 +16,8 @@ public sealed class UpdateServiceOptions
     public string StopScript { get; set; } = "stop-stable.sh";
     public string StartScript { get; set; } = "start-stable.sh";
     public string BashPath { get; set; } = @"C:\Program Files\Git\bin\bash.exe";
+    public string ReleaseReadUrl { get; set; } = "https://github.com/agent-orc/agent-studio.git";
+    public string? ReleaseGitScript { get; set; }
     public string BackendUrl { get; set; } = "http://127.0.0.1:5031";
     public string BackendClientId { get; set; } = "stable-restart-watcher";
     public string HistoryFile { get; set; } = @"C:\Projects\agent-taskboard-workspace\logs\stable-updates.jsonl";

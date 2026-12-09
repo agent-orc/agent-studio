@@ -103,6 +103,7 @@
 /api/diagnostics/last-silent-kill	free	-	-	-
 /api/diagnostics/log-location	free	-	-	-
 /api/diagnostics/memory-footprint	free	-	-	-
+/api/dossiers/kinds	free	-	-	-
 /api/drift/actions/code-pattern-drift/rules	free	-	-	-
 /api/drift/{project}/actions/adr-code-drift/prompt	free	-	-	-
 /api/drift/{project}/actions/docs-marketing-drift/prompt	free	-	-	-
@@ -198,6 +199,7 @@
 /api/pipeline/acceptance-rail	free	-	-	-
 /api/pipeline/accepted-integration-alert	free	-	-	-
 /api/pipeline/integration-bounce/metrics	free	-	-	-
+/api/product-state	reachable	measured-zero	-	-
 /api/projects	free	-	-	-
 /api/projects/execution-capability	free	-	-	-
 /api/projects/pipeline-catalogue	reachable	frozen	Pipeline	Pipeline reads from the Git fact store
@@ -251,6 +253,7 @@
 /api/projects/{projectName}/deploy/actions	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/audit	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/cards	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
+/api/projects/{projectName}/deploy/changelog	reachable	gap	Deploy and environments	Repository root from the project registry
 /api/projects/{projectName}/deploy/delivery-lanes	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/deployments	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/deployments/page	reachable	frozen	Deploy and environments	Environment declarations from the Git fact store
@@ -263,6 +266,9 @@
 /api/projects/{projectName}/deploy/operations	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/operations/logs	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/release-gate	free	-	-	-
+/api/projects/{projectName}/deploy/release-pages	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
+/api/projects/{projectName}/deploy/release-pages/{version}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
+/api/projects/{projectName}/deploy/release-pages/{version}/changelog	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/releases	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/releases/page	reachable	frozen	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/releases/{releaseId}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -285,6 +291,7 @@
 /api/projects/{projectName}/dispatch/overlap-evidence	free	-	-	-
 /api/projects/{projectName}/dispatch/overlap-window	free	-	-	-
 /api/projects/{projectName}/dossier-item-references	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
+/api/projects/{projectName}/dossiers/{id}	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{project}/dispatch/conflicts	free	-	-	-
 /api/projects/{project}/dispatch/forecasts	free	-	-	-
 /api/projects/{project}/dispatch/hub-files	free	-	-	-
@@ -590,6 +597,7 @@
 /api/workspaces/{id}/personas/reports/ratings	free	-	-	-
 /api/workspaces/{id}/personas/steering/activation-preview	free	-	-	-
 /api/workspaces/{id}/personas/steering/cases	free	-	-	-
+/api/workspaces/{id}/personas/steering/operator-activation-preview	free	-	-	-
 /api/workspaces/{id}/personas/research-card-projects	free	-	-	-
 /api/workspaces/{id}/personas/issues	free	-	-	-
 /api/workspaces/{id}/personas/issues/{issueId}	free	-	-	-

@@ -289,8 +289,14 @@ public static class ReviewMeasurementPolicy
     /// content-verdict definition the completion gate applies.
     /// </summary>
     public static Contract.ReviewReportRequest NormalizeReport(
-        Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
-        => Contract.ContentVerdictPolicy.RequirePlannedVerdict(NormalizeMeasuredReport(request, plan), plan);
+        Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan, bool replayInfrastructureOutcome = false)
+    {
+        // Plan skew stops before preparation and opens the existing merge round.
+        // Replays of accepted infrastructure reports still need their original normalized hash.
+        if (!replayInfrastructureOutcome && Contract.ReviewOutcomeKinds.IsPlanSkewReport(request, plan))
+            return request;
+        return Contract.ContentVerdictPolicy.RequirePlannedVerdict(NormalizeMeasuredReport(request, plan), plan);
+    }
 
     private static Contract.ReviewReportRequest NormalizeMeasuredReport(
         Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
@@ -325,6 +331,8 @@ public static class ReviewMeasurementPolicy
             var missing = incomplete.Select(item => new Contract.ReviewVerdictDto(item.Command.Aspect,
                 "concerns", Contract.ReviewRequiredTestPolicy.Incomplete, $"{item.Command.StepId}: {item.Reason}",
                 $"command:{item.Command.StepId}", "completed required tests")).ToArray();
+            // The evidence gap describes which measurement is missing. Keep the
+            // worker's own failure reason at the start of the report summary.
             var priorSummary = request.Outcome == "ReviewInfra" ? request.Summary : null;
             var details = missing.Select(verdict => verdict.Summary)
                 .Where(detail => priorSummary?.Contains(detail, StringComparison.Ordinal) != true);

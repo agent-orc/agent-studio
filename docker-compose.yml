@@ -1,5 +1,7 @@
-# Agent Studio one-box deployment. The default uses published images and a
-# persistent, one-shot credential bootstrap. Source builds are under dev only.
+# Distributed target architecture for one-box installs and CI smoke tests.
+# The default uses published images. The dev profile builds from source.
+# Production Studio uses the networked monolith and a separately deployed
+# Engine. See docs/operations/runtime-inventory.md.
 name: agent-studio
 
 x-logging: &bounded-logs
@@ -150,10 +152,6 @@ x-runner-environment: &runner-environment
   RUNNER_GIT_REMOTE: ${RUNNER_GIT_REMOTE:-}
   RUNNER_GIT_PUSH_REMOTE: ${RUNNER_GIT_PUSH_REMOTE:-}
   RUNNER_STATE_DIR: /var/lib/agent-host/coding-state
-  GIT_CONFIG_GLOBAL: /var/lib/agent-host/coding-state/first-run-gitconfig
-  GIT_CONFIG_COUNT: "1"
-  GIT_CONFIG_KEY_0: credential.helper
-  GIT_CONFIG_VALUE_0: store --file=/home/runner/.git-credentials
 
 x-runner: &runner
   restart: unless-stopped
@@ -304,7 +302,6 @@ services:
       RUNNER_NAME: distributed-review-runner
       RUNNER_ROLE: review
       RUNNER_STATE_DIR: /var/lib/agent-host/review-state
-      GIT_CONFIG_GLOBAL: /var/lib/agent-host/review-state/first-run-gitconfig
       RUNNER_AUTH_TOKEN_FILE: /run/agent-studio-secrets/review_runner_token
     volumes:
       - review-workspaces:/var/lib/agent-host
@@ -329,7 +326,7 @@ services:
       task-server: {condition: service_healthy}
 
   edge:
-    image: caddy:${CADDY_VERSION:-2.10-alpine}
+    image: caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
     profiles: [edge]
     restart: unless-stopped
     ports:
@@ -464,7 +461,6 @@ services:
       RUNNER_NAME: distributed-review-runner
       RUNNER_ROLE: review
       RUNNER_STATE_DIR: /var/lib/agent-host/review-state
-      GIT_CONFIG_GLOBAL: /var/lib/agent-host/review-state/first-run-gitconfig
       RUNNER_AUTH_TOKEN_FILE: /run/agent-studio-secrets/review_runner_token
     volumes:
       - review-workspaces:/var/lib/agent-host

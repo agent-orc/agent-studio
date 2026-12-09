@@ -1,0 +1,186 @@
+## [develop 2026-12-07] - 2026-12-07
+
+<!-- generated-release-section: develop 2026-12-07 -->
+
+Generated from the release record: commit `900dcff2a`, channel `develop`, compared with develop 2026-12-06 (`2bc014b29`). Edit release notes in the Studio, not here.
+
+### Without a plan
+
+- Persona project-bus replay restores an occurrence's importance but not its scoring floor, so it can publish a score below the declared floor (follow-up of AGT-4592) (AGT-4683)
+- Register the Steering persona and scoped grants (AGT-4715)
+- studio-op on Windows: token file ACL check, robust signer pipe, no Windows-invalid paths in the repository (AGT-4732)
+- studio-op: bind a credential to its Studio origin and make the loopback check exact (AGT-4733)
+- studio-op: reliable exit codes, argument parsing, login config and watchers; docs and skill in line with the code (AGT-4734)
+- Repair red develop: 962d4bf10feb910b (AGT-4737)
+- Run time report: where coding, review and check time goes, with check timeouts, CPU seconds and host load (AGT-4740)
+- Terminal sign-in confirmation: say that no operator agent exists, and why Confirm is disabled (AGT-4741)
+- Replace ESLint with Oxlint completely, with own plugins and an Angular template checker, proven by rule parity (AGT-4754)
+- Clean up the 111 Dossiers: status matches reality, superseded decisions marked, finished ones archived, one page with at most 15 open Owner questions (AGT-4757)
+- Provision the runtime compatibility artifact directory in the networked deploy, so deliveries that change runtime assets can publish (AGT-4758)
+- Platform-owned commits on a stale local develop are never pushed: land them on the GitHub tip and repair existing ones (AGT-4759)
+- Develop stop from an environment fault: owner lift, fresh run on the same tip, owner question despite old incidents, no post-merge claim without the reference envelope (AGT-4760)
+- Re-check the 7 findings of the August 2026 security audit against today’s code (AGT-4765)
+- studio-op queue, claims and why without a key: the Ready queue in dispatch order with one reason per card, and recent claim decisions per runner (AGT-4780)
+- studio-op hosts: runner identities by name with slots, load gate and model acceptance; claim load threshold as a central runner setting (AGT-4781)
+- Human co-author setting: every commit Studio or a runner writes for a project carries a Co-authored-by trailer, so the owner sees the work on the GitHub profile (AGT-4784)
+- Memory: overlap check without reading every task.json, and coding-capacity builds the comparison set once per project (AGT-4792)
+- Memory: attempt history from a byte-bounded per-card cache instead of re-parsing archive shards (AGT-4793)
+- Memory: host telemetry append-only instead of read and rewrite per heartbeat (AGT-4795)
+- Memory: timeline and orchestrator logs read only what is new (AGT-4796)
+- Accept path: review projection without attempts for AGT-4744, accept --batch without a card key, and the override batch in studio-op.md (AGT-4801)
+- Integration: rebase-attribution-failed rolls back a passing delivery without a logged cause and without an operator retry (AGT-4802)
+- Startup regression from AGT-4743: ArchiveRequestFactSource forces a blocking task index refresh before the first scan (AGT-4804)
+- Runtime readers: adopted reviews keep the old host instance without release identity, and the held push stops the whole integration lane (AGT-4805)
+
+### Documents and guides
+
+- Added document `docs/app/templates/article-document-v3-example.html`
+- Added document `docs/app/templates/article-document-v3.html`
+- Changed Dossier page `docs/codex-only-installation/index.html`
+- Changed document `docs/concepts/cycle-time-stage-model.md`
+- Changed document `docs/concepts/orchestrator-drive-to-conclusion.html`
+- Changed document `docs/concepts/platform-architecture/fencing-leases-and-authority.md`
+- Changed document `docs/concepts/platform-architecture/rebase-merge-and-integration-invariants.md`
+- Changed document `docs/concepts/task-integration-and-merge-workflow.md`
+- Changed Dossier page `docs/credentials-and-logins/index.html`
+- Changed Dossier page `docs/deployment-dashboard-charts/index.html`
+- Changed Dossier page `docs/deployment-structure-view/index.html`
+- Changed Dossier page `docs/deployment-structure-view/src/index.template.html`
+- Changed Dossier page `docs/dispatcher-personas/index.html`
+- Changed Dossier page `docs/docs-drift-audit-2026-09-29/index.html`
+- Changed Dossier page `docs/dossier-review-round-2-2026-09/index.html`
+- Changed Dossier page `docs/dynamic-placement/index.html`
+- Changed Dossier page `docs/economy-dial/index.html`
+- Changed Dossier page `docs/execution-patterns/index.html`
+- Changed Dossier page `docs/execution-platform/index.html`
+- Changed Dossier page `docs/fluid-capacity/index.html`
+- Changed Dossier page `docs/git-facts-architecture/index.html`
+- Changed Dossier page `docs/global-personas/index.html`
+- Changed Dossier page `docs/header-usage-cockpit/index.html`
+- Changed Dossier page `docs/integration-lane-throughput/index.html`
+- Changed Dossier page `docs/live-structure-canvas/index.html`
+- Changed Dossier page `docs/merge-gate-economics/index.html`
+- Changed Dossier page `docs/model-call-ledger/index.html`
+- Changed Dossier page `docs/model-routing-by-complexity/index.html`
+- Changed Dossier page `docs/model-selection-and-fallback/index.html`
+- Changed guide `docs/operations/README.md`
+- Added guide `docs/operations/api-memory.md`
+- Changed guide `docs/operations/api-stalls.md`
+- Changed guide `docs/operations/application-lifecycle/index.html`
+- Changed guide `docs/operations/article-document-authoring.md`
+- Changed guide `docs/operations/async-validation-staging-lane/index.html`
+- Changed guide `docs/operations/bereitstellung/index.html`
+- Changed guide `docs/operations/board-statusmodell-ist-soll/index.html`
+- Changed guide `docs/operations/concept-pipeline/index.html`
+- Changed guide `docs/operations/decision-cards/index.html`
+- Changed guide `docs/operations/deck-icon-exploration/index.html`
+- Changed guide `docs/operations/delivery-chain/index.html`
+- Changed guide `docs/operations/deploy-drain-procedure.md`
+- Changed guide `docs/operations/deployment-story/index.html`
+- Added guide `docs/operations/develop-stop-environment-fault.md`
+- Changed guide `docs/operations/docker-ausfuehrungswelt-migration/index.html`
+- Added guide `docs/operations/dossier-cleanup-2026-12/index.html`
+- Changed guide `docs/operations/dossier-consolidation-and-area-tags/index.html`
+- Changed guide `docs/operations/execution-model-shift/index.html`
+- Changed guide `docs/operations/gates/index.html`
+- Added guide `docs/operations/git/commit-co-author.md`
+- Changed guide `docs/operations/git/commit-push-doctrine.md`
+- Changed guide `docs/operations/installer-story/index.html`
+- Changed guide `docs/operations/integrierte-plattform/index.html`
+- Changed guide `docs/operations/kontext-orchestrator-chats/index.html`
+- Changed guide `docs/operations/lagebild-2026-08/index.html`
+- Changed guide `docs/operations/lieferkette-robustheit/index.html`
+- Changed guide `docs/operations/live-improvement-log/index.html`
+- Changed guide `docs/operations/living-document-naming/index.html`
+- Changed guide `docs/operations/model-routing-policy/index.html`
+- Changed guide `docs/operations/modell-badge-kontrast/index.html`
+- Changed guide `docs/operations/nordstern/index.html`
+- Changed guide `docs/operations/observation/index.html`
+- Changed guide `docs/operations/operational-resilience/index.html`
+- Changed guide `docs/operations/operations-server-backchannel/index.html`
+- Changed guide `docs/operations/operator-api.md`
+- Changed guide `docs/operations/org-security-audit-2026-08/index.html`
+- Added guide `docs/operations/performance/docs-only-delivery-timing.md`
+- Changed guide `docs/operations/pipeline-delivery-target/index.html`
+- Changed guide `docs/operations/projekt-navigation/index.html`
+- Changed guide `docs/operations/projekt-scope-schalter/index.html`
+- Changed guide `docs/operations/rebase-merge-and-steering/index.html`
+- Changed guide `docs/operations/remote-gate-zielbild/index.html`
+- Changed guide `docs/operations/remote-hosts.md`
+- Changed guide `docs/operations/runner-link/index.html`
+- Added guide `docs/operations/security-audit-2026-08-recheck/index.html`
+- Changed guide `docs/operations/security/overview.md`
+- Changed guide `docs/operations/setup/linux-runner-host.md`
+- Changed guide `docs/operations/setup/networked-deploy.md`
+- Changed guide `docs/operations/setup/operator-agent.md`
+- Changed guide `docs/operations/setup/studio-op.md`
+- Changed guide `docs/operations/setup/website-onboarding-template.md`
+- Changed guide `docs/operations/statusmd-konzept-karten/index.html`
+- Changed guide `docs/operations/task-and-board-ui/index.html`
+- Changed guide `docs/operations/task-detail-usage-panel/index.html`
+- Changed guide `docs/operations/test-acceleration/index.html`
+- Added guide `docs/operations/testing/backend-test-projects.md`
+- Changed guide `docs/operations/token-retry-tax-analysis/index.html`
+- Changed guide `docs/operations/umsetzungsplan-zielbild/index.html`
+- Changed guide `docs/operations/unverifizierte-lieferungen/index.html`
+- Changed guide `docs/operations/workbench-konzept/index.html`
+- Changed guide `docs/operations/zielbild-komponenten-protokolle/index.html`
+- Changed Dossier page `docs/operator-agent-level/index.html`
+- Changed Dossier page `docs/operator-elevated-session/index.html`
+- Changed Dossier page `docs/operator-persona/index.html`
+- Changed Dossier page `docs/orchestrator-improvement-scout/index.html`
+- Changed Dossier page `docs/persona-team/index.html`
+- Changed Dossier page `docs/portable-skill-library/index.html`
+- Changed Dossier page `docs/quality-studio-integration/index.html`
+- Changed guide `docs/quality/angular-components.md`
+- Changed guide `docs/quality/frontend/style-guide/migration-status.md`
+- Changed guide `docs/quality/pipeline-time-economy/index.html`
+- Changed guide `docs/quality/reissue-prompt-convergence/index.html`
+- Changed guide `docs/quality/remote-run-testsuite-report/index.html`
+- Changed guide `docs/quality/token-economy-task-data/index.html`
+- Changed guide `docs/quality/visual-styleguide-workbench-wiki/index.html`
+- Changed Dossier page `docs/red-test-isolation/index.html`
+- Changed Dossier page `docs/remote-author-checks/index.html`
+- Changed Dossier page `docs/review-gate-packages/index.html`
+- Changed Dossier page `docs/run-budget-per-card/index.html`
+- Changed Dossier page `docs/security-model/index.html`
+- Changed guide `docs/start/README.md`
+- Added Dossier page `docs/studio-chat-claude-code-parity/index.html`
+- Changed Dossier page `docs/studio-route-ownership/index.html`
+- Changed Dossier page `docs/style-rule-delivery/index.html`
+- Changed reference `docs/system/architecture/monolith-hosted-services.md`
+- Changed reference `docs/system/contracts/filesystem.md`
+- Changed reference `docs/system/contracts/orchestration-decisions.md`
+- Changed reference `docs/system/contracts/review-plane.md`
+- Changed reference `docs/system/contracts/runtime-assets.md`
+- Changed reference `docs/system/contracts/wiki-tree.md`
+- Changed reference `docs/system/domains/frontend.md`
+- Changed reference `docs/system/domains/pipeline.md`
+- Changed reference `docs/system/domains/review.md`
+- Changed reference `docs/system/domains/runner.md`
+- Changed reference `docs/system/domains/tasks.md`
+- Changed Dossier page `docs/task-server-bus/index.html`
+- Changed Dossier page `docs/task-switch-performance/index.html`
+- Changed Dossier page `docs/workload-identitaet/index.html`
+
+### Instructions
+
+- Added prompt `.agent-studio/prompt-rules/self-check-dotnet-guards.md`
+- Changed skill `.agents/skills/README.md`
+- Changed skill `.agents/skills/operator/SKILL.md`
+- Changed skill `.agents/skills/task-api/SKILL.md`
+- Changed skill `.agents/skills/visual-design/SKILL.md`
+- Changed skill `.agents/skills/visual-design/references/landing-pages.md`
+- Changed agent doc `AGENTS.md`
+- Added charter `backend/Policies/personas/steering.role.v1.json`
+- Added prompt `backend/Policies/prompt-rules/codex-wait-loop.md`
+- Added prompt `backend/Policies/prompt-rules/self-check-before-delivery.md`
+- Added prompt `backend/Policies/prompt-rules/wait-for-builds.md`
+- Changed agent doc `frontend/AGENTS.md`
+- Changed prompt `prompts/runtime/mode-framing-concept.md`
+- Changed prompt `prompts/runtime/mode-framing-dossier-maintenance.md`
+- Added prompt `prompts/runtime/review-aspect-documentation-fit.md`
+
+### Personas
+
+- Steering (`steering`): added at revision 2026.12.1

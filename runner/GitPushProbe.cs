@@ -40,11 +40,15 @@ public static class GitPushProbe
 
         var probePath = Path.Combine(options.WorkDir, $"{ClonePrefix}{Guid.NewGuid():N}");
         var cloneMarker = probePath + CloneMarkerSuffix;
-        var pushRemote = string.IsNullOrWhiteSpace(options.GitPushRemote) ? options.GitRemote : options.GitPushRemote;
+        var fetchRemote = RepositoryCredentialRouting.RepositoryUrl(options.GitRemote, options.EnrolledRepositoryIdentity);
+        var pushRemote = string.IsNullOrWhiteSpace(options.GitPushRemote) ? fetchRemote
+            : RepositoryCredentialRouting.RepositoryUrl(options.GitPushRemote, options.EnrolledRepositoryIdentity);
+        var configuredPushRemote = string.IsNullOrWhiteSpace(options.GitPushRemote) ? options.GitRemote : options.GitPushRemote;
         var probes = new PendingGitProbeCleanup(options.WorkDir, pushRemote,
             $"refs/heads/runner-capability-probe/{GitWorkspace.SafeSegment(options.RunnerId)}/workflow-",
             deadlines, (args, token, onTerminationPending) =>
-                deadlines.RunAsync(args, probePath, token, onTerminationPending: onTerminationPending));
+                deadlines.RunAsync(args, probePath, token, onTerminationPending: onTerminationPending),
+            configuredPushRemote);
         PendingGitProbeCleanup.ProbeLease? pendingProbe = null;
         var deleteAttempted = false;
         CancellationTokenSource? cleanup = null;
@@ -53,14 +57,14 @@ public static class GitPushProbe
         {
             // Create the ownership record before clone can populate the directory.
             cloneLease = File.Open(cloneMarker, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
-            log($"runner-git-push-probe-started fetchRemote={options.GitRemote} pushRemote={(options.GitPushRemote ?? "same-as-fetch")}");
+            log($"runner-git-push-probe-started fetchRemote={fetchRemote} pushRemote={pushRemote}");
             var clone = await deadlines.RunAsync(
-                ["clone", "--no-checkout", "--depth", "1", options.GitRemote, probePath], options.WorkDir, ct);
+                ["clone", "--no-checkout", "--depth", "1", fetchRemote, probePath], options.WorkDir, ct);
             if (!clone.Success) return Failed("fetch", clone);
             if (!string.IsNullOrWhiteSpace(options.GitPushRemote))
             {
                 var pushUrl = await deadlines.RunAsync(
-                    ["remote", "set-url", "--push", "origin", options.GitPushRemote], probePath, ct);
+                    ["remote", "set-url", "--push", "origin", pushRemote], probePath, ct);
                 if (!pushUrl.Success) return Failed("pushurl", pushUrl);
             }
 
@@ -227,9 +231,9 @@ public static class GitPushProbe
     public static string WorkflowScopeFix(string? prefix = null)
     {
         const string fix =
-            "GitHub token can push repository contents but cannot modify .github/workflows. " +
-            "Grant fine-grained Contents: Read and write plus Workflows: Read and write, " +
-            "or classic repo plus workflow, update both credential URL forms, then restart the runner. " +
+            "The repository token has the expected contents-only scope. " +
+            "For a workflow delivery, mark the card changing-ci and have a human review the retained attempt " +
+            "for publication by the platform. " +
             $"See {TokenRequirementsPath}.";
         return string.IsNullOrWhiteSpace(prefix) ? fix : $"{prefix.Trim()} {fix}";
     }
@@ -247,10 +251,11 @@ public sealed record GitPushProbeResult(string Status, string Detail)
 /// <summary>Records a probe ref before publication so an interrupted push can be cleaned up later.</summary>
 internal sealed class PendingGitProbeCleanup(
     string directory, string pushRemote, string refPrefix, RunnerGitDeadlines deadlines,
-    Func<IReadOnlyList<string>, CancellationToken, Action<Task>?, Task<ProcessResult>> git)
+    Func<IReadOnlyList<string>, CancellationToken, Action<Task>?, Task<ProcessResult>> git,
+    string? markerRemote = null)
 {
     private readonly string _pending = Path.Combine(directory, ".git-probe-cleanup",
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{pushRemote}\n{refPrefix}"))));
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{markerRemote ?? pushRemote}\n{refPrefix}"))));
 
     public ProbeLease Track()
     {

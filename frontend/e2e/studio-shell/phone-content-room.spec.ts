@@ -189,7 +189,7 @@ test.describe('Phone shell gives the content the screen (AGT-3836)', () => {
       const rows = page.locator('[data-testid^="studio-tab-overflow-menu-item-"]');
       await expect(rows).toHaveCount(3);
       await page.screenshot({ path: path.join(RESULTS_DIR, `phone-tab-overflow-390-${theme}--mocked.png`) });
-      await rows.filter({ hasText: 'Dossiers' }).click();
+      await rows.filter({ hasText: 'Documents' }).click();
       await expect(page.getByTestId('studio-tab-workbenches:__all__')).toBeVisible();
       await expect(page.getByTestId('studio-tab-board:__all__')).toBeHidden();
       await expectControlsOnScreen(tabbar, PHONE.width, `${theme} tab bar after switch`);

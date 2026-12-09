@@ -4,7 +4,9 @@
   "title": "Agent Studio read through Niklas Luhmann",
   "summary": "A long-form theory Dossier that reads every major part of Agent Studio through Niklas Luhmann\u0027s systems theory: the system of recorded decisions and its environment, meaning and reduction, first- and second-order observation with blind spots and re-entry, expectations and double contingency, structural coupling and the person form, codes and programmes, organisation and decision (premises, positions, uncertainty absorption, membership), formal and informal organisation and useful illegality, tokens and attention, trust, risk and danger, the magazine as the system\u0027s mass media against the news selectors, self-description, memory and forgetting, and Dossiers and the Wiki as a slip box. It separates theory, reading and limit, rates each analogy, adds a glossary with German terms, four diagrams and light and dark captures of the board, a review verdict and the Wiki, and derives fifteen design principles carried by existing persona and operator cards plus nine draft slices (LS-1 to LS-9) across eight decisions.",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "draft",
+  "kind": "research",
+  "state": "draft",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-11-09T14:00:00Z",
@@ -240,5 +242,14 @@
     }
   ],
   "key": "AGT-W3460",
-  "taggingStatus": "tagged"
+  "taggingStatus": "tagged",
+  "lifecycleHistory": [
+    {
+      "state": "draft",
+      "kind": "research",
+      "editedBy": "AGT-4766",
+      "editedAt": "2026-12-08T12:00:00Z",
+      "note": "Kind research has no proposed state; research waiting on decisions is draft (Owner decision E14). Stored status was decision-pending."
+    }
+  ]
 }

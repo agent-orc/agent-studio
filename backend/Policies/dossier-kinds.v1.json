@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "note": "The one map of Dossier kinds, their states and the five board columns (Owner decisions E10 and E14, 07.12.2026). The backend embeds this file and serves it at GET /api/dossiers/kinds; the Studio and studio-op doc read it from there. Each state names the column it belongs to and the develop status it stores beside it, so the existing Dossier list keeps its sections.",
+  "columns": [
+    { "id": "draft", "label": "Draft" },
+    { "id": "proposed", "label": "Proposed" },
+    { "id": "in-delivery", "label": "In delivery" },
+    { "id": "current", "label": "Current" },
+    { "id": "archived", "label": "Archived" }
+  ],
+  "statuses": [
+    { "status": "draft", "column": "draft" },
+    { "status": "decision-pending", "column": "proposed" },
+    { "status": "active", "column": "in-delivery" },
+    { "status": "decided", "column": "in-delivery" },
+    { "status": "documented", "column": "current" },
+    { "status": "archived", "column": "archived" }
+  ],
+  "kinds": [
+    {
+      "id": "plan",
+      "label": "Plan",
+      "states": [
+        { "state": "draft", "column": "draft", "status": "draft" },
+        { "state": "proposed", "column": "proposed", "status": "decision-pending" },
+        { "state": "in-delivery", "column": "in-delivery", "status": "decided" },
+        { "state": "current", "column": "current", "status": "documented" },
+        { "state": "archived", "column": "archived", "status": "archived" }
+      ]
+    },
+    {
+      "id": "decision",
+      "label": "Decision",
+      "states": [
+        { "state": "draft", "column": "draft", "status": "draft" },
+        { "state": "open", "column": "proposed", "status": "decision-pending" },
+        { "state": "decided", "column": "current", "status": "decided" },
+        { "state": "superseded", "column": "archived", "status": "archived" }
+      ]
+    },
+    {
+      "id": "research",
+      "label": "Research",
+      "states": [
+        { "state": "draft", "column": "draft", "status": "draft" },
+        { "state": "in-progress", "column": "in-delivery", "status": "active" },
+        { "state": "published", "column": "current", "status": "documented" },
+        { "state": "outdated", "column": "archived", "status": "archived" }
+      ]
+    },
+    {
+      "id": "guide",
+      "label": "Guide",
+      "states": [
+        { "state": "draft", "column": "draft", "status": "draft" },
+        { "state": "current", "column": "current", "status": "documented" },
+        { "state": "archived", "column": "archived", "status": "archived" }
+      ]
+    },
+    {
+      "id": "story",
+      "label": "Story",
+      "states": [
+        { "state": "draft", "column": "draft", "status": "draft" },
+        { "state": "proposed", "column": "proposed", "status": "decision-pending" },
+        { "state": "in-delivery", "column": "in-delivery", "status": "decided" },
+        { "state": "done", "column": "archived", "status": "documented" }
+      ]
+    }
+  ],
+  "kindChanges": [
+    { "from": "research", "to": "plan", "state": "proposed" },
+    { "from": "research", "to": "decision", "state": "open" }
+  ]
+}

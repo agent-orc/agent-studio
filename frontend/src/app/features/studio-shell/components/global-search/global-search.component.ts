@@ -30,7 +30,7 @@ export interface SearchDomainState {
 
 const IDLE: SearchDomainState = { status: 'idle', completed: 0, total: 0, error: null };
 const DOMAIN_LABELS: Readonly<Record<SearchDomain, string>> = {
-  tasks: 'Tasks', dossiers: 'Dossiers', wiki: 'Wiki', commits: 'Commits', files: 'Files',
+  tasks: 'Tasks', dossiers: 'Documents', wiki: 'Wiki', commits: 'Commits', files: 'Files',
 };
 
 @Component({
@@ -142,7 +142,7 @@ export class GlobalSearchComponent {
     const enabled = this.enabledDomains();
     const groups = [
       { domain: 'tasks' as const, label: 'Tasks', items: this.taskResults() },
-      { domain: 'dossiers' as const, label: 'Dossiers', items: remote.dossiers },
+      { domain: 'dossiers' as const, label: 'Documents', items: remote.dossiers },
       { domain: 'wiki' as const, label: 'Wiki', items: remote.wiki },
       { domain: 'commits' as const, label: 'Commits', items: remote.commits },
       { domain: 'files' as const, label: 'Files', items: remote.files },

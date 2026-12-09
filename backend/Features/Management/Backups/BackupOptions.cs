@@ -67,7 +67,9 @@ public sealed record BackupOptions(
     /// recreates them at start: the kill switch host lock is held exclusively
     /// for the API's lifetime, so no other process can read it (AGT-3729).
     /// </summary>
-    public static readonly IReadOnlyList<string> WorkspaceRuntimeExclude = [".security/" + OperatorKillSwitchHostLock.FileName];
+    public static readonly IReadOnlyList<string> WorkspaceRuntimeExclude = [".security/" + OperatorKillSwitchHostLock.FileName,
+        ".security/" + AgentStudio.TaskServer.RootKeys.RootKeyRotation.LockFileName,
+        ".security/" + AgentStudio.TaskServer.RootKeys.RootKeyRotation.StageName];
 
     public bool Configured => Enabled && !string.IsNullOrWhiteSpace(KeyFile);
 

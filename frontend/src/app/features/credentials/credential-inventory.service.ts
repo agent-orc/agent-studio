@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { DestroyRef, Injectable, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { timer } from 'rxjs';
+import { firstValueFrom, timer } from 'rxjs';
 import type { GitHubOperationManifest } from './github-operation-manifest';
 import { AuthSessionState } from '../../services/auth.service';
 import type { RunnerCredentialRenewal } from '../../models/runner-credential-renewal';
@@ -17,7 +17,7 @@ export interface CredentialInventoryItem {
   permission: string | null;
   expiresAt: string | null;
   lastUseAt: string | null;
-  state: 'ok' | 'expiring' | 'missing' | 'unused' | 'unexpected';
+  state: 'ok' | 'expiring' | 'missing' | 'unused' | 'unexpected' | 'unconfirmed';
   required: boolean;
   detail: string;
   affectedCards: readonly string[];
@@ -34,6 +34,17 @@ export interface CredentialInventoryItem {
   rotationDueAt?: string | null;
   rotationPlanSource?: string;
   renewal?: RunnerCredentialRenewal | null;
+  rootKey?: {
+    id: string;
+    source: string;
+    fingerprint: string | null;
+    generationAt: string | null;
+    escrowConfirmedAt: string | null;
+  } | null;
+}
+
+export function credentialNeedsAttention(item: CredentialInventoryItem): boolean {
+  return ['expiring', 'missing', 'unexpected', 'unconfirmed'].includes(item.state);
 }
 
 export interface CredentialInventory {
@@ -51,6 +62,7 @@ export class CredentialInventoryService {
   readonly state = signal<'idle' | 'loading' | 'ready' | 'unavailable' | 'unsupported'>('idle');
   private polling = false;
   private waitingForProfile = false;
+  private refreshQueued = false;
 
   constructor() {
     effect(() => {
@@ -85,6 +97,14 @@ export class CredentialInventoryService {
     this.refresh();
   }
 
+  async confirmEscrow(id: string, fingerprint: string): Promise<void> {
+    if (!this.http) throw new Error('Credential inventory is unavailable.');
+    await firstValueFrom(this.http.put<void>(
+      `/api/v1/management/credential-inventory/root-keys/${encodeURIComponent(id)}/escrow`, { fingerprint }));
+    if (this.state() === 'loading') this.refreshQueued = true;
+    else this.refresh();
+  }
+
   private refresh(): void {
     if (this.state() === 'loading') return;
     if (!this.http) {
@@ -96,11 +116,19 @@ export class CredentialInventoryService {
       next: inventory => {
         this.inventory.set(inventory);
         this.state.set('ready');
+        this.flushQueuedRefresh();
       },
       error: () => {
         this.inventory.set(null);
         this.state.set('unavailable');
+        this.flushQueuedRefresh();
       },
     });
+  }
+
+  private flushQueuedRefresh(): void {
+    if (!this.refreshQueued) return;
+    this.refreshQueued = false;
+    this.refresh();
   }
 }
