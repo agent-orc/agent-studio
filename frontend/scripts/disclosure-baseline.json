@@ -27,6 +27,7 @@
     "src/app/features/project-detail/components/managed-database-backups/managed-database-backups.html",
     "src/app/features/project-detail/components/dossier-card-list/dossier-card-list.component.html",
     "src/app/features/quota/components/workspace-quota-disclosure/workspace-quota-disclosure.html",
+    "src/app/features/project-detail/components/document-board/document-board.component.html",
     "src/app/features/project-detail/components/workbench-overview/workbench-overview.component.html",
     "src/app/features/remote-hosts/components/host-credentials/host-credentials.html",
     "src/app/features/remote-hosts/components/environment-attention/environment-attention.html",

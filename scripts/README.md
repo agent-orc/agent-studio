@@ -18,6 +18,10 @@ retiring a script in these directories.
 
 ## General scripts
 
+Run `node scripts/lint-repository.mjs` from the repository root to check
+Windows process spawns, the task-api skill, and the product scenario.
+Run `npm --prefix frontend run lint` for the frontend lint manifest.
+
 - [`agent-check-remote`](agent-check-remote)
 - [`agent-check.py`](agent-check.py)
 - [`agent-check.sh`](agent-check.sh)
@@ -73,6 +77,7 @@ retiring a script in these directories.
 - [`identity-host-scripts.test.sh`](identity-host-scripts.test.sh)
 - [`import-model-call-night.py`](import-model-call-night.py)
 - [`install-principal-rotation.py`](install-principal-rotation.py)
+- [`lint-repository.mjs`](lint-repository.mjs)
 - [`measure-instance-suite.py`](measure-instance-suite.py)
 - [`measure-temp-residue.sh`](measure-temp-residue.sh)
 - [`model-benchmark-aggregate.mjs`](model-benchmark-aggregate.mjs)
@@ -119,6 +124,7 @@ retiring a script in these directories.
 - [`reset-preparation-cache.sh`](reset-preparation-cache.sh)
 - [`restart-continuity-drill.sh`](restart-continuity-drill.sh)
 - [`review-build-server-isolation-probe.sh`](review-build-server-isolation-probe.sh)
+- [`run-lint-steps.mjs`](run-lint-steps.mjs)
 - [`scenario-remote-smoke.sh`](scenario-remote-smoke.sh)
 - [`scenario.sh`](scenario.sh)
 - [`scenario.test.sh`](scenario.test.sh)
@@ -350,6 +356,7 @@ retiring a script in these directories.
 ## `frontend/scripts/lint`
 
 - [`oxlint-angular-plugin.mjs`](../frontend/scripts/lint/oxlint-angular-plugin.mjs)
+- [`run.mjs`](../frontend/scripts/lint/run.mjs)
 
 ## `frontend/scripts/lint/oxlint-angular`
 

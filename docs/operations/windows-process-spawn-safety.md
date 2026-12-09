@@ -61,7 +61,9 @@ dotnet test backend.Tests/OrchestratorApi.Tests.csproj \
 
 The Node tripwire is `scripts/process-spawn-guard.test.mjs`. It scans `.mjs`
 files in the Node rule roots, excludes `node_modules`, and runs as part of
-`npm run lint:ci` from `frontend/`. Run it directly with:
+`node scripts/lint-repository.mjs` from the repository root. The frontend
+`npm run lint:ci` aggregate also invokes that script. Run the tripwire directly
+with:
 
 ```sh
 node --test scripts/process-spawn-guard.test.mjs

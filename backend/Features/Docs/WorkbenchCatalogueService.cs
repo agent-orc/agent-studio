@@ -1691,7 +1691,12 @@ public sealed record WorkbenchOverview(
     int Count,
     int CurrentCount,
     int HistoryCount,
-    List<WorkbenchOverviewItem> Items);
+    List<WorkbenchOverviewItem> Items)
+{
+    public IReadOnlyList<DocumentColumn> Columns => DocumentLifecycleMap.Columns;
+    public IReadOnlyList<DocumentKindDefinition> Kinds => DocumentLifecycleMap.Kinds;
+    public IReadOnlyList<DocumentStateOption> UnsetKindStates => DocumentLifecycleMap.StatesFor(null);
+}
 public record WorkbenchDocument(WorkbenchListItem Workbench, string Html, string? Branch, string? Revision,
     bool WorkingTreeModified, string? Fingerprint, string? EntryFingerprint)
 {

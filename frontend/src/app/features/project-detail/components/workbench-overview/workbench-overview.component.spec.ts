@@ -498,7 +498,7 @@ describe('WorkbenchOverviewComponent', () => {
   it('lists a draft in the Draft column, marked as a draft, and labels the kind only where set (AGT-4761)', async () => {
     await TestBed.configureTestingModule({
       imports: [WorkbenchOverviewComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), SILENT_PRODUCT_STATE],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
     }).compileComponents();
     const fixture = TestBed.createComponent(WorkbenchOverviewComponent);
     fixture.componentRef.setInput('projectName', 'Demo');
@@ -519,6 +519,7 @@ describe('WorkbenchOverviewComponent', () => {
     expect(host.querySelector('[data-testid="workbench-overview-kind-Demo-retry-budget"]')?.textContent?.trim()).toBe('Decision');
     expect(host.querySelector('[data-testid="workbench-overview-kind-Demo-plain"]')).toBeNull();
     expect(host.querySelector('[data-testid="workbench-overview-current-count"]')?.textContent).toContain('2 in work');
-    http.match(() => true).forEach(request => request.flush(request.request.url.endsWith('/tags') ? { items: [] } : []));
+    http.expectOne('/api/projects/Demo/tags').flush({ items: [] });
+    http.verify();
   });
 });
