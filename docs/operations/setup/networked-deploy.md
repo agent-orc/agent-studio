@@ -737,3 +737,73 @@ trust domain stable when bringing up a replacement backend.
 
 See the [workload identity HTTP contract](../security/overview.md#workload-identity-issuer-wi-2)
 for the request fields, refusal codes and audit behavior.
+
+## SSH deploy certificates
+
+On Studio, use the existing [host CA and Operations Server setup](./operator-agent.md).
+Keep the CA private key in the owner-only file outside the workspace. Its
+`.pub` file is the public trust anchor. Install the updated API and deploy
+runner, and drain existing jobs before switching a target to certificates.
+The runner and SSH target need OpenSSH and synchronized clocks.
+
+Set these backend configuration keys under `DeploySsh:Targets:<host-id>`.
+Use the target ID already used by the SSH deploy step and registered to the
+enrolled run host. In environment variables, use double underscores in
+place of colons.
+
+| Key | Value |
+|---|---|
+| `CredentialMode` | `certificate`. Omit it or use `stored-key` for the long-lived SSH fallback. |
+| `Login` | Dedicated, unprivileged deploy account. Use a distinct login on each target that trusts this CA. Studio enforces uniqueness across configured certificate targets and reserves `root` and `agent-operations`. |
+| `Address`, `Port` | SSH address and port. Defaults are the target ID and port 22. |
+| `HostTrust` | `certificate` by default. Use `known-hosts` for a server that can only present its pinned raw host key. |
+| `HostPublicKey` | The target's verified Ed25519 SSH host public key, obtained out of band from the target administrator. |
+
+Install the Studio CA public key on the server as
+`/etc/ssh/studio-host-ca.pub`. Enroll the target's Operations Agent and
+configure its `revokedKeysFile` to the path used by `RevokedKeys` below.
+If the target already runs SM-6, reuse the CA and KRL paths in its existing
+configuration. On a new target, use the SM-6 setup's initial KRL before
+reloading SSH and verify that the Operations Agent can replace it.
+Create the dedicated deploy login and grant it
+access to the release directories, or to the Compose files and Docker socket
+for a container deployment.
+
+For host certificate trust, an operator session with the existing grant for
+this host sends `{"kind":"deploy-host","publicKey":"<its Ed25519 host public key>"}`
+to `POST /api/hosts/<host-id>/certificates`. Install the response's public
+`certificate` on the target as `/etc/ssh/ssh_host_ed25519_key-cert.pub`.
+Keep the receipt's `id` for revocation. Repeat before its 30-day expiry.
+Set the following in `sshd_config`, before any existing `Match` block.
+Use the existing host key path if it differs.
+
+```text
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostCertificate /etc/ssh/ssh_host_ed25519_key-cert.pub
+RevokedKeys /var/lib/agent-operations/revoked.krl
+```
+
+In the fallback case use `HostTrust: known-hosts` with that same verified
+public key and omit `HostCertificate`. With either host trust mode, add
+the following block for the target's deploy login. Replace `deploy-site`
+with its configured login. Give the login that name only on its own target
+and restrict trust of the CA to the accounts that use it.
+
+```text
+Match User deploy-site
+    TrustedUserCAKeys /etc/ssh/studio-host-ca.pub
+    AuthorizedKeysFile none
+    AuthorizedKeysCommand none
+    AuthenticationMethods publickey
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    DisableForwarding yes
+```
+
+Run `sshd -t` and reload the SSH service. Check the first deployment, then
+remove the retired deploy key for this target from the runner's storage.
+To revoke a deploy or host certificate, use the target ID and the
+`certificateId` from the issuance audit with
+`POST /api/hosts/<host-id>/certificates/<certificate-id>/revoke`. Confirm the
+Operations Agent has installed the new KRL. Revocation blocks new
+authentication. Connections already authenticated keep their existing lifetime.
