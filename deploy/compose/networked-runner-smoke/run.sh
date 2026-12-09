@@ -10,6 +10,7 @@ if [[ ! -f "$SMOKE_APP_DIR/OrchestratorApi.dll" ]]; then
   exit 2
 fi
 
+ports="$(node "$repo_root/scripts/find-free-port.mjs" --count 2)"
 smoke_dir=$(mktemp -d)
 SMOKE_WORKSPACE="$smoke_dir/workspace"
 SMOKE_HOME="$smoke_dir/home"
@@ -21,11 +22,7 @@ SMOKE_GID=$(id -g)
 mkdir -p "$SMOKE_WORKSPACE/projects/networked-smoke/2-ready" "$SMOKE_CADDY_DATA" "$SMOKE_HOME"
 task_dir="$SMOKE_WORKSPACE/projects/networked-smoke/3-progress/AGT-NETWORKED-SMOKE"
 
-free_port() {
-  python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
-}
-SMOKE_API_PORT=$(free_port)
-SMOKE_HTTPS_PORT=$(free_port)
+read -r SMOKE_API_PORT SMOKE_HTTPS_PORT <<< "$ports"
 cat > "$SMOKE_CADDYFILE" <<EOF
 {
     auto_https disable_redirects

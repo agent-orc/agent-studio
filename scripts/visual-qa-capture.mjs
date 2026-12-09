@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import net from 'node:net';
+import { findFreePorts } from './find-free-port.mjs';
 
 function parseArgs(argv) {
   const options = { routes: [] };
@@ -21,18 +21,6 @@ function parseArgs(argv) {
 
 function safeName(value) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'affected-view';
-}
-
-function reservePort() {
-  return new Promise((resolvePort, reject) => {
-    const server = net.createServer();
-    server.unref();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      server.close(() => resolvePort(address.port));
-    });
-  });
 }
 
 async function waitForUrl(url, timeoutMs = 180_000) {
@@ -62,7 +50,7 @@ function stopTree(child) {
 
 async function bootApp(repository, backendUrl) {
   await waitForUrl(`${backendUrl}/healthz`, 10_000);
-  const port = await reservePort();
+  const [port] = await findFreePorts();
   const scratch = await mkdtemp(join(tmpdir(), 'agent-studio-visual-qa-'));
   const proxyPath = join(scratch, 'proxy.conf.json');
   await writeFile(proxyPath, JSON.stringify({

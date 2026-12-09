@@ -3,6 +3,7 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 compose_file="$repo_root/deploy/compose/monolith/compose.yaml"
+smoke_ports="$(node "$repo_root/scripts/find-free-port.mjs" --count 2)"
 smoke_root="$(mktemp -d)"
 export MONOLITH_API_IMAGE="${SMOKE_API_IMAGE:-agent-studio-monolith-smoke:local}"
 export MONOLITH_VERSION="$(tr -d '\r\n' < "$repo_root/VERSION")"
@@ -19,9 +20,8 @@ export MONOLITH_GEMINI_AUTH_DIR="$smoke_root/gemini"
 export MONOLITH_REMOTE_GATE_SSH_HOST=gate-worker
 export MONOLITH_REMOTE_GATE_WORKER_PATH=/opt/agent-studio/gate-worker/OrchestratorApi.dll
 export MONOLITH_STUDIO_DIST_DIR="$smoke_root/studio"
-readarray -t smoke_ports < <(python3 -c 'import socket; a=socket.socket(); b=socket.socket(); a.bind(("127.0.0.1", 0)); b.bind(("127.0.0.1", 0)); print(a.getsockname()[1]); print(b.getsockname()[1])')
-export MONOLITH_API_PORT="${smoke_ports[0]}"
-export MONOLITH_STUDIO_PORT="${smoke_ports[1]}"
+read -r MONOLITH_API_PORT MONOLITH_STUDIO_PORT <<< "$smoke_ports"
+export MONOLITH_API_PORT MONOLITH_STUDIO_PORT
 export COMPOSE_PROJECT_NAME="monolith-smoke-$$"
 
 finish() {

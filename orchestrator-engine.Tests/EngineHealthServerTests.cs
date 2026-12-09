@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using AgentStudio.OrchestratorEngine;
+using AgentStudio.TestSupport;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -11,7 +12,7 @@ public sealed class EngineHealthServerTests
     [Fact]
     public async Task Listening_server_is_reachable_and_stop_makes_it_unreachable()
     {
-        var port = FreePort();
+        var port = BuiltProcessLauncher.FreePort();
         var options = new EngineOptions
         {
             ServerUrl = "http://127.0.0.1:1",
@@ -69,7 +70,7 @@ public sealed class EngineHealthServerTests
     [Fact]
     public async Task Bind_conflict_is_caught_and_reported_unhealthy_without_hanging()
     {
-        var port = FreePort();
+        var port = BuiltProcessLauncher.FreePort();
         var blocker = new TcpListener(IPAddress.Loopback, port);
         blocker.Start();
         try
@@ -92,14 +93,5 @@ public sealed class EngineHealthServerTests
         {
             blocker.Stop();
         }
-    }
-
-    private static int FreePort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
     }
 }

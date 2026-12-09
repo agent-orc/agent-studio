@@ -70,12 +70,12 @@ setsid python3 "$FAKE_TUNNEL_STATE/health-server.py" "$FAKE_REMOTE_PORT" healthy
   > "$FAKE_TUNNEL_STATE/replacement.log" 2>&1 &
 printf '%s\n' "$!" > "$FAKE_TUNNEL_STATE/replacement.pid"
 EOF
-chmod +x "$fake_bin/ssh" "$fake_bin/powershell.exe" "$watchdog"
+chmod +x "$fake_bin/ssh" "$fake_bin/powershell.exe"
 
 # Begin with a real healthy socket, force-kill it, then leave a real listener
 # that accepts the connection without serving HTTP. This reproduces the dead
 # route plus zombie-listener shape without touching the production port.
-remote_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+remote_port=$(node "$repo_root/scripts/find-free-port.mjs")
 python3 "$fake_state/health-server.py" "$remote_port" healthy > "$fake_state/initial.log" 2>&1 &
 initial_pid=$!
 printf '%s\n' "$initial_pid" > "$test_root/initial.pid"
@@ -133,7 +133,7 @@ alarm_devspace="$test_root/alarm-devspace"
 alarm_state="$test_root/alarm-route"
 mkdir -p "$alarm_devspace" "$alarm_state"
 cp "$fake_state/health-server.py" "$alarm_state/health-server.py"
-alarm_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+alarm_port=$(node "$repo_root/scripts/find-free-port.mjs")
 FAKE_TUNNEL_STATE="$alarm_state" FAKE_REMOTE_PORT="$alarm_port" FAKE_POWERSHELL_FAIL=1 "$watchdog" \
   --devspace "$alarm_devspace" \
   --ssh-target agent-runner \

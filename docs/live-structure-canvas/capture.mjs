@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { writeFileSync, readFileSync, existsSync, mkdirSync, renameSync, rmSync, readdirSync } from 'node:fs';
-import net from 'node:net';
+import { findFreePorts } from '../../scripts/find-free-port.mjs';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(dir, '../..');
@@ -63,7 +63,7 @@ async function captureProduct(browser) {
   const dist = resolve(repo, 'frontend/dist/frontend/browser');
   if (!existsSync(resolve(dist, 'index.html'))) { console.error('No prebuilt frontend; skipping the product capture.'); return; }
   begin('product');
-  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const [port] = await findFreePorts();
   const server = spawn(process.execPath, [resolve(repo, 'frontend/scripts/serve-prebuilt-frontend.mjs'), dist, String(port), 'http://127.0.0.1:9'], { stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
   try {

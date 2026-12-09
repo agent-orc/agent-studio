@@ -23,3 +23,20 @@ dotnet run --project tools/dependency-map/src -- \
 
 How the plan decides and what the layout looks like:
 [docs/operations/testing/backend-test-projects.md](../../docs/operations/testing/backend-test-projects.md).
+
+## Backend cut-plan measurement
+
+Run the [cut-plan reproduction script](../../docs/backend-cut-plan/analysis/README.md)
+from the repository root:
+
+```sh
+docs/backend-cut-plan/analysis/run.sh /tmp/backend-map
+```
+
+The script captures MSBuild compiler inputs and passes them to the
+`measure-production` command in this project. The command accepts
+`--inputs <file>`, `--project-dir <dir>`, `--repo <dir>` and `--out <dir>`,
+with optional `--generators`, `--threads <count>` and
+`--consumers <name=file,...>`. It writes the production and consumer
+measurements used by the cut plan. The default `--config` invocation
+continues to plan test placement.

@@ -297,7 +297,8 @@ The engine container must trust the installation's issuing CA.
 
 After building the backend, run
 `deploy/compose/networked-runner-smoke/run.sh` for an isolated HTTPS Compose
-smoke. It starts a temporary networked monolith and Caddy edge, enrolls a
+smoke. The smoke uses Node.js to allocate its loopback ports. It starts
+a temporary networked monolith and Caddy edge, enrolls a
 fixture runner, and exercises lease acquisition and completion for a fake card.
 
 ## Runner secret rotation rehearsal

@@ -26,10 +26,6 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-find_free_port() {
-  python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
-}
-
 port_up() {
   curl -sf --max-time 1 "http://127.0.0.1:$1/" >/dev/null 2>&1
 }
@@ -86,7 +82,7 @@ chmod +x "$fixtures/crasher.sh"
 
 a_dir=$test_root/a
 mkdir -p "$a_dir"
-a_port=$(find_free_port)
+a_port=$(node "$script_dir/find-free-port.mjs")
 
 "$watchdog" --cwd "$fixtures" --log-dir "$a_dir" \
   --restart-delay-seconds 1 --max-restart-delay-seconds 2 \
@@ -173,7 +169,7 @@ c_frontend_dir=$c_devspace/frontend
 c_log_dir=$c_devspace/frontend-logs
 mkdir -p "$c_frontend_dir" "$c_log_dir"
 cp "$fixtures/server.py" "$c_frontend_dir/server.py"
-c_port=$(find_free_port)
+c_port=$(node "$script_dir/find-free-port.mjs")
 c_backend_marker=$c_devspace/backend-start-ran
 
 cat > "$c_devspace/api.sh" <<'EOF'
@@ -243,7 +239,7 @@ echo "Test C passed: DETACH=1 backgrounds the watchdog; it recovers a killed fro
 # interactive stop (SIGINT/SIGTERM to the wrapper) stops the frontend too,
 # leaving no orphan. ---
 rm -f "$c_backend_marker"
-d_port=$(find_free_port)
+d_port=$(node "$script_dir/find-free-port.mjs")
 # The port is baked into start.sh by the heredoc above; regenerate the
 # wrapper against a fresh port rather than mutating the first one in place.
 cat > "$c_devspace/start.sh" <<EOF

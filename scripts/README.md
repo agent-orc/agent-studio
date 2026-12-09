@@ -130,6 +130,7 @@ retiring a script in these directories.
 - [`split-backend-tests.test.py`](split-backend-tests.test.py)
 - [`stable-frontend-boot-probe.mjs`](stable-frontend-boot-probe.mjs)
 - [`startup-fixture.sh`](startup-fixture.sh)
+- [`sync-skills.sh`](sync-skills.sh)
 - [`task-server-cutover-probe.mjs`](task-server-cutover-probe.mjs)
 - [`task-server-url.sh`](task-server-url.sh)
 - [`task-server-url.test.sh`](task-server-url.test.sh)

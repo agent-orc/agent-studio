@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { createServer } from 'node:net';
+import { findFreePorts } from '../../scripts/find-free-port.mjs';
 import {
   appendFile,
   cp,
@@ -113,7 +113,7 @@ if (args.dryRun) {
   process.exit(0);
 }
 
-const port = await availablePort();
+const [port] = await findFreePorts();
 const serverUrl = `http://127.0.0.1:${port}`;
 let taskServer;
 let taskServerOutput = { value: '' };
@@ -1464,18 +1464,6 @@ function parseArgs(values) {
     result[name] = Number(result[name]);
   }
   return result;
-}
-
-async function availablePort() {
-  return await new Promise((resolve, reject) => {
-    const server = createServer();
-    server.unref();
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      server.close(() => resolve(address.port));
-    });
-  });
 }
 
 async function startTaskServer(root, serverUrl) {

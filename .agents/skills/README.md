@@ -53,3 +53,12 @@ Native discovery differs per CLI (checked on agent-runner-01, AGT-3957):
   Windows checkout without `core.symlinks` gets a plain file instead of the
   link, so Claude Code on such a checkout does not see the skill; the
   `AGENTS.md` pointers still lead to it.
+
+Run `bash scripts/sync-skills.sh` from the repository root to create or repair
+the shared links on a checkout with symlink support. For a new shared skill,
+add its slug to the required links in the script and allow its Claude link in
+`.gitignore`. The [Skill sync workflow](../../.github/workflows/skill-sync.yml)
+runs `bash scripts/sync-skills.sh --check` and rejects missing required links,
+wrong targets, and directories that duplicate a central skill. If the sync
+command finds a real file or directory at a link path, move it aside before
+retrying so local edits are preserved.

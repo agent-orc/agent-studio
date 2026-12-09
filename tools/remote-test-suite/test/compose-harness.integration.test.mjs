@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile } from 'node:fs/promises';
-import net from 'node:net';
+import { findFreePorts } from '../../../scripts/find-free-port.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { runCommand } from '../core.mjs';
@@ -33,7 +33,7 @@ async function runComposeAcceptance(extraArgs) {
     .toLowerCase().replace(/[^a-z0-9-]/g, '').slice(-12);
   const runId = `node-${suffix}`;
   const repoRoot = path.resolve(import.meta.dirname, '..', '..', '..');
-  const ports = await allocatePortBlock();
+  const ports = await findFreePorts(4);
   const execution = await runCommand([
     'node', 'tools/remote-test-suite/compose-harness.mjs',
     'run', '--run-id', runId,
@@ -52,22 +52,4 @@ async function runComposeAcceptance(extraArgs) {
   ));
   assert.deepEqual(teardown.residues, { containers: [], volumes: [], networks: [] });
   return result;
-}
-
-async function allocatePortBlock() {
-  const servers = [];
-  try {
-    for (let index = 0; index < 4; index++) {
-      const server = net.createServer();
-      await new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(0, '127.0.0.1', resolve);
-      });
-      servers.push(server);
-    }
-    return servers.map(server => server.address().port);
-  } finally {
-    await Promise.all(servers.map(server => new Promise((resolve, reject) =>
-      server.close(error => error ? reject(error) : resolve()))));
-  }
 }
