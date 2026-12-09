@@ -76,7 +76,14 @@ above to install a key with the required access.
 
 ## Give a host access in a networked profile
 
-Hosts present their service credential, so no key is needed.
+Enrol each service identity and bind its projects. The runner presents that
+identity to `POST /api/v1/runners/{runnerId}/repository-credentials`. The ID
+in the route must match the authenticated principal. The Task Server issues tokens
+only for the intersection of bound project repositories and App coverage, including
+when a registered GitHub remote uses SSH spelling. It returns 204 when that
+intersection is empty and 403 `write-access-denied` when a role or credential
+without publication authority requests write access. Coding and integration ask
+for write. Review asks for read.
 
 - Task Server: enrolment decides. A host-join token with the role `coding` grants
   the scope `repositories:write`, one with the role `review` does not, and
@@ -180,32 +187,9 @@ under the host's state directory, or `AgentStudio/github-app/git-credentials` un
 application data folder of the Studio host. Each role has its own folder, so a coding
 and a review role on one state directory keep their own access level. A second
 process with the same role on one state directory refuses to start; give it its own
-`RUNNER_STATE_DIR`. The shared files of older releases are removed on the first renewal. Beside it lies a generated Git config
-with one `[credential]` section per covered repository, which every platform Git
-process includes.
-
-A repository the App does not reach matches no section, so everything the host
-configured for it keeps working untouched. A covered repository uses only the
-token store, through a helper that only answers `get`: Git hands a used credential
-to all helpers afterwards, so a storing helper would copy a one-hour token into a
-long-lived store. A process that isolates its Git configuration, such as a proof of
-one specific token, is left alone.
-
-Review workspaces use a cleared environment and select their credential
-themselves; they read the same tokens from `github-app/review/review-credentials`. A
-review host that holds a token for the subject's repository fetches with it even
-when the plan calls the repository public, so a wrong setting costs nothing; the
-token still reaches only the clone and fetch processes.
-
-Coding CLIs do not get the settings, the host key's path or the token files' path.
-This is not a boundary against a determined agent: a CLI runs under the same
-operating-system user as the host service, so it could find the files, exactly as
-it could read `~/.git-credentials` before. Tokens at least expire within the hour.
-Running CLIs under their own user is the real fix and is still open.
-
-A scheduled coverage or post-merge run shares the tokens when its unit sets
-`RUNNER_STATE_DIR`. It reads the folder of `RUNNER_ROLE`, or of `coding` when the unit
-sets none.
+`RUNNER_STATE_DIR`. The runner leaves older shared files in place for rollback.
+The generated Git config selects a repository-specific credential helper that
+only answers `get`, so Git cannot copy the App token into an ambient credential store.
 
 A push the remote refuses for authorization asks the server for fresh tokens at once
 and pushes again, up to four times within two minutes, before the run escalates the
@@ -214,14 +198,53 @@ worktree. Every renewal that changes the files gives the host a new credential
 generation, and a failed project delivery preflight is run again as soon as the host
 reports one.
 
+### Enrolled Git transports
+
+Platform Git on enrolled workers allows `file`, `https`, `http`, and `git`.
+Git rejects SSH and other transports outside that allowlist. It ignores system
+and user Git configuration, clears inherited credential helpers, disables
+interactive prompts, and uses the role's current App store for matching GitHub
+HTTPS requests. The local profile retains `RUNNER_REPOSITORY_KEY_FILE`,
+`RUNNER_REVIEW_GIT_CREDENTIALS_FILE`, and first-run deploy-key and token setup.
+
+For GitHub clone, fetch, publish, and first-run repository proofs, the runner
+converts supported `github.com` HTTPS and SSH URLs to
+`https://github.com/<owner>/<repo>.git` in lowercase. This covers
+`git@github.com:<owner>/<repo>.git` and standard `ssh://` URLs on `github.com`.
+Managed coding checkouts repair both cached fetch and push URLs. When a probe or
+one-shot run uses a separate publication URL, that repository also needs its own
+project binding and App coverage. The proof reports the GitHub HTTPS URL, which
+Studio and Task Server accept for the same registered repository. Existing project
+registrations and result repository identities keep their original spelling.
+
+Replace SSH aliases, SSH endpoints on other hosts, and other unsupported
+transports with a supported remote before switching a service over. If Git reports
+`transport 'ssh' not allowed`, check the configured fetch and push URLs separately,
+including the selected remote in timer checkouts. Public repositories can be read
+anonymously. A private read or write without a matching token fails at Git.
+
+Enrolled review probes and detached workers load the current review role store.
+They use only HTTPS for credentialed GitHub fetches. An exact-result checkout can
+also use an eligible verified bundle. A private integration-base refresh uses the
+same repository's read token in a fresh runner-owned repository and imports the
+objects locally. Project command environments omit Git credentials. A pinned gate
+obtains the verified bundle with its gate identity and reads the objects locally.
+
+A standalone coverage or post-merge command requires the enrolled coding service's
+absolute `RUNNER_STATE_DIR`. Run the unit as the service user. It selects the
+coding store when `RUNNER_ROLE` is unset or `coding`, and rejects other roles.
+The coding daemon renews that store. Its built-in after-merge scheduler uses the
+same store directly. Git invoked by a declared post-work step is restricted to the
+local `file` transport and can use the files made available to that step.
+
 ## Moving away from personal tokens
 
-Existing credentials keep working: a repository the App does not reach falls back
-to what the host had configured. The settings page lists which repositories are
-covered. Once all are, remove the old entries from `~/.git-credentials` and
-`RUNNER_REVIEW_GIT_CREDENTIALS_FILE` on the hosts, and revoke the tokens on GitHub.
-A remote rewritten to SSH, such as by a deploy key's `url.*.insteadOf`, keeps using
-that key until you remove the rewrite.
+Before retiring a legacy grant, check App coverage and test each worker replacement
+with its enrolled identity. Drain before restarting or replacing one service at a
+time. Prove a cold clone or fetch, the private review result and baseline, and every
+publication and scheduled fetch used by that service. Keep the prior configuration
+and grants until all consumers pass and the rollback window closes. Reconcile
+remote refs after a failed push before retrying or rolling back.
 
 Check repository rules before relying on the App for protected branches: a ruleset
 that names people or teams in its bypass list needs the App added as well.

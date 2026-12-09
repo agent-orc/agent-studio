@@ -154,14 +154,17 @@ public static class GitHubAppEndpoints
             // Every Runner principal may claim runs, so that scope says nothing about the
             // host's role. A review host's principal is enrolled without this one.
             var binding = await RunnerRouteAuthorization.BindingAsync(context, principal, store);
-            if (access == RepositoryAccess.Write && (binding.Role == RunnerCredentialRoles.Review
+            if (access == RepositoryAccess.Write && (binding.Role is not (RunnerCredentialRoles.Coding or RunnerCredentialRoles.Integration)
                 || !principal.Scopes.Contains(TaskServerScopes.RepositoriesWrite)))
                 return Error(StatusCodes.Status403Forbidden, RepositoryCredentialErrors.WriteDenied, "This host may only read repositories.");
             // SM-9: a host receives tokens only for the repositories of its bound projects.
             if (binding.Projects.IsEmpty) return Results.NoContent();
-            var repositories = await store.RunnerRepositoryUrlsAsync(binding.Projects, ct);
+            var repositories = (await store.RunnerRepositoryUrlsAsync(binding.Projects, ct))
+                .Select(url => GitHubRepositoryName.TryParse(url)?.Canonical).OfType<string>()
+                .ToHashSet(StringComparer.Ordinal);
             var credentials = await broker.IssueAllAsync(access, runnerId, ct,
-                admits: repository => repository.RepositoryUrl is { } url && repositories.Contains(url));
+                admits: repository => GitHubRepositoryName.TryParse(repository.RepositoryUrl) is { } name
+                    && repositories.Contains(name.Canonical));
             return credentials.Count == 0
                 ? Results.NoContent()
                 : Results.Ok(new RepositoryCredentialsResponse(credentials, GitHubAppBroker.HostRefreshSeconds));

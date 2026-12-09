@@ -374,7 +374,8 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         try
         {
             var probe = await ProcessRunner.RunAsync("git",
-                ["ls-remote", "--exit-code", "--refs", "--", project.RepositoryUrl, "refs/heads/" + project.Branch],
+                ["ls-remote", "--exit-code", "--refs", "--",
+                    RepositoryCredentialRouting.RepositoryUrl(project.RepositoryUrl), "refs/heads/" + project.Branch],
                 environment: GitEnvironment, ct: timeout.Token);
             var tip = probe.StdOut.Split('\t', 2)[0];
             if (probe.Success && tip.Length == 40 && tip.All(Uri.IsHexDigit))

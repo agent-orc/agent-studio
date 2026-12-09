@@ -372,7 +372,7 @@ public sealed class PlatformRepositoryGitProof(
             env["GIT_CONFIG_NOSYSTEM"] = "1";
             env["GIT_CONFIG_GLOBAL"] = OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
         }
-        var remote = GitRepositoryUrl(binding.Origin, keyPath);
+        var remote = GitRepositoryUrl(RepositoryCredentialRouting.RepositoryUrl(binding.Origin), keyPath);
         var directory = Path.Combine(workDirectory, "repository-proof-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try
