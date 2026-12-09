@@ -75,16 +75,18 @@ public sealed class PersonaSweepCoordinator
     /// </summary>
     public bool RequestRun(string workspaceId, string personaId, DateTime now)
     {
-        var activation = _activations.List(workspaceId).Personas.FirstOrDefault(p => p.Id == personaId)?.Activation;
+        var activation = _activations.FindInstance(workspaceId, personaId);
         if (activation is not { State: PersonaStates.Active or PersonaStates.Shadow, Steering: null }) return false;
-        _manualRuns[workspaceId + ":" + personaId] = new PersonaTrigger(now, PersonaSchedulingService.ManualRunTrigger,
+        _manualRuns[workspaceId + ":" + (activation.InstanceId ?? activation.PersonaId)] = new PersonaTrigger(now, PersonaSchedulingService.ManualRunTrigger,
             "run-now:" + Guid.NewGuid().ToString("N"));
         return true;
     }
 
     /// <summary>The queued run-now trigger the next sweep consumes, if any.</summary>
     public PersonaTrigger? PendingManualRun(string workspaceId, string personaId)
-        => _manualRuns.TryGetValue(workspaceId + ":" + personaId, out var trigger) ? trigger : null;
+        => _activations.FindInstance(workspaceId, personaId) is { } activation &&
+            _manualRuns.TryGetValue(workspaceId + ":" + (activation.InstanceId ?? activation.PersonaId), out var trigger)
+            ? trigger : null;
 
     public async Task<IReadOnlyList<PersonaOccurrenceReceipt>> SweepAsync(DateTime now,
         IReadOnlyList<AgentStudio.Watcher.WatcherSignalObservation> observations, CancellationToken ct)
@@ -101,23 +103,25 @@ public sealed class PersonaSweepCoordinator
         foreach (var workspace in _workspaces.List())
         {
             var projects = _projects.List().Where(p => p.WorkspaceId == workspace.Id && !p.Archived).ToArray();
-            var projectNames = projects.Select(p => p.DisplayName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var activations = _activations.List(workspace.Id).Personas.Select(p => p.Activation)
-                .OfType<PersonaActivationV1>().Where(a => a.Steering is null).ToArray();
+            var activations = _activations.Instances(workspace.Id).Where(a => a.Steering is null
+                && (a.Place?.Kind != PersonaPlaces.Project || projects.Any(p => p.Id == a.Place.Id))).ToArray();
             if (activations.Length == 0) continue;
             var quota = _quotas.Snapshot(workspace.Id);
             var personaQuotaStatus = WorkspaceQuotaPolicy.Status(
                 new QuotaLimits(quota.Limits?.ModelTokensPerWeek,
                     quota.Limits?.ComputeCoreHoursPerWeek, null, quota.Limits?.WeeklyBudgetUsd,
                     quota.Limits?.IncludeCacheReads ?? true), quota.Usage);
-            var triggers = activations.ToDictionary(a => a.PersonaId, a =>
+            var triggers = activations.ToDictionary(a => a.InstanceId ?? a.PersonaId, a =>
             {
+                var key = workspace.Id + ":" + (a.InstanceId ?? a.PersonaId);
+                var projectNames = projects.Where(p => PersonaGroundsPolicy.AllowsProject(a, p.Id, p.DisplayName))
+                    .SelectMany(p => new[] { p.Id, p.DisplayName }).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 if (FleetOperatorPolicy.Is(a))
                 {
                     var fleet = (_fleetGrounds?.Read(workspace.Id, a, projects) ?? [])
                         .Select(source => new PersonaTrigger(source.ObservedAtUtc ?? now,
                             FleetOperatorPolicy.DiagnosisTrigger, source.Ref)).ToList();
-                    if (_manualRuns.TryGetValue(workspace.Id + ":" + a.PersonaId, out var fleetManual))
+                    if (_manualRuns.TryGetValue(key, out var fleetManual))
                         fleet.Add(fleetManual);
                     return (IReadOnlyList<PersonaTrigger>)fleet;
                 }
@@ -143,7 +147,7 @@ public sealed class PersonaSweepCoordinator
                         && (o.Severity is "High" or "Critical"))
                         .Select(o => new PersonaTrigger(o.ObservedAtUtc, "watcher.material-case",
                             AgentStudio.Watcher.WatcherFingerprint.Compute(o))));
-                if (_manualRuns.TryGetValue(workspace.Id + ":" + a.PersonaId, out var manual)) rows.Add(manual);
+                if (_manualRuns.TryGetValue(key, out var manual)) rows.Add(manual);
                 return (IReadOnlyList<PersonaTrigger>)rows;
             }, StringComparer.Ordinal);
             var zoneId = _workspaceSettings.Get(workspace.Id).UsageTimeZone;
@@ -180,13 +184,13 @@ public sealed class PersonaSweepCoordinator
                         ? scopedHosts.Where(h => Accepts(h, route.Route.CliType, route.Route.Model)).Select(h => h.Id).ToArray()
                         : [];
                     return new PersonaAdmissionFacts(personaQuotaStatus, quota.MeterComplete, idle, ready,
-                        (!fleet || !_security.OperatorKillRequested) && _security.HasLivePersonaGrant(workspace.Id, activation.PersonaId),
+                        (!fleet || !_security.OperatorKillRequested) && _security.HasLivePersonaGrant(workspace.Id, activation.InstanceId ?? activation.PersonaId),
                         route.ShouldLaunch,
                         !fleet || investigationHosts.Length > 0,
                         fleet ? investigationHosts : null);
                 }, zone));
             foreach (var activation in activations)
-                _manualRuns.TryRemove(workspace.Id + ":" + activation.PersonaId, out _);
+                _manualRuns.TryRemove(workspace.Id + ":" + (activation.InstanceId ?? activation.PersonaId), out _);
         }
         return result;
     }

@@ -4,6 +4,8 @@ using AgentStudio.Cli;
 using System.Text.RegularExpressions;
 using AgentStudio.Security;
 using AgentStudio.Quota;
+using AgentStudio.Registry;
+using AgentStudio.Shared;
 
 namespace AgentStudio.Personas;
 
@@ -104,9 +106,16 @@ public sealed record PersonaActivationV1(
     DateTime? DeactivatedAt,
     IReadOnlyList<PersonaActivationEventV1> History)
 {
-    /// <summary>The catalogue or fork role used by this persona. PT-14 can create more instances of the same role.</summary>
+    /// <summary>Stable instance identity. PersonaId also accepts the historical workspace record key.</summary>
+    public string? InstanceId { get; init; }
     public string? RoleId { get; init; }
+    public PersonaPlace? Place { get; init; }
+    public string? DisplayName { get; init; }
+    public string? Handle { get; init; }
     public SteeringBinding? Steering { get; init; }
+
+    internal bool OwnsRecord(string personaId, string? instanceId)
+        => InstanceId is not null && instanceId is not null ? InstanceId == instanceId : PersonaId == personaId;
 }
 
 public sealed record PersonaForkOverridesV1(
@@ -120,7 +129,7 @@ public sealed record PersonaForkRevisionV1(
     string Revision, string Digest, string BasedOnRevision, string BasedOnDigest, PersonaDescriptorV1 Descriptor,
     DateTime CreatedAt, string CreatedBy, string? Reason);
 
-/// <summary>A workspace's custom persona: a catalogue descriptor plus the Owner's changes, with its own revision chain.</summary>
+/// <summary>A workspace's custom Agent role: a catalogue descriptor plus the Owner's changes, with its own revision chain.</summary>
 public sealed record PersonaForkV1(
     string Id, string ForkOf, PersonaForkOverridesV1 Overrides, IReadOnlyList<PersonaForkRevisionV1> Revisions,
     DateTime CreatedAt, string CreatedBy);
@@ -136,7 +145,10 @@ public sealed record PersonaEntryV1(
     string Id, string Source, string Title, string Aspect, string Kind, bool StartsActive, string Revision, string Digest,
     string? ForkOf, string? AdoptableRevision, PersonaDescriptorV1 Descriptor, PersonaActivationV1? Activation);
 
-public sealed record PersonaListResponse(string WorkspaceId, IReadOnlyList<PersonaEntryV1> Personas);
+public sealed record PersonaListResponse(string WorkspaceId, IReadOnlyList<PersonaEntryV1> Personas)
+{
+    public IReadOnlyList<PersonaActivationV1> Instances { get; init; } = [];
+}
 
 /// <summary>
 /// Application-owned persona activations and forks per workspace (persona team
@@ -164,36 +176,46 @@ public sealed partial class PersonaActivationStore
     private readonly PersonaSchedulingService? _scheduling;
     private readonly WorkspaceQuotaService? _quota;
     private readonly SteeringScopeResolver? _steering;
+    private readonly PersonaCatalogue? _installationCatalogue;
+    private readonly Func<string, ProjectRecord?> _findProject;
+    private readonly Func<string, string?> _workspaceName;
+    private bool _migrated;
     private readonly Dictionary<string, PersonaWorkspaceStateV1> _states = new(StringComparer.Ordinal);
 
     public PersonaActivationStore(IConfiguration config, PersonaCatalogue catalogue, AccessSecurityStore security,
         AgentStudio.Registry.WorkspaceRegistry workspaces, TimeProvider time,
-        PersonaSchedulingService scheduling, WorkspaceQuotaService quota, SteeringScopeResolver steering)
+        PersonaSchedulingService scheduling, WorkspaceQuotaService quota, SteeringScopeResolver steering,
+        ProjectRegistry projects)
         : this(string.IsNullOrWhiteSpace(config["TaskRepository"]) ? null
             : Path.Combine(config["TaskRepository"]!, ".metadata", "personas"),
-            catalogue, security, id => workspaces.Find(id)?.Id, time)
+            catalogue, security, id => workspaces.Find(id)?.Id, time, projects.FindById,
+            id => workspaces.Find(id)?.DisplayName)
     {
         _scheduling = scheduling;
         _quota = quota;
         _steering = steering;
+        _installationCatalogue = InstallationModelWatch.InstallationCatalogue(catalogue);
     }
 
     /// <param name="resolveWorkspace">Returns the canonical workspace id, or null for an unknown workspace.</param>
     public PersonaActivationStore(string? root, PersonaCatalogue catalogue, AccessSecurityStore security,
-        Func<string, string?> resolveWorkspace, TimeProvider time)
+        Func<string, string?> resolveWorkspace, TimeProvider time,
+        Func<string, ProjectRecord?>? findProject = null, Func<string, string?>? workspaceName = null)
     {
         _root = root;
         _catalogue = catalogue;
         _security = security;
         _resolveWorkspace = resolveWorkspace;
         _time = time;
+        _findProject = findProject ?? (_ => null);
+        _workspaceName = workspaceName ?? (_ => null);
     }
 
     private DateTime Now => _time.GetUtcNow().UtcDateTime;
 
     private void ValidatePool(PersonaWorkspaceStateV1 state, string personaId, PersonaBudgetV1 allowance)
     {
-        if (_scheduling is null || _quota is null) return;
+        if (_scheduling is null || _quota is null || state.WorkspaceId == InstallationModelWatch.ScopeId) return;
         var active = state.Activations.Where(a => (a.State is PersonaStates.Active or PersonaStates.Shadow)
             && a.PersonaId != personaId).ToArray();
         var snapshot = _quota.Snapshot(state.WorkspaceId);
@@ -217,7 +239,7 @@ public sealed partial class PersonaActivationStore
             var state = StateLocked(Workspace(workspaceId));
             var now = Now;
             var entries = new List<PersonaEntryV1>();
-            foreach (var entry in _catalogue.Entries)
+            foreach (var entry in Catalogue(state).Entries)
             {
                 if (entry.Descriptor.Id == SteeringPolicy.Id && HasSteeringIdFork(state)) continue;
                 var activation = ActivationOf(state, entry.Descriptor.Id);
@@ -229,11 +251,17 @@ public sealed partial class PersonaActivationStore
             {
                 var latest = fork.Revisions[^1];
                 var basis = _catalogue.Find(fork.ForkOf);
-                var adoptable = basis is not null && basis.Digest != latest.BasedOnDigest ? basis.Descriptor.Revision : null;
+                var activation = ActivationOf(state, fork.Id);
+                var adoptable = basis is not null && basis.Digest != latest.BasedOnDigest ? basis.Descriptor.Revision
+                    : activation is { State: not (PersonaStates.Inactive or PersonaStates.Retired) } &&
+                        activation.DescriptorDigest != latest.Digest ? latest.Revision : null;
                 entries.Add(Entry(latest.Descriptor, latest.Digest, PersonaSources.Fork, fork.ForkOf, adoptable,
-                    ActivationOf(state, fork.Id), now));
+                    activation, now));
             }
-            return use(new PersonaListResponse(state.WorkspaceId, entries));
+            return use(new PersonaListResponse(state.WorkspaceId, entries)
+            {
+                Instances = state.Activations.Select(activation => Project(activation, now)).ToArray(),
+            });
         }
     }
 
@@ -241,7 +269,9 @@ public sealed partial class PersonaActivationStore
         => Activate(workspaceId, personaId, request, owner.User.Id, () => _security.ConsumePersonaActivationStepUp(owner));
 
     private PersonaActivationV1 Activate(string workspaceId, string personaId, PersonaActivateRequest request,
-        string ownerId, Action? stepUp, PersonaSteeringChangePreview? approvedSteering = null)
+        string ownerId, Action? stepUp, PersonaSteeringChangePreview? approvedSteering = null,
+        PersonaPlace? requestedPlace = null, PersonaRenameRequest? identity = null,
+        string? existingInstanceId = null)
     {
         var reason = Reason(request.Reason);
         _security.RequirePersonaOwner(ownerId);
@@ -249,7 +279,8 @@ public sealed partial class PersonaActivationStore
         {
             var state = StateLocked(Workspace(workspaceId));
             var (source, descriptor, digest) = Descriptor(state, personaId);
-            var existing = ActivationOf(state, personaId);
+            var existing = existingInstanceId is not null ? RequireInstance(workspaceId, existingInstanceId)
+                : requestedPlace is null ? ActivationOf(state, personaId) : null;
             if (existing?.State == PersonaStates.Retired) throw NotActive();
             if (existing is not null && existing.State != PersonaStates.Inactive)
                 throw new SecurityOperationException(409, "persona-active",
@@ -258,25 +289,52 @@ public sealed partial class PersonaActivationStore
                 ? ConfirmSteering(state.WorkspaceId, request, approvedSteering) : null;
             if (approvedSteering is not null && steering is null)
                 throw new SecurityOperationException(409, "steering-preview-required", "The Steering scope has changed.");
+            var place = steering is null ? requestedPlace ?? DefaultPlace(state.WorkspaceId)
+                : new PersonaPlace(PersonaPlaces.Project, steering.ProjectId);
+            if (requestedPlace is not null && requestedPlace != place)
+                throw new SecurityOperationException(409, "steering-preview-required", "The requested place must match the Steering preview.");
+            if (existing?.Place is { } savedPlace && savedPlace != place)
+                throw new SecurityOperationException(409, "persona-place-fixed",
+                    "Create a persona at the new place after retiring the previous persona.");
+            ValidatePlacement(state, descriptor, place, existing?.InstanceId);
+            var project = place.Kind == PersonaPlaces.Project ? _findProject(place.Id) : null;
             var settings = new PersonaActivationSettingsV1(request.Attributes, request.Allowance,
-                steering is null ? request.Scope : new([steering.ProjectId], [steering.Area]));
+                steering is not null ? new([steering.ProjectId], [steering.Area])
+                    : place.Kind == PersonaPlaces.Project ? BindProject(descriptor, request.Scope, place.Id, project?.DisplayName)
+                    : request.Scope);
             var (attributes, allowance, scope) = Effective(descriptor, settings, "invalid-activation");
-            ValidatePool(state, personaId, allowance);
+            if (place.Kind == PersonaPlaces.Project && steering is null)
+                scope = scope with { Projects = [place.Id] };
+            ValidatePool(state, existing?.PersonaId ?? "", allowance);
+            var legacyKey = (place.Kind is PersonaPlaces.Workspace or PersonaPlaces.Installation || steering is not null)
+                && !state.Activations.Any(value => value.PersonaId == personaId);
+            var instanceId = existing?.InstanceId ?? NewInstanceId(state, descriptor.Id, place, legacyKey);
+            var recordKey = existing?.PersonaId ?? (legacyKey ? personaId : instanceId);
+            var (displayName, handle) = existing is not null ? (existing.DisplayName!, existing.Handle!)
+                : PersonaIdentity(descriptor, place, instanceId, identity);
             stepUp?.Invoke();
             var now = Now;
-            var revision = (existing?.ActivationRevision ?? 0) + 1;
+            var lastRevision = existing?.ActivationRevision ?? 0;
+            if (steering is not null)
+                lastRevision = state.Activations.Where(value => value.Steering is not null)
+                    .Select(value => value.ActivationRevision).DefaultIfEmpty().Max();
+            var revision = lastRevision + 1;
             var operations = PersonaAutonomy.Grantable(descriptor, attributes.Autonomy);
-            var activation = new PersonaActivationV1(personaId, source, PersonaStates.Shadow, revision, descriptor.Revision, digest,
+            var activation = new PersonaActivationV1(recordKey, source, PersonaStates.Shadow, revision, descriptor.Revision, digest,
                 descriptor, settings, attributes, allowance, scope, operations, now, ownerId,
                 now + (descriptor.Id == "operations-warden" ? TimeSpan.FromDays(14)
                     : PersonaDescriptorValidator.ReportPeriod(descriptor.Cadence)), null, null,
                 [.. (existing?.History ?? []), new PersonaActivationEventV1(now, ownerId, "activate", PersonaStates.Shadow,
-                    revision, descriptor.Revision, digest, reason)]) { RoleId = descriptor.Id, Steering = steering };
+                    revision, descriptor.Revision, digest, reason)])
+            {
+                InstanceId = instanceId, Place = place, DisplayName = displayName, Handle = handle,
+                RoleId = descriptor.Id, Steering = steering,
+            };
             _security.ActivatePersonaPrincipal(state.WorkspaceId, activation, ownerId);
             SaveLocked(state with { Activations = Replace(state.Activations, activation) });
-            _security.AppendPersonaAudit(ownerId, "persona.activate", state.WorkspaceId, personaId, new
+            _security.AppendPersonaAudit(ownerId, "persona.activate", state.WorkspaceId, recordKey, new
             {
-                source, state = activation.State, activationRevision = revision, descriptorRevision = descriptor.Revision,
+                instanceId, source, state = activation.State, activationRevision = revision, descriptorRevision = descriptor.Revision,
                 descriptorDigest = digest, attributes, allowance, scope, operations, activation.ShadowUntil, reason, steering,
             });
             return activation;
@@ -469,7 +527,7 @@ public sealed partial class PersonaActivationStore
         }
     }
 
-    /// <summary>Copies a catalogue descriptor into a custom persona of this workspace with its own revision chain.</summary>
+    /// <summary>Copies a catalogue descriptor into a custom Agent role of this workspace with its own revision chain.</summary>
     public PersonaForkV1 Fork(string workspaceId, string personaId, PersonaForkRequest request, HumanPrincipal owner)
     {
         var reason = Reason(request.Reason);
@@ -482,13 +540,13 @@ public sealed partial class PersonaActivationStore
             var basis = _catalogue.Find(personaId);
             if (basis is null)
                 throw state.Forks.Any(fork => fork.Id == personaId)
-                    ? new SecurityOperationException(409, "fork-source-not-catalogue", "Fork a catalogue persona, not a custom one.")
+                    ? new SecurityOperationException(409, "fork-source-not-catalogue", "Choose a catalogue Agent role to fork.")
                     : PersonaNotFound(personaId);
             var id = request.Id?.Trim() ?? "";
             if (id.Length > 64 || !PersonaDescriptorValidator.Slug().IsMatch(id))
-                throw new SecurityOperationException(400, "invalid-fork", "A custom persona id is a lowercase slug of at most 64 characters.");
+                throw new SecurityOperationException(400, "invalid-fork", "A custom Agent role ID is a lowercase slug of at most 64 characters.");
             if (_catalogue.Find(id) is not null || state.Forks.Any(fork => fork.Id == id))
-                throw new SecurityOperationException(409, "persona-exists", $"A persona with id '{id}' already exists.");
+                throw new SecurityOperationException(409, "persona-exists", $"An Agent role with ID '{id}' already exists.");
             var overrides = new PersonaForkOverridesV1(request.Title, request.Charter, request.Attributes, request.Budget, request.Scope);
             var now = Now;
             var revision = ForkRevision(now, 1);
@@ -518,6 +576,8 @@ public sealed partial class PersonaActivationStore
         lock (_gate)
         {
             var state = StateLocked(Workspace(workspaceId));
+            var activation = ActivationOf(state, personaId);
+            personaId = activation?.RoleId ?? personaId;
             if (personaId == SteeringPolicy.Id && !HasSteeringIdFork(state)) throw SteeringReactivationRequired();
             var now = Now;
             var fork = state.Forks.FirstOrDefault(candidate => candidate.Id == personaId);
@@ -525,7 +585,6 @@ public sealed partial class PersonaActivationStore
             var basis = fork is null ? catalogueEntry! : _catalogue.Find(fork.ForkOf)
                 ?? throw new SecurityOperationException(409, "catalogue-entry-missing",
                     $"The catalogue no longer has '{fork.ForkOf}', so there is no revision to adopt.");
-            var activation = ActivationOf(state, personaId);
             var live = activation is not null && activation.State is not (PersonaStates.Inactive or PersonaStates.Retired);
 
             PersonaDescriptorV1 descriptor;
@@ -533,15 +592,23 @@ public sealed partial class PersonaActivationStore
             var forks = state.Forks;
             if (fork is not null)
             {
-                if (fork.Revisions[^1].BasedOnDigest == basis.Digest) throw AlreadyCurrent();
-                var revision = ForkRevision(now, fork.Revisions.Count + 1);
-                descriptor = ForkDescriptor(basis.Descriptor, fork.Id, revision, fork.Overrides, "adopt-conflict");
-                digest = PersonaDescriptorDigest.Compute(descriptor);
-                forks = [.. state.Forks.Where(candidate => candidate.Id != fork.Id), fork with
+                var latest = fork.Revisions[^1];
+                if (latest.BasedOnDigest == basis.Digest)
                 {
-                    Revisions = [.. fork.Revisions, new PersonaForkRevisionV1(revision, digest, basis.Descriptor.Revision,
-                        basis.Digest, descriptor, now, owner.User.Id, reason)],
-                }];
+                    if (!live || activation!.DescriptorDigest == latest.Digest) throw AlreadyCurrent();
+                    (descriptor, digest) = (latest.Descriptor, latest.Digest);
+                }
+                else
+                {
+                    var revision = ForkRevision(now, fork.Revisions.Count + 1);
+                    descriptor = ForkDescriptor(basis.Descriptor, fork.Id, revision, fork.Overrides, "adopt-conflict");
+                    digest = PersonaDescriptorDigest.Compute(descriptor);
+                    forks = [.. state.Forks.Where(candidate => candidate.Id != fork.Id), fork with
+                    {
+                        Revisions = [.. fork.Revisions, new PersonaForkRevisionV1(revision, digest, basis.Descriptor.Revision,
+                            basis.Digest, descriptor, now, owner.User.Id, reason)],
+                    }];
+                }
             }
             else
             {
@@ -552,21 +619,29 @@ public sealed partial class PersonaActivationStore
             var activations = state.Activations;
             if (live)
             {
-                var (attributes, allowance, scope) = Effective(descriptor, activation!.Settings, "adopt-conflict");
-                ValidatePool(state, personaId, allowance);
+                var place = activation!.Place!;
+                ValidatePlacement(state, descriptor, place, activation.InstanceId);
+                var settings = activation.Settings;
+                if (place.Kind == PersonaPlaces.Project)
+                    settings = settings with { Scope = BindProject(descriptor, settings.Scope is { } saved
+                        ? saved with { Projects = null } : null, place.Id, _findProject(place.Id)?.DisplayName) };
+                var (attributes, allowance, scope) = Effective(descriptor, settings, "adopt-conflict");
+                if (place.Kind == PersonaPlaces.Project)
+                    scope = scope with { Projects = [place.Id] };
+                ValidatePool(state, activation.PersonaId, allowance);
                 _security.ConsumePersonaActivationStepUp(owner);
                 var activationRevision = activation.ActivationRevision + 1;
                 activations = Replace(activations, activation with
                 {
                     ActivationRevision = activationRevision, DescriptorRevision = descriptor.Revision, DescriptorDigest = digest,
-                    Descriptor = descriptor, Attributes = attributes, Allowance = allowance, Scope = scope,
+                    Descriptor = descriptor, Settings = settings, Attributes = attributes, Allowance = allowance, Scope = scope,
                     Operations = PersonaAutonomy.Grantable(descriptor, attributes.Autonomy),
                     History = [.. activation.History, new PersonaActivationEventV1(now, owner.User.Id, "adopt",
                         Project(activation, now).State, activationRevision, descriptor.Revision, digest, reason)],
                 });
             }
             var next = state with { Activations = activations, Forks = forks };
-            if (live && ActivationOf(next, personaId) is { } updated)
+            if (live && ActivationOf(next, activation!.InstanceId!) is { } updated)
                 _security.ActivatePersonaPrincipal(state.WorkspaceId, updated, owner.User.Id);
             SaveLocked(next);
             _security.AppendPersonaAudit(owner.User.Id, "persona.adopt", state.WorkspaceId, personaId, new
@@ -575,7 +650,7 @@ public sealed partial class PersonaActivationStore
                 descriptorRevision = descriptor.Revision, descriptorDigest = digest, activationUpdated = live, reason,
             });
             return Entry(descriptor, digest, fork is null ? PersonaSources.Catalogue : PersonaSources.Fork, fork?.ForkOf, null,
-                ActivationOf(next, personaId), now);
+                ActivationOf(next, activation?.InstanceId ?? personaId), now);
         }
     }
 
@@ -587,12 +662,17 @@ public sealed partial class PersonaActivationStore
         lock (_gate)
         {
             var state = StateLocked(Workspace(workspaceId));
-            Descriptor(state, personaId);
             var now = Now;
-            var current = ActivationOf(state, personaId) is { } stored ? Project(stored, now) : throw NotActive();
+            var stored = ActivationOf(state, personaId);
+            if (stored is null)
+            {
+                if (!personaId.StartsWith("prs_", StringComparison.Ordinal)) Descriptor(state, personaId);
+                throw NotActive();
+            }
+            var current = Project(stored, now);
             var changed = change(current, now);
             if (changed is null) return current;
-            if (action is "deactivate" or "retire") _security.StopPersonaPrincipal(state.WorkspaceId, personaId, ownerId,
+            if (action is "deactivate" or "retire") _security.StopPersonaPrincipal(state.WorkspaceId, current.InstanceId ?? current.PersonaId, ownerId,
                 action == "retire" ? "persona retired" : "persona deactivated");
             changed = changed with
             {
@@ -622,17 +702,25 @@ public sealed partial class PersonaActivationStore
 
     private (string Source, PersonaDescriptorV1 Descriptor, string Digest) Descriptor(PersonaWorkspaceStateV1 state, string personaId)
     {
-        if (_catalogue.Find(personaId) is { } entry && (personaId != SteeringPolicy.Id || !HasSteeringIdFork(state)))
+        if (Catalogue(state).Find(personaId) is { } entry && (personaId != SteeringPolicy.Id || !HasSteeringIdFork(state)))
             return (PersonaSources.Catalogue, entry.Descriptor, entry.Digest);
         var fork = state.Forks.FirstOrDefault(candidate => candidate.Id == personaId) ?? throw PersonaNotFound(personaId);
         return (PersonaSources.Fork, fork.Revisions[^1].Descriptor, fork.Revisions[^1].Digest);
     }
 
     private static PersonaActivationV1? ActivationOf(PersonaWorkspaceStateV1 state, string personaId)
-        => state.Activations.FirstOrDefault(activation => activation.PersonaId == personaId);
+        => state.Activations.FirstOrDefault(activation => activation.InstanceId == personaId)
+            ?? state.Activations.Where(activation => activation.RoleId == personaId &&
+                    (activation.Place == DefaultPlace(state.WorkspaceId) || activation.Steering is not null))
+                .OrderBy(activation => activation.State == PersonaStates.Retired)
+                .ThenBy(activation => activation.History.FirstOrDefault()?.At ?? activation.ActivatedAt)
+                .ThenBy(activation => activation.InstanceId, StringComparer.Ordinal).FirstOrDefault();
+
+    private PersonaCatalogue Catalogue(PersonaWorkspaceStateV1 state)
+        => state.WorkspaceId == InstallationModelWatch.ScopeId ? _installationCatalogue ?? _catalogue : _catalogue;
 
     private static IReadOnlyList<PersonaActivationV1> Replace(IReadOnlyList<PersonaActivationV1> activations, PersonaActivationV1 next)
-        => [.. activations.Where(activation => activation.PersonaId != next.PersonaId), next];
+        => [.. activations.Where(activation => activation.InstanceId != next.InstanceId), next];
 
     /// <summary>
     /// The attributes, allowance and scope an activation runs: the descriptor
@@ -716,11 +804,18 @@ public sealed partial class PersonaActivationStore
     }
 
     private string Workspace(string workspaceId)
-        => (string.IsNullOrWhiteSpace(workspaceId) ? null : _resolveWorkspace(workspaceId.Trim())) is { } id && SafeId().IsMatch(id)
+        => workspaceId == InstallationModelWatch.ScopeId && _installationCatalogue is not null ? workspaceId
+            : (string.IsNullOrWhiteSpace(workspaceId) ? null : _resolveWorkspace(workspaceId.Trim())) is { } id && SafeId().IsMatch(id)
             ? id
             : throw new SecurityOperationException(404, "workspace-not-found", $"Workspace '{workspaceId}' was not found.");
 
     private PersonaWorkspaceStateV1 StateLocked(string workspaceId)
+    {
+        MigrateLocked();
+        return LoadLocked(workspaceId);
+    }
+
+    private PersonaWorkspaceStateV1 LoadLocked(string workspaceId)
     {
         if (_states.TryGetValue(workspaceId, out var cached)) return cached;
         var empty = new PersonaWorkspaceStateV1(1, workspaceId, [], []);
@@ -743,21 +838,31 @@ public sealed partial class PersonaActivationStore
 
     private void SaveLocked(PersonaWorkspaceStateV1 state)
     {
-        using var change = _security.BeginAuthorityChange();
+        using var change = _security?.BeginAuthorityChange();
         if (PathFor(state.WorkspaceId) is { } path)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(state, Json));
-            File.Move(temp, path, overwrite: true);
+            try
+            {
+                File.WriteAllText(temp, JsonSerializer.Serialize(state, Json));
+                File.Move(temp, path, overwrite: true);
+            }
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
         }
         _states[state.WorkspaceId] = state;
     }
 
-    private string? PathFor(string workspaceId) => _root is null ? null : Path.Combine(_root, workspaceId + ".json");
+    private string? PathFor(string workspaceId) => _root is null ? null
+        : workspaceId == InstallationModelWatch.ScopeId && _installationCatalogue is not null
+            ? Path.Combine(Path.GetDirectoryName(_root)!, workspaceId, workspaceId + ".json")
+            : Path.Combine(_root, workspaceId + ".json");
 
     private static SecurityOperationException PersonaNotFound(string personaId)
-        => new(404, "persona-not-found", $"Persona '{personaId}' is neither in the catalogue nor a custom persona of this workspace.");
+        => new(404, "persona-not-found", $"Agent role '{personaId}' was not found in the catalogue or this workspace.");
 
     private static SecurityOperationException NotActive()
         => new(409, "persona-not-active", "This persona is not activated in this workspace.");

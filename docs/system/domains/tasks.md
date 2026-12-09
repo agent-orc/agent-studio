@@ -2346,10 +2346,49 @@ as `acceptance-rail-run`.
 
 ## Persona catalogue and workspace activation (PT-1)
 
-The persona team ([Dossier](../../persona-team/index.html), AGT-3573, decisions
-PT-D1 and PT-D12) starts with a versioned catalogue and an application-owned
-activation per workspace. Nothing runs yet: principals and grants (PT-2) and
-scheduling (PT-3) read these records.
+An Agent role is a versioned template. A Persona is an instance at one
+installation, workspace or project, with its own principal, allowance and
+history. The [persona team Dossier](../../persona-team/index.html#persona-owner-decisions)
+records the Owner's decisions for PT-14.
+
+- **Instance routes (PT-14).** `GET /api/workspaces/{id}/personas/instances`
+  lists Personas at the workspace and its projects. The parallel collection
+  `/api/personas/installation/instances` lists installation Personas for the
+  Owner. `GET {collection}/{instanceId}` reads the instance by its `prs_*`
+  `instanceId`. Each instance includes `roleId`, `descriptorRevision`,
+  `descriptorDigest`, `place: { kind, id }`, `displayName`, `handle`, the
+  effective settings, state and activation history.
+- **Create and rename.** `POST {collection}` takes `roleId` and `place`, plus
+  optional `displayName`, `handle`, `attributes`, `allowance`, `scope`,
+  `reason` and `steeringConfirmation`. The workspace route takes its own
+  workspace ID or an unarchived project ID in that workspace. The installation
+  route takes `{ "kind": "installation", "id": "installation-model-watch" }`.
+  Create needs Owner authority and fresh step-up, returns 201 in `shadow`,
+  and returns the instance URL in `Location`. Defaults are the short Agent
+  role title and place label, joined by ` · `, and an `@role-place` handle.
+  Automatic handles get a numeric suffix on collision. A role that disallows
+  the kind returns `400 persona-place-not-allowed`. A full place returns
+  `409 persona-place-limit`. Inactive Personas retain their slot and retired
+  Personas free it. `PUT {collection}/{instanceId}/identity` changes the name
+  or handle for the Owner, returns the updated instance, and rejects an
+  installation-wide handle collision with `409 persona-handle-taken`.
+- **Instance lifecycle.** `POST {collection}/{instanceId}/pause`, `/resume`,
+  `/deactivate` and `/retire` take an optional `reason` and return the updated
+  instance. `POST {collection}/{instanceId}/activate` reactivates an inactive
+  Persona at its saved place with fresh step-up and the saved settings as
+  defaults. Steering always requires the current scoped preview. Workspace
+  sheet, attributes, adopt and run-now routes also accept an instance ID.
+- **Migration and compatibility.** The workspace list still returns
+  `personas` (Agent roles and their compatibility activation) and adds an
+  `instances` array. Existing role IDs resolve to the workspace Persona, or
+  to the Persona at Steering's confirmed project. When a role allows several
+  workspace Personas, the earliest non-retired one supplies the alias.
+  The activation store derives each old activation's ID from its workspace and
+  original key, preserving the snapshot, principal, history and occurrence
+  references. Installation state keeps its existing directory. Historical
+  items, reports and receipts retain their `personaId` and expose
+  `instanceId`. The workspace budget returns the existing `personas` map and
+  an `instances` map keyed by instance ID.
 
 - **Descriptor.** `docs/app/schemas/persona.schema.json` (`PersonaDescriptorV1`):
   id, revision (`year.month.sequence`), title, aspect, kind
@@ -2360,8 +2399,10 @@ scheduling (PT-3) read these records.
   triggers, weekly budget, report template and fact floors.
   `AgentStudio.Personas.PersonaDescriptorValidator` mirrors the schema in code
   and adds what a schema cannot state: focus weights sum to 100, A2 and the
-  manager operations belong to managers only.
-- **Catalogue.** The eleven starter descriptors live in
+  manager operations belong to managers only. `places` accepts a non-empty
+  set of `installation`, `workspace` and `project`, defaulting to
+  `["workspace"]`. `maxPerPlace` is a positive integer and defaults to 1.
+- **Catalogue.** The 19 starter Agent role descriptors live in
   `backend/Policies/personas/<id>.persona.json` and are embedded in the
   backend (`PersonaCatalogue`). `revisions.lock.json` beside them records the
   digest of every published revision; `PersonaCatalogueTests` validates every
@@ -2375,7 +2416,7 @@ scheduling (PT-3) read these records.
   the routes below. An activation stores a snapshot of the descriptor it runs,
   so a new catalogue revision changes nothing until the Owner adopts it.
 - **Routes.** `GET /api/workspaces/{id}/personas` lists every catalogue entry
-  and custom persona with its activation (state `shadow`, `active`, `paused`
+  and custom Agent role with its compatibility activation (state `shadow`, `active`, `paused`
   or `inactive`) and `adoptableRevision` when the catalogue has a newer one.
   `POST .../personas/{personaId}/activate` takes optional `attributes`,
   `allowance` and `scope` (narrowing only) and `reason`; it needs an active
