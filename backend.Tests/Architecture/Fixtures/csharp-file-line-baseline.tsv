@@ -7,7 +7,7 @@ backend/Features/Pipeline/BatchGate/BatchGatePilotService.cs	4235
 backend/Features/Pipeline/BuildTestGateRunner.cs	3445
 backend/Features/Pipeline/MergeIntoDevelopRunner.cs	3537
 backend/Features/Projects/ProjectEnvironmentService.cs	2040
-backend/Features/Projects/ProjectSettingsEndpoints.cs	2280
+backend/Features/Projects/ProjectSettingsEndpoints.cs	2276
 backend/Features/Projects/ProjectSettingsService.cs	2167
 backend/Features/Review/AttemptAuthorityService.cs	5337
 backend/Features/Review/ReviewDecisionOrchestrator.cs	9136
