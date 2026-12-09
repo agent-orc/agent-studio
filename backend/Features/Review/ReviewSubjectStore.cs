@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.Persistence;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Canonical, fenced handoff from a completed coding run to completion review.

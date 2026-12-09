@@ -4961,11 +4961,11 @@ public partial class GitService : IApiBudgetedCache
     public string? GetRootCommit(string repoRoot, string commitSha)
     {
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)
-            || !AgentStudio.Pipeline.ReviewSubjectStore.IsValidResultSha(commitSha)) return null;
+            || !AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(commitSha)) return null;
         var (output, _, code) = RunGitArgs(repoRoot, "rev-list", "--max-parents=0", commitSha);
         if (code != 0) return null;
         var roots = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-        return roots.Length == 1 && AgentStudio.Pipeline.ReviewSubjectStore.IsValidResultSha(roots[0]) ? roots[0] : null;
+        return roots.Length == 1 && AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(roots[0]) ? roots[0] : null;
     }
 
     /// <summary>

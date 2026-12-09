@@ -296,7 +296,7 @@ public class TaskStateMachine
         {
             try
             {
-                AgentStudio.Pipeline.ReviewSubjectStore.InvalidateForNewAttempt(recheck.FolderPath);
+                AgentStudio.Review.ReviewSubjectStore.InvalidateForNewAttempt(recheck.FolderPath);
             }
             catch (Exception ex)
             {
@@ -1014,7 +1014,7 @@ public class TaskStateMachine
         if (card.SessionChain.Count > 0) return "task.json sessionChain";
         var pickupLock = Path.Combine(card.FolderPath, AgentStudio.Runner.PickupLockFile.LockFileName);
         if (File.Exists(pickupLock)) return Path.GetRelativePath(card.FolderPath, pickupLock);
-        var reviewSubject = AgentStudio.Pipeline.ReviewSubjectStore.PathFor(card.FolderPath);
+        var reviewSubject = AgentStudio.Review.ReviewSubjectStore.PathFor(card.FolderPath);
         if (File.Exists(reviewSubject)) return Path.GetRelativePath(card.FolderPath, reviewSubject);
         if (AgentStudio.Pipeline.BatchGateOwnershipStore.Read(card.FolderPath) is not null)
             return "batch gate ownership";

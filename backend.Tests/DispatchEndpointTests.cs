@@ -731,7 +731,7 @@ public sealed class DispatchEndpointTests : IDisposable
         // also cover prompt writes that do not publish a task mutation event.
         service.PathChanged(Path.Combine(ready.Card.FolderPath, "prompt.md"));
         Assert.Equal("sample", Assert.Single(service.CollectRefreshCards(now.AddMinutes(4), out _)).Card.Id);
-        service.PathChanged(AgentStudio.Pipeline.ReviewSubjectStore.PathFor(archived));
+        service.PathChanged(AgentStudio.Review.ReviewSubjectStore.PathFor(archived));
         Assert.Equal("archived", Assert.Single(service.CollectRefreshCards(now.AddMinutes(4), out _)).Card.Id);
         service.PathChanged(Path.Combine(archived, "logs", "cli-output.log"));
         Assert.Empty(service.CollectRefreshCards(now.AddMinutes(4), out _));
@@ -767,9 +767,9 @@ public sealed class DispatchEndpointTests : IDisposable
         cache.PublishCore(moved, original.FolderPath);
         service.PathChanged(Path.Combine(original.FolderPath, "prompt.md"));
         service.PathChanged(Path.Combine(Watch, TaskStates.Ready, "absent", "prompt.md"));
-        service.PathChanged(Path.Combine(Path.GetPathRoot(Watch)!, AgentStudio.Pipeline.ReviewSubjectStore.FileName));
+        service.PathChanged(Path.Combine(Path.GetPathRoot(Watch)!, AgentStudio.Review.ReviewSubjectStore.FileName));
         Assert.Empty(service.CollectRefreshCards(now, out _));
-        service.PathChanged(AgentStudio.Pipeline.ReviewSubjectStore.PathFor(moved.FolderPath));
+        service.PathChanged(AgentStudio.Review.ReviewSubjectStore.PathFor(moved.FolderPath));
         Assert.Equal(moved.FolderPath, Assert.Single(service.CollectRefreshCards(now, out _)).Card.FolderPath);
     }
 

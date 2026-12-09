@@ -999,14 +999,14 @@ public sealed class TaskTransitionService
                         $"Completed run {run.AttemptId} has an immutable result envelope, so requeue is forbidden, but review recovery failed: {review.Status} {review.Message}");
                 }
 
-                var existing = AgentStudio.Pipeline.ReviewSubjectStore.Read(info.FolderPath);
+                var existing = AgentStudio.Review.ReviewSubjectStore.Read(info.FolderPath);
                 if (existing is null
                     || !string.Equals(existing.ResultSha, run.ResultSha, StringComparison.OrdinalIgnoreCase)
                     || !string.Equals(existing.ImmutableResultRef, envelope.ImmutableRemoteRef, StringComparison.Ordinal))
                 {
-                    AgentStudio.Pipeline.ReviewSubjectStore.Write(
+                    AgentStudio.Review.ReviewSubjectStore.Write(
                         info.FolderPath,
-                        new AgentStudio.Pipeline.ReviewSubjectRecord
+                        new AgentStudio.Review.ReviewSubjectRecord
                         {
                             TaskKey = taskKey,
                             RunAttemptId = run.AttemptId,
@@ -1837,7 +1837,7 @@ public sealed class TaskTransitionService
         // the lost RunAttempt, so the content gaps would only be symptoms.
         // Name the cause instead.
         if (acceptanceLineage is
-            { Admission: AcceptanceLineageAdmission.Refuse, Check: AgentStudio.Pipeline.ReviewSubjectAttemptCheck.NoCurrentRunAttempt })
+            { Admission: AcceptanceLineageAdmission.Refuse, Check: AgentStudio.Review.ReviewSubjectAttemptCheck.NoCurrentRunAttempt })
             return Refuse(CompletionAdmissionStages.Lineage,
                 new MoveJobOutcome(MoveJobStatus.IntegrationFailed, acceptanceLineage.Message, info.FolderPath));
         if (targetState == TaskStates.Completed && fromState != TaskStates.Completed)
@@ -2025,7 +2025,7 @@ public sealed class TaskTransitionService
     {
         var reviewSubject = TaskIntegrationStatusService.CurrentReviewSubject(reviewed);
         if (reviewSubject is null || _attemptAuthority is null) return null;
-        var check = AgentStudio.Pipeline.ReviewSubjectStore.CheckCurrentAttempt(
+        var check = AgentStudio.Review.ReviewSubjectStore.CheckCurrentAttempt(
             reviewed.FolderPath,
             reviewSubject,
             _attemptAuthority,
@@ -2297,7 +2297,7 @@ public sealed class TaskTransitionService
         try
         {
             var status = _integrationStatus?.BuildLookup([card]).GetValueOrDefault(card.TaskKey);
-            var subject = AgentStudio.Pipeline.ReviewSubjectStore.Read(card.FolderPath);
+            var subject = AgentStudio.Review.ReviewSubjectStore.Read(card.FolderPath);
             var path = Path.Combine(card.WatchPath, ".audit", "archive-overrides.jsonl");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var row = new
@@ -2469,7 +2469,7 @@ public sealed class TaskTransitionService
         AcceptanceLineageDecision lineage,
         TaskIntegrationStatus? integration)
     {
-        var subject = AgentStudio.Pipeline.ReviewSubjectStore.Read(accepted.FolderPath);
+        var subject = AgentStudio.Review.ReviewSubjectStore.Read(accepted.FolderPath);
         var commits = (accepted.Commits ?? [])
             .Where(TaskCommitSupersession.IsEffectiveDelivery)
             .Select(commit => commit.Sha)

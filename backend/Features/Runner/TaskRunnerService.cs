@@ -1127,7 +1127,7 @@ public class TaskRunnerService : BackgroundService
         if (string.IsNullOrWhiteSpace(taskKey)) return null;
         return ReviewFixRoundBase.ForOperatorContinue(
             ReviewFixRoundBase.LatestSettledReview(_attemptAuthority.GetTaskProjection(taskKey)),
-            AgentStudio.Pipeline.ReviewSubjectStore.Read(info.FolderPath),
+            AgentStudio.Review.ReviewSubjectStore.Read(info.FolderPath),
             ContinuationBaseStore.Read(info.FolderPath),
             _time.GetUtcNow().UtcDateTime);
     }
@@ -1169,7 +1169,7 @@ public class TaskRunnerService : BackgroundService
         }
         var decision = ContinueRoundBasePolicy.Decide(
             baseRef,
-            ContinueRoundBasePolicy.Collect(projection, AgentStudio.Pipeline.ReviewSubjectStore.Read(info.FolderPath),
+            ContinueRoundBasePolicy.Collect(projection, AgentStudio.Review.ReviewSubjectStore.Read(info.FolderPath),
                 existingBase),
             existingBase,
             startsFromClaim: startsFromClaim,

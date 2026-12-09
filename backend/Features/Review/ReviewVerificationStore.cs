@@ -1,7 +1,7 @@
 using System.Text.Json;
 using AgentStudio.Persistence;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.Review;
 
 /// <summary>
 /// Classes of the Remote Review build/test aspect, mirrored from
