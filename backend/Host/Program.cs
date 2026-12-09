@@ -75,12 +75,7 @@ if (args is [AgentStudio.Security.BreakGlassWindowCommand.RecordFlag, .. var bre
     return;
 }
 
-// AGT-3574: restore, decrypt and key creation for installation backups, without starting the host.
-if (args is [AgentStudio.Management.StudioBackupCommand.Flag, .. var backupArgs])
-{
-    Environment.ExitCode = AgentStudio.Management.StudioBackupCommand.Run(backupArgs, Console.Out, Console.Error);
-    return;
-}
+if (HostStartupConfiguration.TryRunBackupOrRootKeyCommand(args)) return;
 
 if (args is [AgentStudio.Pipeline.BatchGateInstanceInspection.Command, .. var inspectionArgs])
 {
@@ -480,7 +475,7 @@ if (!underTestHost)
 
 builder.Services.AddSingleton<ClientIdentityStore>();
 builder.Services.AddSingleton<AccessSecurityStore>();
-builder.Services.AddControlPlaneAudit();
+builder.Services.AddControlPlaneAudit().AddWorkloadIdentity();
 builder.Services.AddOperatorKillSwitch();
 builder.Services.AddSecurityPosture();
 builder.Services.AddBreakGlassWindows();
@@ -2072,6 +2067,7 @@ if (builder.Environment.IsEnvironment("Test"))
 // Fail before accepting work if the installed mandatory rule catalogue is incomplete.
 _ = PromptRuleCatalogue.Default;
 var app = builder.Build();
+using var rootKeyLease = HostStartupConfiguration.AcquireRootKeyLease(app.Configuration, connectorProfile);
 // Test-host overrides and deployment configuration are final only after Build().
 // Reject a mistyped public-edge setting before the host accepts requests.
 _ = SecurityProfiles.PublicCloudflareEdgeEnabled(app.Configuration);
@@ -2265,7 +2261,7 @@ if (SecurityProfiles.IsLocal(app.Configuration)) app.UseCors();
 // credential. Local development retains the legacy attribution middleware.
 app.UseOperatorListener();
 app.UseAccessSecurity();
-app.UseMiddleware<AgentStudio.Diagnostics.ArtifactRequestLimitMiddleware>();
+app.UseMiddleware<ArtifactRequestLimitMiddleware>();
 
 // The local profile's X-Client-Id registration boundary rejects mutations from
 // unregistered identities and stamps lastSeenAt on known ones. This is local

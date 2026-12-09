@@ -859,6 +859,8 @@ public class AspectRunnerTests : IDisposable
     [InlineData("[[ASPECT_VERDICT:status=concerns;summary=needs work]]", AspectStatus.Concerns, "needs work")]
     [InlineData("[[ASPECT_VERDICT: status=block; summary=must fix]]", AspectStatus.Block, "must fix")]
     [InlineData("[[ASPECT_VERDICT: SUMMARY=order-flip; STATUS=pass]]", AspectStatus.Pass, "order-flip")]
+    [InlineData("[[ASPECT_VERDICT: status=**'ConCerN'**; summary=needs work]]", AspectStatus.Concerns, "needs work")]
+    [InlineData("[[ASPECT_VERDICT: status=pass, classification=none, summary=Board filtering, sorting and paging.]]", AspectStatus.Pass, "Board filtering, sorting and paging.")]
     public void AspectVerdictParsing_AcceptsCommonShapes(string input, AspectStatus expectedStatus, string expectedSummary)
     {
         var parsed = AspectVerdictParsing.ParseVerdict(input);
@@ -871,6 +873,7 @@ public class AspectRunnerTests : IDisposable
     [InlineData("")]
     [InlineData("no sentinel here")]
     [InlineData("[[ASPECT_VERDICT: status=mystery; summary=x]]")]
+    [InlineData("[[ASPECT_VERDICT: status=<pass|concerns|block>; summary=<one short sentence>]]")]
     public void AspectVerdictParsing_RejectsUnparseable(string input)
     {
         Assert.Null(AspectVerdictParsing.ParseVerdict(input));
