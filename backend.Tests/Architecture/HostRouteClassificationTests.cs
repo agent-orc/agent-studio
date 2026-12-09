@@ -30,6 +30,7 @@ public sealed class HostRouteClassificationTests : IDisposable
     [
         "runner/TaskServerClient.cs",
         "runner/TaskServerClient.ModelInvocations.cs",
+        "runner/TaskServerClient.Persona.cs",
         "runner/TaskServerAuthorCheckClient.cs",
         "runner/PostMergeHostScheduler.cs",
         "runner/PostMergeRunCommand.cs",
