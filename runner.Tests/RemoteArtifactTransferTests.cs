@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+using ArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 using Xunit;
 using System.Net;
 using System.Text;

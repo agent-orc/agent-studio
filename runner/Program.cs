@@ -106,15 +106,6 @@ if (args is ["work-container", ..])
 if (args is ["zone-policy", ..])
     return await ZonePolicyCommand.RunAsync(args[1..], Console.Out, Console.Error, CancellationToken.None);
 
-// The scheduled runs below parse their own options. They share the host's App tokens
-// when their unit names its state directory, and read the folder of RUNNER_ROLE
-// (coding, the default role, when unset).
-if (Environment.GetEnvironmentVariable("RUNNER_STATE_DIR") is { Length: > 0 } scheduledStateDir)
-    RepositoryCredentialRouting.Configure(scheduledStateDir,
-        Environment.GetEnvironmentVariable("RUNNER_ROLE") is { Length: > 0 } scheduledRole
-            ? scheduledRole.Trim().ToLowerInvariant()
-            : "coding");
-
 // AGT-3074: scheduled release-category coverage run, started by agent-coverage-run.timer.
 if (args is ["coverage-run", ..])
 {
@@ -206,7 +197,6 @@ if (args is ["--repository-admin"])
 }
 
 var (options, taskKey, once, help) = RunnerOptions.Parse(args);
-RepositoryCredentialRouting.Configure(options.StateDir, options.Role);
 
 void Log(string message) => Console.Error.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] [agent-host] {message}");
 
@@ -424,6 +414,10 @@ try
     if (daemonMode && options.Role is ("coding" or "review"))
         ModelAcceptanceProbeProcess.SweepAbandoned(options.Role, Log);
     await client.EnsureCompatibleAsync(shutdown.Token);
+    options.EnrolledRepositoryIdentity = client.UsesEnrolledRepositoryIdentity;
+    RepositoryCredentialRouting.Configure(options.StateDir, options.Role, options.EnrolledRepositoryIdentity);
+    if (options.Role == "review" && !options.EnrolledRepositoryIdentity)
+        _ = ReviewRepositoryCredentials.Load(options.ReviewGitCredentialsFile);
     // The host polls for device-login commands independently of task slots.
     // Only coding and review service identities own provider CLI homes.
     var deviceLoginPoll = daemonMode && options.Role is ("coding" or "review")
@@ -442,10 +436,8 @@ try
     }
     // The role's token files belong to this process alone: a second process with
     // the same role on this state folder would replace them (1 November 2026).
-    using var repositoryCredentialOwnership = daemonMode
-        ? RepositoryCredentialOwnership.Claim(options.StateDir, options.Role, options.RunnerId)
-        : null;
-    if (daemonMode)
+    using var repositoryCredentialOwnership = ClaimRepositoryCredentials();
+    if (repositoryCredentialOwnership is not null)
     {
         var repositoryCredentials = new RepositoryCredentialSync(options, client, Log);
         RepositoryCredentialRouting.Attach(repositoryCredentials);
@@ -457,7 +449,7 @@ try
         {
             Log("repository-credentials first sync timed out; the background sync keeps trying");
         }
-        _ = repositoryCredentials.PollAsync(shutdown.Token);
+        if (daemonMode) _ = repositoryCredentials.PollAsync(shutdown.Token);
     }
     if (options.Role == "post")
     {
@@ -507,6 +499,17 @@ try
     var exitCode = await new RemoteTaskRunner(options, client, Log).RunAsync(taskKey!, shutdown.Token);
     Log($"done, exit code {exitCode}");
     return exitCode;
+
+    RepositoryCredentialOwnership? ClaimRepositoryCredentials()
+    {
+        if (options.Role == "post" || !daemonMode && !options.EnrolledRepositoryIdentity) return null;
+        try { return RepositoryCredentialOwnership.Claim(options.StateDir, options.Role, options.RunnerId); }
+        catch (RepositoryCredentialCollisionException) when (!daemonMode)
+        {
+            // A daemon owns renewal. A one-shot run can read the same role store.
+            return null;
+        }
+    }
 }
 
 catch (OperationCanceledException)
@@ -592,7 +595,8 @@ static void PrintUsage()
           --workdir <path>        Checkout + results dir      (RUNNER_WORKDIR)
           --review-workdir <path> Disposable review root      (RUNNER_REVIEW_WORKDIR)
           --state-dir <path>      Durable slot/process state  (RUNNER_STATE_DIR)
-          RUNNER_CLAIM_MAX_LOAD_PER_CORE                      Load/core threshold (default 1.5)
+          RUNNER_CLAIM_MAX_LOAD_PER_CORE                      Bootstrap load/core threshold (default 1.5);
+                                                              a central value in Studio wins
           RUNNER_LOAD_GATE_SUSTAINED_SECONDS                  High-load window (default 120)
           --cli-type <type>       Default provider            (RUNNER_CLI_TYPE, claude|codex)
           --claude-cli <bin>      Claude card binary           (RUNNER_CLAUDE_CLI_BIN)

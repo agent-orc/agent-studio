@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using AgentStudio.Diagnostics;
+using AgentStudio.Shared;
 
 namespace AgentStudio.Pipeline;
 
@@ -17,7 +19,7 @@ namespace AgentStudio.Pipeline;
 /// to write are logged and swallowed - the persistence is observability,
 /// not a state-machine input.
 /// </summary>
-public sealed class PipelineExecutionLog
+public sealed class PipelineExecutionLog : IBoundedCacheOwner
 {
     private readonly ITokenPricing _pricing;
     public const string FileName = "pipeline-execution.json";
@@ -50,19 +52,37 @@ public sealed class PipelineExecutionLog
     // Read while an unchanged one is served without a ReadAllText + parse +
     // normalize. The normalized record is pure given the file bytes, so caching
     // it is safe for every consumer.
-    private readonly ConcurrentDictionary<string, ReadCacheEntry> _readCache =
-        new(StringComparer.OrdinalIgnoreCase);
+    // AGT-4799: bounded by estimated bytes with least recently used eviction;
+    // an evicted record is read from its file again on the next Read.
+    private readonly ByteBudgetLruCache<ReadCacheEntry> _readCache;
     private readonly AsyncLocal<AttemptFence?> _attemptFence = new();
 
     private readonly PipelineStepRecordedRelay? _stepRecorded;
 
+    /// <summary>Default estimated-byte budget of the read cache (AGT-4799).</summary>
+    public const long DefaultReadCacheBytes = 64L * 1024 * 1024;
+
+    /// <summary>Estimated object overhead of one parsed record beyond its text.</summary>
+    private const long ReadCacheEntryOverheadBytes = 512;
+
     public PipelineExecutionLog(ITokenPricing pricing, ILogger<PipelineExecutionLog> logger,
-        PipelineStepRecordedRelay? stepRecorded = null)
+        PipelineStepRecordedRelay? stepRecorded = null, long readCacheBytes = DefaultReadCacheBytes)
     {
         _pricing = pricing;
         _logger = logger;
         _stepRecorded = stepRecorded;
+        _readCache = new ByteBudgetLruCache<ReadCacheEntry>(readCacheBytes, StringComparer.OrdinalIgnoreCase);
     }
+
+    public IEnumerable<BoundedCacheReading> BoundedCaches()
+    {
+        var (entries, bytes) = _readCache.Usage();
+        yield return new BoundedCacheReading(nameof(PipelineExecutionLog), "records", entries, bytes,
+            _readCache.BudgetBytes, null, "<job folder>/" + FileName);
+    }
+
+    /// <summary>Counters of the read cache, for tests.</summary>
+    internal ByteBudgetLruCacheStatistics ReadCacheStatistics() => _readCache.Statistics();
 
     /// <summary>
     /// Start a new pipeline run record in the job folder. Overwrites any
@@ -438,33 +458,18 @@ public sealed class PipelineExecutionLog
         }
 
         var key = NormalizeKey(jobFolderPath);
-        if (_readCache.TryGetValue(key, out var cached)
-            && cached.MtimeTicks == mtimeTicks
-            && cached.Length == length)
+        if (_readCache.TryGet(key, cached => cached.MtimeTicks == mtimeTicks && cached.Length == length,
+                out var hit))
         {
-            return cached.Record;
+            return hit.Record;
         }
 
         var record = TryRead(jobFolderPath);
         var normalized = record is null ? null : NormalizeCompletedRecord(record);
-        _readCache[key] = new ReadCacheEntry(mtimeTicks, length, normalized);
+        // Strings dominate a record; UTF-16 doubles the (indented) UTF-8 text.
+        _readCache.Set(key, new ReadCacheEntry(mtimeTicks, length, normalized),
+            2 * length + ReadCacheEntryOverheadBytes);
         return normalized;
-    }
-
-    public PipelineExecutionRecord? ReadForMigration(string jobFolderPath) => TryRead(jobFolderPath);
-
-    /// <summary>
-    /// Atomically replaces a record produced by a versioned telemetry repair.
-    /// This is not a pipeline transition and deliberately bypasses attempt
-    /// fencing while retaining the log's lock and write/cache ownership.
-    /// </summary>
-    public bool ReplaceForMigration(string jobFolderPath, PipelineExecutionRecord record)
-    {
-        var lockObj = _locks.GetOrAdd(NormalizeKey(jobFolderPath), _ => new object());
-        lock (lockObj)
-        {
-            return WriteAtomic(jobFolderPath, record);
-        }
     }
 
     /// <summary>
@@ -610,7 +615,7 @@ public sealed class PipelineExecutionLog
             {
                 if (File.Exists(tmp)) File.Delete(tmp);
             }
-            _readCache.TryRemove(NormalizeKey(jobFolderPath), out _);
+            _readCache.Remove(NormalizeKey(jobFolderPath));
             return true;
         }
         catch (Exception ex)

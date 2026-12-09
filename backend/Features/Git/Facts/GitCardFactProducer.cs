@@ -143,7 +143,7 @@ internal sealed class GitCardFactProducer
     /// </summary>
     internal void Register(string project, string watchPath, string repositoryPath, Action requestPass)
     {
-        var repo = new RepoFacts(project, watchPath, repositoryPath);
+        var repo = new RepoFacts(project, watchPath, repositoryPath, NewCatalog(project));
         _repos[project] = repo;
         _reachability.Track(repositoryPath);
         _reader.Register(watchPath, project, work =>
@@ -151,6 +151,31 @@ internal sealed class GitCardFactProducer
             if (repo.Enqueue(work)) requestPass();
         });
         EnableCommitGraph(repositoryPath);
+    }
+
+    /// <summary>
+    /// A catalog that reads a commit or range it evicted back from the store
+    /// (AGT-4799). A failed read answers unknown, as before the store existed:
+    /// the read asks the producer, which reads Git.
+    /// </summary>
+    private GitRepositoryFactCatalog NewCatalog(string project)
+    {
+        if (_store is null) return new GitRepositoryFactCatalog();
+        var store = _store;
+        return new GitRepositoryFactCatalog(
+            sha => StoreRead(() => store.ReadCommit(project, sha), project),
+            key => StoreRead(() => store.ReadRange(project, key), project));
+    }
+
+    private T? StoreRead<T>(Func<T?> read, string project) where T : class
+    {
+        try { return read(); }
+        catch (Exception ex) when (ex is DbException or IOException or UnauthorizedAccessException
+                                       or InvalidOperationException or JsonException)
+        {
+            _logger.LogWarning(ex, "git-card-facts-store-read-failed repository={Repository}", project);
+            return null;
+        }
     }
 
     internal void Forget(string project)
@@ -927,7 +952,8 @@ internal sealed class GitCardFactProducer
     private sealed record PromotionFacts(string? ReleaseHead, string IntegrationHead, string? MergeBase,
         List<GitFileChange> Files);
 
-    private sealed class RepoFacts(string project, string watchPath, string repositoryPath)
+    private sealed class RepoFacts(string project, string watchPath, string repositoryPath,
+        GitRepositoryFactCatalog catalog)
     {
         private readonly object _queueGate = new();
         private readonly List<GitFactWork> _queue = [];
@@ -939,7 +965,7 @@ internal sealed class GitCardFactProducer
         public string WatchPath { get; } = watchPath;
         public string RepositoryPath { get; } = repositoryPath;
         public string Root { get; set; } = repositoryPath;
-        public GitRepositoryFactCatalog Catalog { get; } = new();
+        public GitRepositoryFactCatalog Catalog { get; } = catalog;
         public Dictionary<string, List<string>> RunCommits { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, MergeIndex> Merges { get; } = new(StringComparer.Ordinal);
         public HashSet<string>? TrailerTips { get; set; }

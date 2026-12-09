@@ -5,6 +5,8 @@
   "summary": "Decision dossier for a central, browser-independent Operations Server that exposes host and developer-seat operations to multiple frontend backends while the Task Server remains the durable authority for tasks, runs, reviews, orchestration state, and workspaces. It reconciles the loopback Connector boundary with one-box Docker and distributed deployments, compares four architecture alternatives, recommends a new service plus outbound Operations Agents, and records the staged effect on AGT-2736 and dependent work.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
@@ -162,5 +164,11 @@
     }
   },
   "editedBy": "Operator",
-  "statusReason": "The Operations Server foundation is built and documented (AGT-2907, AGT-3377, ADR-0076, docs/system/contracts/operations-backchannel.md); the separate-service programme and the one-box Docker standard (D2) are replaced by the one-application decision and the k3s platform AGT-W3479 (2026-12-06, AGT-4757)"
+  "statusReason": "The Operations Server foundation is built and documented (AGT-2907, AGT-3377, ADR-0076, docs/system/contracts/operations-backchannel.md); the separate-service programme and the one-box Docker standard (D2) are replaced by the one-application decision and the k3s platform AGT-W3479 (2026-12-06, AGT-4757)",
+  "tags": [
+    "execution-and-runner",
+    "architecture",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

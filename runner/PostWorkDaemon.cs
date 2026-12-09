@@ -388,6 +388,12 @@ public static class PostWorkContainerCommand
             .. (lease.PhysicalGrant?.Limits is null ? Array.Empty<string>() : ["--memory-swap", memory]),
             "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m",
             "--mount", $"type=bind,src={workDirectory},dst=/work",
+            "--env", "GIT_ALLOW_PROTOCOL=file",
+            "--env", "GIT_CONFIG_NOSYSTEM=1",
+            "--env", "GIT_CONFIG_GLOBAL=/dev/null",
+            "--env", "GIT_CONFIG_COUNT=0",
+            "--env", "GIT_CONFIG_PARAMETERS=",
+            "--env", "GIT_TERMINAL_PROMPT=0",
             "--workdir", "/work",
             image, step.FileName, .. step.Arguments,
         ];
@@ -463,7 +469,7 @@ public sealed class ProcessPostWorkStepExecutor(Action<string> log) : IPostWorkS
     public async Task<PostWorkStepEvidence> RunAsync(
         PostWorkLease lease, PostWorkStep step, string workDirectory, CancellationToken ct)
         => (await PostWorkProcess.RunAsync(step.FileName, step.Arguments, workDirectory,
-            TimeSpan.FromSeconds(step.TimeoutSeconds), ct)).ToEvidence(step.StepId);
+            TimeSpan.FromSeconds(step.TimeoutSeconds), ct, localGitOnly: true)).ToEvidence(step.StepId);
 
     public Task<bool> CleanupAsync(PostWorkLease lease, string workDirectory, CancellationToken ct)
         => Task.FromResult(PostWorkProcess.TryDeleteDirectory(workDirectory, log));
@@ -481,7 +487,8 @@ internal static class PostWorkProcess
 {
     public static async Task<PostWorkProcessResult> RunAsync(
         string fileName, IEnumerable<string> arguments, string workDirectory, TimeSpan timeout,
-        CancellationToken ct, Func<Task>? onTimeout = null, bool includeStandardError = true)
+        CancellationToken ct, Func<Task>? onTimeout = null, bool includeStandardError = true,
+        bool localGitOnly = false)
     {
         var start = new ProcessStartInfo(fileName)
         {
@@ -491,6 +498,12 @@ internal static class PostWorkProcess
             RedirectStandardError = true,
             CreateNoWindow = true,
         };
+        if (localGitOnly)
+        {
+            WorkerEdgeCredentialBoundary.RemoveFrom(start.Environment);
+            WorkerEdgeCredentialBoundary.RemovePersonaDeploymentCredentials(start.Environment);
+            RepositoryCredentialRouting.ApplyScoped(start.Environment, config: null, localOnly: true);
+        }
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         var watch = Stopwatch.StartNew();
         Process process;

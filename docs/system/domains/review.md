@@ -80,7 +80,10 @@ Machine-bound tests follow the declared suite's filter.
 A successful VSTest command that explicitly reports no match records
 `EmptyTestSelection` as not applicable. The verdict includes the full filter
 even when VSTest abbreviates it in the console. A silent exit still needs a
-report. Required classes still need completed case receipts.
+report. Required classes still need completed case receipts. The review
+projection's build-tests result reads such a step as neither failed nor
+passed: the other build-tests verdicts decide, and a review whose only
+build-tests verdict is an empty selection stays `not-proven` (AGT-4808).
 
 ## Documentation-only coding deliveries (AGT-4771)
 
@@ -286,8 +289,10 @@ global reuse proof; its merge measurements still have to agree on their own
 target and tree. Duplicate measurements and mismatched heads, trees or target
 SHAs remain infrastructure evidence failures.
 
-ReviewInfra successors execute deterministic verification again and bypass
-stored baseline results from their failed chain. Cached dependency preparation
+ReviewInfra successors bypass stored baseline results from their failed
+chain. Since AGT-4753, any review reuses green verification receipts of an
+identical command on an identical tree, toolchain and check definition (see
+[Verification receipts](../contracts/review-plane.md#verification-receipts-agt-4753)). Cached dependency preparation
 keeps its existing invalidation rules. Report replays and reattachment of the
 same live attempt retain their fencing and idempotency contract.
 
@@ -320,6 +325,10 @@ an automatic preparation round whose prompt names the full immutable result
 ref and exact plan commit. Git and workspace preparation remain platform-owned;
 the run resolves content conflicts and submits the prepared delivery. The skew
 attempt runs no review commands and spends no review infrastructure retry.
+Settlement keeps the `DeliveryPredatesReviewPlan` outcome and the worker's
+missing-file message even if the frozen plan contains required tests. Those
+tests run when the prepared delivery reaches review. The established required
+test evidence checks still apply to that review.
 A shell exit 127 with no such Git-tree skew remains
 `ReviewInfra/ToolUnavailable` when the host lacks the declared binary. A delivery
 that contains the file runs its plan as before.
@@ -1586,11 +1595,10 @@ budget.
   subject re-proves that repository's read key on the next advertisement
   instead of reporting a `repository-access` failure, so a bad token pauses
   only that repository, not the executor for every project.
-- **Executor profile.** `RUNNER_REVIEW_GIT_CREDENTIALS_FILE` holds one
-  read-only, repository-scoped `https://` credential per line
-  (`runner/ReviewRepositoryCredentials.cs`). The review daemon registers and
-  advertises one read key per line and passes only the file path to the
-  detached worker.
+- **Executor profile.** The enrolled review role reads its current broker-issued
+  store beneath `RUNNER_STATE_DIR/github-app/review/`. The detached spec carries
+  the state directory and enrolled-route flag. Older detached specs default to
+  the managed store. Explicit local-profile specs can use local setup credentials.
 - **Credential boundary.** `RemoteReviewWorkspace` hands the credential only to
   the git clone and fetch child processes (`CredentialedGitArguments`,
   `CredentialedGitEnvironment`). Inherited helpers, the attempt's global
@@ -1810,15 +1818,22 @@ upgrade the review host. A current worker's own infrastructure exits
 (`CommandStalled`, `NoCpuProgress`, `ToolUnavailable`, `TmpMountTornDown`)
 keep `DiagnosisMissing` and the bounded retry.
 
-AGT-4099 supersedes the verify-result reuse rule introduced by AGT-2841.
-The plan may still name infrastructure predecessors in
-`ReviewPlanDto.VerifyReuseFromAttemptIds` for wire compatibility, but the
-executor treats that list as a fresh-measurement fence: no candidate verify or
-stored baseline result from that failed chain is reused. Agent aspects also
-run again. Dependency preparation retains its separate cache contract. Verify
-cache files and older historical reuse receipts remain readable, but completed
-attempts discard their candidate-result entries. Reattachment within the same
-live attempt retains its checkpoint; a successor is a new measurement.
+AGT-4099 superseded the verify-result reuse rule introduced by AGT-2841, and
+AGT-4753 (owner decision K2a, 6 December 2026) replaces both for candidate
+verification. The plan may still name infrastructure predecessors in
+`ReviewPlanDto.VerifyReuseFromAttemptIds` for wire compatibility. The executor
+does not read it for candidate results, and no stored baseline result from that
+failed chain is reused. Candidate results come only from Task Server
+verification receipts. A receipt is keyed by the tree, not the attempt chain.
+It is written only by review executors under a live lease. A successor, a
+review on another host, or a review of another commit with the same tree reuses
+green results of identical commands and runs the rest
+([contract](../contracts/review-plane.md#verification-receipts-agt-4753)).
+Agent aspects always run again. The per-host `.verify-cache` store is gone.
+Workspace retention still removes old directories of it. Dependency
+preparation keeps its separate cache contract, and is skipped only when every
+pending tool step is reused. Reattachment within the same live attempt keeps
+its checkpoint.
 
 Before that per-card retry runs, the fleet-wide cause breaker
 (`backend/Features/Runner/CauseBreaker/`, AGT-W57) counts the failure by its
@@ -2704,12 +2719,20 @@ park deadlines. The fact clears when the retries start or their schedules end.
   (`Monolith_v1_review_plane_schedules_a_named_retry_for_a_fake_aspect_timeout_without_an_operator_move`):
   the backoff schedule, the two-retry cap, and the
   `review_infrastructure_retry_scheduled` timeline entry.
-- `backend/Features/Runner/ReviewVerifyReusePolicy.cs`,
-  `runner/ReviewVerifyResultCache.cs`, `backend.Tests/ReviewVerifyReusePolicyTests.cs`
-  and `runner.Tests/ReviewVerifyResultReuseTests.cs`: which failed attempts a
-  `ReviewInfra` predecessor identities, the historical per-host store, and the
-  fake-aspect-timeout reproduction proving that every command executes again
-  in the successor.
+- `backend/Features/Runner/ReviewVerifyReusePolicy.cs` and
+  `backend.Tests/ReviewVerifyReusePolicyTests.cs`: which failed attempts a
+  `ReviewInfra` successor names (wire compatibility only since AGT-4753).
+- `contracts/TaskServer.Contracts/ReviewVerifyReceiptContracts.cs`,
+  `backend/Features/Runner/ReviewVerifyReceiptStore.cs`,
+  `backend/Features/Runner/ReviewVerifyReceiptEndpoints.cs`,
+  `runner/RemoteReviewWorkspace.VerifyReceipts.cs` and
+  `runner/ReviewVerifyReceiptExchange.cs`: verification receipts (AGT-4753).
+  Tests: `runner.Tests/ReviewVerifyReceiptPolicyTests.cs` (key composition,
+  publish and summary rules), `runner.Tests/ReviewVerifyReceiptReuseTests.cs`
+  (hit, miss, partial reuse after a failed command, preparation skipping, red
+  conflict), `backend.Tests/ReviewVerifyReceiptEndpointTests.cs` (trust
+  boundary, conflicts, restart, expiry) and
+  `backend.Tests/ReviewVerifyReceiptReplayTests.cs` (two hosts, same tree).
 - `contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs` and
   `runner.Tests/ReviewAspectBudgetPolicyTests.cs`: the derived per-aspect budget.
 - `contracts/TaskServer.Contracts/ReviewPlanResourcePolicy.cs` and

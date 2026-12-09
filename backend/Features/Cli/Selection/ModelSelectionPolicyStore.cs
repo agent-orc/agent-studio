@@ -109,6 +109,9 @@ public sealed record ModelSelectionPolicy
     // is read once and never written again.
     public Dictionary<string, CliModelRouteProfile> LegacyProfiles { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public ModelSelectionMigration Migration { get; init; } = new(0, 0, 0, false);
+    /// <summary>AGT-4746: prefer one provider for new and waiting coding cards; null when none is set.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProviderPreference? ProviderPreference { get; init; }
 
     internal static ConsumerModelPolicy DefaultPersona { get; } = new(
         new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeSonnet55, "medium"),
@@ -293,6 +296,12 @@ public sealed class ModelSelectionPolicyStore(
     {
         if (points is < 0 or > 50) throw new ArgumentOutOfRangeException(nameof(points));
         lock (_lock) return SavePolicyEdit(Get() with { ShortStepReservePoints = points });
+    }
+
+    /// <summary>Sets the provider preference, or ends it with null (AGT-4746).</summary>
+    public ModelSelectionPolicy SetProviderPreference(ProviderPreference? preference)
+    {
+        lock (_lock) return SavePolicyEdit(Get() with { ProviderPreference = preference });
     }
 
     private ModelSelectionPolicy SavePolicyEdit(ModelSelectionPolicy policy) =>

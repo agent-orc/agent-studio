@@ -82,7 +82,7 @@ The decision executor passes the same `StepModelUsage` to its pipeline step row 
 - **Frontend project view**: subscribes to a per-project SignalR stream and renders the timeline + participant graph.
 - **System-review monitor (Layer 3)**: tail-reads `logs/bus/<project>/<date>.jsonl`, joins on `runId`, and writes a Markdown health report. The skill prompt at [`scripts/supervisor/system-review.md`](../../../../scripts/supervisor/system-review.md) and the helper at [`scripts/supervisor/system-health-check.mjs`](../../../../scripts/supervisor/system-health-check.mjs) implement eight structured checks (long silent periods, repeated interventions, repeated failed/cancelled runs, token spikes, supporting jobs without accepted review, stuck loops, weak review evidence, backend crash markers); the helper accepts an exported JSONL fixture too, so the monitor is exercisable before every producer is wired into the live bus.
 - **Companion app relay**: serves the most recent N messages per project to the phone PWA, filtered to `decision`, `intervention`, and `question` kinds for the small surface.
-- **Backend in-memory store**: keeps the last K messages per project hot for `/api/projects/{id}/bus` queries; older messages stay on disk and are paged in lazily.
+- **Backend in-memory store**: keeps a recent window of day files per project hot for the `/api/bus` queries; older day files stay on disk and are read when a query needs them (AGT-4799, see Section 9a).
 
 ### 3.3 Ordering
 
@@ -215,6 +215,8 @@ No phase requires editing `RunOutcomePolicy`, the supervisor decision logic, or 
 ## 9a. HTTP query surface
 
 The backend exposes the bus through `AgentMessageBusStore` and four read endpoints under `/api/bus`. The store keeps an in-memory projection per `(workspaceRoot, project)` so UI-polled endpoints never trigger a full disk scan; appends update the projection incrementally.
+
+Since AGT-4799 the projection holds only a recent window: the day files of the newest 7 days of the project (counted back from its newest day, never past today), and it drops whole oldest days while it holds more than 50,000 messages; the newest day always stays. The window is an immutable list, so an append adds one entry without copying the list. A read whose `since` falls inside the window, or whose `limit` the window fills, is answered from memory. Any other read (`summary`, an unbounded query, `recent` beyond the window, an id that is not in the window) also reads the older day files, through a cache of parsed day files bounded to 32 MiB that checks each file's length and write time. The answers are the same as before; only their source changed. The memory monitor reports the window and the older-day cache (`GET /api/diagnostics/api-memory`, `boundedCaches`).
 
 | Method | Path | Purpose |
 |--------|------|---------|

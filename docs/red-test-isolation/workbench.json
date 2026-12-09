@@ -5,6 +5,8 @@
   "summary": "Owner direction of 23 November 2026: a failing test must be isolated and must not paralyse the whole system. In about 24 hours four repair cards (AGT-3975, AGT-3980, AGT-3981, AGT-3983) were opened and none was a regression of the blamed merge: two flaky, two environment. The single-run bisect without a control at the last green SHA explains why the newest merge was blamed. Proposal: build, prepare and a small base suite stop the line; any other test failing twice at the same SHA becomes a held quarantine (24 h, one renewal, cap 3 held and 8 total, server-side store) that keeps develop green with a count and holds only cards whose paths reach the test\u0027s covering folders (median 15 % of last week\u0027s integrations against 72 % for a test-project hold); flaky and environment failures get a 7-day report-only quarantine. The automatic project-wide pre-merge fallback after two hours is removed in favour of a per-incident ladder with owner items. A line guardian role classifies reds, chooses quarantine, revert or fix forward, puts the repair first with a model rung, and lifts on evidence, reviewed by six weighted criteria. One test envelope with a fingerprint and a canary gives review, gate and post-merge runs the same world. Thirteen decisions, nine slices.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",
@@ -31,14 +33,8 @@
     "docs/operations/delivery-chain/"
   ],
   "tags": [
-    "post-merge",
-    "quarantine",
-    "flaky-tests",
-    "red-develop",
-    "triage",
-    "persona-team",
-    "environment-parity",
-    "attribution"
+    "gates-and-review",
+    "testing"
   ],
   "openDecisions": [
     {
@@ -54,14 +50,28 @@
       "recommended": "B",
       "recommendation": "B. Build, prepare and the base suite confirmed twice",
       "rationale": "The base suite defines a usable develop; every other red is a fact about one area.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D2",
@@ -76,14 +86,28 @@
       "recommended": "B",
       "recommendation": "B. Held automatically on a routine test failing twice at the same SHA; report-only by the guardian on flaky or environment evidence",
       "rationale": "The double failure is already measured; isolation must take minutes.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D3",
@@ -98,14 +122,28 @@
       "recommended": "B",
       "recommendation": "B. Server-side store per project, read as a union with the file through one state route",
       "rationale": "A commit would need the integration it protects, and .agent-studio/ is a global build input.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D4",
@@ -120,14 +158,28 @@
       "recommended": "B",
       "recommendation": "B. Held 24 h plus one 24 h renewal while the repair is in progress; report-only 7 days; cap 3 held and 8 total",
       "rationale": "Long enough for one repair round, short enough to stay visible.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D5",
@@ -142,14 +194,28 @@
       "recommended": "B",
       "recommendation": "B. Guardian on two consecutive passes on tips that contain the repair; owner at any time",
       "rationale": "The evidence is mechanical; relapses within 7 days go to the owner.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D6",
@@ -164,14 +230,28 @@
       "recommended": "B",
       "recommendation": "B. Cards touching the test\u0027s covering folders or the confirmed suspect\u0027s paths; test project as fallback",
       "rationale": "A median of 15 % against 72 % of last week\u0027s integrations, and not wrong when the attribution is wrong.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D7",
@@ -186,14 +266,28 @@
       "recommended": "B",
       "recommendation": "B. Per-incident ladder with owner items at named points, no automatic project-wide step",
       "rationale": "The fallback stopped all integration overnight for four non-regressions.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D8",
@@ -208,14 +302,28 @@
       "recommended": "B",
       "recommendation": "B. A separate line guardian role whose holds the dispatcher honours",
       "rationale": "Different facts, rights and criteria; one hand-over through typed holds.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D9",
@@ -230,14 +338,28 @@
       "recommended": "B",
       "recommendation": "B. Control at the last green SHA, two runs per point, stop on mixed, build only the failing test project",
       "rationale": "Removes the newest-merge bias at a bounded cost.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D10",
@@ -252,14 +374,28 @@
       "recommended": "B",
       "recommendation": "B. One test envelope with a fingerprint on every receipt and a canary",
       "rationale": "Removes this week\u0027s three differences; containers remain possible later.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D11",
@@ -274,14 +410,28 @@
       "recommended": "B",
       "recommendation": "B. Green with a quarantined count, red only on a line stop, isolated-tests panel",
       "rationale": "Says what is true with the existing status indicator.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D12",
@@ -296,14 +446,28 @@
       "recommended": "B",
       "recommendation": "B. After RT-1, RT-3 and RT-5 are delivered",
       "rationale": "Then a flaky or environment red no longer stops the project and attributions are checked.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26: testing strategy fast is the default for all projects (Owner, 20./22.11.) and RT-1, RT-3 and RT-5 are on develop (AGT-4002, AGT-4004, AGT-4006): option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D13",
@@ -318,14 +482,28 @@
       "recommended": "B",
       "recommendation": "B. Six criteria weighted 25, 20, 20, 15, 10, 10 with one week in shadow",
       "rationale": "Comparable with the dispatcher\u0027s DS-D7; the owner adjusts the weights afterwards.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     }
   ],
   "implementationTasks": [
@@ -486,5 +664,6 @@
   ],
   "key": "AGT-W3465",
   "editedBy": "AGT-3988",
-  "statusReason": "All nine slices RT-1 to RT-9 are on develop (AGT-4002 to AGT-4010, audit AGT-4060); the Dossier stays the reference for quarantine, holds and the line guardian (2026-12-06, AGT-4757)"
+  "statusReason": "All nine slices RT-1 to RT-9 are on develop (AGT-4002 to AGT-4010, audit AGT-4060); the Dossier stays the reference for quarantine, holds and the line guardian (2026-12-06, AGT-4757)",
+  "taggingStatus": "tagged"
 }

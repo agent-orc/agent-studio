@@ -39,12 +39,15 @@ export function card(key, overrides = {}) {
  * Starts the fake. `cards` maps a card key to { card, projection }. Returns
  * helpers to push decision events to open streams and to inspect requests.
  */
-export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null } = {}) {
+export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null, hosts = null, dossiers = null } = {}) {
   const requests = [];
   const streams = new Set();
   const events = [];
   let lease = null;
   let leaseCounter = 0;
+  // Scripted heartbeat answers (status codes), used in order before the normal answer.
+  const heartbeats = [];
+  let created = 0;
   let revision = 1;
   const log = [];
   // Approval id -> state the requesting principal reads; an unknown id reads as approved.
@@ -78,8 +81,11 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     const path = url.pathname;
     const method = req.method;
     const cardMatch = path.match(/^\/api\/tasks\/([^/]+)(\/.*)?$/);
+    // AGT-4761: the Dossier routes of studio-op doc (test/dossier-fake.mjs).
+    if (dossiers?.handle(method, path, Object.fromEntries(url.searchParams), body, send)) return;
     if (method === 'GET' && path === '/api/watch-paths')
       return send(200, [{ name: 'Demo App', path: '/demo/app' }]);
+    if (path === '/api/test/unauthenticated') return send(401, { error: 'session-ended', message: 'The session ended. Run studio-op login.' });
     if (method === 'GET' && path === '/api/operator/decisions')
       return send(200, { events: [], cursor: '0', headCursor: String(events.length) });
     if (method === 'GET' && path === '/api/operator/decisions/stream') {
@@ -100,8 +106,11 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
       return send(200, { outcome: 'granted', lease });
     }
     const heartbeat = path.match(/^\/api\/operator\/watcher\/lease\/([^/]+)\/heartbeat$/);
-    if (heartbeat && method === 'POST')
+    if (heartbeat && method === 'POST') {
+      const scripted = heartbeats.shift();
+      if (scripted) return send(scripted, { error: scripted === 401 ? 'session-ended' : scripted === 403 ? 'permission-denied' : 'unavailable' });
       return lease?.leaseId === heartbeat[1] ? send(200, { lease }) : send(409, { error: 'watcher-lease-lost' });
+    }
     const release = path.match(/^\/api\/operator\/watcher\/lease\/([^/]+)$/);
     if (release && method === 'DELETE') {
       if (lease?.leaseId === release[1]) lease = null;
@@ -119,6 +128,27 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         lastRestore: { backupId: 'studio-backup-20261104T000000Z-def456', archiveCreatedAt: '2026-11-04T00:00:00+00:00',
           restoredAt: '2026-11-04T09:00:00+00:00', restoredBy: 'owner@host-b' },
         warnings: [{ code: 'backup-stale', severity: 'danger', message: 'The newest good backup is 13 hours old.' }] });
+    // AGT-4781: runner identities, the hosts read, the central load threshold and re-probes.
+    if (hosts && method === 'GET' && path === '/api/clients') return send(200, hosts.clients);
+    if (hosts && method === 'GET' && path === '/api/operator/coding-capacity') return send(200, hosts.capacity);
+    if (hosts && method === 'GET' && path === '/api/operator/hosts')
+      return hosts.registry ? send(200, hosts.registry) : send(404, { error: 'not-found' });
+    const runnerCapacity = path.match(/^\/api\/clients\/([^/]+)\/runner-capacity$/);
+    if (hosts && runnerCapacity && method === 'PUT') {
+      if (hosts.forbidCapacity) return send(403, { error: 'permission-denied', message: 'workspace.settings.write is required.' });
+      const identity = hosts.clients.find(item => item.id === decodeURIComponent(runnerCapacity[1]));
+      if (!identity) return send(404, { error: 'client-not-found-or-retired' });
+      identity.runnerClaimMaxLoadPerCore = body?.clearClaimMaxLoadPerCore ? null : body?.claimMaxLoadPerCore;
+      return send(200, identity);
+    }
+    const reprobe = path.match(/^\/api\/clients\/([^/]+)\/capabilities\/reprobe$/);
+    if (hosts && reprobe && method === 'POST') {
+      const role = hosts.registry?.runners.find(item => item.runnerId === decodeURIComponent(reprobe[1]));
+      if (!role) return send(404, { error: 'runner-not-registered' });
+      return (role.registered ?? []).includes(body?.capability)
+        ? send(202, { runnerId: role.runnerId, capability: body.capability, requested: true })
+        : send(400, { error: 'unknown-capability' });
+    }
     if (method === 'POST' && /^\/api\/clients\/[^/]+\/(drain|resume)$/.test(path))
       return send(200, { id: decodeURIComponent(path.split('/')[3]) });
     if (method === 'GET' && /^\/api\/clients\/[^/]+\/drain-status$/.test(path))
@@ -166,6 +196,14 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
           host: { name: body.host } },
         applyDigest: 'frozen-request-digest',
       });
+
+    // AGT-4746: a direct step route change answers its undo id and each step's previous route.
+    if (method === 'POST' && /^\/api\/projects\/[^/]+\/step-routes$/.test(path))
+      return send(200, { id: body.dryRun ? null : 'sr-0123456789ab', dryRun: Boolean(body.dryRun), modelAcceptanceWarnings: [],
+        route: { cli: body.cliType, model: body.model, thinking: body.thinkingLevel, pin: body.pinMode },
+        steps: (body.steps ?? []).map(stepId => ({ pipelineType: 'task', stepId,
+          before: { cliType: null, model: null, thinkingLevel: null, pinMode: 'preference' },
+          after: { cliType: body.cliType, model: body.model, thinkingLevel: body.thinkingLevel, pinMode: body.pinMode } })) });
 
     if (method === 'GET' && /^\/api\/operator\/preflight\/(restart|deploy)$/.test(path))
       return preflightBlockers.length
@@ -215,8 +253,25 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     if (article) return magazine(req, method, decodeURIComponent(article[1]), decodeURIComponent(article[2]), body, send);
     if (method === 'POST' && /^\/api\/projects\/[^/]+\/batch-gate\/members\/[^/]+\/eject$/.test(path))
       return send(202, { accepted: true });
-    if (method === 'POST' && (path === '/api/tasks' || path === '/api/tasks/'))
-      return send(200, { id: 'demo-created', taskKey: 'DEMO-90', title: body?.title });
+    // The live create route answers { id, routing } and no key (TaskCrudEndpoints.CreateTask, AGT-4734);
+    // the card detail of that id carries the key.
+    if (method === 'POST' && (path === '/api/tasks' || path === '/api/tasks/')) {
+      const id = `demo-created-${++created}`;
+      const entry = { card: card(`DEMO-${89 + created}`, { id, title: body?.title, state: body?.targetState,
+        creationSource: body?.creationSource, createdAt: new Date().toISOString() }) };
+      cards[id] = entry;
+      cards[entry.card.key] = entry;
+      return send(200, { id, routing: null });
+    }
+    // AGT-4782: the attempt authority's record of a card; a card without one has no attempts.
+    const attempts = path.match(/^\/api\/attempts\/tasks\/([^/]+)$/);
+    if (method === 'GET' && attempts) {
+      const name = decodeURIComponent(attempts[1]);
+      // A legacy card files its record under another key (attemptsKey).
+      const entry = Object.values(cards).find(item => item.attempts && (item.attemptsKey ?? item.card.key) === name);
+      return send(200, entry?.attempts ?? { taskKey: name, authorityEpoch: 1, currentRunAttempt: null, currentReviewSubject: null,
+        currentReviewAttempt: null, runAttempts: [], reviewAttempts: [], legacyTask: true });
+    }
     if (cardMatch) {
       const entry = cards[decodeURIComponent(cardMatch[1])];
       const rest = cardMatch[2] ?? '';
@@ -225,7 +280,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         entry.warming -= 1;
         return send(202, { state: 'warming', reason: 'task-index-warming' });
       }
-      if (method === 'GET' && rest === '') return send(200, { info: entry.card, promptMarkdown: '' });
+      if (method === 'GET' && rest === '') return send(200, { info: entry.card, promptMarkdown: entry.brief ?? '' });
       if (method === 'GET' && rest === '/review-projection') return send(200, entry.projection ?? reviewProjection({ attempts: [] }));
       if (method === 'POST' && rest === '/attention')
         return send(200, { lease: { holder: 'service-account:demo' }, revision: `"r${revision}"` });
@@ -240,6 +295,32 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
       if (method === 'POST' && rest === '/continue')
         return send(202, { status: 'queued', base: { ref: 'refs/heads/agent-studio/results/run_demo/fence-1/abc', sha: 'b'.repeat(40), source: 'latest-result' } });
       if (method === 'PUT' && rest === '/title') { entry.card.title = body?.title; return send(200, { title: body?.title }); }
+      // AGT-4782: the same refusals as Studio: a local CLI run blocks the brief, the summary and a park.
+      const running = () => entry.liveRuns > 0 ? (entry.liveRuns -= 1, true) : false;
+      if (method === 'PUT' && rest === '/files/prompt.md') {
+        if (running()) return send(409, { message: 'Cannot edit while the CLI is running for this task - stop it first.' });
+        entry.brief = body?.content; return send(200, {});
+      }
+      if (method === 'PUT' && rest === '/summary') {
+        if (running()) return send(409, { error: 'task-running', message: 'Stop the run before editing the summary.' });
+        entry.card.summary = body?.summary; return send(200, { summary: body?.summary, revision: `"r${revision}"` });
+      }
+      if (method === 'POST' && rest === '/stop') { entry.stopped = true; return send(202, { state: 'stop-requested' }); }
+      if (method === 'POST' && rest === '/park') {
+        if (running()) return send(409, { error: 'run-live', message: 'The card has a live run; stop it before parking.' });
+        entry.card.operatorPark = { reason: body?.reason, parkedAt: '2026-12-07T10:00:00Z', parkedBy: 'service-account:demo' };
+        return send(200, { state: entry.card.state, operatorPark: entry.card.operatorPark, revision: `"r${revision}"` });
+      }
+      if (method === 'POST' && rest === '/unpark') {
+        const wasParked = Boolean(entry.card.operatorPark);
+        entry.card.operatorPark = null;
+        return send(200, { state: entry.card.state, wasParked, revision: `"r${revision}"` });
+      }
+      if (method === 'DELETE' && rest === '') {
+        if (entry.deleteRefusal) return send(409, { error: 'card-delete-protected', message: entry.deleteRefusal });
+        delete cards[decodeURIComponent(cardMatch[1])];
+        res.writeHead(200); res.end(); return;
+      }
     }
     return send(404, { error: 'not-found' });
   }
@@ -282,6 +363,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     articles,
     articleRaces,
     get lease() { return lease; },
+    heartbeats,
     publish(type, overrides = {}) {
       const event = { id: `evt-${events.length + 1}`, cursor: String(events.length + 1), type,
         project: 'Demo App', cardKey: 'DEMO-1', reason: `Reason for ${type}`, suggestedOperations: [],

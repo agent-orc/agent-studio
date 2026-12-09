@@ -5,6 +5,8 @@
   "summary": "Reconciles six integrated cluster reviews into a complete 62-Dossier September matrix, a North star current-map proposal, metadata repairs, and an operator decision register.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "research",
+  "state": "outdated",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
@@ -25,8 +27,11 @@
     }
   ],
   "key": "AGT-W72",
-  "tags": [],
-  "taggingStatus": "tags-proposed",
+  "tags": [
+    "dossiers-and-documentation",
+    "docs"
+  ],
+  "taggingStatus": "tagged",
   "statusReason": "Dated September 2026 Dossier review; its matrix and register no longer describe the catalogue, and the December cleanup AGT-4757 (docs/operations/dossier-cleanup-2026-12/) replaces it (2026-12-06, AGT-4757)",
   "review": {
     "verdict": "historical",

@@ -142,7 +142,7 @@ networks:
       config:
         - subnet: $subnet.0/24
 EOF
-  (cd "$work/$side/stack" && bash setup.sh --private "$version" studio.test "$work/$side/data" > "$work/$side/setup.log")
+  (cd "$work/$side/stack" && bash setup.sh --preloaded --private "$version" studio.test "$work/$side/data" > "$work/$side/setup.log")
 }
 
 url=https://studio.test

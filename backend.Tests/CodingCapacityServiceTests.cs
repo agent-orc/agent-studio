@@ -271,6 +271,27 @@ public sealed class CodingCapacityServiceTests
         Assert.Contains("preflight", tracker.Observe(fact, [], Now.AddMinutes(21))!.Reason);
     }
 
+    // AGT-4734: the runner refreshes the preflight proof only while it claims, so with every Ready card
+    // waiting on a predecessor the proof goes stale; the cause names the dependency, not the proof.
+    [Fact]
+    public void A_stale_preflight_proof_ranks_after_the_dependency_every_ready_card_waits_on()
+    {
+        var repository = new RemoteProjectRepository("project", "repository", "https://example.invalid/repo.git", "develop", "registry");
+        var host = Assert.Single(CodingCapacityService.Hosts(Now, [], [Host()])) with { Identity = new ClientIdentity() };
+        var blocks = CapacityClaimability.HostBlocks(host, repository, Now);
+        var stale = Assert.Single(blocks, CapacityClaimability.IsStalePreflight);
+        Assert.EndsWith("refreshes on the next claim", stale.Reason);
+        var predecessor = new TaskInfo { Id = "P-1", Key = "P-1", State = TaskStates.Progress };
+        var cards = Enumerable.Range(0, 3).Select(i => new TaskInfo { Id = $"C-{i}", Key = $"C-{i}", State = TaskStates.Ready,
+            References = new() { DependsOn = [new("P-1")] } }).Prepend(predecessor).ToArray();
+
+        var fact = CodingCapacityProjection.Project("studio", cards, TaskReferenceIndex.Build(cards), 2, 0, _ => blocks);
+
+        Assert.Equal(0, fact.ClaimableNow);
+        Assert.StartsWith("No claimable card: dependency (waits for P-1)", fact.Cause);
+        Assert.DoesNotContain("preflight", fact.Cause);
+    }
+
     [Theory]
     [InlineData("running", false)]
     [InlineData("in-flight", false)]

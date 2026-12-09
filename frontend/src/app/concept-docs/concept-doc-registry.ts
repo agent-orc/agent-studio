@@ -95,7 +95,3 @@ const ENTRIES: Record<ConceptKey, ConceptEntry> = {
 export function getConceptEntry(key: ConceptKey): ConceptEntry {
   return ENTRIES[key];
 }
-
-export function listConceptEntries(): ConceptEntry[] {
-  return Object.values(ENTRIES);
-}

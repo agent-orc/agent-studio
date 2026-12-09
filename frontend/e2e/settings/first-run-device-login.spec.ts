@@ -238,6 +238,7 @@ test('sample checks registered origin access on the coding and review runners', 
   let review = receipt('review', 'admitted-read');
   await page.route('**/api/v1/projects', json([{ projectId: 'demo', workspaceId: 'ws', name: 'Demo', taskKeyPrefix: 'DM' }]));
   await page.route('**/api/v1/projects/demo/repository', route => json({ registration, reviewProviders: [],
+    codingPlacement: { pinnedRunnerId: 'coding' },
     probes: [receipt('coding', 'admitted'), review] })(route));
   const capability = (key: string, working = true) => ({ key, category: key.split(':')[0],
     advertisedStatus: working ? 'ready' : 'unavailable', healthState: working ? 'healthy' : 'unhealthy',
@@ -306,4 +307,185 @@ test('sample checks registered origin access on the coding and review runners', 
   await expect(create).toBeDisabled();
   await expect(page.getByTestId('first-run-git')).toContainText('Review (review): The observed remote differs');
   await page.getByTestId('first-run-git').screenshot({ path: join(shots, 'sample-review-wrong-origin.png') });
+});
+
+test('the first-run receipt follows the pinned coding runner and its reviewed publication', async ({ page }) => {
+  await mockSignedOutClaudeHost(page);
+  const a = 'coding-a';
+  const b = 'coding-b';
+  const projectId = 'demo';
+  const repositoryUrl = 'https://github.com/example/demo.git';
+  const integrationRef = 'refs/heads/main';
+  const project = { projectId, workspaceId: 'ws', name: 'Demo', taskKeyPrefix: 'DM' };
+  const registryProject = { id: projectId, workspaceId: 'ws', displayName: 'Demo', shortCode: 'DM',
+    sourceType: 'task-server', storageLocation: '/fixtures/demo', repositoryPath: null, archived: false,
+    urls: [], ownershipMappings: [], sortOrder: 0 };
+  let placement = { pinnedRunnerId: a, requiredCapabilities: ['platform:linux'], maxParallelism: 2, version: 1 };
+  let bEvidence: 'wrong-host' | 'missing-handoff' | 'wrong-fence' | 'missing-integration' | 'same-reviewer' | 'published' = 'wrong-host';
+  const cards = new Map<string, string>();
+  let creations = 0;
+  const now = new Date().toISOString();
+  const freshUntil = new Date(Date.now() + 300_000).toISOString();
+  const capability = (key: string) => ({ key, category: key.split(':')[0], advertisedStatus: 'ready',
+    healthState: 'healthy', advertisedAt: now, freshUntil, isFresh: true });
+  const snapshots = [a, b, 'review', 'publisher'].map(runnerId => {
+    const coding = runnerId === a || runnerId === b;
+    const role = coding ? 'coding' : runnerId === 'review' ? 'review' : 'integration';
+    return { runnerId, name: runnerId, hostId: 'host-' + runnerId, instanceId: runnerId, status: 'active', lastSeenAt: now,
+      hostAdmission: { admissionState: 'open' },
+      pinnedCodingProviders: coding ? [{ provider: 'codex', readyUntil: freshUntil }] : [],
+      capabilities: [capability('executor:' + role), ...(coding
+        ? ['provider-auth:codex', 'cli-execution:codex', 'platform:linux'].map(capability)
+        : runnerId === 'publisher' ? [capability('integration-executor')] : [])] };
+  });
+  const taskRoot = '/api/v1/projects/demo/tasks';
+  const shaA = 'a'.repeat(40);
+  const shaB = 'b'.repeat(40);
+  const resultSha = (target: string) => target === a ? shaA : shaB;
+  const ref = (target: string, fence = 3) => `refs/heads/agent-studio/results/run-${target}/fence-${fence}/${resultSha(target)}`;
+  await page.addInitScript(() => localStorage.setItem('studio-first-run-proof',
+    JSON.stringify({ id: 'legacy-a', projectId: 'demo', installationId: 'install-a' })));
+  await page.route('**/api/v1/projects', json([project]));
+  await page.route('**/api/projects', json([registryProject]));
+  await page.route('**/api/watch-paths', json([{ name: 'Demo', path: registryProject.storageLocation, rootPath: '' }]));
+  await page.route('**/api/v1/workspaces**', json([{ id: 'ws', displayName: 'Workspace', sortOrder: 0,
+    projects: [registryProject] }]));
+  await page.route('**/api/v1/management/remote-hosts', json(snapshots));
+  await page.route('**/api/v1/projects/demo/repository', route => json({
+    registration: { projectId, repositoryUrl, integrationRef, deliveryPolicy: 'reviewed-publication' },
+    codingPlacement: placement, reviewProviders: [], requireDifferentHostFailureDomain: true,
+    requiresIntegrationExecutor: true,
+    probes: [a, b, 'review'].map(runnerId => ({
+      runnerId, admitted: true, verdict: runnerId === 'review' ? 'admitted-read' : 'admitted', observedAt: now,
+    })),
+  })(route));
+  await page.route('**/api/v1/projects/demo/placement', async route => {
+    if (route.request().method() === 'PUT') {
+      expect(route.request().postDataJSON()).toEqual({
+        pinnedRunnerId: b, expectedVersion: placement.version, requiredCapabilities: ['platform:linux'], maxParallelism: 2,
+      });
+      placement = { ...placement, pinnedRunnerId: b, version: placement.version + 1 };
+    }
+    await json(placement)(route);
+  });
+  await page.route('**' + taskRoot, async route => {
+    if (route.request().method() !== 'POST') return json([])(route);
+    const { taskId, body, state } = route.request().postDataJSON();
+    expect(state).toBe('2-ready');
+    expect(body).toContain(placement.pinnedRunnerId);
+    expect(cards.has(taskId)).toBe(false);
+    cards.set(taskId, placement.pinnedRunnerId);
+    creations++;
+    await route.fulfill({ status: 201, json: { taskId, taskKey: 'DM-' + creations, projectId, state } });
+  });
+  await page.route('**' + taskRoot + '/tsk_first_run_*', route => {
+    const key = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    return cards.has(key) ? json({ taskId: key, taskKey: cards.get(key) === a ? 'DM-1' : 'DM-2', projectId })(route) : route.fulfill({ status: 404 });
+  });
+  await page.route('**' + taskRoot + '/*/attempts', route => {
+    const taskId = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    const target = cards.get(taskId)!;
+    return json([{ run: { runId: 'run-' + target, taskId, fence: 3, finishedAt: now,
+      runnerId: target === b && bEvidence === 'wrong-host' ? a : target, status: 'SuccessfulCompletion',
+      resultSha: resultSha(target), repositoryId: projectId,
+    } }])(route);
+  });
+  await page.route('**/api/v1/runs/*/result-handoff', route => {
+    const runId = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    const target = runId.slice(4);
+    if (target === b && bEvidence === 'missing-handoff') return route.fulfill({ status: 404 });
+    return json({ runId, envelope: { sourceRunAttemptId: runId, repositoryId: projectId,
+      resultSha: resultSha(target), immutableRemoteRef: ref(target, target === b && bEvidence === 'wrong-fence' ? 2 : 3),
+      artifactManifestDigest: 'c'.repeat(64),
+    } })(route);
+  });
+  await page.route('**/api/v1/runs/*/artifacts', route => json([{
+    runId: new URL(route.request().url()).pathname.split('/').at(-2), fence: 3,
+  }])(route));
+  await page.route('**/api/v1/integrations?taskId=*', route => {
+    const taskId = new URL(route.request().url()).searchParams.get('taskId')!;
+    const target = cards.get(taskId)!;
+    if (target === b && bEvidence === 'missing-integration') return json([])(route);
+    return json([{ taskId, projectId, repositoryId: projectId, repositoryUrl, integrationRef,
+      sourceRunId: 'run-' + target, reviewAttemptId: 'review-' + target, resultRef: ref(target), resultSha: resultSha(target),
+      status: 'integrated', integratedSha: 'd'.repeat(40),
+    }])(route);
+  });
+  await page.route('**/api/v1/reviews/attempts/review-*', route => {
+    const attemptId = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    const target = attemptId.slice(7);
+    return json({ attemptId, subjectId: 'subject-' + target,
+      taskId: [...cards].find(([, runner]) => runner === target)?.[0],
+      status: 'cleaned', outcome: 'Pass', fence: 1, executorId: 'review',
+      hostId: target === b && bEvidence === 'same-reviewer' ? 'host-' + b : 'host-review',
+    })(route);
+  });
+  await page.route('**/api/v1/reviews/subjects/subject-*', route => {
+    const subjectId = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    const target = subjectId.slice(8);
+    return json({ subjectId, taskId: [...cards].find(([, runner]) => runner === target)?.[0],
+      sourceRunId: 'run-' + target, repositoryId: projectId, expectedResultSha: resultSha(target),
+      resultRef: ref(target), codingHostId: 'host-' + target,
+    })(route);
+  });
+
+  const proof = page.getByTestId('first-run-proof');
+  const receipt = page.getByTestId('first-run-proof-receipt');
+  const refresh = page.getByTestId('first-run-refresh');
+  const create = async () => {
+    await page.getByTestId('first-run-demo-confirm').check();
+    await page.getByTestId('first-run-create-proof').click();
+    await expect(page.getByTestId('first-run-proof-id')).toBeVisible();
+  };
+  await page.goto('/#/workspace/settings/first-run');
+  await expect(proof).toHaveAttribute('data-state', 'pending');
+  await create();
+  await expect(proof).toHaveAttribute('data-state', 'ready');
+  await expect(receipt).toContainText('run-' + a);
+
+  await page.getByRole('button', { name: 'Review project setup' }).click();
+  const select = page.getByTestId('project-execution-host-select');
+  await expect(select).toHaveValue(a);
+  await select.selectOption(b);
+  await expect(page.getByTestId('project-execution-save-confirmation')).toContainText('Execution location saved');
+  mkdirSync(shots, { recursive: true });
+  await page.getByTestId('project-execution-card').screenshot({ path: join(shots, 'host-receipt-placement--mocked.png') });
+  await page.goto('/#/workspace/settings/first-run');
+  await expect(page.getByTestId('first-run-proof-runner')).toContainText(b);
+  await expect(proof).toHaveAttribute('data-state', 'pending');
+  await expect(receipt).toHaveCount(0);
+  await create();
+
+  for (const [phase, path] of [
+    ['wrong-host', /\/attempts$/], ['missing-handoff', /\/result-handoff$/], ['wrong-fence', /\/result-handoff$/],
+    ['missing-integration', /\/integrations\?taskId=/], ['same-reviewer', /\/reviews\/subjects\//],
+  ] as const) {
+    bEvidence = phase;
+    const read = page.waitForResponse(response => path.test(response.url()));
+    await refresh.click();
+    await read;
+    await expect(proof).toHaveAttribute('data-state', 'pending');
+    if (phase === 'missing-integration' || phase === 'same-reviewer') await expect(receipt).toContainText('run-' + b);
+    else await expect(receipt).toHaveCount(0);
+  }
+
+  bEvidence = 'published';
+  // A new document load has only server evidence, plus an obsolete browser proof for A.
+  await page.reload();
+  await expect(proof).toHaveAttribute('data-state', 'ready');
+  await expect(receipt).toContainText('run-' + b);
+  await expect(receipt).toContainText('review-' + b);
+  await expect(receipt).toContainText('fence 3');
+  await refresh.click();
+  await expect(proof).toHaveAttribute('data-state', 'ready');
+  await expect(page.getByTestId('first-run-create-proof')).toHaveCount(0);
+  expect(creations).toBe(2);
+
+  for (const [viewport, width, height] of [['desktop', 1440, 900], ['phone', 390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await proof.screenshot({ path: join(shots, `host-receipt-${viewport}-${theme}--mocked.png`) });
+    }
+  }
 });

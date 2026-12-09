@@ -10,6 +10,16 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
+    internal static bool ParksIncompatibleProjectDefinition(string? outcome)
+        => ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(outcome);
+
+    internal static bool ParksInvalidCardDefinition(string? outcome)
+        => ProjectDefinitionCompatibilityPolicy.ParksCardDefinitionRelease(outcome);
+
+    internal static bool ParksProjectDefinitionReview(IReadOnlyList<ProjectDefinitionIssue> issues,
+        int priorReissues, int maxReissues)
+        => ProjectDefinitionCompatibilityPolicy.ParksReviewRefusal(issues, priorReissues, maxReissues);
+
     internal static TimeSpan? ReviewLeaseRecoveryDelay(int retriesSpent, int retryBudget,
         bool previouslyExpired, IReadOnlyList<TimeSpan> retryBackoff)
         => ReviewLeaseExpiryPolicy.RecoveryDelay(retriesSpent, retryBudget, previouslyExpired, retryBackoff);
@@ -32,6 +42,14 @@ public static class MonolithTransitionAdapter
 
     internal static SteeringDiffVerdict SteeringDiff(SteeringDiffFacts facts) => SteeringDiffPolicy.Evaluate(facts);
 
+    internal static SteeringOutcomeDecision SteeringOutcome(SteeringOutcomeFacts facts) => SteeringOutcomePolicy.Decide(facts);
+
+    internal static IReadOnlyList<string> SteeringOutcomeDenominators(SteeringOutcomeRule rule) => SteeringOutcomePolicy.Denominators(rule);
+
+    internal static IReadOnlyList<string> SteeringOutcomeStopRules(SteeringOutcomeRule rule) => SteeringOutcomePolicy.StopRules(rule);
+
+    internal static SteeringRevertDecision SteeringRevert(SteeringRevertFacts facts) => SteeringRevertPolicy.Decide(facts);
+
     internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
         => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);
 
@@ -46,8 +64,8 @@ public static class MonolithTransitionAdapter
         => AutomaticAcceptancePolicy.Permits(autonomyLevel);
 
     public static Contract.ReviewReportRequest ReviewMeasurements(
-        Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
-        => ReviewMeasurementPolicy.NormalizeReport(request, plan);
+        Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan, bool replayInfrastructureOutcome = false)
+        => ReviewMeasurementPolicy.NormalizeReport(request, plan, replayInfrastructureOutcome);
 
     internal static bool ReviewPlanReaderMayBuild(
         ReviewPlanReaderHold hold, int readerVersion, string? inputRevision)
@@ -138,6 +156,15 @@ public static class MonolithTransitionAdapter
 
     internal static bool OwnsIntegrationConflict(ConflictOwner? owner, string cardId, string attemptId, long fence)
         => IntegrationConflictPolicy.Owns(owner, cardId, attemptId, fence);
+
+    internal static ConflictOwnerReleaseReason? ReleaseIntegrationConflictOwner(string? lane, bool integrated,
+        bool accepted = false, bool deliverySuperseded = false, bool sourceRecoveryActive = false,
+        bool retiredAttempt = false, bool repairOwner = false)
+        => IntegrationConflictPolicy.ReleaseOwner(lane, integrated, accepted, deliverySuperseded, sourceRecoveryActive,
+            retiredAttempt, repairOwner);
+
+    internal static bool MaySettlePublishedRepair(string originalLane, bool originalDeliveryContained)
+        => IntegrationConflictPolicy.MaySettlePublishedRepair(originalLane, originalDeliveryContained);
 
     public static int DispatchWaveOrder(int requested, int allocated, string? wave)
         => DispatchWavePolicy.InitialOrder(requested, allocated, wave);
@@ -755,6 +782,14 @@ public static class MonolithTransitionAdapter
 
     public static bool ReviewCheckoutRetryExcludesHost(DateTime? lastFailureOnHostAt, DateTime? checkoutReadProbeIssuedAt)
         => ReviewCheckoutRetryPolicy.ExcludesHost(lastFailureOnHostAt, checkoutReadProbeIssuedAt);
+
+    public static ReviewDiagnosisGrade CaptureInvalidReviewDiagnosis(string attemptId,
+        Contract.ReviewReportRequest report, Contract.ReviewPlanDto? plan)
+        => ReviewDiagnosisRepeatPolicy.Capture(attemptId, report, plan);
+
+    public static ReviewDiagnosisRepeatDecision? RepeatedReviewDiagnosis(
+        ReviewDiagnosisGrade current, IEnumerable<ReviewDiagnosisGrade> previous)
+        => ReviewDiagnosisRepeatPolicy.Decide(current, previous);
 
     public static ReviewInfrastructureRepeatDiagnosis? ReviewInfrastructureRepeatPolicyDiagnose(IReadOnlyList<ReviewInfrastructureAttemptFact> chainOldestFirst, string? plannedIntegrationRef)
         => ReviewInfrastructureRepeatPolicy.Diagnose(chainOldestFirst, plannedIntegrationRef);

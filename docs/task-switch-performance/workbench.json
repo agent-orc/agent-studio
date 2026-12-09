@@ -5,6 +5,8 @@
   "summary": "A bounded task core within 100 ms, progressive detail resources, and versioned Git facts outside request paths. Preserves the 30-request Stable replay and both recovery-overlay captures; eight implementation scopes begin with missing stage and paint measurements.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",
@@ -179,5 +181,10 @@
       "reviewedBy": "AGT-4757",
       "note": "Archived on 2026-12-06 (AGT-4757). The recommended options D1 to D6 were delivered in October 2026: /core route, progressive detail, board reuse, nonblocking recovery and frontend/e2e/perf/task-switch-budget*.spec.ts."
     }
-  ]
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "performance"
+  ],
+  "taggingStatus": "tagged"
 }

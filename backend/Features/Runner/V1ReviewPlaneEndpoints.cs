@@ -300,7 +300,7 @@ public static class V1ReviewPlaneEndpoints
                 {
                     try
                     {
-                        telemetryStore.Append(runnerId, new AgentStudio.Clients.HostTelemetrySample(
+                        telemetryStore.Append(runnerId, new AgentStudio.TaskServer.Contracts.RunnerWire.HostTelemetrySample(
                             hostTelemetry.ObservedAt, hostTelemetry.CpuPercent,
                             hostTelemetry.Load1, hostTelemetry.Load5, hostTelemetry.Load15,
                             hostTelemetry.MemoryUsedBytes, hostTelemetry.MemoryTotalBytes,
@@ -308,7 +308,11 @@ public static class V1ReviewPlaneEndpoints
                             hostTelemetry.CpuStealPercent, hostTelemetry.IoWaitPercent,
                             hostTelemetry.CpuCores, hostTelemetry.ActiveSlots,
                             Filesystems: hostTelemetry.Filesystems,
-                            SwapUsedBytes: hostTelemetry.SwapUsedBytes, SwapTotalBytes: hostTelemetry.SwapTotalBytes));
+                            SwapUsedBytes: hostTelemetry.SwapUsedBytes, SwapTotalBytes: hostTelemetry.SwapTotalBytes,
+                            MemoryAvailableBytes: hostTelemetry.MemoryAvailableBytes,
+                            CpuPressureAvg10: hostTelemetry.CpuPressureAvg10,
+                            MemoryPressureAvg10: hostTelemetry.MemoryPressureAvg10,
+                            IoPressureAvg10: hostTelemetry.IoPressureAvg10));
                     }
                     catch (IOException error) when (AgentStudio.Tasks.HostDiskWriteFailure.IsDiskFull(error))
                     {
@@ -339,6 +343,13 @@ public static class V1ReviewPlaneEndpoints
                         RoleMaxParallelism = Math.Min(recommended, bootstrap),
                     };
                 }
+                // AGT-4781: the runner record's claim load threshold rides the
+                // minutely advertisement answer of every role, so a review host
+                // and a gated coding host adopt a change without a restart.
+                snapshot = snapshot with
+                {
+                    ClaimLoadThreshold = new(clients.Find(runnerId)?.RunnerClaimMaxLoadPerCore),
+                };
                 return Results.Ok(snapshot);
             }
             catch (ArgumentException exception)
@@ -1345,8 +1356,14 @@ public static class V1ReviewPlaneEndpoints
                     .Where(command => Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind))
                     .Select(command => command.Aspect)
                 ?? [], currentReview.Subject.Plan);
-            request = MonolithTransitionAdapter.ReviewMeasurements(
-                request, currentReview.Subject.Plan);
+            var acceptedReport = currentReview.Reports.FirstOrDefault(report => report.AuthorityStatus == AttemptWriteStatus.Accepted
+                && string.Equals(report.IdempotencyKey, request.IdempotencyKey, StringComparison.Ordinal));
+            request = MonolithTransitionAdapter.ReviewMeasurements(request, currentReview.Subject.Plan,
+                replayInfrastructureOutcome: acceptedReport is
+                {
+                    Outcome: ReviewTerminalOutcome.InfrastructureFailure,
+                    FailureClassification: Contract.ReviewRequiredTestPolicy.Incomplete,
+                });
             if (!string.Equals(request.Environment.ExecutorId, authoritativeLease.ExecutorId, StringComparison.Ordinal)
                 || !string.Equals(request.Environment.InstanceId, authoritativeLease.ClientId, StringComparison.Ordinal)
                 || !string.Equals(request.Environment.HostId, authoritativeLease.HostId, StringComparison.Ordinal)
@@ -1415,8 +1432,7 @@ public static class V1ReviewPlaneEndpoints
             request = ReviewReportRedaction.Redact(request);
             var reviewTask = FindTask(scanner, currentReview.TaskKey);
             var frozenPlan = currentReview.Subject.Plan;
-            var acceptedReplay = currentReview.Reports.Any(report => report.AuthorityStatus == AttemptWriteStatus.Accepted
-                && string.Equals(report.IdempotencyKey, request.IdempotencyKey, StringComparison.Ordinal));
+            var acceptedReplay = acceptedReport is not null;
             var priorReport = acceptedReplay && reviewTask is not null
                 ? RemoteReviewSettlementJournal.Read(reviewTask.FolderPath, attemptId).Entry
                 : null;
@@ -1457,8 +1473,14 @@ public static class V1ReviewPlaneEndpoints
             var pendingReviewOccurrence = priorReviewOccurrence is not null
                 && priorReviewOccurrence.Status is ("pending" or "leased" or "applying")
                 && orchestration.GetOccurrence(priorReviewOccurrence.RunId)?.Shadow == false;
-            if (MonolithTransitionSwitch.For(configuration, "ReviewReport") == OrchestrationExecutionMode.Engine
-                || pendingReviewOccurrence)
+
+            var useEngine = MonolithTransitionSwitch.For(configuration, "ReviewReport") == OrchestrationExecutionMode.Engine
+                || pendingReviewOccurrence;
+            var oversizeFallback = false;
+        PrepareSettlement:
+            // A size refusal occurs before the authority write. Prepare the replacement
+            // through the same route so the budget, continuation and verdict all agree.
+            if (useEngine)
             {
                 if (reviewTask is null)
                     return Results.NotFound(new Contract.ApiError("task-not-found", "Review task was not found."));
@@ -1489,11 +1511,17 @@ public static class V1ReviewPlaneEndpoints
                 if (!acceptedReplay)
                     request = RecordFindingRound(request, reviewTask, currentReview, authority, engineOutcome)
                         .WithMeasuredCost(context.RequestServices.GetRequiredService<ITokenPricing>());
-                var engineReportHash = RemoteReviewSettlementJournal.Hash(request);
+                var engineDiagnosis = acceptedReplay ? null
+                    : RepeatedReviewDiagnosis(authority, reviewTask, currentReview, request);
+                if (engineDiagnosis is not null) request = request with { Summary = engineDiagnosis.Summary };
+                var engineReportHash = acceptedReplay && priorReport is { Version: >= RemoteReviewSettlementJournal.CurrentVersion }
+                    ? RemoteReviewSettlementJournal.ReportHash(priorReport)
+                    : RemoteReviewSettlementJournal.Hash(request);
                 var engineSettleRequest = new SettleReviewAttemptRequest(
                     new AttemptWriteReference(attemptId, request.Fence, request.AuthorityEpoch,
                         request.IdempotencyKey), request.Workspace.ActualHead, engineOutcome,
-                    request.FailureClassification, request.Summary);
+                    request.FailureClassification, request.Summary,
+                    DiagnosisRetryAllowed: DiagnosisRetryAllowed(request, engineDiagnosis));
                 var rounds = projections.Read(reviewTask).Attempts.Where(round => round.AttemptId != attemptId).ToArray();
                 var engineCardBudget = CardRoundBudget.Evaluate(
                     ReviewDecisionLog.ReadAll(configuration["TaskRepository"]!, reviewTask.ProjectName),
@@ -1514,22 +1542,36 @@ public static class V1ReviewPlaneEndpoints
                     MaximumCardRounds: engineCardBudget.Allowed,
                     ConcernRoundsUsed: ReviewConcernRoundStore.Read(reviewTask.FolderPath)?.Used ?? 0,
                     MaximumConcernRounds: settings.Get(reviewTask.ProjectName).MaxReviewConcernRounds,
-                    InfrastructureRetryAvailable: authority.HasReviewInfrastructureRetryBudget(attemptId),
+                    InfrastructureRetryAvailable: engineDiagnosis is null
+                        && authority.HasReviewInfrastructureRetryBudget(attemptId),
+                    DiagnosisRepeat: engineDiagnosis,
                     MaximumReissues: settings.Get(reviewTask.ProjectName).MaxAutoReissueAttempts
                         ?? configuration.GetValue("ReviewDecisionOrchestrator:MaxAutoReissueAttempts", 2),
                     ReissuesUsed: CountPriorAutomaticReissues(configuration["TaskRepository"],
                         reviewTask.ProjectName, reviewTask.Id),
                     DeliveredRounds: ReviewRoundBudgetStore.Read(reviewTask.FolderPath, rounds),
                     MaximumDeliveredRounds: settings.Get(reviewTask.ProjectName).MaxDeliveredReviewRounds);
-                var existingOccurrence = orchestration.GetByIdempotencyKey(reviewOccurrenceKey);
-                var occurrence = existingOccurrence is { Status: not "cancelled" }
-                    ? existingOccurrence
-                    : orchestration.Create(reviewTask.ProjectName, reviewTask.Id,
-                        Contract.OrchestrationStage.ReviewDecision,
-                        JsonSerializer.Serialize(payload, Json),
-                        reviewOccurrenceKey,
-                        reviewTask.State, attemptId, request.Fence, request.AuthorityEpoch,
-                        claimable: false, profile: "ReviewReport");
+                Contract.OrchestrationRunDto GetOrCreateOccurrence(bool replaceUnactivated = false)
+                {
+                    var existing = orchestration.GetByIdempotencyKey(reviewOccurrenceKey);
+                    if (replaceUnactivated && existing is { Status: "pending" })
+                    {
+                        // A server interrupted before settling may have prepared an
+                        // occurrence for the original report on an older release.
+                        orchestration.CancelUnactivated(existing.RunId, "review-report-oversize");
+                        existing = orchestration.GetByIdempotencyKey(reviewOccurrenceKey);
+                    }
+                    return existing is { Status: not "cancelled" }
+                        ? existing
+                        : orchestration.Create(reviewTask.ProjectName, reviewTask.Id,
+                            Contract.OrchestrationStage.ReviewDecision,
+                            JsonSerializer.Serialize(payload, Json),
+                            reviewOccurrenceKey,
+                            reviewTask.State, attemptId, request.Fence, request.AuthorityEpoch,
+                            claimable: false, profile: "ReviewReport");
+                }
+
+                Contract.OrchestrationRunDto? occurrence = null;
                 AttemptWriteResult engineSettled;
                 try
                 {
@@ -1563,15 +1605,25 @@ public static class V1ReviewPlaneEndpoints
                                 // A competing or rejected replay cannot replace it.
                                 if (authority.GetReview(attemptId)?.Reports.Any(item =>
                                         item.AuthorityStatus == AttemptWriteStatus.Accepted) != true)
+                                {
+                                    occurrence = GetOrCreateOccurrence(oversizeFallback);
                                     CompletionContentEvidence.WriteAdmission(reviewTask.FolderPath, attemptId,
                                         request, engineReportHash, contentBudget?.RoundBudget.ContentAdmissions, occurrence.RunId,
                                         currentReview.Subject.Plan?.BriefSha256);
+                                }
                                 return authority.SettleReview(engineSettleRequest);
                             });
                 }
+                catch (RemoteReviewSettlementSizeException)
+                {
+                    if (oversizeFallback) return OversizeReviewIdentity();
+                    request = OversizeReviewReport(request, logger, attemptId);
+                    oversizeFallback = true;
+                    goto PrepareSettlement;
+                }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
-                    if (authority.GetReview(attemptId)?.Reports.Any(item =>
+                    if (occurrence is not null && authority.GetReview(attemptId)?.Reports.Any(item =>
                             item.AuthorityStatus == AttemptWriteStatus.Accepted
                             && item.IdempotencyKey == request.IdempotencyKey) != true)
                     {
@@ -1587,21 +1639,21 @@ public static class V1ReviewPlaneEndpoints
                 }
                 if (RemoteReviewSettlementJournal.IsIdempotencyConflict(engineSettled))
                 {
-                    orchestration.CancelUnactivated(occurrence.RunId, "review-settlement-rejected");
-                    EngineDecisionWaitMarker.Clear(reviewTask.FolderPath, occurrence.RunId);
-                    scanner.InvalidateCache();
-                    scanner.PublishCoreFromKnownFolder(reviewTask.FolderPath);
                     return Results.Conflict(new Contract.ApiError("idempotency-conflict",
                         "The review report key is bound to a different payload."));
                 }
                 if (!engineSettled.Accepted || engineSettled.ReviewAttempt is null)
                 {
-                    orchestration.CancelUnactivated(occurrence.RunId, "review-settlement-rejected");
-                    EngineDecisionWaitMarker.Clear(reviewTask.FolderPath, occurrence.RunId);
-                    scanner.InvalidateCache();
-                    scanner.PublishCoreFromKnownFolder(reviewTask.FolderPath);
+                    if (occurrence is not null)
+                    {
+                        orchestration.CancelUnactivated(occurrence.RunId, "review-settlement-rejected");
+                        EngineDecisionWaitMarker.Clear(reviewTask.FolderPath, occurrence.RunId);
+                        scanner.InvalidateCache();
+                        scanner.PublishCoreFromKnownFolder(reviewTask.FolderPath);
+                    }
                     return AttemptError(engineSettled);
                 }
+                occurrence ??= GetOrCreateOccurrence();
                 try
                 {
                     ReviewRoundBudgetStore.RecordAcceptedEngineReview(reviewTask.FolderPath, payload);
@@ -1732,9 +1784,21 @@ public static class V1ReviewPlaneEndpoints
                     BlockingFindingKeys: MonolithTransitionAdapter.BlockingReviewFindingKeys(originalVerdicts))
                 : null;
             RemoteReviewContinuation? continuation = null;
+            var repeatedDiagnosis = acceptedReplay ? null
+                : RepeatedReviewDiagnosis(authority, preparedTask, currentReview, request);
             if (!acceptedReplay && string.Equals(preparedTask.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase))
             {
-                if (outcome == ReviewTerminalOutcome.DeliveryPredatesReviewPlan)
+                if (repeatedDiagnosis is not null)
+                {
+                    request = request with { Summary = repeatedDiagnosis.Summary };
+                    var fix = repeatedDiagnosis.TaskState == TaskStates.Ready;
+                    continuation = new RemoteReviewContinuation(
+                        fix ? RemoteReviewContinuationKind.DiagnosisFixRound : RemoteReviewContinuationKind.DiagnosisEscalation,
+                        repeatedDiagnosis.Summary, [], 0, cardBudget,
+                        Base: fix ? ReviewFixRoundBase.ForReview(
+                            currentReview, ReviewSubjectStore.Read(preparedTask.FolderPath), DateTime.UtcNow) : null);
+                }
+                else if (outcome == ReviewTerminalOutcome.DeliveryPredatesReviewPlan)
                 {
                     var mergeBase = ReviewFixRoundBase.ForReview(
                         currentReview, ReviewSubjectStore.Read(preparedTask.FolderPath), DateTime.UtcNow);
@@ -1849,7 +1913,7 @@ public static class V1ReviewPlaneEndpoints
                 request.Workspace.ActualHead,
                 outcome,
                 request.FailureClassification,
-                request.Summary);
+                request.Summary, DiagnosisRetryAllowed(request, repeatedDiagnosis));
             AttemptWriteResult settled;
             try
             {
@@ -1886,6 +1950,13 @@ public static class V1ReviewPlaneEndpoints
                                     reviewBriefVersion: currentReview.Subject.Plan?.BriefSha256);
                             return authority.SettleReview(settleRequest);
                         });
+            }
+            catch (RemoteReviewSettlementSizeException)
+            {
+                if (oversizeFallback) return OversizeReviewIdentity();
+                request = OversizeReviewReport(request, logger, attemptId);
+                oversizeFallback = true;
+                goto PrepareSettlement;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -1932,6 +2003,7 @@ public static class V1ReviewPlaneEndpoints
                     ConcernRoundsUsed: ReviewConcernRoundStore.Read(preparedTask.FolderPath)?.Used ?? 0,
                     MaximumConcernRounds: settings.Get(preparedTask.ProjectName).MaxReviewConcernRounds,
                     InfrastructureRetryAvailable: authority.HasReviewInfrastructureRetryBudget(attemptId),
+                    DiagnosisRepeat: repeatedDiagnosis,
                     MaximumReissues: settings.Get(preparedTask.ProjectName).MaxAutoReissueAttempts
                         ?? configuration.GetValue("ReviewDecisionOrchestrator:MaxAutoReissueAttempts", 2),
                     ReissuesUsed: CountPriorAutomaticReissues(configuration["TaskRepository"],
@@ -2228,6 +2300,7 @@ public static class V1ReviewPlaneEndpoints
             if (infrastructureFailure
                 && !string.Equals(request.FailureClassification, "DiskFull", StringComparison.OrdinalIgnoreCase)
                 && !aspectRetryExhausted
+                && repeatedDiagnosis is null
                 && !diagnosisContractUnsupported
                 && (breakerEnabled
                     || PipelineStepConfigResolver.IsEnabled(settings.Get(task.ProjectName), interventionStep)))
@@ -2286,7 +2359,7 @@ public static class V1ReviewPlaneEndpoints
                     intervention = await failureInterventions.RaiseAsync(task, failureEvidence, ct);
                 }
             }
-            if (breakerEnabled && request.FailureClassification != "DiskFull"
+            if (repeatedDiagnosis is null && breakerEnabled && request.FailureClassification != "DiskFull"
                 && settled.ReviewAttempt.Outcome != ReviewTerminalOutcome.Pass)
                 probeFailed = causeBreakers.ObserveProbeFailure(task,
                     settled.ReviewAttempt.TaskKey, settled.ReviewAttempt.AttemptId, request.Outcome);
@@ -2377,7 +2450,8 @@ public static class V1ReviewPlaneEndpoints
                     var followUp = BuildRemoteConcernFollowUp(reviewFollowUp.Findings, settled.ReviewAttempt.AttemptId);
                     if (!string.Equals(task.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase))
                     {
-                        var followUpId = mutations.CreateReviewFollowUp(new CreateTaskRequest
+                        var followUpId = mutations.CreateReviewFollowUp(ReviewFollowUpCards.Concerns(task.Key ?? task.Id,
+                            settled.ReviewAttempt.AttemptId, reviewFollowUp.Findings).Apply(new CreateTaskRequest
                         {
                             Title = $"Follow-up: review concerns in {task.Key ?? task.Id}",
                             Agent = task.Agent,
@@ -2385,13 +2459,12 @@ public static class V1ReviewPlaneEndpoints
                             Model = task.Model,
                             ThinkingLevel = task.ThinkingLevel,
                             WatchPath = task.WatchPath,
-                            PromptMarkdown = $"{followUp}\n\nSource card: {task.Key ?? task.Id}. The source was already accepted or integrated, so do not reopen or rewrite its accepted delivery.",
                             TargetState = TaskStates.Ready,
                             TaskType = TaskTypes.Bug,
                             OwnerClientId = task.OwnerClientId,
                             CreationSource = "review-concern-follow-up",
                             CreatedBy = "pipeline",
-                        }, task);
+                        }), task);
                         var created = followUpId is null ? null : scanner.FindJob(followUpId, task.WatchPath);
                         if (created is not null)
                         {
@@ -2537,7 +2610,7 @@ public static class V1ReviewPlaneEndpoints
                         {
                             var createdKey = CreateRemoteConcernFollowUpCard(
                                 racedTask,
-                                followUp,
+                                reviewFollowUp.Findings,
                                 consumedConcernRound,
                                 settled.ReviewAttempt.AttemptId,
                                 mutations,
@@ -3854,6 +3927,33 @@ public static class V1ReviewPlaneEndpoints
             });
     }
 
+    private static bool IsInvalidDiagnosis(Contract.ReviewReportRequest report)
+        => report is { Outcome: Contract.ReviewOutcomeKinds.ReviewInfra,
+            FailureClassification: ReviewDiagnosisRepeatPolicy.Classification };
+
+    private static bool? DiagnosisRetryAllowed(Contract.ReviewReportRequest report,
+        ReviewDiagnosisRepeatDecision? decision)
+        => IsInvalidDiagnosis(report) ? decision is null : null;
+
+    private static ReviewDiagnosisRepeatDecision? RepeatedReviewDiagnosis(
+        AttemptAuthorityService authority, TaskInfo task, ReviewAttemptDto review, Contract.ReviewReportRequest report)
+    {
+        if (!IsInvalidDiagnosis(report)) return null;
+        var current = MonolithTransitionAdapter.CaptureInvalidReviewDiagnosis(review.AttemptId, report, review.Subject.Plan);
+        var previous = authority.GetTaskProjection(review.TaskKey, includeArchived: true).ReviewAttempts
+            .Where(prior => prior.AttemptId != review.AttemptId
+                && prior.FailureClassification == ReviewDiagnosisRepeatPolicy.Classification
+                && string.Equals(prior.Subject.ExpectedResultSha, review.Subject.ExpectedResultSha,
+                    StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(prior => prior.TerminalAt)
+            .Select(prior => (Attempt: prior, Journal: RemoteReviewSettlementJournal.Read(task.FolderPath, prior.AttemptId).Entry))
+            .Where(item => item.Journal is { } entry && RemoteReviewSettlementPolicy.MatchesAcceptedReview(entry, item.Attempt)
+                && IsInvalidDiagnosis(entry.Report))
+            .Select(item => MonolithTransitionAdapter.CaptureInvalidReviewDiagnosis(
+                item.Attempt.AttemptId, item.Journal!.Report, item.Attempt.Subject.Plan));
+        return MonolithTransitionAdapter.RepeatedReviewDiagnosis(current, previous);
+    }
+
     /// <summary>
     /// Names a repeating infrastructure cause on the card. Without it a drained
     /// retry budget leaves only N identical classifications and no statement of
@@ -3965,7 +4065,7 @@ public static class V1ReviewPlaneEndpoints
             review.AuthorityEpoch);
     }
 
-    private static bool TryValidateLease(
+    internal static bool TryValidateLease(
         AttemptAuthorityService authority,
         string attemptId,
         string executorId,
@@ -4152,6 +4252,40 @@ public static class V1ReviewPlaneEndpoints
             Summary = decision.Reason,
         };
 
+    private static Contract.ReviewReportRequest OversizeReviewReport(
+        Contract.ReviewReportRequest request, ILogger logger, string attemptId)
+    {
+        logger.LogWarning("review-report-oversize attempt={AttemptId} originalOutcome={Outcome}",
+            attemptId, request.Outcome);
+        return new Contract.ReviewReportRequest(
+            request.ExecutorId, request.InstanceId, request.LeaseId, request.Fence, request.IdempotencyKey,
+            "ReviewInfra", "ReviewReportOversize",
+            "The review report exceeded the 512 KiB settlement journal limit after compaction.",
+            request.Workspace with
+            {
+                TreeHash = ReviewSubjectStore.IsValidResultSha(request.Workspace.TreeHash)
+                    ? request.Workspace.TreeHash : "unknown",
+                WorkspaceIdentity = string.Empty,
+                ResourceNamespace = string.Empty,
+                IntegrationRef = null,
+                MergeBaseSha = ReviewSubjectStore.IsValidResultSha(request.Workspace.MergeBaseSha)
+                    ? request.Workspace.MergeBaseSha : null,
+                IntegrationTipSha = ReviewSubjectStore.IsValidResultSha(request.Workspace.IntegrationTipSha)
+                    ? request.Workspace.IntegrationTipSha : null,
+                ChangedPaths = null,
+                DeliveryChangedPaths = null,
+            },
+            new Contract.ReviewEnvironmentDto(
+                request.Environment.HostId, request.ExecutorId, request.InstanceId,
+                string.Empty, string.Empty, string.Empty,
+                new Dictionary<string, string>(), new Dictionary<string, string>()),
+            [], [], [], request.AuthorityEpoch);
+    }
+
+    private static IResult OversizeReviewIdentity()
+        => Results.BadRequest(new Contract.ApiError("review-settlement-identity-too-large",
+            "The report identity or workspace proof exceeds the settlement journal limit."));
+
     internal static string? CreateReviewBudgetFollowUpCard(
         TaskInfo source,
         string reviewAttemptId,
@@ -4185,7 +4319,8 @@ public static class V1ReviewPlaneEndpoints
                 + (string.IsNullOrWhiteSpace(verdict.EvidenceChecked) ? "" : $" Evidence: {verdict.EvidenceChecked}")));
         if (created is null)
         {
-            var id = mutations.CreateReviewFollowUp(new CreateTaskRequest
+            var id = mutations.CreateReviewFollowUp(ReviewFollowUpCards.Budget(source.Key ?? source.Id, budget, findings)
+                .Apply(new CreateTaskRequest
             {
                 Title = title,
                 Agent = source.Agent,
@@ -4193,13 +4328,12 @@ public static class V1ReviewPlaneEndpoints
                 Model = source.Model,
                 ThinkingLevel = source.ThinkingLevel,
                 WatchPath = source.WatchPath,
-                PromptMarkdown = $"Review round {budget.RoundNumber} of {budget.MaximumRounds} spent the source card's budget at {budget.SpentBy}. Address these open findings in a linked follow-up. Source card: {source.Key ?? source.Id}.\n\n{findings}",
                 TargetState = TransitionDecisionPolicy.LinkedFollowUpLane,
                 TaskType = TaskTypes.Bug,
                 OwnerClientId = source.OwnerClientId,
                 CreationSource = "review-budget-follow-up",
                 CreatedBy = "pipeline",
-            }, source);
+            }), source);
             created = id is null ? null : scanner.FindJob(id, source.WatchPath);
         }
         else if (ReviewRoundBudgetStore.Read(source.FolderPath).Rounds
@@ -4228,14 +4362,15 @@ public static class V1ReviewPlaneEndpoints
 
     private static string? CreateRemoteConcernFollowUpCard(
         TaskInfo source,
-        string followUp,
+        IReadOnlyList<Contract.ReviewFollowUpFinding> findings,
         ReviewConcernRoundLedger concernRound,
         string reviewAttemptId,
         TaskMutationService mutations,
         TaskScannerService scanner,
         TimelineLog timeline)
     {
-        var followUpId = mutations.CreateReviewFollowUp(new CreateTaskRequest
+        var followUpId = mutations.CreateReviewFollowUp(ReviewFollowUpCards.Concerns(source.Key ?? source.Id,
+            reviewAttemptId, findings).Apply(new CreateTaskRequest
         {
             Title = $"Follow-up: review concerns in {source.Key ?? source.Id}",
             Agent = source.Agent,
@@ -4243,13 +4378,12 @@ public static class V1ReviewPlaneEndpoints
             Model = source.Model,
             ThinkingLevel = source.ThinkingLevel,
             WatchPath = source.WatchPath,
-            PromptMarkdown = $"{followUp}\n\nSource card: {source.Key ?? source.Id}. The source was already accepted or integrated, so do not reopen or rewrite its accepted delivery.",
             TargetState = TaskStates.Ready,
             TaskType = TaskTypes.Bug,
             OwnerClientId = source.OwnerClientId,
             CreationSource = "review-concern-follow-up",
             CreatedBy = "pipeline",
-        }, source);
+        }), source);
         var created = followUpId is null ? null : scanner.FindJob(followUpId, source.WatchPath);
         if (created is null) return null;
 
@@ -4489,7 +4623,7 @@ public static class V1ReviewPlaneEndpoints
         return routes.Distinct().ToArray();
     }
 
-    private static bool RunnerMatches(HttpContext context, string runnerId)
+    internal static bool RunnerMatches(HttpContext context, string runnerId)
         => context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is not RunnerPrincipal principal
            || string.Equals(principal.RunnerId, runnerId, StringComparison.Ordinal);
 
@@ -5169,7 +5303,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             var wholeHost = WholeHostCapabilities.Contains(capabilityKey);
             var consecutive = (previous?.ConsecutiveFailures ?? 0) + 1;
             var unauthorizedProvider = capabilityKey.StartsWith("provider-auth:", StringComparison.Ordinal)
-                && string.Equals(request.Classification, "ProviderUnauthorized", StringComparison.Ordinal);
+                && request.Classification is ("ProviderUnauthorized" or nameof(Contract.ExecutionOutcomeKind.ProviderSignInExpired));
             var sandboxUnavailable = capabilityKey == Contract.ReviewCapabilities.CodexCheckoutRead
                 && request.Classification == Contract.ReviewCheckoutReadPolicy.FailureClassification;
             var state = sandboxUnavailable || unauthorizedProvider || previous?.HealthState == Contract.CapabilityHealthStates.Draining
@@ -6143,7 +6277,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             return _registrations.Any(entry => entry.Value.HostId == runner.HostId
                 && _capabilityFailures.TryGetValue(entry.Key, out var failures)
                 && failures.TryGetValue(key, out var state)
-                && state.Classification == "ProviderUnauthorized"
+                && state.Classification is ("ProviderUnauthorized" or nameof(Contract.ExecutionOutcomeKind.ProviderSignInExpired))
                 && state.CooldownUntil > _time.GetUtcNow().UtcDateTime)
                 || _registrations.Any(entry => entry.Value.HostId == runner.HostId
                     && _capabilityStates.TryGetValue(entry.Key, out var snapshot)

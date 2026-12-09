@@ -43,6 +43,81 @@ public sealed partial class OperatorDpopEndpointTests
         }
     }
 
+    // AGT-4813: the key a renewal replaced proves only a retry of that renewal within the grace; on every
+    // other route it is refused at once, and after the grace the renewal retry is refused too.
+    [Fact]
+    public async Task Replaced_key_proves_only_the_renewal_retry_and_only_during_the_grace()
+    {
+        var (factory, store, _, _, token, key, clock) = Setup();
+        using var keyLifetime = key;
+        using var next = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var point = next.ExportParameters(false).Q;
+        var newKey = new OperatorDevicePublicKey("EC", "P-256", OperatorDevicePublicKey.Base64Url(point.X!), OperatorDevicePublicKey.Base64Url(point.Y!));
+        var sessionId = store.ListOperatorAgents().Single().Sessions!.Single().Id;
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+        HttpRequestMessage Renewal(ECDsa signer)
+        {
+            var issuedAt = clock.GetUtcNow().ToUnixTimeSeconds();
+            var signature = OperatorDevicePublicKey.Base64Url(key.SignData(Encoding.UTF8.GetBytes(
+                AccessSecurityStore.OperatorRenewalStatement(sessionId, newKey.Thumbprint(), issuedAt)), HashAlgorithmName.SHA256,
+                DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+            var request = new HttpRequestMessage(HttpMethod.Post, OperatorSessionEndpoints.RenewPath)
+                { Content = JsonContent.Create(new OperatorSessionRenewalRequest(sessionId, newKey, issuedAt, signature)) };
+            request.Headers.Add("Authorization", "Bearer " + token);
+            request.Headers.Add("DPoP", OperatorDpopTests.Proof(signer, token, "POST", "https://studio.test" + OperatorSessionEndpoints.RenewPath, clock.GetUtcNow()));
+            return request;
+        }
+        async Task<(HttpStatusCode Status, string? Error)> Get(ECDsa signer, string path)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Add("Authorization", "Bearer " + token);
+            request.Headers.Add("DPoP", OperatorDpopTests.Proof(signer, token, "GET", "https://studio.test" + path, clock.GetUtcNow()));
+            using var answer = await client.SendAsync(request);
+            return (answer.StatusCode, answer.StatusCode == HttpStatusCode.OK ? null
+                : (await answer.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        }
+
+        OperatorSessionResponse first;
+        using (var request = Renewal(key))
+        using (var renewed = await client.SendAsync(request))
+        {
+            Assert.Equal(HttpStatusCode.OK, renewed.StatusCode);
+            first = (await renewed.Content.ReadFromJsonAsync<OperatorSessionResponse>())!;
+        }
+        var stored = store.ListOperatorAgents().Single().Sessions!.Single();
+        clock.Advance(TimeSpan.FromSeconds(30));
+
+        // (a) The lost answer is asked for again with the replaced key: the same renewal, nothing changes.
+        using (var request = Renewal(key))
+        using (var retried = await client.SendAsync(request))
+        {
+            Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
+            Assert.Equal(first.KeyExpiresAt, (await retried.Content.ReadFromJsonAsync<OperatorSessionResponse>())!.KeyExpiresAt);
+        }
+        // A second rotation 30 seconds later would move RenewedAt, KeyExpiresAt and the replaced key.
+        var after = store.ListOperatorAgents().Single().Sessions!.Single();
+        Assert.Equal(newKey.Thumbprint(), after.Device!.KeyThumbprint);
+        Assert.Equal((stored.Device!.PreviousKeyThumbprint, stored.Device.PreviousKeyValidUntil, stored.KeyExpiresAt, stored.RenewedAt, stored.LastUsedAt),
+            (after.Device.PreviousKeyThumbprint, after.Device.PreviousKeyValidUntil, after.KeyExpiresAt, after.RenewedAt, after.LastUsedAt));
+
+        // (b) Inside the grace, the replaced key proves nothing else; the new key does.
+        foreach (var path in new[] { "/api/operator/decisions", OperatorSessionEndpoints.StatusPath })
+        {
+            Assert.Equal((HttpStatusCode.Unauthorized, "dpop-key-mismatch"), await Get(key, path));
+            Assert.Equal((HttpStatusCode.OK, (string?)null), await Get(next, path));
+        }
+
+        // (c) After the grace, the replaced key cannot retry the renewal either.
+        clock.Advance(AccessSecurityStore.OperatorRenewalGrace);
+        using (var request = Renewal(key))
+        using (var late = await client.SendAsync(request))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, late.StatusCode);
+            Assert.Equal("dpop-key-mismatch", (await late.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        }
+        Assert.Equal(newKey.Thumbprint(), store.ListOperatorAgents().Single().Sessions!.Single().Device!.KeyThumbprint);
+    }
+
     [Theory]
     [InlineData(OperatorSessionEndpoints.StatusPath)]
     [InlineData("/API/Auth/Operator-Session/Status")]

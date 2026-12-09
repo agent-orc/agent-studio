@@ -78,6 +78,9 @@ export CopilotCli__Path="${PW_E2E_WORKSPACE}/bin/copilot"
 export GeminiCli__Path="${PW_E2E_WORKSPACE}/bin/gemini"
 export AntigravityCli__Path="${PW_E2E_WORKSPACE}/bin/antigravity"
 export Runner__Role=test-subject
+# AGT-4727: the brief check would call the fake CLI on every Ready entry; specs
+# that need it enable it explicitly.
+export BriefCheck__Enabled="${BriefCheck__Enabled:-false}"
 # Enabling the batch gate requires a remote gate host (AGT-3708). The .invalid
 # host never resolves, so no gate leaves the isolated stack.
 export RemoteGate__SshHost=gate-e2e.invalid

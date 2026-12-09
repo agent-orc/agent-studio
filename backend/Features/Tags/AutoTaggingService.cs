@@ -586,7 +586,12 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
             bool Eligible(TagMaintenanceItem item) => item.Kind == "card"
                 ? nonArchivedCards.Contains(item.Id) : item.Active;
             var eligible = projectItems.Where(Eligible).ToList();
-            var candidates = eligible.Where(i => i.Tags.Length == 0
+            // Dossier descriptors are authored by agents and often carry free words. Those ids cannot be
+            // written back through the Dossier tag boundary, so such a Dossier still awaits classification.
+            var vocabulary = areaRegistry.EffectiveTags(project).Select(tag => tag.Id).ToHashSet(StringComparer.Ordinal);
+            bool Untagged(TagMaintenanceItem item) => item.Tags.Length == 0
+                || (item.Kind == "dossier" && !item.Tags.All(vocabulary.Contains));
+            var candidates = eligible.Where(i => Untagged(i)
                 && (tracked == null || tracked.Contains(ItemKey(i))
                     || prior.GetValueOrDefault((i.Kind, i.Id))?.InputDigest != null)
                 // Older settled results lack evidence digests. Preserve them across upgrades.
@@ -667,7 +672,7 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
                 return (validation.Prediction, effectiveRoute);
             }
 
-            foreach (var existing in eligible)
+            foreach (var existing in eligible.Where(i => !Untagged(i)))
                 foreach (var area in existing.Tags.Where(areas.Contains))
                     counts[area] = counts.GetValueOrDefault(area) + 1;
             foreach (var item in candidates)
@@ -733,7 +738,7 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
                         TagMaintenancePolicy.Encode(accepted ? prediction.Tags : item.Tags)));
             }
             var report = new AutoTagReport(project, apply, eligible.Count,
-                eligible.Count(i => i.Tags.Length > 0), results.Count, counts, low, golden, results)
+                eligible.Count(i => !Untagged(i)), results.Count, counts, low, golden, results)
             {
                 Failed = failed, Deferred = deferred, Capped = capped,
                 CappedKeys = cappedKeys.ToArray(), InventoryError = inventoryError,

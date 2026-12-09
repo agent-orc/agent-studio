@@ -5,6 +5,8 @@
   "summary": "Turns global orchestrator sessions into a team of personas that watch the installation from different aspects (security, operations, reliability, quality, design, product, cost, documentation), each with a versioned charter, an honest character sheet, a budget carved from the workspace token limit, a configurable reporting obligation, its own feed and management page. Two manager personas decide within standing grants; a weekly magazine and a presenter deck rank every item by a 0 to 100 importance number computed from impact, urgency and confidence with fact floors. A dedicated operations warden watches backups and the security posture and reports the magazine\u0027s fifteen-row Operations watch panel, so a missing or stale backup or an expired credential always ranks high. Personas run as short sessions of their own principal on runner hosts, scheduled by the Watcher sweep. Twelve decisions with recommended options, diagrams, mockups, light and dark evidence captures, a phased plan and twelve implementation cards. The owner decided PT-D1 to PT-D12 as recommended on 9 November 2026. A capabilities addendum of 10 November 2026 separates roles from persona instances assigned to an installation, workspace or project, and adds a versioned catalogue of interfaces and actions, per-persona grants on standing grants with explicit time-boxed T2 grants, triggers, usage records and an append-only log per persona (pending PT-D13 to PT-D20, slices PT-13 to PT-20).",
   "entrypoint": "index.html",
   "status": "decision-pending",
+  "kind": "plan",
+  "state": "proposed",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",
@@ -24,16 +26,7 @@
     "AGT-3715"
   ],
   "tags": [
-    "personas",
-    "orchestrator",
-    "operations",
-    "backups",
-    "security",
-    "magazine",
-    "importance",
-    "budgets",
-    "capabilities",
-    "grants"
+    "observation"
   ],
   "openDecisions": [
     {
@@ -596,5 +589,6 @@
       "reviewedBy": "AGT-4757",
       "note": "PT-1 to PT-12 are on develop (AGT-3594 to AGT-3605). PT-D13 and PT-D14 are answered by the global personas concept (AGT-W3473). PT-D15 to PT-D20 (capability catalogue, grants, bypass grants, triggers, persona log, enforcement) stay open and should be framed on the API token role and rights model of AGT-4747 and AGT-4748; step-up in PT-D1 is now an Owner-set level per operation."
     }
-  ]
+  ],
+  "taggingStatus": "tagged"
 }

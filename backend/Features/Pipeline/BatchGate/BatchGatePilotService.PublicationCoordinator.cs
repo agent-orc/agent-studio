@@ -68,10 +68,13 @@ public sealed partial class BatchGatePilotService
     private bool HoldForRuntimeCompatibility(BatchGateManifest manifest, BatchGateRunRecord run,
         long fence, long refFence, GitPushResult result)
     {
-        if (!result.Status.StartsWith("runtime-compatibility-", StringComparison.Ordinal)) return false;
+        var incompatibleDefinition = result.Status == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible;
+        if (!incompatibleDefinition && !result.Status.StartsWith("runtime-compatibility-", StringComparison.Ordinal))
+            return false;
         var reason = $"{result.Status}: {result.Error}";
         if (_store.LatestState(manifest.BatchId).Reason != reason)
-            State(manifest, BatchPhase.Publishing, run.CandidateSha, fence, reason, run.BatchRunId, refFence);
+            State(manifest, incompatibleDefinition ? BatchPhase.Paused : BatchPhase.Publishing,
+                run.CandidateSha, fence, reason, run.BatchRunId, refFence);
         return true;
     }
 

@@ -44,8 +44,9 @@ public sealed record SteeringReconcileResult(string WorkspaceId, string? Project
 /// effect. The Dispatcher, review, gates and integration keep every per-run
 /// decision.
 /// </summary>
-public sealed class SteeringCaseCards(PersonaActivationStore activations, AccessSecurityStore security,
+public sealed partial class SteeringCaseCards(PersonaActivationStore activations, AccessSecurityStore security,
     ProjectRegistry projects, SteeringEvidence evidence, SteeringCaseLedger ledger, ISteeringProjectRevision revisions,
+    ISteeringRevisionHistory history, PostMergeRunStore postMerge,
     TaskScannerService scanner, TaskMutationService tasks, IServiceProvider services, TimeProvider time,
     ILogger<SteeringCaseCards> logger)
 {
@@ -70,6 +71,9 @@ public sealed class SteeringCaseCards(PersonaActivationStore activations, Access
 
         var target = new Target(workspaceId, project, scope, activation, principal.Id, SteeringPolicy.Confirmation(scope));
         await RecoverAsync(target, ct);
+        // GP-D9 B: pin integrated experiments, measure their windows and route reverts before new cases,
+        // so an experiment in its trial or revert still holds its project area.
+        MeasureOutcomes(target, ct);
 
         var snapshot = await evidence.ReadAsync(project, scope.Area, principal.Id,
             source => Admit(target, SteeringPolicy.Read, [], evidenceSource: source), ct);
@@ -154,11 +158,14 @@ public sealed class SteeringCaseCards(PersonaActivationStore activations, Access
         var existing = FindCard(record, target.Project);
         if (existing is null)
         {
+            var revert = record.RevertOf is null ? null : RevertCard(target, record);
+            // A revert card is briefed from its experiment receipt; without it there is nothing to revert to.
+            if (record.RevertOf is not null && revert is null) return "experiment-missing";
             tasks.CreateSteeringCard(new CreateTaskRequest
             {
                 Id = record.CardId,
                 Project = target.Project.Id,
-                Title = Title(record, target.Project),
+                Title = revert?.Title ?? Title(record, target.Project),
                 CreationSource = Source(record),
                 CreatedBy = TimelineActors.Persona(SteeringPolicy.Id, record.OccurrenceId),
                 OwnerClientId = target.Activation.ActivatedBy,
@@ -170,14 +177,14 @@ public sealed class SteeringCaseCards(PersonaActivationStore activations, Access
                 {
                     DeliveryMode = TaskAcceptanceDeliveryModes.BoundedSlice,
                     Slice = "steering-" + record.ConditionKey,
-                    Criteria =
+                    Criteria = revert?.Criteria.ToList() ??
                     [
                         "The delivery changes only the allowed paths, including both sides of every rename and every deletion.",
                         "The canary gate attempt of the candidate revision passes the stage named in the brief.",
                         "The brief's stop criteria and revert target are unchanged.",
                     ],
                 },
-                PromptMarkdown = Brief(target, record, record.Baseline, lastGreen),
+                PromptMarkdown = revert?.Brief ?? Brief(target, record, record.Baseline, lastGreen),
             });
             existing = FindCard(record, target.Project);
         }
@@ -254,7 +261,7 @@ public sealed class SteeringCaseCards(PersonaActivationStore activations, Access
                     Publish(target, record, null);
                 else if (record.ActivationRevision != target.Activation.ActivationRevision
                          || !Admit(target, SteeringPolicy.Create, record.AllowedPaths, record.BaseRevision,
-                             revisions.Current(target.Project), 0, 0))
+                             revisions.Current(target.Project), 0, 0, revertsRequested: record.RevertOf is null ? null : 0))
                     ledger.Put(record with { State = SteeringCaseStates.Refused, Reason = SteeringCardReasons.NotAdmitted });
                 else
                     Publish(target, record, null);
@@ -300,16 +307,19 @@ public sealed class SteeringCaseCards(PersonaActivationStore activations, Access
 
     private bool Admit(Target target, string operation, IReadOnlyList<string> paths, string? expected = null,
         string? current = null, int? cardsUsed = null, int? updatesUsed = null, bool recordUse = false,
-        string? evidenceSource = null)
+        string? evidenceSource = null, int? revertsRequested = null)
         => activations.AdmitSteering(new SteeringRequest(target.PrincipalId, target.WorkspaceId, target.Project.Id,
             target.Scope.Area, operation, target.Activation.ActivationRevision, target.Confirmation, paths,
             evidenceSource, Redacted: false, expected, current, cardsUsed, updatesUsed,
-            operation is SteeringPolicy.Create or SteeringPolicy.Steer ? SteeringCardChange.BuildData : null), recordUse);
+            operation is SteeringPolicy.Create or SteeringPolicy.Steer ? SteeringCardChange.BuildData : null,
+            revertsRequested), recordUse);
 
+    /// <summary>A project area runs one experiment: an open card, an integrated change in its window, or an open revert.</summary>
     private bool IsActive(SteeringCaseRecord record, ProjectRecord project) => record.State switch
     {
         SteeringCaseStates.Creating => true,
-        SteeringCaseStates.Created => FindCard(record, project) is { } card && MonolithTransitionAdapter.SteeringCardOpen(card.State),
+        SteeringCaseStates.Created => record.Experiment is { } experiment && SteeringExperimentStates.IsOpen(experiment.State)
+            || FindCard(record, project) is { } card && MonolithTransitionAdapter.SteeringCardOpen(card.State),
         _ => false,
     };
 
@@ -318,7 +328,9 @@ public sealed class SteeringCaseCards(PersonaActivationStore activations, Access
     {
         var since = now - AllowanceWindow;
         var cases = state.Cases.Where(row => row.ProjectId == projectId).ToArray();
-        return (cases.Count(row => row.ConditionKey != exclude && row.State != SteeringCaseStates.Refused && row.CreatedAtUtc >= since),
+        // A revert card has its own bound of one per experiment (GP-D9 B) and does not use the weekly draft allowance.
+        return (cases.Count(row => row.ConditionKey != exclude && row.RevertOf is null && row.State != SteeringCaseStates.Refused
+                && row.CreatedAtUtc >= since),
             cases.SelectMany(row => row.Updates).Count(update => update.OperationId != excludeUpdate
                 && update.State != SteeringCaseStates.Refused && update.AtUtc >= since));
     }

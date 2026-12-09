@@ -58,6 +58,10 @@ async function fixture(t, dispatch = scenario()) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-op-queue-'));
   const tokenFile = path.join(home, 'credential');
   writePrivateFile(tokenFile, token);
+  // The config url is the origin the credential belongs to (AGT-4733).
+  const folder = path.join(home, '.config', 'agent-studio');
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(folder, 'studio-op.json'), JSON.stringify({ url: studio.url }));
   t.after(async () => { await studio.close(); fs.rmSync(home, { recursive: true, force: true }); });
   async function run(args, { json = true } = {}) {
     let stdout = '', stderr = '';

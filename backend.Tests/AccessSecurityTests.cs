@@ -465,6 +465,8 @@ public sealed class AccessSecurityTests : IDisposable
             ("POST", "/api/v1/reviews/attempts/attempt/reclaim", RunnerScopes.Claim),
             ("POST", "/api/v1/reviews/attempts/attempt/report", RunnerScopes.Completion),
             ("POST", "/api/v1/reviews/attempts/attempt/cleanup", RunnerScopes.Completion),
+            ("POST", "/api/v1/reviews/attempts/attempt/verify-receipts/lookup", RunnerScopes.Claim),
+            ("POST", "/api/v1/reviews/attempts/attempt/verify-receipts", RunnerScopes.Completion),
             ("POST", "/api/v1/integrations/claims", RunnerScopes.Claim),
             ("POST", "/api/v1/integrations/integration/lease/renew", RunnerScopes.Lease),
             ("POST", "/api/v1/integrations/integration/report", RunnerScopes.Completion),

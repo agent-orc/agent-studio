@@ -5,6 +5,8 @@
   "summary": "Four installation roles retain the AGT-4377 charter. A workspace Steering persona owns the versioned build and gate process of a named project through ordinary cards and measured outcomes.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T23:22:56Z",
@@ -195,5 +197,9 @@
     }
   ],
   "key": "AGT-W3473",
-  "editedBy": "AGT-4710"
+  "editedBy": "AGT-4710",
+  "tags": [
+    "observation"
+  ],
+  "taggingStatus": "tagged"
 }
