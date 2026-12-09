@@ -773,6 +773,11 @@ public sealed class TaskTransitionService
                 RecordConceptSightReviewCompletion(info, watchPath);
             }
 
+            if ((fromState == TaskStates.HumanReview || queuedAcceptance) && targetState == TaskStates.Completed
+                && info.Dossier is not null)
+                _services?.GetService<AgentStudio.Docs.DocumentDecisionAcceptance>()
+                    ?.Record(info, cause, _time.GetUtcNow().UtcDateTime);
+
             if (fromState == TaskStates.HumanReview && targetState == TaskStates.Completed)
             {
                 var accepted = _scanner.FindJob(jobId, watchPath);

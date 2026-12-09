@@ -2,10 +2,10 @@ namespace AgentStudio.Docs;
 
 /// <summary>
 /// Dossier authoring from the terminal (AGT-4761, Owner decision S3): create a
-/// draft, publish a page, set fields and move the status. Every route declares
+/// draft, publish a page, set fields, move the status or record an embedded decision. Every write declares
 /// <see cref="IamPermissions.ProjectDossiersWrite"/>, which the operator agent
 /// role holds, and resolves to its own operator operation (dossier.create,
-/// dossier.publish, dossier.set, dossier.move) at confirmation level free.
+/// dossier.publish, dossier.set, dossier.move, dossier.decision) at confirmation level free.
 /// Contract: docs/operations/setup/studio-op.md, section "Dossiers".
 /// </summary>
 public static class DossierAuthoringEndpoints
@@ -16,6 +16,8 @@ public static class DossierAuthoringEndpoints
     public const string PageRoute = "/api/projects/{projectName}/dossiers/{id}/page";
     public const string FieldsRoute = "/api/projects/{projectName}/dossiers/{id}/fields";
     public const string MoveRoute = "/api/projects/{projectName}/dossiers/{id}/move";
+
+    public const string DecisionRoute = "/api/projects/{projectName}/dossiers/{id}/decisions";
 
     public static void MapDossierAuthoringEndpoints(this WebApplication app)
     {
@@ -50,6 +52,11 @@ public static class DossierAuthoringEndpoints
             Answer(dossiers.SetFields(projectName, id, body ?? new(), Actor(context)), docs, projectName))
             .RequirePermission(IamPermissions.ProjectDossiersWrite);
 
+        app.MapPost(DecisionRoute, (HttpContext context, string projectName, string id, DocumentDecisionChange body,
+                DossierAuthoringService dossiers, ProjectDocsService docs) =>
+            Answer(dossiers.ChangeDecision(projectName, id, body, Actor(context)), docs, projectName))
+            .RequirePermission(IamPermissions.ProjectDossiersWrite);
+
         app.MapPost(MoveRoute, (HttpContext context, string projectName, string id, MoveDossierRequest? body,
                 DossierAuthoringService dossiers, ProjectDocsService docs) =>
             Answer(dossiers.Move(projectName, id, body ?? new(), Actor(context)), docs, projectName))
@@ -74,7 +81,7 @@ public static class DossierAuthoringEndpoints
         { Success: true } when created => Results.Json(result, statusCode: StatusCodes.Status201Created),
         { Success: true } => Results.Ok(result),
         { ErrorCode: "not-found" } => Results.NotFound(result),
-        { ErrorCode: "stale-revision" or "slug-taken" or "dirty-descriptor" or "schema-unsupported" } => Results.Conflict(result),
+        { ErrorCode: "stale-revision" or "decision-changed" or "slug-taken" or "dirty-descriptor" or "schema-unsupported" } => Results.Conflict(result),
         { ErrorCode: "revision-required" } => Results.Json(result, statusCode: StatusCodes.Status428PreconditionRequired),
         { ErrorCode: "write-failed" } => Results.Json(result, statusCode: StatusCodes.Status500InternalServerError),
         _ => Results.BadRequest(result),

@@ -154,6 +154,8 @@ def check_commands(args):
         return 1800, [command]
     if args.check == "docs":
         return 300, [
+            ["node", "--test", "scripts/check-doc-index.test.mjs"],
+            ["node", "scripts/check-doc-index.mjs"],
             ["node", "--test", "scripts/check-public-docs.test.mjs"],
             ["node", "scripts/check-public-docs.mjs", "--verify-install-urls"],
         ]

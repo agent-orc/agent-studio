@@ -84,6 +84,25 @@ async function revisionFor(ctx, project, id, options) {
   return options.revision ?? currentRevision(ctx, project, id);
 }
 
+async function decisionDocument(ctx, key, project) {
+  const overview = await ctx.client.request('GET', '/api/workbenches', { query: { project } });
+  const matches = (overview?.items ?? []).filter(({ workbench }) => workbench.valid !== false
+    && [workbench.id, workbench.key].some(value => value?.toLowerCase() === key.toLowerCase()));
+  if (matches.length !== 1)
+    throw new OperationError(matches.length ? 'ambiguous-document' : 'not-found',
+      matches.length ? `Several documents match ${key}; pass --project.` : `No document matches ${key}.`,
+      { exitCode: matches.length ? 2 : 5 });
+  return matches[0];
+}
+
+async function changeDecision(ctx, document, change) {
+  const { projectName, workbench } = document;
+  if (!workbench.decisionRevision)
+    throw new OperationError('not-found', `No decisions in ${workbench.key ?? workbench.id}.`, { exitCode: 5 });
+  return write(ctx, 'POST', dossierRoute(projectName, workbench.id, '/decisions'),
+    { ...change, expectedRevision: workbench.decisionRevision });
+}
+
 /** One line per written Dossier. */
 function writtenLine(verb, result) {
   const where = result.kind ? `${result.kind} ${result.state ?? result.status}` : result.status;
@@ -230,6 +249,37 @@ export const docCommands = {
     },
   },
 
+  'doc decide': {
+    summary: 'doc decide KEY DECISION-ID [--project P] [--option X] [--reason WHY]: record a choice.',
+    spec: { project: 'string', option: 'string', reason: 'string' },
+    async run(ctx, positionals, options) {
+      const [key, decisionId, ...rest] = positionals;
+      if (!key || !decisionId || rest.length)
+        throw usage('missing-argument', 'doc decide KEY DECISION-ID [--project P] [--option X] [--reason WHY]');
+      const reason = options.reason === undefined ? undefined : reasonOf(options.reason);
+      const document = await decisionDocument(ctx, key, options.project);
+      const result = await changeDecision(ctx, document, { action: 'decide', decisionId, option: options.option, reason });
+      return { data: { dossier: result, decisionId }, text: `${key} ${decisionId} is Decided.` };
+    },
+  },
+
+  'doc confirm-assumed': {
+    summary: 'doc confirm-assumed KEY [--project P] [--all]: confirm the sole Assumed decision, or all Assumed decisions.',
+    spec: { project: 'string', all: 'boolean' },
+    async run(ctx, positionals, options) {
+      const key = oneId(positionals, 'doc confirm-assumed KEY [--project P] [--all]');
+      const document = await decisionDocument(ctx, key, options.project);
+      const decisionIds = (document.workbench.decisionEntries ?? [])
+        .filter(entry => entry.status === 'assumed').map(entry => entry.id);
+      if (decisionIds.length === 0)
+        return { data: { decisionIds }, text: `No Assumed decisions in ${key}.` };
+      if (decisionIds.length > 1 && !options.all)
+        throw usage('selection-required', `Use --all to confirm ${decisionIds.join(', ')}, or use doc decide to confirm one.`);
+      const result = await changeDecision(ctx, document, { action: 'confirm-assumed', decisionIds });
+      return { data: { dossier: result, decisionIds }, text: `Confirmed ${decisionIds.join(', ')} in ${key}.` };
+    },
+  },
+
   'doc list': {
     summary: 'doc list [--project P] [--kind K] [--area A] [--tag T]... [--status S]: the Dossiers with their status.',
     spec: FILTERS,
@@ -255,7 +305,8 @@ export const docCommands = {
         path: item.entryPath, entryFormat: item.entryFormat ?? 'html', revision: document.revision ?? null,
         updatedAtUtc: item.updatedAtUtc, editedBy: item.editedBy ?? null, history: item.lifecycleHistory ?? [],
         cardsDone: item.documentation?.terminalCount ?? 0, cardsTotal: item.documentation?.totalCount ?? 0,
-        openDecisions: item.openDecisionCount ?? 0,
+        openDecisions: item.openDecisionCount ?? 0, assumedDecisions: item.assumedDecisionCount ?? 0,
+        decisions: item.decisionEntries ?? [],
       };
       if (options.page) return { data: { dossier, page: document.page ?? null }, text: document.page ?? '' };
       return { data: { dossier }, text: [
@@ -264,7 +315,8 @@ export const docCommands = {
         `  tags ${dossier.tags.length ? dossier.tags.join(', ') : '-'}`,
         `  page ${dossier.path} (${dossier.entryFormat})`,
         `  revision ${dossier.revision ?? '-'}`,
-        `  cards ${dossier.cardsDone}/${dossier.cardsTotal} done, ${dossier.openDecisions} open decision${dossier.openDecisions === 1 ? '' : 's'}`,
+        `  cards ${dossier.cardsDone}/${dossier.cardsTotal} done, ${dossier.openDecisions} open decision${dossier.openDecisions === 1 ? '' : 's'}, ${dossier.assumedDecisions} assumed`,
+        ...dossier.decisions.map(entry => `  ${entry.id} ${entry.status}: ${entry.title}`),
         `  ${dossier.summary}`,
         ...dossier.history.map(entry => `  ${entry.editedAtUtc} ${entry.state} by ${entry.editedBy ?? '-'}${entry.note ? `: ${entry.note}` : ''}`),
       ].join('\n') };

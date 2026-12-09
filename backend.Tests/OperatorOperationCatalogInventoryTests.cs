@@ -50,6 +50,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.DossierPublish, OperatorTier.T1 },
         { OperatorOperationIds.DossierSet, OperatorTier.T1 },
         { OperatorOperationIds.DossierMove, OperatorTier.T1 },
+        { OperatorOperationIds.DossierDecision, OperatorTier.T1 },
         { OperatorOperationIds.ServiceRestart, OperatorTier.T1 },
         { OperatorOperationIds.HostDrain, OperatorTier.T1 },
         { OperatorOperationIds.HostResume, OperatorTier.T1 },

@@ -11,6 +11,11 @@ const uiStyles = ['projects/studio-ui/**/*.scss', 'projects/studio-ui-catalogue/
 const stylePaths = scope === 'ui' ? uiStyles : scope === 'scss' ? [appStyles] : [appStyles, ...uiStyles];
 
 const steps = [
+  {
+    name: 'configuration-inventory',
+    groups: ['configuration'],
+    args: ['../tools/configuration-inventory/generate.mjs', '--check'],
+  },
   { name: 'oxlint', groups: ['ts', 'ui'], args: ['node_modules/oxlint/bin/oxlint', ...sourcePaths] },
   { name: 'angular-templates', groups: ['templates', 'ui'], args: ['scripts/lint/template-lint/cli.mjs', ...sourcePaths] },
   { name: 'lint-parity', groups: ['parity'], args: ['--test', 'scripts/lint/parity/lint-parity.test.mjs'] },
