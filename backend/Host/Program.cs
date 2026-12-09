@@ -582,21 +582,21 @@ builder.Services.AddSingleton<AgentStudio.Registry.WorkspaceSettingsService>();
 builder.Services.AddSingleton<AgentStudio.Quota.WorkspaceQuotaService>();
 builder.Services.AddSingleton<AgentStudio.Registry.OrchestratorDefaultsProvider>();
 // Project URLs: read-only repo scan for suggestions + minimal dev-server spawn.
-builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlDetectionService>();
-builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlPortInspector, AgentStudio.Registry.ProjectUrlPortInspector>();
+builder.Services.AddSingleton<AgentStudio.ProjectPreview.ProjectUrlDetectionService>();
+builder.Services.AddSingleton<AgentStudio.ProjectPreview.IProjectUrlPortInspector, AgentStudio.ProjectPreview.ProjectUrlPortInspector>();
 builder.Services.AddSingleton<ProjectUrlDestinationConnector>();
-builder.Services.AddSingleton(services => new AgentStudio.Registry.ProjectUrlProcessService(
-    services.GetRequiredService<ILogger<AgentStudio.Registry.ProjectUrlProcessService>>(),
+builder.Services.AddSingleton(services => new AgentStudio.ProjectPreview.ProjectUrlProcessService(
+    services.GetRequiredService<ILogger<AgentStudio.ProjectPreview.ProjectUrlProcessService>>(),
     services.GetRequiredService<IHttpClientFactory>(),
     services.GetRequiredService<ProjectUrlDestinationConnector>(),
     services.GetRequiredService<ProjectRegistry>().FindById,
-    services.GetRequiredService<AgentStudio.Registry.IProjectUrlPortInspector>(),
+    services.GetRequiredService<AgentStudio.ProjectPreview.IProjectUrlPortInspector>(),
     services.GetRequiredService<IConfiguration>()));
-builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlProcessStarter>(provider =>
-    provider.GetRequiredService<AgentStudio.Registry.ProjectUrlProcessService>());
-builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlProcessStopper>(provider =>
-    provider.GetRequiredService<AgentStudio.Registry.ProjectUrlProcessService>());
-builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlReadinessService>();
+builder.Services.AddSingleton<AgentStudio.ProjectPreview.IProjectUrlProcessStarter>(provider =>
+    provider.GetRequiredService<AgentStudio.ProjectPreview.ProjectUrlProcessService>());
+builder.Services.AddSingleton<AgentStudio.ProjectPreview.IProjectUrlProcessStopper>(provider =>
+    provider.GetRequiredService<AgentStudio.ProjectPreview.ProjectUrlProcessService>());
+builder.Services.AddSingleton<AgentStudio.ProjectPreview.ProjectUrlReadinessService>();
 // AGT-2180: bounded HTTP client shared by the readiness probe and the URL
 // diagnostics (an unconfigured named client would wait 100 s per probe).
 builder.Services.AddHttpClient("project-url-readiness", client =>
@@ -614,7 +614,7 @@ builder.Services.AddHttpClient("project-url-preview", client =>
     services.GetRequiredService<ProjectUrlDestinationConnector>().CreateHandler(request =>
         ProjectUrlDestinationConnector.ResolvePermission(services.GetRequiredService<ProjectRegistry>(),
             services.GetRequiredService<ProjectUrlProcessService>(), request)));
-builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlPreviewAccess>();
+builder.Services.AddSingleton<AgentStudio.ProjectPreview.ProjectUrlPreviewAccess>();
 builder.Services.AddSingleton<AgentStudio.Tasks.TaskKeyResolver>();
 builder.Services.AddSingleton<ScreenshotIndexService>();
 // F21: per-project write mutex for the lane tree. Must be registered
@@ -1526,10 +1526,10 @@ builder.Services.AddSingleton<ProjectIntegrationViewService>();
 builder.Services.AddSingleton<AgentStudio.Search.GlobalSearchIndexes>();
 builder.Services.AddSingleton<AgentStudio.Search.GlobalSearchService>();
 builder.Services.AddSingleton<ProjectSettingsService>();
-builder.Services.AddHttpClient<AgentStudio.Registry.QualityStudioRegistrationService>(client =>
+builder.Services.AddHttpClient<AgentStudio.QualityStudio.QualityStudioRegistrationService>(client =>
     client.Timeout = TimeSpan.FromSeconds(8));
-builder.Services.AddSingleton<AgentStudio.Registry.QualityStudioRegistrationReconciler>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Registry.QualityStudioRegistrationReconciler>());
+builder.Services.AddSingleton<AgentStudio.QualityStudio.QualityStudioRegistrationReconciler>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.QualityStudio.QualityStudioRegistrationReconciler>());
 builder.Services.AddSingleton<AgentStudio.QualityStudio.QualityStudioConnectionStore>();
 builder.Services.AddHttpClient("quality-studio-integration", client => client.Timeout = TimeSpan.FromSeconds(3));
 builder.Services.AddSingleton<AgentStudio.QualityStudio.QualityStudioRevokeOutbox>();

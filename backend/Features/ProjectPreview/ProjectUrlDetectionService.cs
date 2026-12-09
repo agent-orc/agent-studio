@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Registry;
+namespace AgentStudio.ProjectPreview;
 
 /// <summary>
 /// A single detected suggestion for a project URL, offered to the UI as a

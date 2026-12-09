@@ -1,4 +1,5 @@
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.QualityStudio;
 
 namespace AgentStudio.Registry;
 

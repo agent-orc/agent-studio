@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Net.NetworkInformation;
 using AgentStudio.Diagnostics;
 
-namespace AgentStudio.Registry;
+namespace AgentStudio.ProjectPreview;
 
 public sealed record ProjectUrlPortOccupant(int ProcessId, string ProcessName);
 

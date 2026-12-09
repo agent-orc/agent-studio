@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 
-namespace AgentStudio.Registry;
+namespace AgentStudio.ProjectPreview;
 
 /// <summary>
 /// Host-side readiness probe for registry-owned Project URLs. The browser

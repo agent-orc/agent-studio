@@ -2,7 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Registry;
+namespace AgentStudio.ProjectPreview;
 
 /// <summary>Read-only edge for a registered project URL. The caller cannot supply an upstream host.</summary>
 public static class ProjectUrlPreviewProxy

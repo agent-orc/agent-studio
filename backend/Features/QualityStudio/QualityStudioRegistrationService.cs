@@ -8,7 +8,7 @@ using AgentStudio.Secrets;
 using AgentStudio.Shared;
 using AgentStudio.Security;
 
-namespace AgentStudio.Registry;
+namespace AgentStudio.QualityStudio;
 
 /// <summary>Maintains the durable Quality Studio repository mapping for each Studio project.</summary>
 public sealed class QualityStudioRegistrationService(

@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Registry;
+namespace AgentStudio.ProjectPreview;
 
 /// <summary>AGT-2180 — stable classification vocabulary for URL Preview diagnostics.</summary>
 public static class ProjectUrlDiagnosisClasses

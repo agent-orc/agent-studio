@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace AgentStudio.Registry;
+namespace AgentStudio.ProjectPreview;
 
 /// <summary>Short lived, project-scoped access to assets requested by an opaque preview document.</summary>
 public sealed class ProjectUrlPreviewAccess(TimeProvider clock)

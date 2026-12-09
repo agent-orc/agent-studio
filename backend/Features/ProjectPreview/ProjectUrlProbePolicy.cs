@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using AgentStudio.Projects;
 
-namespace AgentStudio.Registry;
+namespace AgentStudio.ProjectPreview;
 
 public enum ProjectUrlProbeVerdict
 {

@@ -156,6 +156,7 @@
     <Using Include="AgentStudio.Prompts" />
     <Using Include="AgentStudio.Publishing" />
     <Using Include="AgentStudio.Registry" />
+    <Using Include="AgentStudio.ProjectPreview" />
     <Using Include="AgentStudio.RegressionRadar" />
     <Using Include="AgentStudio.Review" />
     <Using Include="AgentStudio.Runner" />
