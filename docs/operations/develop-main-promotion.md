@@ -62,11 +62,11 @@ verification. `--remote` selects the local tracking ref namespace. The checkout
 can retain its existing Git remote configuration during the cutover.
 
 For execution, set `PROMOTION_APP_TOKEN_COMMAND` to an absolute executable path
-on the central release controller. Its sole argument is the explicit HTTPS
-repository URL. Its stdout returns one short-lived installation token per call.
-A preview and a failed gate never call the issuer. A push calls it after the
-gate and tag creation. The helper supplies authentication to the single Git
-transport process. Release read operations use a fresh Git directory and ignore
+on the central release controller. The Git helper calls it with the explicit
+HTTPS repository URL and `contents`. It returns one short-lived installation
+token on stdout. The helper supplies authentication to the single Git transport
+process and revokes the token when the process exits. Preview and failed gates
+do not mint a write token. Release reads use a fresh Git directory and ignore
 checkout remote URLs, Git credential helpers and SSH configuration.
 
 The repository provides the [central issuer](../../scripts/release/PromotionAppToken/Program.cs).
@@ -84,18 +84,21 @@ supplies `PROMOTION_APP_KEY_FILE` from the central service's protected secret
 mount. Use a central release service identity to run the issuer. Restrict its
 key and invocation to the trusted release controller, outside the general
 runner accounts. The issuer verifies the repository's installation and limits
-the token to that repository, with metadata read and contents and workflows
-write. Workflows write is needed when the promotion introduces a workflow file
-change. The App registration and installation are dedicated to this operation.
+the token to that repository with Metadata read and Contents write. The
+promotion candidate must already be on protected `develop`. Only the
+[reviewed CI publication path](setup/github-app.md#protected-repository-publication-sm-10)
+can request Workflows write for the exact delivery.
 
-Validate the live GitHub rules before replacing the deploy key. Name the
-dedicated App actor only in the rule that authorizes direct promotion to
-`main` and creation in the applicable tag namespaces. Where a pull request rule
-needs an exception for the train, scope the exception to the App and that rule.
-Keep non-fast-forward, deletion and tag immutability protections applicable to
-the App. Check that the ordinary runner App or identities still cannot bypass
-these rules. Rehearse on a protected canary repository before enabling the
-production binding.
+Set `PROMOTION_TAG_SIGNING_KEY` to an absolute path to the platform's SSH
+signing key and `PROMOTION_TAG_ALLOWED_SIGNERS_FILE` to an absolute path to
+the trusted signer list in OpenSSH allowed-signers format. The promotion train
+signs the release marker and version tag after the gate. The push helper verifies
+the named tag objects and their signatures before requesting a token. The
+Release workflow verifies the pushed version tag with the repository variable
+`PROMOTION_TAG_ALLOWED_SIGNERS`, which contains the same public allowlist.
+
+Apply and rehearse the [protected repository rules](setup/github-app.md#protected-repository-publication-sm-10)
+before replacing the deploy key.
 
 ## Operator checklist
 
@@ -432,10 +435,11 @@ logged as a warning in `promotion.log`; restore the recorded values from
 
 ## Release marker and evidence
 
-The annotated `release/<UTC timestamp>` tag records promotion. An explicitly
+The signed `release/<UTC timestamp>` tag records promotion. An explicitly
 requested `--version-tag vX.Y.Z` also triggers the existing [Release workflow](../../.github/workflows/release.yml).
-The workflow validates the tag against `VERSION` and uses its per-job GitHub
-credential for publication. A stable claim requires the separate stable-freeze
+The workflow verifies the platform tag signature and `VERSION`. It publishes
+with its per-job GitHub credential after the security posture report and the
+installation smokes complete. A stable claim requires the separate stable-freeze
 evidence described in
 [release semantics](../concepts/release-semantics.md) and
 [the Stable release contract](./stable-release-contract.md).
