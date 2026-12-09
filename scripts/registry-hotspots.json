@@ -3,6 +3,13 @@
   "baseline": "AGT-4078: measured hotspots explicitly tracked; measured-backlog rows are chosen follow-up strategies, not converted files.",
   "handled": [
     {
+      "path": ".agents/skills/operator/SKILL.md",
+      "status": "measured-backlog",
+      "strategy": "Split feature runbooks into linked files for role changes, batch recovery, deployment, and routing. Keep authentication, shared guardrails, and the watch loop in SKILL.md, with links to the runbooks from their existing headings.",
+      "lines": 598,
+      "bytes": 37002
+    },
+    {
       "path": "runner/TaskServerClient.cs",
       "status": "measured-backlog",
       "strategy": "Keep model invocation delivery in TaskServerClient.ModelInvocations.cs. Extract coding claim translation and other feature routes into partials while sharing transport and preserving claim defaults.",
