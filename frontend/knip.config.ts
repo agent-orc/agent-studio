@@ -22,7 +22,9 @@ export default {
     'src/**/*.spec.ts',
     'projects/**/*.spec.ts',
     'e2e/**/*.spec.ts',
+    // Playwright loads these paths only in specific run modes.
     'e2e/prebuilt-global-setup.ts',
+    'e2e/helpers/job-artifact-reporter.ts',
     // The task-header slots test reads this file as text.
     'src/app/features/task-detail/task-header-slots.ts',
   ],

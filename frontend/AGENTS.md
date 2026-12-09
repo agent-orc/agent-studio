@@ -374,8 +374,9 @@ from the repository root and check the studio-op tools contract separately.
 `src/`, `projects/`, and `e2e/`. Knip follows imports from the Angular build
 and test setup entries in `angular.json` and the spec entries in
 [`knip.config.ts`](knip.config.ts). This includes the app, mockups and Components
-catalogue. The check covers exported types and exports used only in their
-own file.
+catalogue. The config also lists Playwright's prebuilt setup and artifact
+reporter so Knip can find them in every environment. The check covers exported
+types and exports used only in their own file.
 
 For a new finding, delete the unused file, remove the unnecessary export
 modifier, or connect the code to its intended consumer. For a stale entry,
