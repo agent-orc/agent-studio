@@ -1,0 +1,16 @@
+OpenAI workload identity provider
+{
+  "provider_type": "OIDC",
+  "oidc_issuer_url": "https://issuer.example/oidc",
+  "audience": "urn:fixture:federation",
+  "jwks_source": "discovery"
+}
+
+OpenAI service account mapping
+{
+  "identity_provider_id": "<identity-provider-id>",
+  "service_account_id": "<service-account-id>",
+  "match": {
+    "sub": "spiffe://studio.example/deploy/fixture/stage"
+  }
+}

@@ -651,9 +651,10 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>WorkloadIdentity:InstallationId</code> | <code>unset</code> | Default | Default | Default | [WorkloadIdentityOptions.cs](../../backend/Features/Security/WorkloadIdentity/WorkloadIdentityOptions.cs) |
 | <code>WorkloadIdentity:IssuerUrl</code> | <code>unset</code> | Default | Default | Default | [WorkloadIdentityOptions.cs](../../backend/Features/Security/WorkloadIdentity/WorkloadIdentityOptions.cs) |
 | <code>WorkloadIdentity:KeyFile</code> | <code>unset</code> | Default | Default | Default | [WorkloadIdentityOptions.cs](../../backend/Features/Security/WorkloadIdentity/WorkloadIdentityOptions.cs) |
+| <code>WorkloadIdentity:PublicationDirectory</code> | <code>unset</code> | Default | Default | Default | [WorkloadIdentityOptions.cs](../../backend/Features/Security/WorkloadIdentity/WorkloadIdentityOptions.cs) |
 | <code>WorkloadIdentity:PublicHostName</code> | <code>unset</code> | Default | Default | Default | [WorkloadIdentityOptions.cs](../../backend/Features/Security/WorkloadIdentity/WorkloadIdentityOptions.cs) |
 | <code>WorkloadIdentity:RotationDays</code> | <code>90</code> | Default | Default | Default | [WorkloadIdentityOptions.cs](../../backend/Features/Security/WorkloadIdentity/WorkloadIdentityOptions.cs) |
-| <code>WorkloadIdentity:Targets</code> | section | Default | Default | Default | [WorkloadIdentityOptions.cs](../../backend/Features/Security/WorkloadIdentity/WorkloadIdentityOptions.cs) |
+| <code>WorkloadIdentity:Targets</code> | section | Default | Default | Default | [WorkloadFederationTarget.cs](../../backend/Features/Security/WorkloadIdentity/WorkloadFederationTarget.cs), [WorkloadIdentityOptions.cs](../../backend/Features/Security/WorkloadIdentity/WorkloadIdentityOptions.cs) |
 | <code>WorkspaceArtifacts:AutoPushEnabled</code> | <code>true</code> | Default | Default | Default | [WorkspaceArtifactCommitService.cs](../../backend/Features/Pipeline/WorkspaceArtifactCommitService.cs), [WorkspaceArtifactPushWorker.cs](../../backend/Features/Pipeline/WorkspaceArtifactPushWorker.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>WorkspaceArtifacts:BacklogWarningBytes</code> | <code>536870912</code> | Default | Default | Default | [WorkspaceArtifactPushWorker.cs](../../backend/Features/Pipeline/WorkspaceArtifactPushWorker.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>WorkspaceArtifacts:BacklogWarningCommits</code> | <code>50</code> | Default | Default | Default | [WorkspaceArtifactPushWorker.cs](../../backend/Features/Pipeline/WorkspaceArtifactPushWorker.cs), [appsettings.json](../../backend/appsettings.json) |
@@ -955,5 +956,6 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>STUDIO_BFF_UPSTREAM</code> | unset | Default | <code>studio-bff:5072</code> | Default | Deployment files above |
 | <code>STUDIO_BUILD_SHA</code> | <code>unset</code> | <code>unset (Docker build)</code> | <code>unset (Docker build)</code> | <code>&lt;prebuilt bundle value&gt;</code> | [build-studio.mjs](../../frontend/scripts/build-studio.mjs) |
 | <code>STUDIO_DOMAIN</code> | unset | <code>&lt;domain&gt;</code> | Default | Default | Deployment files above |
+| <code>STUDIO_WORKLOAD_ISSUER_PATH</code> | unset | Default | <code>""</code> | Default | Deployment files above |
 | <code>XDG_CONFIG_HOME</code> | unset | <code>/config</code> | <code>/config</code> | Default | Deployment files above |
 | <code>XDG_DATA_HOME</code> | unset | <code>/data</code> | <code>/data</code> | Default | Deployment files above |

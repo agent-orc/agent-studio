@@ -43,6 +43,7 @@
     <None Include="Fixtures\summary-assessment\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\otlp\*.pb;Fixtures\otlp\*.json;Fixtures\otlp\template\*.pb" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\batch-policy\*.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\workload-identity\*.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
