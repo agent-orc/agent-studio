@@ -1,4 +1,4 @@
-namespace AgentStudio.Security;
+namespace AgentStudio.RunnerProtocol;
 
 public static class RunnerLeaseAuthorization
 {

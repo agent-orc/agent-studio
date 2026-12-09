@@ -171,7 +171,7 @@
       "bytes": 38464
     },
     {
-      "path": "backend/Features/Tasks/LeaseEndpoints.cs",
+      "path": "backend/Features/RunnerProtocol/LeaseEndpoints.cs",
       "status": "measured-backlog",
       "strategy": "Extract ordered route mappings by claim and admission, lease lifecycle, and completion and recovery. Keep runner authorization and run-spec construction shared.",
       "lines": 4031,

@@ -1,5 +1,5 @@
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.RunnerProtocol;
 
 /// <summary>
 /// Server-owned, fenced merge queue for ADR-0052 direct-merge integration.

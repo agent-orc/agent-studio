@@ -1,7 +1,7 @@
 using AgentStudio.Pipeline;
 using LocalCliOutputLine = CodingAgentRunner.Model.CliOutputLine;
 
-namespace AgentStudio.Diagnostics;
+namespace AgentStudio.RunnerProtocol;
 
 /// <summary>
 /// Runner → Server log-ingestion API under <c>/api/runner/logs</c> (Step 6).

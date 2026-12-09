@@ -1,7 +1,7 @@
 using AgentStudio.Pipeline;
 using RunnerProcessInventory = AgentStudio.TaskServer.Contracts.RunnerProcessInventory;
 
-namespace AgentStudio.Runner;
+namespace AgentStudio.RunnerProtocol;
 
 /// <summary>
 /// Compatibility facade for the runner lease API. Canonical identity, lease,
