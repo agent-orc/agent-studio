@@ -333,6 +333,11 @@ after a failed switch. Keep the plan and approval files mode 0600. A normal
 
 ### Checks before switching
 
+- Require a passing [release startup preflight](#release-startup-preflight)
+  for the exact candidate API image before each switch. A green verification
+  suite does not prove that the image starts against production data. Allow
+  the isolated copy-on-write rehearsal about four minutes to become healthy
+  (AGT-4239).
 - Block a release on a red verify step unless each failing test class passes
   five targeted reruns on the exact candidate commit in a separate gate-host
   worktree. Keep the results before starting release builds. A repeatable

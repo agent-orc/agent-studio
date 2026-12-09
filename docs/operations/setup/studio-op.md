@@ -445,10 +445,10 @@ If the card exists and its review evidence is red or missing, `accept` prints
 the reason to stderr and exits 7. A missing card returns exit 5.
 
 - **Read the card before using `top`.** Use `studio-op card <key>` and limit
-  `studio-op top` to cards still in `2-ready`. It moves cards from other
-  lanes to Ready and can interrupt a live run or review. After a re-offer or
-  dependency change, allow a claim poll before reordering (measured
-  08.12.2026: about three minutes). Measured 07.12.2026, one bulk call
+  routine reordering to cards still in `2-ready`. Use the default `top`
+  checks because `--force` can move a card out of a live run or review.
+  After a re-offer or dependency change, allow a claim poll before reordering
+  (about three minutes in the 08.12.2026 measurement). On 07.12.2026, one bulk call
   moved 15 cards and interrupted a run and a review.
 
 ### Current API limits
@@ -1220,6 +1220,13 @@ consumer policy itself (`PUT /api/model-selection/policy/consumers/{consumer}`)
 stays an installation-wide setting of the Owner.
 
 ### Quota and model diagnostics
+
+- Check `studio-op why <card>` and the latest host capability advertisement
+  if a `model-acceptance:<cli>:<model>` hold persists after quota resets.
+  Fresh usage schedules a model reprobe and a ready advertisement clears the
+  stale rejection (AGT-4373). See
+  [execution-host model acceptance](../../system/domains/runner.md) for the
+  distinction between a quota hold and an account restriction.
 
 - Inspect pacing before changing a route because the Studio can pause new
   starts while usage is at or above the cap multiplied by the elapsed
