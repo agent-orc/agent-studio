@@ -368,6 +368,23 @@ The gates and release workflow also run `node scripts/lint-repository.mjs`
 from the repository root and check the studio-op tools contract separately.
 `npm run lint:ci` runs all three checks as an aggregate.
 
+### Unused files and exports
+
+`npm run lint` and `npm run lint:unused` check TypeScript files and exports in
+`src/`, `projects/`, and `e2e/`. Knip follows imports from the Angular build
+and test setup entries in `angular.json` and the spec entries in
+[`knip.config.ts`](knip.config.ts). This includes the app, mockups and Components
+catalogue. The check covers exported types and exports used only in their
+own file.
+
+For a new finding, delete the unused file, remove the unnecessary export
+modifier, or connect the code to its intended consumer. For a stale entry,
+delete the reported path or `path#name` from
+[`scripts/lint/unused-code-baseline.json`](scripts/lint/unused-code-baseline.json)
+and rerun `npm run lint:unused` from `frontend/`. The baseline accepts
+deletions only. Lint checks for additions against the baseline in available
+Git history as well as comparing it with current findings.
+
 ### Lint toolchain: Oxlint and the template checker (AGT-4754)
 
 ESLint is gone. `npm run lint` and `npm run ui:lint` run two linters instead:
