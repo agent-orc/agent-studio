@@ -1,0 +1,1636 @@
+{
+  "area": "Git, merge and delivery",
+  "developSha": "40f1888923802806e48f3442dc69ac64e3c25e22",
+  "entries": [
+    {
+      "id": "GIT-1",
+      "files": [
+        "backend/Features/Pipeline/IntegrationCompilePlan.cs:42-54"
+      ],
+      "decision": "The compile-only integration gate recognizes this checkout before applying its built-in scoped plan.",
+      "assumes": "repository",
+      "currentValue": "It requires the exact three declared build strings and the presence of agent-taskboard.sln, backend/OrchestratorApi.csproj, frontend/package.json, .nvmrc, scripts/check-release-build.sh, scripts/npm-frontend.sh and .agent-studio/prepare-integration.sh.",
+      "breaksFor": "A renamed solution or equivalent wrapper loses the narrow compile gate and pays for the full build.",
+      "proposedProjectData": "integrationBuild with explicit path, preparation and build-index rows, such as paths: [frontend/], prepare: ['bash .agent-studio/prepare-integration.sh frontend'], build: [2].",
+      "platformMechanism": "Validate declared rows and select scopes from the exact integration diff.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-2",
+      "files": [
+        "backend/Features/Pipeline/IntegrationCompilePlan.cs:51-62"
+      ],
+      "decision": "The compile-only integration gate maps Studio's source and configuration paths to build and restore scopes.",
+      "assumes": "repository",
+      "currentValue": "frontend/, .nvmrc and scripts/npm-frontend.sh select build index 2 and frontend preparation. The enumerated .NET directories and shared .NET inputs select indices 0 and 1 and backend preparation. An unmatched path keeps the full build.",
+      "breaksFor": "A multi-package Node repository or a moved .NET component needs a different mapping to avoid a full build or a stale scope.",
+      "proposedProjectData": "integrationBuild with a row per owned scope, such as paths: [backend/, global.json], prepare: ['bash .agent-studio/prepare-integration.sh backend'], build: [0, 1].",
+      "platformMechanism": "Match declared paths, union selected stages and use the declared fallback for incomplete ownership.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-3",
+      "files": [
+        "backend/Features/Pipeline/IntegrationBackendGuardCheck.cs:13-50",
+        "backend/Features/Pipeline/IntegrationBackendGuardCheck.cs:87-96"
+      ],
+      "decision": "The fast integration guard pilot hard-codes the Studio backend test target, build recognition, selectors and output layout.",
+      "assumes": "repository",
+      "currentValue": "It identifies agent-taskboard.sln, builds backend.Tests/OrchestratorApi.Tests.csproj with --no-restore and tests with --no-build. It selects CliInvocationCentralizationGuardTests and WikiPathCentralizationGuardTests and expects Debug/net10.0 output.",
+      "breaksFor": "A repository with multiple test targets or a framework upgrade can require guard evidence for a binary the gate cannot locate.",
+      "proposedProjectData": "integrationBuild guard stages with paths, commands, dependsOn and output probe, for example output: backend.Tests/bin/Debug/net10.0/OrchestratorApi.Tests.dll.",
+      "platformMechanism": "Bind guard execution and produced evidence to the exact candidate tree and its declared stage.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-4",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGatePolicy.cs:92-108"
+      ],
+      "decision": "Batch Gate precheck defaults to on for a project named Agent Studio.",
+      "assumes": "repository",
+      "currentValue": "If PreCheckEnabled is unset, it returns true only for the case-insensitive project name Agent Studio.",
+      "breaksFor": "A renamed Studio checkout or a similarly paced external monorepo silently gets a different gate.",
+      "proposedProjectData": "integration.batch.preCheckEnabled: true.",
+      "platformMechanism": "Read the declared switch and run the precheck on the candidate membership and tree.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-5",
+      "files": [
+        "backend/Features/Pipeline/DeterministicTestScope.cs:281-332",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:165-175",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:652-695"
+      ],
+      "decision": "Remote Review synthesizes a test invocation for an undeclared .NET test target by copying the first .NET test command's non-target options without declaring the target's build prerequisite.",
+      "assumes": "toolchain",
+      "currentValue": "Template options can include --no-build. The synthesized command replaces the .csproj or solution operand, retains the template stage and shell, and uses the plan's existing builds. AGT-4860 selected tools/dependency-map/tests/DependencyMap.Tests.csproj outside the solution build.",
+      "breaksFor": "A .NET repository with standalone test projects can run against missing or stale outputs and fail delivery review.",
+      "proposedProjectData": "stages: [{id: dependency-map-build, command: 'dotnet build tools/dependency-map/tests/DependencyMap.Tests.csproj'}, {id: dependency-map-tests, dependsOn: [dependency-map-build], command: 'dotnet test tools/dependency-map/tests/DependencyMap.Tests.csproj --no-build'}].",
+      "platformMechanism": "Resolve a selected test to a declared invocation, execute its prerequisites and preserve evidence for each stage.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-6",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewToolStepDependencies.cs:57-77",
+        "contracts/TaskServer.Contracts/ReviewToolStepDependencies.cs:114-157",
+        "contracts/TaskServer.Contracts/ReviewToolStepDependencies.cs:192-213",
+        "task-server/TaskServerReviewStore.cs:1745-1776",
+        "runner/RemoteReviewWorkspace.cs:3656-3678"
+      ],
+      "decision": "Review planning and isolated execution infer build dependencies from command syntax and position.",
+      "assumes": "toolchain",
+      "currentValue": "The planner recognizes dotnet, the Node command family and specific .NET release and frontend shell-wrapper bodies. A scoped --no-build test waits on earlier .NET builds. Isolated or compatibility reruns find a preceding dotnet build by command text.",
+      "breaksFor": "A Make, Gradle or multi-solution pipeline may build the wrong target or fail a test whose prerequisite build uses a different tool.",
+      "proposedProjectData": "stages.*.dependsOn: [test-project-build] and stages.*.outputs: [test-binaries].",
+      "platformMechanism": "Validate and execute the declared stage graph and check prerequisite evidence before reuse.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-7",
+      "files": [
+        "backend/Features/Pipeline/ImmediateIntegrationLineagePolicy.cs:9-52",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:586-610",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:1507-1525"
+      ],
+      "decision": "Immediate integration enforces a literal develop-to-main promotion flow.",
+      "assumes": "team habit",
+      "currentValue": "A main target is special when a distinct develop exists. The platform merges on develop, requires main to be an ancestor of develop and advances main only to the exact published develop tip.",
+      "breaksFor": "A trunk-and-production repository cannot express the same protected two-line promotion, and projects using main for direct integration get an unexpected intermediate step.",
+      "proposedProjectData": "git.promotion: {source: develop, target: main, mode: fast-forward-only, requirePublishedSource: true}.",
+      "platformMechanism": "Enforce the declared lineage and compare-and-swap publication of the verified commit.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-8",
+      "files": [
+        "backend/Features/Git/GitService.cs:6805-6849",
+        "backend/Features/Git/GitService.cs:7447-7465",
+        "backend/Features/Git/GitService.cs:7595-7643",
+        "backend/Features/Git/GitService.QueuedDeliveryPrecheck.cs:69-94"
+      ],
+      "decision": "Integration replaces diverged deliveries containing merge commits with a single net-change commit.",
+      "assumes": "team habit",
+      "currentValue": "When the delivery range has a merge and the merge base differs from the integration tip, replay the final tree with merge-tree --merge-base, attribute one new commit to the delivery tip's author and fast-forward to it. Mechanical rebase also chooses net change for non-linear history.",
+      "breaksFor": "A regulated repository that requires signed original commits or preserved merge parents loses history in its published line.",
+      "proposedProjectData": "git.integration.history: {divergedNonLinear: net-change, preserveSourceRef: true}.",
+      "platformMechanism": "Inspect ancestry, run the selected history transformation and gate the resulting exact tree.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-9",
+      "files": [
+        "backend/Features/Git/GitService.cs:6852-6857",
+        "backend/Features/Git/GitService.cs:6898-6925",
+        "backend/Features/Git/GitService.cs:6959-6966",
+        "backend/Features/Git/GitService.cs:7024-7045"
+      ],
+      "decision": "The integration lane fixes the order of its conflict-resolution attempts.",
+      "assumes": "team habit",
+      "currentValue": "Try a no-fast-forward merge with rerere disabled, then an ort merge with rerere and autoupdate enabled and registered union resolution, then mechanical replay. Rebased linear deliveries are merged with --no-ff.",
+      "breaksFor": "A project requiring fast-forward-only history, a custom merge driver policy or human review of cached resolutions cannot set its preferred route.",
+      "proposedProjectData": "git.integration.mergeLadder: [merge-commit, recorded-resolution, registered-union, replay-linear].",
+      "platformMechanism": "Try declared routes against the same pinned inputs and report each attempted resolution.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-10",
+      "files": [
+        "backend/Features/Git/GitService.cs:7258-7308",
+        "backend/Features/Git/GitService.IntegrationConflicts.cs:30-87"
+      ],
+      "decision": "Candidate batch assembly applies unregistered union resolution to eligible text conflicts.",
+      "assumes": "team habit",
+      "currentValue": "After a no-ff merge with rerere disabled, batch assembly tries two-sided additions in regular UTF-8 files with a common base. The batch caller omits registeredOnly, while the ordinary mechanical merge requires a registration.",
+      "breaksFor": "A policy-as-code or ordered configuration repository may compile a concatenated file whose rule precedence changed.",
+      "proposedProjectData": "git.conflicts.batchUnion: {mode: registered-only, order: integration-first}.",
+      "platformMechanism": "Prove additions are compatible with the declared strategy, construct the candidate and gate the exact tree.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-11",
+      "files": [
+        "backend/Features/Git/GitBranchRetention.cs:528-533",
+        "backend/Features/Git/GitBranchRetention.cs:594-601",
+        "backend/Features/Git/GitBranchRetention.cs:714-738",
+        "backend/Features/Git/BranchSweep/BranchSweepService.cs:283-321",
+        "backend/Features/Tasks/BoardMergeStatusService.cs:244-257"
+      ],
+      "decision": "Branch retention and board release status assume the protected lines are develop and main.",
+      "assumes": "team habit",
+      "currentValue": "Bulk retention and sweep resolve literal develop and main. Card-scoped reclamation uses the selected integration line but still resolves main for release containment. Board release status also uses main.",
+      "breaksFor": "A trunk-only or release/stable project can report a delivered change as unreleased or base a reclamation decision on the wrong branch.",
+      "proposedProjectData": "git.protectedRefs: {integration: trunk, release: release/stable}.",
+      "platformMechanism": "Resolve declared protected lines and measure containment before reporting or deleting refs.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-12",
+      "files": [
+        "runner/GitWorkspace.cs:1793-1798",
+        "runner/GitWorkspace.cs:2037-2040",
+        "backend/Features/Git/GitService.cs:4785-4804",
+        "backend/Features/Git/GitService.cs:9999-10012",
+        "task-server/WorkspaceExportGit.cs:119-141"
+      ],
+      "decision": "Git delivery assumes origin is the authoritative remote name across local and compatibility paths.",
+      "assumes": "team habit",
+      "currentValue": "Legacy runner pushes, unpublished-commit detection, tracking reads and workspace export use origin. Enrolled runner pushes can use the registered URL, while tracking refs still carry origin.",
+      "breaksFor": "A fork-based project using upstream for integration and origin for personal pushes can infer the wrong custody or publication state.",
+      "proposedProjectData": "git.remotes: {integration: upstream, delivery: origin, observation: upstream}.",
+      "platformMechanism": "Route fetch, push and proof through declared aliases bound to authorized repositories.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-13",
+      "files": [
+        "contracts/TaskServer.Contracts/FencedGitRefs.cs:8-30",
+        "runner/GitWorkspace.cs:1425-1438",
+        "task-server/TaskServerStore.cs:5461-5477",
+        "task-server/ResultRefGc.cs:297-311"
+      ],
+      "decision": "Durable delivery requires one exact immutable result ref namespace and generation encoding.",
+      "assumes": "team habit",
+      "currentValue": "Fenced results use refs/heads/agent-studio/results/{attempt}/fence-{token}/{sha}. Legacy unfenced results omit the fence segment. Task Server reconstructs the fenced name for validation and GC.",
+      "breaksFor": "A repository whose protected namespace is ci/results/* must change its remote rules to accept delivery.",
+      "proposedProjectData": "git.refs.result: 'refs/heads/ci/results/{attemptId}/fence-{fence}/{sha}'.",
+      "platformMechanism": "Bind the allowed namespace and required identity fields to the attempt, verify exact remote custody and retain the resolved ref for GC.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-14",
+      "files": [
+        "runner/GitWorkspace.cs:2011-2034",
+        "runner/GitWorkspace.cs:893-904",
+        "runner/SalvageRefStore.cs:40-54",
+        "task-server/TaskServerOlderBriefDeliveryStore.cs:19-41"
+      ],
+      "decision": "Salvage and fenced-out quarantine use fixed remote ref layouts.",
+      "assumes": "team habit",
+      "currentValue": "Fenced salvage is agent-studio/salvage/{runner}/{task}/{attempt}/fence-{token}/{sha}. Quarantine substitutes agent-studio/quarantine and can use unknown-generation or fence-unknown. Legacy collisions append -collision-{localSha}-{remoteSha} to the runner branch.",
+      "breaksFor": "A repository with push rules requiring recovery/* or ticket-first paths cannot retain work securely under its normal namespaces.",
+      "proposedProjectData": "git.refs: {salvage: 'refs/heads/recovery/{runner}/{task}/{attempt}/fence-{fence}/{sha}', quarantine: 'refs/heads/quarantine/{runner}/{task}/{attempt}/{fence}/{sha}'}.",
+      "platformMechanism": "Validate ref templates, preserve generation-scoped custody and discover the exact persisted recovery refs.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-15",
+      "files": [
+        "runner/RemoteIntegrationDaemon.cs:241-273",
+        "backend/Features/Git/GitService.cs:6805-6857"
+      ],
+      "decision": "Remote integration and the monolith apply different fixed merge histories to the same kinds of delivery.",
+      "assumes": "team habit",
+      "currentValue": "The remote publisher fast-forwards if the target is an ancestor and otherwise uses a no-ff merge with an immediate conflict result. The monolith may net-change replay and use a longer repair ladder.",
+      "breaksFor": "Two hosts for a signed-history repository can create different publication shapes for equivalent work.",
+      "proposedProjectData": "git.integration.strategies: {linear: fast-forward, diverged: merge-commit, conflict: handoff}.",
+      "platformMechanism": "Apply one validated project strategy to pinned commits through either executor.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-16",
+      "files": [
+        "backend/Features/Pipeline/RejectedPushReplayPolicy.cs:8-18",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:1131-1153"
+      ],
+      "decision": "A rejected per-card push can reuse a green gate on one moved base using path disjointness.",
+      "assumes": "team habit",
+      "currentValue": "The prior gate must pass, the old base must be an ancestor of the new base, only replay count zero is eligible and the two changed-path sets must be disjoint using case-insensitive comparison. The caller excludes a push already pinned to an explicit origin.",
+      "breaksFor": "A monorepo with cross-directory build dependencies can have disjoint edits that still invalidate each other's verification.",
+      "proposedProjectData": "git.integration.rejectedPush: {maxGreenReplays: 1, requireDisjoint: project-declared-inputs, fallback: reverify}.",
+      "platformMechanism": "Compare pinned inputs with the declared equivalence rule and require a fresh gate when equivalence is unproven.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-17",
+      "files": [
+        "backend/Features/Runner/WorktreeTaskLifecycle.cs:185-198",
+        "runner/GitWorkspace.cs:87-96",
+        "runner/GitWorkspace.cs:1752-1763",
+        "backend/Features/Tasks/RemoteDeliveryRefPolicy.cs:1-80",
+        "backend/Features/Git/GitBranchRetention.cs:384-403"
+      ],
+      "decision": "The platform hard-codes moving task and runner branch naming in generation, discovery and retention.",
+      "assumes": "team habit",
+      "currentValue": "Local tasks use task/{sanitizedTaskId}, remote runner work uses runner/{runnerId}/{taskKey}, and delivery/{taskKey} is another recognized retention namespace. Legacy salvage requires exactly three runner branch segments.",
+      "breaksFor": "A team using feature/{ticket} or runner/{project}/{ticket}/{host} cannot align lifecycle and remote rules with its naming scheme.",
+      "proposedProjectData": "git.refs: {task: 'refs/heads/feature/{taskId}', runner: 'refs/heads/ci/{runner}/{taskKey}', legacyDelivery: 'refs/heads/delivery/{taskKey}'}.",
+      "platformMechanism": "Generate and validate branch ownership from declared ref templates and enumerate known refs using the same schema.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "L"
+    },
+    {
+      "id": "GIT-18",
+      "files": [
+        "orchestration-decisions/IntegrationConflictPolicy.cs:51-56",
+        "orchestration-decisions/IntegrationConflictPolicy.cs:89-92"
+      ],
+      "decision": "Conflict recovery caps each delivery at two automatic agent rounds.",
+      "assumes": "tuned number",
+      "currentValue": "MaximumRounds is 2 and the caller's requested limit is clamped to 1 through 2.",
+      "breaksFor": "A small repository that resolves conflicts manually pays for repeated automatic rounds, while a large monorepo cannot grant another attempt.",
+      "proposedProjectData": "git.conflicts.maxAgentRounds: 2.",
+      "platformMechanism": "Persist attempts used and atomically admit the next authorized round.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-19",
+      "files": [
+        "orchestration-decisions/IntegrationConflictPolicy.cs:51-56",
+        "backend/Features/Pipeline/IntegrationConflictRecovery.cs:18-25",
+        "backend/Features/Pipeline/IntegrationConflictRecovery.cs:259-270",
+        "backend/Features/Pipeline/IntegrationConflictRecovery.cs:352-365",
+        "backend/Features/Operator/Capacity/CodingCapacityWaitReader.cs:65-73"
+      ],
+      "decision": "Conflict recovery fixes the reservation lifetime and the size of its reporting sample.",
+      "assumes": "tuned number",
+      "currentValue": "Conflict path reservations last 30 minutes. Observed holds sample up to FileLimit plus one path and the capacity readout displays up to 8 hold owners and signals truncation.",
+      "breaksFor": "A large coordinated rename can have more than 20 paths, and a quiet repository may need a longer handoff than a high-volume queue.",
+      "proposedProjectData": "git.conflicts.reservations: {maxAgeSeconds: 1800, reportMaxOwners: 8, reportMaxPaths: 20}.",
+      "platformMechanism": "Lease reservations for the declared scope and report blocked overlaps with explicit truncation.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-20",
+      "files": [
+        "orchestration-decisions/IntegrationResultPolicy.cs:20-45"
+      ],
+      "decision": "Integration rechecks holds and retries stale publications on fixed limits.",
+      "assumes": "tuned number",
+      "currentValue": "A stale base is retried up to MaximumStaleBaseAttempts = 3 and active holds recheck after 30 seconds.",
+      "breaksFor": "A busy trunk can advance through three attempts before a slow gate finishes.",
+      "proposedProjectData": "git.integration.retry: {maxStaleBaseAttempts: 3, holdRecheckSeconds: 30}.",
+      "platformMechanism": "Classify stale bases and holds, then schedule bounded re-evaluation.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-21",
+      "files": [
+        "backend/Features/Pipeline/ReleaseLineMergePolicy.cs:24-53"
+      ],
+      "decision": "Release-line merges retry a successful full-suite candidate at most three times after target movement.",
+      "assumes": "tuned number",
+      "currentValue": "MaxAttempts is 3. A red full suite stops the attempt and a moved target consumes one of the allotted attempts.",
+      "breaksFor": "A hot release branch may repeatedly move during an hour-long suite.",
+      "proposedProjectData": "git.promotion.maxMovedTargetAttempts: 3.",
+      "platformMechanism": "Detect target movement and re-run the declared verification on each reconstructed candidate.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-22",
+      "files": [
+        "backend/Features/Git/GitService.IntegrationTimeouts.cs:8-58"
+      ],
+      "decision": "Retryable integration Git operations use a fixed retry count, timeout escalation and backoff.",
+      "assumes": "tuned number",
+      "currentValue": "Three attempts with timeouts multiplied by 1, 2 and 4 and delays of 1 and 2 seconds.",
+      "breaksFor": "A remote repository with expensive fetches may exhaust the first two attempts routinely.",
+      "proposedProjectData": "git.integration.gitRetry: {attempts: 3, timeoutMultipliers: [1, 2, 4], backoffSeconds: [1, 2]}.",
+      "platformMechanism": "Retry permitted Git operations within the selected operation deadline.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-23",
+      "files": [
+        "backend/Features/Git/GitService.cs:9999-10036",
+        "backend/Features/Git/GitService.cs:10066-10069"
+      ],
+      "decision": "Integration fetch uses a separate timeout and ref-lock retry ladder.",
+      "assumes": "tuned number",
+      "currentValue": "One timeout retry waits 1 second and uses max(2 × initial timeout, catch-up timeout), whose host default is 300 seconds. Concurrent ref changes get two waits of 100 and 200 ms.",
+      "breaksFor": "A geographically distant mirror can need a longer catch-up budget, and a small repository can fail fast.",
+      "proposedProjectData": "git.fetch.retry: {catchUpTimeoutSeconds: 300, timeoutDelaySeconds: 1, refLockDelayMs: [100, 200]}.",
+      "platformMechanism": "Distinguish timeout, competing ref update and terminal Git failure and apply bounded retries.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-24",
+      "files": [
+        "runner/RepositoryPushRecovery.cs:5-28",
+        "runner/GitWorkspace.cs:1828-1885"
+      ],
+      "decision": "Runner publication and remote proof lookups use the same fixed retry schedule.",
+      "assumes": "tuned number",
+      "currentValue": "Retry transient refusals after 30 seconds, 2 minutes, 5 minutes and 15 minutes. Remote proof lookups use their own counter with the same delays, and the retry checkpoint bounds its count using that schedule.",
+      "breaksFor": "A short-lease project may consume its useful run time following a long backoff.",
+      "proposedProjectData": "git.push.retryDelaySeconds: [30, 120, 300, 900] and git.push.proofRetryDelaySeconds: [30, 120, 300, 900].",
+      "platformMechanism": "Persist retry state for the immutable refspec and confirm remote object identity.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-25",
+      "files": [
+        "runner/GitWorkspace.cs:46-47",
+        "runner/GitWorkspace.cs:1655-1705"
+      ],
+      "decision": "Legacy worktree salvage reconciliation makes at most three attempts.",
+      "assumes": "tuned number",
+      "currentValue": "MaxSalvagePublishAttempts = 3 for reconciliation exceptions eligible for this loop.",
+      "breaksFor": "A slow mirrored remote can return transient ancestry errors three times before it catches up.",
+      "proposedProjectData": "git.salvage.maxReconciliationAttempts: 3.",
+      "platformMechanism": "Reconcile local and remote tips with a bounded policy and keep custody when reconciliation fails.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-26",
+      "files": [
+        "backend/Features/Runner/CompletedPushSelectionPolicy.cs:15-35",
+        "backend/Features/Runner/CompletedPushSelectionPolicy.cs:78-104"
+      ],
+      "decision": "The completed-push backstop retries rejected pushes on a fixed cadence.",
+      "assumes": "tuned number",
+      "currentValue": "Wait 15 minutes, 1 hour and 6 hours after successive failures and stop at 4 rejections.",
+      "breaksFor": "A release train with a minutes-long window finds the default retries too late.",
+      "proposedProjectData": "git.push.completedBackstop: {retryDelaySeconds: [900, 3600, 21600], maxRejections: 4}.",
+      "platformMechanism": "Choose due pushes from durable rejection evidence and stop at an explicit bound.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-27",
+      "files": [
+        "orchestration-decisions/RunTimeoutSalvageContinuationPolicy.cs:75-82",
+        "orchestration-decisions/RunTimeoutSalvageContinuationPolicy.cs:124-136"
+      ],
+      "decision": "A timed-out coding run with salvage can receive one automatic continuation.",
+      "assumes": "tuned number",
+      "currentValue": "MaxAutomaticContinuationRounds = 1.",
+      "breaksFor": "A costly repository may require manual recovery, while a low-cost fast project may allow two continuation attempts.",
+      "proposedProjectData": "git.salvage.maxAutomaticTimeoutContinuations: 1.",
+      "platformMechanism": "Verify recoverable custody and count prior automatic continuations before granting another run.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-28",
+      "files": [
+        "backend/Features/Runner/RemoteDeliveryFailure.cs:10-23",
+        "backend/Features/Runner/RemoteDeliveryFailure.cs:43-58"
+      ],
+      "decision": "Remote completion retries an incomplete delivery a fixed number of times before escalation.",
+      "assumes": "tuned number",
+      "currentValue": "MaximumAttempts = 2 consecutive failures.",
+      "breaksFor": "A project that publishes through an eventually consistent mirror may need another attempt before asking an operator.",
+      "proposedProjectData": "git.delivery.maxIncompleteAttempts: 2.",
+      "platformMechanism": "Persist the failure streak and route it by the declared escalation threshold.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-29",
+      "files": [
+        "backend/Features/Pipeline/IntegrationGateHandoff.cs:30-53"
+      ],
+      "decision": "A recovered integration gate handoff can replay only three times.",
+      "assumes": "tuned number",
+      "currentValue": "MaxReplays = 3.",
+      "breaksFor": "A gate hosted on frequently reclaimed runners can exhaust replay attempts during one merge window.",
+      "proposedProjectData": "git.integration.handoff.maxReplays: 3.",
+      "platformMechanism": "Verify the fenced handoff is current and bound same-candidate retries across restarts.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-30",
+      "files": [
+        "runner/GitWorkspace.cs:2291-2300",
+        "backend/Features/Git/GitNetworkProcessRunner.cs:45-53",
+        "task-server/WorkspaceExportGit.cs:24-28",
+        "task-server/GitHubRepositoryGit.cs:174-189"
+      ],
+      "decision": "Git operations fall back to installation-wide deadlines instead of per-project operation budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Runner defaults are 120 seconds network, 45 local, 60 cleanup and 3 termination. Monolith network default is 30 seconds with 3-second drain. Task Server workspace export uses 120 seconds for local commands and GitHub Git cleanup waits 3 seconds.",
+      "breaksFor": "High-latency, large-object repositories time out under defaults that are sufficient for small repositories.",
+      "proposedProjectData": "git.timeouts: {fetchSeconds: 120, pushSeconds: 120, localSeconds: 45, cleanupSeconds: 60}.",
+      "platformMechanism": "Stop operations at the declared deadline and retain host-enforced termination safeguards.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-31",
+      "files": [
+        "backend/Features/Git/CommitCandidateGate.cs:160-167",
+        "backend/Features/Git/CommitCandidateGate.cs:250-269",
+        "backend/Features/Git/CommitCandidateGate.cs:309-331",
+        "backend/Features/Git/EvidenceAssetPolicy.cs:45-58",
+        "backend/Features/Git/EvidenceAssetPolicy.cs:99-110"
+      ],
+      "decision": "Commit admission and evidence binary admission share a fixed 5 MiB size boundary.",
+      "assumes": "tuned number",
+      "currentValue": "A file above 5 × 1024² bytes gets an oversized warning, large files are inspected using a prefix up to 1 MiB, and declared evidence assets above 5 MiB require explicit review.",
+      "breaksFor": "A game or hardware repository routinely delivers validated assets or fixture files larger than 5 MiB.",
+      "proposedProjectData": "git.commit.files: {reviewAboveBytes: 5242880, evidenceMaxBytes: 5242880, inspectionPrefixBytes: 1048576}.",
+      "platformMechanism": "Measure full size, bound content inspection and route size violations for review.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-32",
+      "files": [
+        "backend/Features/Git/EvidenceAssetPolicy.cs:52-58",
+        "backend/Features/Git/EvidenceAssetPolicy.cs:86-110"
+      ],
+      "decision": "Binary evidence admission uses a fixed extension allowlist even for project-declared paths.",
+      "assumes": "toolchain",
+      "currentValue": "Only .png, .jpg, .jpeg, .gif, .webp, .avif and .pdf are eligible.",
+      "breaksFor": "A design or performance team stores .mp4 recordings or compressed trace files as reviewed evidence.",
+      "proposedProjectData": "git.evidence.allowedExtensions: [.png, .pdf, .mp4].",
+      "platformMechanism": "Match declared paths and types and check the size ceiling before admitting the asset.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-33",
+      "files": [
+        "backend/Features/Git/DeliveryReportPathPolicy.cs:4-16",
+        "runner/GitWorkspace.cs:1213-1219",
+        "runner/GitWorkspace.cs:1264-1280",
+        "backend/Features/Git/GitService.cs:6859-6877",
+        "backend/Features/Git/GitService.cs:7270-7284"
+      ],
+      "decision": "Legacy status report capture and conflict handling assume two hard-coded repository paths.",
+      "assumes": "repository",
+      "currentValue": "The opt-in file enables special handling of status.md and results/status.md. Runner captures and restores those paths and integration keeps its own copies when only report paths conflict.",
+      "breaksFor": "A repository using status.md as product content can lose an opted-in update, and a project using notes/status.md cannot declare that report path.",
+      "proposedProjectData": "git.delivery.reports: [{path: results/status.md, artifact: legacy-repository-results-status.md, merge: keep-target}].",
+      "platformMechanism": "Capture declared report artifacts and resolve conflicts with the configured file policy.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-34",
+      "files": [
+        "runner/GitWorkspace.cs:1236-1252",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:1399-1425"
+      ],
+      "decision": "Legacy report preservation truncates reports at 16 KiB.",
+      "assumes": "tuned number",
+      "currentValue": "Runner preserves first and last halves around UTF-8 boundaries. The monolith report capture also sets 16 × 1024.",
+      "breaksFor": "A report with the required verification summary in the middle loses that evidence.",
+      "proposedProjectData": "git.delivery.reportMaxBytes: 16384 and git.delivery.reportOverflow: head-and-tail.",
+      "platformMechanism": "Capture evidence with an explicit bounded overflow policy and report truncation.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-35",
+      "files": [
+        "backend/Features/Git/CommitCandidateGate.cs:283-299",
+        "backend/Features/Git/CommitCandidateGate.cs:571-579"
+      ],
+      "decision": "The commit gate treats a hard-coded list of root names as scratch artifacts.",
+      "assumes": "repository",
+      "currentValue": "Root .tmp-* or tmp-* or debug-* names, *.tmp, *.bak, *.orig, *.swp and debug.log are excluded when the scratch check applies.",
+      "breaksFor": "A test-fixture repository may intend to ship example files matching these names.",
+      "proposedProjectData": "git.commit.ignoreScratch: [tmp-*, debug.log, '*.swp'].",
+      "platformMechanism": "Evaluate a declared path policy against candidate status and include exclusions in the manifest.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-36",
+      "files": [
+        "backend/Features/Git/AddAddUnionResolution.cs:105-123",
+        "backend/Features/Git/GitService.IntegrationConflicts.cs:62-86",
+        "backend/Features/Persistence/RepositoryTextLayout.cs:14-40",
+        "backend/Features/Persistence/RepositoryTextLayout.cs:50-56"
+      ],
+      "decision": "Repository text writers and conflict union supply their own newline behavior.",
+      "assumes": "team habit",
+      "currentValue": "RepositoryTextLayout defaults to LF plus a final newline, detects a majority CRLF in existing content and uses LF on ties. Union requires UTF-8, preserves existing terminated lines and appends LF to an unterminated union addition.",
+      "breaksFor": "A repository requiring CRLF for generated Windows files or byte-stable text without a final newline can get unrelated diffs.",
+      "proposedProjectData": "git.text: {defaultEol: lf, finalNewline: preserve, useGitAttributes: true}.",
+      "platformMechanism": "Resolve declared per-path text attributes and preserve byte layout when writing merged content.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-37",
+      "files": [
+        "runner/GitWorkspace.cs:944-987"
+      ],
+      "decision": "Fenced-out worktree capture applies binary patches with a hard-coded whitespace policy.",
+      "assumes": "toolchain",
+      "currentValue": "The temporary index capture uses git apply --cached --whitespace=nowarn.",
+      "breaksFor": "A project with strict whitespace validation can retain recovery trees that violate its expected patch policy.",
+      "proposedProjectData": "git.salvage.applyWhitespace: nowarn.",
+      "platformMechanism": "Capture a dirty tree in an isolated index using the declared patch options.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-38",
+      "files": [
+        "backend/Features/Git/GitBranchRetention.cs:84-107",
+        "backend/Features/Git/GitBranchRetention.cs:379-385"
+      ],
+      "decision": "Branch retention ships fixed age defaults by ref class.",
+      "assumes": "tuned number",
+      "currentValue": "Task refs default to 7 days, salvage to 14, quarantine to 30 and abandoned refs to 90. Settings are installation-side rather than versioned by project.",
+      "breaksFor": "A regulated project needing 180-day evidence retention can share an installation with a short-lived sandbox.",
+      "proposedProjectData": "git.retention.days: {task: 7, salvage: 14, quarantine: 30, abandoned: 90}.",
+      "platformMechanism": "Apply age and ownership constraints to each ref candidate before fenced deletion.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-39",
+      "files": [
+        "backend/Features/Git/GitBranchRetention.cs:714-744"
+      ],
+      "decision": "Completion-triggered branch reclamation uses an independent one-day minimum.",
+      "assumes": "tuned number",
+      "currentValue": "Card-scoped reclamation passes TimeSpan.FromDays(1) even though bulk task retention defaults to seven days.",
+      "breaksFor": "A team with a multi-day review appeal window can lose a convenient published branch before its normal retention deadline.",
+      "proposedProjectData": "git.retention.onCompletionMinDays: 1.",
+      "platformMechanism": "Combine age, final card state and containment proof for card-scoped pruning.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-40",
+      "files": [
+        "runner/RunnerOptions.cs:190-208",
+        "runner/SalvageRefStore.cs:40-42",
+        "runner/SalvageRefStore.cs:73-84",
+        "runner/SalvageRetentionSweeper.cs:21-29"
+      ],
+      "decision": "The runner applies global salvage retention and batching defaults.",
+      "assumes": "tuned number",
+      "currentValue": "Default apply mode, 14 days of retention, three newest entries kept per card, 6-hour sweep cadence, a 5-minute startup delay, 15-minute inventory interval and 50 refs per delete batch.",
+      "breaksFor": "A shared runner serving long-retention work and disposable sandboxes cannot use both retention policies.",
+      "proposedProjectData": "git.salvage.retention: {mode: apply, days: 14, keepNewestPerCard: 3, sweepHours: 6, deleteBatch: 50}.",
+      "platformMechanism": "Inventory recovery objects, check usage and age, and batch compare-and-delete operations.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-41",
+      "files": [
+        "task-server/TaskServerOptions.cs:49-55",
+        "task-server/ResultRefGc.cs:52-63",
+        "task-server/ResultRefGc.cs:390-397"
+      ],
+      "decision": "Task Server uses global result-ref garbage collection defaults.",
+      "assumes": "tuned number",
+      "currentValue": "Enabled by default, 360-minute sweep cadence, 50 candidates per batch and 60-second deletion timeout.",
+      "breaksFor": "A high-volume project and an occasional audit project require different collection rates and remote operation limits.",
+      "proposedProjectData": "git.retention.results: {enabled: true, sweepMinutes: 360, batchSize: 50, deleteTimeoutSeconds: 60}.",
+      "platformMechanism": "Select eligible project refs and confirm their identity before deletion.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-42",
+      "files": [
+        "backend/Features/Pipeline/WorkspaceArtifactCommitService.cs:66-91",
+        "backend/Features/Pipeline/WorkspaceArtifactCommitService.cs:1127-1146",
+        "backend/Features/Runner/OrchestratorLog.cs:65-67"
+      ],
+      "decision": "Workspace artifact commits apply global per-file storage limits with a fixed journal exception.",
+      "assumes": "tuned number",
+      "currentValue": "General limit defaults to 5 MiB, configurable on the host from 1 byte to 95 MiB, and settlement journals use a hard-coded 5 MiB allowance.",
+      "breaksFor": "A project with large build receipts or extensive settlement histories can fail to publish required evidence.",
+      "proposedProjectData": "git.workspaceArtifacts.maxFileBytes: 5242880 and git.workspaceArtifacts.pathLimits: [{kind: settlement-journal, maxBytes: 5242880}].",
+      "platformMechanism": "Measure working and staged blobs, apply declared limits and surface incomplete durability.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-43",
+      "files": [
+        "backend/Features/Pipeline/WorkspaceArtifactPushWorker.cs:67-84"
+      ],
+      "decision": "Workspace artifact delivery uses installation-wide push deadlines, retry base and backlog warning thresholds.",
+      "assumes": "tuned number",
+      "currentValue": "Push timeout 30 seconds, catch-up 600 seconds, retry base 30 seconds, sweep 60 seconds and warnings above 50 commits or 512 MiB.",
+      "breaksFor": "Active binary projects trip backlog warnings that a compact source-only project could usefully set much lower.",
+      "proposedProjectData": "git.workspaceArtifacts.push: {timeoutSeconds: 30, catchUpSeconds: 600, retryBaseSeconds: 30, backlogCommits: 50, backlogBytes: 536870912}.",
+      "platformMechanism": "Observe backlog and schedule pushes using declared project thresholds.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-44",
+      "files": [
+        "backend/Features/Git/GitService.IntegrationConflictRecovery.cs:52-71",
+        "backend/Features/Git/IntegrationConflictReport.cs:19-34"
+      ],
+      "decision": "Conflict evidence uses fixed patch and path display limits.",
+      "assumes": "tuned number",
+      "currentValue": "Recovery patch uses three context lines and a 48,000-character cap; the integration conflict report caps reported file paths at 20.",
+      "breaksFor": "A sweeping API move can omit the paths and context needed by the integration role.",
+      "proposedProjectData": "git.conflicts.evidence: {contextLines: 3, maxPatchChars: 48000, maxPaths: 20}.",
+      "platformMechanism": "Capture evidence at the pinned refs, bound display and mark omitted data.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-45",
+      "files": [
+        "backend/Features/Pipeline/GateRunBudgetPolicy.cs:9-48",
+        "backend/Features/Pipeline/GateRunBudgetPolicy.cs:72-95",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:2359-2388",
+        "backend/Features/Pipeline/BatchGate/BatchIntegrationReservationService.cs:45-52"
+      ],
+      "decision": "Merge gate deadlines use installation policy defaults and a fixed shared batch reservation cap.",
+      "assumes": "tuned number",
+      "currentValue": "The run defaults to 3600 seconds and the history-based option uses at least 20 samples and 1.5× p95. Class-based budgeting uses a 20-minute floor and 3× the median. Integration infrastructure defaults to 120 seconds and the batch lease/queue caps are 27 and 2 minutes.",
+      "breaksFor": "A slow monorepo cannot finish within the shared cap even when its unconstrained gate fits its ordinary project timeout.",
+      "proposedProjectData": "integration.gate.budgets: {runSeconds: 3600, infraSeconds: 120, batchRunSeconds: 1620, batchQueueSeconds: 120, adaptiveFloorSeconds: 1200, medianMultiplier: 3}.",
+      "platformMechanism": "Enforce the selected run and queue budgets and retain timeout provenance.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-46",
+      "files": [
+        "backend/Features/Pipeline/PreDevelopBuildGate.cs:151-153",
+        "backend/Features/Pipeline/PreDevelopBuildGate.cs:188-209",
+        "orchestration-decisions/GateQueueStallPolicy.cs:61-69"
+      ],
+      "decision": "Integration gate slot admission uses a three-attempt retry ladder with fixed pacing.",
+      "assumes": "tuned number",
+      "currentValue": "Retry queue-phase slot budget failures until the third admission attempt, with a 15-second delay between attempts.",
+      "breaksFor": "A team using a shared build pool can either exhaust the admission window quickly or lose throughput waiting on low-cost candidates.",
+      "proposedProjectData": "integration.gate.admissionRetry: {attempts: 3, delaySeconds: 15}.",
+      "platformMechanism": "Preserve the exact candidate across bounded capacity retries and report the attempted queue budget.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-47",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGatePolicy.cs:92-124",
+        "backend/Features/Pipeline/BatchGate/BatchGatePolicy.cs:370-377",
+        "orchestration-decisions/BatchGateStartPolicy.cs:28-39"
+      ],
+      "decision": "Batch admission uses fixed default project throughput and cascade thresholds.",
+      "assumes": "tuned number",
+      "currentValue": "Batch defaults to size 4, max 8, deadline 15 minutes, pressure size 2 at queue 12 and a 45-minute look-ahead; report a cascade above one quarter of members or after 3 consecutive conflicts. The default claim wait is 45 minutes with a 40-minute flight lease deadline.",
+      "breaksFor": "A small project needs to close smaller batches, while a large monorepo may need a higher conflict threshold or longer flight deadlines.",
+      "proposedProjectData": "integration.batch: {closeSize: 4, maxSize: 8, deadlineMinutes: 15, conflictFraction: 0.25, consecutiveConflicts: 3}.",
+      "platformMechanism": "Form batches within host bounds and apply declared thresholds using membership and conflict facts.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-48",
+      "files": [
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:85-93",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:103-111"
+      ],
+      "decision": "Angular gate selection caps optional specs for all touched areas at eight.",
+      "assumes": "tuned number",
+      "currentValue": "If the combined touched-feature spec count exceeds 8, defer that optional whole-feature coverage to post-merge.",
+      "breaksFor": "A frontend with small fast specs gets cut off at the same count as a repo with slow browser-backed unit tests.",
+      "proposedProjectData": "testSelection.frontend.maxOptionalFeatureSpecs: 8.",
+      "platformMechanism": "Measure the optional slice and record deferred work against its later gate.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-49",
+      "files": [
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:15-28",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:85-112"
+      ],
+      "decision": "Frontend review always includes three Studio collision spec paths when present.",
+      "assumes": "repository",
+      "currentValue": "src/app/app.spec.ts, src/app/features/studio-shell/studio-shell.component.spec.ts and src/app/features/task-detail/task-detail.spec.ts.",
+      "breaksFor": "A project with different integration hotspots can omit required checks or report absent Studio specs as missing.",
+      "proposedProjectData": "testSelection.frontend.alwaysInclude: [src/app/app.spec.ts, src/app/features/studio-shell/studio-shell.component.spec.ts, src/app/features/task-detail/task-detail.spec.ts].",
+      "platformMechanism": "Union declared mandatory specs with paths found by the scoped selector.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-50",
+      "files": [
+        "backend/Features/Git/GitService.IntegrationConflicts.cs:18-21",
+        "backend/Features/Git/GitService.IntegrationConflicts.cs:119-141",
+        "backend/Features/Git/GitService.DispatchConflicts.cs:111-139"
+      ],
+      "decision": "Merge conflict attribution recognizes tickets through commit-subject conventions.",
+      "assumes": "team habit",
+      "currentValue": "The first subject key matching 2 to 16 uppercase alphanumeric prefix characters and a hyphenated number is treated as the owner. Dispatch backfill recognizes develop sync wording or conflict resolution text.",
+      "breaksFor": "A repository using #202, lowercase identifiers or structured trailers misattributes conflict ownership.",
+      "proposedProjectData": "git.attribution: {source: trailer, key: Task, historyPatterns: ['^Merge trunk into']}.",
+      "platformMechanism": "Parse declared metadata and correlate touching commits to their originating deliveries.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-51",
+      "files": [
+        "backend/Features/Pipeline/WorkspaceAddTimeoutPolicy.cs:20-39",
+        "backend/Features/Pipeline/WorkspaceArtifactCommitService.cs:74-86",
+        "backend/Features/Pipeline/ArtifactCommitLockRetryPolicy.cs:11-34"
+      ],
+      "decision": "Workspace staging sizes git add deadlines and schedules lock retries with fixed defaults.",
+      "assumes": "tuned number",
+      "currentValue": "The git add estimate uses a 30-second base, 2 MiB/s and a 600-second ceiling. Lock retry defaults to seven rounds at 5, 15, 30, 60, 120, 300 and 600 seconds.",
+      "breaksFor": "Projects delivering large binary evidence on a slow disk exceed the staging budget more often than text projects.",
+      "proposedProjectData": "git.workspaceArtifacts.stage: {baseSeconds: 30, bytesPerSecond: 2097152, maxSeconds: 600, lockRetrySeconds: [5, 15, 30, 60, 120, 300, 600]}.",
+      "platformMechanism": "Estimate deadline from measured bytes and retry a safely identified lock failure.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-52",
+      "files": [
+        "backend/Features/Git/StaleLocks/GitRefLockJanitor.cs:46-51",
+        "backend/Features/Git/StaleLocks/GitRefLockJanitor.cs:70-83",
+        "runner/ProjectCacheGitLockGuard.cs:29-55"
+      ],
+      "decision": "Stale Git lock treatment uses a fixed age threshold and report window.",
+      "assumes": "tuned number",
+      "currentValue": "Monolith defaults to five minutes before stale-lock consideration and 15 minutes between repeated reports; the runner uses the shared lock-age and wait constants.",
+      "breaksFor": "A repository running long hooks or storing objects on slow disks can keep valid locks longer than a typical code checkout.",
+      "proposedProjectData": "git.locks: {staleAfterSeconds: 300, reportWindowSeconds: 900}.",
+      "platformMechanism": "Probe actual ownership and refuse to clear locks that may be held before using project timing.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-53",
+      "files": [
+        "backend/Features/Git/Facts/GitCardFactProducer.cs:16-28",
+        "backend/Features/Git/Facts/GitDiffObjects.cs:65-74",
+        "backend/Features/Git/Facts/GitFactCommands.cs:16-18",
+        "backend/Features/Git/GitService.cs:4418-4423"
+      ],
+      "decision": "Git delivery evidence has fixed patch, file-count and revision-read limits.",
+      "assumes": "tuned number",
+      "currentValue": "Git facts cap each diff manifest at 5,000 files, and patch capture at 64 MiB. The producer uses 200,000 lines per object, 60,000 lines per patch read and 40 commit patches per read. The revision reader caps requested paths at 512 and total reads at 16 MiB.",
+      "breaksFor": "A generated client monorepo can exceed these bounds with a single planned regeneration.",
+      "proposedProjectData": "git.evidence.diff: {maxFiles: 5000, maxPatchBytes: 67108864, maxLinesPerObject: 200000, maxRevisionReadPaths: 512, maxRevisionReadBytes: 16777216}.",
+      "platformMechanism": "Enforce a bounded read, return completeness status and publish the available evidence.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-54",
+      "files": [
+        "backend/Features/Publishing/ProjectReleaseExecution.cs:24-39",
+        "backend/Features/Publishing/ProjectReleaseExecution.cs:48-62",
+        "backend/Features/Publishing/PublishActionService.cs:417-443"
+      ],
+      "decision": "Release publication assumes v-prefixed tags and publishes to origin.",
+      "assumes": "team habit",
+      "currentValue": "It requires v{version}, checks that the tag points at the published branch tip and pushes the branch and tag atomically to origin. A legacy helper defaults the branch to main.",
+      "breaksFor": "A repository tagging releases as project-2026.12 or publishing through upstream cannot use its existing naming and remote.",
+      "proposedProjectData": "release.git: {tagTemplate: 'project-{version}', remote: upstream, atomic: true}.",
+      "platformMechanism": "Resolve declared branch and tag names, prove tag containment and publish the verified refs together.",
+      "owningRole": "release",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-55",
+      "files": [
+        "runner/PostMergeRunCommand.cs:443-465",
+        "runner/PostMergeRunPlan.cs:82-104"
+      ],
+      "decision": "Post-merge plan composition fixes stage order by implementation conventions.",
+      "assumes": "toolchain",
+      "currentValue": "Prepare precedes build, path-selected merge-window commands precede lint, and base and routine test suites are added by run kind, with whole commands.test appended for full selection.",
+      "breaksFor": "A project requiring generated contracts or a database migration between build and test cannot describe the dependency in its window plan.",
+      "proposedProjectData": "gates.mergeWindow.stages: [prepare, build, contract-check, lint, routine] and per-stage dependsOn declarations.",
+      "platformMechanism": "Select eligible declared stages and execute them in valid dependency order.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-56",
+      "files": [
+        "task-server/TaskServerStore.cs:2345-2356",
+        "task-server/ResultRefGc.cs:274-296",
+        "task-server/TaskServerOptions.cs:45-54"
+      ],
+      "decision": "Task Server result collection is tied to a host-wide result retention period.",
+      "assumes": "tuned number",
+      "currentValue": "Result custody follows the stored retain-until timestamp and applies completed/archive plus review-inactivity conditions, with a 30-day server result retention default.",
+      "breaksFor": "A repository with a 90-day audit requirement shares one default with repositories needing low storage usage.",
+      "proposedProjectData": "git.retention.results.minAgeDays: 30.",
+      "platformMechanism": "Stamp and preserve the applicable project retention date on each immutable result.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-57",
+      "files": [
+        "backend/Features/Git/GitService.QueuedDeliveryPrecheck.cs:168-226",
+        "backend/Features/Git/GitService.QueuedDeliveryPrecheck.cs:240-259",
+        "backend/Features/Git/AddAddUnionResolution.cs:26-36",
+        "backend/Features/Git/GitService.IntegrationConflicts.cs:60-65"
+      ],
+      "decision": "Conflict precheck and union assume different fixed Git conflict marker widths.",
+      "assumes": "toolchain",
+      "currentValue": "Rerere precheck defaults to seven characters and the union resolver forces 31-character diff3 markers.",
+      "breaksFor": "A repository with a per-path conflict-marker-size attribute can have saved resolutions the precheck cannot recognize correctly.",
+      "proposedProjectData": "git.conflicts.markerPolicy: {readGitAttributes: true, unionMarkerWidth: 31}.",
+      "platformMechanism": "Parse conflict markers using the effective path/tool rules and record whether cached resolution could apply.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-58",
+      "files": [
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:59-65",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:195-218"
+      ],
+      "decision": "The integration host uses fixed retry pacing when Git credentials are temporarily unavailable.",
+      "assumes": "tuned number",
+      "currentValue": "HostCredentialWaitLimit is five minutes and HostCredentialRetryInterval is 30 seconds.",
+      "breaksFor": "A short release window or a token broker with a different recovery SLO needs a different wait policy.",
+      "proposedProjectData": "git.push.credentialWait: {limitSeconds: 300, intervalSeconds: 30}.",
+      "platformMechanism": "Wait for authorized credentials within a bounded project deadline and report whether publication can resume.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-59",
+      "files": [
+        "backend/Features/Git/GitService.cs:3829-3837",
+        "backend/Features/Git/GitService.cs:3843-3875"
+      ],
+      "decision": "Integration treats a missing origin remote as a successful local-only push skip.",
+      "assumes": "team habit",
+      "currentValue": "A missing origin yields success with outcome no-remote. A configured origin receives the fenced push of the tested SHA.",
+      "breaksFor": "A project requiring publication could have a misconfigured remote alias and see the push step finish without network durability.",
+      "proposedProjectData": "git.publication: {remote: upstream, required: true}.",
+      "platformMechanism": "Apply the declared local-only or remote-required contract and record actual publication evidence.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-60",
+      "files": [
+        "runner/GitWorkspace.cs:1512-1535"
+      ],
+      "decision": "Salvage commit subjects use a fixed ticket-first layout and wrap convention.",
+      "assumes": "team habit",
+      "currentValue": "The subject begins with the task key and targets a word boundary at 72 characters, with a forward-boundary fallback to keep a long word intact. The body keeps the full task title and run metadata.",
+      "breaksFor": "A repository enforcing Conventional Commits or an 80-character subject policy may reject the salvage commit when it reaches the server.",
+      "proposedProjectData": "git.salvage.commitMessage: {subject: 'wip({taskKey}): {title}', preferredSubjectChars: 72}.",
+      "platformMechanism": "Render declared commit metadata, preserve full provenance and retain the recovery ref and its evidence.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-61",
+      "files": [
+        "backend/Features/Pipeline/InterruptedIntegrationGateRecoveryService.cs:117-126",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.StackedIntegration.cs:63-106",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.StackedIntegration.cs:298-311"
+      ],
+      "decision": "Several integration paths recognize special stages by literal branch names.",
+      "assumes": "team habit",
+      "currentValue": "Stacked integration requires develop, and interrupted gate recovery treats main or master requests as matching a develop journal.",
+      "breaksFor": "Projects integrating on trunk or staging lose stacked throughput or cannot recover matching journals.",
+      "proposedProjectData": "git.integration.capabilities: {stackedBranches: [trunk], recoveryAliases: {production: trunk}}.",
+      "platformMechanism": "Determine eligibility and journal identity from the declared integration topology.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-62",
+      "files": [
+        "backend/Features/Git/GitBranchRetention.cs:146-219",
+        "backend/Features/Git/GitBranchRetention.cs:235-306",
+        "backend/Features/Git/BranchSweep/BranchSweepService.cs:28-65",
+        "backend/Features/Git/GitCleanupService.cs:116-125",
+        "backend/Features/Git/ArchivedResultRefPruner.cs:35-44"
+      ],
+      "decision": "Retention and cleanup assign lifecycle behavior from hard-coded ref namespaces and ancestry targets.",
+      "assumes": "team habit",
+      "currentValue": "It recognizes task, runner, delivery, agent-studio/results, salvage and quarantine, protects main/develop and release/* or releases/*, and uses special containment and terminal-state rules by namespace.",
+      "breaksFor": "An organization already using release/* for disposable build branches or ci/* for durable custody receives inappropriate classification.",
+      "proposedProjectData": "git.retention.classes with declared ref globs, protected globs and rules such as {match: 'ci/results/**', requireContainedIn: release}.",
+      "platformMechanism": "Classify refs using declared roles, then evaluate live ownership, containment and expected old SHA before removal.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-63",
+      "files": [
+        "backend/Features/Git/GitService.cs:6159-6166",
+        "backend/Features/Git/GitService.LaneDivergence.cs:46-53",
+        "backend/Features/Git/GitService.StackedIntegration.cs:36-42",
+        "backend/Features/Pipeline/BatchGate/BatchGatePolicy.cs:370-374"
+      ],
+      "decision": "The platform reserves fixed internal ref namespaces for integration staging, backups and batch candidates.",
+      "assumes": "team habit",
+      "currentValue": "Ordinary lanes are refs/agent-studio/integration/{branch}, backups are refs/agent-studio/integration-backup/{branch}/{sha}, stacked refs live under refs/agent-studio/stacked-integration and batch candidates have their own fixed namespace.",
+      "breaksFor": "A shared Git installation with namespaced providers may need reserved local refs under a different owner prefix.",
+      "proposedProjectData": "git.refs.internalPrefix: refs/acme-studio, with lane, backup, stacked and batch roles resolved below it.",
+      "platformMechanism": "Allocate isolated candidate and recovery refs with collision checks and keep their identities through recovery.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-64",
+      "files": [
+        "backend/Features/Git/GitService.cs:7595-7643",
+        "backend/Features/Git/GitService.LaneDivergence.cs:169-187",
+        "runner/GitWorkspace.cs:462-494"
+      ],
+      "decision": "Net-change attribution fixes the commit message, author choice and trailer conventions across writers and readers.",
+      "assumes": "team habit",
+      "currentValue": "The new commit uses the delivery tip author and the subject Integrate net change from {abbrev}, plus Agent-Studio-Net-Change-Of: {sha}. Recovery recognizes the trailer and legacy subject, and the runner uses the trailer when preparing a retry.",
+      "breaksFor": "A signed-commit workflow or a team using a different provenance convention cannot preserve its authored metadata policy.",
+      "proposedProjectData": "git.integration.netChange: {author: delivery-tip, subject: 'Integrate net change from {shortSha}', provenanceTrailer: Agent-Studio-Net-Change-Of}.",
+      "platformMechanism": "Write stable source-to-candidate attribution and read compatible evidence during replay and recovery.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-65",
+      "files": [
+        "backend/Features/Git/GitService.cs:6859-6877",
+        "backend/Features/Git/GitNetworkProcessRunner.cs:427-447"
+      ],
+      "decision": "Integration has a dedicated hook skip for the direct report-conflict merge.",
+      "assumes": "team habit",
+      "currentValue": "This conflict path explicitly commits with --no-verify. On the host, separate process hardening disables repository hooks for handled content.",
+      "breaksFor": "A team relying on a commit-msg hook for a policy check needs its equivalent declared gate evidence on this delivery route.",
+      "proposedProjectData": "git.integration.validationStages: [commit-message-policy].",
+      "platformMechanism": "Run declared validation stages against the bound candidate while keeping host Git process isolation.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-66",
+      "files": [
+        "backend/Features/Pipeline/DocsOnlyDeliveryPolicy.cs:25-76",
+        "backend/Features/Pipeline/PreDevelopBuildGate.cs:92-149",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:478-501"
+      ],
+      "decision": "Delivery classification hard-codes docs-only paths and build-gate skip assumptions.",
+      "assumes": "repository",
+      "currentValue": "docs/, results/ and attachments/ plus Markdown can count as documentation. Named code, test, build and configuration patterns are excluded, and the integration shortcut checks for frontend and managed sources.",
+      "breaksFor": "A Jekyll site with executable content in docs/ or a project with an application fixture in attachments/ can be classified differently from its build contract.",
+      "proposedProjectData": "delivery.classification: {docsOnly: ['handbook/**/*.md'], alwaysVerify: ['docs/site/**', '**/*.fixture']}.",
+      "platformMechanism": "Classify the exact changed paths and select the declared gate under the resulting delivery kind.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-67",
+      "files": [
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:152-185",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:407-434",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:440-511"
+      ],
+      "decision": "Build and test gate discovery defaults to .NET and npm conventions when declared stages are absent.",
+      "assumes": "toolchain",
+      "currentValue": "Root solutions or projects imply dotnet build and dotnet test. npm scripts are searched at the root and one child level for build, test and lint, and a build prerequisite may be inferred for a plan without a build.",
+      "breaksFor": "A Python, Rust or deeply nested Node monorepo can get an empty or partial verification plan.",
+      "proposedProjectData": "commands: {build: ['uv sync --locked'], test: ['uv run pytest'], lint: ['uv run ruff check .']}.",
+      "platformMechanism": "Resolve declared commands and explicitly indicate missing project verification declarations.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-68",
+      "files": [
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:150-199",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:423-435",
+        "backend/Features/Pipeline/DeterministicTestScope.cs:292-304",
+        "backend/Features/Pipeline/DeterministicTestScope.cs:335-336"
+      ],
+      "decision": "Review filtering injects .NET category and class conventions into selected test invocations.",
+      "assumes": "toolchain",
+      "currentValue": "It composes Category!=MachineBound, Category=Guard, FullyQualifiedName~.Architecture. and FullyQualifiedName class filters, including corresponding exclusions.",
+      "breaksFor": "A repository marks infrastructure tests as Integration or names guards without .Architecture. and silently receives a different review slice.",
+      "proposedProjectData": "testSelection.dotnet: {excludeCategories: [MachineBound], guardFilter: 'Category=Guard|FullyQualifiedName~.Architecture.', classFilterTemplate: 'FullyQualifiedName~{class}'}.",
+      "platformMechanism": "Apply declared selectors and preserve the original command's filter and selected-case evidence.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-69",
+      "files": [
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:14-17",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:59-65",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:105-143"
+      ],
+      "decision": "Fast .NET review defers optional reference tests above a fixed file-count budget.",
+      "assumes": "tuned number",
+      "currentValue": "OptionalDotNetFileBudget = 32 distinct test-source files; mandatory classes remain selected and omissions are deferred to post-merge.",
+      "breaksFor": "A repository with small cheap test files may unnecessarily defer focused evidence, while expensive large files can overwhelm a 32-file allowance.",
+      "proposedProjectData": "testSelection.review.optionalReferenceFileBudget: 32.",
+      "platformMechanism": "Count selected sources, keep mandatory checks and publish explicit deferred-suite obligations.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-70",
+      "files": [
+        "runner/PostMergeAttributor.cs:76-128",
+        "runner/PostMergeRunCommand.cs:335-348",
+        "runner/PostMergeRunCommand.cs:412-424"
+      ],
+      "decision": "Post-merge verification infers build, parallel execution and replay behavior from test command text.",
+      "assumes": "toolchain",
+      "currentValue": "Parallel .NET tests are recognized by dotnet test plus --no-build, and targeted attribution reconstructs dotnet build {testProject} --no-restore or chooses a frontend build.",
+      "breaksFor": "A project with shared test artifacts, Gradle tests or an npm build in another package can be isolated or scheduled incorrectly.",
+      "proposedProjectData": "stages.*: {parallelSafe: true, replayBuild: test-project-build, targetedRerun: 'scripts/retest {cases}'}.",
+      "platformMechanism": "Schedule stages with declared prerequisites and replay the selected stage on the pinned tree.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-71",
+      "files": [
+        "backend/Features/Pipeline/GateFlakyRerun/GateFlakyRerunPolicy.cs:139-185",
+        "orchestration-decisions/AuthorCheckRoutingPolicy.cs:12-29",
+        "task-server/AuthorCheckPlanResolver.cs:50-74"
+      ],
+      "decision": "Verification reruns and author-check routing use .NET command shapes as contracts.",
+      "assumes": "toolchain",
+      "currentValue": "Flaky reruns inject --no-build and parse dotnet test. Author-check routing and resolution recognize specific dotnet build/test tokens and the literal Category!=MachineBound filter shape.",
+      "breaksFor": "A team using make test or a different dotnet wrapper cannot reuse its verified test work through these paths.",
+      "proposedProjectData": "testSelection.rerunCommand: 'scripts/test-focused {project} {cases}' and stages.*.executionHost: author-check.",
+      "platformMechanism": "Validate declared rerun capabilities and attach evidence to the same stage and artifact identity.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-72",
+      "files": [
+        "backend/Features/Pipeline/GateHostMemory.cs:143-149",
+        "backend/Features/Pipeline/GateHostMemory.cs:157-194"
+      ],
+      "decision": "Gate memory admission reserves the entire slot capacity for stages without resource declarations.",
+      "assumes": "tuned number",
+      "currentValue": "An undeclared stage gets Capacity units and an exclusive-legacy receipt. Declared stages can set their memory and concurrency, while replay reserves the full capacity independently.",
+      "breaksFor": "A project with predictable low-memory legacy gates pays for host exclusivity until it can declare every stage.",
+      "proposedProjectData": "gate.admission.defaultStageMemory: 1 GiB as an explicit project fallback under host limits.",
+      "platformMechanism": "Enforce physical capacity and headroom, apply declared reservations and preserve replay isolation.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-73",
+      "files": [
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:20-98",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:179-203"
+      ],
+      "decision": "Focused frontend review derives test paths and invocation from Angular conventions and the frontend directory.",
+      "assumes": "repository",
+      "currentValue": "The fast-review replacement targets frontend commands and --include slices and uses the Angular work-package planner to map product changes to unit specs.",
+      "breaksFor": "A React or Vue workspace under packages/ui with colocated tests cannot declare the equivalent focused check through this rule.",
+      "proposedProjectData": "testSelection.areas: [{paths: [packages/ui/], stages: [ui-test], selector: scripts/select-ui-tests}].",
+      "platformMechanism": "Match declared paths, invoke the selector and execute only the scoped stages with auditable evidence.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-74",
+      "files": [
+        "runner/GitPushProbe.cs:42-106",
+        "runner/GitPushProbe.cs:216-236"
+      ],
+      "decision": "Runner delivery readiness probes assume GitHub workflow authorization and a fixed probe namespace.",
+      "assumes": "repository",
+      "currentValue": "The preflight creates refs/heads/runner-capability-probe/{runner} and a workflow probe ref and attempts to add content under .github/workflows. Workflow-scope refusal has a dedicated readiness classification.",
+      "breaksFor": "GitLab or a repository with protected probe-branch prefixes needs a different permissions check.",
+      "proposedProjectData": "git.delivery.probe: {provider: github, ref: 'refs/heads/ci/probe/{runner}', workflowPaths: ['.github/workflows/']}.",
+      "platformMechanism": "Run the selected remote capability probe and report the result against the repository and credential binding.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-75",
+      "files": [
+        "runner/GitWorkspace.cs:1393-1438",
+        "backend/Features/Tasks/RemoteDeliveryRefPolicy.cs:73-108"
+      ],
+      "decision": "The runner publishes salvage before result and monolith compatibility review ranks fixed ref roles.",
+      "assumes": "team habit",
+      "currentValue": "Fenced runs require a verified salvage publication before immutable result publication. Compatibility selection prefers immutable result, then matching divergent recovery ref, then canonical salvage.",
+      "breaksFor": "A team whose remote only permits immutable result refs cannot reuse that same verified ref as its custody proof.",
+      "proposedProjectData": "git.delivery.custody: {publish: [salvage, result], reviewSourceOrder: [result, divergent-recovery, salvage]}.",
+      "platformMechanism": "Enforce verified custody before teardown and validate the claimed review subject SHA.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-76",
+      "files": [
+        "backend/Features/Git/GitService.StackedIntegration.cs:10-42",
+        "backend/Features/Git/GitService.MechanicalReplay.cs:17-33",
+        "backend/Features/Git/GitService.cs:7605-7608",
+        "backend/Features/Git/GitService.QueuedDeliveryPrecheck.cs:133-137"
+      ],
+      "decision": "Mechanical integration assumes particular Git merge-tree capabilities.",
+      "assumes": "toolchain",
+      "currentValue": "Modern merge-tree --write-tree and --merge-base supply side-effect-free replay, previews and net-change construction.",
+      "breaksFor": "A pinned older enterprise Git installation cannot run the same automatic merge strategy.",
+      "proposedProjectData": "git.integration.requiredFeatures: [merge-tree-write-tree, merge-tree-explicit-base].",
+      "platformMechanism": "Probe tool capabilities, run the enabled strategy on pinned SHAs and fail with a typed prerequisite result.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-77",
+      "files": [
+        "task-server/WorkspaceExportGit.cs:24-28",
+        "task-server/WorkspaceExportGit.cs:55-68",
+        "task-server/WorkspaceExportGit.cs:80-91",
+        "task-server/WorkspaceExportGit.cs:119-141"
+      ],
+      "decision": "Workspace export has a fixed target fallback and hard-coded push switches.",
+      "assumes": "toolchain",
+      "currentValue": "Default workspace branch main, origin transport, --no-verify, --no-follow-tags and --recurse-submodules=no, with no tag or submodule pushes.",
+      "breaksFor": "A project using an export-only branch, required hook checks or companion submodule push needs different delivery options.",
+      "proposedProjectData": "git.workspaceExport: {branch: evidence, remote: origin, runHooks: true, followTags: false, recurseSubmodules: 'no'}.",
+      "platformMechanism": "Validate the export destination and use declared transport options while protecting the pinned ref update.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-78",
+      "files": [
+        "backend/Features/Git/GitService.cs:4750-4777",
+        "backend/Features/Git/GitService.cs:4843-4867",
+        "backend/Features/Tasks/TaskIntegrationBranch.cs:17-28"
+      ],
+      "decision": "Missing integration branches can fall back to the remote default branch or the current checkout branch.",
+      "assumes": "team habit",
+      "currentValue": "A declared name must be found locally or on the remote. Fallback reads origin/HEAD then local HEAD, and some callers use develop for a blank name.",
+      "breaksFor": "A clone checked out on a feature branch can choose it when the intended integration branch is misconfigured or unavailable.",
+      "proposedProjectData": "git.integration.branch: trunk and git.integration.missingBranch: refuse.",
+      "platformMechanism": "Resolve the configured ref and apply the declared missing-ref behavior.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-79",
+      "files": [
+        "task-server/ResultRefGc.cs:274-307",
+        "backend/Features/Git/GitBranchRetention.cs:224-255"
+      ],
+      "decision": "Local and Task Server result-ref pruning use different fixed eligibility facts.",
+      "assumes": "team habit",
+      "currentValue": "Task Server requires a matching immutable result ref, a non-current attempt, a completed or archived card, terminal review with no active review and elapsed retention. Monolith retention additionally bases result deletion on main containment when that eligibility branch applies.",
+      "breaksFor": "A team with a release lag can want its verified result retained until production publication across either control plane.",
+      "proposedProjectData": "git.retention.results.requireContainedIn: release/stable and git.retention.results.requireInactive: true.",
+      "platformMechanism": "Join integration receipt, ref identity, containment and current usage before choosing a candidate.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-80",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:213-255",
+        "runner/ReviewTestReportPolicy.cs:140-160"
+      ],
+      "decision": "Review delivery treats specific Studio build surfaces as shared verification inputs.",
+      "assumes": "repository",
+      "currentValue": "The deferral guard names .agent-studio/project.yml, frontend/package.json, frontend/angular.json, backend/OrchestratorApi.csproj and backend.Tests Directory.Build inputs. Runner test receipt policy names frontend Angular and Vitest configs, package files and frontend/scripts.",
+      "breaksFor": "A pnpm monorepo using packages/web/vite.config.ts can miss a project's intended verification invalidation rule.",
+      "proposedProjectData": "testSelection.sharedInputs: ['.agent-studio/project.yml', 'pnpm-lock.yaml', 'packages/web/vite.config.ts'].",
+      "platformMechanism": "Detect changes to declared shared inputs and require fresh stage evidence.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-81",
+      "files": [
+        "backend/Features/Git/CommitCandidateGate.cs:300-307",
+        "backend/Features/Git/CommitCandidateGate.cs:581-585"
+      ],
+      "decision": "The commit gate treats several hard-coded credential and configuration paths as review exclusions.",
+      "assumes": "repository",
+      "currentValue": "It excludes paths rooted at .ssh, .aws, .azure, .gnupg, .kube, .config or .docker and root .env, .npmrc or .pypirc.",
+      "breaksFor": "Repositories with intentionally versioned registry or Docker-client configuration files have legitimate changes withheld.",
+      "proposedProjectData": "git.commit.protectedConfigPaths: [{match: .npmrc, admission: explicit-review}, {match: '.ssh/**', admission: block}].",
+      "platformMechanism": "Match declared config path rules while retaining credential-content scanning and ownership checks.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-82",
+      "files": [
+        "backend/Features/Publishing/PublishActionService.cs:421-432",
+        "backend/Features/Publishing/PublishActionService.cs:446-490"
+      ],
+      "decision": "Legacy release publication edits version sources using hard-coded npm and NuGet manifest logic.",
+      "assumes": "toolchain",
+      "currentValue": "The legacy path discovers npm or NuGet, rewrites package.json and npm lock or shrinkwrap versions using host newlines, or edits the chosen .csproj Version or PackageVersion. It creates a chore(release): v{version} commit.",
+      "breaksFor": "A Python release, pnpm lockfile or centrally versioned .NET repository can update the wrong files or miss required lock metadata.",
+      "proposedProjectData": "release.command: 'bash scripts/release/bump-and-tag.sh' with release.versionPaths: [pyproject.toml, uv.lock].",
+      "platformMechanism": "Execute the declared release command on a pinned checkout and verify the resulting tag and tree.",
+      "owningRole": "release",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-83",
+      "files": [
+        "runner/RemoteIntegrationDaemon.cs:282-297",
+        "runner/RepositoryPushRecovery.cs:27-62"
+      ],
+      "decision": "Publication infers retryable ref movement and push refusal kinds from fixed Git and hosting-provider error text.",
+      "assumes": "toolchain",
+      "currentValue": "Remote integration maps non-fast-forward, stale info, fetch first and rejected text to stale-base. Runner result push refusal uses its own text classifier before selecting backoff or a terminal outcome.",
+      "breaksFor": "A self-hosted Git service may report a policy rejection in different wording or include rejected in a permanent failure.",
+      "proposedProjectData": "git.push.refusalProfile: github-porcelain with explicit retryable transport and stale-base statuses.",
+      "platformMechanism": "Interpret typed transport outcomes and confirm the exact old and new ref values before retrying.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-84",
+      "files": [
+        "backend/Features/Git/IntegrationLaneDivergencePolicy.cs:83-115",
+        "backend/Features/Git/GitService.LaneDivergence.cs:61-114"
+      ],
+      "decision": "Diverged integration lanes automatically restart when every local delivery is contained or superseded by a published delivery for the same card.",
+      "assumes": "team habit",
+      "currentValue": "On proof of containment or an already published successor, create a lane backup and reset to the remote tip. A genuinely unpublished delivery stalls the lane.",
+      "breaksFor": "An audit-heavy team may require operator ownership before replacing a tested but unpublished lane, even when the cards have published successors.",
+      "proposedProjectData": "git.integration.divergedLane: {whenSuperseded: require-approval, whenUnpublished: stall}.",
+      "platformMechanism": "Classify ancestry and lineage, retain recovery custody, and move the lane only under the selected authority.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "GIT-85",
+      "files": [
+        "backend/Features/Git/GitService.PublicationObservation.cs:7-10",
+        "backend/Features/Git/GitService.PublicationObservation.cs:24-53",
+        "backend/Features/Git/GitService.PublicationObservation.cs:75-87"
+      ],
+      "decision": "Published integration proof throttles polling and caches successful remote observations on fixed intervals.",
+      "assumes": "tuned number",
+      "currentValue": "Poll interval is 5 seconds and containment determinations at the same tip and Git metadata signature can be cached for 10 minutes.",
+      "breaksFor": "A high-frequency integration lane and a low-traffic remote can need different freshness and fetch cadence.",
+      "proposedProjectData": "git.publication.observation: {pollSeconds: 5, containmentCacheSeconds: 600}.",
+      "platformMechanism": "Refresh and cache remote observations within declared deadlines and record when they were observed.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-86",
+      "files": [
+        "runner/SalvageRefStore.cs:38-42",
+        "runner/SalvageRefStore.cs:70-86",
+        "backend/Features/Git/GitService.cs:4128-4143"
+      ],
+      "decision": "Remote branch deletion uses different fixed batch sizes in different Git workers.",
+      "assumes": "tuned number",
+      "currentValue": "Standalone salvage ref deletes use batches of 50. The monolith delete path caps each push at 100 refs.",
+      "breaksFor": "A Git host with a stricter command line or ref-update limit can reject all batches.",
+      "proposedProjectData": "git.retention.maxRefDeletesPerPush: 50.",
+      "platformMechanism": "Chunk permitted deletions and include the expected SHA in each ref lease.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-87",
+      "files": [
+        "runner/RemoteIntegrationDaemon.cs:342-351"
+      ],
+      "decision": "The remote publisher clips Git errors to a fixed diagnostic display length.",
+      "assumes": "tuned number",
+      "currentValue": "Whitespace is collapsed and the single-line error is clipped to 2,000 characters.",
+      "breaksFor": "A repository with long ref names or hook output can lose the actionable error at the end of the summary.",
+      "proposedProjectData": "git.evidence.maxGitErrorChars: 2000.",
+      "platformMechanism": "Keep diagnostic summaries bounded while attaching the underlying evidence.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-88",
+      "files": [
+        "backend/Features/Pipeline/ResultPushJournal.cs:11-19",
+        "backend/Features/Pipeline/ResultPushJournal.cs:112-142"
+      ],
+      "decision": "Result push incident counting uses a fixed consecutive rejection window.",
+      "assumes": "tuned number",
+      "currentValue": "A rejection close enough to the prior rejection is grouped within the hard-coded 10-minute window.",
+      "breaksFor": "A project whose scheduled retries are spaced more than ten minutes apart sees related push failures as separate incidents.",
+      "proposedProjectData": "git.push.incidentWindowSeconds: 600.",
+      "platformMechanism": "Correlate push receipts by target and the declared grouping window.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-89",
+      "files": [
+        "backend/Features/Tasks/GitCallBudgetPolicy.cs:5-43"
+      ],
+      "decision": "All Git task fact reads share fixed per-call and total budgets by caller category.",
+      "assumes": "tuned number",
+      "currentValue": "Interactive defaults are 10 seconds per call and 30 seconds total; backfill uses 120 seconds per call and 300 seconds total.",
+      "breaksFor": "A monorepo with a packed long history cannot populate merge evidence under the timing used for small repositories.",
+      "proposedProjectData": "git.evidence.readBudgets: {interactive: {callSeconds: 10, totalSeconds: 30}, backfill: {callSeconds: 120, totalSeconds: 300}}.",
+      "platformMechanism": "Allocate time from the declared read budget and mark incomplete results.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-90",
+      "files": [
+        "backend/Features/Git/GitService.MechanicalReplay.cs:69-97"
+      ],
+      "decision": "Mechanical replay uses fixed retry pacing and worktree preparation deadlines.",
+      "assumes": "tuned number",
+      "currentValue": "A transient operation gets three tries with waits of 100 and 200 ms; detached worktree add gets three minutes.",
+      "breaksFor": "A large checkout on network storage requires a longer preparation deadline.",
+      "proposedProjectData": "git.integration.replay: {worktreeTimeoutSeconds: 180, localRetryDelayMs: [100, 200]}.",
+      "platformMechanism": "Retry safe local preparation with a bounded deadline and preserve exact replay inputs.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-91",
+      "files": [
+        "backend/Features/Git/GitService.cs:2711-2720",
+        "backend/Features/Pipeline/GateSourceCacheRetention.cs:4-34"
+      ],
+      "decision": "Git file inspection and reusable gate source storage have hard-coded resource bounds.",
+      "assumes": "tuned number",
+      "currentValue": "Working-tree source reads cap at 4 MiB. The gate source cache caps retention at 4 GiB, eight entries and 24 hours.",
+      "breaksFor": "A large generated tree can require larger source reads and may evict useful mirrors immediately on a shared gate host.",
+      "proposedProjectData": "git.evidence.maxLocalFileBytes: 4194304 and integration.cache: {maxBytes: 4294967296, maxEntries: 8, maxAgeHours: 24}.",
+      "platformMechanism": "Enforce bounded file reads and evict cached mirrors within host and project quotas.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-92",
+      "files": [
+        "backend/Features/Git/BranchSweep/BranchSweepPolicy.cs:107-119"
+      ],
+      "decision": "Branch sweep displays fixed age buckets.",
+      "assumes": "tuned number",
+      "currentValue": "The built-in upper bounds are 7, 30, 90 and 365 days before the open-ended bucket.",
+      "breaksFor": "A project retaining release artifacts for a year cannot see its operational reference intervals in the sweep report.",
+      "proposedProjectData": "git.retention.reportAgeBucketsDays: [7, 30, 90, 365].",
+      "platformMechanism": "Group measured ref ages into declared reporting intervals.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-93",
+      "files": [
+        "backend/Features/Pipeline/IntegrationLaneHours.cs:34-42",
+        "backend/Features/Pipeline/GateEconomicsEndpoints.cs:61-69"
+      ],
+      "decision": "Integration lane metrics use a fixed default and maximum lookback.",
+      "assumes": "tuned number",
+      "currentValue": "The hourly report defaults to 24 hours and caps requests at 168 hours.",
+      "breaksFor": "A team reviewing a monthly release train needs a longer comparison window than the interactive report allows.",
+      "proposedProjectData": "git.integration.reporting: {defaultHours: 24, maxHours: 168}.",
+      "platformMechanism": "Aggregate the selected range from recorded lane events.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-94",
+      "files": [
+        "runner/RemoteIntegrationDaemon.cs:317-322",
+        "backend/Features/Pipeline/IntegrationVerification/IntegrationPublicationGatePolicy.cs:3-7",
+        "backend/Features/Git/GitService.cs:5032-5050",
+        "backend/Features/Pipeline/IntegrationVerification/OperatorCandidateAuditLogSearch.cs:8-30"
+      ],
+      "decision": "Publication compatibility and exact gate lookup cap the evidence they inspect.",
+      "assumes": "tuned number",
+      "currentValue": "The runner caps a Git read for publication compatibility at 8 MiB. Monolith first-parent publication lookup requests up to 4,097 rows for its 4,096-step threshold and its operator audit search refuses rows above 1 MiB.",
+      "breaksFor": "A high-volume or unusually long-lived project can exceed the bounds before finding matching publication evidence.",
+      "proposedProjectData": "git.publication.evidence: {assetReadBytes: 8388608, firstParentSteps: 4096, auditRowBytes: 1048576}.",
+      "platformMechanism": "Bound evidence reads and report indeterminate lookup when the configured range is exhausted.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-95",
+      "files": [
+        "backend/Features/Pipeline/WorkspaceRepositoryMaintenanceWorker.cs:86-119",
+        "backend/Features/Pipeline/WorkspaceRepositoryMaintenanceWorker.cs:146-154",
+        "backend/Features/Pipeline/WorkspaceRepositoryMaintenanceWorker.cs:251-269"
+      ],
+      "decision": "Workspace Git maintenance supplies fixed loose-object and legacy untracking limits.",
+      "assumes": "tuned number",
+      "currentValue": "Default gc.auto is 5,000 objects, and a legacy fallback untracks files above 1 MiB when its conditions apply. Maintenance runs incremental loose-object and repack tasks.",
+      "breaksFor": "A project with many small receipts or intentionally tracked binary evidence has a different useful maintenance threshold.",
+      "proposedProjectData": "git.workspaceArtifacts.maintenance: {gcAuto: 5000, legacyUntrackAboveBytes: 1048576, tasks: [loose-objects, incremental-repack]}.",
+      "platformMechanism": "Schedule bounded repository maintenance and apply declared cleanup rules.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-96",
+      "files": [
+        "backend/Features/Git/StudioCommitIdentity.cs:10-29",
+        "runner/GitWorkspace.cs:1495-1514",
+        "runner/RemoteIntegrationDaemon.cs:262-269",
+        "task-server/WorkspaceExportGit.cs:24-28",
+        "task-server/WorkspaceExportGit.cs:46-50"
+      ],
+      "decision": "Platform-generated Git commits have fixed default identities by execution path.",
+      "assumes": "team habit",
+      "currentValue": "The host Studio identity has an installation override; runner commits use runner@agent-studio.invalid, remote integration uses Agent Studio Integration and integration@agent-studio.invalid, and workspace export uses agent-studio-export@local.",
+      "breaksFor": "An enterprise repository with verified bot identity or allowed-author rules can reject platform-generated commits.",
+      "proposedProjectData": "git.identities: {delivery: {name: 'Project CI', email: 'ci@example.org'}, integration: {name: 'Project Integrator', email: 'integrator@example.org'}}.",
+      "platformMechanism": "Apply an authorized identity to generated commits and preserve original authors for replay policies.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "GIT-97",
+      "files": [
+        "backend/Features/Git/IntegrationWorktreePolicy.cs:64-99",
+        "backend/Features/Git/GitService.StackedIntegration.cs:10-17"
+      ],
+      "decision": "Integration worktree placement assumes a fixed folder layout.",
+      "assumes": "team habit",
+      "currentValue": "Central integration worktrees use .agent-studio-integration beside the repository or agent-studio-integration under the temporary root, and stacked integration uses an agent-studio-stacked-merge-* temporary directory.",
+      "breaksFor": "A compliance project requiring its worktree under a mounted encrypted path or a checkout with sibling-path restrictions has no versioned project selector.",
+      "proposedProjectData": "git.integration.worktreePlacement: managed-encrypted-volume.",
+      "platformMechanism": "Provide a host-approved root, derive an isolated per-repository slot and prevent branch conflicts with live worktrees.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "M"
+    }
+  ],
+  "alreadyProjectData": [
+    ".agent-studio/project.yml commands.prepare, commands.build, commands.test and commands.lint -> backend/Features/Pipeline/VerifyCommandPlanner.cs:286-309 and runner/PostMergeRunPlan.cs:89-104",
+    ".agent-studio/project.yml stages.*.memory, environment, measuredFloor, peakMarginPercent and measurementGroup -> backend/Features/Pipeline/VerifyCommandPlanner.cs:365-378 and backend/Features/Pipeline/BuildTestGateRunner.cs:2728-2747",
+    ".agent-studio/project.yml testSuites suite IDs, categories, commands and declared shard counts -> runner/PostMergeRunPlan.cs:64-79 and backend/Features/Pipeline/GateSharding/ShardedRemoteGateTransport.cs:48-60",
+    ".agent-studio/prepare, scripts/check-release-build.sh and scripts/npm-frontend.sh own the declared preparation and build command bodies -> backend/Features/Pipeline/VerifyCommandPlanner.cs:286-309",
+    ".agent-studio/prepare-integration.sh owns the backend/frontend restore and npm cache invalidation command bodies -> backend/Features/Pipeline/IntegrationCompilePlan.cs:30-37 and backend/Features/Pipeline/IntegrationCompilePlan.cs:51-62",
+    ".agent-studio/merge-window-checks.json checks[].paths and checks[].suites -> runner/PostMergeRunPlan.cs:46-79",
+    ".agent-studio/review-base.json suite, paths, category, classes and requiredClasses declarations -> backend/Features/Pipeline/ReviewBaseChecks.cs:32-75 and backend/Features/Pipeline/ReviewBaseChecks.cs:135-186",
+    ".agent-studio/test-quarantine.json declared quarantine entries -> contracts/TaskServer.Contracts/TestQuarantinePolicy.cs:106-148 and runner/PostMergeRunCommand.cs:493-502",
+    ".agent-studio/append-only-registries/*.json path, startMarker and endMarker -> backend/Features/Git/AppendOnlyRegistry.cs:11-27 and backend/Features/Git/GitService.IntegrationConflicts.cs:82-87",
+    ".agent-studio/legacy-status-reports opt-in -> backend/Features/Git/DeliveryReportPathPolicy.cs:6-10 and runner/GitWorkspace.cs:1264-1265",
+    ".gitattributes whitespace=cr-at-eol for *.cs and *.sln and binary for *.pb -> Git applies these versioned attributes to its diff and text conversion operations; platform staging call at backend/Features/Git/GitService.IntegrationConflicts.cs:101-105"
+  ],
+  "openQuestions": []
+}
