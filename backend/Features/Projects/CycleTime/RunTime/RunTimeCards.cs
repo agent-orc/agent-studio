@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime.RunTime;
 
 /// <summary>Builds per completed card in one stage: coding attempts, reviews, or the integration check.</summary>
 public sealed record RunTimeStageBuilds(

@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime;
 
 /// <summary>One lane change of a task, enriched with dwell, actor class, and cause.</summary>
 public sealed record TaskLaneTransition(

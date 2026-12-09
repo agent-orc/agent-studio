@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime;
 
 /// <summary>
 /// Aggregate of one stage, rollup, or count over the tasks in the window.

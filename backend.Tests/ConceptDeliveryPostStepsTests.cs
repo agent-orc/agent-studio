@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
 using AgentStudio.Clients;
-using AgentStudio.Docs;
 using AgentStudio.Git;
 using AgentStudio.Pipeline;
 using AgentStudio.Registry;

@@ -20,7 +20,7 @@ public sealed class DocsOnlyDeliveryPolicyTests
         => Assert.True(DocsOnlyDeliveryPolicy.IsDocsOnly([path]));
 
     [Theory]
-    [InlineData("backend/Features/Pipeline/MergeIntoDevelopRunner.cs")]
+    [InlineData("backend/Features/Integration/MergeIntoDevelopRunner.cs")]
     [InlineData("prompts/runtime/mode-framing-research.md.meta.json")]
     [InlineData("frontend/src/app/app.component.ts")]
     [InlineData("scripts/deploy.sh")]

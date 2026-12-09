@@ -57,7 +57,7 @@ public static class IamEnvironments
     /// <c>null</c> when the project declares no such environment.
     /// </summary>
     public static string? ForDeclaration(
-        IEnumerable<AgentStudio.Projects.EnvironmentDeclaration>? declarations, string? environmentId)
+        IEnumerable<AgentStudio.Projects.Environments.EnvironmentDeclaration>? declarations, string? environmentId)
         => string.IsNullOrWhiteSpace(environmentId)
             ? null
             : Canonical(declarations?.FirstOrDefault(declaration
@@ -138,6 +138,7 @@ public sealed record ServiceAccount
     public string? PersonaWorkspaceId { get; init; }
     public string? PersonaId { get; init; }
     public string? PersonaRoleId { get; init; }
+    public string? PersonaInstanceId { get; init; }
     public int? SteeringActivationRevision { get; init; }
     public List<string>? PersonaProjects { get; init; }
 }

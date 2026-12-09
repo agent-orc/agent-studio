@@ -1,0 +1,1069 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Persona decision authority | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+    .inventory .count { width: 15%; }
+    .inventory .evidence-count { white-space: normal; }
+    .authority {
+      display: inline-block;
+      margin-bottom: 4px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.79rem;
+      font-weight: 650;
+    }
+    .prose-list, .decision-list, .slices { max-width: var(--article-measure); }
+    .decision-list > li + li, .slices > li + li { margin-top: 20px; }
+    .slices h3 { margin-bottom: 0; }
+  </style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>Active personas can resolve routine holds where work stops.</h1>
+  <p class="lede">Give an active persona the authority to decide within its grant. For a sensitive choice, start a blind second opinion alongside the first decision and use a third persona if they disagree. An installation lead settles delegated cross-workspace cases and the Owner retains reserved decisions.</p>
+  <p class="meta"><span><b>As of</b> <time datetime="2026-12-09">9 December 2026</time></span><span><b>Sources</b> AGT-4911, E10–E15, task timelines and operator journal</span><span><a href="../index.html">Global Personas</a></span></p>
+  <ul class="figures" aria-label="Key figures from readable task timelines">
+    <li class="figure"><b>107</b><span>Brief-check finding verdicts</span></li>
+    <li class="figure"><b>100</b><span>Brief-check release events</span></li>
+    <li class="figure"><b>15m 25s</b><span>AGT-4900 finding to release</span></li>
+    <li class="figure"><b>14m 36s</b><span>AGT-4901 finding to release</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#alternatives">Alternatives</a>
+    <a href="#recommendation">Recommendation</a>
+    <a href="#inventory">Inventory</a>
+    <a href="#hierarchy">Hierarchy</a>
+    <a href="#cycle">Decision cycle</a>
+    <a href="#relations">Relations</a>
+    <a href="#owner-view">Owner view</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#implementation">Follow-up cards</a>
+  </nav>
+</header>
+<main>
+  <section id="alternatives" data-concept-section="alternatives" data-document-section="alternatives">
+    <h2>Alternatives</h2>
+    <div class="variant-grid">
+      <article class="variant"><h3>A. Shared installation queue</h3><p>Give an installation lead every delegated first decision. One place owns the queue and evidence policy. Routine card work shares a queue with fleet incidents, and the lead needs broad access to project facts.</p></article>
+      <article class="variant"><h3>B. Local decision rights</h3><p>Give the specialist the first decision within its grant. Use a workspace lead for cross-project choices and an installation lead for cross-workspace choices. Staff independent opinions and settlement at each place that delegates sensitive choices.</p></article>
+    </div>
+  </section>
+
+  <section id="recommendation" data-concept-section="recommendation" data-document-section="recommendation">
+    <h2>Recommendation</h2>
+    <p>Adopt B. The local persona already has the project rules and evidence to resolve a wording hold. Reserve the higher levels for wider effects and disagreements. Start with one project’s brief-check dispositions and measure the time cards wait for a decision.</p>
+    <p>An <strong>Agent role</strong> is a versioned template. A persona is an instance at exactly one place (project, workspace or installation) with a log, decisions, notes and goals. The role and the Owner’s grant define which typed actions an active instance may request. Shadow instances produce observations. Project rules and Owner decisions are versioned project data under the decision of 6 December. The platform supplies generic admission, routing, transition and audit mechanisms. <a href="../boundary-inventory/index.html">Project data boundary</a></p>
+
+    <h3 id="fixed-decisions">Fixed Owner decisions</h3>
+    <table>
+      <caption>Owner decisions of 9 December 2026</caption>
+      <thead><tr><th scope="col">ID</th><th scope="col">Decision</th></tr></thead>
+      <tbody>
+        <tr><th scope="row" class="id">E10</th><td data-label="Decision">The role classifies each of its decisions at decision time as sensitive or non-sensitive. There is no fixed list.</td></tr>
+        <tr><th scope="row" class="id">E11</th><td data-label="Decision">Second opinions come from an instance of the distinct Second opinion role at each place. The persona uses a different perspective. A different model family is optional.</td></tr>
+        <tr><th scope="row" class="id">E12</th><td data-label="Decision">The first decision and the second opinion run in parallel. The second persona works blind to the first verdict. Compare the verdicts afterwards.</td></tr>
+        <tr><th scope="row" class="id">E13</th><td data-label="Decision">A third persona decides disagreements.</td></tr>
+        <tr><th scope="row" class="id">E14</th><td data-label="Decision">The role declares the relation types. Each persona fills those relations with named instances or goals.</td></tr>
+        <tr><th scope="row" class="id">E15</th><td data-label="Decision">Checks have no fixed time budget. A model or transport failure is the only basis for a check to fail open.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="evidence" data-concept-section="evidence" data-document-section="evidence">
+    <h2>Evidence</h2>
+    <p>Read-only snapshot of 25 November 15:40 to 9 December 15:40 UTC, 14 days. The local Studio task store supplied 40,236 events from 966 readable Agent Studio card timelines with activity in the window. Counts are events unless a row specifies unique cards or fact keys. Unreadable histories and other projects sit outside these timeline counts.</p>
+    <p>The installation decision stream has retained data from 6 December 14:49 UTC and the operator journal from 6 December 20:48 UTC. Their counts cover only the retained portion within the window. The feed can refresh an incident or publish a candidate repeatedly. Distinct fact keys measure feed activity, and explicit journal entries establish observed examples. A dash means no defensible count from the inspected sources.</p>
+    <details>
+      <summary>Source paths and counting method</summary>
+      <ul class="prose-list">
+        <li>In the Studio task store, read <code>projects/agent-taskboard/tasks/*/AGT-*/logs/timeline.jsonl</code>. Filter by <code>ts</code> in the half-open UTC window above and group by <code>kind</code>. For lane counts match <code>details.from</code>, <code>details.to</code>, <code>details.cause</code> or <code>details.causeDetail</code> as named in the inventory. For brief-check duration pair a release with its most recent preceding verdict on the same card when that verdict is a finding.</li>
+        <li>In <code>.operator/decision-events.jsonl</code>, filter by <code>time</code>, group by <code>type</code> and count distinct <code>fact</code> values. Read dated action entries in <code>.operator/operator-log.jsonl</code> by journal cursor. Count explicitly logged starts for each numbered deploy once.</li>
+      </ul>
+    </details>
+
+    <figure class="chart">
+      <ul class="legend" aria-label="Brief-check verdict categories">
+        <li class="c4">Findings</li>
+        <li class="c3">Pass</li>
+        <li class="c8">Unavailable</li>
+      </ul>
+      <div class="stack-rows">
+        <div class="stack-row">
+          <span class="stack-label">Brief-check verdicts</span>
+          <div class="stack" role="img" aria-label="140 verdicts: 107 findings, 30 passes, 3 unavailable">
+            <span class="seg c4" style="--n:107">107</span>
+            <span class="seg c3" style="--n:30">30</span>
+            <span class="seg c8" style="--n:3" title="3 unavailable"></span>
+          </div>
+          <span class="stack-total">140</span>
+        </div>
+      </div>
+      <figcaption>Timeline events <code>brief_check_findings</code>, <code>brief_check_passed</code> and <code>brief_check_unavailable</code>. A release is a later action on a finding.</figcaption>
+    </figure>
+
+    <figure class="chart">
+      <table>
+        <caption>Task timeline pairs on 9 December. Duration runs from the finding to the explicit release for the same card.</caption>
+        <thead><tr><th scope="col">Card</th><th scope="col">Finding (UTC)</th><th scope="col">Release (UTC)</th><th scope="col" class="num">Hold</th></tr></thead>
+        <tbody>
+          <tr><th scope="row" class="id">AGT-4900</th><td data-label="Finding (UTC)">14:20:57</td><td data-label="Release (UTC)">14:36:22</td><td data-label="Hold" class="num">15m 25s</td></tr>
+          <tr><th scope="row" class="id">AGT-4901</th><td data-label="Finding (UTC)">14:21:48</td><td data-label="Release (UTC)">14:36:24</td><td data-label="Hold" class="num">14m 36s</td></tr>
+          <tr><th scope="row" class="id">AGT-4897</th><td data-label="Finding (UTC)">11:49:45</td><td data-label="Release (UTC)">12:18:43</td><td data-label="Hold" class="num">28m 58s</td></tr>
+        </tbody>
+      </table>
+      <figcaption>The brief check returned these cards to Preparation. Journal entries 316 and 331 corroborate the intervention and the Owner’s request. The brief cites waits of up to three hours on 9 December. The table shows the specific pairs verified here.</figcaption>
+    </figure>
+
+    <h3 id="inventory">Decision hold inventory</h3>
+    <p>The inventory covers card work from intake to release and the operator decisions that block its progress. It groups operations with the same authority and risk. Existing automatic retries, quota fallbacks and green acceptance where the rail is enabled still run under their current rules. See the <a href="../../operations/operator-api.md">operator API</a> and <a href="../../system/domains/review.md">review domain</a> for current entry points.</p>
+    <p>Blue marks a candidate for solo handling. Purple marks a case whose stated facts usually warrant a second opinion. Orange marks authority reserved to the Owner. For either delegated case the accountable role classifies the actual decision on current facts under E10. The examples describe where a grant could apply.</p>
+    <table class="inventory">
+      <caption>Current decision points, observed frequency and proposed authority</caption>
+      <colgroup><col><col><col><col class="count"><col><col></colgroup>
+      <thead><tr><th scope="col">ID</th><th scope="col">What waits</th><th scope="col">File or endpoint</th><th scope="col" class="num">14-day evidence</th><th scope="col">Effect of a wrong decision</th><th scope="col">Proposed authority</th></tr></thead>
+      <tbody>
+        <tr><td class="id">H01</td><th scope="row">Brief-check findings and release</th>
+          <td data-label="File or endpoint"><a href="../../../backend/Features/Tasks/BriefCheck/BriefCheckEndpoints.cs"><code>BriefCheckEndpoints.cs</code></a><br><code>POST /api/tasks/{jobId}/brief-check/run-anyway</code></td>
+          <td data-label="14-day evidence" class="num evidence-count">107 findings / 94 cards<br>100 releases / 88 cards</td>
+          <td data-label="Effect of a wrong decision">A valid briefing problem slips into coding or an edited brief waits for no reason.</td>
+          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Card steward can resolve wording or record that the current text satisfies the finding. Assess material exceptions on the facts under E10.</td></tr>
+        <tr><td class="id">H02</td><th scope="row">Permanent brief-check skip and project-wide check settings</th>
+          <td data-label="File or endpoint"><code>POST /api/tasks/{jobId}/brief-check/skip</code><br><code>PUT /api/projects/{projectName}/brief-check</code></td>
+          <td data-label="14-day evidence" class="num evidence-count">0 recorded skip events in the readable timelines<br>Settings change count unavailable</td>
+          <td data-label="Effect of a wrong decision">Future revisions or an entire project lose a check.</td>
+          <td data-label="Proposed authority"><span class="authority c2">Owner</span> Permanent exemptions and check-policy changes.</td></tr>
+        <tr><td class="id">H03</td><th scope="row">Blocked runner, unanswered steer, requested input and continuation</th>
+          <td data-label="File or endpoint"><code>POST /api/tasks/{jobId}/continue</code><br><code>POST /api/tasks/{jobId}/failure/continue</code></td>
+          <td data-label="14-day evidence" class="num evidence-count">13 needs-human-input and 22 worktree-blocked lane entries<br>103 distinct escalation keys in retained feed</td>
+          <td data-label="Effect of a wrong decision">A guessed requirement or retry on a busy worktree loses work or repeats a failure.</td>
+          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Project specialist can restate existing instructions or request a bounded recovery. Owner supplies missing intent or authorization. Existing attempt limits apply.</td></tr>
+        <tr><td class="id">H04</td><th scope="row">Operator park, unpark and overlap exception</th>
+          <td data-label="File or endpoint"><code>POST /api/tasks/{id}/unpark</code><br><code>POST /api/projects/{projectName}/dispatch/run-anyway</code></td>
+          <td data-label="14-day evidence" class="num evidence-count">—</td>
+          <td data-label="Effect of a wrong decision">Premature pickup races another task or ignores a deliberate hold.</td>
+          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Release a resolved, owned park. A proposed overlap exception with uncertain shared effects warrants a second opinion where policy permits it. Owner holds require Owner release.</td></tr>
+        <tr><td class="id">H05</td><th scope="row">Parked review findings and another review attempt</th>
+          <td data-label="File or endpoint"><code>POST /api/tasks/{jobId}/human-review/send-back</code><br><code>POST /api/tasks/{jobId}/review/retry</code><br><a href="../../../backend/Features/Tasks/TaskReviewEvidenceEndpoints.cs"><code>TaskReviewEvidenceEndpoints.cs</code></a></td>
+          <td data-label="14-day evidence" class="num evidence-count">56 operator-sweep fix-round moves<br>15 environmental parks resolved as review-retry-available. Split by finding severity unavailable.</td>
+          <td data-label="Effect of a wrong decision">Ignoring defects can ship them. An unnecessary follow-up spends another round or changes the deliverable.</td>
+          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Send back a cited finding or rerun unchanged work after a verified infrastructure repair. A proposed material disposition with ambiguous evidence usually warrants a second opinion.</td></tr>
+        <tr><td class="id">H06</td><th scope="row">Acceptance after review or sight review</th>
+          <td data-label="File or endpoint"><code>POST /api/tasks/{jobId}/human-review/accept</code><br><code>POST /api/operator/attention/{project}/cards/{cardKey}/accept</code></td>
+          <td data-label="14-day evidence" class="num evidence-count">822 Human Review → Completed moves, actor split unavailable<br>206 distinct review-ready keys in retained feed</td>
+          <td data-label="Effect of a wrong decision">Acceptance can close a card on the wrong delivery or treat a decision still due as answered.</td>
+          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Project acceptance persona with a dedicated normal-acceptance grant and verified green current evidence, where the route permits it. Owner retains concept decisions, final owner sign-off and every T2 acceptance.</td></tr>
+        <tr><td class="id">H07</td><th scope="row">Completion override or delivery from an older brief</th>
+          <td data-label="File or endpoint"><code>POST /api/operator/attention/{project}/cards/{cardKey}/accept-with-reason</code><br><code>POST /api/tasks/{jobId}/older-brief-delivery/decision</code></td>
+          <td data-label="14-day evidence" class="num evidence-count">60 content-override receipts<br>5 older-brief offers</td>
+          <td data-label="Effect of a wrong decision">The wrong delivery can become canonical or mask missing evidence.</td>
+          <td data-label="Proposed authority"><span class="authority c2">Owner</span> Decide scope changes and acceptance without required evidence using existing approval floors. Persona supplies proof and options.</td></tr>
+        <tr><td class="id">H08</td><th scope="row">Integration replay, blocked publication and conflict hold</th>
+          <td data-label="File or endpoint"><code>POST /api/tasks/{jobId}/integration/retry</code><br><a href="../../../backend/Features/Integration/IntegrationConflictRecovery.cs"><code>IntegrationConflictRecovery.cs</code></a></td>
+          <td data-label="14-day evidence" class="num evidence-count">22 integration-push-blocked lane entries<br>7 conflict-owner release events<br>journal 86 records 4 refused retry cases. No total of manual retries.</td>
+          <td data-label="Effect of a wrong decision">A replay can use obsolete review, overwrite work or retry an unrepaired gate.</td>
+          <td data-label="Proposed authority"><span class="authority c1">Solo</span> One permitted replay of the same passed delivery after recovery evidence. A broader, granted change affecting a shared integration target usually warrants a second opinion. Owner retains history rewrite and bypass.</td></tr>
+        <tr><td class="id">H09</td><th scope="row">Batch stall, red member or abandoned flight</th>
+          <td data-label="File or endpoint"><code>POST /api/projects/{projectName}/batch-gate/members/{taskKey}/eject</code><br><code>POST /api/projects/{projectName}/batch-gate/queue-stalls/release</code><br><code>POST /api/projects/{projectName}/batch-gate/infrastructure/{taskKey}/retry</code></td>
+          <td data-label="14-day evidence" class="num evidence-count">—</td>
+          <td data-label="Effect of a wrong decision">Ejection can delay unrelated cards. A forced release can lose isolation or duplicate a gate.</td>
+          <td data-label="Proposed authority"><span class="authority c7">Second opinion candidate</span> Workspace lead for a material change to shared membership or gate order. Local retry with the same proof is a solo candidate. Owner retains release that bypasses a gate.</td></tr>
+        <tr><td class="id">H10</td><th scope="row">Develop stop, incident answer or test quarantine</th>
+          <td data-label="File or endpoint"><code>POST /api/projects/{project}/develop-check/lift-environment-stop</code><br><a href="../../../backend/Features/Gates/TestQuarantine/TestQuarantineEndpoints.cs"><code>TestQuarantineEndpoints.cs</code></a></td>
+          <td data-label="14-day evidence" class="num evidence-count">24 distinct red-incident fact keys in retained feed<br>1 envelope incident documented on 6 December</td>
+          <td data-label="Effect of a wrong decision">A false environment classification can reopen a red line or hide a real failing suite.</td>
+          <td data-label="Proposed authority"><span class="authority c2">Owner</span> Lift a develop stop, approve quarantine policy, or choose revert, fix forward or strict after an incident. A persona can request an allowed fresh measurement.</td></tr>
+        <tr><td class="id">H11</td><th scope="row">Revoke or stop a live run; requeue or archive its card</th>
+          <td data-label="File or endpoint"><code>POST /api/tasks/{jobId}/move (runIntent=revoke)</code><br><code>POST /api/tasks/{jobId}/stop</code></td>
+          <td data-label="14-day evidence" class="num evidence-count">2 remote-stop timeline requests<br>at least 1 reported revoke (AGT-4871, journal 249)</td>
+          <td data-label="Effect of a wrong decision">A wrong revoke loses unreported work or leaves a stale runner able to publish.</td>
+          <td data-label="Proposed authority"><span class="authority c7">Second opinion candidate</span> Workspace lead for a live revoke with work at risk, with fence and retained-result proof. Owner decides archive of an unintegrated delivery where required. A safely settled requeue is a solo candidate.</td></tr>
+        <tr><td class="id">H12</td><th scope="row">Numbered card decision, Dossier decision and owner approval</th>
+          <td data-label="File or endpoint"><code>POST /api/tasks/{jobId}/decision</code><br><code>POST /api/projects/{project}/dossiers/{id}/decisions</code><br><code>POST /api/auth/iam/operator-approvals/decide</code></td>
+          <td data-label="14-day evidence" class="num evidence-count">1 distinct pending-approval fact key in retained feed<br>separate decision-card and Dossier totals unavailable</td>
+          <td data-label="Effect of a wrong decision">The system can adopt a policy the Owner never chose or misrecord delegated approval.</td>
+          <td data-label="Proposed authority"><span class="authority c2">Owner</span> Decide policy, Dossiers and reserved approvals. Persona supplies alternatives and evidence.</td></tr>
+        <tr><td class="id">H13</td><th scope="row">Deploy, production approval, rollback and preflight exception</th>
+          <td data-label="File or endpoint"><code>POST /api/operator/deploy/plan</code><br><code>POST /api/projects/{projectName}/deploy/deployments/{deploymentId}/approve</code><br><a href="../../../backend/Features/Deploy/DeployEndpoints.cs"><code>DeployEndpoints.cs</code></a></td>
+          <td data-label="14-day evidence" class="num evidence-count">6 numbered deploy starts explicitly logged (72, 73, 75–78)<br>approval count unavailable</td>
+          <td data-label="Effect of a wrong decision">A wrong switch can cause downtime or strand incompatible workers and accepted deliveries.</td>
+          <td data-label="Proposed authority"><span class="authority c7">Second opinion candidate</span> Installation lead may approve an explicitly granted, reversible non-production rollout with full evidence. Owner decides production, approvals requiring step-up and blocker exceptions.</td></tr>
+        <tr><td class="id">H14</td><th scope="row">Host drain, resume, admission repair and enrollment</th>
+          <td data-label="File or endpoint"><code>POST /api/clients/{id}/drain</code><br><code>POST /api/clients/{id}/resume</code><br><code>POST /api/auth/runner-enrollment-requests/{id}/approve</code></td>
+          <td data-label="14-day evidence" class="num evidence-count">1 unreachable gate-host key in retained feed<br>AGT-4900 covers an operator admission repair on 9 December</td>
+          <td data-label="Effect of a wrong decision">Restart can interrupt active runs. Wrong enrollment opens the trust boundary.</td>
+          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Installation operations persona for a verified quiet host in a standing maintenance grant. Broader degradation usually warrants a second opinion. Owner decides enrollment, credentials and host-security configuration.</td></tr>
+        <tr><td class="id">H15</td><th scope="row">Route changes for a card, step or default</th>
+          <td data-label="File or endpoint"><code>PUT /api/tasks/{key}/route</code><br><code>POST /api/projects/{projectName}/step-routes</code><br><code>POST /api/projects/{project}/operator-admission/route-change/requests/{id}/apply</code></td>
+          <td data-label="14-day evidence" class="num evidence-count">At least 1 logged intervention (Owner-approved route adjustment, journal 112)</td>
+          <td data-label="Effect of a wrong decision">A weaker route breaks review floors or a stronger route drains a shared quota.</td>
+          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Lowest granted persona can change a reversible, idle card preference within the approved route envelope. Shared or long-lived changes usually warrant a second opinion. Owner retains floors, global policy and confirmation-required changes.</td></tr>
+        <tr><td class="id">H16</td><th scope="row">Quota wait, provider fallback, cap or allowance</th>
+          <td data-label="File or endpoint"><code>POST /api/cli/quota/changes</code><br><a href="../../../backend/Features/Quota/WorkspaceQuotaEndpoints.cs"><code>WorkspaceQuotaEndpoints.cs</code></a></td>
+          <td data-label="14-day evidence" class="num evidence-count">247 distinct quota-exhausted keys in retained feed<br>manual override count unavailable</td>
+          <td data-label="Effect of a wrong decision">A loose cap increases spend; a wrong fallback can consume capacity needed elsewhere.</td>
+          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Budget steward can decide bounded allowance reallocation; a material shared-pool effect usually warrants a second opinion. Owner retains hard-cap increases, overrides and policy changes. Admission keeps its existing wait and fallback rules.</td></tr>
+        <tr><td class="id">H17</td><th scope="row">Role activation, access, grants and security intervention</th>
+          <td data-label="File or endpoint"><a href="../../../backend/Features/Security/Iam/StandingGrantEndpoints.cs"><code>StandingGrantEndpoints.cs</code></a><br><a href="../../../backend/Features/Security/AccessSecurityEndpoints.cs"><code>AccessSecurityEndpoints.cs</code></a><br><code>POST /api/auth/iam/operator-approvals/decide</code></td>
+          <td data-label="14-day evidence" class="num evidence-count">—</td>
+          <td data-label="Effect of a wrong decision">Unapproved credentials or a widened grant expose workspaces and allow unauthorized effects.</td>
+          <td data-label="Proposed authority"><span class="authority c2">Owner</span> Activation, grant and access changes, secrets and security remedies that require Owner authority. A persona can document a finding and recommend containment.</td></tr>
+        <tr><td class="id">H18</td><th scope="row">Recovery breaker and retained environment incidents</th>
+          <td data-label="File or endpoint"><a href="../../../backend/Features/Operator/Admission/OperatorAdmissionEndpoints.cs"><code>OperatorAdmissionEndpoints.cs</code></a><br><a href="../../../backend/Features/Tasks/TaskReviewRetryEndpoints.cs"><code>TaskReviewRetryEndpoints.cs</code></a></td>
+          <td data-label="14-day evidence" class="num evidence-count">9 integration gate environment parks<br>18 recorded environment retries, actor split unavailable</td>
+          <td data-label="Effect of a wrong decision">Premature recovery can send many cards back into a broken environment.</td>
+          <td data-label="Proposed authority"><span class="authority c7">Second opinion candidate</span> Lead evaluates a granted shared recovery on evidence from a clean probe. Owner retains changes to the enabled recovery policy and decisions that close an Owner-controlled breaker.</td></tr>
+        <tr><td class="id">H19</td><th scope="row">Persona proposals, priority and goal decisions</th>
+          <td data-label="File or endpoint"><code>POST /api/workspaces/{id}/personas/{personaId}/operations/{operationId}</code><br><a href="../../../backend/Features/Personas/PersonaManagerEndpoints.cs"><code>PersonaManagerEndpoints.cs</code></a></td>
+          <td data-label="14-day evidence" class="num evidence-count">—</td>
+          <td data-label="Effect of a wrong decision">A weak proposal jumps the queue or a local priority displaces an Owner goal.</td>
+          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Chief of staff can order, promote or move proposals within PT-D6. Owner decides goals, changes priority floors and approves any authority outside existing grants.</td></tr>
+      </tbody>
+    </table>
+    <h3>Comparable systems</h3>
+    <ul class="prose-list">
+      <li>GitHub protected branches can require review by someone other than the latest pusher, and stale approvals can be dismissed when the diff changes. Here the approval likewise binds to the version reviewed. <a href="https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches">GitHub protected branches</a></li>
+      <li>NIST separates duties (AC-5) and asks for documented review and approval of controlled changes (CM-3). Studio can apply that accountability with named principals and receipts for any sensitive action. <a href="https://doi.org/10.6028/NIST.SP.800-53r5">NIST SP 800-53 Rev. 5</a></li>
+      <li>Anthropic describes an evaluator with explicit criteria in its evaluator-optimizer pattern. Studio borrows the independent criteria and uses blind parallel verdicts under E12, with a third persona under E13. <a href="https://www.anthropic.com/research/building-effective-agents">Building effective agents</a></li>
+    </ul>
+  </section>
+
+  <section id="hierarchy">
+    <h2>Hierarchy</h2>
+    <p>Use the lowest active level with an applicable grant. A reporting relation provides an address for escalation. The recipient’s own grant determines what that recipient can decide. Each level can ask a distinct Second opinion persona at its place, subject to that persona’s evidence access.</p>
+    <table>
+      <caption>Proposed levels and rights</caption>
+      <thead><tr><th scope="col">Level</th><th scope="col">Position</th><th scope="col">Decisions</th><th scope="col">Escalation</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Project</th><td data-label="Position">Card steward and other project specialists</td><td data-label="Decisions">Dispose of their own class of hold within the project grant. A project may name a decision lead when several specialists share a queue.</td><td data-label="Escalation">Use a named, separately granted project lead if present. Send broader decisions to the workspace lead.</td></tr>
+        <tr><th scope="row">Workspace</th><td data-label="Position">Chief of staff with a separate decision lead grant. Budget steward holds the budget domain alongside it.</td><td data-label="Decisions">Chief of staff coordinates delegated cross-project decisions. Budget steward decides its bounded allocation and pause actions. Their PT-D6 T1 grants keep their existing limits, attention checks and undo. New authority comes from a distinct operation grant.</td><td data-label="Escalation">Use installation lead for impacts across workspaces. Send budget cases to the Budget steward where its grant applies.</td></tr>
+        <tr><th scope="row">Installation</th><td data-label="Position">Installation Decision Lead, the top persona</td><td data-label="Decisions">May decide solo when it classifies a granted choice as non-sensitive, for example which workspace handles recovery or when a read-only fleet preflight runs. May authorize cross-workspace action and settle delegated disagreements within a named grant. For its own sensitive matters, use the installation Second opinion and an independently granted deputy as third persona.</td><td data-label="Escalation">Route reserved matters to the Owner. Send a disagreement involving the lead’s own verdict to the deputy or another pre-bound impartial installation adjudicator.</td></tr>
+        <tr><th scope="row">Owner</th><td data-label="Position">Human authority above the persona hierarchy</td><td data-label="Decisions">Sets policy, activates personas, issues and withdraws grants, and owns T2, owner decisions and irreversible or ungranted commitments. Holds the final override right and uses the existing approvals.</td><td data-label="Escalation">Receives reserved actions for decision and delegated actions for audit and override.</td></tr>
+      </tbody>
+    </table>
+    <p><strong>Hard limits.</strong> Neither rank nor agreement creates a capability. Owner instructions, project scope, budget ceilings, actor permissions and required checks remain binding. Treat an action that contradicts an Owner decision as a request to change that decision. Production promotion and blocker overrides, credential or access changes, permanent exemptions, history rewrite, destructive deletion and raising hard caps use the Owner path. This preserves <a href="../../persona-team/index.html#managers">PT-D6 manager bounds</a> and the platform’s <a href="../../operations/setup/studio-op.md">approval levels</a>.</p>
+  </section>
+
+  <section id="cycle">
+    <h2>Decision cycle</h2>
+    <ol class="prose-list">
+      <li><b>Admit the decision.</b> At the hold, pin the target, operation, revision or delivery SHA, named sources and current grant. An Owner-reserved request goes directly to the Owner with evidence and the existing approval requirement. A wider delegated request goes to its named escalation relation. An Owner must staff an authorized reviewer and distinct adjudicator before enabling a sensitive-capable delegation.</li>
+      <li><b>Classify on the facts.</b> The accountable role records whether the action can be undone before downstream use, affects another project or an external system, conflicts with a named Owner decision, incurs material cost in its grant, or touches security, access or credentials. Include uncertainty about impact, reversibility or evidence. The decision journal records the classification and reasons per occurrence. A wording waiver and a change of security scope can arrive via the same hold and require different treatment.</li>
+      <li><b>Run the appropriate path.</b> A non-sensitive request takes one persona decision. For a sensitive request, emit the classification before the verdict and immediately start the related Second opinion persona while the first persona evaluates the merits. Both inspect the same pinned facts independently. The second sees the neutral question and evidence, with the first reasoning and verdict sealed until both evaluations finish.</li>
+      <li><b>Compare and settle.</b> Matching approvals for the same action, scope and conditions proceed to admission. Matching denials retain the hold and return the concrete next action. A difference in disposition, permitted action or material conditions goes once to the designated third persona, who records the final disposition with reasons. Apply an approval through the existing mutation once and only after checking the grant, revision, attention and current hard guards. A stale input creates a new decision on the changed facts.</li>
+      <li><b>Handle check failures.</b> A proven model or transport error makes that check unavailable and records the error, participants and evidence pointer. Continue past the unavailable check under E15 where an existing grant and valid disposition or existing admission defaults permit it. Preserve any completed denial and every independent gate and approval. With no valid authorization for a mutation, the check can fail open while the mutation remains unavailable. Pending work, elapsed time, capacity wait, a missing relation, disagreement and an adverse verdict never count as a check failure.</li>
+    </ol>
+    <p>Start on the hold event or the next eligible worker claim. Reuse the pinned evidence in both branches, schedule them concurrently and release work as soon as the valid decision is applied. Measure wait to effect, branch duration, disagreement rate, unavailable checks and Owner overrides. A delayed branch stays pending with its cause and age available to operators. The current brief-check service has a five-minute call timeout and a ten-minute Ready pickup hold. The follow-up must keep those legacy expiry conditions from releasing a pending persona decision. <a href="../../system/contracts/brief-check.md">Current brief-check contract</a></p>
+    <p><strong>Worked example.</strong> On an edited summary like AGT-4900, the Card steward reads the current brief hash, finding and cited checklist. Within a one-card grant it can record that the new text answers the finding and approve release. For a release that might waive a material project constraint, the steward and the project Second opinion evaluate that same choice in parallel. A disagreement goes to the bound project lead or authorized workspace lead, which may approve a narrower release, retain the hold or ask for a revised brief. A proposal to change an Owner decision uses the Owner path.</p>
+  </section>
+
+  <section id="relations">
+    <h2>Relations</h2>
+    <p>Declare relation names, allowed target role and place, direction and required cardinality in the versioned Agent role descriptor. Each persona instance binds named target identities or a goal. Validate bindings against active state, compatible scope and a usable grant before starting a delegated occurrence. Record the role and relation versions on the receipt.</p>
+    <table>
+      <caption>Relations and effects</caption>
+      <thead><tr><th scope="col">Relation</th><th scope="col">Binding and use</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Second opinion for</th><td data-label="Binding and use">The same-place Second opinion persona binds to the roles it covers. Each first decision-maker resolves its reciprocal relation to one eligible instance for the decision.</td></tr>
+        <tr><th scope="row">Escalates to</th><td data-label="Binding and use">Binds to a granted lead for a wider decision or a third persona for a disagreement. Record the purpose. Validate that escalation can terminate and that no participant can settle its own split.</td></tr>
+        <tr><th scope="row">Peer review</th><td data-label="Binding and use">A specialist peer can review evidence quality or the handling of closed cases. Its observations can improve a future role charter. The Second opinion role owns the binding opinion during a sensitive decision.</td></tr>
+        <tr><th scope="row">Reports to · Hands off to · Owns goal</th><td data-label="Binding and use">Send decision summaries to a lead, send follow-up work to the persona responsible for it, and connect an occurrence to its Owner-set goal. An explicit grant authorizes any resulting action.</td></tr>
+      </tbody>
+    </table>
+    <p>The opinion request carries a common decision ID, action target, allowed outcomes, scope and revision, source IDs, and a redacted evidence snapshot. The Second opinion persona uses its own charter and grounds, for example downstream impact and enforceability alongside the steward’s concern for authoring intent. A shared model family is acceptable. Keep separate sessions and exclude first-verdict traces and notes from reviewer context until comparison.</p>
+    <p>Each persona’s <strong>decisions</strong> layer records its own authored disposition, evidence references, version and reason under the shared ID. Append the comparison and final receipt to both histories, with each participant’s identity and the admitted action or refusal. On a split, the third persona receives both sealed verdicts after comparison, checks the cited grounds and writes a reasoned adjudication in its own decision layer and as a linked outcome for both earlier personas. It must choose an allowed disposition. A missing adjudicator leaves the existing disagreement pending until a distinct, authorized persona takes it.</p>
+  </section>
+
+  <section id="owner-view">
+    <h2>Owner view</h2>
+    <p>Extend the decision receipt view with an after-the-fact history for each place. The Owner can filter by project, persona, action, result and sensitivity and drill from a card or persona to the decision ID. Show the sources and revision, classification, sealed opinions after comparison, any adjudication, timing, effective grant and effect. Include the installation lead’s solo and reviewed actions. Send reserved and unresolved operational items to the existing attention route. <a href="../../operations/operator-api.md#decide-one-delivery-from-needs-you">Current delivery receipts</a></p>
+    <p>The Owner can supersede a pending disposition or undo an applied one with a reason, using the current revision, authorization and any required step-up. Reuse the PT-D6 24-hour undo for manager actions. If the effect has already been consumed or exact undo is unavailable, show its current state and submit the authorized compensating action, such as a new hold, rollback or corrective card. Append an Owner receipt linked to the original and invalidate any outstanding approval for the superseded revision. Owner suspension stops new actions under the affected grant.</p>
+    <p>Send the override receipt to the acting persona and to the Second opinion or adjudicator if the correction concerns its grounds. In the next notes batch, the relevant persona writes a single <code>lesson</code> with the corrected judgment, source receipt, date and expiry. Deduplicate by override and persona and apply the three-note budget per run. The Owner can edit or delete the lesson. Such a note guides future interpretation. A change to a binding project rule follows its own project-data decision and review.</p>
+  </section>
+
+  <section id="open-decisions" data-concept-section="open-decisions" data-document-section="open-decisions">
+    <h2>Open decisions</h2>
+    <ol class="decision-list">
+      <li class="decision" id="d1" data-decision-id="D1" data-decision-kind="single" data-decision-label="Top persona" data-decision-status="open">
+        <h3>D1 · Top persona</h3>
+        <p data-decision-question>Which position holds installation-wide delegated authority?</p>
+        <ul>
+            <li data-option-id="A" data-option-label="Appoint a dedicated Installation Decision Lead with a separate deputy." data-recommended="true">Appoint a dedicated Installation Decision Lead with a separate deputy.</li>
+            <li data-option-id="B" data-option-label="Extend an existing Operations warden instance with a separate installation decision grant.">Extend an existing Operations warden instance with a separate installation decision grant.</li>
+        </ul>
+        <p><b>Recommendation A.</b> A dedicated lead can settle across domains while the Operations warden continues to provide independent posture and recovery evidence.</p>
+      </li>
+      <li class="decision" id="d2" data-decision-id="D2" data-decision-kind="single" data-decision-label="Workspace lead" data-decision-status="open">
+        <h3>D2 · Workspace lead</h3>
+        <p data-decision-question>Who directs delegated work spanning projects in one workspace?</p>
+        <ul>
+            <li data-option-id="A" data-option-label="Give Chief of staff a separate, bounded workspace lead grant and keep the Budget steward as the budget authority." data-recommended="true">Give Chief of staff a separate, bounded workspace lead grant and keep the Budget steward as the budget authority.</li>
+            <li data-option-id="B" data-option-label="Use a distinct workspace lead and keep both managers in their PT-D6 roles.">Use a distinct workspace lead and keep both managers in their PT-D6 roles.</li>
+        </ul>
+        <p><b>Recommendation A.</b> Chief of staff already coordinates the work queue. A separate grant and typed action catalogue keep the existing manager bounds independently enforceable.</p>
+      </li>
+      <li class="decision" id="d3" data-decision-id="D3" data-decision-kind="single" data-decision-label="Adjudicator binding" data-decision-status="open">
+        <h3>D3 · Adjudicator binding</h3>
+        <p data-decision-question>How should a disagreement reach the third persona?</p>
+        <ul>
+            <li data-option-id="A" data-option-label="Bind a primary adjudicator and an independent alternate for each delegated scope." data-recommended="true">Bind a primary adjudicator and an independent alternate for each delegated scope.</li>
+            <li data-option-id="B" data-option-label="Choose an eligible independent adjudicator from a same-scope pool at dispatch using its versioned policy.">Choose an eligible independent adjudicator from a same-scope pool at dispatch using its versioned policy.</li>
+        </ul>
+        <p><b>Recommendation A.</b> Named bindings let activation validate coverage and keep adjudication attributable. The installation alternate also covers cases in which the lead authored the first verdict.</p>
+      </li>
+      <li class="decision" id="d4" data-decision-id="D4" data-decision-kind="single" data-decision-label="Owner history and override" data-decision-status="open">
+        <h3>D4 · Owner history and override</h3>
+        <p data-decision-question>Where should the Owner act on a completed or pending persona decision?</p>
+        <ul>
+            <li data-option-id="A" data-option-label="Extend decision receipts and existing attention, card and persona histories with a linked override." data-recommended="true">Extend decision receipts and existing attention, card and persona histories with a linked override.</li>
+            <li data-option-id="B" data-option-label="Create a separate installation decision ledger view with its own search and override controls.">Create a separate installation decision ledger view with its own search and override controls.</li>
+        </ul>
+        <p><b>Recommendation A.</b> An existing receipt can preserve scope, revision and attribution through undo, compensation and lesson creation.</p>
+      </li>
+      <li class="decision" id="d5" data-decision-id="D5" data-decision-kind="single" data-decision-label="First delegation" data-decision-status="open">
+        <h3>D5 · First delegation</h3>
+        <p data-decision-question>Which hold should the first project exercise?</p>
+        <ul>
+            <li data-option-id="A" data-option-label="Observe brief-check dispositions in shadow on one project, then let the Owner activate only revision-bound releases after a replay review." data-recommended="true">Observe brief-check dispositions in shadow on one project, then let the Owner activate only revision-bound releases after a replay review.</li>
+            <li data-option-id="B" data-option-label="Observe both brief-check dispositions and parked review in two projects before selecting the first active operation.">Observe both brief-check dispositions and parked review in two projects before selecting the first active operation.</li>
+        </ul>
+        <p><b>Recommendation A.</b> The brief-check timelines provide a usable baseline, and a one-card, one-revision release limits downstream impact while demonstrating the decision cycle.</p>
+      </li>
+      <li class="decision" id="d6" data-decision-id="D6" data-decision-kind="single" data-decision-label="Expansion" data-decision-status="open">
+        <h3>D6 · Expansion</h3>
+        <p data-decision-question>What should qualify an additional hold family for delegation?</p>
+        <ul>
+            <li data-option-id="A" data-option-label="Approve families one at a time after a comparable evidence window and an explicit review of overrides, check failures and guard refusals." data-recommended="true">Approve families one at a time after a comparable evidence window and an explicit review of overrides, check failures and guard refusals.</li>
+            <li data-option-id="B" data-option-label="Approve a group of adjacent hold families together after their shared mechanism passes replay checks.">Approve a group of adjacent hold families together after their shared mechanism passes replay checks.</li>
+        </ul>
+        <p><b>Recommendation A.</b> The first accepted family can provide evidence about latency, errors and misclassification before grants expand to different effects.</p>
+      </li>
+    </ol>
+  </section>
+
+  <section id="implementation" data-document-section="implementation">
+    <h2>Follow-up cards</h2>
+    <p>These drafts are in delivery order for creation after the Owner’s decision. A separate rollout checkpoint verifies that the platform is deployed on every host that will read the new project data before the project-data card runs. Owner activation remains a separate action.</p>
+    <ol class="slices">
+      <li id="authority-relations">
+        <h3>Persona decision relations and grants</h3>
+        <p class="dim">Card to be created · <code>authority-relations</code> · Earlier slices none</p>
+        <p>Add typed decision relations and scoped grants to the persona registry. Named bindings let the platform verify independence and reach the lowest authorized persona. This slice supplies admission and reads optional project rules with safe defaults. The decision coordinator uses those bindings in the next slice.</p>
+        <p><b>Acceptance</b></p>
+        <ul>
+            <li>Tests reject cyclic escalation, self-review, out-of-scope targets, cross-place second opinions where same-place coverage is required, and grants that exceed the catalogue.</li>
+            <li>A legacy project without the optional declaration loads and receives no new authority. Two project fixtures can supply distinct valid grounds without changing platform code.</li>
+        </ul>
+      </li>
+      <li id="authority-cycle">
+        <h3>Parallel persona verdicts and adjudication</h3>
+        <p class="dim">Card to be created · <code>authority-cycle</code> · Earlier slices authority-relations</p>
+        <p>Implement the decision cycle and its durable receipts. The first and second persona can reason concurrently, and a split reaches a distinct third persona. The coordinator uses scoped grants and the orchestration decision library. The brief-check adapter connects this generic cycle to its first hold.</p>
+        <p><b>Acceptance</b></p>
+        <ul>
+            <li>A concurrency test starts the blind second opinion before the first verdict and proves its input excludes that verdict.</li>
+            <li>Tests cover solo approval, agreement, split including a top-persona case, error, slow healthy check, stale revision, grant withdrawal and idempotent replay.</li>
+            <li>Run TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests via the agent-check wrapper.</li>
+        </ul>
+      </li>
+      <li id="authority-owner">
+        <h3>Owner decision history and lessons</h3>
+        <p class="dim">Card to be created · <code>authority-owner</code> · Earlier slices authority-cycle</p>
+        <p>Expose linked persona decision receipts, Owner overrides and lesson notes. The Owner can inspect action and evidence after the fact and correct a disposition. The action uses existing authorization, revision checks and the notes batch. The pilot uses this record to compare dispositions and effects.</p>
+        <p><b>Acceptance</b></p>
+        <ul>
+            <li>Trace an installation lead solo decision, a reviewed decision and its adjudication from a card or persona to the same decision receipt.</li>
+            <li>Tests cover Owner undo, stale override, compensation and exactly one lesson per override and affected persona across retry.</li>
+        </ul>
+      </li>
+      <li id="authority-brief-check">
+        <h3>Brief-check decision pilot adapter</h3>
+        <p class="dim">Card to be created · <code>authority-brief-check</code> · Earlier slices authority-cycle</p>
+        <p>Connect the brief-check finding hold to a revision-bound persona disposition. Edited summaries can be released under a narrow grant once the current facts support it. Keep permanent skip, Owner exceptions and independent checks under their existing authority. The deployment checkpoint verifies the adapter before any project declares it.</p>
+        <p><b>Acceptance</b></p>
+        <ul>
+            <li>Replay AGT-4900-like and AGT-4901-like summaries and show a decision can release each current revision without allowing a stale release.</li>
+            <li>Tests cover dry-run parity, shadow with no lane write, typed error, slow decision, Owner-policy conflict and permanent skip refusal.</li>
+        </ul>
+      </li>
+      <li id="authority-rollout">
+        <h3>Verify deployment of persona decision readers</h3>
+        <p class="dim">Card to be created · <code>authority-rollout</code> · Earlier slices authority-owner, authority-brief-check</p>
+        <p>Record deployment proof for the persona decision platform and brief-check adapter. Every host that reads project data must understand the optional declaration before it is introduced. Use the existing installation rollout and approval procedure. The project-data card depends on the verified rollout receipt.</p>
+        <p><b>Acceptance</b></p>
+        <ul>
+            <li>The rollout receipt names every eligible reader, deployed version and successful compatibility probe.</li>
+            <li>The dependency is satisfied only after all readers have verified evidence, including previously disconnected readers when returned to service.</li>
+        </ul>
+      </li>
+      <li id="authority-project-data">
+        <h3>Declare project pilot roles and grounds</h3>
+        <p class="dim">Card to be created · <code>authority-project-data</code> · Earlier slices authority-rollout</p>
+        <p>Declare the Agent Studio brief-check pilot in versioned project data. The declaration gives the Card steward and its peers named sources for decisions. The project revision stays within platform grants and is safe in shadow. The pilot observation card measures it after delivery.</p>
+        <p><b>Acceptance</b></p>
+        <ul>
+            <li>The rollout receipt covers every host before the first write of the field.</li>
+            <li>The project’s pinned declaration resolves the named grounds and peers in shadow, and a second project without the declaration stays on its existing path.</li>
+        </ul>
+      </li>
+      <li id="authority-pilot-evidence">
+        <h3>Measure brief-check decision pilot outcomes</h3>
+        <p class="dim">Card to be created · <code>authority-pilot-evidence</code> · Earlier slices authority-project-data</p>
+        <p>Publish the pilot comparison and the evidence required for an expansion decision. Assess time to disposition alongside guard refusals, disagreements and Owner corrections. Use reproducible task and decision receipts with explicit coverage. A later hold needs its own reviewed scope and grant.</p>
+        <p><b>Acceptance</b></p>
+        <ul>
+            <li>The report identifies the window, denominator, p50 and p95 where available and receipt IDs for disagreements, errors and Owner overrides.</li>
+            <li>The report states which cases stayed in shadow, passed the guarded effect path or require further evidence before considering expansion.</li>
+        </ul>
+      </li>
+    </ol>
+  </section>
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

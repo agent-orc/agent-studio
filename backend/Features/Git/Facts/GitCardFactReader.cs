@@ -461,11 +461,17 @@ public sealed class GitCardFactReader : AgentStudio.Diagnostics.IBoundedCacheOwn
         }
     }
 
-    /// <summary>Stores a diff object the producer built: in the store, else in memory.</summary>
-    internal void Store(GitRepositoryFactCatalog catalog, GitDiffObject diff)
+    /// <summary>Returns true after a durable write, or keeps the object in memory if the store is unavailable.</summary>
+    internal bool Store(GitRepositoryFactCatalog catalog, GitDiffObject diff)
     {
-        if (_store is { IsAvailable: true } && _store.WriteDiffObject(diff)) catalog.AddManifest(diff.Manifest);
-        else catalog.AddMemoryObject(diff);
+        if (_store is { IsAvailable: true } && _store.WriteDiffObject(diff))
+        {
+            catalog.AddManifest(diff.Manifest);
+            return true;
+        }
+
+        catalog.AddMemoryObject(diff);
+        return false;
     }
 
     private static string Normalize(string path) => AgentStudio.Tasks.TaskListGitProjectionCache.NormalizePath(path);

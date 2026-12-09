@@ -572,7 +572,7 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
     private static void ConfigureFlights(WebApplicationFactory<Program> factory, int reservationDeadlineMinutes)
     {
         factory.Services.GetRequiredService<BatchGatePilotService>().HeartbeatInterval = Timeout.InfiniteTimeSpan;
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
         settings.SetIntegrationBranch(ProjectName, "develop");
         settings.SetBatchGate(ProjectName, new BatchGateFormationOptions(
             Enabled: true, Scope: "code", Planner: "threshold", CloseSize: 2,

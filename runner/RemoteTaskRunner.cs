@@ -4,6 +4,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentRunner.WorkContainers;
+using AgentStudio.OrchestrationDecisions;
+using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 using ArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 using AgentStudio.TaskServer.Contracts.GitHubApp;
@@ -325,14 +327,17 @@ public sealed class RemoteTaskRunner
             + $"nextAttempt={pending.NextAttemptAtUtc:o} reason={pending.LastReason}");
     }
 
-    public async Task<bool> ReleaseDeadAsync(PersistedRunnerSlot slot, string reason)
+    public Task<bool> ReleaseDeadAsync(PersistedRunnerSlot slot, string reason)
+        => ReleaseDeadAsync(slot, reason, CancellationToken.None);
+
+    internal async Task<bool> ReleaseDeadAsync(PersistedRunnerSlot slot, string reason, CancellationToken ct)
     {
         _log($"releasing dead persisted attempt task={slot.TaskKey} attempt={slot.AttemptId}: {reason}");
         if (slot.PhysicalGrant is not null) ReleaseWorkerCgroup(slot);
         RunnerPreparationCopies.Release(_options.WorkDir, slot, _log);
         if (slot.ProjectDefinitionRefusal is { } refusal)
         {
-            if (!await ReleaseWithRetryAsync(slot.Lease, ProjectDefinitionIssueText.Incompatibility, detail: refusal))
+            if (!await ReleaseWithRetryAsync(slot.Lease, ProjectDefinitionIssueText.Incompatibility, detail: refusal, ct: ct))
                 return false;
             DeleteSettledSlot(slot);
             return true;
@@ -346,11 +351,11 @@ public sealed class RemoteTaskRunner
         // lease goes: after the release the next claim can only quarantine it.
         var handoff = authorityExhausted
             ? LostWorkerHandoff.None
-            : await SalvageLostWorkerAsync(slot, WorkspaceFor(slot), reason, shipper: null);
+            : await SalvageLostWorkerAsync(slot, WorkspaceFor(slot), reason, shipper: null, ct);
         var outcome = authorityExhausted
             ? "authority-deadline-exhausted"
             : LostWorkerRecoveryPolicy.ReleaseOutcome;
-        if (await ReleaseWithRetryAsync(slot.Lease, outcome, handoff))
+        if (await ReleaseWithRetryAsync(slot.Lease, outcome, handoff, ct: ct))
         {
             DeleteSettledSlot(slot);
             return true;
@@ -501,8 +506,10 @@ public sealed class RemoteTaskRunner
         PersistedRunnerSlot slot,
         GitWorkspace workspace,
         string detail,
-        LogShipper? shipper)
+        LogShipper? shipper,
+        CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var attemptId = slot.RunId ?? slot.Lease.AttemptId ?? slot.AttemptId;
         var evidence = WorkerCrashEvidenceReader.Read(slot.WorkerDirectory);
         foreach (var line in evidence.Describe(attemptId, detail))
@@ -531,7 +538,7 @@ public sealed class RemoteTaskRunner
             var teardown = await workspace.TeardownAsync(
                 LostWorkerRecoveryPolicy.Outcome,
                 attemptId,
-                CancellationToken.None);
+                ct);
             var branch = teardown.Reconciliation?.RecoveryBranch ?? teardown.Branch;
             var sha = teardown.Reconciliation?.RecoveryCommitSha ?? teardown.ResultSha;
             if (string.IsNullOrWhiteSpace(branch) || string.IsNullOrWhiteSpace(sha))
@@ -1091,13 +1098,15 @@ public sealed class RemoteTaskRunner
                 _client.HoldPhysicalLaunch(launchFailure.Grant.AllocationVersion, launchFailure.Message);
             outcome = new RunOutcome(RunOutcomeKind.EnvironmentFailure, ex.Message);
             shipper.Add("system", $"[runner] remote-claim-environment-failed: {ex.Message}");
-            if (_client.UsesDurableTaskServer && !heartbeat.LeaseLost)
+            if (!heartbeat.LeaseLost && (_client.UsesDurableTaskServer
+                || CodingPreparationFailure.IsPreparationFailure(ex.Message)))
             {
-                // The durable Task Server spends the per-card budget on a typed
-                // release. Its completion path has no prelaunch failure budget.
+                if (CodingPreparationFailure.IsPreparationFailure(ex.Message)) teardownAttempted = true;
+                // Both claim authorities count repository preparation failures
+                // on the fenced release, before the next host can claim.
                 releaseOnly = true;
                 handedBack = true;
-                infrastructureFailureCode = "runner-environment-preparation-failed";
+                infrastructureFailureCode = CodingPreparationFailure.ReleaseOutcome;
                 infrastructureFailureDetail = $"{ex.Message}; worktree={workspace.RepoPath}; host={_options.Hostname}";
                 return 1;
             }
@@ -1138,7 +1147,7 @@ public sealed class RemoteTaskRunner
                 {
                     releaseOnly = true;
                     handedBack = true;
-                    infrastructureFailureCode = "runner-environment-preparation-failed";
+                    infrastructureFailureCode = CodingPreparationFailure.ReleaseOutcome;
                     infrastructureFailureDetail = $"{ex.Message}; salvage: {OneLine(cleanupError.Message)}; " +
                         $"worktree={workspace.RepoPath}; host={_options.Hostname}";
                     _log($"remote-claim-cleanup-failed task={taskKey} {infrastructureFailureDetail}");
@@ -1538,34 +1547,34 @@ public sealed class RemoteTaskRunner
         {
             throw new RunnerResultsPreparationException(ex.Message, ex);
         }
-        Func<CancellationToken, Task<string>> prepare = workspace.PrepareAsync;
-        string branch;
-        try
+        async Task PrepareCheckoutAsync(bool replaceRetained, CancellationToken ct)
         {
-            branch = await RetryEnvironmentPreparationAsync(
-                prepare,
-                _log,
-                shutdown);
+            try
+            {
+                var branch = replaceRetained
+                    ? await workspace.ReplaceRetainedAfterPreparationFailureAsync(ct)
+                    : await RetryEnvironmentPreparationAsync(workspace.PrepareAsync, _log, ct);
+                shipper.Add("system", $"[runner] working tree ready on branch '{branch}'");
+            }
+            catch (Exception ex) when (ex is WorktreeSalvageException or ContinuationBaseUnavailableException)
+            {
+                throw;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                var preparationError = ex is RemoteEnvironmentPreparationException ? ex.InnerException ?? ex : ex;
+                var detail = CodingPreparationFailure.IsPreparationFailure(preparationError.Message)
+                    ? preparationError.Message : DescribePreparationFailure(preparationError);
+                if (replaceRetained) detail = $"{CodingPreparationFailure.DiagnosticPrefix} while replacing the retained worktree. {detail}";
+                throw new RemoteClaimPreparationException(detail, ex);
+            }
         }
-        catch (Exception ex) when (ex is WorktreeSalvageException or ContinuationBaseUnavailableException)
-        {
-            throw;
-        }
-        catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (RemoteEnvironmentPreparationException ex)
-        {
-            throw new RemoteClaimPreparationException(
-                DescribePreparationFailure(ex.InnerException ?? ex),
-                ex);
-        }
-        catch (Exception ex)
-        {
-            throw new RemoteClaimPreparationException(DescribePreparationFailure(ex), ex);
-        }
-        shipper.Add("system", $"[runner] working tree ready on branch '{branch}'");
+
+        await PrepareCheckoutAsync(replaceRetained: false, shutdown);
         if (string.Equals(_options.WorkContainerGitReadTask, taskKey, StringComparison.OrdinalIgnoreCase))
         {
             var definition = ProjectDefinitionReader.ReadWorkspace(workspace.RepoPath, strict: true);
@@ -1581,42 +1590,61 @@ public sealed class RemoteTaskRunner
                 throw new RemoteClaimPreparationException("Claimed Git-read canary failed. " + OneLine(ex.Message), ex);
             }
         }
-        var mechanicalConflictHandoff = slot.MechanicalDelta is not null
+        var mechanicalRound = slot.MechanicalDelta is not null
             || MechanicalRoundFallbackPolicy.RequiresPreparedCheckout(slot.FreshRunReason);
-        var conflictPreparation = mechanicalConflictHandoff ? workspace.ContinuationPreparation : null;
-        var needsConflictEdits = conflictPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted;
-        var hasSavedResolution = !needsConflictEdits && conflictPreparation is not null
-            && slot.PreviousSession is { IntegrationConflictResolved: true } previousSession
-            && string.Equals(previousSession.ResultSha, conflictPreparation.DeliverySha, StringComparison.OrdinalIgnoreCase);
-        if (!needsConflictEdits && !hasSavedResolution
-            && File.Exists(Path.Combine(workspace.RepoPath, ProjectPreparationPaths.Definition)))
-        {
-            try { RunnerPreparationCopies.Register(_options.WorkDir, slot); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                throw new RemoteClaimPreparationException(DescribePreparationFailure(ex), ex);
-            }
-        }
+        ContinuationMergePreparation? continuationPreparation;
+        bool needsConflictEdits;
+        bool hasSavedResolution;
         WorkerCgroup? cgroup = null;
         ProjectPreparationResult? projectPreparation;
-        try
+        for (var attempt = 0; ; attempt++)
         {
-            (WorkerCgroup Cgroup, PhysicalHostGrant Grant)? preparationLaunch = null;
-            if (slot.PhysicalGrant is { } grant)
+            continuationPreparation = workspace.ContinuationPreparation;
+            needsConflictEdits = continuationPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted;
+            hasSavedResolution = mechanicalRound && !needsConflictEdits && continuationPreparation is not null
+                && slot.PreviousSession is { IntegrationConflictResolved: true } previousSession
+                && string.Equals(previousSession.ResultSha, continuationPreparation.DeliverySha, StringComparison.OrdinalIgnoreCase);
+            Exception? preparationError = null;
+            try
             {
-                cgroup = WorkerCgroup.PreparePhysical(_options, slot.WorkerDirectory, grant, _log);
-                preparationLaunch = (cgroup, grant);
+                if (!needsConflictEdits && !hasSavedResolution
+                    && File.Exists(Path.Combine(workspace.RepoPath, ProjectPreparationPaths.Definition)))
+                    RunnerPreparationCopies.Register(_options.WorkDir, slot);
+                (WorkerCgroup Cgroup, PhysicalHostGrant Grant)? preparationLaunch = null;
+                if (slot.PhysicalGrant is { } grant)
+                {
+                    cgroup ??= WorkerCgroup.PreparePhysical(_options, slot.WorkerDirectory, grant, _log);
+                    preparationLaunch = (cgroup, grant);
+                }
+                projectPreparation = await RunProjectPreparationAsync(
+                    workspace, hasSavedResolution, resultsDir, slot.PreparationCopyId,
+                    message => shipper.Add("system", "[runner] " + message), stopRun.Token, preparationLaunch,
+                    workspace.ReadIntegrationTargetDefinitionAsync);
             }
-            projectPreparation = await RunProjectPreparationAsync(
-                workspace, conflictPreparation, hasSavedResolution, resultsDir, slot.PreparationCopyId,
-                message => shipper.Add("system", "[runner] " + message), stopRun.Token, preparationLaunch,
-                workspace.ReadIntegrationTargetDefinitionAsync);
+            catch (PhysicalLaunchException exception)
+            {
+                throw new RemoteClaimPreparationException(exception.Message, exception);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                preparationError = ex;
+                projectPreparation = null;
+            }
+            stopRun.Token.ThrowIfCancellationRequested();
+            var failure = preparationError?.Message ?? projectPreparation?.FailureReason;
+            if (attempt == 0 && workspace.ResumedRetainedWorktree
+                && (preparationError is not null || projectPreparation is { Configured: true, Succeeded: false }))
+            {
+                _log($"worktree-retained-preparation-retry task={taskKey} failure={OneLine(CredentialRedactor.Redact(failure ?? "prepare command failed"))}");
+                await PrepareCheckoutAsync(replaceRetained: true, stopRun.Token);
+                continue;
+            }
+
+            if (preparationError is not null)
+                throw new RemoteClaimPreparationException(
+                    $"{CodingPreparationFailure.DiagnosticPrefix}: {DescribePreparationFailure(preparationError)}", preparationError);
+            break;
         }
-        catch (PhysicalLaunchException exception)
-        {
-            throw new RemoteClaimPreparationException(exception.Message, exception);
-        }
-        stopRun.Token.ThrowIfCancellationRequested();
         if (projectPreparation is { Configured: true, Succeeded: false })
         {
             RefuseIncompatibleProjectDefinition(projectPreparation.DefinitionIssues);
@@ -1625,7 +1653,7 @@ public sealed class RemoteTaskRunner
             if (IsCardDefinitionRefusal(projectPreparation))
                 throw new CardDefinitionInvalidException(CardDefinitionRefusalDetail(projectPreparation, workspace.BaseSha));
             throw new RemoteClaimPreparationException(
-                $"Repository preparation failed ({projectPreparation.FailureSignature ?? "unknown"}): " +
+                $"{CodingPreparationFailure.DiagnosticPrefix} ({projectPreparation.FailureSignature ?? "unknown"}): " +
                 (projectPreparation.FailureReason ?? "prepare command failed"),
                 new InvalidOperationException(projectPreparation.FailureReason ?? "prepare command failed"));
         }
@@ -1762,9 +1790,10 @@ public sealed class RemoteTaskRunner
         }
         if (needsConflictEdits)
         {
-            // An already queued delta can still contain the former full-build instructions.
             var scope = "\n\n## Prepared conflict resolution\n"
-                + conflictPreparation!.Instructions + " " + MechanicalRoundDelta.ConflictVerification
+                + $"The integration target is {continuationPreparation!.IntegrationSha}. "
+                + "List the unresolved paths with `git diff --name-only --diff-filter=U`. "
+                + continuationPreparation.Instructions + " " + MechanicalRoundDelta.ConflictVerification
                 + " Report the resolution and finish with the task terminal sentinel.";
             prompt += scope;
             if (mechanicalPrompt is not null) mechanicalPrompt += scope;
@@ -1926,12 +1955,12 @@ public sealed class RemoteTaskRunner
     }
 
     internal static async Task<ProjectPreparationResult?> RunProjectPreparationAsync(
-        GitWorkspace workspace, ContinuationMergePreparation? conflictPreparation, bool hasSavedResolution,
+        GitWorkspace workspace, bool hasSavedResolution,
         string resultsDir, Guid? copyId, Action<string> log, CancellationToken ct,
         (WorkerCgroup Cgroup, PhysicalHostGrant Grant)? physicalLaunch = null,
         Func<CancellationToken, Task<ProjectDefinitionTarget?>>? readIntegrationTarget = null)
     {
-        if (conflictPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted || hasSavedResolution)
+        if (workspace.ContinuationPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted || hasSavedResolution)
             return null;
 
         Task<ProjectPreparationResult> RunOnceAsync(
@@ -3480,15 +3509,17 @@ public sealed class RemoteTaskRunner
         RunLeaseInfoDto lease,
         string outcome,
         LostWorkerHandoff? handoff = null,
-        string? detail = null)
+        string? detail = null,
+        CancellationToken ct = default)
     {
         const int maximumAttempts = 3;
         for (var attempt = 1; attempt <= maximumAttempts; attempt++)
         {
-            using var requestDeadline = new CancellationTokenSource(
-                TimeSpan.FromSeconds(_options.ServerRequestTimeoutSeconds));
+            using var requestDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            requestDeadline.CancelAfter(TimeSpan.FromSeconds(_options.ServerRequestTimeoutSeconds));
             if (await ReleaseAsync(lease, requestDeadline.Token, outcome, handoff, detail))
                 return true;
+            ct.ThrowIfCancellationRequested();
             if (attempt == maximumAttempts)
                 break;
 
@@ -3498,7 +3529,7 @@ public sealed class RemoteTaskRunner
             _log(
                 $"lease release retry scheduled task={lease.TaskKey} " +
                 $"attempt={attempt + 1}/{maximumAttempts} retrySeconds={delay.TotalSeconds:0}");
-            await Task.Delay(delay);
+            await Task.Delay(delay, ct);
         }
 
         return false;

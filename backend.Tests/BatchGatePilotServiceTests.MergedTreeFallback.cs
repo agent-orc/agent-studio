@@ -245,7 +245,7 @@ public sealed class BatchGatePilotMergedTreeFallbackTests : BatchGatePilotServic
         EnableBatchGate(factory, closeSize: 4);
         var member = SeedMember(factory, "DOC-NET-CHANGE", "docs/net-change.md",
             parentSha: oldBase, mergeFrom: "refs/remotes/origin/develop");
-        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         PushToOriginDevelop("docs/after-fix-round.md", "landed after the fix round\n");
         _gate.Fallback = request => Green(request.ExpectedSha);
@@ -298,14 +298,14 @@ public abstract partial class BatchGatePilotServiceTests
     {
         EnableBatchGate(factory, closeSize: 4);
         var member = SeedMember(factory, key, file);
-        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         return member;
     }
 
     // Build commands make the merge into develop run its own gate.
     private protected static void RequireMergeGate(WebApplicationFactory<Program> factory)
-        => factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+        => factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
             .SetBuildProfile(ProjectName, new BuildProfile { BuildCmds = ["cd ."] });
 
     // The fixture runs no push worker: publish the gated merge, then let the

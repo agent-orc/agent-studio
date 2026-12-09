@@ -12,7 +12,7 @@ public sealed partial class PersonaActivationStore
         lock (_gate)
         {
             if (HasSteeringIdFork(StateLocked(workspace)))
-                return new(workspace, null, null, null, [], "A custom persona already uses the Steering ID in this workspace.");
+                return new(workspace, null, null, null, [], "A custom Agent role already uses the Steering ID in this workspace.");
         }
 
         if (ResolveSteering(workspace) is not { } target)

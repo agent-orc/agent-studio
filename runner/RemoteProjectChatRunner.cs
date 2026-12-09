@@ -225,7 +225,7 @@ public sealed class RemoteProjectChatRunner
     internal static int NextHighCpuSamples(int previous, double? cpuPercent)
         => cpuPercent >= 30 ? Math.Min(2, previous + 1) : 0;
 
-    internal static RemoteProjectChatResult ParseCodex(ProcessResult process, string model)
+    internal static RemoteProjectChatResult ParseCodex(ProcessResult process, string model, bool requireMeter = false)
     {
         var replies = new List<string>();
         string? turnError = null;
@@ -257,7 +257,8 @@ public sealed class RemoteProjectChatRunner
                         : "turn failed";
                 }
                 else if (type == "turn.completed"
-                         && root.TryGetProperty("usage", out var usageNode))
+                         && root.TryGetProperty("usage", out var usageNode)
+                         && (!requireMeter || CompleteCodexUsage(usageNode)))
                 {
                     var observedModel = root.TryGetProperty("model", out var modelNode)
                         ? modelNode.GetString() : null;
@@ -297,6 +298,19 @@ public sealed class RemoteProjectChatRunner
             errorMessage,
             usage,
             providerThreadId);
+    }
+
+    // Codex input includes cached reads and has no separate cache-write charge.
+    private static bool CompleteCodexUsage(JsonElement usage)
+    {
+        if (usage.ValueKind != JsonValueKind.Object
+            || !usage.TryGetProperty("input_tokens", out var input) || input.ValueKind != JsonValueKind.Number
+            || !input.TryGetInt32(out var inputTokens) || inputTokens < 0
+            || !usage.TryGetProperty("cached_input_tokens", out var cached) || cached.ValueKind != JsonValueKind.Number
+            || !cached.TryGetInt32(out var cachedTokens) || cachedTokens < 0 || cachedTokens > inputTokens
+            || !usage.TryGetProperty("output_tokens", out var output) || output.ValueKind != JsonValueKind.Number)
+            return false;
+        return output.TryGetInt32(out var outputTokens) && outputTokens >= 0;
     }
 
     internal static RemoteProjectChatResult ParseClaude(ProcessResult process, string model, bool boundedOutput = false,

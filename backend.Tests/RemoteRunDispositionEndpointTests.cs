@@ -1,6 +1,11 @@
+extern alias Runner;
+extern alias EngineAssembly;
+
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using AgentStudio.Runner;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -17,6 +22,160 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "run-disposition-" + Guid.NewGuid().ToString("N"));
     private string WatchPath => Path.Combine(_root, "projects", "disposition");
+
+    [Fact]
+    public async Task Backlog_revoke_stops_a_claim_using_the_visible_card_key_on_the_next_heartbeat()
+    {
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-revoke";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-4877");
+        Assert.NotEqual(taskKey, Current(factory, id).TaskKey);
+        var lease = factory.Services.GetRequiredService<RunLeaseService>().Peek(taskKey).Lease!;
+        using var runner = new Runner::AgentRunner.TaskServerClient(http, "runner-a", DefaultClientIdentity.Id);
+        using var run = new CancellationTokenSource();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var delays = 0;
+        var options = new Runner::AgentRunner.RunnerOptions
+        {
+            ServerUrl = http.BaseAddress!.ToString(), RunnerId = "runner-a", RunnerName = "Runner A",
+            Hostname = "host-a", BackendName = "codex", WorkDir = _root, BaseBranch = "develop",
+            TtlSeconds = 120, HeartbeatSeconds = 30,
+        };
+        var runnerLease = new RunLeaseInfoDto(
+            taskKey, "runner-a", "Runner A", "host-a", 0, "codex", lease.LeaseId,
+            lease.FencingToken, lease.AcquiredAt, lease.ExpiresAt, attempt.AttemptId, attempt.AuthorityEpoch);
+        var heartbeat = new Runner::AgentRunner.LeaseHeartbeat(runner, options, runnerLease, _ => { },
+            async (_, _) =>
+            {
+                Assert.Equal(1, ++delays);
+                var moved = await http.PostAsJsonAsync(MoveRoute(taskKey),
+                    new { targetState = TaskStates.Backlog, runIntent = "revoke" }, deadline.Token);
+                Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+            });
+
+        await heartbeat.RunAsync(run, deadline.Token);
+
+        Assert.True(run.IsCancellationRequested);
+        Assert.True(heartbeat.LeaseLost);
+        Assert.Equal(1, delays);
+        Assert.Contains("revoked", heartbeat.LeaseLossReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(TaskStates.Backlog, Current(factory, id).State);
+    }
+
+    [Fact]
+    public async Task Late_fenced_delivery_is_recorded_as_abandoned_and_keeps_its_ref()
+    {
+        await using var factory = BuildFactory(engineCoding: true);
+        using var client = Client(factory);
+        const string id = "late-delivery";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-4871");
+        var response = await client.PostAsJsonAsync(MoveRoute(taskKey),
+            new { targetState = TaskStates.Backlog, runIntent = "revoke" });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var delivery = DeliveredCompletion(taskKey, attempt);
+        var stale = await client.PostAsJsonAsync("/api/runner/completion", delivery with { LeaseId = "different-lease",
+            AttemptChainId = "different-lease" });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        var completion = await client.PostAsJsonAsync("/api/runner/completion", delivery);
+        Assert.Equal(HttpStatusCode.OK, completion.StatusCode);
+        var receipt = await completion.Content.ReadFromJsonAsync<RemoteRunCompletionResponse>();
+        Assert.Equal(TaskStates.Backlog, receipt!.TargetState);
+        Assert.Equal("completion-abandoned", receipt.Outcome);
+        Assert.Null(receipt.ReviewAttemptId);
+        Assert.Null(receipt.ReviewSubjectId);
+
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var recorded = authority.GetRun(attempt.AttemptId)!;
+        Assert.Equal(AttemptLifecycleState.Superseded, recorded.State);
+        Assert.Equal(delivery.ResultSha, recorded.ResultSha);
+        Assert.Equal(delivery.ImmutableResultRef, recorded.ResultEnvelope!.ImmutableRemoteRef);
+        Assert.False(recorded.CompletionPending);
+        Assert.Null(authority.GetTaskProjection(taskKey).CurrentReviewAttempt);
+        Assert.Empty(factory.Services.GetRequiredService<MonolithOrchestrationStore>().List("disposition", null));
+        var card = Current(factory, id);
+        Assert.Equal(TaskStates.Backlog, card.State);
+        Assert.Null(ReviewSubjectStore.Read(card.FolderPath));
+
+        var replay = await client.PostAsJsonAsync("/api/runner/completion", delivery);
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Equal(receipt, await replay.Content.ReadFromJsonAsync<RemoteRunCompletionResponse>());
+    }
+
+    [Fact]
+    public async Task Revoke_abandons_a_delivery_already_settled_while_waiting_for_the_engine()
+    {
+        await using var factory = BuildFactory(engineCoding: true);
+        using var client = Client(factory);
+        const string id = "settled-before-revoke";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-4871");
+        var delivery = DeliveredCompletion(taskKey, attempt);
+        var completion = await client.PostAsJsonAsync("/api/runner/completion", delivery);
+        Assert.Equal(HttpStatusCode.OK, completion.StatusCode);
+        var store = factory.Services.GetRequiredService<MonolithOrchestrationStore>();
+        var pending = Assert.Single(store.List("disposition", null));
+        Assert.Equal("pending", pending.Status);
+
+        var moved = await client.PostAsJsonAsync(MoveRoute(taskKey),
+            new { targetState = TaskStates.Backlog, runIntent = "revoke" });
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+
+        Assert.Equal("cancelled", store.Get(pending.RunId)!.Status);
+        Assert.Equal(TaskStates.Backlog, Current(factory, id).State);
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var abandoned = authority.GetRun(attempt.AttemptId)!;
+        Assert.Equal(AttemptLifecycleState.Superseded, abandoned.State);
+        Assert.Equal("completion-abandoned", abandoned.TerminalOutcome);
+        Assert.Equal(delivery.ImmutableResultRef, abandoned.ResultEnvelope!.ImmutableRemoteRef);
+        Assert.Null(authority.GetTaskProjection(taskKey).CurrentReviewAttempt);
+    }
+
+    [Fact]
+    public async Task A_preexisting_engine_decision_from_backlog_abandons_the_settled_delivery()
+    {
+        await using var factory = BuildFactory(engineCoding: true);
+        using var client = Client(factory);
+        const string id = "previous-backlog-delivery";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-4871");
+        // Recreate the lane and occurrence persisted by the old server after
+        // its missed revoke. The engine executes the real queued decision.
+        Assert.Equal(MoveJobStatus.Success, (await factory.Services.GetRequiredService<TaskTransitionService>()
+            .MoveAsync(id, TaskStates.Backlog, WatchPath, cause: "human:operator")).Status);
+        var delivery = DeliveredCompletion(taskKey, attempt);
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var result = new ImmutableResultEnvelope(attempt.RepositoryId, attempt.AttemptId,
+            delivery.BaseSha!, delivery.ResultSha!, delivery.ImmutableResultRef!, null, delivery.ArtifactManifestDigest!);
+        Assert.Equal(AttemptWriteStatus.Accepted, authority.SettleRun(new SettleRunAttemptRequest
+        {
+            Write = new(attempt.AttemptId, attempt.LastFence, attempt.AuthorityEpoch, delivery.IdempotencyKey!),
+            Outcome = "done", ResultSha = delivery.ResultSha, ResultEnvelope = result,
+            ExecutorId = "runner-a", LeaseId = attempt.Lease!.LeaseId,
+            RequiresCompletionReceipt = true,
+        }).Status);
+
+        var store = factory.Services.GetRequiredService<MonolithOrchestrationStore>();
+        var occurrence = store.Create("disposition", id, OrchestrationStage.ReviewDecision,
+            JsonSerializer.Serialize(new { agentOutcome = "done", runAttemptId = attempt.AttemptId,
+                targetState = TaskStates.AutoReview }), "old-coding-completion", TaskStates.Backlog,
+            attempt.AttemptId, attempt.LastFence, attempt.AuthorityEpoch, profile: "CodingCompletion");
+        var claim = store.Claim(new("engine-a", "instance-a", [OrchestrationStage.ReviewDecision]));
+        Assert.Equal(occurrence.RunId, claim.Run!.RunId);
+        var decision = await new EngineAssembly::AgentStudio.OrchestratorEngine.ReviewDecisionOrchestratorLoop()
+            .ExecuteAsync(claim.Run, default);
+        var settled = await store.CompleteAsync(occurrence.RunId,
+            new("engine-a", "instance-a", claim.Lease!.LeaseId, claim.Lease.Fence,
+                OrchestrationStage.ReviewDecision, decision.Action, decision.OutputJson, "old-engine-decision"), default);
+
+        Assert.Equal("cancelled", settled.Status);
+        Assert.Contains("coding-completion-abandoned", store.GetOccurrence(occurrence.RunId)!.CancellationReason);
+        Assert.Equal(TaskStates.Backlog, Current(factory, id).State);
+        var run = authority.GetRun(attempt.AttemptId)!;
+        Assert.Equal(AttemptLifecycleState.Superseded, run.State);
+        Assert.Equal("completion-abandoned", run.TerminalOutcome);
+        Assert.Equal(delivery.ImmutableResultRef, run.ResultEnvelope!.ImmutableRemoteRef);
+        Assert.Null(authority.GetTaskProjection(taskKey).CurrentReviewAttempt);
+    }
 
     [Fact]
     public async Task Operator_move_revokes_fenced_completion_at_http_boundary()
@@ -218,7 +377,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
             Assert.Null(continuation);
         }
         if (choice == "accept")
-            Assert.Equal(attempt.AttemptId, AgentStudio.Pipeline.ReviewSubjectStore.Read(decided.FolderPath)?.RunAttemptId);
+            Assert.Equal(attempt.AttemptId, AgentStudio.Review.ReviewSubjectStore.Read(decided.FolderPath)?.RunAttemptId);
 
         var replay = await client.PostAsJsonAsync("/api/runner/completion", DeliveredCompletion(taskKey, attempt));
         Assert.True(replay.StatusCode == HttpStatusCode.OK, await replay.Content.ReadAsStringAsync());
@@ -347,7 +506,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     private string MoveRoute(string id)
         => $"/api/tasks/{id}/move?watchPath={Uri.EscapeDataString(WatchPath)}";
 
-    private WebApplicationFactory<Program> BuildFactory()
+    private WebApplicationFactory<Program> BuildFactory(bool engineCoding = false)
     {
         foreach (var state in TaskStates.All)
             Directory.CreateDirectory(Path.Combine(WatchPath, state));
@@ -361,6 +520,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
                     ["WatchPaths:0:Name"] = "disposition",
                     ["WatchPaths:0:Path"] = WatchPath,
                     ["WatchPaths:0:RootPath"] = WatchPath,
+                    ["Orchestration:Transitions:CodingCompletion"] = engineCoding ? "Engine" : "Monolith",
                 }));
             // This fixture drives the liveness sweep explicitly. No periodic
             // worker may move its claimed card between that sweep and the read.

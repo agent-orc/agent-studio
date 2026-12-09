@@ -37,7 +37,7 @@ This area covers the checks between a finished coding run and an accepted card: 
 |---|---|
 | Per-card build and test | Build, affected tests and guards on the delivery; exact-SHA verdicts are cached per project and can be invalidated. |
 | Batch pre-check | Build and guard filter on one member before admission, when a spare slot exists; on by default for Agent Studio only. |
-| Batch gate | One flight per project; queue is first in, first out with a 45-minute maximum wait; replay uses `git merge-tree` without checkout ([BatchGatePolicy.cs](../../../backend/Features/Pipeline/BatchGate/BatchGatePolicy.cs)). |
+| Batch gate | One flight per project; queue is first in, first out with a 45-minute maximum wait; replay uses `git merge-tree` without checkout ([BatchGatePolicy.cs](../../../backend/Features/Gates/BatchGate/BatchGatePolicy.cs)). |
 | Remote gate | `--remote-build-test-gate-worker` (SSH bridge) or `--pull-build-test-gate-worker` (outbound pull) modes of the backend binary. `BatchGate:Execution=claimed` makes batch suites claimable gate work. |
 | Post-merge (develop checks) | Coding hosts claim a project window over `/api/runner/post-merge/projects` and run the merge-window suites on the integration tip ([post-merge API](../../system/contracts/post-merge-api.md)). |
 | Test quarantine | Held quarantines hold only cards whose paths reach the test; flaky or environment failures get a 7-day report-only quarantine ([RedTestTriageFacts.cs](../../../orchestration-decisions/RedTestTriageFacts.cs)). |

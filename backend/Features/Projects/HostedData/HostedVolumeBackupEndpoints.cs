@@ -1,6 +1,6 @@
 using AgentStudio.Deploy;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.HostedData;
 
 public static class HostedVolumeBackupEndpoints
 {

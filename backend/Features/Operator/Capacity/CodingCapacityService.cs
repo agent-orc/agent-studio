@@ -231,7 +231,9 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
                 var blocks = new List<CapacityBlock>();
                 if (adopted is null && configured is not null)
                     blocks.Add(new("admission", "Current capacity adoption is not reported"));
-                if (host.Telemetry.ClaimLoadGate is { State: "closed" } gate)
+                if (host.Telemetry.ClaimHold is { } hold && hold.IsFresh(now))
+                    blocks.Add(new("admission", $"{hold.Code}: {hold.Reason}"));
+                else if (host.Telemetry.ClaimLoadGate is { State: "closed" } gate)
                     blocks.Add(new("admission", gate.Reason switch
                     {
                         // AGT-4234: memory closes claims next to load.

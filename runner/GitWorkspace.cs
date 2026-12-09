@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 
@@ -142,6 +143,7 @@ public sealed partial class GitWorkspace
     public string IntegrationBranchRef =>
         $"refs/heads/{ToBranchName(_preparedIntegrationBranch ?? _baseBranch)}";
     public SalvageReconciliationResult? PickupReconciliation => _pickupReconciliation;
+    internal bool ResumedRetainedWorktree { get; private set; }
     public PushProtectionCause? PushProtectionRecovery => _pushProtectionRecovery;
     public ContinuationMergePreparation? ContinuationPreparation { get; private set; }
     internal WorkContainers.WorkContainerSourceLineage ContainerSourceLineage()
@@ -255,6 +257,7 @@ public sealed partial class GitWorkspace
             _preparedIntegrationBranch = _baseBranch;
             WriteWorktreeLease(marker.BaseSha);
             File.Delete(RetainedWorktreeMarkerPath);
+            ResumedRetainedWorktree = true;
             _log($"worktree-retained-resumed path={RepoPath} localSha={head} previousAttempt={marker.RunAttemptId ?? "legacy"}");
             return true;
         }
@@ -263,6 +266,65 @@ public sealed partial class GitWorkspace
             _log($"worktree-retained-resume-rejected path={RepoPath} error={OneLine(error.Message)}");
             return false;
         }
+    }
+
+    private async Task<(string State, string? AbortCommand)?> UnfinishedOperationAsync(CancellationToken ct)
+    {
+        var gitDir = (await Git(["rev-parse", "--absolute-git-dir"], RepoPath, ct)).StdOut.Trim();
+        if (Directory.Exists(Path.Combine(gitDir, "rebase-merge"))
+            || Directory.Exists(Path.Combine(gitDir, "rebase-apply"))
+            || File.Exists(Path.Combine(gitDir, "REBASE_HEAD")))
+            return ("rebase", "rebase");
+        if (File.Exists(Path.Combine(gitDir, "CHERRY_PICK_HEAD")))
+            return ("cherry-pick", "cherry-pick");
+        if (File.Exists(Path.Combine(gitDir, "MERGE_HEAD")))
+            return ("merge", "merge");
+        if (!string.IsNullOrEmpty((await Git(["ls-files", "--unmerged"], RepoPath, ct)).StdOut))
+            return ("unmerged-index", null);
+        return null;
+    }
+
+    private async Task RecoverRetainedOperationAsync(CancellationToken ct)
+    {
+        if (await UnfinishedOperationAsync(ct) is not { } operation) return;
+        var head = (await Git(["rev-parse", "HEAD"], RepoPath, ct)).StdOut.Trim();
+        var start = ReadWorktreeLeaseSubject();
+        if (operation.AbortCommand is { } command
+            && string.Equals(head, start, StringComparison.OrdinalIgnoreCase)
+            && (await ProjectGitAsync([command, "--abort"], RepoPath, ct)).Success
+            && await UnfinishedOperationAsync(ct) is null)
+        {
+            _log($"worktree-retained-operation-aborted path={RepoPath} operation={operation.State} startSha={start}");
+            return;
+        }
+        await PreserveRetainedWorktreeAsync(operation.State, ct);
+    }
+
+    private string? ReadWorktreeLeaseSubject()
+    {
+        try
+        {
+            using var lease = JsonDocument.Parse(File.ReadAllText(WorktreeLeasePath));
+            return lease.RootElement.GetProperty("subjectSha").GetString();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    private async Task PreserveRetainedWorktreeAsync(string reason, CancellationToken ct)
+    {
+        var root = Path.Combine(ProjectCachePath, ".retained-worktrees", _safeTaskKey);
+        Directory.CreateDirectory(root);
+        var destination = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        var head = (await Git(["rev-parse", "HEAD"], RepoPath, ct)).StdOut.Trim();
+        // Keep HEAD and the index intact when the active branch is reused by
+        // the replacement. Checkout/switch would refuse an unmerged index.
+        await Git(["update-ref", "--no-deref", "HEAD", head], RepoPath, ct);
+        await Git(["worktree", "move", RepoPath, destination], SharedRepoPath, ct);
+        _log($"worktree-retained-moved-aside path={RepoPath} destination={destination} reason={reason} localSha={head}");
+        DeleteWorktreeLease();
     }
 
     private async Task<bool> TryResumePushProtectionAsync(CancellationToken ct)
@@ -328,7 +390,12 @@ public sealed partial class GitWorkspace
         return scanner.Cause;
     }
 
-    public async Task<string> PrepareAsync(CancellationToken ct)
+    public Task<string> PrepareAsync(CancellationToken ct) => PrepareAsync(ct, replaceRetained: false);
+
+    internal Task<string> ReplaceRetainedAfterPreparationFailureAsync(CancellationToken ct)
+        => PrepareAsync(ct, replaceRetained: true);
+
+    private async Task<string> PrepareAsync(CancellationToken ct, bool replaceRetained)
     {
         if (string.IsNullOrWhiteSpace(_gitRemote))
             throw MissingRepositoryUrl();
@@ -339,6 +406,13 @@ public sealed partial class GitWorkspace
         var gate = await EnterRepositoryAsync(SharedRepoPath, GitDeadlines, ct);
         try
         {
+            if (replaceRetained)
+            {
+                await PreserveRetainedWorktreeAsync("repository-preparation-failed", ct);
+                ResumedRetainedWorktree = false;
+                _startedHead = null;
+                _startedFromSalvage = false;
+            }
             var existingClone = Directory.Exists(SharedGitDirectory(SharedRepoPath));
             if (!existingClone)
             {
@@ -361,25 +435,28 @@ public sealed partial class GitWorkspace
                     await QuarantineBrokenWorktreeAsync(ct);
                 else
                 {
-                    if (!_requiresFreshContinuationPreparation && await TryResumePushProtectionAsync(ct))
+                    if (File.Exists(RetainedWorktreeMarkerPath) || File.Exists(PushProtectionMarkerPath))
                     {
-                        _log($"push-protection-recovery-ready path={RepoPath} cause={_pushProtectionRecovery!.Summary}");
-                        return _workBranch;
+                        try { await RecoverRetainedOperationAsync(ct); }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            throw new InvalidOperationException(
+                                $"{CodingPreparationFailure.DiagnosticPrefix} while inspecting or preserving the retained worktree. {ex.Message}", ex);
+                        }
                     }
-                    if (!_requiresFreshContinuationPreparation && await TryResumeRetainedWorktreeAsync(ct))
-                        return _workBranch;
-                    var retained = HasFencedGeneration
-                        ? await SecureAndRemoveAsync(
-                            "Unknown",
-                            sourceRunAttemptId: null,
-                            quarantine: true,
-                            ct)
-                        : await SecureAndRemoveAsync(
-                            "Unknown",
-                            sourceRunAttemptId: null,
-                            quarantine: false,
-                            ct);
-                    _pickupReconciliation = retained.Reconciliation;
+                    if (Directory.Exists(RepoPath))
+                    {
+                        if (!_requiresFreshContinuationPreparation && await TryResumePushProtectionAsync(ct))
+                        {
+                            _log($"push-protection-recovery-ready path={RepoPath} cause={_pushProtectionRecovery!.Summary}");
+                            return _workBranch;
+                        }
+                        if (!_requiresFreshContinuationPreparation && await TryResumeRetainedWorktreeAsync(ct))
+                            return _workBranch;
+                        var retained = await SecureAndRemoveAsync(
+                            "Unknown", sourceRunAttemptId: null, quarantine: HasFencedGeneration, ct);
+                        _pickupReconciliation = retained.Reconciliation;
+                    }
                 }
             }
             await TryGit(["worktree", "prune"], SharedRepoPath, ct);

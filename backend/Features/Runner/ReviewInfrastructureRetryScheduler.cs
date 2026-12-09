@@ -25,7 +25,7 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
     private readonly ReviewAttemptTaskLifecycleService _lifecycle;
     private readonly TaskScannerService _scanner;
     private readonly AgentStudio.Registry.ProjectRegistry _projects;
-    private readonly AgentStudio.Projects.ProjectSettingsService _settings;
+    private readonly AgentStudio.Projects.Settings.ProjectSettingsService _settings;
     private readonly RemoteReviewPlanBuilder _remoteReviewPlans;
     private readonly GitService _git;
     private readonly HumanReviewEscalation _escalation;
@@ -42,7 +42,7 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
         ReviewAttemptTaskLifecycleService lifecycle,
         TaskScannerService scanner,
         AgentStudio.Registry.ProjectRegistry projects,
-        AgentStudio.Projects.ProjectSettingsService settings,
+        AgentStudio.Projects.Settings.ProjectSettingsService settings,
         RemoteReviewPlanBuilder remoteReviewPlans,
         GitService git,
         HumanReviewEscalation escalation,

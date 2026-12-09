@@ -109,7 +109,7 @@ public sealed class BatchGatePilotFlightQueueTests : BatchGatePilotServiceTests
     {
         EnableBatchGate(factory, closeSize: 2, scope: "code");
         // Keep the closed snapshots distinct while the test drives the start queue.
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
         settings.SetBatchGate(ProjectName, Settings(factory) with { Planner = "look-ahead" });
     }
 

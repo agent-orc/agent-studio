@@ -350,7 +350,7 @@ internal static class TaskScopedTestEvidenceReader
             GuardFailures = ReadToken(text, "guardViolation") == "true"
                 && string.Equals(ReadToken(text, "expectedSha"), ReadToken(text, "testedSha"),
                     StringComparison.OrdinalIgnoreCase)
-                ? AgentStudio.Pipeline.GateFlakyRerunPolicy.ParseFailedTests(text) : null,
+                ? AgentStudio.Gates.GateFlakyRerunPolicy.ParseFailedTests(text) : null,
         };
     }
 

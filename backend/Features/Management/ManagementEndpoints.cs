@@ -11,8 +11,8 @@ public static class ManagementEndpoints
         app.MapGet("/api/v1/management/environment", (
             HttpContext context,
             IConfiguration configuration,
-            AgentStudio.Pipeline.GateSlotUsageTracker gateSlots,
-            AgentStudio.Pipeline.PullGateStore pullGates,
+            AgentStudio.Gates.GateSlotUsageTracker gateSlots,
+            AgentStudio.Gates.PullGateStore pullGates,
             AgentStudio.Runner.OrchestrationEngineReadiness engine,
             AgentStudio.Runtime.BuildIdentity build) =>
         {
