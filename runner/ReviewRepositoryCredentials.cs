@@ -70,10 +70,15 @@ public sealed class ReviewRepositoryCredentials
     /// configured file holds for other repositories. An App token wins, because
     /// it is the one being renewed.
     /// </summary>
-    public static ReviewRepositoryCredentials LoadForHost(string stateDir, string? path)
+    public static ReviewRepositoryCredentials LoadForHost(string stateDir, string? path, bool managedOnly = false)
     {
-        var configured = Load(path);
+        if (string.IsNullOrWhiteSpace(stateDir))
+            return managedOnly ? Empty : Load(path);
         var managedPath = RepositoryCredentialPaths.ReviewStore(stateDir);
+        if (managedOnly)
+            return RepositoryCredentialPaths.IsCurrent(stateDir, "review", DateTime.UtcNow) && File.Exists(managedPath)
+                ? Parse(File.ReadLines(managedPath)) : Empty;
+        var configured = Load(path);
         if (!File.Exists(managedPath)) return configured;
         var managed = Parse(File.ReadAllLines(managedPath));
         return new ReviewRepositoryCredentials(
