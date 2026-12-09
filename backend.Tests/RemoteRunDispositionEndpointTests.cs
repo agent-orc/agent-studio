@@ -42,7 +42,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
             Hostname = "host-a", BackendName = "codex", WorkDir = _root, BaseBranch = "develop",
             TtlSeconds = 120, HeartbeatSeconds = 30,
         };
-        var runnerLease = new Runner::AgentRunner.RunLeaseInfoDto(
+        var runnerLease = new RunLeaseInfoDto(
             taskKey, "runner-a", "Runner A", "host-a", 0, "codex", lease.LeaseId,
             lease.FencingToken, lease.AcquiredAt, lease.ExpiresAt, attempt.AttemptId, attempt.AuthorityEpoch);
         var heartbeat = new Runner::AgentRunner.LeaseHeartbeat(runner, options, runnerLease, _ => { },
