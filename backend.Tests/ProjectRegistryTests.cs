@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
 using System.Reflection;
 using Microsoft.Extensions.Configuration;
