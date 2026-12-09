@@ -12,7 +12,7 @@ public static partial class TaskCrudEndpoints
         string jobId, string? watchPath, MoveJobRequest request, HttpContext context,
         TaskTransitionService transitions, TaskScannerService scanner, RunLeaseService leases,
         AttemptAuthorityService authority, TimelineLog timeline,
-        AgentStudio.Pipeline.BatchIsolationGuard isolation, CancellationToken ct, string? expectedState = null, Func<TaskInfo, IResult?>? approvalItemGuard = null,
+        AgentStudio.Gates.BatchIsolationGuard isolation, CancellationToken ct, string? expectedState = null, Func<TaskInfo, IResult?>? approvalItemGuard = null,
         Func<TaskInfo, Task<IResult?>>? beforeMove = null, string? operationId = null,
         bool requireCoveringPublicationProof = false, bool fenceSourceGeneration = false,
         bool requireVerifiedPublication = false)
@@ -57,18 +57,18 @@ public static partial class TaskCrudEndpoints
                 return archiveRefusal;
             // AGT-3483: a requeue would replace the delivery an isolating batch
             // is probing. Eject is the member action until isolation ends.
-            if (AgentStudio.Pipeline.BatchIsolationGuardPolicy.IsRequeue(card.State, request.TargetState)
+            if (AgentStudio.Gates.BatchIsolationGuardPolicy.IsRequeue(card.State, request.TargetState)
                 && isolation.Find(card) is { } isolating)
-                return Results.Json(AgentStudio.Pipeline.BatchIsolationGuardPolicy.Body(isolating),
+                return Results.Json(AgentStudio.Gates.BatchIsolationGuardPolicy.Body(isolating),
                     statusCode: StatusCodes.Status409Conflict);
             // AGT-3612, AGT-3719: the shared guard in MoveAsync refuses this
             // move too; the route checks first so a withdrawal can request the
             // eject before the move.
-            var batchStore = context.RequestServices.GetRequiredService<AgentStudio.Pipeline.BatchGateStore>();
-            var batchGuard = new AgentStudio.Pipeline.ActiveBatchMemberGuard(batchStore);
+            var batchStore = context.RequestServices.GetRequiredService<AgentStudio.Gates.BatchGateStore>();
+            var batchGuard = new AgentStudio.Gates.ActiveBatchMemberGuard(batchStore);
             var activeBatch = batchGuard.Find(card, request.TargetState);
             if (activeBatch is not null && !request.WithdrawFromBatch)
-                return Results.Json(AgentStudio.Pipeline.ActiveBatchMemberGuardPolicy.Body(activeBatch),
+                return Results.Json(AgentStudio.Gates.ActiveBatchMemberGuardPolicy.Body(activeBatch),
                     statusCode: StatusCodes.Status409Conflict);
             if (activeBatch is not null && string.IsNullOrWhiteSpace(request.Reason))
                 return Results.BadRequest(new { error = "withdrawal-reason-required",
@@ -99,7 +99,7 @@ public static partial class TaskCrudEndpoints
                     request.TargetState,
                     request.OperatorOverride,
                     ProjectAccessAuthorization.HasOperatorAuthority(context),
-                    context.RequestServices.GetService<AgentStudio.Pipeline.FailureInterventionService>()
+                    context.RequestServices.GetService<AgentStudio.Gates.FailureInterventionService>()
                         ?.IsInterventionFollowUp(card) == true,
                     HasAttributedCommits: card.Commits is { Count: > 0 },
                     HasRunAttempt: new[] { card.Key, card.TaskKey, card.Id }
@@ -139,7 +139,7 @@ public static partial class TaskCrudEndpoints
             {
                 var actorName = OperatorActor(context);
                 var explanation = request.Reason!.Trim();
-                batchStore.RecordWithdrawal(new AgentStudio.Pipeline.BatchGateWithdrawal(
+                batchStore.RecordWithdrawal(new AgentStudio.Gates.BatchGateWithdrawal(
                     activeBatch.BatchId, activeBatch.TaskKey, actorName, explanation, DateTimeOffset.UtcNow));
                 batchStore.RequestCloseNow(activeBatch.Project);
                 var folder = moved.NewFolderPath ?? scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath;

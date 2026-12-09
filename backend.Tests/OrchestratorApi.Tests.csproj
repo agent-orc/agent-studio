@@ -12,6 +12,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Using Include="AgentStudio.Concept" />
+    <Using Include="AgentStudio.Gates" />
+    <Using Include="AgentStudio.Integration" />
+    <Using Include="AgentStudio.ModelRouting" />
     <Using Include="AgentStudio.TaskServer.Contracts.RunnerWire" />
   </ItemGroup>
 
@@ -134,6 +138,7 @@
     <Using Include="AgentStudio.TestRuns" />
     <Using Include="AgentStudio.Tests" />
     <Using Include="AgentStudio.Tokens" />
+    <Using Include="AgentStudio.Wiki" />
   </ItemGroup>
 
   <ItemGroup>

@@ -4064,6 +4064,13 @@
           <td>The daemon had no delegated worker envelope. Triage accepted the other failures as reference-envelope evidence.</td>
           <td>The patched triage reaches an inconclusive disposition. The next planning tick withdraws stops based only on that evidence.</td>
         </tr>
+        <tr id="case-agt-4896-coding-preparation-loop">
+          <td>2026-12-09</td>
+          <td><code>AGT-4896</code><br><span class="small">coding-preparation-loop</span></td>
+          <td>No CLI started. The runner on <code>kori-coding</code> claimed AGT-4809 over 40 times. Repository restore stopped at staged conflict markers on each claim.</td>
+          <td>The retained checkout's HEAD matched the delivery, and the runner did not inspect its unfinished Git merge before resuming it.</td>
+          <td>The operator moved the checkout aside and pruned its old registration. The card returned to Ready. Coding pickup now preserves unfinished checkouts when it cannot abort at the starting commit, and the server holds the failing host after two delayed retries.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>

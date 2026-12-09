@@ -377,7 +377,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
             Assert.Null(continuation);
         }
         if (choice == "accept")
-            Assert.Equal(attempt.AttemptId, AgentStudio.Pipeline.ReviewSubjectStore.Read(decided.FolderPath)?.RunAttemptId);
+            Assert.Equal(attempt.AttemptId, AgentStudio.Review.ReviewSubjectStore.Read(decided.FolderPath)?.RunAttemptId);
 
         var replay = await client.PostAsJsonAsync("/api/runner/completion", DeliveredCompletion(taskKey, attempt));
         Assert.True(replay.StatusCode == HttpStatusCode.OK, await replay.Content.ReadAsStringAsync());

@@ -171,7 +171,7 @@ internal static class TaskEndpointHelpers
                     ? "run-attempt-missing" : "integration-dead-end",
         }),
         MoveJobStatus.ActiveBatchMember when outcome.ActiveBatch is { } batch => Results.Json(
-            AgentStudio.Pipeline.ActiveBatchMemberGuardPolicy.Body(batch),
+            AgentStudio.Gates.ActiveBatchMemberGuardPolicy.Body(batch),
             statusCode: StatusCodes.Status409Conflict),
         MoveJobStatus.PendingIntentSupersedeFailed => Results.Json(
             new
