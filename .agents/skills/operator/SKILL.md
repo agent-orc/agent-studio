@@ -230,6 +230,23 @@ interruption, inspect the batch result and card timelines before submitting
 again; never replay moves yourself. Ordinary green acceptance keeps the
 existing `studio-op accept <card>` path.
 
+## Manage workspace roles
+
+Run `studio-op role list --workspace ID` for role IDs, state, autonomy,
+weekly token allowance and last report. Omit `--workspace` to use the
+installation's default or sole workspace. Use the role ID in
+`studio-op role activate ID`, `studio-op role pause ID`,
+`studio-op role resume ID`, `studio-op role deactivate ID`, or
+`studio-op role set ID ATTRIBUTE=VALUE`. Any of these can carry
+`--workspace ID` and `--reason "why the role should change"`.
+
+Exit 12 (`approval-required`) means the request is in Needs you. Give
+the Owner the link and the exact change. The Owner confirms with a second
+factor. Repeat the same command with `--approval APPROVAL_ID` after
+approval, or pass `--wait` on the first request. Use the same arguments
+when redeeming the approval, and check the returned state. Supported
+attributes and examples are in the [Roles runbook](../../../docs/operations/setup/studio-op.md#roles).
+
 ## The watch loop
 
 Run the decision watcher as a background command and act on what wakes it:

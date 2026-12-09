@@ -226,13 +226,12 @@ Add `--wait` to any command to keep it waiting: after your approval,
 `studio-op` repeats the exact request with the approval and prints its
 result; a rejection exits 4, a lapse after 15 minutes exits 12. Without
 `--wait`, repeat the same command once you approved it; commands with an
-`--approval` option (`routing apply`, `post-merge lift-stop`) redeem the id
-directly. Every refusal that names a level also names the switch that
-changes it: **Settings > Access > Confirmation levels**. There you flip any
-operation's level and save all changes with one second factor; a token can
-never change one. Waiting requests are listed in **Settings > Access >
-Waiting requests**, where you confirm or deny several at once with one
-second factor.
+`--approval` option (`routing apply`, `post-merge lift-stop`, role changes)
+redeem the id directly. Refusals that name a level point to **Settings >
+Access > Confirmation levels**, where the Owner can save changes to
+configurable levels with one second factor. Find pending approvals in
+**Settings > Access > Waiting requests** and confirm or deny several at once
+with one second factor.
 
 ### Refusals
 
@@ -445,10 +444,10 @@ If the card exists and its review evidence is red or missing, `accept` prints
 the reason to stderr and exits 7. A missing card returns exit 5.
 
 - **Read the card before using `top`.** Use `studio-op card <key>` and limit
-  `studio-op top` to cards still in `2-ready`. It moves cards from other
-  lanes to Ready and can interrupt a live run or review. After a re-offer or
-  dependency change, allow a claim poll before reordering (measured
-  08.12.2026: about three minutes). Measured 07.12.2026, one bulk call
+  routine reordering to cards still in `2-ready`. Use the default `top`
+  checks because `--force` can move a card out of a live run or review.
+  After a re-offer or dependency change, allow a claim poll before reordering
+  (about three minutes in the 08.12.2026 measurement). On 07.12.2026, one bulk call
   moved 15 cards and interrupted a run and a review.
 
 ### Current API limits
@@ -529,6 +528,12 @@ The existing advanced operator commands remain available:
 | `backups` | `GET /api/operator/backups` | Installation backup state and warnings (AGT-3574); the off-host target and key fingerprints are shown only with installation-wide operate permission, and host paths in error text read `<path>` without it (AGT-3737). |
 | `security [--soon]` | `GET /api/security/posture` | Read only. The installation security view ranked by severity; `--soon` lists only what needs action within 14 days, in the text and the `--json` findings (`soonOnly: true`; the summary keeps the installation-wide counts). Needs `security.posture.read`, which the `operator-agent` role holds. |
 | `routing` | `GET /api/model-selection/policy`, `GET /api/operator/capacity` | Central model selection policy and pins. |
+| `role list [--workspace ID]` | Role catalogue and reports | Lists every role in the selected workspace. See [Roles](#roles). |
+| `role activate ROLE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Starts the role in shadow after approval in [Needs you](#roles). |
+| `role pause ROLE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Pauses scheduling after approval in [Needs you](#roles). |
+| `role resume ROLE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Resumes scheduling after approval in [Needs you](#roles). |
+| `role deactivate ROLE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Revokes grants and keeps history after approval in [Needs you](#roles). |
+| `role set ROLE ATTRIBUTE=VALUE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Changes one attribute after Owner approval. See [Roles](#roles). |
 | `routing drill [--project <p>] [--pipeline-type <type>] [--dry-run]` | `GET /api/model-selection/drill` | Dry run of model switching with fake quotas; invokes no model and writes no receipt. Lists missing Token Economy equivalents and the short-step reserve. Exits 1 when the drill fails. |
 | `routing set-step --project <p> (--step <id>... \| --match <regex>) --cli <cli> --model <model> --thinking <level> [--category <type>]... [--pin-mode <mode>] [--dry-run] [--reason <text>]` | `POST /api/projects/{p}/step-routes`, `POST /api/operator/log` | Set the model of review steps in one project at once and record it in the operator log with its undo id. See [Routing](#routing). |
 | `routing changes --project <p>` | `GET /api/projects/{p}/step-routes` | The project's last 50 step route changes, newest first, with id, time, actor, route, steps and undo state. |
@@ -1108,6 +1113,50 @@ sources:
 - Studio sets the author from the token. The text output names the scope,
   slug and new revision; `--json` adds `created` and `previousRevision`.
 
+### Roles
+
+`studio-op role list [--workspace ID]` is read-only and works with a workspace
+operator token or operator session. With no workspace flag, the CLI uses the
+installation's default workspace or its sole workspace. If neither exists,
+pass `--workspace ID` to resolve `workspace-required`. The output includes
+catalogue and custom roles with their ID, title, state, autonomy, token
+allowance per week, and latest report timestamp in UTC. A role with no
+activation is `inactive` and shows its catalogue defaults. `--json` returns
+`workspaceId` and `roles` with `id`, `title`, `state`, `autonomy`,
+`tokensPerWeek` and `lastReport` (null when there is no report).
+
+```sh
+studio-op role list --workspace ws-test
+studio-op role activate cost-controller --workspace ws-test --reason "Monitor weekly costs"
+studio-op role activate cost-controller --workspace ws-test --reason "Monitor weekly costs" --approval APPROVAL_ID
+studio-op role pause cost-controller --workspace ws-test
+studio-op role resume cost-controller --workspace ws-test
+studio-op role deactivate cost-controller --workspace ws-test
+studio-op role set cost-controller signalThreshold=35 --workspace ws-test
+```
+
+Each change request prints the confirmation link and exits 12
+(`approval-required`). The Owner approves the exact change in **Needs you**
+with a second factor. This confirmation level is fixed for role changes.
+Repeat the same command with the returned approval ID and
+the same workspace, role, attribute and reason, or add `--wait` to the initial
+command. The approval is single-use and expires 15 minutes after the Owner
+approves. A changed request is refused with `approval-digest-mismatch`. After
+success the CLI prints the resulting state and autonomy. `--json` returns
+`id`, `state`, `autonomy` and `tokensPerWeek`. Activation starts in `shadow`.
+
+`role set` accepts `autonomy` (A0, A1 or A2 where the role permits it),
+`riskAppetite` (low, medium or high), `thoroughness` (1 to 5),
+`signalThreshold` (0 to 100), or `focus` as a quoted JSON map of weights summing
+to 100, for example `'focus={"quota":60,"cost-per-card":40}'`. Each command
+updates one attribute on an existing activation and preserves its other
+overrides. Reasons are optional and limited to 500 characters. Steering
+activation previews the configured build scope and binds it to the request.
+If the scope changes before redemption, request a new approval.
+
+See the [Operator API role operations](../../system/contracts/operator-api.md#list-and-change-workspace-personas)
+for the wire contract.
+
 ### Routing
 
 An operator applies routing changes directly and records them; the Owner is
@@ -1220,6 +1269,13 @@ consumer policy itself (`PUT /api/model-selection/policy/consumers/{consumer}`)
 stays an installation-wide setting of the Owner.
 
 ### Quota and model diagnostics
+
+- Check `studio-op why <card>` and the latest host capability advertisement
+  if a `model-acceptance:<cli>:<model>` hold persists after quota resets.
+  Fresh usage schedules a model reprobe and a ready advertisement clears the
+  stale rejection (AGT-4373). See
+  [execution-host model acceptance](../../system/domains/runner.md) for the
+  distinction between a quota hold and an account restriction.
 
 - Inspect pacing before changing a route because the Studio can pause new
   starts while usage is at or above the cap multiplied by the elapsed

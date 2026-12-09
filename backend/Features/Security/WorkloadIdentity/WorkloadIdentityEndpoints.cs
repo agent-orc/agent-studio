@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
 using AgentStudio.Registry;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Security;
 
@@ -60,6 +61,9 @@ internal static class WorkloadIdentityEndpoints
             .WithMetadata(new OwnAccessBoundary());
         app.MapGet("/api/projects/{projectName}/workload-identity/targets", TrustSetup)
             .RequirePermission(IamPermissions.ProjectSettingsWrite);
+        app.MapPost(SshDeployCredentials.IssuePath, SshDeployCertificateEndpoint.IssueAsync)
+            .RequirePermission(IamPermissions.RunnerService)
+            .WithMetadata(new OwnAccessBoundary());
 
         if (options.Issuer is null) return;
         var routes = app.MapGroup(options.PathPrefix)
@@ -149,10 +153,7 @@ internal static class WorkloadIdentityEndpoints
             return (null, null, issuer.Refuse(null, "https-required", StatusCodes.Status426UpgradeRequired).RefusalResponse());
         if (SecurityProfiles.IsPublicDemo(configuration))
             return (null, null, issuer.Refuse(null, "issuer-disabled", StatusCodes.Status503ServiceUnavailable).RefusalResponse());
-        var headers = context.Request.Headers.Authorization;
-        var runner = headers.Count == 1 && AuthenticationHeaderValue.TryParse(headers[0], out var header)
-            && header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase)
-            ? security.AuthenticateRunner(header.Parameter) : null;
+        var runner = AuthenticateRunner(context, security);
         if (runner is null)
             return (null, null, issuer.Refuse(null, "runner-authentication-required", StatusCodes.Status401Unauthorized).RefusalResponse());
         if (!context.Request.HasJsonContentType())
@@ -170,6 +171,14 @@ internal static class WorkloadIdentityEndpoints
             : (runner, request, null);
     }
 
-    private static bool RequiresHttps(HttpContext context, IConfiguration configuration)
+    internal static RunnerPrincipal? AuthenticateRunner(HttpContext context, AccessSecurityStore security)
+    {
+        var headers = context.Request.Headers.Authorization;
+        return headers.Count == 1 && AuthenticationHeaderValue.TryParse(headers[0], out var header)
+            && header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase)
+            ? security.AuthenticateRunner(header.Parameter) : null;
+    }
+
+    internal static bool RequiresHttps(HttpContext context, IConfiguration configuration)
         => SecurityProfiles.IsNetworked(configuration) && !context.Request.IsHttps;
 }
