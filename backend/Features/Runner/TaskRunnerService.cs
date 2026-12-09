@@ -60,9 +60,9 @@ public class TaskRunnerService : BackgroundService
     private readonly IntegrationLeaseService? _integrationLeases;
     private readonly TimelineLog? _timeline;
     private readonly AgentStudio.Pipeline.PipelineExecutionLog? _pipelineLog;
-    private readonly AgentStudio.Pipeline.ModelQualificationService? _modelQualification;
-    private readonly AgentStudio.Pipeline.ModelMigrationCatalogRegistry? _modelMigrationCatalog;
-    private readonly AgentStudio.Pipeline.IntegrationPushQueue? _integrationPushQueue;
+    private readonly AgentStudio.ModelRouting.ModelQualificationService? _modelQualification;
+    private readonly AgentStudio.ModelRouting.ModelMigrationCatalogRegistry? _modelMigrationCatalog;
+    private readonly AgentStudio.Integration.IntegrationPushQueue? _integrationPushQueue;
     private readonly PromptEnrichmentService? _promptEnrichment;
     private readonly DossierMaintenanceService? _dossierMaintenance;
     private readonly IVisualQaService? _visualQa;
@@ -107,7 +107,7 @@ public class TaskRunnerService : BackgroundService
     private readonly AgentStudio.Clients.ClientIdentityStore? _clients;
     private readonly StartupExecutionAdmission? _executionAdmission;
     private readonly RemoteDispatchRejectionStore? _dispatchRejections;
-    private readonly AgentStudio.Pipeline.FailureInterventionService? _failureInterventions;
+    private readonly AgentStudio.Gates.FailureInterventionService? _failureInterventions;
     private readonly AgentStudio.Registry.IProjectUrlPortInspector? _projectUrlPortInspector;
     private readonly ILocalCodingAdmissionPolicy? _localCodingAdmission;
     private readonly ConcurrentDictionary<string, ProjectRunner> _runners = new();
@@ -169,9 +169,9 @@ public class TaskRunnerService : BackgroundService
         RunnerIdentity? runnerIdentity = null,
         CliQuotaFallbackService? quotaFallback = null,
         ILoadThrottleGate? loadThrottle = null,
-        AgentStudio.Pipeline.ModelQualificationService? modelQualification = null,
-        AgentStudio.Pipeline.ModelMigrationCatalogRegistry? modelMigrationCatalog = null,
-        AgentStudio.Pipeline.IntegrationPushQueue? integrationPushQueue = null,
+        AgentStudio.ModelRouting.ModelQualificationService? modelQualification = null,
+        AgentStudio.ModelRouting.ModelMigrationCatalogRegistry? modelMigrationCatalog = null,
+        AgentStudio.Integration.IntegrationPushQueue? integrationPushQueue = null,
         AgentStudio.Clients.ClientIdentityStore? clients = null,
         CliQuotaWaitPolicyService? quotaWaitPolicy = null,
         PromptEnrichmentService? promptEnrichment = null,
@@ -180,7 +180,7 @@ public class TaskRunnerService : BackgroundService
         StartupExecutionAdmission? executionAdmission = null,
         ProviderLimitRegistry? providerLimits = null,
         QuotaAdmissionService? quotaAdmission = null,
-        AgentStudio.Pipeline.FailureInterventionService? failureInterventions = null,
+        AgentStudio.Gates.FailureInterventionService? failureInterventions = null,
         AgentStudio.Registry.IProjectUrlPortInspector? projectUrlPortInspector = null,
         RemoteDispatchRejectionStore? dispatchRejections = null,
         ILocalCodingAdmissionPolicy? localCodingAdmission = null,
@@ -1127,7 +1127,7 @@ public class TaskRunnerService : BackgroundService
         if (string.IsNullOrWhiteSpace(taskKey)) return null;
         return ReviewFixRoundBase.ForOperatorContinue(
             ReviewFixRoundBase.LatestSettledReview(_attemptAuthority.GetTaskProjection(taskKey)),
-            AgentStudio.Pipeline.ReviewSubjectStore.Read(info.FolderPath),
+            AgentStudio.Review.ReviewSubjectStore.Read(info.FolderPath),
             ContinuationBaseStore.Read(info.FolderPath),
             _time.GetUtcNow().UtcDateTime);
     }
@@ -1169,7 +1169,7 @@ public class TaskRunnerService : BackgroundService
         }
         var decision = ContinueRoundBasePolicy.Decide(
             baseRef,
-            ContinueRoundBasePolicy.Collect(projection, AgentStudio.Pipeline.ReviewSubjectStore.Read(info.FolderPath),
+            ContinueRoundBasePolicy.Collect(projection, AgentStudio.Review.ReviewSubjectStore.Read(info.FolderPath),
                 existingBase),
             existingBase,
             startsFromClaim: startsFromClaim,

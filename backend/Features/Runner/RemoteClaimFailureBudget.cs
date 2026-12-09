@@ -95,7 +95,7 @@ public sealed class RemoteClaimFailureBudget
         return value.Deserialize<RemoteClaimFailureState>(TaskJsonFile.ReadOpts);
     }
 
-    private static string NormalizeReason(string? reason)
+    internal static string NormalizeReason(string? reason)
     {
         var value = (reason ?? string.Empty)
             .Replace('\r', ' ')

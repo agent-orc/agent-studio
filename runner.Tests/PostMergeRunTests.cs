@@ -75,7 +75,7 @@ public sealed class PostMergeRunTests
         Assert.True(frontendCommands.IndexOf(unit.Command) > frontendCommands.IndexOf(definition.Commands.Build[2]));
         Assert.True(frontendCommands.IndexOf(unit.Command) < frontendCommands.IndexOf(definition.Commands.Lint[0]));
 
-        var backendPaths = new[] { "backend/Features/Pipeline/VerifyCommandPlanner.cs" };
+        var backendPaths = new[] { "backend/Features/Gates/VerifyCommandPlanner.cs" };
         var backendChecks = PostMergeRunPlan.ReadChecks(root, definition, backendPaths);
         Assert.Empty(backendChecks);
         Assert.Equal(PostMergeRunPlan.Build(definition, "window", backendPaths),

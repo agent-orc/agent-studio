@@ -64,7 +64,7 @@ public static class CliEndpoints
             .WithMetadata(ModelSelectionServiceEndpoint.Instance);
         app.MapPost(RoutePermissionCatalog.ModelSelectionPlanPath, (HttpContext context,
             AgentStudio.TaskServer.Contracts.ModelRouteAdmissionRequest input,
-            IModelSelectionService selection, TaskScannerService scanner, AgentStudio.Pipeline.ModelRoutingPolicyRegistry routing) =>
+            IModelSelectionService selection, TaskScannerService scanner, AgentStudio.ModelRouting.ModelRoutingPolicyRegistry routing) =>
         {
             if (!context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -154,7 +154,7 @@ public static class CliEndpoints
 
         cliGroup.MapGet("/{cliType}/models", async (HttpContext context, string cliType, bool? refresh, CliRouter router,
             IConfiguration configuration, IHttpClientFactory clients,
-            AgentStudio.Runner.V1ReviewExecutorRegistry executionHosts, CancellationToken ct) =>
+            AgentStudio.Review.V1ReviewExecutorRegistry executionHosts, CancellationToken ct) =>
         {
             if (!CliTypes.IsValid(cliType))
                 return Results.BadRequest(new { error = $"Unknown cliType '{cliType}'" });
@@ -216,7 +216,7 @@ public static class CliEndpoints
         // and Workspace CLI Management all look a pinned model id up against
         // this list client-side to decide whether to show "update available" -
         // no per-card backend computation needed.
-        cliGroup.MapGet("/model-migrations", (AgentStudio.Pipeline.ModelMigrationCatalogRegistry registry) =>
+        cliGroup.MapGet("/model-migrations", (AgentStudio.ModelRouting.ModelMigrationCatalogRegistry registry) =>
         {
             return Results.Ok(new
             {
@@ -356,9 +356,10 @@ public static class CliEndpoints
 
         cliGroup.MapPut("/quota/wait-policy", (SetCliQuotaWaitPolicyRequest req, CliQuotaWaitPolicyService policy) =>
         {
-            if (req.ThresholdMinutes is < CliQuotaWaitPolicyService.MinThresholdMinutes or > CliQuotaWaitPolicyService.MaxThresholdMinutes)
+            var thresholdMinutes = req.ThresholdMinutes ?? CliQuotaWaitPolicyService.DefaultThresholdMinutes;
+            if (thresholdMinutes is < CliQuotaWaitPolicyService.MinThresholdMinutes or > CliQuotaWaitPolicyService.MaxThresholdMinutes)
                 return Results.BadRequest(new { error = $"thresholdMinutes must be between {CliQuotaWaitPolicyService.MinThresholdMinutes} and {CliQuotaWaitPolicyService.MaxThresholdMinutes}" });
-            return Results.Ok(policy.SetGlobal(req.Enabled, req.ThresholdMinutes));
+            return Results.Ok(policy.SetGlobal(req.Enabled ?? CliQuotaWaitPolicyService.DefaultEnabled, thresholdMinutes));
         });
 
         // Every selectable CLI gets an effective row: the operator's persisted
@@ -691,12 +692,6 @@ public static class CliEndpoints
             }).ToArray() ?? [],
         };
     }
-}
-
-public sealed record SetCliQuotaWaitPolicyRequest
-{
-    public bool Enabled { get; init; }
-    public int ThresholdMinutes { get; init; } = CliQuotaWaitPolicyService.DefaultThresholdMinutes;
 }
 
 public sealed record SetCliFallbackPreferenceRequest(

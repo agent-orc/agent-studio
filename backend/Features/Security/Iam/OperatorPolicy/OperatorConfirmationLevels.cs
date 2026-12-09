@@ -96,6 +96,7 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.GrantChange] = SecondFactor,
         [OperatorOperationIds.CatalogueChange] = SecondFactor,
         [OperatorOperationIds.DeployBlockerOverride] = SecondFactor,
+        [OperatorOperationIds.PersonaChangeRequest] = SecondFactor,
     };
 
     /// <summary>
@@ -107,6 +108,7 @@ public static class OperatorConfirmationLevels
     {
         OperatorOperationIds.Observe, OperatorOperationIds.AccessChange, OperatorOperationIds.GrantChange,
         OperatorOperationIds.CatalogueChange,
+        OperatorOperationIds.PersonaChangeRequest,
     };
 
     /// <summary>
@@ -123,6 +125,7 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.GateBypass] = Click,
         [OperatorOperationIds.DeployBlockerOverride] = Click,
         [OperatorOperationIds.PostMergeStopLift] = Click,
+        [OperatorOperationIds.PersonaChangeRequest] = SecondFactor,
     };
 
     /// <summary>

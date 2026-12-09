@@ -24,7 +24,7 @@ The delivery chain is the path a finished run takes to the target branch and on 
 
 | Capability | Behaviour |
 |---|---|
-| Merge | [MergeIntoDevelopRunner](../../../backend/Features/Pipeline/MergeIntoDevelopRunner.cs) merges the delivery ref into the integration branch and records the outcome in `pipeline-execution.json`. A failed merge is aborted, leaving a clean tree. |
+| Merge | [MergeIntoDevelopRunner](../../../backend/Features/Integration/MergeIntoDevelopRunner.cs) merges the delivery ref into the integration branch and records the outcome in `pipeline-execution.json`. A failed merge is aborted, leaving a clean tree. |
 | Worktree | Integration never falls back to the developer checkout; a missing worktree is a failure (`WorktreeUnavailable`, `ServerCheckoutMissing`). |
 | SHA preservation | Merge first, then a mechanical three-way merge, then one rebase only if old and new commits map one to one; otherwise `AgentRoundRequired`. |
 | Strategy | `direct-merge` (default) or `pull-request`. With `pull-request` the delivery stays outside the branch with outcome `PushedForReview`; Studio does not merge it. |

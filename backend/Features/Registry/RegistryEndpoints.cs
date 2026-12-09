@@ -1,4 +1,4 @@
-
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Registry;
 
@@ -989,22 +989,6 @@ public static class RegistryEndpoints
                 record.Id, record.StorageLocation, cleanup.Error);
         }
     }
-}
-
-/// <summary>POST /api/projects/{id}/urls payload.</summary>
-public sealed record CreateProjectUrlRequest
-{
-    public string Label { get; init; } = "";
-    public string Url { get; init; } = "";
-    public ProjectUrlStartRule? StartRule { get; init; }
-}
-
-/// <summary>PUT /api/projects/{id}/urls/{urlId} payload.</summary>
-public sealed record UpdateProjectUrlRequest
-{
-    public string Label { get; init; } = "";
-    public string Url { get; init; } = "";
-    public ProjectUrlStartRule? StartRule { get; init; }
 }
 
 /// <summary>POST /api/projects/{id}/urls/reorder payload.</summary>

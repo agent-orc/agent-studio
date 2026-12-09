@@ -44,22 +44,22 @@ the cited symbols were rechecked against that snapshot. This is repository
 evidence, not proof of the installed Windows binary.
 
 - Integration is backend-owned in
-  [MergeIntoDevelopRunner.cs](../../../backend/Features/Pipeline/MergeIntoDevelopRunner.cs),
+  [MergeIntoDevelopRunner.cs](../../../backend/Features/Integration/MergeIntoDevelopRunner.cs),
   `RunAsync`, `MergeIntoIntegrationGatedAsync`, `PushIntegrationBranchAsync`.
   [GitService.cs](../../../backend/Features/Git/GitService.cs),
   `MergeBranchIntoIntegration`, `MergeRemoteDeliveryIntoIntegration`,
   `TryMechanicalMerge` and `TryMechanicalRebase`, supplies the Git operations.
-- [RemoteDeliveryIntegration.cs](../../../backend/Features/Pipeline/RemoteDeliveryIntegration.cs),
+- [RemoteDeliveryIntegration.cs](../../../backend/Features/Integration/RemoteDeliveryIntegration.cs),
   `RemoteDeliveryIntegrationCoordinator.EnqueueAsync`, serialises deliveries
-  per project. [BuildTestGateRunner.cs](../../../backend/Features/Pipeline/BuildTestGateRunner.cs),
+  per project. [BuildTestGateRunner.cs](../../../backend/Features/Gates/BuildTestGateRunner.cs),
   `ProcessGate` and `ReviewWorkspaceRoot`, serialises local gate execution and
   roots disposable exact-subject workspaces at
   `Path.GetTempPath()/agentstudio-review-gates` (`%TEMP%` on Windows).
-- [PreDevelopBuildGate.cs](../../../backend/Features/Pipeline/PreDevelopBuildGate.cs),
+- [PreDevelopBuildGate.cs](../../../backend/Features/Gates/PreDevelopBuildGate.cs),
   `ResolveTestLevel`, `LevelFor`, `RunAsync`, uses AGT-2854 work-package
   verification for code diffs, build-only otherwise, and compile-only when
   AGT-2839 reuse is granted. The local gate is not universally a full suite.
-- [IntegrationGateReusePolicy.cs](../../../backend/Features/Pipeline/IntegrationGateReusePolicy.cs),
+- [IntegrationGateReusePolicy.cs](../../../backend/Features/Integration/IntegrationGateReusePolicy.cs),
   `Decide`, requires passed review/build-test evidence, unchanged integration
   tip, delivery inclusion, no replay/conflict resolution and matching tested
   tree. It still requires local compilation.
@@ -74,7 +74,7 @@ evidence, not proof of the installed Windows binary.
 - [IntegrationLeaseService.cs](../../../backend/Features/Runner/IntegrationLeaseService.cs),
   `TryAcquire` and `_slots`, uses in-memory authority. The proposed durable
   project publication lease must not be inferred from that implementation.
-- [IntegrationAgentRoundService.cs](../../../backend/Features/Pipeline/IntegrationAgentRoundService.cs),
+- [IntegrationAgentRoundService.cs](../../../backend/Features/Integration/IntegrationAgentRoundService.cs),
   `RemoteIntegrationContinuationPolicy.Decide` and `MaxAutomaticAgentRounds`,
   provides a current default of two automatic attribution-ambiguity rounds per
   immutable delivery chain. It does not establish an automatic loop for every merge conflict.
