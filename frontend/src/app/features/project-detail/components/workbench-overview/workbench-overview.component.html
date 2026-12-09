@@ -9,7 +9,7 @@
           } @else {
             <span>All projects</span>
           }
-          @if (overview()) {
+          @if (overview() && !boardView.visible()) {
             <span aria-hidden="true">·</span>
             <strong data-testid="workbench-overview-current-count">{{ currentCount() }} in work</strong>
             <span aria-hidden="true">·</span>
@@ -17,7 +17,10 @@
           }
         </p>
       </div>
+      <sui-segmented-control ariaLabel="Documents view" [options]="viewOptions"
+        [value]="boardView.visible() ? 'board' : 'list'" (valueChange)="boardView.setView($event)" />
     </div>
+    @if (!boardView.visible()) {
     <app-workbench-overview-controls
       [query]="viewState.query()"
       [sortKey]="viewState.sortKey()"
@@ -36,13 +39,16 @@
       (resetView)="resetView()">
       <app-tag-filters [projectName]="projectName()" [compact]="true" />
     </app-workbench-overview-controls>
+    }
   </header>
   @if (loading() && !overview()) {
     <app-loading-surface kind="list" label="Loading documents…" />
   } @else if (error()) {
     <p class="workbench-overview__state" role="alert">Documents could not be loaded.</p>
   } @else if (overview(); as value) {
-    @if (value.count === 0) {
+    @if (boardView.visible()) {
+      <app-document-board [overview]="value" (openDocument)="open($event)" (documentMoved)="refresh()" />
+    } @else if (value.count === 0) {
       <div class="workbench-overview__empty" data-testid="workbench-overview-empty">
         <strong>No documents yet</strong>
         <span>Repository-owned documents appear here when a descriptor is added.</span>

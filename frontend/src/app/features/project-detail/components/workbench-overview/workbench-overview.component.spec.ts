@@ -498,7 +498,7 @@ describe('WorkbenchOverviewComponent', () => {
   it('lists a draft in the Draft column, marked as a draft, and labels the kind only where set (AGT-4761)', async () => {
     await TestBed.configureTestingModule({
       imports: [WorkbenchOverviewComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), SILENT_PRODUCT_STATE],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
     }).compileComponents();
     const fixture = TestBed.createComponent(WorkbenchOverviewComponent);
     fixture.componentRef.setInput('projectName', 'Demo');
