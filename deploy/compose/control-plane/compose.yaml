@@ -1,4 +1,5 @@
-# Agent Orchestrator control plane - production Docker Compose deployment.
+# Dedicated Task Server control-plane target and topology test baseline.
+# Production Studio placement is in docs/operations/runtime-inventory.md.
 #
 # Boots the Task Server, the Orchestrator Engine, a scheduled backup sidecar,
 # and a private TLS edge (Caddy) bound to the WireGuard interface address
