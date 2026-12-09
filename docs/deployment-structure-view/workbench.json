@@ -5,6 +5,8 @@
   "summary": "Graphical Operations view of deployment structure: one recursive placement model, declared skeleton with observed overlays, host and container views at three zoom levels, workspace and project scopes, libraries through registries. Own lazy SVG renderer with C4 deployment semantics; first slice shows AGT read-only from declared data.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [

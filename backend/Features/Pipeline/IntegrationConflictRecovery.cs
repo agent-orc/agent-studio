@@ -405,7 +405,7 @@ public sealed class IntegrationConflictRecovery
         {
             if (ReadReservation(card) is not { } receipt || !targets.Contains(receipt.Target)
                 || _ownership?.ClaimHold(card, receipt.Target) is not null) continue;
-            if (owners.Contains((card.Id, receipt.Target)) || HasActiveConflictRound(card))
+            if (owners.Contains((card.Id, receipt.Target)) || HasActiveConflictRound(card, _timeline))
             {
                 var gitPaths = MonolithTransitionAdapter.IntegrationConflictReservationPaths(
                     receipt.ReservedPaths ?? receipt.Result.ConflictedFiles);
@@ -424,12 +424,12 @@ public sealed class IntegrationConflictRecovery
         return reservations;
     }
 
-    private bool HasActiveConflictRound(TaskInfo card)
+    internal static bool HasActiveConflictRound(TaskInfo card, TimelineLog? timeline)
     {
         if (card.State is not (TaskStates.Ready or TaskStates.Progress)) return false;
         // A conflict round may be claimed and retried within Ready/Progress.
         // Its entry into that pair of lanes identifies the round.
-        var entry = _timeline?.ReadAll(card.FolderPath).LastOrDefault(row =>
+        var entry = timeline?.ReadAll(card.FolderPath).LastOrDefault(row =>
             row.Kind == TimelineEventKinds.LaneChanged
             && row.Details?.GetValueOrDefault("from") is not (TaskStates.Ready or TaskStates.Progress));
         return entry?.Details?.GetValueOrDefault("to") is TaskStates.Ready or TaskStates.Progress

@@ -1249,8 +1249,21 @@ occur. It is not a claim about tunnel transfer time.
   clipping in the viewer, lists, and Wiki surfaces. Pulse reuses the same
   catalogue as a thinking inbox. The Explorer projects that catalogue into a first-class Dossiers
   branch rather than exposing the descriptor's physical `operations/` path.
-  Current entries are grouped as `Needs a decision` and `In implementation`;
-  `Documented` and `Discarded` stay under a History branch. Every
+  Current entries are grouped as `Needs a decision` and `Draft and in delivery`;
+  documents in the Current and Archived columns stay under a `Current and
+  archived` branch. Since AGT-4766 the branch, the list page, its filters and
+  the tab are named Documents, and every label of a stored state comes from the
+  backend's document lifecycle map (`stateLabel`, `column`): the list groups
+  Proposed, In delivery, Draft and Current and archived by `column`, shows the
+  kind label, the owner and a `check` badge with `derivedReason` as tooltip
+  where `stateCheck` is set, and filters by kind. The viewer header's
+  `app-document-state-menu` shows the kind, the state button whose dialog lists
+  the kind's `states`, asks for a reason, calls
+  `POST /api/projects/{projectName}/workbenches/{id}/state` and shows the last
+  three `lifecycleHistory` entries; it replaces the client-side
+  `In implementation` chip. `documentColumn()` in `dossier-presentation.ts`
+  places a payload without `column` (an older server or a recorded fixture) by
+  its system status, the way the server reads a record without a kind. Every
   lifecycle header and leaf uses one compact 32 px tree row: its pattern icon
   aligns with every sibling at that depth, its title receives the flexible
   width, and only a quiet status dot or compact open-decision count trails it.
@@ -1362,6 +1375,33 @@ occur. It is not a claim about tunnel transfer time.
   to `reviewHistory`, and commits `workbench.json`. Review age becomes due at
   the configurable `Workbenches:ReviewDueDays` threshold (90 by default), or
   when all related cards entered Completed after the recorded review.
+
+  Documents offers List and Board in both the workspace and project overview.
+  `GET /api/workbenches` (optionally scoped by `project`) adds ordered
+  `columns` entries with `id` and `label`, ordered `kinds` with `id`,
+  `label`, and `states`, and `unsetKindStates` for documents without a kind.
+  Both state lists use the detail route's `state`, `label`, `column`, and
+  `columnLabel` fields. Existing overview clients can ignore these fields.
+  Decision documents use both `decided` and `assumed` in Current, with
+  `decided` still the default for older descriptors. Board cards use the
+  catalogue's stored column and count existing card references
+  (`documentation.totalCount - documentation.missingCount`), with
+  `documentation.terminalCount` as completed. Archived starts collapsed.
+  Rows by kind mark unused cells, and a single kind filter uses that kind's state
+  labels on column headers. Chip counts apply search, Only check, and the other
+  chip groups. Choices within a group are alternatives.
+
+  Drops and the card's state button use the viewer's reason form and existing
+  `POST /api/projects/{projectName}/workbenches/{id}/state`. The form sends the
+  selected state id from the catalogue, a trimmed reason of 1 to 500 characters,
+  and `actor: "Operator"`. A group without a state for that kind shows a local
+  hint, and a group with several states requires a choice. The route validates
+  the descriptor and kind against the current source, rejects stale writes and
+  unsupported descriptors, and appends the reason to `lifecycleHistory` on
+  change. After a successful response, the board reloads the overview, and a
+  refusal keeps the reason available for retry. The shareable view is described
+  in [stable view URLs](../contracts/stable-view-urls.md#documents-board).
+
 - `frontend/src/app/features/project-detail/components/project-overview-dashboard/`:
   the operator-first Project Overview composition. It presents project outcomes,
   important runtime entry points, deployment readiness, and work requiring

@@ -56,6 +56,16 @@ The user-facing name is **Dossiers**. `Topics` is useful language inside a
 Dossier, but is too broad for the Explorer section because Wiki pages,
 decisions, tasks, and chats are all topics too.
 
+**Document** is the umbrella term in the product since 07.12.2026 (Owner
+decisions E1, E10 and E14): the Studio navigation, the list page and its
+filters say Documents, and every document shows its kind. The kinds are
+Plan, Decision, Research, Guide and Story; they, their states and the five
+board columns are listed in one place, `DocumentLifecycleMap` in
+`backend/Features/Docs/`, described in the
+[operations docs](../operations/README.md#documents-kinds-states-and-the-board-columns).
+Code, routes, keys and the `workbench.json` folder layout keep the name
+`workbench`, and prompts and the concept pipeline still say Dossier.
+
 ## 2. Object and storage contract
 
 Each Dossier is one physical folder that sits with its own documentation
@@ -99,12 +109,12 @@ Example:
   "pageKind": "workbench",
   "lifecycleState": "in-progress",
   "phase": "testing",
-  "editedBy": "Robert",
+  "editedBy": "Owner",
   "editedAt": "2026-07-11T10:30:00Z",
   "lifecycleHistory": [
     {
       "state": "in-progress",
-      "editedBy": "Robert",
+      "editedBy": "Owner",
       "editedAt": "2026-07-11T10:30:00Z"
     }
   ],
@@ -197,6 +207,13 @@ feature-card preview derives its title, goal, and chosen-option summary from
 those responses. Repository revision remains provenance; stale-decision checks
 use the file-scoped SHA-256 fingerprint of `workbench.json` plus the entry HTML,
 so unrelated commits do not invalidate an unchanged Dossier.
+
+- Deliver a full concept result as an English Dossier under
+  `docs/<theme>/<id>/`, with `id` matching the folder, the HTML entry point
+  and the descriptor together. Use a valid phase from the table and
+  `data-decision-id` blocks for decisions. A standalone results file
+  does not supply the reviewed Dossier required for concept promotion.
+  A scoped story that uses the attached-page flow follows AGT-4772.
 
 ## 3. Lifecycle
 
@@ -322,6 +339,11 @@ searchable from the title-bar global search palette (Ctrl+K): typing
 the same navigation the Explorer row uses. See
 [global search](../system/domains/frontend.md#global-search) for the domain
 contract.
+
+- Link target-picture detail Dossiers from the North Star map. Keep settled
+  details in `decided` so they remain in History or reachable by link and
+  the North Star stays the entry point. The current list is for active and
+  decision-pending work.
 
 ## 5. Viewer, interactive HTML, and project previews
 
@@ -479,6 +501,26 @@ prose - by key, by folder or entry-point path, or by its `workbench.json` - the
 resolves it against this catalogue and links into the Dossier view rather than
 the raw file. A path that is not a Dossier stays plain text.
 
+### Promote a reviewed concept card
+
+- Read the refusal body from `GET /api/tasks/{key}/promote-concept` before
+  retrying a 409 (AGT-3875). Verify that the concept card has reached Human Review or
+  Completed for promotion and that its delivery recorded
+  `.metadata/concept-workbench.json`. Check the recorded Dossier in the
+  project's checkout or the placed snapshot. Its descriptor must identify
+  the source card in `sourceTaskKeys` and use the review-ready or accepted
+  state. Implementation entries need a title and `promptMarkdown`, with
+  a structured `acceptanceScope` when applicable. Check the HTML sections
+  `alternatives`, `recommendation`, `evidence` and `open-decisions` using
+  `data-document-section` or `data-concept-section`.
+- Check promoted cards' route, references and lane before offering them.
+  Promotion uses the source or project route before falling back to Owner
+  defaults (AGT-3841). Confirm model, thinking level and `dependsOn`, then
+  move implementation cards to Ready when their prerequisites are set.
+- Select newly added slices when promoting again. The promotion ledger reuses
+  existing cards and resolves predecessor links (AGT-3701, AGT-3702,
+  AGT-3768).
+
 ## 8. Boundary with adjacent systems
 
 | Object | Primary question | Source and lifecycle | Conversion to work |
@@ -534,7 +576,7 @@ The first useful read-only cut is medium.
 ### First production slice, 2026-07-12
 
 The implemented MVP combines the useful read-only boundaries of WB-1 and WB-2
-with Robert's required Pulse entry point and the first WB-5 discovery pilot:
+with the Pulse entry point required by the Owner and the first WB-5 discovery pilot:
 
 - `GET /api/projects/{projectName}/workbenches` validates canonical folders,
   keeps invalid descriptors visible, sorts current items newest first, and can

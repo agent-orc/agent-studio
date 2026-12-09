@@ -28,6 +28,7 @@ export async function boardStudio(t) {
   const revisions = new Map();
   const leases = new Set();
   const state = { cards, requests, ignoreReorder: false, refuse: null, stale: false, blocked: true, boardReads: 0, mutateAfterBaseline: false, red: false, watcher: false, heartbeatSeconds: 30, loseWatcher: false,
+    runs: new Map(), claimOnAttention: null, ignoreClear: false,
     loseCreateAnswers: 0, failCreates: 0, heartbeats: [], boardFailures: [],
     // 'id-only' is a Studio before AGT-4742; 'keyed' also answers the card's taskKey. warming: 202 answers of the card detail.
     createAnswer: 'id-only', warming: 0, refuseRoute: false };
@@ -60,6 +61,11 @@ export async function boardStudio(t) {
         ? send(200, { status: 'applied' }) : send(403, { code: 'approval-required', approvalId: 'approval-1' });
     if (route === '/api/watch-paths') return send(200, [{ name: 'Demo', path: '/resolved/demo', rootPath: '/wrong/repository' }]);
     if (route === '/api/tasks/archive') return send(200, { total: 12, items: [] });
+    const attemptPath = '/api/attempts/tasks/';
+    if (route.startsWith(attemptPath) && req.method === 'GET') {
+      const currentRunAttempt = state.runs.get(decodeURIComponent(route.slice(attemptPath.length))) ?? null;
+      return send(200, { currentRunAttempt, runAttempts: currentRunAttempt ? [currentRunAttempt] : [] });
+    }
     if (route === '/api/tasks/grouped') {
       // Scripted failed board reads: a status code, 202 meaning the index still warms.
       const failed = state.boardFailures.shift();
@@ -160,15 +166,23 @@ export async function boardStudio(t) {
       const revision = revisions.get(key) ?? 1;
       if (suffix === '/attention') {
         if (state.refuse === 'attention') return send(409, { error: 'attention-held', holder: 'owner' });
+        if (state.claimOnAttention === key) card.state = '3-progress';
         leases.add(key);
         return send(200, { lease: { holder: 'fake-operator' }, revision: `"${revision}"` });
       }
       if (!leases.has(key)) return send(409, { error: 'attention-lease-required' });
       if (!req.headers['if-match']) return send(428, { error: 'card-revision-required' });
-      if (state.stale || req.headers['if-match'] !== `"${revision}"`) return send(412, { error: 'stale-card-revision' });
+      if (state.stale === true || state.stale === key || req.headers['if-match'] !== `"${revision}"`)
+        return send(412, { error: 'stale-card-revision' });
+      if (suffix === '/move' && body.expectedSourceState && body.expectedSourceState !== card.state)
+        return send(409, { error: 'lane-changed', message: `The card left ${body.expectedSourceState}.`, state: card.state });
       if (state.refuse === key && suffix === '/move') return send(409, { error: refusal, context: 'integration' });
       revisions.set(key, revision + 1);
       leases.delete(key);
+      if (suffix === '/dispatch-rejection' && req.method === 'DELETE') {
+        if (card.executionLocation && !state.ignoreClear) card.executionLocation.lastRejection = null;
+        return send(200, { message: 'The refusal is cleared; the next dispatch tick offers the card again.' });
+      }
       if (suffix === '/move') {
         // Like the server, the slot applies only to a lane change.
         if (body.targetState === '2-ready' && body.targetIndex === 0 && card.state !== '2-ready') {

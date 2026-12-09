@@ -496,6 +496,22 @@ public sealed class GitHubAppBrokerTests
     }
 
     [Fact]
+    public async Task Task_Server_writes_request_only_contents_on_one_repository()
+    {
+        await ConnectAsync();
+        _github.TokenRequests.Clear();
+
+        var token = await _broker.IssueDedicatedAsync("https://github.com/owner/core.git", RepositoryAccess.Write,
+            default, contentsOnly: true);
+
+        Assert.NotNull(token);
+        var request = Assert.Single(_github.TokenRequests);
+        Assert.Equal(FakeGitHub.InstallationId, request.InstallationId);
+        Assert.Equal(["core"], request.Repositories);
+        Assert.Equal(["contents=write", "metadata=read"], request.Permissions);
+    }
+
+    [Fact]
     public async Task Tokens_are_reused_until_they_near_expiry()
     {
         await ConnectAsync();

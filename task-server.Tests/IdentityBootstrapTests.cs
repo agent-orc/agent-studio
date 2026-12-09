@@ -463,6 +463,102 @@ public sealed class IdentityBootstrapTests
         Assert.DoesNotContain(audit, row => row.DetailJson.Contains(proof.ResumeKey, StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("https://tasks.example.test")]
+    [InlineData("https://tasks.lan:5443")]
+    public async Task Coding_handoff_uses_owner_step_up_and_only_registration_creates_a_host(string origin)
+    {
+        using var temp = new TempDirectory();
+        var transport = new HandoffTransport();
+        await using var factory = new IdentityFactory(temp.Path, OwnerCode, handoff: transport);
+        using var edge = Client(factory, StudioToken);
+        var owner = await BootstrapOwnerAsync(edge, factory);
+        using var browser = Client(factory, StudioToken, owner.SessionToken);
+        var store = factory.Services.GetRequiredService<TaskServerStore>();
+        await store.RegisterRunnerAsync("review-a", new("review-a", "review-container", "review-instance", "1.0.0",
+            TaskServerProtocol.Current, [ReviewCapabilities.ReviewExecutor]), "fixture", default);
+        var profile = new PhysicalReservationProfile(24, 4, ["review-container"],
+            Resources: new PhysicalResourceProfile(128L << 20, 200, 1 << 20, 4, 8 << 20, 12));
+        await store.UpdateRuntimeCapacitySettingsAsync("physical-a", new(1, 80, "balanced", 0, profile),
+            "fixture", default);
+
+        const string handoffs = "/api/v1/management/coding-role-handoffs";
+        const string exchange = "/api/v1/enrolments/exchange";
+        var fingerprint = new string('a', 64);
+        var request = new CreateCodingRoleHandoffRequest(origin, "physical-a", new("review-a", fingerprint), "runner@wrong");
+        Assert.Equal("step-up-required", await ErrorCodeAsync(await browser.PostAsJsonAsync(handoffs, request),
+            HttpStatusCode.Forbidden));
+        Assert.Null(transport.Token);
+        await StepUpAsync(factory, browser);
+        Assert.Equal("coding-handoff-delivery-unconfirmed", await ErrorCodeAsync(
+            await browser.PostAsJsonAsync(handoffs, request), HttpStatusCode.BadGateway));
+        Assert.Null(transport.Token);
+        Assert.DoesNotContain(await store.ListRunnerCapabilitySnapshotsAsync(default), x => x.RunnerId == "physical-a-coding");
+
+        factory.Clock.Advance(TimeSpan.FromMinutes(16));
+        await StepUpAsync(factory, browser);
+        request = request with { SshTarget = "runner@physical-a" };
+        using var staged = await browser.PostAsJsonAsync(handoffs, request);
+        Assert.Equal(HttpStatusCode.Created, staged.StatusCode);
+        Assert.Equal("no-store", staged.Headers.CacheControl?.ToString());
+        var result = (await staged.Content.ReadFromJsonAsync<StagedCodingRoleHandoff>())!;
+        Assert.Equal("physical-a-coding", result.RunnerId);
+        Assert.DoesNotContain("joinToken", await staged.Content.ReadAsStringAsync());
+        Assert.DoesNotContain(await store.ListRunnerCapabilitySnapshotsAsync(default), x => x.RunnerId == result.RunnerId);
+
+        ExchangeEnrolmentRequest Redemption()
+        {
+            var token = Assert.IsType<string>(transport.Token);
+            var body = token.Split('.')[1].Replace('-', '+').Replace('_', '/');
+            using var payload = System.Text.Json.JsonDocument.Parse(Convert.FromBase64String(
+                body.PadRight(body.Length + (4 - body.Length % 4) % 4, '=')));
+            Assert.Equal(origin, payload.RootElement.GetProperty("serverUrl").GetString());
+            return new(payload.RootElement.GetProperty("enrolmentCode").GetString()!,
+                payload.RootElement.GetProperty("installationId").GetString()!,
+                new(result.EnrolmentId, fingerprint, new string('b', 64)));
+        }
+
+        using var host = Client(factory, credential: null);
+        var expired = Redemption();
+        factory.Clock.Advance(TimeSpan.FromMinutes(16));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.PostAsJsonAsync(exchange, expired)).StatusCode);
+
+        await StepUpAsync(factory, browser);
+        using var replacement = await browser.PostAsJsonAsync(handoffs, request);
+        replacement.EnsureSuccessStatusCode();
+        result = (await replacement.Content.ReadFromJsonAsync<StagedCodingRoleHandoff>())!;
+        var redeem = Redemption();
+        using var redeemed = await host.PostAsJsonAsync(exchange, redeem);
+        redeemed.EnsureSuccessStatusCode();
+        var principal = (await redeemed.Content.ReadFromJsonAsync<ExchangedEnrolment>())!.Issued;
+        Assert.DoesNotContain(TaskServerScopes.RepositoriesWrite, principal.Principal.Scopes);
+        Assert.DoesNotContain(await store.ListRunnerCapabilitySnapshotsAsync(default), x => x.RunnerId == result.RunnerId);
+
+        using var replayed = await host.PostAsJsonAsync(exchange, redeem);
+        Assert.Equal(principal.Credential, (await replayed.Content.ReadFromJsonAsync<ExchangedEnrolment>())!.Issued.Credential);
+        using var coding = Client(factory, principal.Credential);
+        using var registered = await coding.PutAsJsonAsync("/api/v1/runners/" + result.RunnerId,
+            new RegisterRunnerRequest("coding", "physical-a", "coding-instance", "1.0.0",
+                TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]));
+        registered.EnsureSuccessStatusCode();
+        Assert.Contains(await store.ListRunnerCapabilitySnapshotsAsync(default),
+            x => x.RunnerId == result.RunnerId && x.InstanceId == "coding-instance");
+    }
+
+    private sealed class HandoffTransport : ICodingRoleHandoff
+    {
+        internal string? Token { get; private set; }
+
+        public Task<bool> StageAsync(string target, string runnerId, string fingerprint, string joinToken, CancellationToken ct)
+        {
+            Assert.Equal("physical-a-coding", runnerId);
+            Assert.Equal(new string('a', 64), fingerprint);
+            if (target != "runner@physical-a") return Task.FromResult(false);
+            Token = joinToken;
+            return Task.FromResult(true);
+        }
+    }
+
     [Fact]
     public async Task Coding_role_addition_consumes_the_same_step_up_and_preserves_non_privileged_host_updates()
     {
@@ -1390,7 +1486,7 @@ public sealed class IdentityBootstrapTests
     }
 
     private sealed class IdentityFactory(
-        string dataDirectory, string? ownerCode, ManualTimeProvider? clock = null, bool authenticated = true)
+        string dataDirectory, string? ownerCode, ManualTimeProvider? clock = null, bool authenticated = true, ICodingRoleHandoff? handoff = null)
         : WebApplicationFactory<Program>
     {
         public ManualTimeProvider Clock { get; } = clock ?? new ManualTimeProvider(DefaultNow);
@@ -1416,7 +1512,11 @@ public sealed class IdentityBootstrapTests
                 if (ownerCode is not null) values["OWNER_BOOTSTRAP_CODE"] = ownerCode;
                 configuration.AddInMemoryCollection(values);
             });
-            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Clock));
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<TimeProvider>(Clock);
+                if (handoff is not null) services.AddSingleton<ICodingRoleHandoff>(handoff);
+            });
         }
     }
 }

@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Text.Json;
 
 using Xunit;
@@ -154,12 +155,12 @@ public class SchemaRoundTripTests
             ReportId: "01HX0000000000000000000001",
             CreatedAt: new DateTime(2026, 5, 5, 10, 0, 0, DateTimeKind.Utc),
             Scope: new AnalysisReportScope(AnalysisReportScopeKind.Project, Project: "agent-taskboard"),
-            Producer: new AnalysisReportProducer(AnalysisReportProducerKind.Manual, Agent: "user"),
-            Trigger: AnalysisReportTrigger.Manual,
+            Producer: new ReportProducer(ReportProducerKind.Manual, Agent: "user"),
+            Trigger: ReportTrigger.Manual,
             Topic: "are-we-on-track",
             Summary: "On track with two follow-up suggestions.",
-            Severity: AnalysisReportSeverity.Warn,
-            ParseStatus: AnalysisReportParseStatus.Structured,
+            Severity: ReportSeverity.Warn,
+            ParseStatus: ReportParseStatus.Structured,
             References: new[]
             {
                 new AnalysisReportReference(AnalysisReportReferenceKind.Job, "agent-taskboard/3-progress/sample"),
@@ -169,7 +170,7 @@ public class SchemaRoundTripTests
                 new AnalysisReportFollowUpTaskSuggestion(
                     Title: "Resync ROADMAP.md with queue",
                     Summary: "Two themes drifted.",
-                    Priority: AnalysisReportFollowUpPriority.Normal,
+                    Priority: ReportFollowUpPriority.Normal,
                     RelatedTopic: AnalysisReportFollowUpRelatedTopic.RoadmapAlignment),
             });
 
@@ -201,7 +202,7 @@ public class SchemaRoundTripTests
         Assert.Equal(new[] { "Manual", "Scheduled", "MetaCycle", "SupportingAgent", "ExternalMonitor" }, producerKinds);
         foreach (var name in producerKinds)
         {
-            Assert.True(Enum.TryParse<AnalysisReportProducerKind>(name, ignoreCase: false, out _),
+            Assert.True(Enum.TryParse<ReportProducerKind>(name, ignoreCase: false, out _),
                 $"Schema producer kind '{name}' has no matching C# enum value.");
         }
 
@@ -209,7 +210,7 @@ public class SchemaRoundTripTests
         Assert.Equal(new[] { "Manual", "Scheduled", "MetaCycle", "SupportingAgent", "ExternalMonitor" }, triggers);
         foreach (var name in triggers)
         {
-            Assert.True(Enum.TryParse<AnalysisReportTrigger>(name, ignoreCase: false, out _),
+            Assert.True(Enum.TryParse<ReportTrigger>(name, ignoreCase: false, out _),
                 $"Schema trigger '{name}' has no matching C# enum value.");
         }
 
@@ -217,7 +218,7 @@ public class SchemaRoundTripTests
         Assert.Equal(new[] { "Info", "Warn", "High", "Critical" }, severities);
         foreach (var name in severities)
         {
-            Assert.True(Enum.TryParse<AnalysisReportSeverity>(name, ignoreCase: false, out _),
+            Assert.True(Enum.TryParse<ReportSeverity>(name, ignoreCase: false, out _),
                 $"Schema severity '{name}' has no matching C# enum value.");
         }
 
@@ -225,7 +226,7 @@ public class SchemaRoundTripTests
         Assert.Equal(new[] { "Structured", "Unstructured", "MalformedJson" }, parseStates);
         foreach (var name in parseStates)
         {
-            Assert.True(Enum.TryParse<AnalysisReportParseStatus>(name, ignoreCase: false, out _),
+            Assert.True(Enum.TryParse<ReportParseStatus>(name, ignoreCase: false, out _),
                 $"Schema parseStatus '{name}' has no matching C# enum value.");
         }
 
@@ -315,7 +316,7 @@ public class SchemaRoundTripTests
             ReportId: "01HX0000000000000000000DRFT",
             Project: "agent-taskboard",
             CreatedAt: new DateTime(2026, 5, 5, 10, 0, 0, DateTimeKind.Utc),
-            Trigger: DriftReportTrigger.Manual,
+            Trigger: ReportTrigger.Manual,
             Scope: new DriftReportScope(DriftReportScopeKind.Project),
             OverallScore: 72,
             ScoreBand: DriftScoreBand.Watch,
@@ -324,7 +325,7 @@ public class SchemaRoundTripTests
                 new DriftDimension(
                     Type: DriftDimensionType.Architecture,
                     Score: 64,
-                    Severity: DriftSeverity.Warn,
+                    Severity: ReportSeverity.Warn,
                     Confidence: 0.78,
                     SourceCoverage: 0.7,
                     Status: DriftFindingStatus.New,
@@ -342,7 +343,7 @@ public class SchemaRoundTripTests
                     {
                         new DriftFinding(
                             FindingId: "01HX-FIND-1",
-                            Severity: DriftSeverity.Warn,
+                            Severity: ReportSeverity.Warn,
                             Summary: "ADR-0017 assumption no longer holds.",
                             Status: DriftFindingStatus.New,
                             FirstSeenAt: new DateTime(2026, 4, 21, 0, 0, 0, DateTimeKind.Utc),
@@ -356,11 +357,11 @@ public class SchemaRoundTripTests
                 new DriftFollowUpSuggestion(
                     Title: "Sync ADR-0017 with current runner code",
                     Summary: "ADR-0017's load-bearing rule no longer matches the runner.",
-                    Priority: DriftFollowUpPriority.Normal,
+                    Priority: ReportFollowUpPriority.Normal,
                     RelatedDimension: DriftDimensionType.Architecture),
             },
-            Producer: new DriftReportProducer(DriftReportProducerKind.Manual, Agent: "claude"),
-            ParseStatus: DriftReportParseStatus.Structured);
+            Producer: new ReportProducer(ReportProducerKind.Manual, Agent: "claude"),
+            ParseStatus: ReportParseStatus.Structured);
 
         var serializerOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web)
         {
@@ -403,7 +404,7 @@ public class SchemaRoundTripTests
         Assert.Equal(new[] { "Info", "Warn", "High", "Critical" }, severities);
         foreach (var name in severities)
         {
-            Assert.True(Enum.TryParse<DriftSeverity>(name, ignoreCase: false, out _),
+            Assert.True(Enum.TryParse<ReportSeverity>(name, ignoreCase: false, out _),
                 $"Schema severity '{name}' has no matching C# enum value.");
         }
     }
@@ -419,7 +420,7 @@ public class SchemaRoundTripTests
         Assert.Equal(new[] { "Manual", "Scheduled", "MetaCycle", "SupportingAgent", "ExternalMonitor" }, producerKinds);
         foreach (var name in producerKinds)
         {
-            Assert.True(Enum.TryParse<DriftReportProducerKind>(name, ignoreCase: false, out _),
+            Assert.True(Enum.TryParse<ReportProducerKind>(name, ignoreCase: false, out _),
                 $"Schema producer kind '{name}' has no matching C# enum value.");
         }
 
@@ -427,7 +428,7 @@ public class SchemaRoundTripTests
         Assert.Equal(new[] { "Manual", "Scheduled", "MetaCycle", "SupportingAgent", "ExternalMonitor" }, triggers);
         foreach (var name in triggers)
         {
-            Assert.True(Enum.TryParse<DriftReportTrigger>(name, ignoreCase: false, out _),
+            Assert.True(Enum.TryParse<ReportTrigger>(name, ignoreCase: false, out _),
                 $"Schema trigger '{name}' has no matching C# enum value.");
         }
 
@@ -452,7 +453,7 @@ public class SchemaRoundTripTests
         Assert.Equal(new[] { "Structured", "Unstructured", "MalformedJson" }, parseStates);
         foreach (var name in parseStates)
         {
-            Assert.True(Enum.TryParse<DriftReportParseStatus>(name, ignoreCase: false, out _),
+            Assert.True(Enum.TryParse<ReportParseStatus>(name, ignoreCase: false, out _),
                 $"Schema parseStatus '{name}' has no matching C# enum value.");
         }
     }

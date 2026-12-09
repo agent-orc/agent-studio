@@ -411,9 +411,8 @@ public static class RemoteReviewSettlementJournal
                 ReportSha256 = HashBoundedReport(boundedReport, acceptedHash),
                 SubmittedReportSha256 = entry.Version == LegacyVersion ? null : entry.SubmittedReportSha256,
                 DeliverySha256 = HashDelivery(entry.Delivery),
-                ReviewBudgetOriginalVerdicts = compactText
-                    ? entry.ReviewBudgetOriginalVerdicts?.Select(BoundVerdict).ToArray()
-                    : entry.ReviewBudgetOriginalVerdicts,
+                ReviewBudgetOriginalVerdicts = entry.ReviewBudgetOriginalVerdicts?
+                    .Select(verdict => BoundVerdict(verdict, streamBytes, compactText)).ToArray(),
                 ContinuationSha256 = HashContinuation(entry.Continuation),
             };
             serialized = JsonSerializer.Serialize(boundedEntry with
@@ -449,40 +448,46 @@ public static class RemoteReviewSettlementJournal
         return report with
         {
             Artifacts = boundedArtifacts,
-            Commands = report.Commands.Select(command =>
-            {
-                var withTail = command with { OutputTail = BoundTail(command, artifacts, streamBytes) };
-                return compactText ? BoundCommandText(withTail) : withTail;
-            }).ToArray(),
-            Verdicts = compactText ? report.Verdicts.Select(BoundVerdict).ToArray() : report.Verdicts,
+            Commands = report.Commands
+                .Select(command => BoundCommand(command, streamBytes, compactText, artifacts)).ToArray(),
+            Verdicts = report.Verdicts.Select(verdict => BoundVerdict(verdict, streamBytes, compactText)).ToArray(),
         };
     }
 
-    private static Contract.ReviewCommandEvidenceDto BoundCommandText(Contract.ReviewCommandEvidenceDto command)
-        => command with
+    private static Contract.ReviewCommandEvidenceDto BoundCommand(
+        Contract.ReviewCommandEvidenceDto command, int streamBytes, bool compactText,
+        IReadOnlyDictionary<string, Contract.ReviewArtifactEvidenceDto>? artifacts = null)
+    {
+        var bounded = command with
+        {
+            OutputTail = BoundTail(command, artifacts, streamBytes),
+            AssertionEvidence = command.AssertionEvidence.Select(item => item with
+            {
+                Repeat = item.Repeat is { } repeat ? BoundCommand(repeat, streamBytes, compactText) : null,
+                Control = item.Control is { } control ? BoundCommand(control, streamBytes, compactText) : null,
+            }).ToArray(),
+        };
+        return compactText ? bounded with
         {
             Arguments = BoundTextList(command.Arguments),
             Diagnosis = BoundDiagnosis(command.Diagnosis),
             FailureMessages = command.FailureMessages?.ToDictionary(
                 item => item.Key, item => BoundText(item.Value)),
-            AssertionEvidence = command.AssertionEvidence.Select(item => item with
-            {
-                Repeat = item.Repeat is { } repeat ? BoundCommandText(repeat) : null,
-                Control = item.Control is { } control ? BoundCommandText(control) : null,
-            }).ToArray(),
-        };
+        } : bounded;
+    }
 
-    private static Contract.ReviewVerdictDto BoundVerdict(Contract.ReviewVerdictDto verdict)
+    private static Contract.ReviewVerdictDto BoundVerdict(
+        Contract.ReviewVerdictDto verdict, int streamBytes, bool compactText)
     {
         var secondary = verdict.NonBlockingReview;
         return verdict with
         {
-            Summary = BoundText(verdict.Summary),
-            Diagnosis = BoundDiagnosis(verdict.Diagnosis),
+            Summary = compactText ? BoundText(verdict.Summary) : verdict.Summary,
+            Diagnosis = compactText ? BoundDiagnosis(verdict.Diagnosis) : verdict.Diagnosis,
             NonBlockingReview = secondary is null ? null : secondary with
             {
-                Summary = BoundText(secondary.Summary),
-                Command = secondary.Command is { } command ? BoundCommandText(command) : null,
+                Summary = compactText ? BoundText(secondary.Summary) : secondary.Summary,
+                Command = secondary.Command is { } command ? BoundCommand(command, streamBytes, compactText) : null,
             },
         };
     }
@@ -528,7 +533,7 @@ public static class RemoteReviewSettlementJournal
 
     private static Contract.ReviewCommandOutputTailDto? BoundTail(
         Contract.ReviewCommandEvidenceDto command,
-        IReadOnlyDictionary<string, Contract.ReviewArtifactEvidenceDto> artifacts,
+        IReadOnlyDictionary<string, Contract.ReviewArtifactEvidenceDto>? artifacts,
         int streamBytes)
     {
         if (command.ExitCode == 0 || streamBytes == 0) return null;
@@ -539,7 +544,7 @@ public static class RemoteReviewSettlementJournal
                 var text = Tail(existing, streamBytes);
                 return (text, wasTruncated || text.Length < existing.Length);
             }
-            if (!artifacts.TryGetValue(digest, out var artifact) || artifact.ContentBase64 is null)
+            if (artifacts is null || !artifacts.TryGetValue(digest, out var artifact) || artifact.ContentBase64 is null)
                 return (string.Empty, false);
             try
             {
@@ -560,8 +565,15 @@ public static class RemoteReviewSettlementJournal
     private static string Tail(string value, int maximumBytes)
     {
         if (Encoding.UTF8.GetByteCount(value) <= maximumBytes) return value;
-        var start = Math.Max(0, value.Length - maximumBytes);
-        while (start < value.Length && Encoding.UTF8.GetByteCount(value.AsSpan(start)) > maximumBytes) start++;
+        var start = value.Length;
+        var remaining = maximumBytes;
+        while (start > 0 && remaining > 0)
+        {
+            Rune.DecodeLastFromUtf16(value.AsSpan(0, start), out var rune, out var characters);
+            if (rune.Utf8SequenceLength > remaining) break;
+            start -= characters;
+            remaining -= rune.Utf8SequenceLength;
+        }
         return value[start..];
     }
 }

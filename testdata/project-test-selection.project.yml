@@ -144,8 +144,77 @@ testSelection:
     suites: [docs-check]
   # Shared contracts, build tooling and sources without a separately declared
   # routine suite keep the conservative full inventory.
-  - paths: [.agent-studio/, .agents/, contracts/, orchestration-decisions/, cli-hosting/, retention/, testsupport/, tools/, scripts/, scenarios/, setup/, setup.Tests/, operations-server/, operations-server.Tests/, operations-agent/, studio-bff/, update-service/, demo-replay-runner/, demo-replay-runner.Tests/, retention.Tests/, project-templates/, prompts/, agent-rules/, companion/, deploy/, testdata/]
+  - paths: [.agent-studio/, .agents/, contracts/, orchestration-decisions/, cli-hosting/, gate-slots/, retention/, testsupport/, tools/, scripts/, scenarios/, setup/, setup.Tests/, operations-server/, operations-server.Tests/, operations-agent/, studio-bff/, update-service/, demo-replay-runner/, demo-replay-runner.Tests/, retention.Tests/, project-templates/, prompts/, agent-rules/, companion/, deploy/, testdata/]
     suites: ['*']
+# Gate stage resources (AGT-4721). The gate host admits each build and test
+# with these reservations; the values moved here from the platform (AGT-4698).
+# The frontend build reserves 16 GiB and caps the Go runtime of esbuild.
+# .NET suites start at 16 GiB and use the recorded process-tree peak plus
+# 25 % (at least 4 GiB) once a peak exists; each suite shares its peak with
+# its shards through the measurement group named after its testSuites id.
+# Contract: docs/operations/setup/onboard-a-project.md#declare-gate-stage-resources
+stages:
+  - id: solution-build
+    kind: build
+    command: dotnet build agent-taskboard.sln --no-restore
+    memory: 1 GiB
+  - id: release-build
+    kind: build
+    command: bash scripts/check-release-build.sh
+    memory: 1 GiB
+  - id: frontend-build
+    kind: build
+    command: bash scripts/npm-frontend.sh run build
+    memory: 16 GiB
+    environment:
+      GOMEMLIMIT: 8GiB
+  - id: tools-contract
+    kind: test
+    command: node tools/studio-op/tools-contract.mjs
+    memory: 1 GiB
+  - id: backend-tests
+    kind: test
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-routine
+  - id: backend-isolated-tests
+    kind: test
+    command: dotnet test backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-isolated-routine
+  - id: runner-tests
+    kind: test
+    command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: runner-routine
+  - id: task-server-tests
+    kind: test
+    command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: task-server-routine
+  - id: orchestrator-engine-tests
+    kind: test
+    command: dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: orchestrator-engine-routine
+  - id: frontend-tests
+    kind: test
+    command: bash scripts/npm-frontend.sh run test:ci
+    memory: 1 GiB
+  - id: frontend-lint
+    kind: lint
+    command: bash scripts/npm-frontend.sh run lint
+    memory: 1 GiB
 cachePaths:
   - frontend/node_modules
 capabilities: [git, child-process, loopback-network]

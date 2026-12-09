@@ -290,8 +290,8 @@ The API accepts no credential values, URLs with credentials, raw configuration,
 or command output.
 
 Task Server also records acknowledged ref updates for workspace export and
-result-ref garbage collection. These show the GitHub destination and time even
-when the effective host grant requires a separate owner attestation. A
+result-ref garbage collection. These show the GitHub destination and time.
+The owner receipt identifies the effective App installation. A
 workspace export receipt requires commits published and the resulting remote
 commit ID. Use an export with pending changes, verify the destination branch
 advanced to the expected commit, then record the effective grant from owner
@@ -304,3 +304,45 @@ commits. If writing to the reserved journal fails, Task Server tries SQLite
 directly and holds the observation for retry if that write fails too. If a
 push ends before Task Server can record its acknowledgement, verify the
 remote commit and grant through the owner receipt workflow.
+
+## Task Server workspace and result-ref writes
+
+Use the App connected on the Task Server and adopt an installation with the
+workspace repository selected. Set
+`TaskServer:WorkspaceRepositoryUrl` to its canonical GitHub HTTPS URL.
+The [checkout procedure](../workspace-repository-lifecycle.md#bootstrap-and-recover-the-export-checkout)
+uses `task-server workspace-git` with that binding for bootstrap and recovery.
+The export worker uses the same binding for push with a Contents write
+token. The remote URL and configuration contain public repository identity.
+The token is confined to the Git process and expires on GitHub.
+
+Result-ref GC uses the individual project's repository registration. The
+result handoff's repository ID and GitHub URL must match that registration.
+The adopted App installation must cover the project repository with Contents
+write. Ref, retention and review eligibility checks still apply. Refusals
+stay retryable in the GC ledger and audit. If a push fails after a prior
+attempt may have deleted the ref, GC uses a scoped read to confirm absence
+before marking the cleanup complete.
+
+For a cutover canary, retain the previous release, settings, keys and grants
+through the rollback window. Rehearse on an isolated checkout with the old
+SSH key and the host Git credential store outside its authorization path.
+
+1. Clone and fetch with the documented commands. Compare the configured
+   branch, history and fetched SHA with the workspace repository.
+2. Run an export with changed content. Compare the commit and remote branch
+   SHA and keep the export status and workspace write receipt.
+3. Sweep an eligible, superseded canary result ref on a registered project.
+   Verify the exact remote ref disappeared and the current ref survived.
+   Keep the deletion audit and write receipt. Verify an unauthorized
+   target is refused and its ref survives.
+4. Interrupt a canary export or sweep, then retry. Check the backlog or GC
+   ledger and audit. Compare the final ref with the expected commit or
+   confirmed absence.
+
+If rollback is required, stop the new writer before restoring the previous
+release and settings. Keep the existing checkout and Task Server store,
+including pending workspace observations and the GC ledger. At the end of
+the rollback window, the GitHub owner revokes the old workspace deploy-key
+registration and any superseded grant whose inventory shows no remaining
+consumers.

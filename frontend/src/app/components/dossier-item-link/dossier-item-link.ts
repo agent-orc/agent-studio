@@ -11,11 +11,13 @@ const DECISION_STATUS: Record<string, string> = {
   decided: 'Decided',
   superseded: 'Superseded',
   open: 'Open',
+  assumed: 'Assumed',
 };
 const CHOSEN_BY: Record<string, string> = {
   operator: 'chosen by the operator',
   document: 'recorded in the Dossier',
   recommendation: 'recommended',
+  implementation: 'built by a linked card',
 };
 
 /**
@@ -100,7 +102,7 @@ export class DossierItemLinkComponent {
       return [
         `Decision ${decision.label}`,
         decision.chosenOption
-          ? `Chosen: ${decision.chosenOption}${decision.chosenBy ? ` (${CHOSEN_BY[decision.chosenBy] ?? decision.chosenBy})` : ''}`
+          ? `${decision.status === 'assumed' ? 'Built' : 'Chosen'}: ${decision.chosenOption}${decision.chosenBy ? ` (${CHOSEN_BY[decision.chosenBy] ?? decision.chosenBy})` : ''}`
           : 'No option chosen yet',
         `Status: ${DECISION_STATUS[decision.status] ?? decision.status}`,
         dossier,

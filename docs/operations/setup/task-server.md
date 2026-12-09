@@ -612,7 +612,8 @@ environment contract as its `deploy/release/agent-orchestrator/config/*.env.temp
 or `deploy/release/agent-host/runner.env.template`:
 
 ```bash
-docker run --rm -p 127.0.0.1:5071:5071 \
+loopback_ipv4=$(getent ahostsv4 localhost | awk 'NR == 1 { print $1 }')
+docker run --rm -p "${loopback_ipv4}:5071:5071" \
   -v agent-task-server-data:/var/lib/agent-orchestrator \
   -e AUTH=none \
   ghcr.io/agent-orc/agent-task-server:v1.4.0
@@ -650,7 +651,7 @@ settings.
 
 | Setting | Meaning | Default |
 |---|---|---|
-| `LISTEN_URL` | Kestrel addresses. `AUTH=none` is rejected unless every address is loopback. | `http://127.0.0.1:5071` |
+| `LISTEN_URL` | Kestrel addresses. `AUTH=none` is rejected unless every address is loopback. | IPv4 loopback, port 5071 |
 | `STORE_PATH` | Private database and migration evidence root, outside every version directory | `data` beside the installed service |
 | `BACKUP_PATH` | Verified SQLite backup destination | `<STORE_PATH>/backups` |
 | `AUTH` | `bearer` in production; `none` is loopback-only | `none` |
@@ -701,7 +702,7 @@ The Studio BFF (`studio-bff`) reads two settings of its own:
 | Setting | Meaning | Default |
 |---|---|---|
 | `TaskServer:BaseUrl` | Task Server origin the BFF forwards `/api/v1` and `/hubs` to. Required. | None; startup fails |
-| `Studio:AllowedOrigins` (`STUDIO_ALLOWED_ORIGINS` in Compose) | Comma-separated browser origins. Each entry must be an exact `scheme://host[:port]` origin, either HTTPS or loopback HTTP; any other entry stops startup. A request with a foreign `Origin` gets 403 `studio-origin-rejected`, as does a POST, PUT, PATCH or DELETE without an `Origin`. | `http://127.0.0.1:4011,http://localhost:4011` |
+| `Studio:AllowedOrigins` (`STUDIO_ALLOWED_ORIGINS` in Compose) | Comma-separated browser origins. Each entry must be an exact `scheme://host[:port]` origin, either HTTPS or loopback HTTP; any other entry stops startup. A request with a foreign `Origin` gets 403 `studio-origin-rejected`, as does a POST, PUT, PATCH or DELETE without an `Origin`. | `http://localhost:4011` |
 
 - Configure at most one direct value or file for each bootstrap principal.
 - `GET /api/v1/protocol` and `POST /api/v1/protocol/compatibility` remain open
@@ -810,7 +811,7 @@ The Task Server provisions its routing key under its private data directory
 as needed. See the [model routing policy](../../system/domains/model-routing-policy.md#pipeline-classes-quota-reserve-and-provider-switches-agt-4035).
 
 For a zero-argument local profile, set `TASK_SERVER_PROFILE=local-compatibility`.
-The service listens on `127.0.0.1:5031` and uses the current user's application
+The service listens on port 5031 on IPv4 loopback and uses the current user's application
 data directory. The topology test separately proves the service with another
 process and temporary data root.
 
@@ -846,8 +847,8 @@ curl --fail --silent --show-error \
   -H "Authorization: Bearer $MANAGEMENT_CREDENTIAL" \
   -H "X-Task-Protocol-Version: 2" \
   -H "Content-Type: application/json" \
-  -d '{"operationId":"runner-rotation-2026-10-03","overlapSeconds":300,"consumers":[{"consumerId":"agent-runner-01","requiredScope":"tasks:read"}]}' \
-  https://task-server.example/api/v1/management/principals/runner:agent-runner-01/rotate \
+  -d '{"operationId":"runner-rotation-2026-10-03","overlapSeconds":300,"consumers":[{"consumerId":"example-runner","requiredScope":"tasks:read"}]}' \
+  https://task-server.example/api/v1/management/principals/runner:example-runner/rotate \
   > /root/runner-rotation.json
 ```
 
@@ -919,7 +920,7 @@ The receiving consumer calls `POST /api/v1/principal-rotations/{operationId}/del
 with the new bearer, completes a successful operation on a route requiring its
 declared `requiredScope`, then calls
 `POST /api/v1/principal-rotations/{operationId}/ack` with
-`{"consumerId":"agent-runner-01"}` using that bearer. The server records the
+`{"consumerId":"example-runner"}` using that bearer. The server records the
 scoped success against the new credential generation, rejects an acknowledgement
 without it, and revokes old generations only after all declared consumers have
 acknowledged. For a shared principal, delivery, scoped requests and acknowledgement
@@ -943,7 +944,7 @@ restart:
 curl --fail --silent --show-error -X POST \
   -H "Authorization: Bearer $MANAGEMENT_CREDENTIAL" \
   -H "X-Task-Protocol-Version: 2" \
-  https://task-server.example/api/v1/management/principals/runner:agent-runner-01/revoke
+  https://task-server.example/api/v1/management/principals/runner:example-runner/revoke
 ```
 
 After revocation, reconcile or fence any active attempt separately. Revoking a
@@ -980,6 +981,19 @@ Draining rejects new review claims while allowing an already fenced attempt to
 renew, report, and clean up. Safe-shutdown and restore checks count unresolved
 coding and review authority, and the integrity digest inventories the review
 subject, attempt, fence, and delivery tables.
+
+- Verify live application immediately after switching a rollout profile to
+  engine with `POST /api/orchestration/rollout/profiles/{p}/switch`. Check
+  batch admission, ownership and lane changes because a shadow streak only
+  compares decision receipts. If decisions stop applying, use the profile's
+  rollback path. Leave persisted orchestration and security state untouched
+  while the Studio is running.
+- Wait for an active workspace Git writer to finish before intervening on
+  `index.lock`. The Task Server commits evidence while serving and can hold
+  the lock for minutes. Keep `.metadata/attempt-authority*` out of git and
+  publish a large workspace backlog in chunks using the
+  [workspace repository runbook](../workspace-repository-lifecycle.md)
+  (AGT-2728, AGT-2742).
 
 ## Fully remote review authority
 
@@ -1513,7 +1527,7 @@ as a release hold until all of these steps have durable evidence:
    with positive containment proof. Review authority can follow the fenced
    review reclaim contract.
 3. Set Stable's gitignored `backend/appsettings.Local.json`
-   `TaskServer:BaseUrl` to `http://127.0.0.1:5071`. Configure the matching proxy
+   `TaskServer:BaseUrl` to the HTTP URL for IPv4 loopback on port 5071. Configure the matching proxy
    credential when bearer authentication is enabled. Do not restart
    OrchestratorApi until Task Server `/readyz` and the management status route
    are green.

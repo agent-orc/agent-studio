@@ -159,6 +159,54 @@ and do not retry. Use the batch below only when the Owner asks for archive
 overrides in one dialog. See
 [studio-op Archive](../../../docs/operations/setup/studio-op.md#archive).
 
+## Prepare cards and follow-up rounds
+
+- Put questions for the Owner in chat, a decision card, or a Dossier with
+  `data-decision-id` blocks. A question on a Ready card can be claimed before
+  the Owner can see the options or act (AGT-2795).
+- Give changed scope a new card linked with `supersedes` or `relatedTo`. A card
+  shows the latest attempt, so repurposing it in flight hides the original
+  delivery. If a delivery missed only a guard such as a route or bundle budget,
+  build the next round on that result (AGT-2795).
+- Name sibling cards by key in the brief, with a key, mode, delivery and order
+  table for a family. References drive scheduling and review while the agent
+  receives the brief and enrichment. Give concept cards that share a decision
+  an explicit sequence. An edit recorded after pickup may only appear in the
+  brief difference record for that run (AGT-3954).
+- Tell a follow-up to preserve the runner's integration-branch merge. It is the
+  fence base for commit attribution after publication. For example, “The runner
+  already merged the current integration branch into your branch. Build on that
+  merge and preserve its history.” See the conflict case below (AGT-3779,
+  AGT-3789).
+- Ask a conflict round to fetch and merge the project's integration branch with
+  a merge commit and preserve the delivery commits. The runner can abort a
+  conflicting merge and log `worktree-continuation-merge-deferred`. If a
+  redelivery contains only the merge and attribution fails with
+  `rebase-attribution-failed`, ask for fresh linear delivery commits on the
+  remote integration branch (AGT-4695).
+- Change the round after two identical failures. For a repeated block, quote
+  the finding as the sole goal and ask for a regression test first. For a
+  repeated merge conflict, use a conflict round and promote it in Ready after
+  checking its lane. On the third failure, create a diagnosis card on a
+  stronger model (AGT-4011, AGT-3862, AGT-2880, AGT-2954).
+- Choose the model for the uncertainty of the work. Use cheaper models and
+  lower thinking levels for small local changes, a strong model at high for
+  weak reproductions or architecture, and independent review and gates for
+  critical changes. Switch the model when the agent repeats a failure.
+- Resolve a dependency park with `studio-op depends <key> <dep>...` and a
+  round to read the merged contracts and build on them. A demand to deliver
+  before the dependencies merge can force an incomplete implementation
+  (AGT-2938).
+- Describe shared-host load as load from parallel test processes. Review
+  briefs for synthetic stress instructions before offering them because CPU
+  burners can starve other runs (AGT-3471, AGT-3472).
+- Ask for paired performance runs and a 95 % interval on a shared host
+  (for example 15 pairs). Shared-host load varies between runs. If three
+  rounds miss the target, log a decision for the Owner (AGT-3534, AGT-3535).
+- Include data the card agent cannot read in the prompt file. Use
+  `studio-op get` for the relevant facts if the card agent receives HTTP 401
+  on the Task Server route (AGT-3758).
+
 ## Owner-confirmed override batches
 
 When the Owner asks for override acceptances or archive overrides, read
@@ -370,6 +418,9 @@ two reads below; do not read the API log or SSH to a host.
      the claim skips it and offers the cards behind it. If it lasts, report the
      card and attempt to the Owner.
    - `earlier-run-leased`: wait for the lease to end, or report a stale lease.
+   - A dispatch rejection whose cause has cleared: use `studio-op reoffer
+     <card> [--project <project>]`. It clears the recorded refusal so Studio
+     can offer the card again and prints the cleared reason or `no rejection`.
    - `capability` or `quota`: `studio-op capacity`, then `studio-op routing`;
      host and model admission stay with the Owner.
    - `project-limit` or `slot`: the listed running cards hold the slots; wait.
@@ -409,6 +460,50 @@ resets, while Codex keeps its quota. Running cards are never re-routed.
    `studio-op routing changes --project <project>`, then
    `studio-op routing undo <sr-id> --project <project>`, newest first.
 
+## Triage and throughput
+
+- Prove each claiming host accepts the model before changing a step route.
+  A successful route write only records the configuration. Check host
+  acceptance or an exit-zero step with the requested
+  `report.commands[].model` in the settlement. Use `studio-op routing
+  set-step`, read the canary receipt before extending the change, then check
+  the Task Server log for `review-claim-unclaimable` after about ten minutes.
+  For a stranded card, repair the route and submit the same delivery in a
+  fresh round (AGT-4499).
+- Use a round quoting the aspect report to repair a failed delivery.
+  `POST /api/tasks/{key}/code-review` produces a local ad-hoc verdict,
+  starts no remote attempt, and is cancelled with the request.
+- Wait for an active review decision to finish applying before sending a fix
+  round or moving the card. Check the decision and `waitingForEngineDecision`
+  first because an overlapping round can still contend with the disposition
+  of the old delivery. Stale applications have recovery paths (AGT-3281,
+  AGT-4700, AGT-4701).
+- Check `studio-op triage` before moving or continuing an Auto Review card.
+  Wait for the batch to publish or release it. Moving a member out can
+  abandon the batch and a new delivery can supersede its gate. Use a short
+  continue to produce a fresh delivery after release, since a lane move alone
+  does not create a review attempt or batch admission (AGT-3609, AGT-3612).
+- Inspect a stuck delivery's diff against the integration branch, excluding
+  `results/` and `logs/`, before choosing recovery. Verify empty diffs as
+  superseded. Treat widespread diffs as a divergence signal (operator example
+  from 26.07.2026: 15 or more folders) and confirm before archiving. Recover
+  concentrated work card by card with the usual Git approval.
+- Keep the watcher read-only for service restarts. Read the stall's `cause`
+  and restart only for a confirmed claim outage at an idle integration point,
+  since restarting can strand waiting deliveries (AGT-4693, AGT-4573).
+- Free blocked dependency heads before offering more implementation work.
+  Check `studio-op deps ready` because an escalated head holds the chain. Use
+  read-only audits or `results/` prototypes while review and integration are
+  saturated (measured 26 and 27.11.2026: 15 or more waiting cards, with
+  implementation work resuming when merges took under ten minutes).
+- Check claimable Ready work before pausing the operator session. Use
+  `studio-op ready`, `studio-op deps ready` and `studio-op why <card>` because
+  the Ready total includes work that cannot claim.
+- Read refused acceptances in Human Review before deploying. Open repair
+  cards for outstanding bugs and branch failures because a pre-existing
+  failure on the integration branch can still block the release gate
+  (AGT-3717, AGT-2786).
+
 ## Other routine operations
 
 - Continue a card: write the prompt to a file, then
@@ -416,6 +511,14 @@ resets, while Codex keeps its quota. Running cards are never re-routed.
   Modes: `--mode continue|steer|extend`.
 - Lane moves: `studio-op move <card> <lane>`; requeue lanes refuse members
   under isolation.
+- Ready order: `studio-op top <card>...` promotes Backlog cards and puts the
+  named cards first in Ready. It exits 6 if a card is outside Backlog or Ready,
+  has a live run lease, or has pending completion. Use `--force` only for an
+  intentional override of those checks.
+- Auto Review: `studio-op why <card>` shows the review runner and start time,
+  flags reviews older than 60 minutes, and reports integration position or
+  activity, the last merge failure, and a conflict owner card and its lane
+  when available.
 - Hold a card out of dispatch: `studio-op park <card> --reason "<why>"`, then
   `studio-op unpark <card>`. Do not move a card to Backlog to hold it: the
   park keeps its lane and Ready position and never touches a live attempt. A

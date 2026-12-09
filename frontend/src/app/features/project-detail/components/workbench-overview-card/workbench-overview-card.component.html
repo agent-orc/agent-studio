@@ -24,6 +24,15 @@
       <app-status-indicator class="workbench-overview__status" [attr.data-status]="item().workbench.status"
                             [tone]="statusTone()" [label]="statusLabel()" [compact]="true"
                             [testId]="'workbench-overview-status-' + item().projectName + '-' + item().workbench.id" />
+      @if (checkDetail(); as detail) {
+        <app-status-indicator class="workbench-overview__check" tone="warning" label="check" [compact]="true"
+                              [detail]="detail"
+                              [testId]="'workbench-overview-check-' + item().projectName + '-' + item().workbench.id" />
+      }
+      @if (item().workbench.ownerTitle; as owner) {
+        <span class="workbench-overview__owner"
+              [attr.data-testid]="'workbench-overview-owner-' + item().projectName + '-' + item().workbench.id">Owner: {{ owner }}</span>
+      }
       @if (productState(); as state) {
         <sui-product-state-badge [value]="state" [compact]="true"
                                  [testId]="'workbench-overview-product-state-' + item().projectName + '-' + item().workbench.id" />
@@ -44,8 +53,11 @@
                                 [testId]="'workbench-overview-ready-' + item().projectName + '-' + item().workbench.id" />
         }
         <time [attr.datetime]="item().workbench.updatedAtUtc">{{ updatedLabel() }}</time>
-        @if (mode() === 'decision') {
+        @if (mode() === 'decision' || item().workbench.decisionEntries) {
           <span class="workbench-overview__open-count">{{ openDecisionCount() }} open</span>
+        }
+        @if (item().workbench.decisionEntries) {
+          <span class="workbench-overview__open-count">{{ item().workbench.assumedDecisionCount ?? 0 }} assumed</span>
         }
       }
     </div>

@@ -176,7 +176,6 @@ public sealed class IntegrationAgentRoundService
     public const string AttributionAmbiguousReason = "delivery-attribution-ambiguous";
     /// <summary>Written when a card's automatic conflict rounds are spent and its delivery is quarantined.</summary>
     public const string QuarantineFileName = IntegrationConflictOwnership.QuarantineFile;
-    private static readonly object RepairGate = new();
 
     private readonly TaskScannerService _scanner;
     private readonly ProjectSettingsService? _settings;
@@ -236,6 +235,9 @@ public sealed class IntegrationAgentRoundService
 
         if (result.Outcome is not (MergeIntoIntegrationOutcome.AgentRoundRequired or MergeIntoIntegrationOutcome.Conflict))
             return Task.FromResult(Failed("The integration result does not require an agent continuation."));
+
+        if (IntegrationConflictRecovery.HasActiveConflictRound(job, _timeline))
+            return Task.FromResult(Failed(IntegrationConflictOwnership.ActiveSourceRecoveryReason(job)));
 
         // Superseding a delivery clears its review subject. A stale call after
         // the Ready handoff must not turn that expected cleanup into a new conflict.
@@ -330,16 +332,29 @@ public sealed class IntegrationAgentRoundService
             // they cannot create an unlimited chain of repair cards.
             try
             {
-                var repair = EnsureRepair(job, subject, request, result, conflictedFiles, involvedCards, context);
+                using var lane = _states.TryAcquireLaneMutation(job.WatchPath);
+                if (lane is null)
+                    return Task.FromResult(Failed("The source card is moving. Retry integration repair creation."));
+                var current = _states.FindJobForLaneMutation(job.Id, job.WatchPath);
+                if (current is not null)
+                    current = _scanner.ScanJobFolder(current.FolderPath,
+                        new WatchPathEntry { Name = current.ProjectName, Path = current.WatchPath },
+                        current.State, bypassMemo: true);
+                if (current is not null && IntegrationConflictRecovery.HasActiveConflictRound(current, _timeline))
+                    return Task.FromResult(Failed(IntegrationConflictOwnership.ActiveSourceRecoveryReason(current)));
+                if (current?.State != TaskStates.AutoReview || current.RecordedLaneEntryAt != job.RecordedLaneEntryAt
+                    || ReviewSubjectStore.Read(current.FolderPath) != subject)
+                    return Task.FromResult(Failed("The reviewed delivery changed before its integration repair could be created."));
+                var repair = EnsureRepair(current, subject, request, result, conflictedFiles, involvedCards, context);
                 reason += $" Delivery quarantined; repair: {repair}.";
+                RecordFailure(current.FolderPath, request, result, reason, epoch, subject, budget,
+                    conflictedFiles, involvedCards);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
                 _logger.LogError(ex, "Integration conflict repair could not be persisted for {JobId}", job.Id);
                 return Task.FromResult(Failed("The exhausted delivery is retained, but its repair handoff could not be persisted; retry repair creation."));
             }
-            RecordFailure(job.FolderPath, request, result, reason, epoch, subject, budget,
-                conflictedFiles, involvedCards);
             return Task.FromResult(Failed(
                 reason,
                 budgetUsed: Math.Min(budget.Used, _maximumRecoveryRounds),
@@ -480,64 +495,61 @@ public sealed class IntegrationAgentRoundService
         RemoteDeliveryIntegrationRequest request, MergeIntoIntegrationResult result,
         IReadOnlyList<string> files, IReadOnlyList<string> cards, IntegrationConflictContext? context)
     {
-        lock (RepairGate)
+        var source = IntegrationConflictOwnership.SourceFor(job, request.IntegrationBranch);
+        var repairRequest = new AgentStudio.Shared.CreateTaskRequest
         {
-            var source = IntegrationConflictOwnership.SourceFor(job, request.IntegrationBranch);
-            var repairRequest = new AgentStudio.Shared.CreateTaskRequest
-            {
-                WatchPath = job.WatchPath,
-                Title = $"Repair integration delivery for {job.Key ?? job.Id}",
-                PromptMarkdown = BuildPrompt(job, subject, request, result, files, cards, context)
-                    + "\n\nRepair the quarantined delivery's integration conflict. Preserve the source task's intended behavior.\n\n"
-                    + (File.Exists(Path.Combine(job.FolderPath, "prompt.md"))
-                        ? File.ReadAllText(Path.Combine(job.FolderPath, "prompt.md")) : job.Title),
-                TargetState = TaskStates.Backlog,
-                CreationSource = source,
-                Agent = job.Agent,
-                CliType = job.CliType,
-                Model = job.Model,
-                ThinkingLevel = "medium",
-                TaskType = TaskTypes.Bug,
-                Order = 0,
-                CreatedBy = TimelineActors.System,
-            };
-            // Creating a flat-store card in a lane-folder workspace would hide
-            // every legacy card from discovery. Migration is explicitly owned
-            // by the storage boundary, never an integration-recovery side effect.
-            if (!TaskStorageLayout.EnumerateJobDirs(job.WatchPath).Any())
-            {
-                WriteQuarantine(job, subject, request, result, files, null, source, repairRequest);
-                return "deferred creation request; explicit storage migration is required";
-            }
-            var repair = _scanner.ScanAutomationJobsWithArchive(job.WatchPath)
-                .FirstOrDefault(card => card.CreationSource == source);
-            if (repair is null)
-            {
-                var id = _mutations.CreateJob(repairRequest)
-                    ?? throw new InvalidOperationException("The integration repair card could not be created.");
-                repair = _scanner.FindJob(id, job.WatchPath)
-                    ?? throw new InvalidOperationException("The integration repair card could not be read back.");
-            }
-
-            // Only a newly created Backlog card has no existing human hold or
-            // live attempt. Replays never reopen, repin or move a settled repair.
-            WriteQuarantine(job, subject, request, result, files, repair.Id, source, null);
-            if (repair.Id != job.Id)
-                IntegrationConflictOwnership.LinkRepair(repair, job);
-            if (repair.State == TaskStates.Backlog)
-            {
-                if (!ContinuationBaseStore.Save(repair.FolderPath, new ContinuationBaseRecord(
-                        subject.ImmutableResultRef ?? subject.ResultRef!, subject.ResultSha,
-                        AgentStudio.TaskServer.Contracts.ContinuationBaseReasons.ContinueRoundResult,
-                        subject.RunAttemptId, DateTime.UtcNow, RetainUntilIntegrated: true)))
-                    throw new IOException("The integration repair base could not be pinned.");
-                if (_states.PromoteToReadyTop(repair.Id, repair.WatchPath,
-                        expectedSourceState: TaskStates.Backlog) <= 0)
-                    throw new InvalidOperationException("The integration repair could not be queued.");
-            }
-
-            return repair.Key ?? repair.Id;
+            WatchPath = job.WatchPath,
+            Title = $"Repair integration delivery for {job.Key ?? job.Id}",
+            PromptMarkdown = BuildPrompt(job, subject, request, result, files, cards, context)
+                + "\n\nRepair the quarantined delivery's integration conflict. Preserve the source task's intended behavior.\n\n"
+                + (File.Exists(Path.Combine(job.FolderPath, "prompt.md"))
+                    ? File.ReadAllText(Path.Combine(job.FolderPath, "prompt.md")) : job.Title),
+            TargetState = TaskStates.Backlog,
+            CreationSource = source,
+            Agent = job.Agent,
+            CliType = job.CliType,
+            Model = job.Model,
+            ThinkingLevel = "medium",
+            TaskType = TaskTypes.Bug,
+            Order = 0,
+            CreatedBy = TimelineActors.System,
+        };
+        // Creating a flat-store card in a lane-folder workspace would hide
+        // every legacy card from discovery. Migration is explicitly owned
+        // by the storage boundary, never an integration-recovery side effect.
+        if (!TaskStorageLayout.EnumerateJobDirs(job.WatchPath).Any())
+        {
+            WriteQuarantine(job, subject, request, result, files, null, source, repairRequest);
+            return "deferred creation request; explicit storage migration is required";
         }
+        var repair = _scanner.ScanAutomationJobsWithArchive(job.WatchPath)
+            .FirstOrDefault(card => card.CreationSource == source);
+        if (repair is null)
+        {
+            var id = _mutations.CreateJob(repairRequest)
+                ?? throw new InvalidOperationException("The integration repair card could not be created.");
+            repair = _scanner.FindJob(id, job.WatchPath)
+                ?? throw new InvalidOperationException("The integration repair card could not be read back.");
+        }
+
+        // Only a newly created Backlog card has no existing human hold or
+        // live attempt. Replays never reopen, repin or move a settled repair.
+        WriteQuarantine(job, subject, request, result, files, repair.Id, source, null);
+        if (repair.Id != job.Id)
+            IntegrationConflictOwnership.LinkRepair(repair, job);
+        if (repair.State == TaskStates.Backlog)
+        {
+            if (!ContinuationBaseStore.Save(repair.FolderPath, new ContinuationBaseRecord(
+                    subject.ImmutableResultRef ?? subject.ResultRef!, subject.ResultSha,
+                    AgentStudio.TaskServer.Contracts.ContinuationBaseReasons.ContinueRoundResult,
+                    subject.RunAttemptId, DateTime.UtcNow, RetainUntilIntegrated: true)))
+                throw new IOException("The integration repair base could not be pinned.");
+            if (_states.PromoteToReadyTop(repair.Id, repair.WatchPath,
+                    expectedSourceState: TaskStates.Backlog) <= 0)
+                throw new InvalidOperationException("The integration repair could not be queued.");
+        }
+
+        return repair.Key ?? repair.Id;
     }
 
     private static void WriteQuarantine(TaskInfo job, ReviewSubjectRecord subject,
