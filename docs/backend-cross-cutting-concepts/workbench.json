@@ -1,0 +1,252 @@
+{
+  "schemaVersion": 1,
+  "id": "backend-cross-cutting-concepts",
+  "title": "Six cross-cutting concepts need one backend home each",
+  "summary": "Give hosts, credentials, quota, usage and tokens, watchers, and atomic file writes one home each. Move the reusable code behind typed interfaces and keep route authorization, process control and durable records with the authorities that already own them.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "updatedAt": "2026-12-09T01:21:09Z",
+  "pattern": "concept",
+  "sourceTaskKeys": [
+    "AGT-4866"
+  ],
+  "implementationTasks": [
+    {
+      "id": "write-core",
+      "title": "Extract the atomic file publication primitive",
+      "summary": "Move the existing sibling-temp and publication logic behind a Persistence primitive. The atomic writer already defines crash and visibility guarantees that other writers must be able to preserve. Keep the JSON façade and current callers stable in this slice. Later cards adopt the primitive for audited stores.",
+      "promptMarkdown": "## Goal\n\nExtract the primitive behind IAtomicJsonFileWriter in Persistence.\n\n## Why\n\nAGT-4866 remeasured finding D5 on 9 December 2026 at develop a38f9625cd. The atomic writer already defines crash and visibility guarantees that other writers must be able to preserve. The current ownership and repository entrypoint are recorded at docs/backend-cross-cutting-concepts/index.html.\n\n## Do\n\n1. Use the AGT-4866 Dossier recommendation as the working decision unless a recorded owner decision selects another option, then report which option was implemented. Resolve source paths by type name on current develop after applicable AGT-4847 through AGT-4852 moves. Use AGENTS.md and its verification wrapper.\n2. Extract the sibling-temp write, publication and cleanup mechanics from AtomicJsonFileWriter into an internal Persistence primitive. Keep Write, streaming WriteJson<T>, ReplaceExisting and WithLastGoodBackup source compatible. Keep explicit create-parent and no-parent-creation behavior.\n3. Represent replace and no-clobber publication separately. Preserve retry, file flush, supported directory flush and the DirectoryDurabilityException recovery contract. Leave the existing last-good validation and recovery with the JSON façade.\n4. Add focused fault-injection parity where existing tests lack a case, including a failed swap, no-clobber competition, and an ambiguous post-rename failure.\n\n## Not in this card\n\nLeave store call sites, pinned paths, secret stores, multi-file protocols and JSONL appends in place. The card to be created titled Adopt atomic publication in operational stores migrates the declared replacement cohort.\n\n## Acceptance\n\n- AtomicJsonFileWriterTests pass, and added cases show a missing parent stays missing, a losing create-only writer leaves the winner unchanged, and an after-rename durability failure remains distinguishable from failure to publish.\n- Build passes with existing test doubles and opt-in backup behavior.",
+      "dependsOn": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Extract the primitive behind IAtomicJsonFileWriter in Persistence.",
+        "criteria": [
+          "AtomicJsonFileWriterTests pass, and added cases show a missing parent stays missing, a losing create-only writer leaves the winner unchanged, and an after-rename durability failure remains distinguishable from failure to publish.",
+          "Build passes with existing test doubles and opt-in backup behavior."
+        ]
+      }
+    },
+    {
+      "id": "host-clients",
+      "title": "Consolidate client and host facts",
+      "summary": "Move the client identity and host telemetry implementation into Hosts. These components share host facts with admission, management and credential inventory. Keep request identity and enrollment rules at their existing authority boundaries. The next slice adds the link and deploy observations.",
+      "promptMarkdown": "## Goal\n\nMove the seven Clients files and introduce narrow host fact reads.\n\n## Why\n\nAGT-4866 remeasured finding D5 on 9 December 2026 at develop a38f9625cd. These components share host facts with admission, management and credential inventory. The current ownership and repository entrypoint are recorded at docs/backend-cross-cutting-concepts/index.html.\n\n## Do\n\n1. Use the AGT-4866 Dossier recommendation as the working decision unless a recorded owner decision selects another option, then report which option was implemented. Resolve source paths by type name on current develop after applicable AGT-4847 through AGT-4852 moves. Use AGENTS.md and its verification wrapper.\n2. Move AmbientClient, ApiHostDiskService, ClientDeletionPolicy, ClientEndpoints, ClientIdentityMiddleware, ClientIdentityStore and HostTelemetryStore to backend/Features/Hosts/Clients. Update composition, namespaces and typed callers.\n3. Expose small read interfaces around published host/client records and telemetry for external readers. Keep writer methods at the authenticated ingress, and preserve deferred last-seen flush and telemetry append/compaction locks and layouts.\n4. Keep existing public routes, identity resolution and credential-free fact projection. Preserve current identifiers and each explicit identity binding.\n\n## Not in this card\n\nAccessSecurityStore keeps authority over enrollment, token validation and grants. The card to be created titled Bring links and deploy reachability into Hosts handles the other two sources.\n\n## Acceptance\n\n- ClientIdentityTests, ClientIdentityMiddlewareTests, ClientIdentityEndpointsTests, ClientDeletionEndpointsTests, HostTelemetryStoreTests and HostDiskPressureTests pass.\n- Registered middleware, telemetry ingest and disk/admission reads resolve from Hosts through the existing routes and singletons.",
+      "dependsOn": [
+        "write-core"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Move the seven Clients files and introduce narrow host fact reads.",
+        "criteria": [
+          "ClientIdentityTests, ClientIdentityMiddlewareTests, ClientIdentityEndpointsTests, ClientDeletionEndpointsTests, HostTelemetryStoreTests and HostDiskPressureTests pass.",
+          "Registered middleware, telemetry ingest and disk/admission reads resolve from Hosts through the existing routes and singletons."
+        ]
+      }
+    },
+    {
+      "id": "host-links",
+      "title": "Bring links and deploy reachability into Hosts",
+      "summary": "Move configured runner links and deploy-host reachability into Hosts. They report different kinds of liveness and have separate sources of authority. Preserve the SSH lifecycle and deploy contact contracts. The credential inventory migration will consume the published host facts.",
+      "promptMarkdown": "## Goal\n\nMove LinkSupervisor and RunHostDirectory behind separate read and contact ports.\n\n## Why\n\nAGT-4866 remeasured finding D5 on 9 December 2026 at develop a38f9625cd. They report different kinds of liveness and have separate sources of authority. The current ownership and repository entrypoint are recorded at docs/backend-cross-cutting-concepts/index.html.\n\n## Do\n\n1. Use the AGT-4866 Dossier recommendation as the working decision unless a recorded owner decision selects another option, then report which option was implemented. Resolve source paths by type name on current develop after applicable AGT-4847 through AGT-4852 moves. Use AGENTS.md and its verification wrapper.\n2. Move LinkSupervisor, RunnerLinkPolicy, its process launcher, options, status DTO and audit to Hosts/Links. Keep snapshot reads separate from reconnect, pause and resume effects. Preserve subprocess and SSH guardrails.\n3. Move RunHostDirectory, RunHostStates and RunHostStatus to Hosts/RunHosts. Keep the two-minute contact window, not-enrolled and no-contact states and the existing deploy-credential gate. Put Attach-style environment assembly beside ProjectEnvironmentService.\n4. Update ManagementEndpoints, StructureSnapshotService, ProjectOperatorDashboardEndpoints and composition. Use existing identifiers and bindings only.\n\n## Not in this card\n\nKeep Deploy scheduling and AccessSecurityStore custody unchanged. The card to be created titled Move secret custody and credential inventory under Credentials consumes the host read ports.\n\n## Acceptance\n\n- RunHostDirectoryTests and existing deploy endpoint cases pass, including authenticated claim/report/poll behavior and the same environment DTO and status strings.\n- The management GET and authorized reconnect/pause/resume routes exercise the same singleton. Structure uses the same link snapshot and a tick/reconnect test shows the moved worker retains its command policy.",
+      "dependsOn": [
+        "host-clients"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Move LinkSupervisor and RunHostDirectory behind separate read and contact ports.",
+        "criteria": [
+          "RunHostDirectoryTests and existing deploy endpoint cases pass, including authenticated claim/report/poll behavior and the same environment DTO and status strings.",
+          "The management GET and authorized reconnect/pause/resume routes exercise the same singleton. Structure uses the same link snapshot and a tick/reconnect test shows the moved worker retains its command policy."
+        ]
+      }
+    },
+    {
+      "id": "credential-inventory",
+      "title": "Move secret custody and credential inventory under Credentials",
+      "summary": "Give secret custody and inventory separate contracts under Credentials. The inventory spans App credentials, host logins, service identities and stores in both installation modes. Preserve metadata-only responses, warning persistence and existing protections. A later slice relocates connector and provider renewal adapters.",
+      "promptMarkdown": "## Goal\n\nMove Secrets and the generic inventory and lifecycle while keeping GitHub custody independent.\n\n## Why\n\nAGT-4866 remeasured finding D5 on 9 December 2026 at develop a38f9625cd. The inventory spans App credentials, host logins, service identities and stores in both installation modes. The current ownership and repository entrypoint are recorded at docs/backend-cross-cutting-concepts/index.html.\n\n## Do\n\n1. Use the AGT-4866 Dossier recommendation as the working decision unless a recorded owner decision selects another option, then report which option was implemented. Resolve source paths by type name on current develop after applicable AGT-4847 through AGT-4852 moves. Use AGENTS.md and its verification wrapper.\n2. Move backend/Features/Secrets as Credentials/Secrets and retain ISecretProvider, the backing stores, access/version policy, workload bindings and secret endpoint permissions.\n3. Move CredentialInventoryService, CredentialInventoryEndpoints, LocalCredentialInventory and CredentialLifecycleMonitor with its notifier and hosted worker into Credentials/Inventory. Expose a metadata-only inventory read port. Let the GitHub App supply coverage, operation manifest and receipt metadata through its own typed contribution, keeping GitHub-specific receipts and their handler behavior intact.\n4. Update composition, SecurityPostureService and existing host/App callers. Preserve local-only and connected sources, deduplication, Owner/no-store behavior, and threshold receipts.\n\n## Not in this card\n\nKeep GitHub App key/token issuance and Git routing in GitHubApp. Do not add Connector metadata. The next card to be created is Move Connector and provider credential adapters.\n\n## Acceptance\n\n- BuiltInSecretStoreTests, ExternalSecretStoreTests, SecretProviderTests, LocalCredentialInventoryTests, CredentialInventoryEndpointTests and CredentialLifecycleMonitorTests pass.\n- Endpoint fixtures exercise both installation modes, deny non-Owners and confirm value, hash and prefix are absent from returned inventory and warnings.",
+      "dependsOn": [
+        "host-links"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Move Secrets and the generic inventory and lifecycle while keeping GitHub custody independent.",
+        "criteria": [
+          "BuiltInSecretStoreTests, ExternalSecretStoreTests, SecretProviderTests, LocalCredentialInventoryTests, CredentialInventoryEndpointTests and CredentialLifecycleMonitorTests pass.",
+          "Endpoint fixtures exercise both installation modes, deny non-Owners and confirm value, hash and prefix are absent from returned inventory and warnings."
+        ]
+      }
+    },
+    {
+      "id": "credential-adapters",
+      "title": "Move Connector and provider credential adapters",
+      "summary": "Place host credential adapters under Credentials with purpose-specific ports. Connector rotation and provider renewal have different custody, fencing and retry semantics. Keep transport and route authority at the existing callers. Quota work follows after these shared registrations are updated.",
+      "promptMarkdown": "## Goal\n\nMove the Connector loader and cache, provider SSH provisioning, renewal and shared sign-in code.\n\n## Why\n\nAGT-4866 remeasured finding D5 on 9 December 2026 at develop a38f9625cd. Connector rotation and provider renewal have different custody, fencing and retry semantics. The current ownership and repository entrypoint are recorded at docs/backend-cross-cutting-concepts/index.html.\n\n## Do\n\n1. Use the AGT-4866 Dossier recommendation as the working decision unless a recorded owner decision selects another option, then report which option was implemented. Resolve source paths by type name on current develop after applicable AGT-4847 through AGT-4852 moves. Use AGENTS.md and its verification wrapper.\n2. Move ConnectorCredential.cs and its source/provider/rotation state to Credentials/Connector. Keep attach, upstream request policy and sessions in Connector; verify re-attach still observes an atomic credential/revision pair.\n3. Move ProviderAuthProvisioning, ProviderRenewalJournal, ProviderSignInPendingFinalizer, CodexSignIn, ClaudeSignIn, ProviderSignInFlow, ProviderSignInSshTransport and ProviderSignInScriptFragments into Credentials/ProviderAuth. Keep scoped provisioner and renewal interfaces, binding lock, generation fence and pending-receipt recovery intact.\n4. Update ConnectorHost, ConnectorUpstream, ManagementEndpoints and service registration. Keep the Task Server renewal authority and preserve redaction, refusal and secret input boundaries.\n\n## Not in this card\n\nKeep fleet rejection aggregation with Management, IAM with Security, and GitHub App custody with GitHubApp. The next card to be created is Move provider quota evidence under Quota.\n\n## Acceptance\n\n- ProviderAuthProvisioningTests and ProviderRenewalJournalTests pass. Connector attach/rotation tests verify rejection invalidates the cache and a changed revision triggers a new handshake.\n- Check that provider material remains restricted to its existing process/input boundary and that renewal records and error payloads retain only metadata.",
+      "dependsOn": [
+        "credential-inventory"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Move the Connector loader and cache, provider SSH provisioning, renewal and shared sign-in code.",
+        "criteria": [
+          "ProviderAuthProvisioningTests and ProviderRenewalJournalTests pass. Connector attach/rotation tests verify rejection invalidates the cache and a changed revision triggers a new handshake.",
+          "Check that provider material remains restricted to its existing process/input boundary and that renewal records and error payloads retain only metadata."
+        ]
+      }
+    },
+    {
+      "id": "quota-evidence",
+      "title": "Move provider quota evidence under Quota",
+      "summary": "Give provider evidence and workspace budget separate subareas in Quota. The probe path reports account windows and the workspace path budgets attributable usage. Preserve both authority models and persistence formats. The next slice updates admission and operator changes.",
+      "promptMarkdown": "## Goal\n\nMove provider signal, cache and history ownership and define typed evidence reads.\n\n## Why\n\nAGT-4866 remeasured finding D5 on 9 December 2026 at develop a38f9625cd. The probe path reports account windows and the workspace path budgets attributable usage. The current ownership and repository entrypoint are recorded at docs/backend-cross-cutting-concepts/index.html.\n\n## Do\n\n1. Use the AGT-4866 Dossier recommendation as the working decision unless a recorded owner decision selects another option, then report which option was implemented. Resolve source paths by type name on current develop after applicable AGT-4847 through AGT-4852 moves. Use AGENTS.md and its verification wrapper.\n2. Place WorkspaceQuotaService, WorkspaceQuotaPolicy and WorkspaceQuotaEndpoints under Quota/Workspace. Expose scoped budget admission and reads from current methods and keep the usage/environments interactions intact.\n3. Move IQuotaProbe, QuotaService, QuotaCacheStore, QuotaHistoryStore, QuotaHistoryReport, QuotaForecastPolicy, QuotaPlausibilityGate, QuotaWindowProjection and DemoQuotaSnapshots under Quota/Provider. Keep concrete terminal adapters ClaudeQuotaProbe, CodexQuotaProbe, AntigravityQuotaProbe and QuotaProbeBase under CLI probe adapters. Keep version monitor and tracker under CLI version support.\n4. Route CliEndpoints, ScopedQuotaProjection, HostQuotaSyncService, usage and selection readers to typed quota evidence and read ports. Preserve source, provenance, scope, refresh/TTL, stale and implausibility semantics.\n\n## Not in this card\n\nRetain Task Server host/quota coordination, files and public endpoints. The card to be created titled Separate quota controls from model routing handles admission, the ledger and operator workflow.\n\n## Acceptance\n\n- WorkspaceQuotaServiceTests, WorkspaceQuotaRunnerLaunchTests, HostQuotaIngestionTests, QuotaHistoryEndpointTests, QuotaServiceSuspiciousSnapshotTests and ScopedQuotaProjectionTests pass.\n- Both probe adapters and host-reading ingress reach the original singleton, with persisted history and previous budget files still readable.",
+      "dependsOn": [
+        "credential-adapters"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Move provider signal, cache and history ownership and define typed evidence reads.",
+        "criteria": [
+          "WorkspaceQuotaServiceTests, WorkspaceQuotaRunnerLaunchTests, HostQuotaIngestionTests, QuotaHistoryEndpointTests, QuotaServiceSuspiciousSnapshotTests and ScopedQuotaProjectionTests pass.",
+          "Both probe adapters and host-reading ingress reach the original singleton, with persisted history and previous budget files still readable."
+        ]
+      }
+    },
+    {
+      "id": "quota-controls",
+      "title": "Separate quota controls from model routing",
+      "summary": "Move quota admission inputs and the quota-change transaction under Quota. The routing owner continues to combine these inputs with model and workload rules. The Owner acknowledgement and restore path keeps its existing authority and durable policy store. Usage reads continue through the quota evidence port.",
+      "promptMarkdown": "## Goal\n\nMove quota-specific admission and changes while locating route policy under Selection.\n\n## Why\n\nAGT-4866 remeasured finding D5 on 9 December 2026 at develop a38f9625cd. The routing owner continues to combine these inputs with model and workload rules. The current ownership and repository entrypoint are recorded at docs/backend-cross-cutting-concepts/index.html.\n\n## Do\n\n1. Use the AGT-4866 Dossier recommendation as the working decision unless a recorded owner decision selects another option, then report which option was implemented. Resolve source paths by type name on current develop after applicable AGT-4847 through AGT-4852 moves. Use AGENTS.md and its verification wrapper.\n2. Move CliQuotaCapsService, CliQuotaWaitPolicyService, QuotaAdmissionPlanner and QuotaFallbackMarker under Quota/Provider. Keep QuotaAdmissionService as the compatibility adapter and QuotaAdmissionRecorder as the ledger/timeline adapter under Cli/Selection. Preserve the IModelSelectionService delegate for legacy admission callers. Keep model prices and equivalence in their existing authority.\n3. Place CliQuotaFallbackService, CliFallbackPreferenceService, ModelEquivalenceCatalog, ModelSelectionEffectiveService and ModelSelectionLedger with Cli/Selection and keep their keys and files stable. Keep selection request/refusal precedence and quota wait markers.\n4. Move QuotaChangeAdapter, change models, IQuotaChangeEvidence and IQuotaChangePolicyStore under Quota/Provider/Changes. Keep QuotaChangeEndpoints and Owner route authority with Operator, keep ModelSelectionPolicyStore and its single transaction, and continue to call AiOperatorDecisionGateway for exact-change decisions.\n\n## Not in this card\n\nLeave workspace overrides, provider/account semantics and product-wide naming unchanged. The next card to be created is Move ambient and prompt render metering into Tokens.\n\n## Acceptance\n\n- QuotaChangeAdapterTests, QuotaFallbackCrossPathTests, QuotaAdmissionPlannerTests, QuotaAdmissionEventEmissionTests and ModelSelectionBoundaryTests pass.\n- Acknowledge, replay, stale/revision refusal and restore preserve status, receipts and serialized quotaChanges. Run both orchestration decision boundary test classes.",
+      "dependsOn": [
+        "quota-evidence"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Move quota-specific admission and changes while locating route policy under Selection.",
+        "criteria": [
+          "QuotaChangeAdapterTests, QuotaFallbackCrossPathTests, QuotaAdmissionPlannerTests, QuotaAdmissionEventEmissionTests and ModelSelectionBoundaryTests pass.",
+          "Acknowledge, replay, stale/revision refusal and restore preserve status, receipts and serialized quotaChanges. Run both orchestration decision boundary test classes."
+        ]
+      }
+    },
+    {
+      "id": "usage-local",
+      "title": "Move ambient and prompt render metering into Tokens",
+      "summary": "Put ambient call accounting and prompt render telemetry under Tokens. Their separate JSONL sources carry different facts and serve different readers. Preserve existing record units, failure behavior and pricing semantics. The next slice moves the Model Calls report source.",
+      "promptMarkdown": "## Goal\n\nMove AdHocUsageRecorder and PromptCallTelemetryService under typed Tokens subareas.\n\n## Why\n\nAGT-4866 remeasured finding D5 on 9 December 2026 at develop a38f9625cd. Their separate JSONL sources carry different facts and serve different readers. The current ownership and repository entrypoint are recorded at docs/backend-cross-cutting-concepts/index.html.\n\n## Do\n\n1. Use the AGT-4866 Dossier recommendation as the working decision unless a recorded owner decision selects another option, then report which option was implemented. Resolve source paths by type name on current develop after applicable AGT-4847 through AGT-4852 moves. Use AGENTS.md and its verification wrapper.\n2. Move AdHocUsageRecorder, AdHocUsageRecord, AdHocUsageSources and AdHocUsageEndpoints to Tokens/AdHoc. Keep AdHocClaudeInvoker with execution. Route recording, endpoint reads and bus attribution through the moved types. Keep TaskTextGeneration in Prompts and update its fallback metering reference.\n3. Move PromptCallTelemetryService, PromptCallContext, PromptCallRecord and analytics DTOs to Tokens/PromptCalls. Pass prompt names/current versions from PromptAdminService and accept render records from RuntimePromptService through a typed recording/analytics port.\n4. Preserve adhoc-usage.jsonl, prompt-calls.jsonl, path overrides, best-effort writes, malformed-line handling, chat mirroring exclusion and dated ITokenPricing usage. Keep estimated prompt inputs outside provider response totals.\n\n## Not in this card\n\nPreserve the Task Server model-call ledger and Magazine scheduling. The card to be created titled Extract the Model Calls report source owns the data read seam.\n\n## Acceptance\n\n- AdHocUsageTests, PromptCallTelemetryServiceTests and TokenUsageCharacterizationTests pass. Old fixture rows produce the same totals and unpriced/estimated classifications.\n- The ad-hoc HTTP routes, bus attribution and prompt admin analytics retain the same response and chat exclusions.",
+      "dependsOn": [
+        "quota-controls"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Move AdHocUsageRecorder and PromptCallTelemetryService under typed Tokens subareas.",
+        "criteria": [
+          "AdHocUsageTests, PromptCallTelemetryServiceTests and TokenUsageCharacterizationTests pass. Old fixture rows produce the same totals and unpriced/estimated classifications.",
+          "The ad-hoc HTTP routes, bus attribution and prompt admin analytics retain the same response and chat exclusions."
+        ]
+      }
+    },
+    {
+      "id": "usage-reports",
+      "title": "Extract the Model Calls report source",
+      "summary": "Give Tokens a typed reader for Model Calls report policy and snapshots. Magazine keeps the schedule, publication state and access-controlled revisions. The Task Server continues to own the response ledger. Current source retention and fault behavior continue to govern reads.",
+      "promptMarkdown": "## Goal\n\nMove report data acquisition and source validity into Tokens/ModelCalls.\n\n## Why\n\nAGT-4866 remeasured finding D5 on 9 December 2026 at develop a38f9625cd. Magazine keeps the schedule, publication state and access-controlled revisions. The current ownership and repository entrypoint are recorded at docs/backend-cross-cutting-concepts/index.html.\n\n## Do\n\n1. Use the AGT-4866 Dossier recommendation as the working decision unless a recorded owner decision selects another option, then report which option was implemented. Resolve source paths by type name on current develop after applicable AGT-4847 through AGT-4852 moves. Use AGENTS.md and its verification wrapper.\n2. Extract Task Server report policy, report-query, snapshot/coverage validation and retention checks from ModelCallUsageReports into a typed Tokens/ModelCalls source. Return source and retention status without ASP.NET IResult or Magazine types.\n3. Keep ModelCallUsageReports scheduling, time zones, article rendering, pinning of revisions and Magazine authorization/HTTP mapping with Magazine. Use the typed reader in both publish and read paths and preserve project/owner scope and retention refusal.\n4. Use the same TaskServerPlaneProxy ledger client configuration and deadlines. Keep ModelInvocationPublisher and the Task Server SQLite ledger at their existing boundaries. Retain the AGT-4839 CliHosting assembly as owner of ModelInvocationOutbox.\n\n## Not in this card\n\nKeep price interpretation, partial-known counters and older token summaries at their present grain. The next card to be created is Move Runner installation observers into Watcher.\n\n## Acceptance\n\n- ModelCallUsageReportTests and MagazineEndpointTests pass. Compare publish/read behavior for local dates, unavailable source, a partial source set, stored revision and expired source policy.\n- Source inspection shows a single typed acquisition path with no reference from Tokens to Magazine.",
+      "dependsOn": [
+        "usage-local"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Move report data acquisition and source validity into Tokens/ModelCalls.",
+        "criteria": [
+          "ModelCallUsageReportTests and MagazineEndpointTests pass. Compare publish/read behavior for local dates, unavailable source, a partial source set, stored revision and expired source policy.",
+          "Source inspection shows a single typed acquisition path with no reference from Tokens to Magazine."
+        ]
+      }
+    },
+    {
+      "id": "watcher-runner",
+      "title": "Move Runner installation observers into Watcher",
+      "summary": "Place Runner's installation-wide observation loops under Watcher. The process owner and delivery recovery still apply their current effects. Keep alarm contracts, authority gates and cadences stable. Pipeline sensing is the next move in this chain.",
+      "promptMarkdown": "## Goal\n\nRelocate four observe/report watchdogs and keep recovery and process watchers with their owners.\n\n## Why\n\nAGT-4866 remeasured finding D5 on 9 December 2026 at develop a38f9625cd. The process owner and delivery recovery still apply their current effects. The current ownership and repository entrypoint are recorded at docs/backend-cross-cutting-concepts/index.html.\n\n## Do\n\n1. Use the AGT-4866 Dossier recommendation as the working decision unless a recorded owner decision selects another option, then report which option was implemented. Resolve source paths by type name on current develop after applicable AGT-4847 through AGT-4852 moves. Use AGENTS.md and its verification wrapper.\n2. Move RemoteQueueStarvationWatchdog, AutoReviewQueueStagnationWatchdog, CompletionPendingWatchdog and HostReleaseDriftWatchdog with their observation DTOs/classifiers under Watcher. Keep route mapping and configuration compatibility. Use typed snapshot reads or signal publications at current caller boundaries.\n3. Rewire Program, AdaptiveReviewParallelismPolicy, CodingYieldPolicy, existing endpoints, Management and StructureSnapshotService. Preserve first-publication waits, intervals, threshold/identity semantics, snapshots, feed events, and attempt-level completion deduplication.\n4. Keep AutoReviewStrandingWatchdog's recovery and apply path with delivery owners. Keep PhaseAwareWatchdog, shared Watchdog, CommandProgressWatchdog and DaemonIdleWatchdog with the process owners. Reuse existing decisions without copying transition rules.\n\n## Not in this card\n\nPreserve the AGT-4847 through AGT-4852 landed placement of authoritative review/delivery code. The card to be created titled Move pipeline health sensing into Watcher moves the pipeline signal path.\n\n## Acceptance\n\n- RemoteQueueStarvationPolicyTests, AutoReviewQueueStagnationWatchdogAttemptAuthorityTests, HostReleaseDriftWatchdogTests and AutoReviewStrandingPolicyTests and PendingCompletionRecoveryTests pass.\n- A replay or focused test verifies one overdue completion alert per attempt, no settle side effect, and one registered instance of each moved hosted observer per existing enabled profile.",
+      "dependsOn": [
+        "usage-reports"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Relocate four observe/report watchdogs and keep recovery and process watchers with their owners.",
+        "criteria": [
+          "RemoteQueueStarvationPolicyTests, AutoReviewQueueStagnationWatchdogAttemptAuthorityTests, HostReleaseDriftWatchdogTests and AutoReviewStrandingPolicyTests and PendingCompletionRecoveryTests pass.",
+          "A replay or focused test verifies one overdue completion alert per attempt, no settle side effect, and one registered instance of each moved hosted observer per existing enabled profile."
+        ]
+      }
+    },
+    {
+      "id": "watcher-pipeline",
+      "title": "Move pipeline health sensing into Watcher",
+      "summary": "Relocate the pipeline's visibility-only health sensor under Watcher. Pipeline still owns lifecycle facts, gate control and replay inputs. Existing alarm ports let callers preserve their timing and scope. Supervisor observation follows in the next slice.",
+      "promptMarkdown": "## Goal\n\nMove sensor/detector and read model while retaining pipeline fact and event ownership.\n\n## Why\n\nAGT-4866 remeasured finding D5 on 9 December 2026 at develop a38f9625cd. Pipeline still owns lifecycle facts, gate control and replay inputs. The current ownership and repository entrypoint are recorded at docs/backend-cross-cutting-concepts/index.html.\n\n## Do\n\n1. Use the AGT-4866 Dossier recommendation as the working decision unless a recorded owner decision selects another option, then report which option was implemented. Resolve source paths by type name on current develop after applicable AGT-4847 through AGT-4852 moves. Use AGENTS.md and its verification wrapper.\n2. Move PipelineHealthService and its ResultPushes partial and PipelineHealthDetector to Watcher/PipelineHealth. Keep producer-owned gate, upload and evidence facts available through existing compatible ports. Keep PipelineExecutionLog, result push journal and pipeline route mapping in Pipeline.\n3. Rebind IPipelineHealthSensor, IEvidenceFlushAlarm, IArtifactUploadAfterSettlementAlarm and the existing read/signal façades to one hosted service. Rewire BuildTestGateRunner, WorkspaceEvidenceWorker, ArtifactUploadAfterSettlementSensor and concrete snapshot readers.\n4. Keep thresholds, dedup, replay cutoffs, alerts, and registration guards. Keep batch running-flight recovery, lane changes and orchestration decisions with their current authorities.\n\n## Not in this card\n\nKeep watchdog process control, AGT-4839 shared gate-slot code, and Supervisor commands with their existing owners. The card to be created titled Move Supervisor observation into Watcher owns the remaining observation code.\n\n## Acceptance\n\n- PipelineHealthNightReplayTests and BatchGateRunningWatchdogTests pass. Record/replay fixtures retain the same alarm IDs, timing and snapshots.\n- The same producer hook runs once per event and alarm evaluation leaves pipeline/gate/lane mutation to its current owner.",
+      "dependsOn": [
+        "watcher-runner"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Move sensor/detector and read model while retaining pipeline fact and event ownership.",
+        "criteria": [
+          "PipelineHealthNightReplayTests and BatchGateRunningWatchdogTests pass. Record/replay fixtures retain the same alarm IDs, timing and snapshots.",
+          "The same producer hook runs once per event and alarm evaluation leaves pipeline/gate/lane mutation to its current owner."
+        ]
+      }
+    },
+    {
+      "id": "watcher-supervisor",
+      "title": "Move Supervisor observation into Watcher",
+      "summary": "Group Supervisor's fact collection and advisory analysis under Watcher. Advisory generation and scheduled operator actions have different inputs and authority. Keep existing fixtures, controls and startup guards. The final persistence slice can then adopt the common primitive at the landed observation store paths.",
+      "promptMarkdown": "## Goal\n\nRelocate Supervisor observation and advisory production without relocating intervention effects.\n\n## Why\n\nAGT-4866 remeasured finding D5 on 9 December 2026 at develop a38f9625cd. Advisory generation and scheduled operator actions have different inputs and authority. The current ownership and repository entrypoint are recorded at docs/backend-cross-cutting-concepts/index.html.\n\n## Do\n\n1. Use the AGT-4866 Dossier recommendation as the working decision unless a recorded owner decision selects another option, then report which option was implemented. Resolve source paths by type name on current develop after applicable AGT-4847 through AGT-4852 moves. Use AGENTS.md and its verification wrapper.\n2. Move ProjectObservationService, ObservationParsing, HardHealthChecks, HardHealthCheckHostedService, SoftReasoningHostedService and SoftReasoningParsing into Watcher/SupervisorObservation. Keep the advisory contract compatible and use typed reads/publications from existing callers.\n3. Keep MetaCycleRules and MetaCycleHostedService together with Supervisor action and preparation orchestration, auto-intervention, chat-note and prep flows. Keep SupervisorEndpoints and its existing contract.\n4. Preserve profile flags, intervals, store names, advice/dedup and gateway handoffs. Do not route two producers into the same alarm sink twice.\n\n## Not in this card\n\nLeave the Task Server and engine effect routing, recovery policies and cadence consolidation out. The following card to be created is Adopt atomic publication in operational stores.\n\n## Acceptance\n\n- SupervisorContractTests, SupervisorEngineModeTests, SupervisorInterventionTests, WatcherFixtureReplayTests and WatcherEndpointsTests pass.\n- Both orchestration decision boundary test classes pass. The registration check or test confirms each loop still activates once under the same profile conditions.",
+      "dependsOn": [
+        "watcher-pipeline"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Relocate Supervisor observation and advisory production without relocating intervention effects.",
+        "criteria": [
+          "SupervisorContractTests, SupervisorEngineModeTests, SupervisorInterventionTests, WatcherFixtureReplayTests and WatcherEndpointsTests pass.",
+          "Both orchestration decision boundary test classes pass. The registration check or test confirms each loop still activates once under the same profile conditions."
+        ]
+      }
+    },
+    {
+      "id": "write-operational",
+      "title": "Adopt atomic publication in operational stores",
+      "summary": "Reuse Persistence publication mechanics in audited operational snapshot stores. Each caller retains its serializer, path, lock and error semantics. Validate flush and parent behavior per writer before replacement. The final write slice covers compatible configuration and document writers.",
+      "promptMarkdown": "## Goal\n\nMigrate the equivalent quota, usage, watcher, host telemetry and credential-warning snapshots.\n\n## Why\n\nAGT-4866 remeasured finding D5 on 9 December 2026 at develop a38f9625cd. Each caller retains its serializer, path, lock and error semantics. The current ownership and repository entrypoint are recorded at docs/backend-cross-cutting-concepts/index.html.\n\n## Do\n\n1. Use the AGT-4866 Dossier recommendation as the working decision unless a recorded owner decision selects another option, then report which option was implemented. Resolve source paths by type name on current develop after applicable AGT-4847 through AGT-4852 moves. Use AGENTS.md and its verification wrapper.\n2. Start with the publication inventory. Compare path, parent, temporary-file creation, collision mode, locking, flush, cleanup and failure reporting for QuotaCacheStore, QuotaHistoryStore, CliQuotaWaitPolicyService, QuotaFallbackMarker, TokenSummaryCacheStore and WorkspaceTokensCacheStore.\n3. Apply the same check to WatcherCaseStore, WatcherProposalStore, WatcherSuppressionStore, WatcherContingentService, StallInterventionStore, HostTelemetryStore compaction and CredentialLifecycleMonitor. Delegate compatible publication mechanics to Persistence and record a reason for any retained specialized path.\n4. Keep each current durability and parent policy, no new backups, and no new cache invalidation or retention behavior. Leave append paths and model-selection ledger compaction untouched.\n\n## Not in this card\n\nLeave atomic config/document publication for the card to be created titled Adopt atomic publication in configuration and documents. Keep secret envelopes and cross-file protocols with their owners.\n\n## Acceptance\n\n- Focused QuotaHistoryStoreTests, HostTelemetryStoreTests, CredentialLifecycleMonitorTests, WatcherSuppressionStoreTests and TokenAggregationServiceCacheTests pass.\n- The review lists each scoped writer as migrated or retained with evidence. Readback on existing files and failed publication tests verify the existing success, cleanup and corruption behavior.",
+      "dependsOn": [
+        "watcher-supervisor"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Migrate the equivalent quota, usage, watcher, host telemetry and credential-warning snapshots.",
+        "criteria": [
+          "Focused QuotaHistoryStoreTests, HostTelemetryStoreTests, CredentialLifecycleMonitorTests, WatcherSuppressionStoreTests and TokenAggregationServiceCacheTests pass.",
+          "The review lists each scoped writer as migrated or retained with evidence. Readback on existing files and failed publication tests verify the existing success, cleanup and corruption behavior."
+        ]
+      }
+    },
+    {
+      "id": "write-files",
+      "title": "Adopt atomic publication in configuration and documents",
+      "summary": "Reuse Persistence publication where configuration and document writers have matching semantics. Repository content and runtime state have different parent and backup requirements. Retain special create-only, permission and cross-file protocols with their owners. Finish with a classified residual inventory for later work.",
+      "promptMarkdown": "## Goal\n\nMigrate equivalent writers in OrchestratorConfigService, WorkspaceManagementService, ProjectDocsService and WikiCompanionStore.\n\n## Why\n\nAGT-4866 remeasured finding D5 on 9 December 2026 at develop a38f9625cd. Repository content and runtime state have different parent and backup requirements. The current ownership and repository entrypoint are recorded at docs/backend-cross-cutting-concepts/index.html.\n\n## Do\n\n1. Use the AGT-4866 Dossier recommendation as the working decision unless a recorded owner decision selects another option, then report which option was implemented. Resolve source paths by type name on current develop after applicable AGT-4847 through AGT-4852 moves. Use AGENTS.md and its verification wrapper.\n2. Characterize first write, replace and missing-parent behavior in OrchestratorConfigService, WorkspaceManagementService, ProjectDocsService and WikiCompanionStore. Use the Persistence primitive for equivalent paths and record a reason when File.Replace or another specialized contract must remain.\n3. Keep route/store ownership, serialization/format, locking, ACL behavior and explicit directory ownership. Do not create backup siblings in project or task folders.\n4. Repeat the Dossier scan for remaining raw File.Move/File.Replace sites. Classify them as snapshot candidates requiring later review, specialized publish protocols, artifact moves or recovery/lane renames. Record owner and reason for each retained candidate in review evidence.\n\n## Not in this card\n\nExclude staged SQLite, PinnedFileDirectory, BuiltInSecretStore, release/deploy no-clobber, task lane moves, append/rotation protocols and new durability behavior.\n\n## Acceptance\n\n- Build and focused configuration, project-doc and Wiki companion tests pass. A focused test or fixture verifies missing-parent behavior and absence of unexpected .bak files.\n- The four scoped writers have a checked parity/result entry, and the residual scan records each remaining call with its owning area and classification.",
+      "dependsOn": [
+        "write-operational"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Migrate equivalent writers in OrchestratorConfigService, WorkspaceManagementService, ProjectDocsService and WikiCompanionStore.",
+        "criteria": [
+          "Build and focused configuration, project-doc and Wiki companion tests pass. A focused test or fixture verifies missing-parent behavior and absence of unexpected .bak files.",
+          "The four scoped writers have a checked parity/result entry, and the residual scan records each remaining call with its owning area and classification."
+        ]
+      }
+    }
+  ]
+}
