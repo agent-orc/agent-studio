@@ -1,4 +1,3 @@
-using AgentStudio.Docs;
 
 namespace AgentStudio.Watcher;
 

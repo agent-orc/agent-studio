@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.Secrets;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.HostedData;
 
 /// <summary>Persistent data requested by one repository-owned environment declaration.</summary>
 public sealed record HostedDatabaseBinding(string SecretRef, string EnvironmentVariable);

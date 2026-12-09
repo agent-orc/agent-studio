@@ -830,7 +830,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
         }
         var git = BuildGitService(("Fixture", repo));
 
-        var (tip, definition, read) = AgentStudio.Projects.ProjectSettingsEndpoints
+        var (tip, definition, read) = AgentStudio.Projects.Settings.ProjectSettingsEndpoints
             .ReadExecutionDefinitionAtBranchTip(git, repo, "develop");
 
         Assert.NotNull(tip);

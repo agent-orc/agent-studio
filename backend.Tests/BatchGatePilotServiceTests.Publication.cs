@@ -244,7 +244,7 @@ public sealed class BatchGatePilotPublicationTests : BatchGatePilotServiceTests
                 new BatchGateOwnership(pending.ReviewAttemptId, pending.Subject,
                     FallbackGateActive: true, FallbackGateStarts: 1));
         else
-            factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+            factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
                 .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         var containedIn = PublishPatchEquivalent(member.ResultSha);
 

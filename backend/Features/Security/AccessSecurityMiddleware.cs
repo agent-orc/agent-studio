@@ -44,8 +44,8 @@ public sealed class AccessSecurityMiddleware
     private readonly AgentStudio.Registry.ProjectRegistry? _projects;
     private readonly TimelineLog? _timeline;
     private readonly TimeProvider _clock;
-    private readonly AgentStudio.Registry.ProjectUrlPreviewAccess _previewAccess;
-    private readonly AgentStudio.Projects.ProjectEnvironmentService? _environments;
+    private readonly AgentStudio.ProjectPreview.ProjectUrlPreviewAccess _previewAccess;
+    private readonly AgentStudio.Projects.Environments.ProjectEnvironmentService? _environments;
     private readonly ILogger<AccessSecurityMiddleware>? _logger;
 
     public AccessSecurityMiddleware(
@@ -57,8 +57,8 @@ public sealed class AccessSecurityMiddleware
         AgentStudio.Registry.ProjectRegistry? projects = null,
         TimelineLog? timeline = null,
         TimeProvider? clock = null,
-        AgentStudio.Registry.ProjectUrlPreviewAccess? previewAccess = null,
-        AgentStudio.Projects.ProjectEnvironmentService? environments = null,
+        AgentStudio.ProjectPreview.ProjectUrlPreviewAccess? previewAccess = null,
+        AgentStudio.Projects.Environments.ProjectEnvironmentService? environments = null,
         ILogger<AccessSecurityMiddleware>? logger = null,
         TaskIndexCache? taskIndex = null)
     {
@@ -71,7 +71,7 @@ public sealed class AccessSecurityMiddleware
         _projects = projects;
         _timeline = timeline;
         _clock = clock ?? TimeProvider.System;
-        _previewAccess = previewAccess ?? new AgentStudio.Registry.ProjectUrlPreviewAccess(TimeProvider.System);
+        _previewAccess = previewAccess ?? new AgentStudio.ProjectPreview.ProjectUrlPreviewAccess(TimeProvider.System);
         _environments = environments;
         _logger = logger;
     }

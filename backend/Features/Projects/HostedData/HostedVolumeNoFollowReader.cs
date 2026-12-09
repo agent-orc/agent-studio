@@ -2,7 +2,7 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.HostedData;
 
 /// <summary>Reads Linux volume entries through pinned directory descriptors, never through a checked path.</summary>
 internal static class HostedVolumeNoFollowReader

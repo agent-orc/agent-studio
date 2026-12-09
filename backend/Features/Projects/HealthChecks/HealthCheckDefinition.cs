@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.HealthChecks;
 
 /// <summary>
 /// One external probe of an environment (IP-14). <c>http</c> uses <see cref="Url"/>,

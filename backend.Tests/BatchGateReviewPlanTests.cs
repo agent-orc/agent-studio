@@ -969,12 +969,12 @@ public sealed class BatchGateReviewPlanTests
             // does not hold, and so rebuilt the full plan.
             Assert.Null(RemoteReviewPlanBuilder.DeliveryChangedFiles(
                 fixture.Git, fixture.Repo, "develop", subject.ResultRef));
-            var changed = AgentStudio.Projects.ProjectSettingsEndpoints.ReplanChangedFiles(
+            var changed = AgentStudio.Projects.Settings.ProjectSettingsEndpoints.ReplanChangedFiles(
                 fixture.Git, fixture.Repo, "develop", subject);
             Assert.NotNull(changed);
             Assert.Empty(changed);
             // A legacy subject without a result ref keeps its diff-independent plan.
-            Assert.Null(AgentStudio.Projects.ProjectSettingsEndpoints.ReplanChangedFiles(
+            Assert.Null(AgentStudio.Projects.Settings.ProjectSettingsEndpoints.ReplanChangedFiles(
                 fixture.Git, fixture.Repo, "develop", subject with { ResultRef = null }));
 
             var settings = new ProjectSettings { BatchGate = new(Enabled: true, Scope: "code") };

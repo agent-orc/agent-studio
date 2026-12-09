@@ -467,7 +467,7 @@ public static class V1ReviewPlaneEndpoints
             ReviewAttemptTaskLifecycleService reviewAttemptLifecycle,
             TaskScannerService scanner,
             AgentStudio.Registry.ProjectRegistry projects,
-            AgentStudio.Projects.ProjectSettingsService settings,
+            AgentStudio.Projects.Settings.ProjectSettingsService settings,
             RemoteReviewPlanBuilder remoteReviewPlans,
             GitService git,
             HumanReviewEscalation escalation,
@@ -480,7 +480,7 @@ public static class V1ReviewPlaneEndpoints
             ReviewClaimUnclaimableLog unclaimableLog,
             ReviewQueueEvidence queueEvidence,
             CauseBreakerService causeBreakers,
-            AgentStudio.Projects.ProjectRepositoryVisibility repositoryVisibility,
+            AgentStudio.Projects.Settings.ProjectRepositoryVisibility repositoryVisibility,
             AgentStudio.Clients.ClientIdentityStore clients,
             ReviewHostPlacementLog placementLog,
             TimeProvider time,
@@ -1299,7 +1299,7 @@ public static class V1ReviewPlaneEndpoints
             AttemptAuthorityService authority,
             TaskScannerService scanner,
             AgentStudio.Registry.ProjectRegistry projects,
-            AgentStudio.Projects.ProjectSettingsService settings,
+            AgentStudio.Projects.Settings.ProjectSettingsService settings,
             RemoteReviewPlanBuilder remoteReviewPlans,
             TaskTransitionService transitions,
             TaskMutationService mutations,
@@ -3356,7 +3356,7 @@ public static class V1ReviewPlaneEndpoints
         ReviewAttemptDto review,
         TaskScannerService scanner,
         AgentStudio.Registry.ProjectRegistry projects,
-        AgentStudio.Projects.ProjectSettingsService settings,
+        AgentStudio.Projects.Settings.ProjectSettingsService settings,
         RemoteReviewPlanBuilder remoteReviewPlans,
         out TaskInfo? subjectTask,
         out ReviewBaselineBranchDecision? baseline,
@@ -3646,8 +3646,8 @@ public static class V1ReviewPlaneEndpoints
         IReadOnlyList<string> taskKeys,
         TaskScannerService scanner,
         AgentStudio.Registry.ProjectRegistry projects,
-        AgentStudio.Projects.ProjectSettingsService settings,
-        AgentStudio.Projects.ProjectRepositoryVisibility? repositoryVisibility = null)
+        AgentStudio.Projects.Settings.ProjectSettingsService settings,
+        AgentStudio.Projects.Settings.ProjectRepositoryVisibility? repositoryVisibility = null)
     {
         var facts = new Dictionary<string, ReviewClaimRepositoryFact>(StringComparer.OrdinalIgnoreCase);
         if (taskKeys.Count == 0) return facts;
@@ -3674,7 +3674,7 @@ public static class V1ReviewPlaneEndpoints
         ReviewAttemptDto review,
         TaskScannerService scanner,
         AgentStudio.Registry.ProjectRegistry projects,
-        AgentStudio.Projects.ProjectSettingsService settings)
+        AgentStudio.Projects.Settings.ProjectSettingsService settings)
     {
         var task = FindTask(scanner, review.TaskKey);
         var project = task is null
@@ -3700,7 +3700,7 @@ public static class V1ReviewPlaneEndpoints
     internal static ReviewBaselineBranchDecision ResolveBaselineBranch(
         TaskInfo task,
         AgentStudio.Shared.ProjectRecord? project,
-        AgentStudio.Projects.ProjectSettingsService settings)
+        AgentStudio.Projects.Settings.ProjectSettingsService settings)
         => ReviewBaselineBranchPolicy.Decide(
             task.IntegrationBranch,
             settings.Get(task.ProjectName).IntegrationBranch,
@@ -3709,7 +3709,7 @@ public static class V1ReviewPlaneEndpoints
     internal static Contract.ReviewPlanDto FallbackPlan(
         string? repositoryPath,
         string? projectName,
-        AgentStudio.Projects.ProjectSettingsService settings,
+        AgentStudio.Projects.Settings.ProjectSettingsService settings,
         string? integrationRef)
     {
         var profile = string.IsNullOrWhiteSpace(projectName)
