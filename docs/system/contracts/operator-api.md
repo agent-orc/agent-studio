@@ -139,6 +139,47 @@ Eject stays the member action during isolation:
 `202` and the batch gate ejects the member on its next pass. Read the
 flight with `GET /api/projects/{project}/batch-gate/state`.
 
+### List and change workspace personas
+
+`GET /api/workspaces` returns workspace rows with `id` and `isDefault`.
+`GET /api/workspaces/{id}/personas` returns `workspaceId` and `personas`.
+Each entry includes `id`, `title`, the catalogue or custom `descriptor` and
+its optional `activation`. Read effective state, autonomy and weekly tokens
+from `activation.state`, `activation.attributes.autonomy` and
+`activation.allowance.tokensPerWeek`. With no activation, use `inactive`,
+`descriptor.attributes.autonomy` and `descriptor.budget.tokensPerWeek`.
+`GET /api/workspaces/{id}/personas/reports` returns report rows. The latest
+`publishedAtUtc` for the matching `personaId` is the last report. These reads
+use `workspace.read`.
+
+`POST /api/workspaces/{id}/personas/{personaId}/change-requests` accepts a
+workspace-bound operator token or session with `workspace.operate`. Send an
+`action` of `activate`, `pause`, `resume`, `deactivate` or `attributes`.
+`reason` is optional and limited to 500 characters. For `attributes`, send
+exactly one field in the `attributes` object: `autonomy`, `riskAppetite`,
+`thoroughness`, `signalThreshold` or `focus`. The server validates the
+result with the persona descriptor rules and retains the other overrides.
+
+For catalogue Steering activation, first read
+`GET /api/workspaces/{id}/personas/steering/operator-activation-preview`
+with `workspace.operate`. Copy the returned `steering` object
+(`projectId`, `area`, `confirmation`) into the activation request. This read
+returns `409 steering-preview-unavailable` without an eligible scope and
+`steering: null` for a custom persona using the Steering ID. A changed scope
+at execution yields `409 steering-preview-required`.
+
+Without `X-Operator-Approval`, a request from an eligible credential returns
+`403 approval-required` with `approvalId`, `link` and the fixed
+`second-factor` level for `persona.change-request`. The Owner sees the path
+and parameters in Needs you and decides through the existing operator
+approvals surface. To apply, resend the same method, path, query and body
+under the same credential and put the returned `approvalId` in
+`X-Operator-Approval`. Pending, changed and reused approvals return
+`approval-pending`, `approval-digest-mismatch` and `approval-used`
+respectively. Success returns 200 with the resulting activation, including
+`state`, `attributes` and `allowance`. The existing human activation and
+attribute routes retain their Owner and session verification requirements.
+
 ## Operator shadow cases
 
 The case API records what was known, what was advised, what happened, and what later evidence supports. Use the Studio routes under `/api/projects/{project}/operator-cases` or connect directly to the selected Task Server at `/api/v1/studio/projects/{project}/operator-cases`. Every route requires one project. Studio uses project read for retrieval, card write for recording, and card review for outcomes and annotations. Legal holds require the Owner. Task Server requires an authenticated Studio principal with the matching task scope in bearer mode. A direct Studio session also supplies project membership and human role. A bare Studio principal is installation-scoped and needs management scope for holds.

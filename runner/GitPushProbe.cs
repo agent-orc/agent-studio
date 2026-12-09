@@ -231,9 +231,9 @@ public static class GitPushProbe
     public static string WorkflowScopeFix(string? prefix = null)
     {
         const string fix =
-            "GitHub token can push repository contents but cannot modify .github/workflows. " +
-            "Grant fine-grained Contents: Read and write plus Workflows: Read and write, " +
-            "or classic repo plus workflow, update both credential URL forms, then restart the runner. " +
+            "The repository token has the expected contents-only scope. " +
+            "For a workflow delivery, mark the card changing-ci and have a human review the retained attempt " +
+            "for publication by the platform. " +
             $"See {TokenRequirementsPath}.";
         return string.IsNullOrWhiteSpace(prefix) ? fix : $"{prefix.Trim()} {fix}";
     }

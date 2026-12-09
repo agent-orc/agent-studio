@@ -16,10 +16,12 @@ public sealed partial class AccessSecurityStore
     public const string PersonaAuditTargetKind = "persona";
 
     /// <summary>Refuses anyone but an active Owner with <c>403 owner-required</c>.</summary>
-    public void RequirePersonaOwner(HumanPrincipal principal)
+    public void RequirePersonaOwner(HumanPrincipal principal) => RequirePersonaOwner(principal.User.Id);
+
+    internal void RequirePersonaOwner(string ownerId)
     {
         lock (_gate)
-            RequireActivePersonaOwnerLocked(StateLocked(), principal.User.Id);
+            RequireActivePersonaOwnerLocked(StateLocked(), ownerId);
     }
 
     /// <summary>

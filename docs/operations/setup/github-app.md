@@ -13,9 +13,9 @@ renews personal access tokens. Connect it under **Settings > GitHub**.
 | Review hosts | A read token per registered repository | One hour |
 
 A host asks again every five minutes and receives a token with at least 25
-minutes left. Tokens are limited to one repository and to `contents`, `metadata`
-and, for write tokens, `workflows`. Without `workflows`, a delivery that touches
-`.github/workflows` cannot be pushed.
+minutes left. Tokens are limited to one repository, with Metadata read and the
+Contents access requested by the caller. Workflow permission is
+reserved for the [per-attempt publication path](#protected-repository-publication-sm-10).
 
 The gate needs no token: it receives its source as a bundle.
 
@@ -346,3 +346,123 @@ including pending workspace observations and the GC ledger. At the end of
 the rollback window, the GitHub owner revokes the old workspace deploy-key
 registration and any superseded grant whose inventory shows no remaining
 consumers.
+
+## Protected repository publication (SM-10)
+
+### GitHub rules and the platform App
+
+Create a dedicated platform App with repository **Contents write** and
+**Workflows write**. Keep its private key on the trusted publication service.
+The App connected in Settings > GitHub supplies ordinary repository
+credentials and has a different App ID. Revoke superseded host credentials
+that carried Workflows write and refresh the host credential stores.
+
+Generate the GitHub ruleset API bodies from the checkout. The command prints
+four rulesets, with separate integrity and publication rules for branches and
+tags.
+
+```bash
+python3 scripts/security/repository-posture.py definitions \
+  --platform-app-id "$PLATFORM_APP_ID" --agent-app-id "$AGENT_APP_ID" > rulesets.json
+```
+
+As a repository administrator, install each object in the rehearsal repository
+through the repository ruleset API. For initial creation, use
+`POST /repos/{owner}/{repo}/rulesets` once per object. For later reconciliation,
+update the corresponding ruleset ID and rerun the drift check. Enable them
+with the generated `active` enforcement. Branch integrity blocks deletion and
+non-fast-forward updates. Tag integrity blocks updates and deletions. The
+publication rules permit only the dedicated platform App to create and update
+`develop` and `main`, and create tags under `release/` or matching `v*.*.*`. Repository
+administrators and agent Apps have no bypass. Bootstrapping the first protected
+branch is an installation step.
+
+Run the live read check with `GITHUB_API_URL`, `GITHUB_REPOSITORY`,
+`PLATFORM_APP_ID`, and `AGENT_APP_ID` set. Set `REPOSITORY_RULES_READ_TOKEN`
+to a repository-scoped read credential that can see the full ruleset details,
+including bypass actors. A hidden bypass list fails the check. The rollout
+rehearsal must demonstrate an ordinary ref update denied, a platform
+fast-forward accepted after the gate, and a platform non-fast-forward or
+deletion denied.
+
+```bash
+python3 scripts/security/repository-posture.py repository-rules
+bash scripts/release/promote-develop-to-main.test.sh
+```
+
+The shell test exercises the same publication commands with a local bare
+repository and synthetic identities. Record GitHub's own rejection and
+accepted fast-forward in the hosted rehearsal as well.
+
+### Authorize a workflow delivery
+
+Set `RepositorySecurity:PlatformRepository` to the canonical product repository
+URL and `RepositorySecurity:PlatformGitCommand` to the absolute path of the
+trusted installed [release Git helper](../../../scripts/release/release-git.sh).
+Set the project's integration branch to `develop`. Run this binding on the
+trusted publication host, with coding and review agents on separate execution
+hosts. Use the same dedicated App issuer described in the
+[promotion setup](../develop-main-promotion.md#release-git-authority).
+Its executable, App key, signing keys, and policy files must be outside
+agent-accessible directories and accounts. Non-protected repository paths
+continue to use their normal contents-only credential.
+
+A human reviewer confirms the `changing-ci` card tag and reviews the exact
+workflow history and attempt. The publication service reads the following
+trusted settings:
+
+| Setting | Value |
+|---|---|
+| `PROMOTION_CI_REVIEW_SIGNERS` | Absolute path to an OpenSSH allowed-signers file containing the human review public keys |
+| `PROMOTION_CI_REVIEW_PRINCIPAL` | Principal authorized to sign CI reviews |
+| `PROMOTION_CI_APPROVALS_DIR` | Absolute path to the platform-managed directory of detached review signatures |
+
+When the integration push reports `ci-review-required`, use the exact base,
+candidate, and ordered `card:attempt` subjects in its reason. Review every
+workflow-changing member of a batch. Sign the payload below with the human
+reviewer's private SSH key. Transfer the resulting signature to the platform
+directory as `$candidate.sig`, then retry publication through the normal
+integration path. The destination uses lowercase SHA strings and the canonical
+HTTPS URL with `.git`.
+
+```bash
+printf '%s\n' agent-studio-ci-review-v1 changing-ci "$repository_url" \
+  refs/heads/develop "$base" "$candidate" "${subjects[@]}" |
+  ssh-keygen -Y sign -f "$review_key" -n agent-studio-ci-review > "$candidate.sig"
+```
+
+A changed base, candidate, ordered subject list or run attempt requires new
+review. The helper obtains one short-lived token for the verified transaction,
+uses an exact expected ref, and revokes the token after the push. Existing
+result refs and the observed develop tip make repeated publication safe.
+
+### Recover a retained remote workflow result
+
+A runner with a contents-only token may retain an attempt before it can
+publish its fenced result. Use the runner's publication receipt to identify the
+exact retained commit, base, card, live attempt, and fence. An authorized platform
+operator imports the retained objects into an isolated control-plane checkout
+through the approved Git bundle transfer. The reviewer confirms the
+`changing-ci` marker on the card, inspects the exact retained history and signs
+the result receipt below. Use the exact two refs recorded for the fenced
+attempt. A retired or superseded attempt needs the normal recovery path for
+its current generation.
+
+```bash
+result="refs/heads/agent-studio/results/$attempt/fence-$fence/$candidate"
+salvage="refs/heads/agent-studio/salvage/$runner_slug/$task_slug/$attempt/fence-$fence/$candidate"
+printf '%s\n' agent-studio-ci-review-v1 changing-ci "$repository_url" \
+  result "$base" "$candidate" "$card:$attempt" "$result" "$salvage" |
+  ssh-keygen -Y sign -f "$review_key" -n agent-studio-ci-review > "$candidate.result.sig"
+```
+
+Place the signature in `PROMOTION_CI_APPROVALS_DIR` and invoke the trusted helper
+on the platform. This transaction creates only the two exact result refs.
+The runner's retained transfer verifies them and continues the settled attempt.
+Protected `develop` publication still requires its own gate and reviewed
+transaction.
+
+```bash
+"$platform_git_command" push-result "$checkout" "$repository_url" \
+  "$base" "$candidate" "$card" "$attempt" "$fence" "$runner_slug" "$task_slug"
+```
