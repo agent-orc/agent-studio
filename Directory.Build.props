@@ -5,6 +5,20 @@
     <Version>$(AgentStudioVersion)</Version>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'OrchestratorApi' Or '$(MSBuildProjectName)' == 'AgentRunner' Or '$(MSBuildProjectName)' == 'TaskServer'">
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'OrchestratorApi'">
+    <DefineConstants>$(DefineConstants);ORCHESTRATOR_API</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'AgentRunner'">
+    <DefineConstants>$(DefineConstants);STANDALONE_RUNNER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'OrchestratorApi' Or '$(MSBuildProjectName)' == 'AgentRunner'">
+    <Compile Include="$(MSBuildThisFileDirectory)UnusedPrivateMemberSuppressions.cs" Link="UnusedPrivateMemberSuppressions.cs" />
+  </ItemGroup>
+
   <Target Name="ValidateAgentStudioVersion" BeforeTargets="PrepareForBuild">
     <Error
       Condition="'$(Version)' != '$(AgentStudioVersion)'"

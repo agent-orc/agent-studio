@@ -1,7 +1,5 @@
 # EditorConfig for agent-taskboard (https://editorconfig.org)
-# Scoped intentionally narrow: this file only governs the backend "no silent
-# catch" guardrail (ATB0001, provided by tools/SilentCatchAnalyzer). It is not a
-# repo-wide style baseline.
+# Build-enforced C# diagnostics.
 
 [*.cs]
 # ATB0001: empty / comment-only catch block silently swallows its exception.
@@ -9,3 +7,7 @@
 # anti-regression guard for the Serilog catch-hardening sweep). Log via
 # SilentCatch.Note / SilentCatch.Warn / an ILogger, or rethrow.
 dotnet_diagnostic.ATB0001.severity = error
+
+[{backend,runner,task-server}/**.cs]
+dotnet_diagnostic.IDE0051.severity = error
+dotnet_diagnostic.IDE0052.severity = error
