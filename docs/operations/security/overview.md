@@ -2438,9 +2438,9 @@ refusal texts and source text, and the batch read regression;
 ### Workload identity issuer (WI-2)
 
 An enrolled Studio Runner requests a JWT-SVID with
-`POST /api/runner/workload-identity/token`, a Runner bearer in
-`Authorization`, and a JSON body containing `target`, `audience` and
-`workload`. Studio matches the exact audience against the named target's
+`POST /api/runner/workload-identity/token` and a JSON body containing
+`target`, `audience` and `workload`. It authenticates with its Runner bearer
+or its [host X.509-SVID](#host-identity-with-mutual-tls-wi-7). Studio matches the exact audience against the named target's
 allowlist. The workload object takes one of these forms:
 
 | `kind` | Required workload fields | Authority and SPIFFE subject |
@@ -2580,6 +2580,67 @@ bytes and credentials. Studio withholds the response when audit persistence
 fails. See the [deploy host API contract](../../system/contracts/deploy-host-api.md#ssh-certificate-issuance)
 and [SSH target setup](../setup/networked-deploy.md#ssh-deploy-certificates).
 
+### Host identity with mutual TLS (WI-7)
+
+Networked Studio and authenticated standalone Task Server installations can
+issue an X.509-SVID to an enrolled runner or gate host. The host generates a
+P-256 key pair. It sends a PKCS#10 certificate signing request containing
+the public key and a signature that proves possession. The private key
+stays in an owner-only file on the host.
+
+**Issuance and renewal.** Send `POST /api/v1/runner/host-certificate` over
+HTTPS with `Content-Type: application/json` and `signingRequest` containing
+a signed P-256 CSR in PEM. Standalone Task Server also requires its usual
+`X-Task-Protocol-Version` header. Authenticate the first request with the
+host's current bearer. Renew using mutual TLS with the current unexpired
+certificate. The 200 response has `Cache-Control: no-store` and a single
+`certificate` field containing the public leaf certificate in PEM. Use
+that leaf with the locally generated key on subsequent TLS connections.
+The issuer derives host ID, scopes and projects from the enrolled
+principal and assigns one URI SAN, `spiffe://<td>/host/<host-id>`, with a
+lifetime of 24 hours. The runner requests a fresh certificate and key from half-life on
+its next server call. The issued leaf and key are replaced together, and
+new requests use a new connection pool. A failed renewal keeps the current
+certificate until expiry and retries from the next eligible request after
+one minute.
+
+**Binding and refusals.** Studio uses its enrolled runner ID. Task Server
+uses the host ID established by enrolment or the first SM-9 registration.
+Each server matches the signed URI SAN to the live binding of the enrolled
+principal and enforces the same scopes, role and project rules as for
+bearer calls. Authentication checks the certificate's validity and the
+principal on every protected request, including requests on an open TLS
+connection. Revoking the Studio runner or its issuing credential chain,
+retiring the Studio runner, or revoking the Task Server principal ends
+certificate access and renewal immediately. Host-ID mismatches are refused
+by the same SM-9 checks. A failed TLS validation can end the connection
+before HTTP. An invalid or revoked certificate on an established connection
+receives 401. Issuance over HTTP receives 426. An invalid CSR receives 400
+`host-certificate-invalid-request`. Task Server requires at least one of
+the enrolled role's run, review, event-write or repository-write scopes.
+It returns 403 `insufficient-scope` if that scope check fails,
+`host-certificate-runner-required` for another principal kind, and
+`host-certificate-unbound` for a runner without a bound host.
+A disabled or unavailable
+authority returns 503 `host-certificate-disabled` or
+`host-certificate-unavailable`. Issuance is recorded before the public
+certificate is returned. Audit entries carry the subject, serial and
+expiry as metadata.
+
+**Trust and migration.** Enable a native HTTPS listener and set
+`HostCertificates:AuthorityFile` to an owner-only path outside the server's
+application data. The issuing key is separate from the server TLS key and
+JWT signing key. Studio follows the WI-2 trust domain. Task Server uses
+the configured `WorkloadIdentity:PublicHostName` or its installation ID.
+Each issuer trusts its own host certificates. HTTP proxies can continue
+to serve bearer clients. Mutual TLS clients connect directly to the
+issuer's TLS listener or through a TCP passthrough. Bearer credentials
+continue to work for enrolled hosts during migration. The Owner's
+`GET /api/auth/runners` in Studio or the management principal listing
+`GET /api/v1/management/principals` in Task Server includes the last
+accepted `authenticationMode` per runner (`bearer`, `certificate`, or null
+before an observation). See the [host setup and recovery procedure](../setup/networked-task-server.md#host-identity-with-mutual-tls-wi-7).
+
 ### Hosted app runtime identity (WI-8)
 
 WI-D7 A keeps deploy-time delivery as the default. An edge container can
@@ -2592,13 +2653,13 @@ credentials for provisioning PostgreSQL.
 
 **Host issuance.** The enrolled run-target host sends
 `POST /api/runner/workload-identity/app` over HTTPS with its Runner bearer
-and JSON `{project, environment, artifact, publicKey}`. The artifact is the
+or enrolled host X.509-SVID and JSON `{project, environment, artifact, publicKey}`. The artifact is the
 exact deployed digest and `publicKey` is a base64-encoded RSA-2048
 SubjectPublicKeyInfo generated for this request. Studio checks the deploy
 scope, project binding, host placement and the opted-in, claimed or deployed
 snapshot. A retained previous revision can obtain an identity during a
 local crash rollback. A different host, an inactive placement or no eligible
-snapshot gives `403 app-deployment-denied`. Missing Runner credentials give
+snapshot gives `403 app-deployment-denied`. Missing or invalid Runner credentials give
 `401 runner-authentication-required`. An invalid recipient key gives
 `400 app-recipient-invalid`. The app identity issuer is disabled in public demo.
 

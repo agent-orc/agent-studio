@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -17,7 +18,8 @@ internal sealed class WorkloadIdentityIssuer(WorkloadIdentityOptions options, IW
     internal const string Operation = "workload-identity-issue";
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
 
-    internal string Subject(string path) => $"spiffe://{options.TrustDomain ?? WorkloadIdentityOptions.DomainForId(signer.InstallationId)}{path}";
+    internal string Subject(string path)
+        => $"spiffe://{options.TrustDomain ?? HostCertificateProtocol.InstallationDomain(signer.InstallationId)}{path}";
 
     internal WorkloadIssuance Issue(RunnerPrincipal runner, WorkloadIdentityRequest request,
         Func<WorkloadIdentityFacts, bool>? targetAllows = null)

@@ -1590,20 +1590,20 @@ public sealed class RemoteTaskRunner
                 throw new RemoteClaimPreparationException("Claimed Git-read canary failed. " + OneLine(ex.Message), ex);
             }
         }
-        var mechanicalConflictHandoff = slot.MechanicalDelta is not null
+        var mechanicalRound = slot.MechanicalDelta is not null
             || MechanicalRoundFallbackPolicy.RequiresPreparedCheckout(slot.FreshRunReason);
-        ContinuationMergePreparation? conflictPreparation;
+        ContinuationMergePreparation? continuationPreparation;
         bool needsConflictEdits;
         bool hasSavedResolution;
         WorkerCgroup? cgroup = null;
         ProjectPreparationResult? projectPreparation;
         for (var attempt = 0; ; attempt++)
         {
-            conflictPreparation = mechanicalConflictHandoff ? workspace.ContinuationPreparation : null;
-            needsConflictEdits = conflictPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted;
-            hasSavedResolution = !needsConflictEdits && conflictPreparation is not null
+            continuationPreparation = workspace.ContinuationPreparation;
+            needsConflictEdits = continuationPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted;
+            hasSavedResolution = mechanicalRound && !needsConflictEdits && continuationPreparation is not null
                 && slot.PreviousSession is { IntegrationConflictResolved: true } previousSession
-                && string.Equals(previousSession.ResultSha, conflictPreparation.DeliverySha, StringComparison.OrdinalIgnoreCase);
+                && string.Equals(previousSession.ResultSha, continuationPreparation.DeliverySha, StringComparison.OrdinalIgnoreCase);
             Exception? preparationError = null;
             try
             {
@@ -1617,7 +1617,7 @@ public sealed class RemoteTaskRunner
                     preparationLaunch = (cgroup, grant);
                 }
                 projectPreparation = await RunProjectPreparationAsync(
-                    workspace, conflictPreparation, hasSavedResolution, resultsDir, slot.PreparationCopyId,
+                    workspace, hasSavedResolution, resultsDir, slot.PreparationCopyId,
                     message => shipper.Add("system", "[runner] " + message), stopRun.Token, preparationLaunch,
                     workspace.ReadIntegrationTargetDefinitionAsync);
             }
@@ -1790,9 +1790,10 @@ public sealed class RemoteTaskRunner
         }
         if (needsConflictEdits)
         {
-            // An already queued delta can still contain the former full-build instructions.
             var scope = "\n\n## Prepared conflict resolution\n"
-                + conflictPreparation!.Instructions + " " + MechanicalRoundDelta.ConflictVerification
+                + $"The integration target is {continuationPreparation!.IntegrationSha}. "
+                + "List the unresolved paths with `git diff --name-only --diff-filter=U`. "
+                + continuationPreparation.Instructions + " " + MechanicalRoundDelta.ConflictVerification
                 + " Report the resolution and finish with the task terminal sentinel.";
             prompt += scope;
             if (mechanicalPrompt is not null) mechanicalPrompt += scope;
@@ -1954,12 +1955,12 @@ public sealed class RemoteTaskRunner
     }
 
     internal static async Task<ProjectPreparationResult?> RunProjectPreparationAsync(
-        GitWorkspace workspace, ContinuationMergePreparation? conflictPreparation, bool hasSavedResolution,
+        GitWorkspace workspace, bool hasSavedResolution,
         string resultsDir, Guid? copyId, Action<string> log, CancellationToken ct,
         (WorkerCgroup Cgroup, PhysicalHostGrant Grant)? physicalLaunch = null,
         Func<CancellationToken, Task<ProjectDefinitionTarget?>>? readIntegrationTarget = null)
     {
-        if (conflictPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted || hasSavedResolution)
+        if (workspace.ContinuationPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted || hasSavedResolution)
             return null;
 
         Task<ProjectPreparationResult> RunOnceAsync(

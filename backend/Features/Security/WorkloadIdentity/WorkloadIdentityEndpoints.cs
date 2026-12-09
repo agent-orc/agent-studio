@@ -180,7 +180,12 @@ internal static class WorkloadIdentityEndpoints
     }
 
     internal static RunnerPrincipal? AuthenticateRunner(HttpContext context, AccessSecurityStore security)
-        => security.AuthenticateRunner(Bearer(context));
+    {
+        if (StudioHostIdentity.PresentedAuthority(context) is { } authority)
+            return StudioHostIdentity.Authenticate(context, security, authority);
+
+        return security.AuthenticateRunner(Bearer(context));
+    }
 
     private static string? Bearer(HttpContext context)
     {

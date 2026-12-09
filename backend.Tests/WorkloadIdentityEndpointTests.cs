@@ -7,6 +7,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using AgentStudio.Deploy;
 using AgentStudio.Projects;
@@ -172,6 +173,43 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         return await client.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task Host_certificate_can_authenticate_to_the_workload_issuer_and_is_revoked_with_its_runner()
+    {
+        using var factory = Factory(publicHost: "studio.example");
+        using var client = Client(factory);
+        var (runner, bearer) = Enroll(factory, "coding-host");
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=fixture", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/runner/host-certificate")
+        {
+            Content = JsonContent.Create(new { signingRequest = csr }),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        using var issued = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, issued.StatusCode);
+        using var json = await issued.Content.ReadFromJsonAsync<JsonDocument>();
+        using var leaf = X509Certificate2.CreateFromPem(json!.RootElement.GetProperty("certificate").GetString()!);
+        Assert.Contains($"spiffe://studio.example/host/{runner}", leaf.Extensions["2.5.29.17"]!.Format(false));
+        Assert.False(leaf.HasPrivateKey);
+
+        using var authenticated = new HttpClient(factory.Server.CreateHandler(context =>
+            context.Connection.ClientCertificate = leaf)) { BaseAddress = client.BaseAddress };
+        using var identity = await authenticated.GetAsync("/api/auth/runner");
+        identity.EnsureSuccessStatusCode();
+        using var result = await identity.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.Equal(runner, result!.RootElement.GetProperty("id").GetString());
+
+        var workload = new { target = Target, audience = Audience, workload = new { kind = "host" } };
+        using var accepted = await authenticated.PostAsJsonAsync(IssuePath, workload);
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        Assert.Equal("certificate", security.ListRunners().Single().AuthenticationMode);
+        security.RevokeRunner(runner);
+        using var revoked = await authenticated.PostAsJsonAsync(IssuePath, workload);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
     }
 
     [Fact]
@@ -679,6 +717,7 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
                 ["WorkloadIdentity:PublicHostName"] = publicHost,
                 ["WorkloadIdentity:InstallationId"] = installationId,
                 ["WorkloadIdentity:KeyFile"] = keyFile ?? KeyFile,
+                ["HostCertificates:AuthorityFile"] = Path.Combine(_root, "private", "host-ca.pem"),
                 ["WorkloadIdentity:PublicationDirectory"] = publicationDirectory,
                 [$"WorkloadIdentity:Targets:{Target}:Audiences:0"] = Audience,
                 ["WorkloadIdentity:Targets:other:Audiences:0"] = "urn:fixture:other"

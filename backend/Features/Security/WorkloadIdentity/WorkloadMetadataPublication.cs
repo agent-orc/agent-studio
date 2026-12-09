@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting.Security;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -33,7 +34,7 @@ internal sealed class DirectoryWorkloadMetadataPublisher(WorkloadIdentityOptions
 
     public void Publish(IReadOnlyList<WorkloadPublicKey> keys)
     {
-        var root = WorkloadIdentityOptions.ResolveLinks(Path.TrimEndingDirectorySeparator(_directory));
+        var root = ProtectedLocalFile.CanonicalPath(Path.TrimEndingDirectorySeparator(_directory));
         var prefix = Path.Combine(root, options.PathPrefix.TrimStart('/'));
         // Install keys before discovery advertises them. Each file is replaced atomically.
         Write(Path.Combine(prefix, WorkloadIdentityOptions.JwksSuffix.TrimStart('/')),
@@ -44,7 +45,7 @@ internal sealed class DirectoryWorkloadMetadataPublisher(WorkloadIdentityOptions
 
     private static void Write(string path, byte[] contents)
     {
-        if (WorkloadIdentityOptions.ResolveLinks(path) != path)
+        if (ProtectedLocalFile.CanonicalPath(path) != path)
             throw new WorkloadIdentityUnavailableException("The publication files must use canonical paths.");
         var file = new FileInfo(path);
         if (file.Exists && file.Length == contents.Length && File.ReadAllBytes(path).AsSpan().SequenceEqual(contents))

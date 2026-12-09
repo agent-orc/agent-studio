@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting.Security;
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
@@ -225,18 +226,17 @@ internal sealed class FileWorkloadSigner(WorkloadIdentityOptions options, IKeyEn
             throw new WorkloadIdentityUnavailableException("Configure an absolute WorkloadIdentity:KeyFile outside the workspace.");
         var path = Path.GetFullPath(configured);
         var workspace = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.Workspace));
-        var resolved = WorkloadIdentityOptions.ResolveLinks(path);
-        var workspaceResolved = WorkloadIdentityOptions.ResolveLinks(workspace);
-        if (WorkloadIdentityOptions.ContainsPath(workspace, path)
-            || WorkloadIdentityOptions.ContainsPath(workspaceResolved, resolved))
+        var resolved = ProtectedLocalFile.CanonicalPath(path);
+        var workspaceResolved = ProtectedLocalFile.CanonicalPath(workspace);
+        if (ProtectedLocalFile.IsInside(path, workspace) || ProtectedLocalFile.IsInside(resolved, workspaceResolved))
             throw new WorkloadIdentityUnavailableException("The workload signing key file must be outside the workspace.");
         if (resolved != path)
             throw new WorkloadIdentityUnavailableException("Configure the canonical path to the workload signing key file.");
         if (options.PublicationDirectory is { } publication)
         {
-            var root = WorkloadIdentityOptions.ResolveLinks(Path.TrimEndingDirectorySeparator(publication));
-            if (WorkloadIdentityOptions.ContainsPath(root, path) || WorkloadIdentityOptions.ContainsPath(root, workspaceResolved)
-                || WorkloadIdentityOptions.ContainsPath(workspaceResolved, root))
+            var root = ProtectedLocalFile.CanonicalPath(Path.TrimEndingDirectorySeparator(publication));
+            if (ProtectedLocalFile.IsInside(path, root) || ProtectedLocalFile.IsInside(workspaceResolved, root)
+                || ProtectedLocalFile.IsInside(root, workspaceResolved))
                 throw new WorkloadIdentityUnavailableException("The publication directory must be separate from the workspace and signing key.");
         }
         OwnerOnlyAccess.CreateDirectory(Path.GetDirectoryName(path)!);
