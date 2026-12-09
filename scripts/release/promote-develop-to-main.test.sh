@@ -9,6 +9,12 @@ changelog_source="$repo_root/scripts/release/changelog-section.sh"
 test_root=$(mktemp -d 2>/dev/null || mktemp -d -t promotion-tests)
 trap 'rm -rf -- "$test_root"' EXIT HUP INT TERM
 
+ssh-keygen -q -t ed25519 -N '' -f "$test_root/tag-signing"
+export PROMOTION_TAG_SIGNING_KEY="$test_root/tag-signing"
+printf 'release-signer %s\n' "$(< "$test_root/tag-signing.pub")" > "$test_root/allowed-signers"
+export FIXTURE_TAG_SIGNERS="$test_root/allowed-signers"
+export PROMOTION_TAG_ALLOWED_SIGNERS_FILE="$FIXTURE_TAG_SIGNERS"
+
 # The gate capacity window must never touch the real runner units of the host
 # that runs these tests (they run inside the promotion gate itself). A fake
 # systemctl reports both units as absent unless a scenario seeds their quota.
@@ -109,6 +115,8 @@ if [[ -n "$fixture" ]]; then
       auth=$(printf '%s' "${ATP_PROMOTION_HTTP_HEADER#Authorization: Basic }" | base64 -d)
       [[ "$auth" == "x-access-token:$(cat "$fixture/issued-token")" ]]
       export FIXTURE_PROMOTION_ACTOR=promotion-app
+      FIXTURE_PROMOTION_PERMISSION=$(tail -n 1 "$fixture/issue-count")
+      export FIXTURE_PROMOTION_PERMISSION
       if [[ -f "$fixture/reject-next-push" ]]; then
         rm "$fixture/reject-next-push"
         exit 1
@@ -132,9 +140,15 @@ FAKE
 cat > "$fake_transport_bin/issuer" <<'FAKE'
 #!/usr/bin/env bash
 set -eu
+if [[ "$1" == --revoke ]]; then
+  read -r token
+  [[ "$token" =~ ^fixture-[0-9]+$ ]]
+  exit
+fi
+[[ "$2" == contents || "$2" == workflows ]]
 fixture="${1##*/}"
 fixture="$FIXTURE_PROMOTION_ROOT/${fixture%.git}"
-printf '%s\n' issued >> "$fixture/issue-count"
+printf '%s\n' "$2" >> "$fixture/issue-count"
 token="fixture-$(wc -l < "$fixture/issue-count" | tr -d ' ')"
 printf '%s\n' "$token" > "$fixture/issued-token"
 printf '%s\n' "$token"
@@ -171,6 +185,7 @@ set -eu
 test "${1:-}" = --repo
 test -d "${2:-}"
 test -z "${PROMOTION_APP_TOKEN_COMMAND:-}"
+test -z "${PROMOTION_TAG_SIGNING_KEY:-}"
 # Like the real gate's final step, leave an ignored production frontend build.
 mkdir -p "$2/frontend/dist/frontend/browser/media"
 printf '%s\n' '<!doctype html>' > "$2/frontend/dist/frontend/browser/index.html"
@@ -338,7 +353,7 @@ while read -r old new ref; do
     refs/heads/main) git merge-base --is-ancestor "$old" "$new" ;;
     refs/tags/release/test-green|refs/tags/v0.1.0)
       [[ "$old" =~ ^0+$ ]]
-      test "$(git cat-file -t "$new")" = tag
+      git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$FIXTURE_TAG_SIGNERS" verify-tag "$new"
       ;;
     *) exit 1 ;;
   esac
@@ -358,7 +373,7 @@ FAKE_SYSTEMCTL_STATE="$green_units" FAKE_DOTNET_LOG="$green_dotnet_log" \
   --evidence-dir "$green_evidence" >/dev/null
 new_main=$(git --git-dir="$green_remote" rev-parse refs/heads/main)
 test "$new_main" = "$develop"
-test "$(wc -l < "$test_root/green/issue-count" | tr -d ' ')" = 2
+test "$(< "$test_root/green/issue-count")" = $'contents\ncontents'
 test "$(wc -l < "$PROMOTION_FIXTURE_RULE_EVIDENCE/transaction" | tr -d ' ')" = 3
 test "$(git --git-dir="$green_remote" rev-parse refs/tags/v0.1.0^{})" = "$develop"
 grep -Fq "$develop"$'\trefs/tags/v0.1.0^{}' "$green_evidence/remote-refs.tsv"
@@ -390,6 +405,12 @@ grep -Fq '"appliedQuotas":{"agent-runner.service":{"recorded":"infinity","applie
   "$green_evidence/promotion-record.json"
 grep -Fq '"gateWindow":{"mode":"applied","cpuCount":12,"reservedCores":5,"loadThreshold":24.00,"loadBeforeWait":1.25,"loadWaitSeconds":0,"quotasRestored":"restored","gateExit":"0"}' \
   "$green_evidence/promotion-record.json"
+if FIXTURE_PROMOTION_ACTOR=promotion-app git -C "$green_operator" push --force "$green_remote" \
+  "$old_main:refs/heads/main" >/dev/null 2>&1; then
+  printf '%s\n' 'fixture allowed a platform force update' >&2
+  exit 1
+fi
+printf '%s\n' 'local bare remote refused both a general writer and a platform force update'
 printf '%s\n' 'local bare remote execute passed'
 
 # Annotated tags use the promotion identity even when HOME is empty and neither
@@ -420,7 +441,7 @@ test "$(git --git-dir="$identity_remote" for-each-ref \
   --format='%(taggername)|%(taggeremail)' refs/tags/release/test-no-identity)" \
   = 'Agent Studio Promotion|<promotion@agent-studio.invalid>'
 grep -q '"status":"promoted"' "$identity_evidence/promotion-record.json"
-printf '%s\n' 'empty-HOME annotated tag execute passed'
+printf '%s\n' 'empty-HOME signed tag execute passed'
 
 # A tag creation failure after a passing gate leaves the remote unchanged and
 # writes the failure, gate result, and Git error to the durable record.
@@ -439,7 +460,7 @@ grep -Fxq 'PROMOTION_FULL_GATE=passed' "$tag_failure_evidence/full-gate.log"
 grep -q '"status":"blocked-tag"' "$tag_failure_evidence/promotion-record.json"
 grep -q '"gate":"passed"' "$tag_failure_evidence/promotion-record.json"
 grep -q '"atomicPush":false' "$tag_failure_evidence/promotion-record.json"
-grep -q '"error":"annotated tag creation failed with exit code 128:' \
+grep -q '"error":"signed tag creation failed with exit code 128:' \
   "$tag_failure_evidence/promotion-record.json"
 grep -q 'name consists only of disallowed characters' "$tag_failure_evidence/tag.log"
 printf '%s\n' 'simulated tag failure record passed'
@@ -837,3 +858,99 @@ if [[ -n ${PROMOTION_TEST_ARTIFACT_DIR:-} ]]; then
 fi
 
 printf '%s\n' 'develop -> main promotion tests passed'
+
+# An attempt that introduced workflow history needs both the platform's card
+# marker and an authorized review, even when it reverted the net file change.
+ci_operator=$(make_fixture ci-review pass)
+ci_remote="$test_root/ci-review/remote.git"
+ci_url=https://github.com/promotion-fixture/ci-review.git
+ci_base=$(git --git-dir="$ci_remote" rev-parse refs/heads/develop)
+git -C "$ci_operator" checkout --quiet --detach "$ci_base"
+mkdir -p "$ci_operator/.github/workflows"
+printf 'name: CI fixture\n' > "$ci_operator/.github/workflows/check.yml"
+git -C "$ci_operator" add .github/workflows/check.yml
+git -C "$ci_operator" commit --quiet -m 'add fixture workflow'
+git -C "$ci_operator" rm --quiet .github/workflows/check.yml
+git -C "$ci_operator" commit --quiet -m 'remove fixture workflow'
+ci_candidate=$(git -C "$ci_operator" rev-parse HEAD)
+ci_helper="$ci_operator/scripts/release/release-git.sh"
+ci_card=TEST-12
+ci_attempt=run-fixture
+export PROMOTION_CI_APPROVALS_DIR="$test_root/ci-approvals"
+export PROMOTION_CI_REVIEW_SIGNERS="$test_root/review-signers"
+export PROMOTION_CI_REVIEW_PRINCIPAL=fixture-reviewer
+mkdir "$PROMOTION_CI_APPROVALS_DIR"
+ssh-keygen -q -t ed25519 -N '' -f "$test_root/review-signing"
+printf '%s %s\n' "$PROMOTION_CI_REVIEW_PRINCIPAL" "$(< "$test_root/review-signing.pub")" > "$PROMOTION_CI_REVIEW_SIGNERS"
+run_expect_rc 42 "$ci_helper" push-integration "$ci_operator" "$ci_url" "$ci_base" "$ci_candidate" \
+  "$ci_candidate:$ci_card:$ci_attempt" >"$test_root/missing-ci-review.log" 2>&1
+grep -Fq 'Human CI review required' "$test_root/missing-ci-review.log"
+printf '%s\n' agent-studio-ci-review-v1 changing-ci "$ci_url" refs/heads/develop "$ci_base" "$ci_candidate" \
+  "$ci_card:$ci_attempt" | ssh-keygen -Y sign -q -f "$test_root/review-signing" -n agent-studio-ci-review \
+  > "$PROMOTION_CI_APPROVALS_DIR/$ci_candidate.sig"
+run_expect_rc 42 "$ci_helper" push-integration "$ci_operator" "$ci_url" "$ci_base" "$ci_candidate" \
+  "$ci_candidate::$ci_attempt" >/dev/null 2>&1
+run_expect_rc 42 "$ci_helper" push-integration "$ci_operator" "$ci_url" "$ci_base" "$ci_candidate" \
+  "$ci_candidate:$ci_card:other-attempt" >/dev/null 2>&1
+test ! -e "$test_root/ci-review/issue-count"
+test "$(git --git-dir="$ci_remote" rev-parse refs/heads/develop)" = "$ci_base"
+"$ci_helper" push-integration "$ci_operator" "$ci_url" "$ci_base" "$ci_candidate" \
+  "$ci_candidate:$ci_card:$ci_attempt" >/dev/null 2>&1
+test "$(< "$test_root/ci-review/issue-count")" = workflows
+test "$(git --git-dir="$ci_remote" rev-parse refs/heads/develop)" = "$ci_candidate"
+run_expect_rc 1 "$ci_helper" push-integration "$ci_operator" "$ci_url" "$ci_base" "$ci_candidate" \
+  "$ci_candidate:$ci_card:$ci_attempt" >/dev/null 2>&1
+test "$(< "$test_root/ci-review/issue-count")" = workflows
+printf '%s\n' 'workflow push refused missing marker, missing review and replay before issuing a token'
+
+# A runner retained by a workflow-scope refusal can resume once the exact
+# fenced result and salvage refs exist. The central result lease is create-only.
+ci_fence=7
+ci_runner=fixture-runner
+ci_slug=fixture-card
+ci_result="refs/heads/agent-studio/results/$ci_attempt/fence-$ci_fence/$ci_candidate"
+ci_salvage="refs/heads/agent-studio/salvage/$ci_runner/$ci_slug/$ci_attempt/fence-$ci_fence/$ci_candidate"
+run_expect_rc 42 "$ci_helper" push-result "$ci_operator" "$ci_url" "$ci_base" "$ci_candidate" \
+  "$ci_card" "$ci_attempt" "$ci_fence" "$ci_runner" "$ci_slug" >/dev/null 2>&1
+printf '%s\n' agent-studio-ci-review-v1 changing-ci "$ci_url" result "$ci_base" "$ci_candidate" \
+  "$ci_card:$ci_attempt" "$ci_result" "$ci_salvage" |
+  ssh-keygen -Y sign -q -f "$test_root/review-signing" -n agent-studio-ci-review \
+  > "$PROMOTION_CI_APPROVALS_DIR/$ci_candidate.result.sig"
+run_expect_rc 42 "$ci_helper" push-result "$ci_operator" "$ci_url" "$ci_base" "$ci_candidate" \
+  "$ci_card" "$ci_attempt" 8 "$ci_runner" "$ci_slug" >/dev/null 2>&1
+"$ci_helper" push-result "$ci_operator" "$ci_url" "$ci_base" "$ci_candidate" \
+  "$ci_card" "$ci_attempt" "$ci_fence" "$ci_runner" "$ci_slug" >/dev/null 2>&1
+"$ci_helper" push-result "$ci_operator" "$ci_url" "$ci_base" "$ci_candidate" \
+  "$ci_card" "$ci_attempt" "$ci_fence" "$ci_runner" "$ci_slug" >/dev/null 2>&1
+test "$(wc -l < "$test_root/ci-review/issue-count" | tr -d ' ')" = 2
+test "$(git --git-dir="$ci_remote" rev-parse "$ci_result")" = "$ci_candidate"
+test "$(git --git-dir="$ci_remote" rev-parse "$ci_salvage")" = "$ci_candidate"
+printf '%s\n' 'retained workflow result published only for the approved attempt and fence'
+
+# The release train promotes the reviewed history already on develop. Model
+# GitHub refusing a main update with workflow history under a contents token.
+cat > "$ci_remote/hooks/pre-receive" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+while read -r old new ref; do
+  if [[ "$ref" == refs/heads/main ]]; then
+    git merge-base --is-ancestor "$old" "$new"
+    if [[ "$FIXTURE_PROMOTION_PERMISSION" != workflows ]]; then
+      printf '%s\n' 'fixture rejected workflow promotion without Workflows write' >&2
+      exit 1
+    fi
+  fi
+done
+EOF
+chmod +x "$ci_remote/hooks/pre-receive"
+ci_evidence="$test_root/ci-review/promotion-evidence"
+if ! PROMOTION_CI_APPROVALS_DIR= "$ci_operator/.git/promote" \
+  --execute --tag release/test-reviewed-ci --evidence-dir "$ci_evidence" >/dev/null; then
+  cat "$ci_evidence/promotion.log"
+  exit 1
+fi
+grep -Fxq 'PROMOTION_FULL_GATE=passed' "$ci_evidence/full-gate.log"
+test "$(< "$test_root/ci-review/issue-count")" = $'workflows\nworkflows\nworkflows'
+test "$(git --git-dir="$ci_remote" rev-parse refs/heads/main)" = "$ci_candidate"
+test "$(git --git-dir="$ci_remote" rev-parse refs/tags/release/test-reviewed-ci^{})" = "$ci_candidate"
+printf '%s\n' 'reviewed workflow history promoted with Workflows write'

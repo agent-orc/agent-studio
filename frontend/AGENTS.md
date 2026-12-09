@@ -141,7 +141,7 @@ outline plus `aria-current="page"`. Do not add a new bespoke active look.
 
 Every element that expands content **in place** announces itself the same way:
 the shared `<app-disclosure-marker [open]="...">`
-([`src/app/components/disclosure-marker/`](src/app/components/disclosure-marker/))
+([`projects/studio-ui/src/components/disclosure-marker/`](projects/studio-ui/src/components/disclosure-marker/))
 as the **first** child of the element that owns the click handler and
 `aria-expanded`. The marker is one chevron pointing right, rotating 90 degrees
 when open (never a swapped glyph), `aria-hidden`, and it reads
@@ -338,11 +338,11 @@ Every Angular component lives in its own folder under `components/` (or at the f
 
 ```
 components/
-  cli-console/
-    cli-console.ts
-    cli-console.html
-    cli-console.scss
-    cli-console.spec.ts
+  owner-step-up/
+    owner-step-up.ts
+    owner-step-up.html
+    owner-step-up.scss
+    owner-step-up.spec.ts
 ```
 
 Shared utility files (e.g. `*.util.ts`, `*.parser.ts`, `*-types.ts`, fixtures) that several components in the area depend on may stay at the parent `components/` level. The rule is one **component** per folder, not one file per folder.
@@ -367,6 +367,24 @@ the dev server without running lint.
 The gates and release workflow also run `node scripts/lint-repository.mjs`
 from the repository root and check the studio-op tools contract separately.
 `npm run lint:ci` runs all three checks as an aggregate.
+
+### Unused files and exports
+
+`npm run lint` and `npm run lint:unused` check TypeScript files and exports in
+`src/`, `projects/`, and `e2e/`. Knip follows imports from the Angular build
+and test setup entries in `angular.json` and the spec entries in
+[`knip.config.ts`](knip.config.ts). This includes the app, mockups and Components
+catalogue. The config also lists Playwright's prebuilt setup and artifact
+reporter so Knip can find them in every environment. The check covers exported
+types and exports used only in their own file.
+
+For a new finding, delete the unused file, remove the unnecessary export
+modifier, or connect the code to its intended consumer. For a stale entry,
+delete the reported path or `path#name` from
+[`scripts/lint/unused-code-baseline.json`](scripts/lint/unused-code-baseline.json)
+and rerun `npm run lint:unused` from `frontend/`. The baseline accepts
+deletions only. Lint checks for additions against the baseline in available
+Git history as well as comparing it with current findings.
 
 ### Lint toolchain: Oxlint and the template checker (AGT-4754)
 
@@ -406,7 +424,7 @@ Entry points and what the app uses from them:
 - `coding-agent-chat/shared` — `[cacTooltip]` (`TooltipDirective`) for library-owned surfaces, `[cacStickToBottom]`, `[cacMarkdownLightbox]`, `CHAT_MEDIA_LIGHTBOX`.
 
 Studio-owned Angular templates use the lightweight standalone `[appTooltip]`
-directive in `src/app/components/tooltip/`. Keep `[cacTooltip]` inside library
+directive in `projects/studio-ui/src/components/tooltip/`. Keep `[cacTooltip]` inside library
 surfaces and at existing library integration points; do not recreate the old
 chat-owned tooltip controller or component in the host app.
 

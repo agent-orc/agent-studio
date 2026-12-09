@@ -1,6 +1,6 @@
 # Tabs
 
-Canonical: [`<app-pane-tabs>`](../../../../frontend/src/app/components/pane-tabs/pane-tabs.component.ts) (F38). Two variants share one component, so callers do not pick between "the header tabs" and "the pill tabs" — they pass `variant`.
+Canonical: [`<app-pane-tabs>`](../../../../frontend/projects/studio-ui/src/components/pane-tabs/pane-tabs.component.ts) (F38). Two variants share one component, so callers do not pick between "the header tabs" and "the pill tabs" — they pass `variant`.
 
 ## Variants
 

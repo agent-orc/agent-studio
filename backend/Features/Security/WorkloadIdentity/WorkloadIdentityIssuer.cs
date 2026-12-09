@@ -1,0 +1,103 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace AgentStudio.Security;
+
+internal sealed class WorkloadIdentityIssuer(WorkloadIdentityOptions options, IWorkloadSigner signer,
+    WorkloadIdentityBinding binding, ControlPlaneAuditLog audit, TimeProvider clock, ILogger<WorkloadIdentityIssuer> logger)
+{
+    internal const string Operation = "workload-identity-issue";
+    private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
+
+    internal IResult Issue(RunnerPrincipal runner, WorkloadIdentityRequest request)
+    {
+        if (options.Issuer is null) return Refuse(runner, "issuer-disabled", StatusCodes.Status503ServiceUnavailable);
+
+        WorkloadIdentityFacts? facts = null;
+        string? subject = null;
+        DateTimeOffset? expiresAt = null;
+        WorkloadSignature? signed = null;
+        string? refusal = null;
+        string? audience = null;
+        try
+        {
+            (facts, refusal) = binding.Bind(runner, request.Workload);
+            var allowedAudience = request.Target is not null && request.Audience is not null
+                && options.Targets.TryGetValue(request.Target, out var audiences) && audiences.Contains(request.Audience);
+            if (allowedAudience) audience = request.Audience;
+            refusal ??= allowedAudience ? null : "audience-denied";
+            if (facts is not null)
+            {
+                if (options.TrustDomain is { } domain) subject = $"spiffe://{domain}{facts.Path}";
+                if (refusal is null)
+                {
+                    subject ??= $"spiffe://{WorkloadIdentityOptions.DomainForId(signer.InstallationId)}{facts.Path}";
+                    var now = clock.GetUtcNow().ToUnixTimeSeconds();
+                    expiresAt = DateTimeOffset.FromUnixTimeSeconds(now + (long)Lifetime.TotalSeconds);
+                    signed = signer.Sign(Claims(facts, subject, audience!, now, expiresAt.Value), expiresAt.Value);
+                }
+            }
+        }
+        catch (Exception exception) when (WorkloadIdentityUnavailableException.IsExpected(exception))
+        {
+            logger.LogWarning("Workload identity issuance could not access its authority records or signing key.");
+            return Refuse(runner, "issuer-unavailable", StatusCodes.Status503ServiceUnavailable,
+                subject, audience, facts);
+        }
+
+        if (refusal is not null)
+            return Refuse(runner, refusal, refusal == "workload-invalid" ? StatusCodes.Status400BadRequest : StatusCodes.Status403Forbidden,
+                subject, audience, facts, audience is null ? Digest(request.Audience) : null);
+
+        return Complete(runner, "issued", subject, audience, facts, expiresAt, signed!.KeyId, null, null,
+            () => Results.Ok(new { token = signed.Token, expiresAt, keyId = signed.KeyId }));
+    }
+
+    internal IResult Refuse(RunnerPrincipal? runner, string reason, int status, string? subject = null,
+        string? audience = null, WorkloadIdentityFacts? facts = null, string? audienceDigest = null)
+        => Complete(runner, "refused", subject, audience, facts, null, null, reason, audienceDigest,
+            () => Results.Json(new { error = reason }, statusCode: status));
+
+    private IResult Complete(RunnerPrincipal? runner, string outcome, string? subject, string? audience,
+        WorkloadIdentityFacts? facts, DateTimeOffset? expiresAt, string? keyId, string? reason,
+        string? audienceDigest, Func<IResult> result)
+    {
+        try
+        {
+            audit.Append(new(ControlPlaneAuditStreams.Run, runner?.RunnerId ?? "anonymous", Operation, outcome, subject,
+                Details: new { subject, audience, audienceDigest, leaseId = facts?.LeaseId, jobId = facts?.JobId, expiresAt, keyId, reason }));
+            return result();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError("Workload identity issuance could not append to the control plane audit.");
+            return Results.Json(new { error = "audit-unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    private byte[] Claims(WorkloadIdentityFacts facts, string subject, string audience, long now, DateTimeOffset expiresAt)
+    {
+        var claims = new Dictionary<string, object>
+        {
+            ["iss"] = options.Issuer!,
+            ["sub"] = subject,
+            ["aud"] = audience,
+            ["iat"] = now,
+            ["exp"] = expiresAt.ToUnixTimeSeconds(),
+            ["jti"] = Guid.NewGuid().ToString("N")
+        };
+        foreach (var (name, value) in new (string, string?)[]
+        {
+            ("studio_project", facts.Project), ("studio_environment", facts.Environment),
+            ("studio_release", facts.Release), ("studio_card", facts.Card),
+            ("studio_run", facts.Run), ("studio_approval", facts.Approval)
+        })
+            if (!string.IsNullOrEmpty(value)) claims.Add(name, value);
+        return JsonSerializer.SerializeToUtf8Bytes(claims);
+    }
+
+    // A refused audience is untrusted text and may itself contain a credential.
+    private static string? Digest(string? value) => value is null ? null
+        : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+}

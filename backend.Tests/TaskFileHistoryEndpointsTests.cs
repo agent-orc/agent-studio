@@ -309,7 +309,7 @@ public sealed class TaskFileHistoryEndpointsTests : TaskFileHistoryTestBase, ICl
         Assert.Null(NamedDeliverableReader.Read(card).Path);
         Assert.False(DeliveryClaimSweep.BuildFacts(card, status: null).HasNamedDeliverable);
         Assert.Empty(TaskPaths.ResultArtifacts(job));
-        Assert.False(AgentStudio.Runner.ResultsInventory.HasActiveArtifacts(job));
+        Assert.False(AgentStudio.Review.ResultsInventory.HasActiveArtifacts(job));
 
         // Pass the AGT-3076 content gate so the move reaches the AGT-2817
         // completion contract, the check the legacy cache could fool.

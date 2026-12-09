@@ -1,5 +1,21 @@
 # Merge and integration
 
+## Read an Auto Review card's live status
+
+Read `liveStatus.queue` on the card or use `studio-op why <card>` to see
+which step is waiting. The Auto Review lane contains both review and
+delivery integration.
+
+- **Reviewing on a host since a given time.** Look for a review settlement
+  when the review has been running for over an hour. Without a settlement,
+  investigate the review using the [review lane runbook](../review-lane-runbook.md#triage-order).
+- **Waiting for delivery integration.** If the gate slots are idle, check
+  for a conflict reservation in [Operator integration checks](integration-worktree.md#operator-integration-checks).
+  An overlapping reservation can hold the delivery before the gate starts.
+- **Integration queue position N of M.** Read the activity or cards ahead
+  of this delivery and the previous merge failure when reported. This
+  shows where the delivery is waiting and what blocked the prior attempt.
+
 ## Linked conflict ownership
 
 The source card and its linked repair share a conflict record for the same

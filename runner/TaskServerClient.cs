@@ -3,11 +3,14 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using AgentStudio.TaskServer.Contracts;
+using ArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 using AgentRunner.WorkContainers;
 using Contract = AgentStudio.TaskServer.Contracts;
+using VersionedArtifactIngestRequest = AgentStudio.TaskServer.Contracts.ArtifactIngestRequest;
 
 namespace AgentRunner;
 
@@ -20,7 +23,7 @@ namespace AgentRunner;
 public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFacts.ISourceFactsClient
 {
     private const int ArtifactChunkBytes = Contract.ArtifactChunkProtocol.MaxChunkBytes;
-    private static readonly JsonSerializerOptions Json = CreateJsonOptions();
+    internal static readonly JsonSerializerOptions Json = CreateJsonOptions();
     private static readonly JsonSerializerOptions TaskServerContractJson =
         new(JsonSerializerDefaults.Web);
     private readonly HttpClient _http;
@@ -411,6 +414,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
 
     public bool UsesDurableTaskServer => _useV1;
     internal bool UsesStandaloneTaskServer { get; private set; }
+
+    internal bool UsesEnrolledRepositoryIdentity => UsesStandaloneTaskServer || _usesServiceCredential;
     internal bool SupportsHostPlacementObservation { get; private set; }
 
     internal long AcknowledgedWorkAllocationVersion => _restoredCapacityFromCache
@@ -868,7 +873,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 RunnerInstanceId,
                 req.RequestedTtlSeconds ?? 120,
                 req.AvailableSlots,
-                ToContract(req.Inventory),
+                req.Inventory,
                 requiredCapabilities,
                 req.EffectiveMaxParallelism ?? HostMaxParallelism,
                 applied, PhysicalLaunchReady(applied)),
@@ -879,7 +884,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             return new RunnerClaimResponse(
                 RunnerClaimStatus.Empty,
                 Message: claim?.Message ?? "No task available.",
-                ReconciliationActions: FromContract(claim?.ReconciliationActions),
+                ReconciliationActions: claim?.ReconciliationActions,
                 ReprobeCapabilities: claim?.ReprobeCapabilities,
                 AdmissionReason: claim?.PlacementReason);
 
@@ -919,7 +924,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             DefaultBranch: _options?.BaseBranch,
             RunId: claim.Run.RunId,
             LeaseInstanceId: RunnerInstanceId,
-            ReconciliationActions: FromContract(claim.ReconciliationActions),
+            ReconciliationActions: claim.ReconciliationActions,
             // A required mechanical route wins. Otherwise operator fields
             // resolve with normal host settings as one route.
             RunSpec: !route.HasRoute && claim.MechanicalFreshRoute is null && claim.FollowUp is null
@@ -1952,9 +1957,40 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
 
     private static JsonSerializerOptions CreateJsonOptions()
     {
-        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            TypeInfoResolver = new DefaultJsonTypeInfoResolver
+            {
+                Modifiers = { PreserveLegacyRequestShape },
+            },
+        };
         options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
         return options;
+    }
+
+    private static void PreserveLegacyRequestShape(JsonTypeInfo typeInfo)
+    {
+        if (typeInfo.Type == typeof(HostTelemetrySample))
+        {
+            // Studio omits nulls from its telemetry reads. Runner claims have
+            // always included these fields, even when the host cannot sample them.
+            foreach (var property in typeInfo.Properties)
+            {
+                if (property.Name is "placement" or "networkReceiveBytesPerSecond" or "networkTransmitBytesPerSecond")
+                    property.ShouldSerialize = (_, _) => true;
+            }
+        }
+        else if (typeInfo.Type == typeof(OrchestratorTokenUsage))
+        {
+            // Studio also stores call provenance that older chat runners omitted.
+            foreach (var property in typeInfo.Properties)
+            {
+                if (property.Name is "usageNormalization" or "thinkingLevel" or "sessionMode" or "cliType" or "host" or "pinnedModel")
+                    property.ShouldSerialize = (_, value) => value is not null;
+                else if (property.Name is "modelMismatch")
+                    property.ShouldSerialize = (_, value) => value is true;
+            }
+        }
     }
 
     public async Task<RunLeaseResponse> RenewLeaseAsync(RunLeaseHeartbeatRequest req, CancellationToken ct,
@@ -1972,7 +2008,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 req.LeaseId,
                 req.FencingToken,
                 req.RequestedTtlSeconds ?? 120,
-                ToContract(req.Inventory),
+                req.Inventory,
                 req.StartedPromptSha256),
             ct);
         if (response?.Lease is not null)
@@ -1989,7 +2025,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 "Renewed",
                 true,
                 updated,
-                ReconciliationActions: FromContract(response.ReconciliationActions),
+                ReconciliationActions: response.ReconciliationActions,
                 StopRequest: FromContract(response.StopRequest));
         }
         return new RunLeaseResponse(
@@ -1997,8 +2033,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             false,
             authority.Lease,
             response?.Message,
-            FromContract(response?.ReconciliationActions),
-            FromContract(response?.StopRequest));
+            StopRequest: FromContract(response?.StopRequest),
+            ReconciliationActions: response?.ReconciliationActions);
     }
 
     internal async Task<RunLeaseInfoDto> ReconcileOutboxAuthorityAsync(
@@ -2074,28 +2110,6 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             authority.InstanceId);
     }
 
-    private static Contract.RunnerProcessInventory? ToContract(RunnerProcessInventory? inventory)
-        => inventory is null
-            ? null
-            : new Contract.RunnerProcessInventory(
-                inventory.ObservedAt,
-                inventory.Processes.Select(process => new Contract.RunnerProcessInfo(
-                    process.RunId,
-                    process.TaskKey,
-                    process.Pid,
-                    process.Cwd,
-                    process.StartedAt)).ToArray(),
-                inventory.Reports?.Select(report => new Contract.RunnerInvariantReport(
-                    report.ReportId,
-                    report.Category,
-                    report.DetectedAt,
-                    report.Action,
-                    report.Detail,
-                    report.RunId,
-                    report.TaskKey,
-                    report.Pid)).ToArray(),
-                inventory.AcknowledgedActionIds);
-
     private static RunStopDirectiveDto? FromContract(Contract.RunStopDirective? directive)
         => directive is null
             ? null
@@ -2107,17 +2121,6 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 directive.RequestedBy,
                 directive.CommandId,
                 directive.FencingToken);
-
-    private static IReadOnlyList<RunnerReconciliationAction>? FromContract(
-        IReadOnlyList<Contract.RunnerReconciliationAction>? actions)
-        => actions?.Select(action => new RunnerReconciliationAction(
-            action.ActionId,
-            action.Category,
-            action.Action,
-            action.Detail,
-            action.Pid,
-            action.RunId,
-            action.TaskKey)).ToArray();
 
     public async Task<RunLeaseResponse> ReleaseLeaseAsync(RunLeaseReleaseRequest req, CancellationToken ct)
     {
@@ -2294,9 +2297,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     public async Task<ArtifactIngestResponse?> UploadArtifactsAsync(ArtifactIngestRequest req, CancellationToken ct)
     {
         if (!_useV1) return await PostJsonAsync<ArtifactIngestRequest, ArtifactIngestResponse>("/api/runner/artifacts", req, ct);
-        // Result evidence is uploaded before the fenced completion. The exact
-        // runner, instance, lease, and fence still bind every write so a stale
-        // host cannot add evidence to a successor attempt.
+        // The runner, instance, lease, and fence bind each upload to its attempt
+        // before completion.
         var authority = OutboxAuthority(req.TaskKey);
         var files = new List<string>();
         foreach (var artifact in req.Artifacts)
@@ -2310,9 +2312,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             }
             else
             {
-                await PostJsonAsync<Contract.ArtifactIngestRequest, Contract.ArtifactDto>(
+                await PostJsonAsync<VersionedArtifactIngestRequest, Contract.ArtifactDto>(
                     $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/artifacts",
-                    new Contract.ArtifactIngestRequest(
+                    new VersionedArtifactIngestRequest(
                         $"art_{Guid.NewGuid():N}",
                         artifact.Path,
                         MediaType(artifact.Path),
@@ -2549,10 +2551,10 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                         $"art_{HashId(item.IdempotencyKey)}");
                     return;
                 }
-                await SendJsonAsync<Contract.ArtifactIngestRequest, Contract.ArtifactDto>(
+                await SendJsonAsync<VersionedArtifactIngestRequest, Contract.ArtifactDto>(
                     HttpMethod.Post,
                     $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/artifacts",
-                    new Contract.ArtifactIngestRequest(
+                    new VersionedArtifactIngestRequest(
                         $"art_{HashId(item.IdempotencyKey)}",
                         payload.Name,
                         payload.MediaType,
@@ -2749,14 +2751,18 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             TryReadApiErrorCode(text));
     }
 
+    internal static JsonSerializerOptions RequestJson(Type requestType)
+        => requestType.Assembly == typeof(Contract.ProtocolRangeDto).Assembly
+            && requestType.Namespace != typeof(RunnerClaimRequest).Namespace
+            ? TaskServerContractJson
+            : Json;
+
     private async Task<TResp?> SendJsonAsync<TReq, TResp>(HttpMethod method, string url, TReq body,
         CancellationToken ct, bool allowEmptyResponse = false, bool allowNoContentResponse = false)
     {
         // The standalone Task Server's established HTTP contract uses numeric
         // enum values. Legacy monolith DTOs continue to use string enums.
-        var requestJson = typeof(TReq).Assembly == typeof(Contract.ProtocolRangeDto).Assembly
-            ? TaskServerContractJson
-            : Json;
+        var requestJson = RequestJson(typeof(TReq));
         using var request = new HttpRequestMessage(method, url)
         {
             Content = JsonContent.Create(body, options: requestJson),

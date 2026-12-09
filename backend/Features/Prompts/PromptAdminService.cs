@@ -215,7 +215,7 @@ public sealed class PromptAdminService
         {
             new() { Component = "backend/Features/Runner/ProjectRunner.cs", Status = "covered",
                 Detail = "Conflict-resolution, project-boot and orchestrator-decision prompts moved to runtime templates." },
-            new() { Component = "backend/Features/Runner/ReviewDecisionOrchestrator.cs", Status = "covered",
+            new() { Component = "backend/Features/Review/ReviewDecisionOrchestrator.cs", Status = "covered",
                 Detail = "Review-decision, no-completion-signal, fallback and reissue-follow-up prompts are template-backed." },
             new() { Component = "backend/Features/Runner/GlobalOrchestratorBootstrap.cs", Status = "covered",
                 Detail = "Global boot prompt, self-modification note and task-snapshot block moved to runtime templates." },

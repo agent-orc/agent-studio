@@ -58,6 +58,45 @@ public sealed class PostMergeRunTests
     }
 
     [Fact]
+    public void Studio_merge_window_checks_prioritize_only_the_matching_suites()
+    {
+        var root = RepositoryRoot.Find();
+        var read = ProjectDefinitionReader.ReadWorkspace(root);
+        Assert.True(read.IsValid, string.Join("; ", read.Issues.Select(issue => issue.Message)));
+        var definition = read.Definition!;
+        var frontendPaths = new[] { "frontend/src/app/app.spec.ts" };
+        var frontendChecks = PostMergeRunPlan.ReadChecks(root, definition, frontendPaths);
+        var unit = Assert.Single(frontendChecks);
+        Assert.Equal("frontend-unit", unit.Id);
+        var frontendBefore = PostMergeRunPlan.Build(definition, "window", frontendPaths);
+        var frontendAfter = PostMergeRunPlan.Plan(definition, "window", frontendPaths, null, frontendChecks);
+        Assert.Equal(frontendBefore.Order(), frontendAfter.Commands.Order());
+        var frontendCommands = frontendAfter.Commands.ToList();
+        Assert.True(frontendCommands.IndexOf(unit.Command) > frontendCommands.IndexOf(definition.Commands.Build[2]));
+        Assert.True(frontendCommands.IndexOf(unit.Command) < frontendCommands.IndexOf(definition.Commands.Lint[0]));
+
+        var backendPaths = new[] { "backend/Features/Pipeline/VerifyCommandPlanner.cs" };
+        var backendChecks = PostMergeRunPlan.ReadChecks(root, definition, backendPaths);
+        Assert.Empty(backendChecks);
+        Assert.Equal(PostMergeRunPlan.Build(definition, "window", backendPaths),
+            PostMergeRunPlan.Plan(definition, "window", backendPaths, null, backendChecks).Commands);
+
+        var manifestPaths = new[] { ".agent-studio/project.yml" };
+        var manifestChecks = PostMergeRunPlan.ReadChecks(root, definition, manifestPaths);
+        Assert.Equal(["backend-project-definition", "runner-project-definition"], manifestChecks.Select(check => check.Id));
+        Assert.Contains("FullyQualifiedName~GateHostMemoryTests", manifestChecks[0].Command);
+        Assert.Contains("FullyQualifiedName~GeneratedTestProjectMapTests", manifestChecks[0].Command);
+        var manifest = PostMergeRunPlan.Plan(definition, "window", manifestPaths, null, manifestChecks);
+        Assert.Equal(manifestChecks.Select(check => check.Command),
+            manifest.Commands.Skip(1 + definition.Commands.Build.Count).Take(manifestChecks.Count));
+        Assert.All(manifestChecks, check =>
+        {
+            Assert.Contains(check.Id, manifest.Selection.SelectedSuites);
+            Assert.DoesNotContain(check.Command, PostMergeRunPlan.Build(definition, "nightly", manifestPaths));
+        });
+    }
+
+    [Fact]
     public void AnUnassignedDeclaredTestCommandCannotDisappearFromFullFallback()
     {
         var definition = EnabledDefinition();
