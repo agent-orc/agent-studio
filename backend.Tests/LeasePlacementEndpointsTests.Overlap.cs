@@ -5,7 +5,7 @@ using AgentStudio.Runner;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RClaimStatus = Runner::AgentRunner.RunnerClaimStatus;
+using RClaimStatus = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimStatus;
 
 namespace AgentStudio.Tests;
 

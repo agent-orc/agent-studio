@@ -208,7 +208,13 @@ public sealed record ArtifactTransferLimitsResponse(
     long MaxRequestBodyBytes,
     long MaxFileBytes,
     long MaxTotalBytes,
-    long? MaxChunkedFileBytes = null);
+    long? MaxChunkedFileBytes = null)
+{
+    [JsonIgnore]
+    public long TransferFileLimitBytes => MaxChunkedFileBytes is > 0
+        ? MaxChunkedFileBytes.Value
+        : MaxFileBytes;
+}
 
 /// <summary>
 /// One immutable identity needed to reconstruct a coding result. Git submodules

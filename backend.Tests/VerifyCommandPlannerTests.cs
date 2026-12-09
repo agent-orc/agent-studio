@@ -105,7 +105,7 @@ public sealed class VerifyCommandPlannerTests : IDisposable
         {
             Commands = declared.Commands.Where(command => command.Kind == VerifyCommandKind.Build).ToArray(),
         };
-        var plan = AgentStudio.Runner.V1ReviewPlaneEndpoints.FallbackPlan(_root, null, null,
+        var plan = AgentStudio.Review.V1ReviewPlaneEndpoints.FallbackPlan(_root, null, null,
             changedFiles: changed is null ? null : [changed], verifyOverride: buildOnly);
 
         Assert.Equal(expected ? toolsContract : "echo build", plan.Commands[0].Arguments[1]);

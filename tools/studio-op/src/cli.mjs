@@ -4,18 +4,23 @@ import path from 'node:path';
 import { GLOBAL_OPTIONS, parseArgs, usage } from './args.mjs';
 import { COMMANDS as EXISTING_COMMANDS } from './commands.mjs';
 import { workingSetCommands } from './working-set.mjs';
+import { docCommands } from './doc.mjs';
+import { routingCommands } from './routing.mjs';
+import { roleCommands } from './roles.mjs';
 import { CredentialError, configDirectory, readCredential, refuseTokenCarriers } from './credential.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { Output } from './output.mjs';
 import { OperationError, StudioClient } from './studio.mjs';
 
-const COMMANDS = { ...EXISTING_COMMANDS, ...workingSetCommands(EXISTING_COMMANDS) };
+export const COMMANDS = { ...EXISTING_COMMANDS, ...workingSetCommands(EXISTING_COMMANDS), ...routingCommands, ...docCommands, ...roleCommands };
 
 export const VERSION = '1.0.0';
 export const CONFIG_FILE = 'studio-op.json';
 export const DEFAULT_URL = 'http://127.0.0.1:5031';
 const CONFIG_KEYS = new Set(['url', 'credential', 'clientId', 'hardwareDeviceKeys', 'tokenFile']);
-const GROUPS = { auth: ['status'], deploy: ['plan'], host: ['drain', 'status', 'resume', 'set', 'reprobe'], log: ['append'], magazine: ['publish'], 'post-merge': ['lift-stop', 'run-again'], routing: ['drill', 'set-step'] };
+const GROUPS = { auth: ['status'], deploy: ['plan'], doc: ['new', 'publish', 'set', 'move', 'list', 'show', 'board'], host: ['drain', 'status', 'resume', 'set', 'reprobe'], log: ['append'], magazine: ['publish'], 'post-merge': ['lift-stop', 'run-again'], prompt: ['append'],
+  routing: ['drill', 'set-step', 'receipt', 'apply', 'extend', 'undo', 'changes', 'prefer'],
+  role: ['list', 'activate', 'pause', 'resume', 'deactivate', 'set'] };
 
 /** Options that may stand before the command name: the global options and --version. */
 const LEADING_OPTIONS = { ...GLOBAL_OPTIONS, version: 'boolean' };
@@ -106,7 +111,7 @@ export function helpText() {
  * and the streams are injectable for tests; the binary passes the process.
  */
 export async function main(argv, { env = process.env, home = os.homedir(), stdout = process.stdout,
-  stderr = process.stderr } = {}) {
+  stderr = process.stderr, stdin = process.stdin } = {}) {
   const output = new Output({ stdout, stderr, json: argv.includes('--json') });
   for (const token of [env.STUDIO_OP_TOKEN, env.AGENT_STUDIO_API_TOKEN]) if (token) output.protect(token);
   let name = null;
@@ -116,15 +121,22 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
     const parsed = commandOf(argv);
     name = parsed.name;
     const rest = parsed.rest;
-    if (argv.includes('--version')) { stdout.write(`${VERSION}\n`); return EXIT.OK; }
+    // With --json, the version and help texts are one JSON document as well (AGT-4783).
+    if (argv.includes('--version')) {
+      output.result('version', { version: VERSION }, VERSION);
+      return EXIT.OK;
+    }
     if (!name || name === 'help' || (argv.includes('--help') && !COMMANDS[name])) {
-      stdout.write(`${helpText()}\n`);
+      output.result('help', { help: helpText() }, helpText());
       return name && name !== 'help' && !argv.includes('--help') ? EXIT.USAGE : EXIT.OK;
     }
     const command = COMMANDS[name];
     if (!command) throw usage('unknown-command', `Unknown command "${name}". Run studio-op --help.`);
     const { positionals, options } = parseArgs(rest, command.spec);
-    if (options.help) { stdout.write(`studio-op ${name}: ${command.summary}\n`); return EXIT.OK; }
+    if (options.help) {
+      output.result(name, { summary: command.summary }, `studio-op ${name}: ${command.summary}`);
+      return EXIT.OK;
+    }
 
     const configDir = configDirectory(home);
     const explicitConfig = options.config ?? env.STUDIO_OP_CONFIG;
@@ -158,7 +170,7 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
       clientError = error;
     }
     // login needs to know which credential sources would outrank the session it writes.
-    const ctx = { client, clientError, output, home, configDir, configFile, config, url, credential,
+    const ctx = { client, clientError, output, stdin, home, configDir, configFile, config, url, credential,
       tokenOverride: options.tokenFile ? '--token-file' : envToken !== undefined
         ? (env.STUDIO_OP_TOKEN !== undefined ? 'STUDIO_OP_TOKEN' : 'AGENT_STUDIO_API_TOKEN') : null };
     const result = await command.run(ctx, positionals, options);
@@ -176,7 +188,12 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
       // longer fold a 404 into 3 and every other refusal into 4.
       const extra = error.status ? { status: error.status, answer: error.body } : (error.body ?? {});
       if (COMMANDS[name]?.taskProtocol) {
-        const detail = error.body?.detailText ?? [error.body?.message, error.body?.error, error.body?.reason, error.body ? JSON.stringify(error.body) : error.message].filter(Boolean).join('\n');
+        // stderr gets the reason as text. With --json the document on stdout carries the answer, so stderr never
+        // repeats it as a second JSON document (AGT-4783: create --json looked like two documents).
+        const reasons = [error.body?.message, error.body?.error, error.body?.reason].filter(value => typeof value === 'string' && value);
+        const detail = error.body?.detailText ?? (output.json
+          ? [...reasons, ...(reasons.length ? [] : [error.message])]
+          : [...reasons, error.body ? JSON.stringify(error.body) : error.message]).join('\n');
         output.note(detail);
       }
       output.error(name, error, extra);

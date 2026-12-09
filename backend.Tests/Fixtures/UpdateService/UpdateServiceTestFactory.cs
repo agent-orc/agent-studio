@@ -128,7 +128,7 @@ public sealed class UpdateServiceTestFactory : WebApplicationFactory<UpdSvc::Pro
 
             services.RemoveAll<IGitProbe>();
             services.AddSingleton<IGitProbe>(sp =>
-                new GitProbe(options.StableCheckoutDir, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<GitProbe>>()));
+                new GitProbe(options, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<GitProbe>>()));
 
             services.RemoveAll<IBackendProbe>();
             services.AddSingleton<IBackendProbe>(sp =>
@@ -175,6 +175,8 @@ public sealed class UpdateServiceTestFactory : WebApplicationFactory<UpdSvc::Pro
         StopScript = "stop-stable.sh",
         StartScript = "start-stable.sh",
         BashPath = _checkout.BashPath,
+        ReleaseReadUrl = new Uri(_checkout.RemoteDir).AbsoluteUri,
+        ReleaseGitScript = Path.Combine(Architecture.CSharpSourceScanner.RepoRoot(), "scripts", "release", "release-git.sh"),
         BackendUrl = _backend.BaseUrl,
         HistoryFile = _checkout.HistoryFile,
         RunsDirectory = _checkout.RunsDir,

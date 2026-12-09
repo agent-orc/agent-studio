@@ -106,8 +106,10 @@
     <a href="#language"><span>01</span><b>Language</b></a>
     <a href="#diagrams"><span>02</span><b>Diagrams</b></a>
     <a href="#tests"><span>03</span><b>Tests</b></a>
-    <a href="#git"><span>04</span><b>Commits and branches</b></a>
-    <a href="#evidence"><span>05</span><b>Evidence</b></a>
+    <a href="#waiting-for-checks"><span>04</span><b>Waiting for checks</b></a>
+    <a href="#git"><span>05</span><b>Commits and branches</b></a>
+    <a href="#self-review"><span>06</span><b>Self-review</b></a>
+    <a href="#evidence"><span>07</span><b>Evidence</b></a>
   </nav>
 
   <div class="grid">
@@ -161,8 +163,41 @@
       <p>The <code>backend-process-proofs</code> suite in <a href="../../.agent-studio/project.yml">the project definition</a> selects the real runner credential renewal, native Git and process inventory proofs. Run it on a host with Git, child process support and loopback HTTPS. The live Git process inventory case requires Linux.</p>
     </section>
 
+    <section id="waiting-for-checks" class="wide">
+      <div class="number">04 · Test execution</div>
+      <h2>Wait for builds and tests in one call</h2>
+      <ul>
+        <li>Run the build, test or lint in the foreground with a timeout that fits the shared host. Read the summary when it finishes.</li>
+        <li>Wait for an already backgrounded process in one blocking call, for example <code>timeout 1800 tail --pid=&lt;pid&gt; -f /dev/null</code>, then read its log tail once.</li>
+        <li>Keep the wait in the same tool call. If the tool cannot wait through completion, use blocks of at least five minutes when supported. Each separate status or log command can resend the conversation.</li>
+        <li>Finish the first check before running the same check again because overlapping processes compete for the same resources.</li>
+      </ul>
+      <p>Under Codex, run a command that may take more than 30 seconds in one <code>exec</code> script. Measured 28.11.2026, a 330-second command took one tool call with this approach. During the previous night, repeated calls carried 729 million tokens across 5,516 calls.</p>
+      <pre><code>// @exec: {"yield_time_ms": 1800000}
+let result = await tools.exec_command({
+  cmd: "timeout 1500 scripts/agent-check.sh docs",
+  yield_time_ms: 1000
+});
+let output = result.output;
+while (result.exit_code == null) {
+  result = await tools.write_stdin({
+    session_id: result.session_id,
+    chars: "",
+    yield_time_ms: 60000
+  });
+  output += result.output;
+}
+text(output.slice(-6000));
+text(`Exit code: ${result.exit_code}`);</code></pre>
+      <ul>
+        <li>Set the shell timeout shorter than the script yield so the script can return the completed result.</li>
+        <li>Print the output tail or filter for errors inside the script because full build logs consume conversation context.</li>
+        <li>Keep <code>sleep</code>, <code>wait</code> and empty <code>write_stdin</code> calls for this command inside the same script. If the tool yields early, wait once with its longest supported duration and record the seconds in <code>results/status.md</code>.</li>
+      </ul>
+    </section>
+
     <section id="git">
-      <div class="number">04 · Commits and branches</div>
+      <div class="number">05 · Commits and branches</div>
       <h2>Follow the commit and branch naming rules</h2>
       <p>Commit messages are English and follow Conventional Commits. Describe the task intent and the delivered behavior, not a mechanical file list. Keep subjects concise and use a body when rationale or verification matters.</p>
       <div class="branch-grid">
@@ -178,8 +213,23 @@
       <div class="rule"><strong>Ownership:</strong> the platform creates, commits, pushes, integrates, and cleans up managed task branches. Run agents must not create or switch branches, commit, amend, push, merge, rebase, or mutate remotes unless the individual task explicitly grants that authority.</div>
     </section>
 
+    <section id="self-review" class="wide">
+      <div class="number">06 · Before delivery</div>
+      <h2>Read the full diff against its integration base</h2>
+      <p>Fix issues found during this pass. Record the checks and fixes in three to six lines in <code>results/status.md</code>, with a diff line or focused verification as evidence. Measured 27.11.2026, a review block cost a median of 140 model calls and 14.5 million tokens. Code quality accounted for 41 of 45 blocked rounds. AGT-4384 estimated that authors could catch about 60 % of the findings before delivery.</p>
+      <ol>
+        <li>Trace the normal path from the named entry point and verify that each reader accepts the values, formats and defaults its writer produces.</li>
+        <li>Trace failure before and during each durable write, state change, lease or result, then trace a retry after restart. Confirm success only once the step happened and check that retries can resolve partial progress.</li>
+        <li>Load records that predate the change and check that replaying an old event preserves its supported outcome.</li>
+        <li>Verify that each new regression test fails without the fix and exercises the real path.</li>
+        <li>Run new operational commands as written in a suitable environment to verify the instructions.</li>
+        <li>Finish required wiring and remove unused paths and duplicate implementations found in the diff.</li>
+        <li>Run the architecture guard filter <code>FullyQualifiedName~.Architecture.|Category=Guard</code> and the classes that mention the changed types, routes, capabilities, statuses or defaults, within one tool script. Search the test projects for those names because fast integration gates exercise only part of the suite.</li>
+      </ol>
+    </section>
+
     <section id="evidence">
-      <div class="number">05 · Evidence expectations</div>
+      <div class="number">07 · Evidence expectations</div>
       <h2>Store review evidence with the task</h2>
       <p>Put durable review artifacts under the task job folder's <code>results/</code> directory. Evidence must let a reviewer connect the requirement, the implementation, and the verification without reconstructing the run.</p>
       <div class="evidence-grid">

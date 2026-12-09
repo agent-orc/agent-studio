@@ -10,6 +10,7 @@ import { ROLE_BINDING_HINT, login } from './login.mjs';
 import { serveAgent } from './agent.mjs';
 import { watchDecisions } from './watch.mjs';
 import { hostCommands } from './hosts.mjs';
+import { cardCommands } from './card-ops.mjs';
 
 const enc = encodeURIComponent;
 const MAX_TEXT_BYTES = 256 * 1024;
@@ -93,9 +94,10 @@ function cardPath(card, rest = '') {
  * renews the card's attention lease and sends the revision it returned, so a
  * stale write is refused with 412 and an Owner action always wins.
  */
-export async function cardWrite(ctx, card, project, method, rest, body) {
+export async function cardWrite(ctx, card, project, method, rest, body, beforeWrite) {
   const query = { project };
   const attention = await ctx.client.request('POST', cardPath(card, '/attention'), { query });
+  await beforeWrite?.();
   return ctx.client.request(method, cardPath(card, rest), { query, body, headers: { 'If-Match': attention.revision } });
 }
 
@@ -121,6 +123,19 @@ export async function readCard(ctx, card, project) {
     if (answer.status >= 200 && answer.status < 300) return answer.body?.info ?? answer.body;
     throw failure('GET', cardPath(card), answer);
   }
+}
+
+/**
+ * The stable key of a card the create route just made. Studio answers
+ * `taskKey` beside the folder id; an older Studio answers `{id, routing}`
+ * only, so the key is read from the card detail by that id.
+ */
+export async function createdKey(ctx, answer, project) {
+  const key = answer?.taskKey ?? answer?.key;
+  if (key) return key;
+  if (!answer?.id) return null;
+  const card = await readCard(ctx, answer.id, project);
+  return card?.key ?? card?.taskKey ?? null;
 }
 
 export async function watchPathFor(ctx, project) {
@@ -151,7 +166,8 @@ export const COMMANDS = {
     summary: 'Run the memory-only session signer under this OS user (login starts it automatically).',
     anonymous: true,
     spec: {},
-    run: async ctx => {
+    run: async (ctx, positionals) => {
+      if (positionals.length) throw usage('unexpected-argument', 'agent takes no arguments.');
       const agent = await serveAgent(ctx.configDir);
       return { data: { endpoint: agent.endpoint, keyThumbprint: agent.thumbprint }, text: `Signer listening at ${agent.endpoint}. Login starts its own session signer.` };
     },
@@ -515,20 +531,6 @@ export const COMMANDS = {
     },
   },
 
-  'routing set-step': {
-    summary: 'Preview a scoped route change for one future review step; routing apply runs it.',
-    spec: { step: 'string', cli: 'string', model: 'string', thinking: 'string', pinMode: 'string',
-      pipelineType: 'string', project: 'string', host: 'string' },
-    async run(ctx, positionals, options) {
-      if (positionals.length) throw usage('unexpected-argument', 'routing set-step takes options only.');
-      return previewRoute(ctx, required(options, 'project'), {
-        kind: 'review-step', target: required(options, 'step'), pipelineType: options.pipelineType ?? 'task',
-        cli: required(options, 'cli'), model: options.model, thinking: options.thinking,
-        pin: options.pinMode ?? 'preference', host: required(options, 'host'),
-      });
-    },
-  },
-
   'routing receipt': {
     summary: 'Read a scoped route request and its review usage receipt.',
     spec: { project: 'string', attempt: 'string' },
@@ -633,6 +635,9 @@ export const COMMANDS = {
 
   // AGT-3647 drain and resume; AGT-4781 hosts, host set, host reprobe and runner names.
   ...hostCommands,
+
+  // AGT-4782: attempts, park, unpark, brief, delete and summary of one card.
+  ...cardCommands,
 
   log: {
     summary: 'Read the operator log of a project.',

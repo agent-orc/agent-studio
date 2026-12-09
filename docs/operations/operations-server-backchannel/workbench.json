@@ -5,6 +5,8 @@
   "summary": "Decision dossier for a central, browser-independent Operations Server that exposes host and developer-seat operations to multiple frontend backends while the Task Server remains the durable authority for tasks, runs, reviews, orchestration state, and workspaces. It reconciles the loopback Connector boundary with one-box Docker and distributed deployments, compares four architecture alternatives, recommends a new service plus outbound Operations Agents, and records the staged effect on AGT-2736 and dependent work.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [

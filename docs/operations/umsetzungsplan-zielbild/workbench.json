@@ -5,6 +5,8 @@
   "summary": "Detaillierter kartenbasierter Plan vom Stand 27.07. zum Zielbild, in vier Phasen: P0 Pipeline heilen (Runner-v1/CAR, Build-Gate, Reste-Batch 2302+2375+ModelRouting), P1 Container-Default (Basis-Images E3, Installer=Container-Default, Self-Push+Tokens, Isolation/Worktree/Nachbarrepos), P2 Verteilte Plattform (Epics 2129/2130/2132, CAR-Kette 2370-2373, Control-Plane 2230/2277), P3 SSH-Tunnel ablösen + Token-Refresh-Konzept. Enthaelt Roberts Leitplanken (Container-Default sofort ab Installer, Isolation gilt dem Agent nicht den Sourcen, Self-Push mit Git+CLI-Tokens, gepflegte Basis-Images), die Spawn-Pfad-Konvergenz auf CAR (von den Entscheidungen verstaerkt), und Verifikation im selben Container mit Dockerfile-im-Repo + Image-als-Sidecar + agent-gepflegter Umgebung (E6). Buendelung nach Ueberlappung: Architektur=koordinierte Batches, Features=Tasks. Offene Punkte: Token-Refresh ohne Tunnel.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",

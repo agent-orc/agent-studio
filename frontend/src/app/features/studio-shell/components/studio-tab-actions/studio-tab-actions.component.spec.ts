@@ -160,7 +160,7 @@ describe('StudioTabActionsComponent - board actions', () => {
     const lanes = await build({ boardActionsVisible: true, groupByDossier: false });
     expect(query(lanes, 'studio-board-dossier-toggle')?.textContent).toContain('Lanes');
     const dossiers = await build({ boardActionsVisible: true, groupByDossier: true });
-    expect(query(dossiers, 'studio-board-dossier-toggle')?.textContent).toContain('Dossiers');
+    expect(query(dossiers, 'studio-board-dossier-toggle')?.textContent).toContain('Documents');
     expect(query(dossiers, 'studio-board-dossier-toggle')?.getAttribute('aria-pressed')).toBe('true');
   });
   it('blocks Add task while mutations are blocked', async () => {

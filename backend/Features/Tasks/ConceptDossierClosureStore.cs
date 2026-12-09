@@ -7,6 +7,13 @@ public sealed record ConceptDossierClosureRecord
     public bool NoDossierNeeded { get; init; }
     public string? Reason { get; init; }
     public DateTime DeclaredAt { get; init; }
+
+    /// <summary>
+    /// Task-relative page attached to the concept card instead of a Dossier,
+    /// such as <c>results/small-story.html</c>. Null for an operator closure
+    /// and for records written before small stories existed.
+    /// </summary>
+    public string? AttachedPage { get; init; }
 }
 
 /// <summary>Durable operator explanation for a concept that needs no dossier.</summary>
@@ -34,7 +41,7 @@ public static class ConceptDossierClosureStore
         }
     }
 
-    public static bool Write(string taskFolder, string reason, ILogger? logger = null)
+    public static bool Write(string taskFolder, string reason, ILogger? logger = null, string? attachedPage = null)
     {
         try
         {
@@ -45,6 +52,7 @@ public static class ConceptDossierClosureStore
                 NoDossierNeeded = true,
                 Reason = reason.Trim(),
                 DeclaredAt = DateTime.UtcNow,
+                AttachedPage = string.IsNullOrWhiteSpace(attachedPage) ? null : attachedPage.Trim(),
             };
             File.WriteAllText(
                 Path.Combine(directory, FileName),

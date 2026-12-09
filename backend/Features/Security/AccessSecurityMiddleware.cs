@@ -149,7 +149,7 @@ public sealed class AccessSecurityMiddleware
             }
             context.Items[AccessSecurityStore.ProofThumbprintItem] = thumbprint;
         }
-        if (IsHealth(path)) { await _next(context); return; }
+        if (IsHealth(path) || WorkloadIdentityEndpoints.OwnsAccess(context)) { await _next(context); return; }
         if (!context.Request.IsHttps)
         {
             await Reject(context, 426, "https-required", "HTTPS is required for the networked profile.");
@@ -856,6 +856,8 @@ public sealed class AccessSecurityMiddleware
             operation = await OperatorRequestClassifier.ClassifyAsync(context, IsSafe(context.Request.Method, path),
                 context.RequestServices?.GetService<IOperatorGateEvidence>(), OperatorEnvironmentKind,
                 key => RouteValue(context, path, context.GetEndpoint(), key));
+            if (operation?.Id == OperatorOperationIds.PersonaChangeRequest)
+                breakGlass = null; // Only an exact Owner approval can authorize this workspace change.
             if (account.Operator is not null && operation is not null && OperatorHardRefusals.Operations.Contains(operation.Id))
             {
                 await Reject(context, 403, "operator-route-denied", "Operator sessions cannot reach this reserved operation.");
@@ -1021,6 +1023,7 @@ public sealed class AccessSecurityMiddleware
         // writes. It gains no permission to change reserve settings or perform a deploy.
         var tokenReport = required.OperatorTokenReport && account.Origin == ServiceAccountOrigins.ApiToken
             && target.Scope == ProjectRouteScope.WorkspaceWide;
+        var workspacePersonaApproval = awaitsOwner && operation?.Id == OperatorOperationIds.PersonaChangeRequest;
         if (tokenReport) bindingPermission = IamPermissions.WorkspaceOperate;
         var decision = PermissionEvaluator.Evaluate(bindingPermission, subject, bindings, target, SameProject);
         var projected = PermissionEvaluator.Project(bindingPermission, subject, bindings, target, SameProject);
@@ -1035,18 +1038,15 @@ public sealed class AccessSecurityMiddleware
             await Reject(context, 403, "role-denied", "Viewer role is read-only.");
             return;
         }
-        // The operator agent role keeps installation operation read-only: its
-        // writes address projects, whatever principal holds it (OP-1).
-        if (!safeMethod && !tokenReport && projected.Role == IamRoles.OperatorAgent && account.Origin != ServiceAccountOrigins.Persona
+        // Operator agent and API token writes normally need a project address.
+        // Both workspace exceptions still need a workspace binding.
+        if (!safeMethod && !tokenReport && !workspacePersonaApproval && projected.Role == IamRoles.OperatorAgent && account.Origin != ServiceAccountOrigins.Persona
             && target.Scope is not (ProjectRouteScope.Addressed or ProjectRouteScope.DeferredToHandler))
         {
             await Reject(context, 403, "project-scope-denied", "The operator agent role cannot make installation-wide changes.");
             return;
         }
-        // An API token (AGT-3186) writes only project-addressed routes, even
-        // with a workspace binding; an Access-area service account may hold
-        // installation-wide writes through its own bindings.
-        if (!safeMethod && !tokenReport && account.Origin == ServiceAccountOrigins.ApiToken
+        if (!safeMethod && !tokenReport && !workspacePersonaApproval && account.Origin == ServiceAccountOrigins.ApiToken
             && target.Scope is not (ProjectRouteScope.Addressed or ProjectRouteScope.DeferredToHandler))
         {
             await Reject(context, 403, "project-scope-denied", "An API token cannot mutate installation-wide settings.");
@@ -1099,7 +1099,7 @@ public sealed class AccessSecurityMiddleware
         if (asksOwner)
         {
             // An elevated class the Owner armed for a session (ES) still admits its operations until the class ends.
-            var elevated = submission?.RequiresExactApproval == true || account.Operator is null ? null
+            var elevated = workspacePersonaApproval || submission?.RequiresExactApproval == true || account.Operator is null ? null
                 : _store.AdmitOperatorElevation(account.AccountId, account.Operator.SessionId, operation!,
                 target.Projects is [{ Length: > 0 } elevationProject]
                     ? (_projects?.FindByIdOrDisplayName(elevationProject) ?? _projects?.FindByShortCode(elevationProject))?.Id ?? elevationProject : null,
@@ -1521,6 +1521,9 @@ public sealed class AccessSecurityMiddleware
             if (HttpMethods.IsPost(method) && path.EndsWith("/reclaim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/report", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
             if (HttpMethods.IsPost(method) && path.EndsWith("/cleanup", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
+            // AGT-4753: verification receipts; reading them claims nothing, writing them settles results.
+            if (HttpMethods.IsPost(method) && path.EndsWith("/verify-receipts/lookup", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+            if (HttpMethods.IsPost(method) && path.EndsWith("/verify-receipts", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         }
         // AGT-3400 S4: shadow review package attempts.
         if (path.StartsWith("/api/v1/review-packages/attempts/", StringComparison.OrdinalIgnoreCase))

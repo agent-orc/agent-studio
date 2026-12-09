@@ -28,7 +28,10 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 | Continue round from the card's result ref | `studio-op continue <card> --prompt-file <file>` |
 | Lane moves and acceptance | `studio-op move <card> <lane>`, `studio-op accept <card>` (green evidence and no open decision, OA-D5) |
 | Create cards in Ready, repair titles | `studio-op create --ready`, `studio-op title` |
-| Preview a review step model change for Owner confirmation | `studio-op routing set-step --step <id> --cli <cli> --host <runner> --project <project>`, once per project |
+| One card's run and review attempts, park, brief, delete a draft, summary | `studio-op attempts`, `studio-op park --reason`, `studio-op unpark`, `studio-op brief [--file]`, `studio-op delete --yes`, `studio-op summary` ([single-card operations](setup/studio-op.md#single-card-operations)) |
+| Pin the route of cards that are not running, append a prompt section | `studio-op route <cli> <model> <level> <card>...`, `studio-op prompt append <card>... --file <section.md>` |
+| Set or undo review step models per project and category | `studio-op routing set-step --project <project> --match <regex> --cli <cli> --model <model> --thinking <level>`, `studio-op routing undo <id> --project <project>` |
+| Prefer one provider for new and waiting cards | `studio-op routing prefer claude --until <time\|N%>`, `studio-op routing prefer --off` |
 | Quota and fallback | `studio-op capacity`, `studio-op routing` |
 | Why Ready cards are not claimed, recent claim decisions | `studio-op queue`, `studio-op claims --runner <name> --since 15m` |
 | Runner slots, load gate, threshold and model acceptance | `studio-op hosts`, `studio-op host set <runner> --load-threshold <x>`, `studio-op host reprobe <runner> --cli <name>` |
@@ -281,7 +284,9 @@ like the rest of the installation-wide runner facts. The answer is
 - `centralClaimMaxLoadPerCore`, the runner record's threshold, or null;
 - `loadGate`: `state` (`open`, `closed`, or null when the runner reports no
   gate), `loadPerCore`, `threshold`, `thresholdSource` (`central` or
-  `bootstrap`), `since`, `sustainedSeconds` and `observedAt` of the heartbeat;
+  `bootstrap`), `since`, `sustainedSeconds` and `observedAt` of the heartbeat,
+  and `reason`, what closed a closed gate: `load`, `memory-available` or
+  `memory-pressure` (AGT-4234; null while open or from an older runner);
 - `acceptance[]`: `cli`, `model`, `status` (`ready`, `unavailable` or
   `unknown`), `detail`, `probedAt` (when the runner's probe ran), `advertisedAt`
   and `fresh`. A stale advertisement reads `unknown`; a provider refusal or
@@ -444,6 +449,13 @@ ends an operator lease and appends a `handoff` entry to the log. An operator
 cannot replace another actor's active lease.
 Operator API tokens use the single-card move route; the batch move route
 cannot carry a separate revision for each card and refuses API tokens.
+
+`POST /api/tasks/{id}/park` with `{ "reason" }` holds a card out of dispatch
+in its lane, and `POST /api/tasks/{id}/unpark` releases it (AGT-4782). Both are
+card writes under the attention lease; an operator session uses them as
+`card.requeue` (T1, `free` by default). A park of a card with a live run
+returns 409 `run-live`. The contract is in
+[Operator park](../system/domains/tasks.md#operator-park).
 
 ## Decide one delivery from Needs you
 

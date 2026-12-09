@@ -5,6 +5,8 @@
   "summary": "Use Kubernetes as the default execution substrate for qualified server installations. Keep a native, Docker-free start for a single developer. The Task Server owns the same work and evidence contracts on both.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T23:22:56Z",

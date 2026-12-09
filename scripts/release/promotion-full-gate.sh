@@ -196,6 +196,8 @@ if ((reuse == 0)); then
 fi
 run_at "$repo/frontend" 'Frontend lint' \
   corepack npm run lint
+run_at "$repo" 'Repository lint' \
+  node scripts/lint-repository.mjs
 run_at "$repo/frontend" 'Frontend type-check' \
   corepack npm run typecheck
 if ((reuse == 0)); then

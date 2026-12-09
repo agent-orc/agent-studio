@@ -364,6 +364,13 @@ public sealed class MonolithOrchestrationApplier(
             if (baseRecord is not null && !ContinuationBaseStore.Save(task.FolderPath, baseRecord))
                 throw new IOException("The reviewed continuation base could not be saved.");
         }
+        var diagnosisRound = decision?.Action == TransitionAction.FindingRound
+            && occurrence.Profile == "ReviewReport"
+            && JsonSerializer.Deserialize<StagePayload>(occurrence.Run.PayloadJson, Json)
+                ?.DiagnosisRepeat is { TaskState: TaskStates.Ready };
+        if (diagnosisRound && task.State == occurrence.ExpectedSourceState)
+            RemoteReviewContinuationProjection.WriteRoundPrompt(task.FolderPath, occurrence.AuthorityAttemptId,
+                decision!.Reason, isPlanMerge: false);
         var structuredFindingRound = decision?.Action == TransitionAction.FindingRound
             && decision.Findings.Any(finding => ReviewFindingIdentity.IsId(finding.FindingId));
         if (structuredFindingRound && task.State == occurrence.ExpectedSourceState)
@@ -496,7 +503,7 @@ public sealed class MonolithOrchestrationApplier(
             }
         }
 
-        if (!structuredFindingRound && decision?.Action is
+        if (!diagnosisRound && !structuredFindingRound && decision?.Action is
             (TransitionAction.FindingRound or TransitionAction.ConcernRound or TransitionAction.ReturnToReady))
         {
             var marker = $"<!-- engine-decision:{occurrence.Run.RunId} -->";

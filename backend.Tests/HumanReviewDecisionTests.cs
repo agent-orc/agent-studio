@@ -14,6 +14,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
+// clock-independent: the document fixture timestamp is stored as data and never compared with now.
 namespace AgentStudio.Tests;
 
 /// <summary>
@@ -71,6 +72,19 @@ public sealed class HumanReviewDecisionTests : IDisposable
             Directory.CreateDirectory(Path.Combine(projectPath, lane));
         var sendBackCard = WriteHumanReviewCard(projectPath, "REV-1", "Calm the header");
         WriteHumanReviewCard(projectPath, "REV-2", "Quiet the footer");
+        var documentFolder = Path.Combine(projectPath, "docs", "footer");
+        Directory.CreateDirectory(documentFolder);
+        File.WriteAllText(Path.Combine(documentFolder, "index.md"), "# Footer");
+        var descriptorPath = Path.Combine(documentFolder, "workbench.json");
+        File.WriteAllText(descriptorPath, """
+            {
+              "schemaVersion": 1, "id": "footer", "key": "REV-W1", "status": "active",
+              "title": "Footer", "summary": "Footer design", "entrypoint": "index.md", "updatedAt": "2026-12-01T00:00:00Z",
+              "openDecisions": [
+                { "id": "FT-D1", "decisionId": "footer-tone", "recommended": "B" }
+              ]
+            }
+            """);
 
         using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
         {
@@ -175,6 +189,11 @@ public sealed class HumanReviewDecisionTests : IDisposable
             row => row.Kind == TimelineEventKinds.HumanReviewDecided);
         Assert.Equal(("accept", TimelineActors.Human("Rui Reviewer")), (acceptedRow.Details!["decision"], acceptedRow.Actor));
 
+        var document = JsonNode.Parse(File.ReadAllText(descriptorPath))!["openDecisions"]![0]!;
+        Assert.Equal("assumed", (string?)document["status"]);
+        Assert.Equal("B", (string?)document["assumedOption"]);
+        Assert.Equal("REV-2", (string?)Assert.Single(document["history"]!.AsArray())!["card"]);
+
         // Both decisions are audited with the reviewer as actor.
         var audit = store.ControlPlaneAudit.Read(0, 1000).Where(entry => entry.Stream == ControlPlaneAuditStreams.Review).ToList();
         Assert.Equal(
@@ -230,6 +249,7 @@ public sealed class HumanReviewDecisionTests : IDisposable
         {
             id = key, key, title, state = TaskStates.HumanReview, order = 1, agent = "codex", kind = "task",
             requiresIntegration = false,
+            dossier = key == "REV-2" ? new { path = "docs/footer/index.md", decision = "footer-tone" } : null,
         }));
         var prompt = $"{title}.";
         File.WriteAllText(Path.Combine(folder, "prompt.md"), prompt);

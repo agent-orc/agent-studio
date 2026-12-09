@@ -1,3 +1,5 @@
+extern alias TaskServerAssembly;
+
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -29,6 +31,26 @@ public sealed class StudioBackupTests(ITestOutputHelper output) : IDisposable
     private readonly FakeTimeProvider _clock = new(Start);
 
     public void Dispose() => _fixture.Dispose();
+
+    [Fact]
+    public async Task Backup_manifest_reports_only_confirmed_fingerprints_and_dates()
+    {
+        var source = _fixture.CreateSecretKey();
+        var key = source.Load(createIfMissing: false);
+        var backup = BackupKey.Load(_fixture.KeyFile);
+        var configuration = _fixture.Configuration();
+        StudioRootKeyCommand.BackupMetadata(configuration).Confirm(backup.Id, null, Start);
+        var secretMetadata = ConfiguredKeyEncryptionKeySource.Metadata(configuration);
+        secretMetadata.Confirm(key.Id, secretMetadata.GenerationAt(key.Id), Start);
+        var service = _fixture.Service(_clock, target: null, secretKey: source);
+        var record = await service.CreateAsync("test", default);
+        await using var stream = File.OpenRead(_fixture.Catalog.ArchivePath(record.Id));
+        var archived = BackupArchive.Read(stream, backup, null, null, null).Manifest;
+        Assert.Equal(backup.Id, archived.KeyId);
+        Assert.Equal(key.Id, archived.SecretKeyId);
+        Assert.Equal(Start, archived.BackupKeyEscrowConfirmedAt);
+        Assert.Equal(Start, archived.SecretKeyEscrowConfirmedAt);
+    }
 
     [Fact]
     public void Cipher_round_trips_many_chunks_and_rejects_tampering_truncation_and_the_wrong_key()

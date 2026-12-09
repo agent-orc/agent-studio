@@ -107,6 +107,21 @@ public sealed record OperatorApprovalRequestFacts(
 
 public sealed record DecideOperatorApprovalRequest(string? Note);
 
+/// <summary>
+/// The Owner decides several waiting requests at once (AGT-4748,
+/// <c>POST /api/auth/iam/operator-approvals/decide</c>): one decision, a note per
+/// request, and one step-up when any of them waits at <c>second-factor</c>.
+/// </summary>
+public sealed record DecideOperatorApprovalsRequest(IReadOnlyList<OperatorApprovalDecisionItem>? Items, bool? Approve);
+
+public sealed record OperatorApprovalDecisionItem(string? Id, string? Note);
+
+/// <summary>One request of a bulk decision: decided, or refused with the reason it was not.</summary>
+public sealed record OperatorApprovalDecisionOutcome(string Id, OperatorApproval? Approval, string? Error, string? Message);
+
+/// <summary>One request of a bulk decision as the Owner's page reads it.</summary>
+public sealed record OperatorApprovalDecisionOutcomeResponse(string Id, OperatorApprovalResponse? Approval, string? Error, string? Message);
+
 public sealed record OperatorApprovalResponse(
     string Id, string PrincipalId, string? PrincipalName, string SessionId, string Actor, string DelegatedBy, string Operation,
     string OperationTitle, OperatorTier Tier, string Method, string Path, string Query, string? Parameters, string ParameterDigest,

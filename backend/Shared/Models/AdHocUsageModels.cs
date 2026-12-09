@@ -68,6 +68,8 @@ public static class AdHocUsageSources
     public const string TaskSpawner       = "task-spawner";
     public const string Watcher           = "watcher-analysis";
     public const string FailureIntervention = "failure-intervention";
+    /// <summary>AGT-4727: the brief check of a card entering Ready.</summary>
+    public const string BriefCheck        = "brief-check";
     public const string Unknown           = "unknown";
 }
 

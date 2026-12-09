@@ -507,11 +507,15 @@
   flex-direction: row;
   align-items: center;
   gap: var(--studio-spacing-2);
+  justify-content: flex-start;
   line-height: 1;
+  overflow: hidden; // a narrow tree clips the trailing strips instead of scrolling sideways
 }
 
 .pwiki__label--doc .pwiki__label-text {
   flex: 1 1 auto;
+  // The page title keeps room before the chips beside it shrink (AGT-4786).
+  min-width: min(10ch, 40%);
 }
 
 .pwiki__label--doc .pwiki__metric-strip {

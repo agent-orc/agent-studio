@@ -6,6 +6,8 @@ import { WikiFolderChild, WikiFolderOverview, WikiNodeType } from '../../../../.
 import { ProjectDocsService } from '../../../../../services/project-docs.service';
 import { WikiStarsService } from '../wiki-stars.service';
 import { WikiClassBadge, classificationBadges, classificationStatusTone } from '../wiki-classification';
+import type { ProductStateValue } from '@studio/ui';
+import { WikiPageStewardshipComponent } from '../wiki-page-stewardship/wiki-page-stewardship.component';
 
 const FILE_ORDER_DRAG_TYPE = 'application/x-wiki-file-order';
 
@@ -34,7 +36,7 @@ interface WikiFolderCrumb {
 @Component({
   selector: 'app-wiki-folder-view',
   standalone: true,
-  imports: [StatusIndicatorComponent, StudioIconComponent, TooltipDirective],
+  imports: [StatusIndicatorComponent, StudioIconComponent, TooltipDirective, WikiPageStewardshipComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './wiki-folder-view.component.html',
   styleUrl: './wiki-folder-view.component.scss',
@@ -53,6 +55,8 @@ export class WikiFolderViewComponent {
   readonly orderedFileNames = input<readonly string[]>([]);
   /** Branch-backed wiki snapshots are read-only and expose no reorder affordance. */
   readonly writable = input(true);
+  /** Product state per repository path (`docs/<page>`), read once by the Wiki section (AGT-4786). */
+  readonly pageStates = input<ReadonlyMap<string, ProductStateValue>>(new Map());
 
   /** Drill into a subfolder's overview. */
   readonly openFolder = output<string>();

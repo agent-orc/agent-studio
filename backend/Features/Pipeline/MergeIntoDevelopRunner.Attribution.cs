@@ -39,7 +39,14 @@ public sealed partial class MergeIntoDevelopRunner
             .ToArray() ?? [];
         var recovered = subject is not null && chain.Any(commit => commit.RecoveredAttribution
             && commit.DeliveryAttemptId == subject.RunAttemptId);
-        if (!missing && !recovered && repairs.Length == 0 && recorded.Length == 0) return null;
+        // AGT-4812: an integration repair card delivers the commits of the
+        // card it repairs; that card's chain must list them as well.
+        var repairedSource = task is null ? null : new IntegrationConflictOwnership(_taskScanner!).RepairedSource(task);
+        if (!missing && !recovered && repairs.Length == 0 && recorded.Length == 0)
+        {
+            RecordRepairedSourceCommits(repairedSource, root, chain);
+            return null;
+        }
 
         if (subject is null || task is null || _attemptAuthority is null)
             return Hold("The task, immutable review subject or attempt authority is unavailable.");
@@ -99,7 +106,8 @@ public sealed partial class MergeIntoDevelopRunner
             var attribution = RemoteCommitAttributionGuard.Attribute(subject.TaskKey, proof.SourceRef,
                 range.Commits, origin, RemoteCommitAttributionGuard.CardReferencedKeys(task),
                 mergeParentOnIntegration: parent => _git.IsAncestor(root, parent, published),
-                continuationRange: continuation);
+                continuationRange: continuation,
+                linkedSourceKey: repairedSource is null ? null : repairedSource.Key ?? repairedSource.Id);
             if (!attribution.Accepted)
                 return Hold(attribution.Warning ?? "The immutable range could not be attributed to the reviewed task.");
             if (attribution.Commits.Count == 0)
@@ -138,7 +146,11 @@ public sealed partial class MergeIntoDevelopRunner
             }
         }
 
-        if (!missing && repairRecord is null) return null;
+        if (!missing && repairRecord is null)
+        {
+            RecordRepairedSourceCommits(repairedSource, root, commits);
+            return null;
+        }
         bool saved = false;
         if (!Apply(() =>
             {
@@ -152,6 +164,7 @@ public sealed partial class MergeIntoDevelopRunner
             return MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.StaleAttempt,
                 "The reviewed delivery changed before attribution could be saved.");
         if (!saved) return Hold("The recovered commit chain or the repair publication record could not be saved.");
+        RecordRepairedSourceCommits(repairedSource, root, commits);
 
         return repairRecord is null ? null : MergeIntoIntegrationResult.Of(
             MergeIntoIntegrationOutcome.AlreadyMerged, mergedSha: repairRecord.IntegrationSha) with
@@ -164,6 +177,24 @@ public sealed partial class MergeIntoDevelopRunner
         MergeIntoIntegrationResult Hold(string reason) => MergeIntoIntegrationResult.Failed(
             AcceptedIntegrationFailureCodes.ReviewedAttributionPending,
             $"Reviewed delivery attribution is pending for {delivery.ExpectedResultSha ?? reviewedResultSha ?? jobId}. {reason}");
+    }
+
+    /// <summary>
+    /// AGT-4812: adds to <paramref name="source"/>'s chain the commits of its
+    /// reviewed delivery that its linked repair carries: the ancestors of the
+    /// source's reviewed result. A refused write is logged; the repair's own
+    /// integration does not depend on it.
+    /// </summary>
+    private void RecordRepairedSourceCommits(TaskInfo? source, string root, IReadOnlyList<TaskCommitInfo> commits)
+    {
+        if (source is null || _taskMutations is null || commits.Count == 0) return;
+        var subject = ReviewSubjectStore.Read(source.FolderPath);
+        if (subject is null || !ReviewSubjectStore.IsValidResultSha(subject.ResultSha)) return;
+        var carried = commits.Where(commit => _git.IsAncestor(root, commit.Sha, subject.ResultSha)).ToList();
+        if (carried.Count > 0 && !_taskMutations.RecordRepairedSourceCommitsOnFolder(source.FolderPath, subject, carried))
+            _logger.LogWarning(
+                "repaired-source-commits-not-recorded source={SourceId} resultSha={ResultSha} commits={Commits}",
+                source.Id, subject.ResultSha, carried.Count);
     }
 
     private ReviewedAttribution? ReadReviewedAttribution(string folder, string project, string? repositoryId,

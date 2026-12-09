@@ -27,6 +27,10 @@ internal static class IntegrationBackendGuardCheck
     internal static readonly VerifyCommand TestProjectBuild = new(VerifyEcosystem.DotNet, VerifyCommandKind.Build, "",
         $"dotnet build {Project} --no-restore");
 
+    /// <summary>The scanner step with the resources of the declared command for its test project.</summary>
+    internal static VerifyCommand Bound(VerifyPlan? plan)
+        => plan is null ? Command : Command with { Stage = DeterministicTestScope.DotNetProjectCommand(plan, Project, null)?.Stage };
+
     internal static bool IsEnabled(IConfiguration? configuration)
         => configuration?.GetValue<bool>(ConfigKey) == true;
 

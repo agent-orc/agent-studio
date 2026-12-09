@@ -2,7 +2,7 @@
 
 As of 6 December 2026 at integration commit `a0788816ee8f838ad5359a3cd2a0b9e5b85f0584`.
 
-This tab-separated index lists 3,020 paths. Source counts are distinct by path and line number. Classification columns can overlap. A dash indicates no match. Resolve bare “gate” references in the context of their source before editing. The [Dossier](index.html#inventory) supplies the semantic mapping and the compatibility plan.
+The original tab-separated index listed 3,020 paths. Rows for files since removed from the repository have been omitted. Source counts are distinct by path and line number. Classification columns can overlap. A dash indicates no match. Resolve bare “gate” references in the context of their source before editing. The [Dossier](index.html#inventory) supplies the semantic mapping and the compatibility plan.
 
 ```text
 path	name matches	name classification	A Integration check lines	B Release check lines	C Approval lines	C Admission lines	C Review lines	C Post-merge lines	C Shared verification lines	C Historical evidence lines	C Context / other lines
@@ -2018,9 +2018,6 @@ docs/website/operator-agent/index.html	-	-	-	-	-	-	-	-	-	-	54
 docs/workload-identitaet/index.html	-	-	422,462	-	-	-	-	-	422	-	346,391,616,621,633
 frontend/.stylelintrc.json	-	-	221,286-291	-	-	284	-	-	-	-	-
 frontend/AGENTS.md	-	-	-	-	-	-	354	-	-	-	206
-frontend/_capture-ass1722.mjs	-	-	-	-	-	-	5	-	-	-	49
-frontend/capture-run-activity-context.mjs	-	-	-	-	-	-	8	-	-	-	-
-frontend/capture-run-activity-pill.mjs	-	-	-	-	-	-	2	-	-	-	-
 frontend/e2e/README.md	-	-	66,75	-	-	-	-	-	-	-	86,132,582,708
 frontend/e2e/add-task/promote-planning-to-coding.spec.ts	-	-	-	-	-	-	-	-	-	-	9,45,120
 frontend/e2e/batch-gate/batch-detail-visibility.spec.ts	batch-gate	A	7,9,32,34,37,54,81,115,118	-	-	-	-	-	-	-	-
@@ -2671,9 +2668,6 @@ prompts/runtime/mode-framing-verification-scope.md	-	-	-	-	-	-	3	-	-	-	13,17
 prompts/runtime/orchestrator-no-completion-signal.md	-	-	-	-	-	-	-	-	-	-	10
 prompts/runtime/review-aspect-requirement-fit.md	-	-	-	-	21	-	-	-	-	-	11
 prompts/runtime/review-aspect-tests-and-evidence.md	-	-	12	-	-	-	-	-	-	-	11
-results/AGT-2301/verification.md	-	-	-	-	-	-	-	-	-	9	-
-results/AGT-2417/verification.md	-	-	9	-	-	-	-	-	-	-	-
-results/AGT-2428/code-quality-review.md	-	-	-	-	-	-	-	-	-	28,32,40,100	-
 retention/RepositoryWriteGate.cs	RepositoryWriteGate	C-context	-	-	-	-	-	-	-	-	5-6,8,11
 runner.Tests/ApprovalOnlyNeedsInputPolicyTests.cs	-	-	38	-	-	-	-	-	-	-	31
 runner.Tests/CarWorkerExecutionTests.cs	-	-	-	-	-	-	-	-	-	-	399,404
@@ -2817,7 +2811,6 @@ scripts/fetch-gate-artifact.sh	fetch-gate-artifact	C-context	-	-	-	-	-	-	-	-	5,1
 scripts/generate-doc-inventory.mjs	-	-	-	-	-	-	-	-	-	-	167
 scripts/host-readiness-baseline.py	-	-	32-33,52,289	-	-	41,170	45,136,202	-	45	-	62,68,145,203,206,208,231,234,287
 scripts/host-readiness-baseline.test.py	-	-	61	-	-	-	79	-	62,79	-	82-83,219,227,234,241
-scripts/migrate-waits-on.js	-	-	-	-	148	-	-	-	-	-	-
 scripts/migration/readiness-report.test.mjs	-	-	22	-	-	-	-	-	-	-	21,37
 scripts/monolith-compose-smoke.sh	-	-	19-20	-	-	-	-	-	-	-	-
 scripts/monolith-networked-backup-restore.plan.test.sh	-	-	-	-	-	-	-	-	-	-	29
