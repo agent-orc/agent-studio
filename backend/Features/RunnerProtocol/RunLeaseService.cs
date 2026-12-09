@@ -138,7 +138,8 @@ public sealed class RunLeaseService
         return MapMutation(result, "Renewed");
     }
 
-    public RunLeaseResponse Release(RunLeaseReleaseRequest request, Action? beforeRelease = null)
+    public RunLeaseResponse Release(RunLeaseReleaseRequest request, Action? beforeRelease = null,
+        Action? beforeActiveRelease = null)
     {
         var before = Current(request.TaskKey);
         var reference = ResolveReference(
@@ -169,7 +170,8 @@ public sealed class RunLeaseService
             });
             if (!settled.Accepted) return MapMutation(settled, "Released");
         }
-        var result = _authority.ReleaseRun(reference, request.RunnerId, request.LeaseId);
+        var result = _authority.ReleaseRun(reference, request.RunnerId, request.LeaseId,
+            expectedTaskKey: request.TaskKey, beforeActiveRelease: beforeActiveRelease);
         var mapped = MapMutation(result, "Released");
         return mapped with { Lease = mapped.Lease ?? ToLease(before) };
     }
