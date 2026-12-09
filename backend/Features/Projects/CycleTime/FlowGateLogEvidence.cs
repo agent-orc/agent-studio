@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime;
 
 /// <summary>Reads only the bounded header of local build/test gate logs.</summary>
 public static class FlowGateLogEvidence

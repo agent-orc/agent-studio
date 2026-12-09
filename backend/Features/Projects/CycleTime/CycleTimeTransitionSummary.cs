@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime;
 
 public sealed record CycleTimeTransitionCell(string From, string To, int Count, string Direction);
 

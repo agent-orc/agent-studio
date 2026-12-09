@@ -3,7 +3,8 @@ import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-mark
 import { githubGrantDependencies, githubGrantLabel, type GitHubOperationTarget } from '../github-operation-manifest';
 import { HostNamePipe } from '../../../components/identity-chip/host-name.pipe';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { CredentialInventoryService } from '../credential-inventory.service';
+import { HttpErrorResponse } from '@angular/common/http';
+import { credentialNeedsAttention, CredentialInventoryService } from '../credential-inventory.service';
 import { WorkspaceOverlaysService } from '../../shell/state/workspace-overlays.service';
 import { CodexSignInDialogService } from '../../remote-hosts/services/codex-sign-in-dialog.service';
 import { ProviderAuthStatusService } from '../../remote-hosts/services/provider-auth-status.service';
@@ -18,6 +19,7 @@ const credentialStates: Readonly<Record<CredentialState, { tone: StatusTone; lab
   ok: { tone: 'success', label: 'OK' },
   expiring: { tone: 'warning', label: 'Expiring' },
   missing: { tone: 'danger', label: 'Missing' },
+  unconfirmed: { tone: 'warning', label: 'Off-host copy unconfirmed' },
   unused: { tone: 'neutral', label: 'Unused' },
   unexpected: { tone: 'danger', label: 'Unexpected write access' },
 };
@@ -52,8 +54,25 @@ export class CredentialInventoryComponent {
     (this.host() === 'all' || item.hostId === this.host()) &&
     (this.kind() === 'all' || item.kind === this.kind()) &&
     (this.state() === 'all' || item.state === this.state())));
-  readonly attention = computed(() => this.items().filter(item =>
-    item.state === 'missing' || item.state === 'expiring' || item.state === 'unexpected').length);
+  readonly attention = computed(() => this.items().filter(credentialNeedsAttention).length);
+  readonly confirming = signal<string | null>(null);
+  readonly confirmationError = signal<{ id: string; message: string } | null>(null);
+
+  async confirmEscrow(event: Event, id: string, fingerprint: string): Promise<void> {
+    event.preventDefault();
+    if (this.confirming()) return;
+    this.confirming.set(id);
+    this.confirmationError.set(null);
+    try {
+      await this.service.confirmEscrow(id, fingerprint.trim());
+    } catch (error) {
+      this.confirmationError.set({ id, message: error instanceof HttpErrorResponse && error.status === 400
+        ? 'The fingerprint does not match the active key.'
+        : 'Confirmation could not be saved. Try again.' });
+    } finally {
+      this.confirming.set(null);
+    }
+  }
 
   readonly operationsOpen = signal(false);
   readonly selectedCaller = signal('all');

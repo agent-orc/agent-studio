@@ -333,6 +333,11 @@ after a failed switch. Keep the plan and approval files mode 0600. A normal
 
 ### Checks before switching
 
+- Require a passing [release startup preflight](#release-startup-preflight)
+  for the exact candidate API image before each switch. A green verification
+  suite does not prove that the image starts against production data. Allow
+  the isolated copy-on-write rehearsal about four minutes to become healthy
+  (AGT-4239).
 - Block a release on a red verify step unless each failing test class passes
   five targeted reruns on the exact candidate commit in a separate gate-host
   worktree. Keep the results before starting release builds. A repeatable
@@ -702,3 +707,194 @@ Run fake-host checks without contacting an installation:
 bash deploy/networked/tests/deploy.test.sh
 python3 -m unittest discover -s deploy/networked/tests -p 'test_*.py'
 ```
+
+## Workload identity issuer
+
+Configure the issuer on the Studio backend. The following settings apply to
+the W1 issuer in Studio. See [Publish workload identity metadata and configure target trust](#publish-workload-identity-metadata-and-configure-target-trust)
+for the edge, static files and provider configuration.
+
+| Backend setting | Value |
+|---|---|
+| `WorkloadIdentity:IssuerUrl` | Canonical HTTPS issuer URL with an optional path such as `/oidc`. Leaving it unset disables the issuer. Studio serves discovery and the JWKS beneath this path. |
+| `WorkloadIdentity:PublicHostName` | The installation's public DNS name, when it has one. This becomes the SPIFFE trust domain. The issuer URL may use a different host. |
+| `WorkloadIdentity:InstallationId` | Optional installation ID for backends without a connectivity manifest. Whenever there is no public DNS name, Studio derives the trust domain from the manifest installation ID, this setting, or the generated ID in the key file, in that order. |
+| `WorkloadIdentity:KeyFile` | Absolute path to a durable, writable file outside the workspace and project checkouts. Use a canonical path in a private directory writable by the backend service account. |
+| `WorkloadIdentity:Targets:<target>:Audiences:<index>` | One exact audience allowed for this target. Indices start at zero. The token caller selects the configured target and one of its audiences. |
+| `WorkloadIdentity:RotationDays` | Default 90 days. The minimum is two days. |
+
+For a container, mount the private **directory** with write access so Studio
+can replace the key file atomically. Studio creates the file with owner-only
+access and encrypts it with a separate key derived from the configured
+[secret-store KEK](../security/secret-provider.md#key-encryption-key).
+Provision that KEK before enabling the issuer. Preserve the issuer file
+and the matching KEK through restarts and restores. Keep the two in separate
+protected custody from workspace backups.
+
+From the Studio backend's HTTPS listener, check
+`<issuer-path>/.well-known/openid-configuration`. Verify the advertised issuer
+and open the path from `jwks_uri` on the same listener to check the public key. An issuer path of `/oidc` serves
+`/oidc/.well-known/openid-configuration` and `/oidc/jwks.json`. The signing
+key rollover check runs every five minutes and on JWKS and signing requests.
+When Studio first reaches an overdue rotation without a staged key, the
+24-hour publication window starts at that time. Keep the issuer URL and
+trust domain stable when bringing up a replacement backend.
+
+See the [workload identity HTTP contract](../security/overview.md#workload-identity-issuer-wi-2)
+for the request fields, refusal codes and audit behavior.
+
+## Publish workload identity metadata and configure target trust
+
+### Public edge
+
+Use the installation's Studio HTTPS URL as `WorkloadIdentity:IssuerUrl` and
+set `WorkloadIdentity:PublicHostName` to its DNS name. Set
+`STUDIO_WORKLOAD_ISSUER_PATH` in the Compose environment to the same URL
+path, for example `/oidc`, with no trailing slash. Leave it empty for a
+root issuer. For Compose, pass the backend settings with double underscores
+in their environment variable names, such as `WorkloadIdentity__IssuerUrl`,
+in an installation-local override for the `api` service. Keep the signing-key
+directory writable by the API user and outside all published files.
+
+The public and Cloudflare Caddyfiles allow anonymous GET and HEAD for the
+discovery and JWKS paths. If Cloudflare Access or another upstream authorizer
+protects the hostname, allow anonymous GET and HEAD for those same two exact
+paths there as well. Keep the ordinary Studio application and API under
+their existing access policy. From outside the protected network, fetch
+discovery and its `jwks_uri` in a fresh browser session. Confirm that both
+return JSON over HTTPS without a sign-in redirect.
+
+### Private Studio and static HTTPS hosting
+
+Set `WorkloadIdentity:IssuerUrl` to the final, stable HTTPS location of
+the issuer on the static host. Leave `WorkloadIdentity:PublicHostName`
+unset so the installation ID supplies the SPIFFE trust domain. Set
+`WorkloadIdentity:PublicationDirectory` to an absolute, writable directory
+separate from the workspace and signing key directory.
+You can bind-mount a shared filesystem directory as the backend's
+publication directory and serve it read-only from the HTTPS server. The
+directory is the document root. For an issuer whose URL ends in `/oidc`,
+Studio writes `oidc/.well-known/openid-configuration` and `oidc/jwks.json`
+beneath it. Map both files to their exact extensionless discovery and
+`.json` URLs. Serve them as `application/json` and configure the host
+or CDN to refresh them promptly. Serve only the publication directory.
+
+For GitHub Pages or a similar static host, point the publisher at a
+dedicated export directory and configure your site's existing publishing
+workflow to mirror both files on each change. For a Pages branch deployment,
+put a `.nojekyll` file at the site root so Pages includes `.well-known`.
+For a workflow deployment, include the dot directory in the uploaded site
+artifact. A repository site can host the issuer under its repository-path
+prefix. Mirror the export with that prefix stripped if Pages already adds
+it when serving the site. Studio's publication clock measures the export
+to the directory. Keep any mirroring and cache delay comfortably inside the
+24-hour lead, and verify both public URLs and the staged key after each change.
+If a provider requires a JSON content type and your static host cannot set
+it on the extensionless URL, use an HTTPS host or proxy that can.
+
+### Provider settings and probe
+
+For each trust configuration, add `Kind`, `Project`, and `Environment` to
+the existing `WorkloadIdentity:Targets:<target>` settings. Use the stable
+Studio project ID, the declared environment ID and at least one exact
+`Audiences:<index>` entry. Open the project's Settings and find **Workload
+identity trust**. Select the target and audience, then copy its provider
+blocks. Replace bracketed placeholders where a target ID is assigned by the
+provider. The choices in this section are binding metadata for W1. The model
+probe also uses a claimed deploy job for the selected project and environment.
+
+| `Kind` | Provider setup and optional probe configuration |
+|---|---|
+| `aws` | Create the IAM OIDC provider and apply the generated trust policy to the role. Set `RoleArn` to that role. Use the AWS STS audience selected for that provider. |
+| `google-cloud` | Create the workload identity pool, then run the generated provider command. Set `ProviderResource` to `//iam.googleapis.com/projects/<project-number>/locations/global/workloadIdentityPools/<pool-id>/providers/<provider-id>`. Grant the required workload permissions separately. |
+| `azure` | Add the federated identity credential to the app registration or managed identity. Set `TenantId` and `ClientId`. Use the Entra exchange audience for the Azure partition. `Scope` defaults to the Azure Resource Manager resource scope. |
+| `kubernetes` | Merge the generated JWT entry into the API server's AuthenticationConfiguration. Use the config version supported by your cluster. Apply the RoleBinding to an existing namespace Role with the intended permissions. Set `Namespace`, `RoleName` and the trusted HTTPS `ClusterUrl`. The caller needs permission to create a SelfSubjectReview. |
+| `anthropic` | Enter the issuer and exact-match rule in the Claude Console. Set `IssuerId` and `ServiceAccountId` to the values used in the rule. For probe exchange set `OrganizationId`, `RuleId` and, when the rule covers multiple workspaces, `WorkspaceId`. |
+| `openai` | Set up a custom OIDC Workload Identity Provider and a project service account mapping with the generated subject match. Set `IssuerId` to the identity provider ID and `ServiceAccountId` to the mapped account. |
+
+For Google Cloud, Anthropic, or OpenAI, set `InlineJwks: true` on a target
+to show an **Inline JWKS** block. Copy it into the target's uploaded key
+set or save it as `jwks.json` for the Google Cloud command. When Anthropic
+asks for the key array, supply the contents of `keys`. At each rotation the
+Owner feed prompts you to upload the set while it includes both the active
+and staged keys. Refresh the uploaded set again after the overlap ends to
+remove the retired key.
+
+The **Probe exchange** action requires the job ID and lease token of a
+currently claimed deployment and that runner's enrolled credential. Submit
+it while the lease is live. Studio clears the two credential fields on
+submission. A runner can call the same probe over its authenticated
+connection using the [probe HTTP contract](../security/overview.md#workload-identity-publication-and-trust-setup-wi-3).
+Studio reports the target's acceptance or safe refusal code. It does not
+show the returned credential. Leave the existing deploy or model credential
+in service until the adapter has been migrated and verified in WI-4 or WI-6.
+
+## SSH deploy certificates
+
+On Studio, use the existing [host CA and Operations Server setup](./operator-agent.md).
+Keep the CA private key in the owner-only file outside the workspace. Its
+`.pub` file is the public trust anchor. Install the updated API and deploy
+runner, and drain existing jobs before switching a target to certificates.
+The runner and SSH target need OpenSSH and synchronized clocks.
+
+Set these backend configuration keys under `DeploySsh:Targets:<host-id>`.
+Use the target ID already used by the SSH deploy step and registered to the
+enrolled run host. In environment variables, use double underscores in
+place of colons.
+
+| Key | Value |
+|---|---|
+| `CredentialMode` | `certificate`. Omit it or use `stored-key` for the long-lived SSH fallback. |
+| `Login` | Dedicated, unprivileged deploy account. Use a distinct login on each target that trusts this CA. Studio enforces uniqueness across configured certificate targets and reserves `root` and `agent-operations`. |
+| `Address`, `Port` | SSH address and port. Defaults are the target ID and port 22. |
+| `HostTrust` | `certificate` by default. Use `known-hosts` for a server that can only present its pinned raw host key. |
+| `HostPublicKey` | The target's verified Ed25519 SSH host public key, obtained out of band from the target administrator. |
+
+Install the Studio CA public key on the server as
+`/etc/ssh/studio-host-ca.pub`. Enroll the target's Operations Agent and
+configure its `revokedKeysFile` to the path used by `RevokedKeys` below.
+If the target already runs SM-6, reuse the CA and KRL paths in its existing
+configuration. On a new target, use the SM-6 setup's initial KRL before
+reloading SSH and verify that the Operations Agent can replace it.
+Create the dedicated deploy login and grant it
+access to the release directories, or to the Compose files and Docker socket
+for a container deployment.
+
+For host certificate trust, an operator session with the existing grant for
+this host sends `{"kind":"deploy-host","publicKey":"<its Ed25519 host public key>"}`
+to `POST /api/hosts/<host-id>/certificates`. Install the response's public
+`certificate` on the target as `/etc/ssh/ssh_host_ed25519_key-cert.pub`.
+Keep the receipt's `id` for revocation. Repeat before its 30-day expiry.
+Set the following in `sshd_config`, before any existing `Match` block.
+Use the existing host key path if it differs.
+
+```text
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostCertificate /etc/ssh/ssh_host_ed25519_key-cert.pub
+RevokedKeys /var/lib/agent-operations/revoked.krl
+```
+
+In the fallback case use `HostTrust: known-hosts` with that same verified
+public key and omit `HostCertificate`. With either host trust mode, add
+the following block for the target's deploy login. Replace `deploy-site`
+with its configured login. Give the login that name only on its own target
+and restrict trust of the CA to the accounts that use it.
+
+```text
+Match User deploy-site
+    TrustedUserCAKeys /etc/ssh/studio-host-ca.pub
+    AuthorizedKeysFile none
+    AuthorizedKeysCommand none
+    AuthenticationMethods publickey
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    DisableForwarding yes
+```
+
+Run `sshd -t` and reload the SSH service. Check the first deployment, then
+remove the retired deploy key for this target from the runner's storage.
+To revoke a deploy or host certificate, use the target ID and the
+`certificateId` from the issuance audit with
+`POST /api/hosts/<host-id>/certificates/<certificate-id>/revoke`. Confirm the
+Operations Agent has installed the new KRL. Revocation blocks new
+authentication. Connections already authenticated keep their existing lifetime.

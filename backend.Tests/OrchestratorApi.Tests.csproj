@@ -12,6 +12,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Using Include="AgentStudio.Concept" />
+    <Using Include="AgentStudio.Gates" />
+    <Using Include="AgentStudio.Integration" />
+    <Using Include="AgentStudio.ModelRouting" />
     <Using Include="AgentStudio.TaskServer.Contracts.RunnerWire" />
   </ItemGroup>
 
@@ -19,6 +23,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.2" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="9.7.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.25.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="Xunit.SkippableFact" Version="1.5.23" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">
@@ -42,6 +47,7 @@
     <None Include="Fixtures\summary-assessment\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\otlp\*.pb;Fixtures\otlp\*.json;Fixtures\otlp\template\*.pb" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\batch-policy\*.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\workload-identity\*.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
@@ -104,7 +110,11 @@
     <Using Include="AgentStudio.Conversation" />
     <Using Include="AgentStudio.Design" />
     <Using Include="AgentStudio.Diagnostics" />
-    <Using Include="AgentStudio.Docs" />
+    <Using Include="AgentStudio.Docs.Dossier" />
+    <Using Include="AgentStudio.Docs.ProjectDocs" />
+    <Using Include="AgentStudio.Docs.Wiki" />
+    <Using Include="AgentStudio.Docs.Wiki.Grading" />
+    <Using Include="AgentStudio.Docs.Wiki.Publication" />
     <Using Include="AgentStudio.Drift" />
     <Using Include="AgentStudio.GeneratedFiles" />
     <Using Include="AgentStudio.Git" />
@@ -116,13 +126,24 @@
     <Using Include="AgentStudio.ProjectChat" />
     <Using Include="AgentStudio.Projection" />
     <Using Include="AgentStudio.Projects" />
+    <Using Include="AgentStudio.Projects.CycleTime" />
+    <Using Include="AgentStudio.Projects.CycleTime.RunTime" />
+    <Using Include="AgentStudio.Projects.Environments" />
+    <Using Include="AgentStudio.Projects.HealthChecks" />
+    <Using Include="AgentStudio.Projects.HostedData" />
+    <Using Include="AgentStudio.Projects.RunTargets" />
+    <Using Include="AgentStudio.Projects.Settings" />
     <Using Include="AgentStudio.Prompts" />
     <Using Include="AgentStudio.Registry" />
+    <Using Include="AgentStudio.ProjectPreview" />
     <Using Include="AgentStudio.RegressionRadar" />
     <Using Include="AgentStudio.Review" />
     <Using Include="AgentStudio.Runner" />
+    <Using Include="AgentStudio.RunnerProtocol" />
     <Using Include="AgentStudio.Runtime" />
     <Using Include="AgentStudio.Security" />
+    <Using Include="AgentStudio.PublicDemo" />
+    <Using Include="AgentStudio.SecurityReview" />
     <Using Include="AgentStudio.Shared" />
     <Using Include="AgentStudio.State" />
     <Using Include="AgentStudio.Supervisor" />
@@ -132,6 +153,7 @@
     <Using Include="AgentStudio.TestRuns" />
     <Using Include="AgentStudio.Tests" />
     <Using Include="AgentStudio.Tokens" />
+    <Using Include="AgentStudio.Wiki" />
   </ItemGroup>
 
   <ItemGroup>

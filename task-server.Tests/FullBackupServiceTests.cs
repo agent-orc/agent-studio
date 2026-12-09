@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using AgentStudio.TaskServer.AttemptCredentials;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Options;
@@ -9,6 +11,44 @@ namespace TaskServer.Tests;
 
 public sealed class FullBackupServiceTests
 {
+    [Fact]
+    public async Task Full_backup_requires_the_matching_key_to_restore_encrypted_attempt_roots()
+    {
+        using var temp = new TempDirectory();
+        Directory.CreateDirectory(temp.Path);
+        var key = AttemptRootSecretStoreTests.GenerateKey(temp.Path, "original.key");
+        var wrong = AttemptRootSecretStoreTests.GenerateKey(temp.Path, "wrong.key");
+        var store = Store(temp.Path, wrappingKey: key);
+        await store.InitializeAsync();
+        var value = Convert.ToBase64String(RandomNumberGenerator.GetBytes(36));
+        await store.AttemptRoots.WriteAsync("attempt-test", value, default);
+        var backup = await store.CreateFullBackupAsync("test", default);
+        var root = Path.Combine(store.BackupDirectory, "full", backup.Id);
+        using var manifest = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(root, "inventory.json")));
+        Assert.Equal(EncryptedAttemptRootSecretStore.FingerprintFile(key),
+            manifest.RootElement.GetProperty("attemptWrappingKeyFingerprint").GetString());
+        var envelope = await File.ReadAllBytesAsync(Path.Combine(root, "attempt-root-secrets", "attempt-test.enc"));
+        Assert.False(Encoding.UTF8.GetString(envelope).Contains(value, StringComparison.Ordinal));
+        Assert.False(Directory.EnumerateFiles(root, "*.key", SearchOption.AllDirectories).Any());
+
+        await store.ChangeModeAsync(new ChangeModeRequest(TaskServerMode.Maintenance, "restore rehearsal"), "operator", default);
+        await store.AttemptRoots.DeleteAsync("attempt-test", default);
+        var wrongKeyStore = Store(temp.Path, wrappingKey: wrong);
+        await wrongKeyStore.InitializeForBackupAsync();
+        await Assert.ThrowsAsync<InvalidDataException>(() => wrongKeyStore.RestoreFullBackupAsync(backup.Id, "test", default));
+        Assert.Null(await store.AttemptRoots.ReadAsync("attempt-test", default));
+        Assert.True((await store.RestoreFullBackupAsync(backup.Id, "test", default)).Restored);
+        Assert.True(string.Equals(value, await store.AttemptRoots.ReadAsync("attempt-test", default), StringComparison.Ordinal),
+            "The original root did not survive backup and restore.");
+
+        var misplacedKey = Path.Combine(EncryptedAttemptRootSecretStore.DirectoryFor(temp.Path), "misplaced.key");
+        File.Copy(key, misplacedKey);
+        var misplaced = Store(temp.Path, wrappingKey: misplacedKey);
+        await misplaced.InitializeForBackupAsync();
+        await Assert.ThrowsAsync<InvalidDataException>(() => misplaced.RestoreFullBackupAsync(backup.Id, "test", default));
+        Assert.True(File.Exists(misplacedKey));
+    }
+
     [Fact]
     public async Task Full_backup_round_trips_through_verify_and_restore()
     {
@@ -172,10 +212,12 @@ public sealed class FullBackupServiceTests
     private static TaskServerStore Store(
         string dataDirectory,
         TimeProvider? clock = null,
-        string? archivePath = null)
+        string? archivePath = null,
+        string? wrappingKey = null)
         => new(Options.Create(new TaskServerOptions
         {
             DataDirectory = dataDirectory,
             RetentionArchivePath = archivePath,
+            AttemptCredentialWrappingKeyFile = wrappingKey,
         }), clock ?? TimeProvider.System);
 }

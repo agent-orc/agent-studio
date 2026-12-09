@@ -65,7 +65,7 @@ internal sealed record AcceptanceCorrection(string Reason, string FollowUp);
 internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, DecisionDeskReadModel desk,
     ProjectRegistry projects, TaskScannerService scanner, OperatorCoordinationStore attention, TimelineLog timeline,
     TaskTransitionService transitions, RunLeaseService leases, AttemptAuthorityService authority,
-    AgentStudio.Pipeline.BatchIsolationGuard isolation, TaskMutationService mutations, MonolithOrchestrationStore orchestration,
+    AgentStudio.Gates.BatchIsolationGuard isolation, TaskMutationService mutations, MonolithOrchestrationStore orchestration,
     DecisionDeskGapTransfer gaps, AccessSecurityStore security, TimeProvider clock, DecisionDeskJournal journal,
     ILogger<DecisionDeskActions> logger, AcceptanceDispositionAdapter dispositions)
 {

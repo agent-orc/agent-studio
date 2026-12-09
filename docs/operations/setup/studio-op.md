@@ -254,7 +254,9 @@ In `auth status --json`, `credential.ownerOnly` reports the file permissions
 and `credential.ownedByUser` reports ownership, including on an ownership or
 permissions refusal. On Windows, `credential.mode` is null and both checks
 use the ACL. If the ACL cannot be read, the check results are null and
-selecting that credential file fails with `token-file-permissions`.
+selecting that credential file fails with `token-file-permissions`. If the
+Windows ACL check reports an error, the message includes its first line and
+the `icacls` command for inspecting the ACL.
 
 A prompt, title or log text that contains a token-shaped value is refused with
 `token-in-content` (exit 2). Every line `studio-op` writes, including Studio
@@ -444,10 +446,10 @@ If the card exists and its review evidence is red or missing, `accept` prints
 the reason to stderr and exits 7. A missing card returns exit 5.
 
 - **Read the card before using `top`.** Use `studio-op card <key>` and limit
-  `studio-op top` to cards still in `2-ready`. It moves cards from other
-  lanes to Ready and can interrupt a live run or review. After a re-offer or
-  dependency change, allow a claim poll before reordering (measured
-  08.12.2026: about three minutes). Measured 07.12.2026, one bulk call
+  routine reordering to cards still in `2-ready`. Use the default `top`
+  checks because `--force` can move a card out of a live run or review.
+  After a re-offer or dependency change, allow a claim poll before reordering
+  (about three minutes in the 08.12.2026 measurement). On 07.12.2026, one bulk call
   moved 15 cards and interrupted a run and a review.
 
 ### Current API limits
@@ -524,7 +526,7 @@ The existing advanced operator commands remain available:
 | `brief <card> [--file <f>]` | `GET /api/tasks/{card}`; with `--file` also `GET /api/attempts/tasks/{card}`, `.../attention`, `PUT /api/tasks/{card}/files/prompt.md` | Prints the brief; `--file` replaces it (up to 256 KB) and prints a short diff. `run-live` (6) while a run is live. |
 | `delete <card> --yes [--reason <text>]` | `GET /api/tasks/{card}`, `GET /api/attempts/tasks/{card}`, `.../attention`, `DELETE /api/tasks/{card}` | Drafts that never started only. `data.delete`, `second-factor` by default: prints the confirmation link and exits 12; with `--wait` it waits for the Owner and repeats the request. |
 | `summary <card> <text>` | `.../attention`, `PUT /api/tasks/{card}/summary` | The short summary, at most 1,000 characters; Studio refuses it while a run is live (`task-running`, 6). |
-| `capacity` | `GET /api/operator/capacity` | |
+| `capacity` | `GET /api/operator/capacity` | Includes current claim holds with executor, code, reason and start time for readers with workspace-wide access. |
 | `backups` | `GET /api/operator/backups` | Installation backup state and warnings (AGT-3574); the off-host target and key fingerprints are shown only with installation-wide operate permission, and host paths in error text read `<path>` without it (AGT-3737). |
 | `security [--soon]` | `GET /api/security/posture` | Read only. The installation security view ranked by severity; `--soon` lists only what needs action within 14 days, in the text and the `--json` findings (`soonOnly: true`; the summary keeps the installation-wide counts). Needs `security.posture.read`, which the `operator-agent` role holds. |
 | `routing` | `GET /api/model-selection/policy`, `GET /api/operator/capacity` | Central model selection policy and pins. |
@@ -548,7 +550,7 @@ The existing advanced operator commands remain available:
 | `deploy plan --target-version <v> [--window <minutes>] [--operator-request <file.json>]` | `POST /api/operator/deploy/plan` | Ordered, expiring plan: drain, Task Server, readiness, Engine, hosts. An `--operator-request` file that is not valid JSON exits 2 (`invalid-json`) before any request. |
 | `hosts` | `GET /api/clients`, `GET /api/operator/coding-capacity`, [`GET /api/operator/hosts`](../operator-api.md#runner-hosts) | Every runner identity in one block; see [Runner hosts](#runner-hosts). |
 | `host drain <runner>` | `GET /api/clients`, `POST /api/clients/{id}/drain` | `host.drain` (T1): the runner identity claims no new run or review; running work finishes. |
-| `host status <runner>` | `GET /api/clients`, `GET /api/clients/{id}/drain-status` | `draining`, `drained` and the leased attempts it still runs. |
+| `host status <runner>` | `GET /api/clients`, `GET /api/clients/{id}/drain-status` | Shows drain state and active leases. A current claim hold adds its code, reason and start time and shows `held` when the runner is outside a drain. |
 | `host resume <runner>` | `GET /api/clients`, `POST /api/clients/{id}/resume` | `host.resume` (T1): lifts the drain. A drain that ends in retirement stays. |
 | `host set <runner> --load-threshold <x>\|default` | `GET /api/clients`, `PUT /api/clients/{id}/runner-capacity` | The central claim load threshold; see [Runner hosts](#runner-hosts). Needs `workspace.settings.write`, the permission of the slots. |
 | `host reprobe <runner> (--capability <key> \| --cli <name>)` | `GET /api/clients`, `POST /api/clients/{id}/capabilities/reprobe` | `host.inspect` (T0): the runner re-probes one capability on its next claim answer. `--cli claude` means `provider-auth:claude`. |
@@ -580,7 +582,7 @@ central-coding runner_example coding, admitting, heartbeat 2026-12-06T23:59:40Z 
 ```
 
 - The first line holds the name, id, kind (`coding`, `review`, `gate`,
-  `integration` or `post`), mode (`admitting`, `drained since`, `retiring`) and
+  `integration` or `post`), mode (`admitting`, `held since`, `drained since`, `retiring`) and
   the last heartbeat of the current instance.
 - `slots` comes from the coding capacity read for coding runners: used and
   configured slots, the bootstrap value (`RUNNER_MAX_PARALLELISM`) and the
@@ -794,6 +796,25 @@ with `completion-content-gap`, the CLI reports `accept-refused` with reason
 append a `did` entry to the operator log recording the acceptance as the
 operator agent's verdict. The card timeline names the token's own actor.
 
+### Move to Ready
+
+`studio-op move KEY 2-ready` reads the card after Studio accepts the move and
+polls about every two seconds for up to 15 seconds. It reports the observed
+lane when the card reaches `1-preparation` or is in `2-ready` or later with
+no `pending` or `running` brief check. If the card returns to
+`1-preparation` with status `findings`, the command prints each finding's
+item, quote and proposal and exits 16. If the outcome is still unresolved at
+the deadline, it reports the last known lane and the unresolved check, then
+exits 0.
+
+For Ready moves, `--json` reports the last known lane in
+`items[].answer.lane`, the latest brief-check record in
+`items[].answer.briefCheck` (or `null`), and the timeout flag in
+`items[].answer.briefCheckUnresolved`. The original move response remains
+in `items[].answer.answer`. The lane-first form `move 2-ready KEY...` moves
+and checks each card in order and exits 16 if any reported outcome is held
+and all requests succeed.
+
 ### Archive
 
 Archiving is a routine operator operation (Owner decision 06.12.2026,
@@ -827,6 +848,11 @@ These commands replace raw API calls and Studio clicks for one card
 (AGT-4782). They use the advanced exit codes: 2 for local input errors, 5 for
 a missing card, 6 for the refusals below, 12 for an Owner confirmation.
 
+- `studio-op card KEY` prints the lane, route, parked reason, review verdict,
+  integration status and `brief=<status>(<finding count>)`. Cards without a
+  brief-check record show `brief=-(0)`. Status `findings` lists the item,
+  quote and proposal below the summary. With `--json`, each entry in `cards`
+  includes the original `briefCheck` record or `null`.
 - `studio-op attempts AGT-4745` reads the attempt authority. A line
   `Completion pending: run <id> since <time>` means the earlier run still owns
   its completion and the claim skips the card (AGT-4774); report it to the
@@ -1270,6 +1296,13 @@ stays an installation-wide setting of the Owner.
 
 ### Quota and model diagnostics
 
+- Check `studio-op why <card>` and the latest host capability advertisement
+  if a `model-acceptance:<cli>:<model>` hold persists after quota resets.
+  Fresh usage schedules a model reprobe and a ready advertisement clears the
+  stale rejection (AGT-4373). See
+  [execution-host model acceptance](../../system/domains/runner.md) for the
+  distinction between a quota hold and an account restriction.
+
 - Inspect pacing before changing a route because the Studio can pause new
   starts while usage is at or above the cap multiplied by the elapsed
   fraction of the window, after the first 5 %. A hard pin waits without a
@@ -1311,7 +1344,7 @@ refusals. A script written before that branches on the numbers below now.
 
 | Code | Meaning |
 |---:|---|
-| 0 | Done. `watch --decisions --timeout`: no event in time. The continuous `watch`: Ctrl-C, SIGTERM or `--timeout`. |
+| 0 | Done, or a Ready move whose brief-check outcome is unresolved after 15 seconds. `watch --decisions --timeout`: no event in time. The continuous `watch`: Ctrl-C, SIGTERM or `--timeout`. |
 | 1 | Failure: Studio 5xx, an unexpected error, `top-not-applied`, `reoffer-not-applied`, a failed `routing drill`, `created-key-missing`, `login-credential-not-active`. |
 | 2 | Usage error or invalid input: `unknown-option`, `unknown-command`, `invalid-json`, `invalid-path`, `body-ambiguous`, `body-too-large`, `use-accept`, `archive-reason-required`, `token-in-content`, `login-credential-outranked`, `reason-required`, `page-too-large`; Studio 400 or 422, such as `unknown-area`, `unknown-kind`, `state-not-in-kind`, `remote-resource`. |
 | 3 | Local credential refusal before any request: the [refusals table](#refusals) (`token-file-*`, `token-environment-*`, `token-argument-refused`, `token-requires-https`, `origin-mismatch`, `signer-unavailable`). |
@@ -1327,6 +1360,7 @@ refusals. A script written before that branches on the numbers below now.
 | 13 | `sign-in-denied`: the Owner denied the `login`, or its session ended before collection. |
 | 14 | `sign-in-expired`: the `login` code expired or was already used. |
 | 15 | Studio answered 401: the session ended, or the token was revoked or expired. Run `studio-op login` or replace the token. |
+| 16 | `move` to Ready observed a brief-check hold in `1-preparation` and reported its findings. |
 | 20 | Watch woke on `escalation.opened`. |
 | 21 | Watch woke on `human-review.ready`. |
 | 22 | Watch woke on `decision-card.opened`. |

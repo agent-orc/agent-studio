@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.HealthChecks;
 
 public enum HealthIncidentAction
 {

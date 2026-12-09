@@ -263,7 +263,7 @@ public static class GitReadSpawnScenarios
                 var registry = host.Services.GetRequiredService<ProjectRegistry>();
                 var record = registry.FindByStorageLocation(host.Board.WatchPath)!;
                 registry.SetWikiSourceBranch(record.Id, "develop");
-                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
+                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocs.ProjectDocsService>()
                     .InvalidateWikiContent(GitFactsBoardFixture.ProjectName);
                 try
                 {
@@ -317,7 +317,7 @@ public static class GitReadSpawnScenarios
             async host =>
             {
                 await host.Get("/api/runner/orchestrator-feed");
-                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
+                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocs.ProjectDocsService>()
                     .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
                 await host.Get("/api/runner/orchestrator-feed");
             }),
@@ -332,7 +332,7 @@ public static class GitReadSpawnScenarios
                 await host.Get(url);
                 // The background refresh reads Git outside any request scope.
                 host.Services.GetRequiredService<AgentStudio.Deploy.ProductStateService>().Refresh(project);
-                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>().PreloadWikiContent(project);
+                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocs.ProjectDocsService>().PreloadWikiContent(project);
                 await host.Get(url + "&documents=missing-document&releases=true");
             }),
         Scenario("Publishing reads: status, panel, stored-run probe", "Inventory boundary: publishing",

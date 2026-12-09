@@ -9,8 +9,9 @@ using AgentStudio.Shared;
 using Xunit;
 
 using RunnerClient = Runner::AgentRunner.TaskServerClient;
+using LegacyArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 using Server = AgentStudio.TaskServer.Contracts;
-using RunnerWire = AgentStudio.TaskServer.Contracts.RunnerWire;
+using VersionedArtifactIngestRequest = AgentStudio.TaskServer.Contracts.ArtifactIngestRequest;
 
 namespace AgentStudio.Tests;
 
@@ -97,7 +98,7 @@ public sealed class RunnerLeaseRequestContractTests
     [InlineData(typeof(RunLeaseAcquireRequest), typeof(RunLeaseAcquireRequest))]
     [InlineData(typeof(RunLeaseReleaseRequest), typeof(RunLeaseReleaseRequest))]
     [InlineData(typeof(LogIngestRequest), typeof(LogIngestRequest))]
-    [InlineData(typeof(RunnerWire.ArtifactIngestRequest), typeof(RunnerWire.ArtifactIngestRequest))]
+    [InlineData(typeof(LegacyArtifactIngestRequest), typeof(LegacyArtifactIngestRequest))]
     [InlineData(typeof(ArtifactTransferReportRequest), typeof(ArtifactTransferReportRequest))]
     [InlineData(typeof(RemoteChatWorkClaimRequest), typeof(RemoteChatWorkClaimRequest))]
     [InlineData(typeof(RemoteChatWorkRenewRequest), typeof(RemoteChatWorkRenewRequest))]
@@ -105,7 +106,7 @@ public sealed class RunnerLeaseRequestContractTests
     [InlineData(typeof(RunTargetObservedReport), typeof(RunTargetObservedReport))]
     [InlineData(typeof(Runner::AgentRunner.ClientRegisterRequest), typeof(RegisterClientRequest))]
     [InlineData(typeof(Runner::AgentRunner.RunnerGitCapabilityRequest), typeof(AgentStudio.Shared.RunnerGitCapabilityRequest))]
-    [InlineData(typeof(Runner::AgentRunner.RunnerEventIngestRequest), typeof(AgentStudio.Diagnostics.RunnerEventIngestRequest))]
+    [InlineData(typeof(Runner::AgentRunner.RunnerEventIngestRequest), typeof(RunnerEventIngestRequest))]
     [InlineData(typeof(Runner::AgentRunner.PersonaLeaseCompletionWire), typeof(AgentStudio.Personas.PersonaLeaseCompletion))]
     public void Monolith_reads_each_runner_request_with_all_fields_set(Type runnerType, Type serverType)
         => AssertReadsAllFields(RunnerRequestSamples.Create(runnerType, WireJson), serverType);
@@ -118,7 +119,7 @@ public sealed class RunnerLeaseRequestContractTests
         var client = new Runner::AgentRunner.RunTargets.RunTargetClient(http, "host-1");
 
         Assert.True(await client.ReportJobAsync(new("example", "job-1", "lease-1", true, "health-ok"), default));
-        var report = transport.Body.Deserialize<AgentStudio.Projects.DeployReportRequest>(StrictWireJson);
+        var report = transport.Body.Deserialize<AgentStudio.Projects.Environments.DeployReportRequest>(StrictWireJson);
         Assert.Equal("lease-1", report?.LeaseToken);
         Assert.Equal("health-ok", report?.Evidence);
         Assert.True(report?.Healthy);
@@ -134,7 +135,7 @@ public sealed class RunnerLeaseRequestContractTests
     [Theory]
     [InlineData(typeof(Server.ArtifactChunkCompleteRequest))]
     [InlineData(typeof(Server.ArtifactChunkRequest))]
-    [InlineData(typeof(Server.ArtifactIngestRequest))]
+    [InlineData(typeof(VersionedArtifactIngestRequest))]
     [InlineData(typeof(Server.AuthorCheckParent))]
     [InlineData(typeof(Server.AuthorCheckRouteRequest))]
     [InlineData(typeof(Server.AuthorCheckSettlement))]

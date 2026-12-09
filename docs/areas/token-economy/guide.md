@@ -117,7 +117,7 @@ Usage flows into two ledgers that share one pricing service. Priced totals feed 
 - Unpriced runs stay outside USD budgets and USD subtotals; USD figures are list-price estimates, not invoices.
 - TokenEconomy publishes no Opus 5.5/low or Haiku 5.5/low equivalent, so those routes wait instead of falling back.
 - The economy dial (one control from frugal to strong) is not built; only the boolean economy mode exists.
-- Complexity is still judged by three regular-expression signals in [ModelRoutingPolicyRegistry](../../../backend/Features/Pipeline/ModelRoutingPolicyRegistry.cs); there is no analysis or plan step that assesses it.
+- Complexity is still judged by three regular-expression signals in [ModelRoutingPolicyRegistry](../../../backend/Features/ModelRouting/ModelRoutingPolicyRegistry.cs); there is no analysis or plan step that assesses it.
 - Route admission on a standalone Task Server is off unless `TaskServer:ModelRouteAdmissionEnabled` is `true`.
 - The project Token Usage rail still carries a placeholder empty-state text about a later slice.
 

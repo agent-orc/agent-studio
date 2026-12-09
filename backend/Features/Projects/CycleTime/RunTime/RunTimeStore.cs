@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime.RunTime;
 
 /// <summary>
 /// Durable home of the computed run-time breakdowns: one JSON line per

@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.HostIdentity;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.TaskServer;
@@ -18,10 +19,19 @@ public sealed class TaskServerAuthenticationMiddleware(
             return;
         }
 
-        var presented = ReadBearer(context.Request);
-        var principal = presented is null
-            ? null
-            : await store.AuthenticatePrincipalAsync(presented, context.RequestAborted);
+        TaskServerPrincipal? principal = null;
+        var certificate = context.Request.IsHttps ? context.Connection.ClientCertificate : null;
+        if (certificate is not null
+            && context.RequestServices.GetService<HostIdentityAuthority>() is { Enabled: true } authority)
+        {
+            // Validate again on each request, including requests on a reused TLS connection.
+            if (authority.Read(certificate) is { } identity)
+                principal = await store.AuthenticateHostCertificateAsync(identity, authority, context.RequestAborted);
+        }
+        else if (ReadBearer(context.Request) is { } presented)
+        {
+            principal = await store.AuthenticatePrincipalAsync(presented, context.RequestAborted);
+        }
         if (principal is null)
         {
             await DenyAsync(

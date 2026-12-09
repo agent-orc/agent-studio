@@ -14,7 +14,7 @@ public sealed class InstallationOperationsDuty(InstallationModelWatch installati
     {
         var rows = scheduling.Receipts(InstallationModelWatch.ScopeId)
             .Where(row => row.ActivationRevision == activation.ActivationRevision
-                && row.PersonaId == InstallationMeasurements.OperationsRole && row.InstallationDuty is not null)
+                && activation.OwnsRecord(row.PersonaId, row.InstanceId) && row.InstallationDuty is not null)
             .OrderBy(row => row.WindowEndUtc).ToArray();
         var hostRows = rows.Where(row => row.InstallationDuty!.Duty == InstallationMeasurements.Hosts).ToArray();
         var securityRows = rows.Where(row => row.InstallationDuty!.Duty == InstallationMeasurements.SecurityBackup).ToArray();

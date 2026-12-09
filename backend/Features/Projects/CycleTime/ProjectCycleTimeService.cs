@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 using AgentStudio.Tokens;
 using AgentStudio.Pipeline;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime;
 
 public sealed record ProjectCycleTimeCoverage(
     /// <summary>Non-fixture tasks of the project, archive-inclusive.</summary>

@@ -1,3 +1,4 @@
+using System.Security.Cryptography.X509Certificates;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -10,6 +11,7 @@ using AgentStudio.TaskServer.Contracts;
 using ArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 using AgentRunner.WorkContainers;
 using Contract = AgentStudio.TaskServer.Contracts;
+using VersionedArtifactIngestRequest = AgentStudio.TaskServer.Contracts.ArtifactIngestRequest;
 
 namespace AgentRunner;
 
@@ -63,20 +65,24 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     private bool _restoredCapacityFromCache;
     private bool _capacityWarningWritten;
 
-    public TaskServerClient(RunnerOptions options)
+    public TaskServerClient(RunnerOptions options) : this(options, TimeProvider.System)
+    {
+    }
+
+    internal TaskServerClient(RunnerOptions options, TimeProvider clock)
     {
         _capacityWarning = message => Console.Error.WriteLine($"WARNING: {message}");
         _options = options;
         _deviceLoginRunnerId = options.RunnerId;
-        _http = new HttpClient(CreateServiceHandler(options))
+        _http = new HttpClient(CreateServiceHandler(options, clock))
         {
             BaseAddress = new Uri(options.ServerUrl),
             Timeout = EffectiveRequestTimeout(options.ServerRequestTimeoutSeconds),
         };
         _configuredClientId = options.ClientId;
-        _usesServiceCredential = !string.IsNullOrWhiteSpace(options.AuthToken);
+        _usesServiceCredential = options.HasServiceCredential;
         _http.DefaultRequestHeaders.TryAddWithoutValidation("X-Principal-Consumer-Id", options.RunnerId);
-        if (!string.IsNullOrWhiteSpace(options.AuthToken) && string.IsNullOrWhiteSpace(options.AuthTokenFile))
+        if (options.HostCertificateFile is null && !string.IsNullOrWhiteSpace(options.AuthToken) && string.IsNullOrWhiteSpace(options.AuthTokenFile))
             _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", options.AuthToken);
         // X-Client-Id is attribution only. Seed it with the configured label or
         // Runner id; authentication is supplied independently by the service
@@ -92,32 +98,39 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     /// TLS pin and reloading service credential of a Runner principal. The
     /// run-target role uses the same handler for its Studio calls.
     /// </summary>
-    internal static HttpMessageHandler CreateServiceHandler(RunnerOptions options)
+    internal static HttpMessageHandler CreateServiceHandler(RunnerOptions options, TimeProvider? timeProvider = null)
     {
-        HttpMessageHandler handler = new HttpClientHandler();
-        if (!string.IsNullOrWhiteSpace(options.TlsServerCertificateSha256))
-        {
-            var expectedFingerprint = options.TlsServerCertificateSha256;
-            handler = new HttpClientHandler
-            {
-                ServerCertificateCustomValidationCallback = (_, certificate, _, errors) =>
-                    certificate is not null
-                    && (errors & ~System.Net.Security.SslPolicyErrors.RemoteCertificateChainErrors) == 0
-                    && certificate.NotBefore.ToUniversalTime() <= DateTime.UtcNow
-                    && certificate.NotAfter.ToUniversalTime() >= DateTime.UtcNow
-                    && string.Equals(
-                        Convert.ToHexString(SHA256.HashData(certificate.RawData)),
-                        expectedFingerprint,
-                        StringComparison.OrdinalIgnoreCase),
-            };
-        }
+        var clock = timeProvider ?? TimeProvider.System;
+        if (options.HostCertificateFile is not null)
+            return new HostCertificateCredentialHandler(options, clock,
+                certificate => CreateTransport(options, clock, certificate, allowAutoRedirect: false));
+
+        HttpMessageHandler handler = CreateTransport(options, clock);
         var origin = new Uri(options.ServerUrl);
         var renews = !string.IsNullOrWhiteSpace(options.AuthTokenFile) && origin.Scheme == Uri.UriSchemeHttps;
         if (renews)
-            handler = new RunnerCredentialRenewalHandler(options.AuthTokenFile!, origin, handler, TimeProvider.System);
+            handler = new RunnerCredentialRenewalHandler(options.AuthTokenFile!, origin, handler, clock);
         if (!string.IsNullOrWhiteSpace(options.AuthTokenFile))
             handler = new ReloadingPrincipalCredentialHandler(options.AuthTokenFile, handler);
-        return new CredentialExpiryWarningHandler(handler, message => Console.Error.WriteLine(message), TimeProvider.System, renews);
+        return new CredentialExpiryWarningHandler(handler, message => Console.Error.WriteLine(message), clock, renews);
+    }
+
+    private static HttpClientHandler CreateTransport(RunnerOptions options, TimeProvider clock,
+        X509Certificate2? clientCertificate = null, bool allowAutoRedirect = true)
+    {
+        var handler = new HttpClientHandler { AllowAutoRedirect = allowAutoRedirect };
+        if (clientCertificate is not null) handler.ClientCertificates.Add(clientCertificate);
+        if (options.TlsServerCertificateSha256 is { Length: > 0 } expectedFingerprint)
+        {
+            handler.ServerCertificateCustomValidationCallback = (_, certificate, _, errors) =>
+                certificate is not null
+                && (errors & ~System.Net.Security.SslPolicyErrors.RemoteCertificateChainErrors) == 0
+                && certificate.NotBefore.ToUniversalTime() <= clock.GetUtcNow().UtcDateTime
+                && certificate.NotAfter.ToUniversalTime() >= clock.GetUtcNow().UtcDateTime
+                && string.Equals(Convert.ToHexString(SHA256.HashData(certificate.RawData)),
+                    expectedFingerprint, StringComparison.OrdinalIgnoreCase);
+        }
+        return handler;
     }
 
     /// <summary>
@@ -1601,39 +1614,6 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         }
     }
 
-    public async Task<PersonaLeaseWire?> ClaimPersonaAsync(string runnerId, CancellationToken ct)
-    {
-        var path = "/api/runner/personas/claim";
-        var url = _useV1 ? _options?.PostMergeStateUrl is { } studio ? studio + path : null : path;
-        if (url is null) return null;
-        try
-        {
-            return await SendJsonAsync<object, PersonaLeaseWire>(HttpMethod.Post, url,
-                new { runnerId, instanceId = RunnerInstanceId, fleetDiagnosisSupported = true }, ct, allowEmptyResponse: true);
-        }
-        catch (TaskServerException ex) when (ex.StatusCode == (int)HttpStatusCode.NotFound)
-        {
-            return null;
-        }
-    }
-
-    public async Task<bool> CompletePersonaAsync(PersonaLeaseCompletionWire completion, CancellationToken ct)
-    {
-        var path = "/api/runner/personas/complete";
-        var url = _useV1 ? _options?.PostMergeStateUrl is { } studio ? studio + path : null : path;
-        if (url is null) return false;
-        try
-        {
-            _ = await PostJsonAsync<PersonaLeaseCompletionWire, object>(url,
-                completion, ct);
-            return true;
-        }
-        catch (TaskServerException ex) when (ex.StatusCode is 409 or 422)
-        {
-            return false;
-        }
-    }
-
     public async Task<RemoteChatWorkClaimResponse> ClaimProjectChatWorkAsync(
         RemoteChatWorkClaimRequest request,
         CancellationToken ct)
@@ -2296,9 +2276,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     public async Task<ArtifactIngestResponse?> UploadArtifactsAsync(ArtifactIngestRequest req, CancellationToken ct)
     {
         if (!_useV1) return await PostJsonAsync<ArtifactIngestRequest, ArtifactIngestResponse>("/api/runner/artifacts", req, ct);
-        // Result evidence is uploaded before the fenced completion. The exact
-        // runner, instance, lease, and fence still bind every write so a stale
-        // host cannot add evidence to a successor attempt.
+        // The runner, instance, lease, and fence bind each upload to its attempt
+        // before completion.
         var authority = OutboxAuthority(req.TaskKey);
         var files = new List<string>();
         foreach (var artifact in req.Artifacts)
@@ -2312,9 +2291,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             }
             else
             {
-                await PostJsonAsync<Contract.ArtifactIngestRequest, Contract.ArtifactDto>(
+                await PostJsonAsync<VersionedArtifactIngestRequest, Contract.ArtifactDto>(
                     $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/artifacts",
-                    new Contract.ArtifactIngestRequest(
+                    new VersionedArtifactIngestRequest(
                         $"art_{Guid.NewGuid():N}",
                         artifact.Path,
                         MediaType(artifact.Path),
@@ -2551,10 +2530,10 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                         $"art_{HashId(item.IdempotencyKey)}");
                     return;
                 }
-                await SendJsonAsync<Contract.ArtifactIngestRequest, Contract.ArtifactDto>(
+                await SendJsonAsync<VersionedArtifactIngestRequest, Contract.ArtifactDto>(
                     HttpMethod.Post,
                     $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/artifacts",
-                    new Contract.ArtifactIngestRequest(
+                    new VersionedArtifactIngestRequest(
                         $"art_{HashId(item.IdempotencyKey)}",
                         payload.Name,
                         payload.MediaType,

@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "presenter",
-  "revision": "2026.11.1",
+  "revision": "2026.12.2",
+  "places": ["workspace"],
   "title": "Presenter",
   "aspect": "presentation",
   "kind": "presenter",
@@ -27,7 +28,6 @@
     "persona.report.publish"
   ],
   "model": {
-    "capabilityClass": "balanced",
     "thinking": "low"
   },
   "cadence": {

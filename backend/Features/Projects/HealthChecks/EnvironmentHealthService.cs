@@ -1,6 +1,6 @@
 using AgentStudio.Tasks;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.HealthChecks;
 
 public sealed record EnvironmentHealthCheckView(string Id, string Kind, string Target, bool Derived,
     int ExpectedStatus, bool HasBodyMarker, int IntervalSeconds, int TimeoutSeconds, int FailureThreshold,

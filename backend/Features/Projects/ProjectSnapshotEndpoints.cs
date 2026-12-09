@@ -49,7 +49,7 @@ public static class ProjectSnapshotEndpoints
             AgentStudio.Registry.ProjectRegistry projectRegistry,
             AgentStudio.Git.GitService git,
             IConfiguration configuration,
-            AgentStudio.Pipeline.PostMergeCoverageService postMergeCoverage) =>
+            AgentStudio.Integration.PostMergeCoverageService postMergeCoverage) =>
         {
             // Resolve the watch path once. Every per-project field below
             // either filters from cached state or reads a single

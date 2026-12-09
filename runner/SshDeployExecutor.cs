@@ -27,7 +27,7 @@ public sealed class SshDeployExecutor
 
     public async Task ExecuteAsync(string host, ProjectDeployStep step, string artifact, string artifactStore,
         IReadOnlyDictionary<string, string> variables, Func<string, Task> log, CancellationToken ct,
-        string? bundlePath = null, string? composeProject = null)
+        string? bundlePath = null, string? composeProject = null, Func<CancellationToken, Task<string[]>>? credentials = null)
     {
         if (!Host.IsMatch(host) || step.Target != host || step.Step is not ("static-site" or "container"))
             throw new InvalidOperationException("Invalid SSH deploy target or step.");
@@ -50,17 +50,21 @@ public sealed class SshDeployExecutor
                         throw new InvalidDataException("Invalid static artifact path.");
                     var source = Path.Combine(bundle, relative);
                     if (!Directory.Exists(source)) throw new InvalidDataException("Static bundle is missing from release package.");
+                    var options = await SshOptionsAsync(credentials, limit.Token);
                     try
                     {
-                        await Remote(host, new { action = "prepare", path = staging }, limit.Token, log);
-                        await Command("scp", ["-r", .. SshOptions(), source + "/.", host + ":" + staging], null,
+                        await Remote(host, new { action = "prepare", path = staging }, options, limit.Token, log);
+                        await Command("scp", ["-r", .. await SshOptionsAsync(credentials, limit.Token),
+                            source + "/.", host + ":" + staging], null,
                             limit.Token, log);
-                        await Remote(host, new { action = "switch", path = step.Directory, staging, version }, limit.Token, log);
+                        await Remote(host, new { action = "switch", path = step.Directory, staging, version },
+                            await SshOptionsAsync(credentials, limit.Token), limit.Token, log);
                     }
                     catch
                     {
                         using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                        await Remote(host, new { action = "cleanup", path = staging }, cleanup.Token, log);
+                        await Remote(host, new { action = "cleanup", path = staging },
+                            await SshOptionsAsync(credentials, cleanup.Token), cleanup.Token, log);
                         throw;
                     }
                 }
@@ -83,7 +87,8 @@ public sealed class SshDeployExecutor
                 // M5: Studio's telemetry variables reach the container even when the compose file does not map them.
                 var inject = DeployTelemetryVocabulary.Variables.Where(variables.ContainsKey).ToArray();
                 await Remote(host, new { action = "compose", file = step.ComposeFile, service = step.Service,
-                    image, variables, project = composeProject, inject }, limit.Token, log, variables);
+                    image, variables, project = composeProject, inject },
+                    await SshOptionsAsync(credentials, limit.Token), limit.Token, log, variables);
             }
             await log($"Completed {step.Step} on {host}.");
         }
@@ -100,19 +105,20 @@ public sealed class SshDeployExecutor
             || name.StartsWith("LD_", StringComparison.Ordinal)
             || name.StartsWith("XDG_", StringComparison.Ordinal);
 
-    private async Task Remote(string host, object payload, CancellationToken ct, Func<string, Task> log,
+    private async Task Remote(string host, object payload, string[] options, CancellationToken ct, Func<string, Task> log,
         IReadOnlyDictionary<string, string>? secrets = null)
     {
         // The base64 script is constant. SSH invokes a remote shell, but no value from the repository or job
         // appears in its command. The helper parses one JSON line and calls OS programs with argument arrays.
         var script = Convert.ToBase64String(Encoding.UTF8.GetBytes(RemoteScript));
         var command = "python3 -c \"exec(__import__('base64').b64decode('" + script + "'))\"";
-        await Command("ssh", [.. SshOptions(), host, command], JsonSerializer.Serialize(payload) + "\n", ct,
+        await Command("ssh", [.. options, host, command], JsonSerializer.Serialize(payload) + "\n", ct,
             log, secrets);
     }
 
-    private static string[] SshOptions() => ["-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes",
-        "-o", "ConnectTimeout=10", "-o", "ForwardAgent=no"];
+    private static async Task<string[]> SshOptionsAsync(Func<CancellationToken, Task<string[]>>? credentials, CancellationToken ct)
+        => ["-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ForwardAgent=no",
+            .. (credentials is null ? [] : await credentials(ct))];
 
     private async Task Command(string file, IReadOnlyList<string> args, string? input, CancellationToken ct,
         Func<string, Task> log,

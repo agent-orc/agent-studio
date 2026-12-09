@@ -89,7 +89,8 @@ public sealed class DispatchRecutService(DispatchStore store, TaskScannerService
                 var plan = MonolithTransitionAdapter.DispatchRecut(facts);
                 receipt = new(id, project, workspace, wave, now, "drafting", facts, plan, originals,
                     new Dictionary<string, DispatchRecutText>(), new Dictionary<string, string>(), [],
-                    LeaseFence: facts.LiveAuthority ? store.ReadLease(project)?.Fence : null);
+                    LeaseFence: facts.LiveAuthority ? store.ReadLease(project)?.Fence : null,
+                    PersonaId: activations.FindInstance(workspace, "packer")?.PersonaId);
                 store.WriteRecut(receipt);
             }
             store.LogRecut(receipt with { State = "planned" });
@@ -168,14 +169,13 @@ public sealed class DispatchRecutService(DispatchStore store, TaskScannerService
     {
         var lease = store.ReadLease(project);
         var registered = projects?.FindByIdOrDisplayName(project);
-        var a = activations.List(workspace).Personas.Select(p => p.Activation).OfType<PersonaActivationV1>()
-            .FirstOrDefault(a => a.PersonaId == "packer" && a.State == PersonaStates.Active
-                && (a.Scope.Projects.Contains("*") || a.Scope.Projects.Contains(project)
-                    || registered is not null && a.Scope.Projects.Contains(registered.Id)));
+        var a = activations.FindInstance(workspace, "packer");
+        var inScope = a is { State: PersonaStates.Active } && (a.Scope.Projects.Contains("*")
+            || a.Scope.Projects.Contains(project) || registered is not null && a.Scope.Projects.Contains(registered.Id));
         // Like the DS-6 pickup host, the fenced live lease certifies the standing
         // live grants. Activation alone still carries only shadow grants.
-        return settings.Get(project).DispatchMode == "live" && a is not null && lease?.Persona == "packer"
-            && lease.ExpiresAt > time.GetUtcNow() && DispatcherCapabilities.Admits(new("dispatch.recut.apply", "packer",
+        return settings.Get(project).DispatchMode == "live" && a is not null && inScope
+            && lease is not null && lease.Persona == a.PersonaId && lease.ExpiresAt > time.GetUtcNow() && DispatcherCapabilities.Admits(new("dispatch.recut.apply", "packer",
                 false, true, a.Descriptor.Operations.Contains("dispatch.recut.apply"), Packaging: true, Now: time.GetUtcNow()))
             && a.Descriptor.Operations.Contains("dispatch.dependency.add");
     }
@@ -193,7 +193,7 @@ public sealed class DispatchRecutService(DispatchStore store, TaskScannerService
             var draft = new PersonaItemDraftV1(PersonaItemKinds.Proposal, text.Title,
                 "dispatch.recut.propose\n" + text.Prompt, receipt.Project, evidence, 3, 2, 0.7,
                 "dispatch.recut:" + receipt.Id + ":" + action.Id, DraftTitle: text.Title, DraftPrompt: text.Prompt);
-            ids.Add(items.Upsert(receipt.Workspace, "packer", "dispatcher", receipt.Id, draft, 0,
+            ids.Add(items.Upsert(receipt.Workspace, receipt.PersonaId ?? "packer", "dispatcher", receipt.Id, draft, 0,
                 time.GetUtcNow().UtcDateTime).Id);
         }
         receipt = receipt with { ProposalIds = ids };

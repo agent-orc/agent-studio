@@ -84,6 +84,119 @@ A file or directory that exists but cannot be opened for reading, for example be
 
 ## Keys
 
+### Which keys a restore needs
+
+| Restore | Key copies to retrieve |
+|---|---|
+| Scheduled Studio archive | The backup key matching manifest `keyId` to open the archive. The secret store key matching `secretKeyId` to open sealed versions and authenticator seeds in the restored workspace. |
+| Optional host-level age archive | The age identity that opens the archive and the secret store key matching its manifest. |
+| [Task Server full backup](task-server.md#full-backup-sets) | The attempt wrapping key matching `attemptWrappingKeyFingerprint` in `inventory.json` when the set contains encrypted attempt roots. Task Server full sets use their own backup format. |
+| Task Server SQLite-only backup | No attempt roots travel in this backup. Keep the existing root store and its matching wrapping key if the restored authority still needs them. |
+
+Keep key copies apart from their archives. Retain the matching copies for older
+archives that are still in your recovery window. A replacement protects new
+archives and the current store. If an old key may have leaked, rotate the
+credentials protected by that key and review any copies made before rotation.
+
+### Confirm an off-host copy
+
+On the machine that holds the copy, run the matching command below against
+that copy. The output is a 16-character hexadecimal fingerprint. Enter it
+under **Workspace settings → Credentials → Off-host copy fingerprint**, then
+choose **Confirm copy**. Credentials lists the configured file path or
+environment variable name, the active key fingerprint, the recorded creation
+or replacement time, and the last Owner confirmation for that generation.
+Existing keys without a recorded creation or replacement time show **Unknown**.
+A missing key or unconfirmed copy appears in the Credentials attention count
+and the installation attention list.
+
+```sh
+dotnet OrchestratorApi.dll --root-key fingerprint secret-store "$OFF_HOST_KEY_COPY"
+dotnet task-server.dll root-key fingerprint "$OFF_HOST_KEY_COPY"
+dotnet OrchestratorApi.dll --root-key fingerprint backup "$OFF_HOST_KEY_COPY"
+```
+
+The Owner page reads
+`GET /api/v1/management/credential-inventory`. Its three
+`installation_root_key` items carry a `rootKey` object with `id`, `source`,
+`fingerprint`, `generationAt`, and `escrowConfirmedAt`. Times and the
+fingerprint can be null. The ids are `secret-store`, `attempt-wrapping`, and
+`backup`. State is `missing` if the configured key is unavailable,
+`unconfirmed` if the current fingerprint has no matching Owner receipt, and
+`ok` after confirmation. The Task Server inventory supplies its key metadata
+in the optional `attemptWrappingKey` field. Older servers leave that row
+unavailable until upgraded. Studio stores the Owner receipt in its security
+state and ties it to the active fingerprint and recorded generation time.
+
+The page sends `PUT /api/v1/management/credential-inventory/root-keys/{id}/escrow`
+with `{"fingerprint":"<fingerprint from the copy>"}`. Studio matches a
+case-insensitive 16-character hexadecimal fingerprint to the live key for
+that id and returns `204` after recording the UTC confirmation time. A
+malformed, unknown or mismatched fingerprint returns `400`. A failure to
+read the authority or save the confirmation returns `503`. The usual Owner
+role and request protection apply. Submit only the fingerprint. The
+confirmation records the Owner's attestation that the copy is off-host.
+The scheduled Studio backup manifest records the matching confirmation dates
+as `backupKeyEscrowConfirmedAt` and `secretKeyEscrowConfirmedAt` when available.
+
+### Rotate the secret store key
+
+1. Stop Studio and any tooling that writes its workspace. Use the same
+   installation configuration as Studio, including `TaskRepository`,
+   `Secrets:KeyFile`, and its key environment variable if applicable. Run the
+   commands from the same configuration directory and as the service account.
+   With containers, use an offline invocation of the same image and mounts.
+2. Generate a fresh, owner-only file outside the workspace and every backup
+   source. Set `NEXT_KEY_FILE` to its path. Keep the existing key configured.
+   Retain both protected files until the rotation completes.
+
+   ```sh
+   (umask 077 && set -C && openssl rand -base64 32 > "$NEXT_KEY_FILE")
+   NEXT_FINGERPRINT=$(dotnet OrchestratorApi.dll --root-key fingerprint secret-store "$NEXT_KEY_FILE")
+   dotnet OrchestratorApi.dll --root-key prepare "$NEXT_KEY_FILE" "$NEXT_FINGERPRINT"
+   ```
+
+3. After `prepare` confirms verification, configure Studio to read the
+   replacement. For a file, point `Secrets:KeyFile` or its container mount
+   at the replacement. For an environment source, update the configured
+   variable through your protected deployment configuration. Give the
+   offline command that same updated configuration.
+
+   ```sh
+   dotnet OrchestratorApi.dll --root-key finish "$NEXT_FINGERPRINT"
+   ```
+
+4. Start Studio and confirm an off-host copy of the replacement in Credentials.
+   Create and verify a new Studio backup.
+
+`prepare` rewraps the data keys for the stored sealed versions, re-authenticates
+their metadata, and includes saved authenticator seeds. It checks every staged
+file with the replacement before announcing that cutover is ready. The current
+key can still read the original store during preparation. If preparation is
+interrupted, rerun `prepare` with the same files. Studio refuses to start
+with a verified rotation pending. If finishing is interrupted, keep the
+replacement configured and rerun `finish` with the same fingerprint. A file
+whose fingerprint differs from the expected fingerprint is refused. When
+repairing a suspect staged file before any `finish` attempt, keep the original
+key and original files in place.
+
+### Rotate the backup key
+
+Stop Studio and generate a protected replacement file outside all backup
+sources and destinations. Configure it as `Backup:KeyFile` for the offline
+command and for Studio. Record that installed generation before restarting.
+
+```sh
+(umask 077 && set -C && openssl rand -base64 32 > "$NEXT_KEY_FILE")
+NEXT_FINGERPRINT=$(dotnet OrchestratorApi.dll --root-key fingerprint backup "$NEXT_KEY_FILE")
+Backup__KeyFile="$NEXT_KEY_FILE" dotnet OrchestratorApi.dll --root-key record-backup "$NEXT_FINGERPRINT"
+```
+
+Confirm the replacement's off-host copy, then create and verify a new backup.
+Use the earlier backup key to open archives created with it. Backup rotation
+does not rewrite retained archives. [Rotate the Task Server wrapping key on
+the Task Server host](task-server.md#rotate-the-attempt-wrapping-key).
+
 ### Backup key
 
 Every archive is encrypted with AES-256-GCM in 1 MiB authenticated chunks under a key derived per archive from the backup key (format `STUDIOBK` version 1). A changed, reordered, cut or extended archive, or a wrong key, fails authentication. The archive's plaintext never reaches the disk.

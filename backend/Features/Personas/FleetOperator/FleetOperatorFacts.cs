@@ -70,8 +70,8 @@ internal sealed class FleetOperatorFacts(TaskScannerService scanner, CodingCapac
                 return true;
             });
 
-        if (Area(DispatchArea) || Area(Chains) || Area(Gates))
-            await ReadSourceAsync("coding-capacity", [DispatchArea, Chains, Gates], () =>
+        if (Area(DispatchArea) || Area(Chains) || Area(FleetOperatorPolicy.Gates))
+            await ReadSourceAsync("coding-capacity", [DispatchArea, Chains, FleetOperatorPolicy.Gates], () =>
             {
                 if (tasks is null) return Task.FromResult(false);
                 var row = capacity.Read(now, name =>
@@ -94,7 +94,7 @@ internal sealed class FleetOperatorFacts(TaskScannerService scanner, CodingCapac
                 return Task.FromResult(decisions.AcceptanceReconciled);
             });
 
-        string[] decisionAreas = [DispatchArea, Recovery, Guardian, Gates];
+        string[] decisionAreas = [DispatchArea, Recovery, Guardian, FleetOperatorPolicy.Gates];
         if (decisionAreas.Any(Area))
             await ReadSourceAsync("operator-decisions", decisionAreas, async () =>
             {
@@ -161,7 +161,7 @@ internal sealed class FleetOperatorFacts(TaskScannerService scanner, CodingCapac
         {
             var intentional = delivery.Status == "intentional-wait";
             var observed = delivery.ReservationObservedAtUtc ?? wait.Sources.QueuePublishedAtUtc;
-            yield return FleetFact.From(Gates, delivery.CardKey, "coding-capacity", observed?.UtcDateTime ?? now,
+            yield return FleetFact.From(FleetOperatorPolicy.Gates, delivery.CardKey, "coding-capacity", observed?.UtcDateTime ?? now,
                 delivery.Status, intentional || delivery.Status == "unknown" ? FleetAdviceKind.Wait : FleetAdviceKind.Handoff,
                 intentional ? "integration-holder" : "integration-operator",
                 intentional ? "Wait for the recorded holder to release its reservation."

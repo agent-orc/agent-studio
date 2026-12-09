@@ -1379,7 +1379,8 @@ identity values such as `RUNNER_ID=example-runner` are not renamed.
 | `RUNNER_CODEX_IMAGE_TASKS` | | Empty | Comma-separated task keys or `*` that opt detached Codex coding launches into image generation. [Tool group settings](../../system/domains/cli.md#tool-groups-in-detached-codex-coding-runs). |
 | `RUNNER_CODEX_WEB_TASKS` | | Empty | Comma-separated task keys or `*` that opt detached Codex coding launches into web search. [Tool group settings](../../system/domains/cli.md#tool-groups-in-detached-codex-coding-runs). |
 | `RUNNER_REPOSITORY_KEY_FILE` | none | (none) | Owner-only file with this host's key for fetching GitHub App repository tokens in the local profile. See [GitHub App](github-app.md). A networked host needs none. |
-| `RUNNER_AUTH_TOKEN_FILE` | `--auth-token-file` | (none on loopback) | Protected file containing the owner-enrolled Runner service credential. Required for every non-loopback Task Server. |
+| `RUNNER_AUTH_TOKEN_FILE` | `--auth-token-file` | (none on loopback) | Protected file containing the owner-enrolled Runner service credential. Used for bearer mode and initial certificate issuance. |
+| `RUNNER_HOST_CERTIFICATE_FILE` | `--host-certificate-file` | (unset) | Enable [mutual TLS](networked-task-server.md#host-identity-with-mutual-tls-wi-7) with an absolute owner-only PEM path outside the work and state directories. The runner renews from half-life. |
 | `RUNNER_AUTH_TOKEN` | none | (none) | Compatibility environment input. Prefer the credential file so the secret is absent from process diagnostics. |
 | `RUNNER_TTL_SECONDS` | `--ttl` | `900` | Requested lease TTL; the server clamps it. The default grants a bounded 15-minute authority window so an already-claimed run can survive ten minutes of transport loss. |
 | `RUNNER_HEARTBEAT_SECONDS` | | `30` | Renew cadence, kept below the TTL. |
@@ -1568,6 +1569,22 @@ reports the threshold it applies and its source (`central` or `bootstrap`) in
 the `claimLoadGate` of its heartbeat; `studio-op hosts` shows it per runner.
 The review role reports its immediate admission as the gate: closed while
 load per core is at or above the threshold.
+
+**Coding CPU envelope (AGT-4900).** Coding admission uses the smaller of the
+envelope and observed host core counts. It reserves one core per review slot
+declared in the coding daemon's environment and caps the coding ceiling at the
+remaining cores. For example, 12 cores with 10 coding and 5 review slots
+admit up to 7 coding slots, subject to the live role quota and pressure checks.
+When the declared review share leaves no core for coding, the runner reports
+`envelope-budget-exhausted`.
+
+Coding resource refusals travel in the capability heartbeat as
+`telemetry.claimHold`, with `code`, `reason`, `since` and `observedAt` in UTC.
+The runner advertises changes on its next poll and refreshes the observation
+on ordinary heartbeats. Recovery clears the hold. Older runners may omit the
+field. The sustained load gate still reports separately. Ordinary full slots
+are reflected in occupied capacity. The coding daemon repeats the admission
+closure line at most once every five minutes during a continuous closure.
 
 **Memory next to load (AGT-4234).** Both roles also close claims on memory,
 immediately and without a sustained interval: while `MemAvailable` is below
@@ -2701,13 +2718,14 @@ admission still uses its own registered repository preflight.
 
 The following token and deploy-key procedures apply to local-profile legacy Git.
 
-The coding runner must be able to publish ordinary source changes and changes
-under `.github/workflows`. Use one of these exact permission sets:
+The coding runner publishes ordinary source changes. Workflow deliveries use
+the [protected publication and retained result procedure](github-app.md#protected-repository-publication-sm-10).
+Use one of these permission sets for the ordinary credential:
 
 | Token type | Repository selection | Required permissions |
 |---|---|---|
-| Fine-grained personal access token, preferred | Resource owner: the organization that owns the repository, or the personal account for a personally owned repository. Select only repositories assigned to this runner. | Repository permissions: **Contents: Read and write** and **Workflows: Read and write**. Metadata read access is added by GitHub. |
-| Personal access token (classic), compatibility fallback | The token follows all repository access of its user. Use only when organization policy or a fine-grained-token limitation requires it. | Scopes: **`repo`** and **`workflow`**. For a public-only repository, `public_repo` plus `workflow` is sufficient, but the runner baseline uses `repo` because private repositories are supported. |
+| Fine-grained personal access token, preferred | Resource owner: the organization that owns the repository, or the personal account for a personally owned repository. Select only repositories assigned to this runner. | Repository permissions: **Contents: Read and write**. GitHub adds Metadata read access. |
+| Personal access token (classic), compatibility fallback | The token follows all repository access of its user. Use only when organization policy or a fine-grained-token limitation requires it. | Scope **`repo`** for a private repository or **`public_repo`** for public-only access. |
 
 PATs are always tied to the user that creates them. A personal token is not an
 organization identity. For an organization repository, prefer a dedicated
@@ -2770,8 +2788,8 @@ the issuer does not supply it. Rotate before a known expiry:
    unset runner_repo_slug runner_repo_path
    ```
 
-3. Re-run both `git ls-remote` checks, restart `agent-host.service`, and confirm
-   `Fallback repo: ok` plus `Fallback workflow: ok` in
+3. Re-run both `git ls-remote` checks and restart `agent-host.service`.
+   Confirm `Fallback repo: ok` and the contents-only workflow status in
    **Workspace Settings -> Execution Hosts**.
 4. Revoke the old token only after every assigned repository and runner is
    green and all deploy keys created with that token have been checked.
@@ -2966,12 +2984,12 @@ The runner publishes one of three statuses:
   depend on their own repository delivery preflight.
 
 Execution Hosts shows separate **Fallback repo** and **Fallback workflow**
-badges without presenting either as fleet-wide delivery truth. A missing
-workflow permission links back to this section. The same error classifier also
-recognizes GitHub's first real workflow rejection; if salvage fails, its
-`worktree-blocked` message includes the exact permission checklist and this
-documentation path. Restore or rotate credentials and restart the unit; the
-next startup probe replaces the fallback status.
+badges for the fallback repository. Contents-only is the expected status
+for managed repositories. The same classifier recognizes a workflow rejection
+when publishing retained work. Its `worktree-blocked` message directs the
+operator to the [reviewed publication procedure](github-app.md#recover-a-retained-remote-workflow-result).
+Restarting the unit after an ordinary credential rotation refreshes the
+fallback status.
 
 ### Remote completion protocol
 

@@ -162,7 +162,7 @@ public static class LocalFirstRunRepositoryEndpoints
     {
         // Reads the installation's Git credential state: Owner only when networked.
         app.MapGet("/api/first-run/projects/{projectId}/repository", async (
-            string projectId, ProjectRegistry projects, AgentStudio.Projects.ProjectSettingsService settings,
+            string projectId, ProjectRegistry projects, AgentStudio.Projects.Settings.ProjectSettingsService settings,
             LocalFirstRunRepositoryProbe probe, LocalFirstRunGitSetup setup, CancellationToken ct) =>
         {
             var project = projects.FindById(projectId);

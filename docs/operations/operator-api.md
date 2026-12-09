@@ -106,6 +106,9 @@ by host, executor and role. It timestamps the resource sample and the slot
 reading independently. It reports effective and occupied slots, reported CPU
 cores, one-minute load per core, RAM, swap use and traffic, CPU I/O wait,
 filesystem free and total bytes and free percent, and observed claim holds.
+A coding runner's current heartbeat hold is returned as `claimHold` with
+`code`, `reason`, `since`, `observedAt` and `source: "runner-heartbeat"`.
+The heartbeat hold expires after two minutes without an observation.
 Disk admission uses the existing pressure thresholds and hysteresis. Resource
 samples older than 15 minutes are stale. Missing counters are null. A missing
 or invalid disk reading yields `diskLevel: "unknown"`. The workspace inventory
@@ -170,7 +173,8 @@ Each `fleet` and `projects[]` row also carries four admission fields:
 - `admissibleSlots`: free slots the central host policy admits now. It never
   exceeds `freeSlots` or the claimable cards. A project row sums only hosts that
   pass that project's repository preflight; a rejected host adds no admissible
-  slot and is named with its reason in the cause (`<host>: <reason>`).
+  slot and is named with its reason in the cause (`<host>: <reason>`). A current
+  heartbeat claim hold contributes an `admission` block with its code and reason.
 - `runnableNow`: Ready cards whose only blocks are `admission` holds.
 - `lastProgressAt`: the latest claim progress on the row's hosts, or null.
 - `allocations[]`: per runner `runnerId`, `bootstrapSlots`, `configuredSlots`,
@@ -287,10 +291,16 @@ like the rest of the installation-wide runner facts. The answer is
   `bootstrap`), `since`, `sustainedSeconds` and `observedAt` of the heartbeat,
   and `reason`, what closed a closed gate: `load`, `memory-available` or
   `memory-pressure` (AGT-4234; null while open or from an older runner);
+- `claimHold`: a current coding heartbeat hold with `code`, `reason`,
+  `since` and `observedAt`, or null when absent or expired;
 - `acceptance[]`: `cli`, `model`, `status` (`ready`, `unavailable` or
   `unknown`), `detail`, `probedAt` (when the runner's probe ran), `advertisedAt`
   and `fresh`. A stale advertisement reads `unknown`; a provider refusal or
   health drain Studio holds reads `unavailable`.
+
+The same optional `claimHold` is returned by
+`GET /api/clients/{id}/drain-status`. It is independent of the drain flags
+and the running-attempt list. Older responses can omit it.
 
 The read is in memory: a restart lists runners again from their next
 registration and advertisement.

@@ -129,7 +129,7 @@ public abstract partial class BatchGatePilotServiceTests
         int closeSize)
     {
         EnableBatchGate(factory, closeSize, scope: "code");
-        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(
                 Enabled: true, Scope: "code", CloseSize: closeSize, PressureSize: 1,
                 DeadlineMinutes: 20, PreCheckEnabled: true));

@@ -14,7 +14,7 @@ public sealed class BatchGateCancellationTests : BatchGatePilotServiceTests
         _ = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 1);
         var member = SeedMember(factory, "DOC-OPERATOR-RETURN", "docs/operator-return.md");
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
         settings.SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         _gate.Fallback = request =>
         {
@@ -54,7 +54,7 @@ public sealed class BatchGateCancellationTests : BatchGatePilotServiceTests
         _ = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 1);
         var member = SeedMember(factory, "DOC-ESCALATED-RETURN", "docs/escalated-return.md");
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
         settings.SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         _gate.Fallback = request => Red(request.ExpectedSha);
         var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();
@@ -88,7 +88,7 @@ public sealed class BatchGateCancellationTests : BatchGatePilotServiceTests
         _ = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 4);
         var member = SeedMember(factory, "DOC-CANCEL", "docs/cancel.md");
-        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();
         var timeline = factory.Services.GetRequiredService<TimelineLog>();
@@ -139,7 +139,7 @@ public sealed class BatchGateCancellationTests : BatchGatePilotServiceTests
         _ = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 4);
         var member = SeedMember(factory, "DOC-THROWN-CANCEL", "docs/thrown-cancel.md");
-        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();
         var timeline = factory.Services.GetRequiredService<TimelineLog>();
