@@ -1979,6 +1979,16 @@ marker wins. Within that marker the first value for a key is canonical;
 duplicates are preserved as detail and classified `malformed: duplicate-key`,
 so a repeated `summary` cannot silently replace the original conclusion.
 
+`AspectVerdictMarkerParser.NormalizeStatusToken` maps case-insensitive
+`pass`, `concerns` or `concern`, and `block` or `blocked` to the canonical
+report values `pass`, `concerns`, and `block`. A token can be quoted or bold.
+A comma followed by a field assignment ends the status token. Comma-delimited
+`summary`, `classification`, `evidence_checked`, and `missing` values
+supply fields absent from the semicolon form. Other status tokens, including
+literal template placeholders, make the marker unparseable. The remote
+runner reports `concerns` with classification `review:unparseable` and
+includes the raw status in the summary.
+
 `contracts/TaskServer.Contracts/ReviewContracts.cs` owns the shared
 `ReviewVerdictCitationPolicy`. A semantic block without both meaningful
 `evidence_checked` and `missing` values becomes `concerns` with classification
