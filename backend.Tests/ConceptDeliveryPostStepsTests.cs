@@ -354,7 +354,7 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
         var card = SeedCard(writeReferences: false);
         WriteSmallStory(card.FolderPath, cards: 1);
 
-        var material = AgentStudio.Runner.ConceptDossierReviewMaterial.Render(card.FolderPath, changedDirectory: null);
+        var material = AgentStudio.Review.ConceptDossierReviewMaterial.Render(card.FolderPath, changedDirectory: null);
 
         Assert.Contains("This delivery is a small story", material);
         Assert.Contains("\"title\":\"Deck icon\"", material);
