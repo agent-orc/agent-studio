@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.Wiki;
 
 /// <summary>
 /// Maintains the deliberately non-transactional, deletion-tolerant association

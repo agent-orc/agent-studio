@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.Wiki;
 
 public sealed record WikiMaintenanceResult(
     WikiMaintenanceVerdict Verdict,

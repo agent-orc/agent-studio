@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Pipeline;
+namespace AgentStudio.Wiki;
 
 /// <summary>One distilled per-aspect orchestrator-review finding for the learnings page.</summary>
 public sealed record WikiLearningFinding(string Aspect, string Verdict, string Reason);

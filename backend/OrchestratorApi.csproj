@@ -159,6 +159,7 @@
     <Using Include="AgentStudio.Tasks" />
     <Using Include="AgentStudio.TestRuns" />
     <Using Include="AgentStudio.Tokens" />
+    <Using Include="AgentStudio.Wiki" />
     <Using Include="AgentStudio.Watcher" />
   </ItemGroup>
 
