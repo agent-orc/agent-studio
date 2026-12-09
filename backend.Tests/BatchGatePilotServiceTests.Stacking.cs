@@ -12,7 +12,7 @@ public sealed class BatchGatePilotStackingTests : BatchGatePilotServiceTests
     private void EnableStacking(WebApplicationFactory<Program> factory)
     {
         EnableBatchGate(factory, closeSize: 2);
-        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
             .SetBatchGate(ProjectName, Settings(factory) with { Stacking = "1" });
         var slots = factory.Services.GetRequiredService<GateSlotUsageTracker>();
         slots.Acquired("stack-capacity-probe", 3);

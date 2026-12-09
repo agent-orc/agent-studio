@@ -23,14 +23,14 @@ public static class PersonaStatsProjection
     public static PersonaSheetV1 Build(PersonaActivationV1 activation,
         IReadOnlyList<PersonaItemV1> allItems, IReadOnlyList<PersonaOccurrenceReceipt> allReceipts,
         IReadOnlyList<PersonaReportRecordV1> allReports, DateTime now,
-        IReadOnlyList<TaskInfo>? cards = null, ITokenPricing? pricing = null)
+        IReadOnlyList<TaskInfo>? cards = null, ITokenPricing? pricing = null, string? projectName = null)
     {
-        var items = allItems.Where(i => i.PersonaId == activation.PersonaId
+        var items = allItems.Where(i => activation.OwnsRecord(i.PersonaId, i.InstanceId)
             && i.Kind != PersonaItemKinds.ReportLine).ToArray();
-        var receipts = allReceipts.Where(r => r.PersonaId == activation.PersonaId).ToArray();
-        var reports = allReports.Where(r => r.PersonaId == activation.PersonaId).ToArray();
+        var receipts = allReceipts.Where(r => activation.OwnsRecord(r.PersonaId, r.InstanceId)).ToArray();
+        var reports = allReports.Where(r => activation.OwnsRecord(r.PersonaId, r.InstanceId)).ToArray();
         cards ??= [];
-        var misses = FindMisses(activation, allItems, cards).ToArray();
+        var misses = FindMisses(activation, allItems, cards, projectName).ToArray();
         var lifetime = Window("lifetime", null, items, receipts, reports, cards, pricing, misses.Length);
         var recent = Window("30 days", null, items.Where(i => i.CreatedAtUtc >= now.AddDays(-30)),
             receipts.Where(r => r.CreatedAtUtc >= now.AddDays(-30)),
@@ -109,9 +109,10 @@ public static class PersonaStatsProjection
     }
 
     private static IEnumerable<(DateTime At, int Revision)> FindMisses(
-        PersonaActivationV1 activation, IReadOnlyList<PersonaItemV1> allItems, IReadOnlyList<TaskInfo> cards)
+        PersonaActivationV1 activation, IReadOnlyList<PersonaItemV1> allItems, IReadOnlyList<TaskInfo> cards,
+        string? projectName)
     {
-        var ownItems = allItems.Where(i => i.PersonaId == activation.PersonaId).ToArray();
+        var ownItems = allItems.Where(i => activation.OwnsRecord(i.PersonaId, i.InstanceId)).ToArray();
         var firstActive = activation.History.Where(e => e.Action == "activate")
             .Select(e => e.At).DefaultIfEmpty(activation.ActivatedAt).Min();
         bool FocusAllows(string area)
@@ -123,13 +124,14 @@ public static class PersonaStatsProjection
         bool InScope(string? project, string? area) => area is not null
             && activation.Scope.Areas.Contains(area, StringComparer.Ordinal)
             && FocusAllows(area)
-            && (activation.Scope.Projects.Contains("*", StringComparer.Ordinal)
-                || project is not null && activation.Scope.Projects.Contains(project, StringComparer.Ordinal));
+            && (project is null ? activation.Scope.Projects.Contains("*", StringComparer.Ordinal)
+                : (PersonaGroundsPolicy.AllowsProject(activation, project, project)
+                    || string.Equals(project, projectName, StringComparison.OrdinalIgnoreCase)));
         int RevisionAt(DateTime at) => activation.History.Where(e => e.At <= at)
             .OrderByDescending(e => e.At).Select(e => (int?)e.ActivationRevision)
             .FirstOrDefault() ?? activation.ActivationRevision;
 
-        foreach (var first in allItems.Where(i => i.PersonaId != activation.PersonaId
+        foreach (var first in allItems.Where(i => !activation.OwnsRecord(i.PersonaId, i.InstanceId)
                 && i.Kind != PersonaItemKinds.ReportLine && i.Importance >= 90 && i.CreatedAtUtc >= firstActive
                 && InScope(i.Project, i.Area))
             .GroupBy(i => i.Fingerprint, StringComparer.Ordinal)

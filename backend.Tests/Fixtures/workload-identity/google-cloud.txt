@@ -1,0 +1,6 @@
+Workload identity pool provider (gcloud)
+gcloud iam workload-identity-pools providers create-oidc '<provider-id>' \
+  --location=global --project='<project-number>' --workload-identity-pool='<pool-id>' \
+  --issuer-uri='https://issuer.example/oidc' --allowed-audiences='urn:fixture:federation' \
+  --attribute-mapping='google.subject=assertion.sub,attribute.environment=assertion.studio_environment' \
+  --attribute-condition='assertion.sub == "spiffe://studio.example/deploy/fixture/stage" && assertion.aud == "urn:fixture:federation"'

@@ -223,7 +223,8 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             {
                 try
                 {
-                    using var releaseTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    using var releaseTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    releaseTimeout.CancelAfter(TimeSpan.FromSeconds(10));
                     using var released = await http.PostAsync(StateUrl(project.ProjectId) + "/grant?release=true", null, releaseTimeout.Token);
                     released.EnsureSuccessStatusCode();
                 }

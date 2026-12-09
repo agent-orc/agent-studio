@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime;
 
 /// <summary>Project rollups over the exact per-card episode partition.</summary>
 public static class FlowAggregates

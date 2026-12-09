@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime.RunTime;
 
 /// <summary>Attempt facts that do not come from the CLI log.</summary>
 public sealed record CodingAttemptFacts(

@@ -134,7 +134,7 @@ public sealed class SteeringDeliveryScope(SteeringCaseLedger ledger, PersonaActi
         if (record is not { State: SteeringCaseStates.Created } || record.CardId != card.Id
             || activation is not { Steering: { } scope } || activation.ActivationRevision != record.ActivationRevision
             || scope.ProjectId != record.ProjectId
-            || security.FindPersonaPrincipal(workspace, SteeringPolicy.Id) is not { } principal)
+            || security.FindPersonaPrincipal(workspace, activation.InstanceId ?? activation.PersonaId) is not { } principal)
             return ([], false);
 
         var allowed = record.AllowedPaths.Where(scope.AllowedPaths.Contains).ToArray();

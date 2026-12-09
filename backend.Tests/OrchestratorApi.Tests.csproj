@@ -47,6 +47,7 @@
     <None Include="Fixtures\summary-assessment\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\otlp\*.pb;Fixtures\otlp\*.json;Fixtures\otlp\template\*.pb" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\batch-policy\*.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\workload-identity\*.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
@@ -109,7 +110,11 @@
     <Using Include="AgentStudio.Conversation" />
     <Using Include="AgentStudio.Design" />
     <Using Include="AgentStudio.Diagnostics" />
-    <Using Include="AgentStudio.Docs" />
+    <Using Include="AgentStudio.Docs.Dossier" />
+    <Using Include="AgentStudio.Docs.ProjectDocs" />
+    <Using Include="AgentStudio.Docs.Wiki" />
+    <Using Include="AgentStudio.Docs.Wiki.Grading" />
+    <Using Include="AgentStudio.Docs.Wiki.Publication" />
     <Using Include="AgentStudio.Drift" />
     <Using Include="AgentStudio.GeneratedFiles" />
     <Using Include="AgentStudio.Git" />
@@ -121,14 +126,24 @@
     <Using Include="AgentStudio.ProjectChat" />
     <Using Include="AgentStudio.Projection" />
     <Using Include="AgentStudio.Projects" />
+    <Using Include="AgentStudio.Projects.CycleTime" />
+    <Using Include="AgentStudio.Projects.CycleTime.RunTime" />
+    <Using Include="AgentStudio.Projects.Environments" />
+    <Using Include="AgentStudio.Projects.HealthChecks" />
+    <Using Include="AgentStudio.Projects.HostedData" />
+    <Using Include="AgentStudio.Projects.RunTargets" />
+    <Using Include="AgentStudio.Projects.Settings" />
     <Using Include="AgentStudio.Prompts" />
     <Using Include="AgentStudio.Registry" />
+    <Using Include="AgentStudio.ProjectPreview" />
     <Using Include="AgentStudio.RegressionRadar" />
     <Using Include="AgentStudio.Review" />
     <Using Include="AgentStudio.Runner" />
     <Using Include="AgentStudio.RunnerProtocol" />
     <Using Include="AgentStudio.Runtime" />
     <Using Include="AgentStudio.Security" />
+    <Using Include="AgentStudio.PublicDemo" />
+    <Using Include="AgentStudio.SecurityReview" />
     <Using Include="AgentStudio.Shared" />
     <Using Include="AgentStudio.State" />
     <Using Include="AgentStudio.Supervisor" />

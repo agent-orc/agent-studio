@@ -5,7 +5,7 @@ namespace AgentStudio.Security;
 
 internal sealed record WorkloadIdentityOptions(string? Issuer, string PathPrefix, string? TrustDomain,
     string? KeyFile, string Workspace, TimeSpan RotationInterval,
-    IReadOnlyDictionary<string, IReadOnlySet<string>> Targets)
+    IReadOnlyDictionary<string, IReadOnlySet<string>> Targets, string? PublicationDirectory = null)
 {
     internal const string DiscoverySuffix = "/.well-known/openid-configuration";
     internal const string JwksSuffix = "/jwks.json";
@@ -37,8 +37,12 @@ internal sealed record WorkloadIdentityOptions(string? Issuer, string PathPrefix
                 .Select(value => value.Value).OfType<string>()
                 .Where(value => !string.IsNullOrWhiteSpace(value)).ToHashSet(StringComparer.Ordinal),
             StringComparer.Ordinal);
+        var directory = section["PublicationDirectory"];
+        if (!string.IsNullOrEmpty(directory) && !Path.IsPathFullyQualified(directory))
+            throw new InvalidOperationException("WorkloadIdentity:PublicationDirectory must be an absolute path.");
+
         return new(configuredIssuer, uri.AbsolutePath.TrimEnd('/'), trustDomain,
-            section["KeyFile"], workspace, TimeSpan.FromDays(days), targets);
+            section["KeyFile"], workspace, TimeSpan.FromDays(days), targets, directory is { Length: > 0 } ? Path.GetFullPath(directory) : null);
     }
 
     internal static string? InstallationDomain(IConfiguration configuration)

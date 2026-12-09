@@ -46,6 +46,7 @@ import { AUTONOMY_STOPS } from '../autonomy-slider/autonomy-slider';
 import { WorkspaceQuotaComponent } from '../../../quota/components/workspace-quota/workspace-quota.component';
 import { QualityStudioConnectionSettingsComponent } from '../quality-studio-connection-settings/quality-studio-connection-settings.component';
 import { IncidentWebhookSettingsComponent } from '../incident-webhook-settings/incident-webhook-settings.component';
+import { WorkloadTrustSettingsComponent } from '../workload-trust-settings/workload-trust-settings.component';
 import { ServerCheckoutStore } from '../../../server-checkout';
 const STORAGE_DEFAULT_CLI = 'defaultCliType';
 const STORAGE_DEFAULT_MODEL_PREFIX = 'defaultModel:';
@@ -89,6 +90,7 @@ interface WorkspaceListItemLite {
     WorkspaceQuotaComponent,
     QualityStudioConnectionSettingsComponent,
     IncidentWebhookSettingsComponent,
+    WorkloadTrustSettingsComponent,
   ],
   templateUrl: './project-settings-panel.component.html',
   styleUrl: './project-settings-panel.component.scss',

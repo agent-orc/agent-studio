@@ -2490,6 +2490,62 @@ The next signing key becomes available in the JWKS at least 24 hours before
 activation. Studio retains the old public key through the latest expiry
 recorded before rotation. See the [issuer setup](../setup/networked-deploy.md#workload-identity-issuer).
 
+### Workload identity publication and trust setup (WI-3)
+
+The public Studio edge forwards anonymous GET and HEAD requests for
+`<issuer-path>/.well-known/openid-configuration` and `<issuer-path>/jwks.json`.
+These two reads bypass the interactive session check. Origin-pull TLS and the
+edge's other admission controls still apply. Discovery returns `issuer`,
+`jwks_uri`, `subject_types_supported: ["public"]`,
+`id_token_signing_alg_values_supported: ["RS256"]`, and
+`response_types_supported: ["id_token"]`. The JWKS returns `keys` with
+`kid`, `kty: "RSA"`, `alg: "RS256"`, `use: "sig"`, `n`, and `e`.
+Both serve `Cache-Control: no-store`, and HEAD has no response body.
+Studio refuses cleartext in the networked profile with 426 `https-required`.
+Configure the matching edge path, or map a writable publication directory
+to the operator's HTTPS host when Studio is private. Studio writes the JWKS before discovery and
+replaces each file atomically. Publication is retried at startup, at the
+five-minute rotation sweep and during signing and JWKS reads. With static
+publication, the next key cannot sign until 24 hours after successful export
+to the configured destination. Keep the two URLs reachable throughout
+rotation. A failed export fails signing and JWKS reads with
+`issuer-unavailable` until the directory is writable again.
+
+`GET /api/projects/{projectName}/workload-identity/targets` requires
+`project.settings.write`. It returns an array with one row per configured
+target audience for the project. Each row has `id`, `kind`, `environment`,
+`issuer`, `subject`, `audience`, `probeConfigured` and `setup`
+(an array of `{ label, text }`). `id` and `audience` are the exact inputs
+for the probe. `project-not-found` returns 404. A disabled issuer or a project
+with only pre-WI-3 audience allowlists returns an empty list. Project Settings
+uses the setup blocks as copyable provider configuration. Targets configured
+for inline JWKS have an additional public key export. Studio records a
+pending Owner feed notice when it stages each new signing key, and retries
+delivery after failures. The notice asks the Owner to upload the current
+JWKS before that key starts signing.
+
+`POST /api/runner/workload-identity/probe` accepts the WI-2 issuance body and
+Runner bearer. For this stage the workload must be a live claimed deploy job
+whose project and environment match the configured target. Production jobs
+require recorded approval. Studio returns the WI-2 refusal codes for failed
+issuance and also returns 400 `probe-target-unconfigured` for missing
+exchange settings or 403 `target-workload-mismatch` for the wrong subject.
+The networked profile requires TLS for both new operations. Their
+responses carry `Cache-Control: no-store`.
+
+After issuance, the probe submits the JWT directly to the configured target
+and returns HTTP 200 with `{ accepted, reason, targetStatus }`.
+`targetStatus` carries the target HTTP status, or `null` if no status was available. `reason` is
+`accepted`, an allowlisted provider error code, `target-http-<status>`,
+`target-redirect`, `invalid-target-response`, `target-timeout`, or
+`target-unreachable`. Provider descriptions and unknown reason strings are
+discarded because they can echo credentials. Kubernetes verifies the
+authenticated username via SelfSubjectReview. The assertion and any
+returned credential remain in memory during the request. Studio never returns
+or stores either credential from the probe. The issuance decision is audited
+through the existing WI-2 authority. Deploy and run adapters select their
+own credentials independently of the probe. See the [publication and provider setup guide](../setup/networked-deploy.md#publish-workload-identity-metadata-and-configure-target-trust).
+
 ### SSH deploy certificates (WI-5)
 
 An SSH target can use `certificate` or `stored-key` in the installation's

@@ -264,6 +264,7 @@ services:
     pids_limit: 512
     environment:
       STUDIO_DOMAIN: ${STUDIO_DOMAIN}
+      STUDIO_WORKLOAD_ISSUER_PATH: ${STUDIO_WORKLOAD_ISSUER_PATH:-}
       QUALITY_DOMAIN: ${QUALITY_DOMAIN:-quality-${STUDIO_DOMAIN}}
       # Caddyfile.cloudflare only: true admits peers outside Cloudflare's ranges.
       STUDIO_CLOUDFLARE_ALLOW_DIRECT: ${STUDIO_CLOUDFLARE_ALLOW_DIRECT:-false}

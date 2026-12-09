@@ -90,7 +90,7 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
             if (release?.CardKeys is [var onlyCard]) card = onlyCard;
         }
         var project = CanonicalProject(job.Project);
-        var facts = new WorkloadIdentityFacts($"/deploy/{HostCertificateProtocol.PathSegment(project)}/{HostCertificateProtocol.PathSegment(job.EnvironmentId)}",
+        var facts = new WorkloadIdentityFacts(DeployPath(project, job.EnvironmentId),
             Project: project, Environment: job.EnvironmentId, Release: releaseId,
             Card: card, Run: job.Id, Approval: approval, JobId: job.Id);
         // Missing or unknown legacy kinds fail closed. FindClaimedJob recovers the kind from the queue.
@@ -102,4 +102,7 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
 
     private string CanonicalProject(string name)
         => projects.FindByIdOrDisplayName(name)?.Id ?? name;
+
+    internal static string DeployPath(string project, string environment)
+        => $"/deploy/{HostCertificateProtocol.PathSegment(project)}/{HostCertificateProtocol.PathSegment(environment)}";
 }

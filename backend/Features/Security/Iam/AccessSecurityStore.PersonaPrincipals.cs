@@ -21,7 +21,7 @@ public sealed partial class AccessSecurityStore
             var account = state.ServiceAccounts.FirstOrDefault(candidate =>
                 candidate.Origin == ServiceAccountOrigins.Persona && candidate.DisabledAt is null
                 && candidate.PersonaWorkspaceId == InstallationModelWatch.ScopeId
-                && candidate.PersonaId == role);
+                && candidate.PersonaRoleId == role);
             return account?.CreatedBy is { } owner && ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(owner)
                 && state.StandingGrants.Any(grant => grant.PrincipalId == account.Id && OperatorPolicy.IsLive(grant, Now)
                     && grant.Operations.Contains(OperatorOperationIds.PersonaReportPublish)
@@ -43,7 +43,7 @@ public sealed partial class AccessSecurityStore
             var state = StateLocked();
             var account = state.ServiceAccounts.FirstOrDefault(candidate => candidate.Id == accountId
                 && candidate.Origin == ServiceAccountOrigins.Persona && candidate.DisabledAt is null
-                && candidate.PersonaWorkspaceId == workspaceId && candidate.PersonaId == FleetOperatorPolicy.RoleId);
+                && candidate.PersonaWorkspaceId == workspaceId && candidate.PersonaRoleId == FleetOperatorPolicy.RoleId);
             if (account?.CreatedBy is not { } owner
                 || !ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(owner))
                 return new HashSet<string>();
@@ -74,7 +74,7 @@ public sealed partial class AccessSecurityStore
     {
         lock (_gate)
             return StateLocked().ServiceAccounts.FirstOrDefault(account => account.Origin == ServiceAccountOrigins.Persona
-                && account.PersonaWorkspaceId == workspaceId && account.PersonaId == personaId);
+                && account.PersonaWorkspaceId == workspaceId && MatchesPersona(account, personaId));
     }
 
     /// <summary>Admission checks the current grant before reserving a runner slot.</summary>
@@ -84,7 +84,7 @@ public sealed partial class AccessSecurityStore
         {
             var state = StateLocked();
             var account = state.ServiceAccounts.FirstOrDefault(candidate => candidate.Origin == ServiceAccountOrigins.Persona
-                && candidate.PersonaWorkspaceId == workspaceId && candidate.PersonaId == personaId
+                && candidate.PersonaWorkspaceId == workspaceId && MatchesPersona(candidate, personaId)
                 && candidate.DisabledAt is null);
             return account is not null && state.StandingGrants.Any(grant => grant.PrincipalId == account.Id
                 && OperatorPolicy.IsLive(grant, Now));
@@ -110,20 +110,20 @@ public sealed partial class AccessSecurityStore
             var next = Copy(StateLocked());
             RequireActiveOwnerLocked(next, ownerId);
             var existing = next.ServiceAccounts.FirstOrDefault(account => account.Origin == ServiceAccountOrigins.Persona
-                && account.PersonaWorkspaceId == workspaceId && account.PersonaId == activation.PersonaId);
+                && account.PersonaWorkspaceId == workspaceId && MatchesPersona(account, activation.InstanceId ?? activation.PersonaId));
             var now = Now;
             var account = existing is null ? new ServiceAccount
             {
-                Id = "opa_persona_" + Guid.NewGuid().ToString("N"), Name = activation.Descriptor.Title,
+                Id = "opa_persona_" + Guid.NewGuid().ToString("N"), Name = activation.DisplayName ?? activation.Descriptor.Title,
                 Description = activation.Descriptor.Charter, CreatedAt = now, CreatedBy = ownerId,
-                Origin = ServiceAccountOrigins.Persona, PersonaWorkspaceId = workspaceId,
+                Origin = ServiceAccountOrigins.Persona, PersonaWorkspaceId = workspaceId, PersonaInstanceId = activation.InstanceId,
                 PersonaId = activation.PersonaId, PersonaRoleId = activation.RoleId ?? activation.Descriptor.Id,
                 PersonaProjects = [.. activation.Scope.Projects], Sessions = [],
                 SteeringActivationRevision = activation.Steering is null ? null : activation.ActivationRevision,
             } : existing with
             {
-                DisabledAt = null, Name = activation.Descriptor.Title, Description = activation.Descriptor.Charter,
-                CreatedBy = ownerId, PersonaRoleId = activation.RoleId ?? activation.Descriptor.Id,
+                DisabledAt = null, Name = activation.DisplayName ?? activation.Descriptor.Title, Description = activation.Descriptor.Charter,
+                CreatedBy = ownerId, PersonaInstanceId = activation.InstanceId, PersonaRoleId = activation.RoleId ?? activation.Descriptor.Id,
                 PersonaProjects = [.. activation.Scope.Projects],
                 SteeringActivationRevision = activation.Steering is null ? null : activation.ActivationRevision,
             };
@@ -133,8 +133,13 @@ public sealed partial class AccessSecurityStore
                 "persona activation replaced");
             // The existing role catalogue is a route floor. The persona grant remains the operation authority.
             if (!next.RoleBindings.Any(binding => binding.PrincipalId == account.Id && binding.Role == IamRoles.OperatorAgent))
+            {
+                var place = activation.Place;
+                var scope = place?.Kind == PersonaPlaces.Project && activation.Steering is null
+                    ? IamScope.ForProject(place.Id) : IamScope.Workspace;
                 next.RoleBindings.Add(NewBinding(IamPrincipalKind.ServiceAccount, account.Id,
-                    new IamGrantRequest(IamRoles.OperatorAgent, IamScope.Workspace), IamBindingSources.RoleAssignment, ownerId));
+                    new IamGrantRequest(IamRoles.OperatorAgent, scope), IamBindingSources.RoleAssignment, ownerId));
+            }
             // Dispatcher grants stay in its narrow allow list until PT-15 imports them.
             // Observe-only dispatchers have no generic IAM write grant.
             var operations = activation.Operations.Where(id => id != OperatorOperationIds.Observe
@@ -160,7 +165,7 @@ public sealed partial class AccessSecurityStore
                 return false;
             var state = StateLocked();
             var account = state.ServiceAccounts.FirstOrDefault(candidate => candidate.Id == request.PrincipalId &&
-                candidate.Origin == ServiceAccountOrigins.Persona && candidate.PersonaId == SteeringPolicy.Id &&
+                candidate.Origin == ServiceAccountOrigins.Persona &&
                 candidate.PersonaRoleId == SteeringPolicy.Id && candidate.PersonaWorkspaceId == request.WorkspaceId &&
                 candidate.DisabledAt is null && candidate.SteeringActivationRevision == request.ActivationRevision &&
                 candidate.PersonaProjects is [var project] && project == request.ProjectId);
@@ -219,7 +224,7 @@ public sealed partial class AccessSecurityStore
             var next = Copy(StateLocked());
             RequireActiveOwnerLocked(next, ownerId);
             var account = next.ServiceAccounts.FirstOrDefault(candidate => candidate.Origin == ServiceAccountOrigins.Persona
-                && candidate.PersonaWorkspaceId == workspaceId && candidate.PersonaId == personaId);
+                && candidate.PersonaWorkspaceId == workspaceId && MatchesPersona(candidate, personaId));
             if (account is null) return;
             var now = Now;
             next.ServiceAccounts[next.ServiceAccounts.IndexOf(account)] = DisabledLocked(account, now, ownerId);
@@ -296,9 +301,26 @@ public sealed partial class AccessSecurityStore
         }
     }
 
+    private static bool MatchesPersona(ServiceAccount account, string id)
+        => account.PersonaInstanceId == id || account.PersonaId == id;
+
+    internal void BindPersonaInstance(string workspaceId, string historicalId, string instanceId)
+    {
+        lock (_gate)
+        {
+            var current = StateLocked();
+            var index = current.ServiceAccounts.FindIndex(account => account.Origin == ServiceAccountOrigins.Persona
+                && account.PersonaWorkspaceId == workspaceId && account.PersonaId == historicalId);
+            if (index < 0 || current.ServiceAccounts[index].PersonaInstanceId == instanceId) return;
+            var next = Copy(current);
+            next.ServiceAccounts[index] = next.ServiceAccounts[index] with { PersonaInstanceId = instanceId };
+            SaveLocked(next);
+        }
+    }
+
     private static ServiceAccount ActivePersonaLocked(SecurityState state, string workspaceId, string personaId)
         => state.ServiceAccounts.FirstOrDefault(account => account.Origin == ServiceAccountOrigins.Persona
-                && account.PersonaWorkspaceId == workspaceId && account.PersonaId == personaId && account.DisabledAt is null)
+                && account.PersonaWorkspaceId == workspaceId && MatchesPersona(account, personaId) && account.DisabledAt is null)
            ?? throw new SecurityOperationException(404, "persona-principal-not-found", "Active persona principal not found.");
 
     private static StandingGrant NewPersonaGrant(string principalId, IReadOnlyList<string> operations,

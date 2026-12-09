@@ -138,7 +138,7 @@ public sealed partial class BatchGatePilotRecoveryTests
         using var factory = BuildFactory();
         using var client = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 1);
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
         settings.SetBuildProfile(ProjectName, new BuildProfile { BuildCmds = ["cd ."] });
         var member = SeedMember(factory, "DOC-BASE-RED", "docs/base-red.md");
         _gate.Batch = request =>

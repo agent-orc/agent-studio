@@ -45,13 +45,13 @@ describe('PersonaInstructionsComponent', () => {
     http.verify();
   });
 
-  it('explains a persona outside the built-in catalogue', async () => {
+  it('explains why a custom Agent role has no shipped instructions', async () => {
     const { fixture, http } = await mount('custom-fork');
     http.expectOne('/api/admin/instructions/personas/custom-fork')
       .flush({ error: 'Unknown persona' }, { status: 404, statusText: 'Not Found' });
     await settle(fixture);
 
-    expect((fixture.nativeElement as HTMLElement).textContent).toContain('not in the built-in catalogue');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('This custom Agent role has no shipped instructions.');
     http.verify();
   });
 });

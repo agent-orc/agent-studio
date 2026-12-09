@@ -131,7 +131,7 @@ public sealed class CauseBreakerService
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly object _gate = new();
     private readonly string? _path;
-    private readonly AgentStudio.Projects.ProjectSettingsService _settings;
+    private readonly AgentStudio.Projects.Settings.ProjectSettingsService _settings;
     private readonly FailureInterventionService _interventions;
     private readonly TaskScannerService _scanner;
     private readonly AttemptAuthorityService _authority;
@@ -147,7 +147,7 @@ public sealed class CauseBreakerService
 
     public CauseBreakerService(
         IConfiguration configuration,
-        AgentStudio.Projects.ProjectSettingsService settings,
+        AgentStudio.Projects.Settings.ProjectSettingsService settings,
         FailureInterventionService interventions,
         TaskScannerService scanner,
         AttemptAuthorityService authority,

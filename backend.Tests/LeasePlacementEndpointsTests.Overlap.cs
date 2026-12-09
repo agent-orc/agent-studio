@@ -27,7 +27,7 @@ public sealed partial class LeasePlacementEndpointsTests
         await AssignAsync(http, ProjectName);
         await AddRepositoryUrlAsync(http, "https://github.com/example/lease-placement.git");
         (await http.PutAsJsonAsync($"/api/projects/{ProjectName}/dispatch/overlap-window", new { window = "in-flight" })).EnsureSuccessStatusCode();
-        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>().SetIntegrationBranch(ProjectName, "develop");
+        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>().SetIntegrationBranch(ProjectName, "develop");
         var scanner = factory.Services.GetRequiredService<TaskScannerService>();
         var card = scanner.FindJob("AGT-3481", _watchPath)!;
         var projection = TaskListGitProjection.Empty with

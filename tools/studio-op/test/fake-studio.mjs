@@ -281,7 +281,10 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         entry.warming -= 1;
         return send(202, { state: 'warming', reason: 'task-index-warming' });
       }
-      if (method === 'GET' && rest === '') return send(200, { info: entry.card, promptMarkdown: entry.brief ?? '' });
+      if (method === 'GET' && rest === '') {
+        Object.assign(entry.card, entry.detailReads?.shift());
+        return send(200, { info: entry.card, promptMarkdown: entry.brief ?? '' });
+      }
       if (method === 'GET' && rest === '/review-projection') return send(200, entry.projection ?? reviewProjection({ attempts: [] }));
       if (method === 'POST' && rest === '/attention')
         return send(200, { lease: { holder: 'service-account:demo' }, revision: `"r${revision}"` });

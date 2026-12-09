@@ -124,8 +124,10 @@ export function inspectCredential(home, config) {
       ownerFix: `${command} /setowner '*${user}'`,
       permissionsFix: [`${command} /inheritance:r /grant:r '*${user}:(F)'`,
         ...(untrusted.length ? [`${command} /remove:g ${untrusted.map(sid => `'*${sid}'`).join(' ')}`] : [])].join('\n') };
-  } catch {
-    return { ...info, permissionsFix: icacls(info.file) };
+  } catch (error) {
+    // Inspect only accesses ACL metadata. Use its stderr, without command or stack details.
+    const firstLine = error.stderr?.trim().split(/[\r\n]/, 1)[0];
+    return { ...info, permissionsFix: icacls(info.file), inspectionError: firstLine ? redact(firstLine) : null };
   }
 }
 
@@ -154,7 +156,7 @@ export function readCredential({ home, config }) {
       `${info.file} must belong to the user who runs studio-op.${info.ownerFix ? ` Run ${info.ownerFix}` : ''}`);
   if (!info.ownerOnly) {
     const detail = info.mode !== null ? `is accessible to group or others (mode ${info.mode}). Run chmod 600 ${info.file}`
-      : info.ownerOnly === null ? `has an ACL that studio-op could not verify. Inspect it with ${info.permissionsFix}`
+      : info.ownerOnly === null ? `has an ACL that studio-op could not verify.${info.inspectionError ? ` ${info.inspectionError}` : ''} Inspect it with ${info.permissionsFix}`
       : `grants access to another principal. Run these commands in PowerShell:\n${info.permissionsFix}`;
     throw credentialFileError(info, 'token-file-permissions', `${info.file} ${detail}`);
   }

@@ -35,7 +35,7 @@ public sealed class BatchGateHostOutageTests : BatchGatePilotServiceTests
             .Select(index => SeedMember(factory, $"{prefix}-{index}", $"docs/{prefix.ToLowerInvariant()}-{index}.md"))
             .ToArray();
         // Disabled, every queued member takes its own per-task gate on the tick.
-        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         return members;
     }

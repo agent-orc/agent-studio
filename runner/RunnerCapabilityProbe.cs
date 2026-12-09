@@ -430,9 +430,12 @@ internal static class RunnerCapabilityProbe
         ReviewPlaneBudgetDto? reviewPlane = null,
         SalvageStoreDto? salvageStore = null,
         ClaimLoadGateDto? claimLoadGate = null,
-        OneShotClaimRouteConditionDto? oneShotClaimRoute = null)
+        OneShotClaimRouteConditionDto? oneShotClaimRoute = null,
+        RunnerClaimHoldDto? claimHold = null)
         => sample is null
-            ? null
+            ? claimHold is null ? null : new HostTelemetrySnapshotDto(claimHold.ObservedAt,
+                null, null, null, null, null, null, null, null, null, null, 0,
+                claimLoadGate?.ActiveSlots ?? 0, ClaimLoadGate: claimLoadGate, ClaimHold: claimHold)
             : new HostTelemetrySnapshotDto(
                 sample.Timestamp,
                 sample.CpuPercent,
@@ -473,7 +476,8 @@ internal static class RunnerCapabilityProbe
                 MemoryAvailableBytes: sample.MemoryAvailableBytes,
                 CpuPressureAvg10: sample.CpuPressureAvg10,
                 MemoryPressureAvg10: sample.MemoryPressureAvg10,
-                IoPressureAvg10: sample.IoPressureAvg10);
+                IoPressureAvg10: sample.IoPressureAvg10,
+                ClaimHold: claimHold);
 
     /// <summary>A missing Docker daemon leaves the optional inventory absent for older hosts.</summary>
     public static async Task<IReadOnlyList<HostContainerSummaryDto>?> ContainersAsync(CancellationToken ct)
@@ -1099,6 +1103,7 @@ public sealed class ProviderAuthProbe
     private readonly TimeSpan _unknownLimitTtl;
     private readonly int _negativeConfirmations;
     private readonly Func<string, ProviderCredentialFreshness> _credentialFreshness;
+    private CancellationToken _backgroundRefreshStop;
     private ProviderAuthLauncher? _launcher;
     private Action<string>? _diagnosticLog;
     private readonly Dictionary<string, ProviderAuthCacheEntry> _observed =
@@ -1221,11 +1226,16 @@ public sealed class ProviderAuthProbe
     /// presence check only and is dropped.
     /// </summary>
     public void UseLauncher(ProviderAuthLauncher launcher, Action<string>? diagnosticLog = null)
+        => UseLauncher(launcher, diagnosticLog, CancellationToken.None);
+
+    internal void UseLauncher(ProviderAuthLauncher launcher, Action<string>? diagnosticLog,
+        CancellationToken backgroundRefreshStop)
     {
         ArgumentNullException.ThrowIfNull(launcher);
         lock (_sync)
         {
             _launcher = launcher;
+            _backgroundRefreshStop = backgroundRefreshStop;
             _diagnosticLog = diagnosticLog;
             _observed.Clear();
             _refreshInFlight.Clear();
@@ -1308,13 +1318,15 @@ public sealed class ProviderAuthProbe
             if (!forceRefresh && known is not null && _clock() - (known.LastAttemptAt ?? known.Status.ObservedAt) < _ttl)
                 return known.Status;
 
-            if (_launcher is not null && _refreshInFlight.Add(cliBinary))
+            var stop = _backgroundRefreshStop;
+            if (_launcher is not null && !stop.IsCancellationRequested && _refreshInFlight.Add(cliBinary))
             {
                 _ = Task.Run(async () =>
                 {
                     // A failed refresh must never take the daemon loop with it;
                     // ObserveAsync already turns every failure into a verdict.
-                    try { await RefreshAsync(cliBinary, CancellationToken.None); }
+                    try { await RefreshAsync(cliBinary, stop); }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
                     catch (Exception exception)
                     {
                         _diagnosticLog?.Invoke($"provider-auth refresh failed binary={cliBinary} error={exception.GetType().Name}");

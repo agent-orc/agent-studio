@@ -1,4 +1,3 @@
-using AgentStudio.Docs;
 using AgentStudio.Registry;
 using AgentStudio.Search;
 using Microsoft.Extensions.Configuration;

@@ -583,21 +583,21 @@ builder.Services.AddSingleton<AgentStudio.Registry.WorkspaceSettingsService>();
 builder.Services.AddSingleton<AgentStudio.Quota.WorkspaceQuotaService>();
 builder.Services.AddSingleton<AgentStudio.Registry.OrchestratorDefaultsProvider>();
 // Project URLs: read-only repo scan for suggestions + minimal dev-server spawn.
-builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlDetectionService>();
-builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlPortInspector, AgentStudio.Registry.ProjectUrlPortInspector>();
+builder.Services.AddSingleton<AgentStudio.ProjectPreview.ProjectUrlDetectionService>();
+builder.Services.AddSingleton<AgentStudio.ProjectPreview.IProjectUrlPortInspector, AgentStudio.ProjectPreview.ProjectUrlPortInspector>();
 builder.Services.AddSingleton<ProjectUrlDestinationConnector>();
-builder.Services.AddSingleton(services => new AgentStudio.Registry.ProjectUrlProcessService(
-    services.GetRequiredService<ILogger<AgentStudio.Registry.ProjectUrlProcessService>>(),
+builder.Services.AddSingleton(services => new AgentStudio.ProjectPreview.ProjectUrlProcessService(
+    services.GetRequiredService<ILogger<AgentStudio.ProjectPreview.ProjectUrlProcessService>>(),
     services.GetRequiredService<IHttpClientFactory>(),
     services.GetRequiredService<ProjectUrlDestinationConnector>(),
     services.GetRequiredService<ProjectRegistry>().FindById,
-    services.GetRequiredService<AgentStudio.Registry.IProjectUrlPortInspector>(),
+    services.GetRequiredService<AgentStudio.ProjectPreview.IProjectUrlPortInspector>(),
     services.GetRequiredService<IConfiguration>()));
-builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlProcessStarter>(provider =>
-    provider.GetRequiredService<AgentStudio.Registry.ProjectUrlProcessService>());
-builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlProcessStopper>(provider =>
-    provider.GetRequiredService<AgentStudio.Registry.ProjectUrlProcessService>());
-builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlReadinessService>();
+builder.Services.AddSingleton<AgentStudio.ProjectPreview.IProjectUrlProcessStarter>(provider =>
+    provider.GetRequiredService<AgentStudio.ProjectPreview.ProjectUrlProcessService>());
+builder.Services.AddSingleton<AgentStudio.ProjectPreview.IProjectUrlProcessStopper>(provider =>
+    provider.GetRequiredService<AgentStudio.ProjectPreview.ProjectUrlProcessService>());
+builder.Services.AddSingleton<AgentStudio.ProjectPreview.ProjectUrlReadinessService>();
 // AGT-2180: bounded HTTP client shared by the readiness probe and the URL
 // diagnostics (an unconfigured named client would wait 100 s per probe).
 builder.Services.AddHttpClient("project-url-readiness", client =>
@@ -615,7 +615,7 @@ builder.Services.AddHttpClient("project-url-preview", client =>
     services.GetRequiredService<ProjectUrlDestinationConnector>().CreateHandler(request =>
         ProjectUrlDestinationConnector.ResolvePermission(services.GetRequiredService<ProjectRegistry>(),
             services.GetRequiredService<ProjectUrlProcessService>(), request)));
-builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlPreviewAccess>();
+builder.Services.AddSingleton<AgentStudio.ProjectPreview.ProjectUrlPreviewAccess>();
 builder.Services.AddSingleton<AgentStudio.Tasks.TaskKeyResolver>();
 builder.Services.AddSingleton<ScreenshotIndexService>();
 // F21: per-project write mutex for the lane tree. Must be registered
@@ -679,13 +679,13 @@ builder.Services.AddSingleton(sp => new AgentStudio.Gates.PullGateStore(
     sp.GetRequiredService<AgentStudio.Gates.GateCapacitySettings>()));
 builder.Services.AddSingleton<ProjectCycleTimeService>();
 // AGT-4740: run-time breakdowns are computed once per attempt and kept in local state.
-builder.Services.AddSingleton(sp => new AgentStudio.Projects.RunTimeStore(
+builder.Services.AddSingleton(sp => new AgentStudio.Projects.CycleTime.RunTime.RunTimeStore(
     AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "run-time")));
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineStepRecordedRelay>();
-builder.Services.AddSingleton<AgentStudio.Projects.RunTimeRecorder>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>());
-builder.Services.AddSingleton<AgentStudio.Projects.ProjectRunTimeService>();
+builder.Services.AddSingleton<AgentStudio.Projects.CycleTime.RunTime.RunTimeRecorder>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Projects.CycleTime.RunTime.RunTimeRecorder>());
+builder.Services.AddSingleton<AgentStudio.Projects.CycleTime.RunTime.ProjectRunTimeService>();
 builder.Services.AddSingleton<ProjectVisualEvidenceService>();
 builder.Services.AddSingleton<ProjectGraphDiscoveryService>();
 // T2b (ASS-1740): the single per-task read layer. Loads all raw sources
@@ -732,9 +732,9 @@ builder.Services.AddSingleton<IAutoReviewPostProcessingQueue>(sp =>
 builder.Services.AddSingleton<RemoteReviewEvidenceProjectionQueue>();
 // AGT-4740: the run-time report records each accepted review next to its evidence projection.
 builder.Services.AddSingleton<IRemoteReviewEvidenceProjectionQueue>(sp =>
-    new AgentStudio.Projects.RunTimeReviewQueue(
+    new AgentStudio.Projects.CycleTime.RunTime.RunTimeReviewQueue(
         sp.GetRequiredService<RemoteReviewEvidenceProjectionQueue>(),
-        sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>()));
+        sp.GetRequiredService<AgentStudio.Projects.CycleTime.RunTime.RunTimeRecorder>()));
 builder.Services.AddSingleton<TaskProvenanceService>();
 builder.Services.AddSingleton<BoardMergeStatusService>();
 builder.Services.AddSingleton<ProjectGitGraphService>();
@@ -1527,10 +1527,10 @@ builder.Services.AddSingleton<ProjectIntegrationViewService>();
 builder.Services.AddSingleton<AgentStudio.Search.GlobalSearchIndexes>();
 builder.Services.AddSingleton<AgentStudio.Search.GlobalSearchService>();
 builder.Services.AddSingleton<ProjectSettingsService>();
-builder.Services.AddHttpClient<AgentStudio.Registry.QualityStudioRegistrationService>(client =>
+builder.Services.AddHttpClient<AgentStudio.QualityStudio.QualityStudioRegistrationService>(client =>
     client.Timeout = TimeSpan.FromSeconds(8));
-builder.Services.AddSingleton<AgentStudio.Registry.QualityStudioRegistrationReconciler>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Registry.QualityStudioRegistrationReconciler>());
+builder.Services.AddSingleton<AgentStudio.QualityStudio.QualityStudioRegistrationReconciler>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.QualityStudio.QualityStudioRegistrationReconciler>());
 builder.Services.AddSingleton<AgentStudio.QualityStudio.QualityStudioConnectionStore>();
 builder.Services.AddHttpClient("quality-studio-integration", client => client.Timeout = TimeSpan.FromSeconds(3));
 builder.Services.AddSingleton<AgentStudio.QualityStudio.QualityStudioRevokeOutbox>();
@@ -1902,12 +1902,12 @@ builder.Services.AddSingleton<AgentStudio.Proposals.ProjectProposalDraftingServi
 // Wiki-grading maintenance run (AGT-2051): the maintenance-model default (its own
 // config class in the CLI-management area), the companion sidecar writer, the
 // grader seam (production = the one-shot CLI rail), and the run orchestrator.
-builder.Services.AddSingleton<AgentStudio.Docs.WikiMaintenanceModelService>();
-builder.Services.AddSingleton<AgentStudio.Docs.WikiAgentReadStore>();
-builder.Services.AddSingleton<AgentStudio.Docs.WikiCompanionStore>();
-builder.Services.AddSingleton<AgentStudio.Docs.WikiAgentReadService>();
-builder.Services.AddSingleton<AgentStudio.Docs.IWikiPageGrader, AgentStudio.Docs.CliWikiPageGrader>();
-builder.Services.AddSingleton<AgentStudio.Docs.WikiGradingService>();
+builder.Services.AddSingleton<AgentStudio.Docs.Wiki.Grading.WikiMaintenanceModelService>();
+builder.Services.AddSingleton<AgentStudio.Docs.Wiki.WikiAgentReadStore>();
+builder.Services.AddSingleton<AgentStudio.Docs.Wiki.Grading.WikiCompanionStore>();
+builder.Services.AddSingleton<AgentStudio.Docs.Wiki.WikiAgentReadService>();
+builder.Services.AddSingleton<AgentStudio.Docs.Wiki.Grading.IWikiPageGrader, AgentStudio.Docs.Wiki.Grading.CliWikiPageGrader>();
+builder.Services.AddSingleton<AgentStudio.Docs.Wiki.Grading.WikiGradingService>();
 builder.Services.AddSingleton<ProjectSteeringDocsService>();
 builder.Services.AddSingleton<AgentDocsReadAnalyticsService>();
 builder.Services.AddSingleton<SkillReadinessService>();
@@ -2388,7 +2388,7 @@ catch (Exception ex)
 if (runRepairSweeps) try
 {
     startupPhases.Run("WikiAgentReadBackfill",
-        () => app.Services.GetRequiredService<AgentStudio.Docs.WikiAgentReadService>().EnsureBackfilled());
+        () => app.Services.GetRequiredService<AgentStudio.Docs.Wiki.WikiAgentReadService>().EnsureBackfilled());
 }
 catch (Exception ex)
 {
@@ -2860,7 +2860,7 @@ watcher.OnJobChanged += path => runnerForTransitions.ReconcileRunnerForPath(path
 
 // Wire up CLI events → SignalR push (across all CLI backends via the router)
 var cliRouter = app.Services.GetRequiredService<CliRouter>();
-var wikiAgentReads = app.Services.GetRequiredService<AgentStudio.Docs.WikiAgentReadService>();
+var wikiAgentReads = app.Services.GetRequiredService<AgentStudio.Docs.Wiki.WikiAgentReadService>();
 cliRouter.OnOutput += (cliType, jobId, line) =>
 {
     try { wikiAgentReads.ProcessOutput(jobId, new[] { line }); }

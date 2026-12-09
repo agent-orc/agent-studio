@@ -166,11 +166,10 @@ release without spending another retry.
 ## Clean context storage
 
 The coding daemon's startup and five-minute storage sweep inventories task
-homes under the host's clean-context root. The Task Server returns only matching
-hashes for completed or archived cards the runner has run through the
+homes under the host's clean-context root. Studio and the standalone Task Server
+return matching hashes for completed or archived cards the runner has run through the
 [runner clean-context lifecycle lookup](../../concepts/platform-architecture/task-server-topology.md#runner-clean-context-lifecycle-lookup).
-Idle homes expire
-after two days, allowing an overnight continuation and a working-day delay.
+Idle homes expire after two days, allowing an overnight continuation and a working-day delay.
 The sweep preserves reserved slots and checks Linux process bindings and worker
 launch locks before moving a home out of circulation. The detached worker
 checks the session under its clean-home lease before applying the compact
@@ -1029,10 +1028,14 @@ Task Server remains the sole claim, lease, and report authority.
 
 For a claimed continuation, `RemoteTaskRunner` reads attachment references from
 the claimed follow-up prompt, downloads each task attachment through the
-task-key-based `/api/v1/runner/tasks/{taskKey}/attachments/{fileName}` read (or
-the local runner API in the legacy profile), and places it under `attachments/`
-in the prepared worktree
-before starting the CLI. The runner adds exact paths to the checkout's Git
+task-key-based `GET /api/v1/runner/tasks/{taskKey}/attachments/{fileName}` read,
+and places it under `attachments/` in the prepared worktree before starting the
+CLI. Studio resolves the versioned URL through the same file handler and active
+lease check as the legacy `GET /api/tasks/{taskKey}/attachments/{fileName}` read.
+The response contains the attachment bytes and media type. A missing attachment
+returns HTTP 404. In networked Studio, a runner needs `runner.claim` and the
+card's current lease. The standalone Task Server continues to serve the
+versioned route directly. The runner adds exact paths to the checkout's Git
 exclude file so feedback crops remain available during the run without entering
 the result commit. A missing attachment fails preparation rather than launching
 an agent with an unreadable reference.
@@ -3218,7 +3221,7 @@ a matching green local or remote validation clears it, while exhaustion closes
 the gate loudly.
 
 `RemoteQueueStarvationWatchdog` independently detects remotely routed Ready
-cards while a live Runner reports free slots. A durable claim rejection is
+cards while a live runner reports free slots or a current claim hold. A durable claim rejection is
 acute evidence immediately. Without a rejection, a card must be older than
 `RemoteQueueStarvation:ThresholdMinutes` (30 by default) and the live Runner
 fleet's latest successful claim must also be at least that old. This claim
@@ -3229,6 +3232,11 @@ the stalled-progress verdict, and whether any returned card has rejection
 evidence. The board mentions a latest rejection only when that evidence exists.
 The watchdog emits the rate-limited `remote-ready-starvation` warning event and
 clears the acute signal when claim progress, the queue, or capacity recovers.
+For aged Ready cards without a more specific refusal, a current coding
+heartbeat hold from an assigned runner is a block with code
+`runner-claim-hold`. The `causes=` line names the held runner, hold code,
+reason and start time. A held runner contributes zero available slots, and
+its hold can explain starvation even when the fleet reports zero free slots.
 A recorded `completion-pending` refusal is a block cause like host disk
 pressure: the card's `causes=` entry reads `completion-pending: <reason>`.
 A claim refusal that holds on the next poll (`linked-integration-conflict`,

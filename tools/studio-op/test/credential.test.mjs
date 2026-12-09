@@ -5,9 +5,11 @@
 // is redacted.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CredentialError, inspectCredential, readCredential, redact, refuseTokenCarriers } from '../src/credential.mjs';
 import { writePrivateFile } from '../src/login.mjs';
 import { grantReadToOthers } from './credential-fixtures.mjs';
@@ -72,19 +74,40 @@ test('refuses a file readable by group or others', { skip: !posix && 'POSIX only
     error => error.code === 'token-file-permissions' && /chmod 600/.test(error.message));
 });
 
-test('refuses Windows ACLs that grant access to Users or Authenticated Users', {
+test('Windows ACL inspection accepts a private file and detects extra read grants', {
   skip: posix && 'Windows only: checks Windows file ACLs',
 }, () => {
+  const script = fileURLToPath(new URL('../native/credential-acl.ps1', import.meta.url));
+  const inspect = file => JSON.parse(execFileSync('powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, 'Inspect', file],
+    { encoding: 'utf8', windowsHide: true, timeout: 5000 }));
+
+  const privateHome = home();
+  const token = fakeToken();
+  const privateFile = writeToken(privateHome, 'operator-token', token);
+  const privateAcl = inspect(privateFile);
+  assert.equal(privateAcl.ownedByUser, true);
+  assert.deepEqual(privateAcl.untrusted, []);
+  assert.equal(inspectCredential(privateHome, {}).ownerOnly, true);
+  assert.equal(readCredential({ home: privateHome, config: {} }).token, token);
+
   for (const sid of ['S-1-5-32-545', 'S-1-5-11']) {
     const dir = home();
     const file = writeToken(dir, 'operator-token', fakeToken());
     grantReadToOthers(file, sid);
+    const acl = inspect(file);
+    assert.equal(acl.ownedByUser, true);
+    assert.deepEqual(acl.untrusted, [sid]);
     const info = inspectCredential(dir, {});
     assert.equal(info.mode, null);
     assert.equal(info.ownedByUser, true);
     assert.equal(info.ownerOnly, false);
-    assert.throws(() => readCredential({ home: dir, config: {} }),
-      { code: 'token-file-permissions', message: /icacls.*\/remove:g/s });
+    assert.throws(() => readCredential({ home: dir, config: {} }), error => {
+      assert.equal(error.code, 'token-file-permissions');
+      assert.match(error.message, /icacls .* \/inheritance:r \/grant:r /);
+      assert.ok(error.message.includes(` /remove:g '*${sid}'`));
+      return true;
+    });
   }
 });
 
