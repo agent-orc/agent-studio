@@ -21,32 +21,28 @@ using Microsoft.Extensions.Time.Testing;
 
 using Xunit;
 
-// The standalone runner's wire types, aliased so its re-declared WireModels
-// (RunLeaseAcquireRequest, LogIngestRequest, ArtifactIngestRequest, ...) never
-// collide with the backend's own same-named server records, which this test
-// project imports globally. The whole point of the test is that these two
-// independently-declared shapes are wire-compatible.
+// Exercise the real runner client against the monolith lease and ingestion routes.
 using Contract = AgentStudio.TaskServer.Contracts;
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RAcquire = Runner::AgentRunner.RunLeaseAcquireRequest;
-using RHeartbeat = Runner::AgentRunner.RunLeaseHeartbeatRequest;
-using RRelease = Runner::AgentRunner.RunLeaseReleaseRequest;
-using RClaim = Runner::AgentRunner.RunnerClaimRequest;
-using RTelemetry = Runner::AgentRunner.HostTelemetrySample;
-using RClaimStatus = Runner::AgentRunner.RunnerClaimStatus;
+using RAcquire = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest;
+using RHeartbeat = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseHeartbeatRequest;
+using RRelease = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseReleaseRequest;
+using RClaim = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimRequest;
+using RTelemetry = AgentStudio.TaskServer.Contracts.RunnerWire.HostTelemetrySample;
+using RClaimStatus = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimStatus;
 using RGitCapability = Runner::AgentRunner.RunnerGitCapabilityRequest;
-using RLogIngest = Runner::AgentRunner.LogIngestRequest;
+using RLogIngest = AgentStudio.TaskServer.Contracts.RunnerWire.LogIngestRequest;
 using RResultPushOutbox = Runner::AgentRunner.MonolithResultPushOutbox;
-using RCliLine = Runner::AgentRunner.CliOutputLine;
-using RArtifactIngest = Runner::AgentRunner.ArtifactIngestRequest;
-using RArtifact = Runner::AgentRunner.RunnerArtifactUpload;
-using RArtifactIssue = Runner::AgentRunner.ArtifactTransferIssue;
-using RArtifactReport = Runner::AgentRunner.ArtifactTransferReportRequest;
-using RRemoteComplete = Runner::AgentRunner.RemoteRunCompletionRequest;
+using RCliLine = AgentStudio.TaskServer.Contracts.RunnerWire.CliOutputLine;
+using RArtifactIngest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
+using RArtifact = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerArtifactUpload;
+using RArtifactIssue = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactTransferIssue;
+using RArtifactReport = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactTransferReportRequest;
+using RRemoteComplete = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionRequest;
 using ROptions = Runner::AgentRunner.RunnerOptions;
 using RTaskRunner = Runner::AgentRunner.RemoteTaskRunner;
 using RDurableAgentProcess = Runner::AgentRunner.DurableAgentProcess;
-using RRemoteCompletionResponse = Runner::AgentRunner.RemoteRunCompletionResponse;
+using RRemoteCompletionResponse = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionResponse;
 using RReviewDaemon = Runner::AgentRunner.RemoteReviewDaemon;
 using RReviewStateStore = Runner::AgentRunner.ReviewStateStore;
 using RReviewWorkspace = Runner::AgentRunner.RemoteReviewWorkspace;
@@ -62,7 +58,7 @@ namespace AgentStudio.Tests;
 ///
 /// <para>
 /// This closes the gap the code review flagged: the transport hinges on the
-/// RM-3/RM-4 endpoints and record shapes matching <c>runner/WireModels.cs</c>,
+/// RM-3/RM-4 endpoints and record shapes matching <c>TaskServer.Contracts</c>,
 /// which unit tests on either side cannot prove alone. Here the runner's own
 /// HTTP client + its independently-declared wire records round-trip through the
 /// server's serialization and endpoint logic, and the task physically re-enters
@@ -705,16 +701,16 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         return settled.RunAttempt;
     }
 
-    private static async Task<Runner::AgentRunner.RunnerClaimResponse> PreflightOfferAsync(RClient client, RClaim request)
+    private static async Task<AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimResponse> PreflightOfferAsync(RClient client, RClaim request)
     {
         var offered = await client.ClaimAsync(request, CancellationToken.None);
         Assert.Equal(RClaimStatus.PreflightRequired, offered.Status);
         return offered;
     }
 
-    private static RClaim WithPreflight(RClaim request, Runner::AgentRunner.RunnerClaimResponse offered) => request with
+    private static RClaim WithPreflight(RClaim request, AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimResponse offered) => request with
     {
-        ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+        ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
             offered.ProjectId!, offered.RegistrationFingerprint!, true,
             "clone/fetch URLs match registration; write probe succeeded",
             DateTime.UtcNow, offered.RepositoryUrl!, offered.RepositoryUrl!),
@@ -1220,7 +1216,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
     public async Task Runner_drives_one_task_end_to_end_through_the_server_api()
     {
         SeedTask(TaskStates.Progress, TaskKey, "Remote runner smoke",
-            "Do the remote thing and stop.");
+            "Do the remote thing and stop.", requiresIntegration: false);
         Directory.CreateDirectory(Path.Combine(_watchPath, "docs", "concepts"));
         File.WriteAllText(
             Path.Combine(_watchPath, "docs", "concepts", "remote-runner.md"),
@@ -1321,7 +1317,8 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                 Source = ProjectName,
             },
             ct);
-        completionResponse.EnsureSuccessStatusCode();
+        Assert.True(completionResponse.IsSuccessStatusCode,
+            $"External completion returned {(int)completionResponse.StatusCode}: {await completionResponse.Content.ReadAsStringAsync(ct)}");
         var completion = await completionResponse.Content
             .ReadFromJsonAsync<ExternalCompletionResponse>(ct);
         Assert.NotNull(completion);
@@ -2908,7 +2905,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         await client.RegisterAsync(ProjectName, "service", ct);
         var acquired = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
-        var lease = Assert.IsType<Runner::AgentRunner.RunLeaseInfoDto>(acquired.Lease);
+        var lease = Assert.IsType<AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseInfoDto>(acquired.Lease);
         var receipt = new Contract.ResultPushReceipt(lease.AttemptId!, "git.test/org/repo", "git.test/org/repo",
             "refs/heads/runner/test/card", new string('a', 40), lease.AcquiredAt,
             Contract.ResultPushCustody.LocalWorktreeRetained, Contract.ResultPushRefusal.RemoteRejected, 1);
@@ -4031,7 +4028,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
 
         var refused = await client.ClaimAsync(request with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 offered.ProjectId!, offered.RegistrationFingerprint!, false,
                 "write probe failed (128): permission denied",
                 DateTime.UtcNow, offered.RepositoryUrl!, offered.RepositoryUrl!),
@@ -4075,7 +4072,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Equal(RClaimStatus.PreflightRequired, offered.Status);
         var refused = await client.ClaimAsync(request with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 offered.ProjectId!, offered.RegistrationFingerprint!, false,
                 "write probe failed (128): The requested URL returned error: 403",
                 reportedAt, offered.RepositoryUrl!, offered.RepositoryUrl!),
@@ -4090,7 +4087,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Equal(RClaimStatus.PreflightRequired, reprobe.Status);
         var admitted = await client.ClaimAsync(repaired with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 reprobe.ProjectId!, reprobe.RegistrationFingerprint!, true,
                 "clone/fetch URLs match registration; target branch exists; write probe succeeded",
                 reportedAt, reprobe.RepositoryUrl!, reprobe.RepositoryUrl!),
@@ -4140,7 +4137,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Equal(RClaimStatus.PreflightRequired, blockedOffer.Status);
         var blocked = await client.ClaimAsync(request with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 blockedOffer.ProjectId!, blockedOffer.RegistrationFingerprint!, false,
                 "write probe failed (128): repository-specific permission denied",
                 DateTime.UtcNow, blockedOffer.RepositoryUrl!, blockedOffer.RepositoryUrl!),
@@ -4153,7 +4150,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
 
         var admitted = await client.ClaimAsync(request with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 deliverableOffer.ProjectId!, deliverableOffer.RegistrationFingerprint!, true,
                 "clone/fetch URLs match registration; target branch exists; write probe succeeded",
                 DateTime.UtcNow, deliverableOffer.RepositoryUrl!, deliverableOffer.RepositoryUrl!),
@@ -4351,7 +4348,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
 
         var afterBranchChange = await client.ClaimAsync(request with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 branchInvalidated.ProjectId!, branchInvalidated.RegistrationFingerprint!, true,
                 "clone/fetch URLs match registration; write probe succeeded",
                 DateTime.UtcNow, branchInvalidated.RepositoryUrl!, branchInvalidated.RepositoryUrl!),
@@ -5050,7 +5047,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             claim.Lease.AuthorityEpoch);
     }
 
-    private static async Task<Runner::AgentRunner.RunnerClaimResponse> ClaimWithSuccessfulPreflightAsync(
+    private static async Task<AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimResponse> ClaimWithSuccessfulPreflightAsync(
         RClient client,
         RClaim request)
     {
@@ -5196,12 +5193,13 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         string state, string key, string title, string promptBody,
         string kind = TaskKinds.Task, string? cliType = null, string? model = null,
         string? thinkingLevel = null, string? watchPath = null, int order = 1,
-        DateTime? enteredLaneAt = null, string? publicKey = null)
+        DateTime? enteredLaneAt = null, string? publicKey = null, bool? requiresIntegration = null)
     {
         var dir = Path.Combine(watchPath ?? _watchPath, state, key);
         Directory.CreateDirectory(dir);
         var task = new Dictionary<string, object?> { ["id"] = key };
         if (publicKey is not null) task["key"] = publicKey;
+        if (requiresIntegration is not null) task["requiresIntegration"] = requiresIntegration;
         task["title"] = title;
         task["state"] = state;
         task["order"] = order;

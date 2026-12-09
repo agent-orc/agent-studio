@@ -127,7 +127,7 @@ public static class RunnerEndpoints
                             : group.latest.fact.Reason),
                         JobId = (string?)group.latest.task.Id,
                         ParticipantId = (string?)null,
-                        TokenUsage = (AgentStudio.Shared.OrchestratorTokenUsage?)null,
+                        TokenUsage = (AgentStudio.TaskServer.Contracts.RunnerWire.OrchestratorTokenUsage?)null,
                         UserOverride = (OrchestratorIntervention?)null,
                         TestingUndoSequence = (long?)null,
                         commandId = group.latest.fact.CommandId,
