@@ -345,8 +345,9 @@ public class TaskStateMachine
                     if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                         TaskJsonFile.RemoveField(recheck.FolderPath, "completionClaim", _logger);
                     ClearIncompatiblePhase(recheck.FolderPath, targetState, recheck.State);
-                    if (targetState == TaskStates.Ready)
-                        _briefCheck?.OnReadyEntry(recheck.FolderPath, recheck, cause, transitionCause);
+                    if (targetState == TaskStates.Ready
+                        && _briefCheck?.OnReadyEntry(recheck.FolderPath, recheck, cause, transitionCause) is { } briefCheckDetail)
+                        transitionDetail ??= briefCheckDetail;
                     RecordLaneChange(recheck.FolderPath, recheck.State, targetState, cause, authorityWrite, reason,
                         transitionCause, transitionDetail, operationId);
                     RecordParkedBlocker(recheck.FolderPath, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
@@ -435,8 +436,9 @@ public class TaskStateMachine
             if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                 TaskJsonFile.RemoveField(targetDir, "completionClaim", _logger);
             ClearIncompatiblePhase(targetDir, targetState, recheck.State);
-            if (targetState == TaskStates.Ready)
-                _briefCheck?.OnReadyEntry(targetDir, recheck, cause, transitionCause);
+            if (targetState == TaskStates.Ready
+                && _briefCheck?.OnReadyEntry(targetDir, recheck, cause, transitionCause) is { } briefCheckDetail)
+                transitionDetail ??= briefCheckDetail;
             // T2b: write the lane-change ledger row to the *new* folder (the
             // source folder is gone after the move above).
             RecordLaneChange(targetDir, recheck.State, targetState, cause, authorityWrite, reason,

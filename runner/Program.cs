@@ -2,6 +2,7 @@ using AgentStudio.CliHosting.RuntimeAssets;
 using AgentRunner;
 using AgentStudio.CliHosting;
 using System.Runtime.InteropServices;
+using System.Diagnostics;
 
 if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAssetProbeExit))
     return runtimeAssetProbeExit;
@@ -218,6 +219,7 @@ var authProbeContexts = new ProviderAuthProbeContexts(
     provider => TaskCleanContextStore.Acquire(provider, ProviderAuthProbe.CleanContextIdentity, runnerManaged: true),
     Log);
 using var client = new TaskServerClient(options);
+using var shutdown = new CancellationTokenSource();
 
 ProviderAuthProbe.Shared.UseLauncher(
     async (fileName, arguments, ct) =>
@@ -237,7 +239,8 @@ ProviderAuthProbe.Shared.UseLauncher(
             environment: environment,
             ct: ct);
     },
-    Log);
+    Log,
+    shutdown.Token);
 
 // A real request uses the same configured CLI selection and CAR execution
 // route as coding work, read-only and in the probe's protected clean context
@@ -323,13 +326,15 @@ if (help)
 
 var daemonMode = taskKey is null || !once;
 Log($"agent-host starting: server={options.ServerUrl} role={options.Role} engine=car mode={(daemonMode ? "daemon" : "one-shot")} task={taskKey ?? "(assigned projects)"}");
-using var shutdown = new CancellationTokenSource();
+var codingDaemon = !options.HealthCheckOnly && daemonMode && options.Role == "coding";
+long shutdownStarted = 0;
 Console.CancelKeyPress += (_, e) =>
 {
     e.Cancel = true;
     Log(daemonMode
         ? "shutdown requested (Ctrl+C); draining daemon without stopping detached jobs..."
         : "shutdown requested (Ctrl+C); cancelling one-shot run...");
+    Interlocked.CompareExchange(ref shutdownStarted, Stopwatch.GetTimestamp(), 0);
     shutdown.Cancel();
 };
 using var sigterm = !OperatingSystem.IsWindows()
@@ -346,6 +351,7 @@ using var sigterm = !OperatingSystem.IsWindows()
                 Log($"{busy.Busy} review slot(s) are busy at shutdown "
                     + $"({string.Join(", ", busy.BusyAttemptIds)}). {ReviewDrainGuard.DrainHint}");
         }
+        Interlocked.CompareExchange(ref shutdownStarted, Stopwatch.GetTimestamp(), 0);
         shutdown.Cancel();
     })
     : null;
@@ -405,7 +411,7 @@ try
             Timeout = TimeSpan.FromSeconds(options.ServerRequestTimeoutSeconds),
         };
         studio.DefaultRequestHeaders.TryAddWithoutValidation("X-Principal-Consumer-Id", options.RunnerId);
-        if (!string.IsNullOrWhiteSpace(options.AuthToken) && string.IsNullOrWhiteSpace(options.AuthTokenFile))
+        if (options.HostCertificateFile is null && !string.IsNullOrWhiteSpace(options.AuthToken) && string.IsNullOrWhiteSpace(options.AuthTokenFile))
             studio.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", options.AuthToken);
         await AgentRunner.RunTargets.RunTargetDaemon.Create(runTarget, studio, Log).RunAsync(shutdown.Token);
         Log("run-target daemon stopped");
@@ -492,7 +498,8 @@ try
     if (daemonMode)
     {
         await new RemoteRunnerDaemon(options, client, Log).RunAsync(shutdown.Token);
-        Log("daemon stopped");
+        if (codingDaemon) LogCodingDaemonStopped();
+        else Log("daemon stopped");
         return 0;
     }
 
@@ -512,6 +519,11 @@ try
     }
 }
 
+catch (OperationCanceledException) when (codingDaemon && shutdown.IsCancellationRequested)
+{
+    LogCodingDaemonStopped();
+    return 0;
+}
 catch (OperationCanceledException)
 {
     Log("cancelled");
@@ -536,6 +548,12 @@ catch (Exception ex)
 {
     Log($"unhandled error: {ex}");
     return 1;
+}
+
+void LogCodingDaemonStopped()
+{
+    var started = Interlocked.Read(ref shutdownStarted);
+    Log(started == 0 ? "daemon stopped" : $"coding daemon shutdown complete elapsedMs={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
 }
 
 static FileStream AcquireHostAdapterLock(RunnerOptions options)
@@ -602,6 +620,8 @@ static void PrintUsage()
           --claude-cli <bin>      Claude card binary           (RUNNER_CLAUDE_CLI_BIN)
           --codex-cli <bin>       Codex card/chat binary       (RUNNER_CODEX_CLI_BIN)
           --auth-token-file <p>   Protected credential file  (RUNNER_AUTH_TOKEN_FILE)
+          --host-certificate-file <p>
+                                  Private host identity PEM (RUNNER_HOST_CERTIFICATE_FILE)
           --tls-certificate-sha256 <hex>
                                   Private-CA/rehearsal certificate pin
                                                             (RUNNER_TLS_CERTIFICATE_SHA256)

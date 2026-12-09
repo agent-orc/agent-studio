@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "packer",
-  "revision": "2026.11.1",
+  "revision": "2026.12.2",
+  "places": ["workspace"],
   "title": "Packer",
   "aspect": "delivery",
   "kind": "dispatcher",
@@ -36,7 +37,6 @@
     "dispatch.recut.apply"
   ],
   "model": {
-    "capabilityClass": "balanced",
     "thinking": "medium"
   },
   "cadence": {

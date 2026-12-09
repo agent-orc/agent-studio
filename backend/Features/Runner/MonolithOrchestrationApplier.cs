@@ -111,6 +111,14 @@ public sealed class MonolithOrchestrationApplier(
                 candidate.ProjectName == occurrence.Run.ProjectId
                 && (candidate.Id == occurrence.Run.TaskId || candidate.TaskKey == occurrence.Run.TaskId));
         if (task is null) throw new OrchestrationSourceStateMismatchException(null);
+        // An older occurrence can already name Backlog as its source lane.
+        // Re-check the actual lane before applying any coding decision effects.
+        if (occurrence.Profile == "CodingCompletion"
+            && MonolithTransitionAdapter.AbandonsCodingCompletion(task.State))
+        {
+            authority.AbandonSettledCodingCompletion(occurrence.AuthorityAttemptId);
+            throw new OrchestrationSourceStateMismatchException(task.State, "coding-completion-abandoned");
+        }
         var deliverySettlement = RemoteDeliverySettlementStore.Read(task.FolderPath);
         if (!RemoteDeliverySettlementStore.MatchesAttempt(deliverySettlement, occurrence.AuthorityAttemptId))
             deliverySettlement = null;

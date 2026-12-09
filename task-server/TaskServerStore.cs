@@ -69,7 +69,7 @@ public sealed partial class TaskServerStore
     // 46 persists the last accepted TOTP step for each Studio user.
     // 47 persists the sibling-to-physical allocation and immutable CPU reservations.
     // 48 records Ready entry and current coding placement evidence.
-    public const int CurrentSchemaVersion = 48;
+    public const int CurrentSchemaVersion = 49;
 
     /// <summary>
     /// Reserved <c>projectId</c> route value meaning "resolve this task by id
@@ -5186,6 +5186,7 @@ public sealed partial class TaskServerStore
             """, ct);
         await ApplyIdentityBootstrapMigrationAsync(connection, ct);
         await ApplyRunnerBindingMigrationAsync(connection, ct);
+        await EnsureColumnAsync(connection, "principals", "authentication_mode", "TEXT", ct);
         await ApplyCredentialReminderMigrationAsync(connection, ct);
         await ApplyStandaloneReviewLoopMigrationAsync(connection, ct);
         await SetMetaAsync(connection, null, "schema_version", CurrentSchemaVersion.ToString(CultureInfo.InvariantCulture), ct);

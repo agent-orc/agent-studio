@@ -9,7 +9,7 @@ public sealed record HostAdmissionDecision(bool Admitted, string Reason);
 /// before memory was read (stale telemetry, disk, slots or envelope).
 /// </param>
 internal sealed record HostResourceAdmissionDecision(int AvailableSlots, string Reason, double? LoadPerCore,
-    HostMemoryAdmissionDecision? Memory = null)
+    HostMemoryAdmissionDecision? Memory = null, string? HoldCode = null)
 {
     internal bool Admitted => AvailableSlots > 0;
 }
@@ -54,49 +54,62 @@ public static class HostAdmissionPolicy
         double? roleQuotaCores,
         HostDiskPressureDecision? diskPressure,
         bool isReview,
-        DateTime now)
+        DateTime now,
+        int declaredReviewSlots = 0)
     {
         if (sample is null)
-            return new(0, "current load telemetry is unavailable (sample age unknown)", null);
+            return new(0, "current load telemetry is unavailable (sample age unknown)", null, HoldCode: "load-telemetry-unavailable");
 
         var age = now - sample.Timestamp;
         var evidence = $"sample age {age.TotalSeconds:0.000}s";
-        HostResourceAdmissionDecision Denied(string reason, double? loadPerCore = null)
-            => new(0, $"{reason}, {evidence}", loadPerCore);
+        HostResourceAdmissionDecision Denied(string reason, string? code = null, double? loadPerCore = null)
+            => new(0, $"{reason}, {evidence}", loadPerCore, HoldCode: code);
 
         if (!IsFresh(age))
-            return Denied($"stale load telemetry (expected age 0 to {MaximumSampleAge.TotalSeconds:0}s)");
+            return Denied($"stale load telemetry (expected age 0 to {MaximumSampleAge.TotalSeconds:0}s)", "load-telemetry-stale");
         if (sample.Load1 is not { } load || !double.IsFinite(load) || load < 0 || sample.CpuCores <= 0)
-            return Denied("current load telemetry is unavailable");
+            return Denied("current load telemetry is unavailable", "load-telemetry-unavailable");
         if (diskPressure?.Level == HostDiskPressureLevel.Critical)
-            return Denied($"disk admission paused ({diskPressure.Reason})");
+            return Denied($"disk admission paused ({diskPressure.Reason})", "host-disk-pressure");
 
         // The envelope reflects declared shares and the CPU supply used for
         // worker enforcement. The fresh sample can further narrow that supply.
-        var envelopeCeiling = WorkerResourceEnvelope.SlotCeilingForCores(
-            Math.Min(envelope?.HostCores ?? sample.CpuCores, sample.CpuCores));
+        var hostCores = Math.Min(envelope?.HostCores ?? sample.CpuCores, sample.CpuCores);
+        var envelopeCeiling = WorkerResourceEnvelope.SlotCeilingForCores(hostCores);
+        if (!isReview && envelope is not null)
+        {
+            var reviewShare = Math.Max(0, declaredReviewSlots);
+            var unreservedSlots = envelopeCeiling - reviewShare;
+            if (unreservedSlots <= 0)
+                return Denied($"envelope budget exhausted ({hostCores} cores, {reviewShare} declared review slots)",
+                    "envelope-budget-exhausted");
+            envelopeCeiling = unreservedSlots;
+        }
+        var clamp = $"envelope budget clamped the configured ceiling {slotCeiling} to {envelopeCeiling} slots";
         var roleQuotaCeiling = roleQuotaCores is { } quota
             ? isReview
                 ? ReviewPlaneCapacity.SupportedWorkers(quota)
                 : (int)Math.Floor(Math.Max(0, quota) / WorkerResourceEnvelope.MinimumCoresPerSlot)
             : slotCeiling;
         var effectiveCeiling = Math.Min(slotCeiling, Math.Min(envelopeCeiling, roleQuotaCeiling));
+        if (envelopeCeiling < slotCeiling)
+            evidence += $", {clamp}";
+
         if (occupiedSlots >= effectiveCeiling)
         {
             var detail = $"slot ceiling reached ({occupiedSlots}/{effectiveCeiling})";
             if (effectiveCeiling == slotCeiling)
-                return Denied(detail);
+                return Denied(detail, slotCeiling <= 0 ? "slot-ceiling-zero" : null);
             if (roleQuotaCeiling <= envelopeCeiling)
                 return Denied($"{detail}, role quota {roleQuotaCores:0.##} cores supports {roleQuotaCeiling} " +
-                    $"{(isReview ? "review" : "coding")} workers");
-            return Denied($"{detail}, envelope budget clamped the configured ceiling {slotCeiling} " +
-                $"to what {envelopeCeiling} cores can still cover");
+                    $"{(isReview ? "review" : "coding")} workers", roleQuotaCeiling <= 0 ? "role-quota-exhausted" : null);
+            return Denied(detail);
         }
 
         if (envelope is not null)
         {
-            var coresPerSlot = Math.Min(envelope.HostCores, sample.CpuCores) / (double)envelope.TotalSlots;
-            if (coresPerSlot < WorkerResourceEnvelope.MinimumCoresPerSlot)
+            var coresPerSlot = hostCores / (double)envelope.TotalSlots;
+            if (isReview && coresPerSlot < WorkerResourceEnvelope.MinimumCoresPerSlot)
                 return Denied($"envelope budget exhausted ({coresPerSlot:0.00} cores per slot " +
                     $"across {envelope.TotalSlots} declared slots), lower RUNNER_HOST_CODING_SLOTS / RUNNER_HOST_REVIEW_SLOTS");
             evidence += $", envelope {coresPerSlot:0.00} cores/slot";
@@ -108,10 +121,10 @@ public static class HostAdmissionPolicy
         // claims; they are named in the reason instead.
         var memory = HostMemoryAdmission.Decide(sample);
         if (memory.Closed)
-            return Denied(memory.Detail, normalized) with { Memory = memory };
+            return Denied(memory.Detail, memory.Reason, normalized) with { Memory = memory };
         if (normalized >= maxLoadPerCore)
             return Denied($"load/core {normalized:0.00} is at or above {maxLoadPerCore:0.00}, " +
-                $"cpu={Percent(sample.CpuPercent)} steal={Percent(sample.CpuStealPercent)}", normalized) with { Memory = memory };
+                $"cpu={Percent(sample.CpuPercent)} steal={Percent(sample.CpuStealPercent)}", "host-load-gate", normalized) with { Memory = memory };
 
         return new(effectiveCeiling - occupiedSlots,
             $"load/core {normalized:0.00} is below {maxLoadPerCore:0.00}, {memory.Detail}, {evidence}", normalized, memory);

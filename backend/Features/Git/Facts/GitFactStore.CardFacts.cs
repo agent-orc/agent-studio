@@ -303,6 +303,23 @@ public sealed partial class GitFactStore
         }
     }
 
+    /// <summary>Finds existing diff objects without loading their manifests or patches.</summary>
+    internal HashSet<string> ReadStoredDiffObjectIds(IReadOnlyCollection<string> objectIds)
+    {
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        if (objectIds.Count == 0 || !CanRead()) return found;
+
+        using var connection = Connect(_path!);
+        using var command = Command(connection, null,
+            "SELECT object_id FROM git_diff_objects WHERE object_id = $id", ("$id", ""));
+        foreach (var objectId in objectIds)
+        {
+            command.Parameters["$id"].Value = objectId;
+            if (command.ExecuteScalar() is string storedId) found.Add(storedId);
+        }
+        return found;
+    }
+
     /// <summary>The manifests of <paramref name="objectIds"/> that exist. Indexed reads, no Git.</summary>
     internal IReadOnlyDictionary<string, GitDiffObjectManifest> ReadDiffObjects(IReadOnlyCollection<string> objectIds)
     {

@@ -134,6 +134,7 @@ x-web: &web
   environment:
     STUDIO_API_UPSTREAM: orchestrator-api:5031
     STUDIO_BFF_UPSTREAM: studio-bff:5072
+    STUDIO_WORKLOAD_ISSUER_PATH: ${STUDIO_WORKLOAD_ISSUER_PATH:-}
   networks: [control]
   mem_limit: 512m
   cpus: 1
@@ -432,6 +433,7 @@ services:
     environment:
       STUDIO_API_UPSTREAM: orchestrator-api-dev:5031
       STUDIO_BFF_UPSTREAM: studio-bff-dev:5072
+      STUDIO_WORKLOAD_ISSUER_PATH: ${STUDIO_WORKLOAD_ISSUER_PATH:-}
     depends_on:
       orchestrator-api-dev: {condition: service_healthy}
       studio-bff-dev: {condition: service_healthy}

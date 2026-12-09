@@ -323,7 +323,7 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
         return total;
     }
 
-    internal static long Measure(DirectoryInfo root)
+    internal static long Measure(DirectoryInfo root, CancellationToken stop = default)
     {
         long bytes = 0;
         var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
@@ -331,6 +331,7 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
         {
             foreach (var file in root.EnumerateFiles("*", options))
             {
+                stop.ThrowIfCancellationRequested();
                 try { bytes += file.Length; }
                 catch (FileNotFoundException) { }
             }

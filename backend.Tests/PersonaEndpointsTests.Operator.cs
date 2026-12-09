@@ -83,6 +83,9 @@ public sealed partial class PersonaEndpointsTests
         await AssertApprovalRefusal(client, changes, activate, approvalId, OperatorApprovalReasons.Used);
         Assert.Equal(200, security.ListOperatorApprovals().Single(approval => approval.Id == approvalId).ResultStatus);
 
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PutAsJsonAsync($"{path}/{role}/attributes", new { attributes = new { modelCategory = "Frontier" } }));
+
         async Task<JsonElement> Change(object body)
         {
             var id = await RequestApproval(client, changes, body);
@@ -95,6 +98,7 @@ public sealed partial class PersonaEndpointsTests
         var threshold = await Change(new { action = "attributes", attributes = new { signalThreshold = 0 } });
         var attributes = threshold.GetProperty("attributes");
         Assert.Equal(("high", 0), (attributes.GetProperty("riskAppetite").GetString(), attributes.GetProperty("signalThreshold").GetInt32()));
+        Assert.Equal("Frontier", threshold.GetProperty("settings").GetProperty("attributes").GetProperty("modelCategory").GetString());
         foreach (var (action, state) in new[] { ("pause", "paused"), ("resume", "shadow"), ("deactivate", "inactive") })
             Assert.Equal(state, (await Change(new { action })).GetProperty("state").GetString());
         Assert.False(security.HasLivePersonaGrant(workspace.Id, role));

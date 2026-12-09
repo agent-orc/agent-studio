@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "operations-warden",
-  "revision": "2026.11.1",
+  "revision": "2026.12.2",
+  "places": ["installation", "workspace"],
   "title": "Operations warden",
   "aspect": "operations",
   "kind": "persona",
@@ -39,7 +40,6 @@
     "persona.decision.request"
   ],
   "model": {
-    "capabilityClass": "balanced",
     "thinking": "high"
   },
   "cadence": {
