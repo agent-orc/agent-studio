@@ -5485,6 +5485,17 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
         }
     }
 
+    public Contract.RunnerClaimHoldDto? CurrentClaimHold(string runnerId, DateTime now)
+    {
+        lock (_gate)
+        {
+            return _registrations.TryGetValue(runnerId, out var registration)
+                && _capabilityStates.TryGetValue(runnerId, out var state)
+                && state.InstanceId == registration.InstanceId
+                && state.Telemetry?.ClaimHold is { } hold && hold.IsFresh(now) ? hold : null;
+        }
+    }
+
     /// <summary>
     /// Returns the latest in-memory capability advertisement for every local-v1
     /// runner identity. The standalone Task Server exposes the same wire shape
