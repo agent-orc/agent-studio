@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.TaskServer.Contracts;
 
 /// <summary>
@@ -29,7 +31,14 @@ public sealed record SecurityReviewDetailDto(string FileName, string DetailJson)
 
 public sealed record DeploymentSummaryDto(string? OperationId, string? ResultJson, DateTime? CompletedAt);
 
-public sealed record SetPublishAutomationRequest(bool Enabled);
+public sealed record SetPublishAutomationRequest(bool Enabled)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Mode { get; init; }
+}
 
 public sealed record PublishAutomationSettingDto(string ProjectId, bool Enabled, DateTime UpdatedAt);
 

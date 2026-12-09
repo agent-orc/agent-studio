@@ -17,7 +17,7 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   ]));
   const commands = [['snap'], ['card', 'DEMO-1', 'DEMO-3'], ['ready'], ['deps', 'ready'],
     ['continue', 'DEMO-4', f.prompt, 'high', 'codex', 'demo-model'], ['move', 'humanReview', 'DEMO-1', 'DEMO-2'],
-    ['top', 'DEMO-1', 'DEMO-2'], ['route', 'codex', 'new-model', 'low', 'DEMO-1', '--project', 'Demo', '--host', 'coding-runner'],
+    ['top', 'DEMO-1', 'DEMO-2', '--force'], ['route', 'codex', 'new-model', 'low', 'DEMO-1', '--project', 'Demo', '--host', 'coding-runner', '--dry-run'],
     ['depends', 'DEMO-1', 'DEMO-3'], ['accept', 'DEMO-3'], ['accept-with-reason', 'DEMO-4', 'A code-free delivery accepted by the authorized owner.'],
     ['create', file], ['quota'], ['why', 'DEMO-1'], ['get', '/api/echo'], ['post', '/api/echo', '{"value":1}'],
     ['put', '/api/echo', '{"value":2}'], ['put', '/api/tasks/DEMO-1/model?project=Demo', '{"model":"raw-model"}'],
@@ -30,8 +30,9 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   }
   assert.ok(f.requests.every(req => req.auth === `Bearer ${f.token}`));
   const scopedRoute = f.requests.find(req => req.route.endsWith('/route-change/requests'));
+  // AGT-4746: --dry-run --host keeps the scoped route request preview; its pin is the operator's hard pin.
   assert.deepEqual(scopedRoute.body, { kind: 'card', target: 'DEMO-1', cli: 'codex', model: 'new-model',
-    thinking: 'low', pin: 'preference', host: 'coding-runner' });
+    thinking: 'low', pin: 'hard', host: 'coding-runner' });
   assert.equal(f.cards.get('DEMO-1').thinkingLevel, 'high', 'preview does not edit the current route');
   const continued = f.requests.find(req => req.route.endsWith('/continue'));
   assert.deepEqual(continued.body, { prompt: 'Fix the parser.\n', mode: 'continue', model: 'demo-model', cliType: 'codex', thinkingLevel: 'high' });
@@ -53,10 +54,11 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   for (const write of writes) assert.match(write.ifMatch, /^"\d+"$/, `${write.route} has the attention revision`);
 });
 
-test('a review route previews one step and redeems the same exact approval request', async t => {
+// AGT-4746: routing set-step applies directly; a scoped card route request is still previewed
+// with route --dry-run --host and redeemed with routing apply.
+test('a scoped route request previews one card and redeems the same exact approval request', async t => {
   const f = await fixture(t);
-  const preview = await f.run(['routing', 'set-step', '--step', 'aspect-code-quality', '--cli', 'codex',
-    '--model', 'gpt-6-sol', '--thinking', 'medium', '--project', 'Demo', '--host', 'review-runner']);
+  const preview = await f.run(['route', 'codex', 'gpt-6-sol', 'medium', 'DEMO-1', '--dry-run', '--host', 'coding-runner', '--project', 'Demo']);
   assert.equal(preview.code, 0, preview.stderr);
   const apply = ['routing', 'apply', 'preview-1', '--project', 'Demo'];
   assert.equal((await f.run([...apply, '--force'])).code, 2);
@@ -65,10 +67,10 @@ test('a review route previews one step and redeems the same exact approval reque
   const writes = f.requests.filter(req => req.method === 'POST' && req.route.endsWith('/apply'));
   assert.equal(writes.length, 2);
   assert.deepEqual(writes[0].body, writes[1].body);
-  assert.deepEqual(writes[1].body, { digest: 'frozen-request-digest', target: 'aspect-code-quality',
-    route: { cli: 'codex', model: 'gpt-6-sol', thinking: 'medium', pin: 'preference' }, reviewAttemptId: null });
+  assert.deepEqual(writes[1].body, { digest: 'frozen-request-digest', target: 'DEMO-1',
+    route: { cli: 'codex', model: 'gpt-6-sol', thinking: 'medium', pin: 'hard' }, reviewAttemptId: null });
   assert.equal(writes[1].approval, 'approval-1');
-  assert.ok(!f.requests.some(req => req.method === 'PUT' && req.route.endsWith('/pipeline-step')));
+  assert.ok(!f.requests.some(req => req.method === 'PUT' && req.route.endsWith('/route')), 'the preview writes no card route');
 });
 
 test('snap renders lane counts, running CLI, dated escalation first line, accept verdict, slots, pending work and batches', async t => {
@@ -107,6 +109,82 @@ test('why names the review host placement of a card in Auto Review', async t => 
   assert.equal(held.data.reasons[0].codingHost, 'kori');
   const text = await f.run(['why', 'DEMO-6'], { json: false });
   assert.ok(text.stdout.includes('DEMO-6 review-host: review-host-other-hosts-loaded: Every other review host'));
+});
+
+test('why names a running review and flags it after 60 minutes', async t => {
+  const f = await fixture(t);
+  const since = new Date(Date.now() - 61 * 60_000).toISOString();
+  const queue = { kind: 'review', state: 'reviewing', executorId: 'runner-review', since };
+  f.cards.set('DEMO-6', { key: 'DEMO-6', state: '4-auto-review', projectName: 'Demo', liveStatus: { queue } });
+  const value = await f.run(['why', 'DEMO-6'], { json: false });
+  assert.equal(value.code, 0, value.stderr);
+  assert.ok(value.stdout.includes(`DEMO-6 review: reviewing on runner-review since ${since} (over 60 minutes)`));
+  queue.since = new Date(Date.now() - 59 * 60_000).toISOString();
+  assert.doesNotMatch((await f.run(['why', 'DEMO-6'], { json: false })).stdout, /over 60 minutes/);
+});
+
+test('why shows integration position, one-line merge failure, and waiting or integrating state', async t => {
+  const f = await fixture(t);
+  const queue = { kind: 'review', state: 'integration',
+    reason: 'integration queue position 2 of 4; in front: one; previous attempt failed: Checkout failed.\nFile locked.' };
+  f.cards.set('DEMO-6', { key: 'DEMO-6', state: '4-auto-review', projectName: 'Demo', liveStatus: { queue } });
+  const value = await f.run(['why', 'DEMO-6'], { json: false });
+  assert.equal(value.code, 0, value.stderr);
+  assert.match(value.stdout, /DEMO-6 integration: integration queue position 2 of 4/);
+  assert.match(value.stdout, /DEMO-6 last merge failure: Checkout failed\. File locked\.\n/);
+  for (const reason of ['waiting for delivery integration', 'integration queue position 1 of 4; integrating now']) {
+    queue.reason = reason;
+    assert.ok((await f.run(['why', 'DEMO-6'], { json: false })).stdout.includes(reason));
+  }
+});
+
+test('why links the conflict owner and reads its current lane', async t => {
+  const f = await fixture(t);
+  const queue = { kind: 'review', state: 'integration', reasonCode: 'integration-conflict-hold',
+    reason: 'held by the conflict recovery of DEMO-2 for one.cs since 2026-11-27 08:00:00 UTC. Released when DEMO-2 lands or leaves Ready, Progress and Auto Review.' };
+  f.cards.set('DEMO-6', { key: 'DEMO-6', state: '4-auto-review', projectName: 'Demo', liveStatus: { queue } });
+  const value = await f.run(['why', 'DEMO-6'], { json: false });
+  assert.equal(value.code, 0, value.stderr);
+  assert.ok(value.stdout.includes(`DEMO-6 integration conflict: DEMO-2 (3-progress) ${f.url}/#/tasks/DEMO-2`));
+  assert.ok(value.stdout.includes(queue.reason));
+});
+
+test('reoffer clears the published rejection with attention and revision, including cards without a rejection', async t => {
+  const f = await fixture(t);
+  const card = f.cards.get('DEMO-1');
+  card.executionLocation = { lastRejection: { code: 'disk-pressure', reason: 'Disk pressure on the run host.' } };
+  const value = await f.run(['reoffer', 'DEMO-1', 'DEMO-5', '--project', 'Demo'], { json: false });
+  assert.equal(value.code, 0, value.stderr);
+  assert.equal(value.stdout, 'DEMO-1 cleared: Disk pressure on the run host.\nDEMO-5 no rejection\n');
+  assert.equal(card.executionLocation.lastRejection, null);
+  assert.deepEqual(f.requests.filter(req => req.method === 'DELETE').map(req => [req.route, req.query, req.ifMatch]), [
+    ['/api/tasks/DEMO-1/dispatch-rejection', '?project=Demo', '"1"'],
+    ['/api/tasks/DEMO-5/dispatch-rejection', '?project=Demo', '"1"'],
+  ]);
+});
+
+test('reoffer reports completed cards and keeps the rejection when the next write is stale', async t => {
+  const f = await fixture(t);
+  const card = f.cards.get('DEMO-5');
+  card.executionLocation = { lastRejection: { reason: 'Disk pressure.' } };
+  f.state.stale = 'DEMO-5';
+  const value = await f.run(['reoffer', 'DEMO-1', 'DEMO-5']);
+  assert.equal(value.code, 6);
+  assert.equal(value.data.answer.failedCard, 'DEMO-5');
+  assert.deepEqual(value.data.answer.completed, [{ key: 'DEMO-1', answer: { reason: null } }]);
+  assert.equal(card.executionLocation.lastRejection.reason, 'Disk pressure.');
+  assert.equal(f.requests.filter(req => req.method === 'DELETE').length, 2);
+});
+
+test('reoffer refuses to confirm a clear when the same rejection remains visible', async t => {
+  const f = await fixture(t);
+  f.cards.get('DEMO-1').executionLocation = { lastRejection: { reason: 'Disk pressure.' } };
+  f.state.ignoreClear = true;
+  const value = await f.run(['reoffer', 'DEMO-1']);
+  assert.equal(value.code, 1);
+  assert.equal(value.data.error, 'reoffer-not-applied');
+  assert.match(value.stderr, /still shows the same dispatch rejection/);
+  assert.deepEqual(value.data.completed, []);
 });
 
 test('server refusal preserves the full text on stderr and exits with the conflict code, including JSON mode', async t => {
@@ -162,9 +240,42 @@ test('top with several keys leaves them first in the given order across lanes', 
   assert.equal(value.code, 0, value.stderr);
   assert.deepEqual(readyKeys(f), ['DEMO-5', 'DEMO-4', 'DEMO-1']);
   const moves = f.requests.filter(req => req.route.endsWith('/move'));
-  assert.deepEqual(moves.map(req => [req.route, req.body]), [['/api/tasks/DEMO-4/move', { targetState: '2-ready', targetIndex: 0 }]]);
+  assert.deepEqual(moves.map(req => [req.route, req.body]), [
+    ['/api/tasks/DEMO-4/move', { targetState: '2-ready', targetIndex: 0, expectedSourceState: '0-backlog' }],
+  ]);
   assert.match(value.stdout, /DEMO-5 1 in Ready of Demo\nDEMO-4 2 in Ready of Demo\nDEMO-1 3 in Ready of Demo/);
   assert.equal((await f.run(['top', 'DEMO-1', 'DEMO-1'])).code, 2);
+});
+
+test('top refuses Progress and leased or completion-pending Ready cards before writing', async t => {
+  const f = await fixture(t);
+  f.cards.get('DEMO-4').state = '0-backlog';
+  const run = { attemptId: 'run-1', state: 'leased', lease: { expiresAt: new Date(Date.now() + 60_000).toISOString() } };
+  f.state.runs.set('DEMO-1', run);
+  for (const [key, reason] of [['DEMO-2', /3-progress/], ['DEMO-1', /live run lease .*run-1/]]) {
+    const value = await f.run(['top', 'DEMO-4', key]);
+    assert.equal(value.code, 6);
+    assert.match(value.stderr, reason);
+  }
+  run.lease.expiresAt = new Date(Date.now() - 60_000).toISOString();
+  run.completionPending = true;
+  const pending = await f.run(['top', 'DEMO-4', 'DEMO-1']);
+  assert.equal(pending.code, 6);
+  assert.match(pending.stderr, /pending completion .*run-1/);
+  assert.ok(!f.requests.some(req => req.method === 'POST'));
+  run.completionPending = false;
+  assert.equal((await f.run(['top', 'DEMO-1'])).code, 0);
+});
+
+test('top refuses a Backlog card that changes lane before the move', async t => {
+  const f = await fixture(t);
+  f.cards.get('DEMO-4').state = '0-backlog';
+  f.state.claimOnAttention = 'DEMO-4';
+  const value = await f.run(['top', 'DEMO-4']);
+  assert.equal(value.code, 6);
+  assert.match(value.stderr, /lane-changed/);
+  assert.equal(f.cards.get('DEMO-4').state, '3-progress');
+  assert.ok(!f.requests.some(req => req.route === '/api/tasks/reorder'));
 });
 
 test('top fails with the actual positions when the read-back differs', async t => {
@@ -180,7 +291,10 @@ test('top fails with the actual positions when the read-back differs', async t =
 
 test('top preserves requested order; bulk acceptance and moves report completed items on partial failure', async t => {
   const f = await fixture(t);
-  await f.run(['top', 'DEMO-2', 'DEMO-1', 'DEMO-5']);
+  f.state.runs.set('DEMO-1', { attemptId: 'run-1', state: 'leased', completionPending: true });
+  const forced = await f.run(['top', 'DEMO-2', 'DEMO-1', 'DEMO-5', '--force']);
+  assert.equal(forced.code, 0, forced.stderr);
+  assert.ok(!f.requests.some(req => req.route.startsWith('/api/attempts/tasks/')));
   assert.deepEqual(readyKeys(f), ['DEMO-2', 'DEMO-1', 'DEMO-5']);
   const moved = await f.run(['move', 'humanReview', 'DEMO-2', 'MISSING', 'DEMO-1']);
   assert.equal(moved.code, 5); assert.equal(moved.data.answer.completed[0].key, 'DEMO-2');
@@ -282,7 +396,7 @@ test('reroute changes CLI, model and level of a Ready card; a refused route prev
   assert.equal((await f.run(['reroute', 'gpt', 'm', 'high', 'DEMO-5'])).code, 2);
 
   f.state.refuseRoute = true;
-  const refused = await f.run(['route', 'claude', 'claude-opus-5-5', 'high', 'DEMO-5', '--project', 'Demo', '--host', 'runner-01'], { json: false });
+  const refused = await f.run(['route', 'claude', 'claude-opus-5-5', 'high', 'DEMO-5', '--dry-run', '--project', 'Demo', '--host', 'runner-01'], { json: false });
   assert.equal(refused.code, 6, 'a 409 refusal exits with the conflict code');
   assert.match(refused.stderr, /host-route-unsupported/);
   assert.match(refused.stderr, /studio-op reroute claude claude-opus-5-5 high DEMO-5 --project "Demo"/);

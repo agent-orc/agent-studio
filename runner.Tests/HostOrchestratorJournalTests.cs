@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using AgentRunner;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -321,7 +322,19 @@ public sealed class HostOrchestratorJournalTests
             Directory.CreateDirectory(options.WorkDir);
             using var client = CreateClient();
             var log = new ConcurrentQueue<string>();
-            var daemon = new RemoteRunnerDaemon(options, client, log.Enqueue);
+            var clock = new FakeTimeProvider();
+            var envelope = WorkerResourceEnvelope.Compute(capacity, options.HostCodingSlots, options.HostReviewSlots,
+                options.WorkerCpuBurst);
+            var daemon = new RemoteRunnerDaemon(options, client, log.Enqueue,
+                telemetryProbe: (active, _) => new HostTelemetrySample(
+                    clock.GetUtcNow().UtcDateTime, null, 0, null, null, null, null, null, null, null, null,
+                    envelope.HostCores, active))
+            {
+                AdmissionClock = clock,
+                AdmissionRoleQuotaProbe = () => capacity,
+                AdmissionDiskProbe = () => new(HostDiskPressureLevel.Healthy, "fixture disk", null),
+                AdmissionEnvelopeProbe = () => envelope,
+            };
             try
             {
                 await daemon.RunAsync(_stop.Token).WaitAsync(TimeSpan.FromSeconds(30));

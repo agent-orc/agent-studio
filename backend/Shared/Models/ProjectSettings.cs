@@ -22,6 +22,10 @@ public record ProjectSettings
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, Guid>? ReviewRouteRevisions { get; init; }
+
+    /// <summary>AGT-4746: the latest operator step route changes, oldest first, for undo.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<StepRouteChange>? StepRouteChanges { get; init; }
     /// <summary>Opt-in exact-candidate gating for reviewed deliveries to develop.</summary>
     public StackedIntegrationQueueSettings? StackedIntegrationQueue { get; init; }
 

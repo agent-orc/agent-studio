@@ -544,7 +544,22 @@ The standalone Task Server stores an optional, versioned project placement at
 `platform:linux` or `platform:windows` for coding and review roles. An
 optional `pinnedRunnerId` keeps work tied to one registered machine. A second
 host with matching capabilities and a project grant needs no task rewrite.
-Missing placement retains the previous claim behavior.
+Missing placement retains the previous claim behavior. Project Settings uses
+the placement version as `expectedVersion` when changing the runner pin and
+resubmits the current capability requirements and slot limit. A concurrent
+change returns a version conflict and Studio re-reads the current placement.
+
+The first-run checklist reads the pin from
+`GET /api/v1/projects/{projectId}/repository` and uses an ordinary Ready card
+for each installation, project, and pinned runner. Task creation accepts a
+client-supplied `taskId`. The checklist looks up that ID before creation and
+after an ambiguous response. A Task Server attempt read at
+`GET /api/v1/projects/{projectId}/tasks/{taskIdentity}/attempts` includes the
+stored `run.resultSha` and `run.repositoryId` when the attempt has a delivered
+result. These fields are null on attempts without that evidence. The checklist
+correlates these fields and the runner and fence with the acknowledged handoff,
+artifact inventory, passing review, and integrated publication for the same
+source attempt.
 
 The coding claim transaction checks the caller's authenticated runner and
 instance, host drain, fresh required capabilities, host project grant, available
@@ -2027,7 +2042,12 @@ content artifact remains in its folder.
 When the delivery or verdict brief version differs from the current brief,
 Human Review announces the acceptance block before the owner acts. Prompt edits
 record `brief_changed` and retain the immediately preceding text for a brief
-difference view. A refused acceptance records `completion_content_refused` with
+difference view. `POST /api/tasks/{id}/prompt/append` (AGT-4746, operation
+`card.prompt-append`) appends one section through the same write unless the
+prompt already holds the section's first non-blank line as a line of its own;
+it answers `appended` and refuses a running card with `409 card-running`. A
+card route write (`PUT /api/tasks/{id}/route`) records `route_changed` with the
+previous and new CLI, model, thinking level and pin mode. A refused acceptance records `completion_content_refused` with
 the refusal code, text, actor, and all three brief versions. The owner can
 request a content-only remote ReviewAttempt for the same completed RunAttempt;
 its plan contains only `requirement-fit` or `concept-fit` and uses the current
@@ -2374,6 +2394,8 @@ scheduling (PT-3) read these records.
   current catalogue revision plus the fork's own changes, or moves a live
   catalogue activation to the current revision; adopting into a live
   activation needs a step-up. Refusals answer `{ error, message }`.
+  An operator token or session uses the separate [persona change request](../contracts/operator-api.md#list-and-change-workspace-personas)
+  route and applies the change only after the Owner approves that exact request.
 - **Steering build mandate (GP-D8 B).** Team lists Steering as inactive until
   an Owner activates it. Configure one target per workspace in the backend
   configuration under `Steering:Workspaces:<workspaceId>` with `ProjectId`,

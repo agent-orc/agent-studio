@@ -13,10 +13,7 @@ on:
         default: release-candidate
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
-  packages: write
+  contents: read
 
 concurrency:
   group: release-publication
@@ -31,9 +28,22 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - name: Check out exact tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+
+      - name: Verify the platform release tag signature
+        if: github.event_name == 'push'
+        env:
+          TAG_ALLOWED_SIGNERS: ${{ vars.PROMOTION_TAG_ALLOWED_SIGNERS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$TAG_ALLOWED_SIGNERS"
+          signers="$(mktemp)"
+          trap 'rm -f -- "$signers"' EXIT
+          printf '%s\n' "$TAG_ALLOWED_SIGNERS" > "$signers"
+          git -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$GITHUB_REF"
 
       - name: Validate tag and repository version
         id: version
@@ -50,6 +60,14 @@ jobs:
           test -z "$(git status --porcelain --untracked-files=all)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+  security-posture:
+    name: Security posture
+    needs: version
+    uses: ./.github/workflows/security-posture.yml
+    secrets:
+      REPOSITORY_RULES_READ_TOKEN: ${{ secrets.REPOSITORY_RULES_READ_TOKEN }}
+      QUALITY_STUDIO_POSTURE_TOKEN: ${{ secrets.QUALITY_STUDIO_POSTURE_TOKEN }}
+
   test-build-release:
     name: Test and build Linux release
     needs: version
@@ -57,17 +75,17 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Check out exact tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
       - name: Set up .NET 10
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '10.0.301'
 
       - name: Set up Node 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -87,7 +105,7 @@ jobs:
 
       - name: Upload tools contract receipt
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tools-contract-${{ github.sha }}
           path: artifacts/tools-contract/tools-contract.json
@@ -151,12 +169,15 @@ jobs:
 
       - name: Upload deployment regression scenario reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: deployment-regression-scenario-${{ github.sha }}
           path: artifacts/scenario-reports/
           if-no-files-found: error
           retention-days: 30
+
+      - name: Lint repository scripts
+        run: node scripts/lint-repository.mjs
 
       - name: Lint and type-check frontend
         working-directory: frontend
@@ -231,7 +252,7 @@ jobs:
             artifacts/release
 
       - name: Upload Linux release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-release-artifacts
           path: artifacts/release/
@@ -247,12 +268,12 @@ jobs:
       WINDOWS_CODESIGN_PFX: ${{ secrets.WINDOWS_CODESIGN_PFX }}
     steps:
       - name: Check out exact tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
       - name: Set up .NET 10
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '10.0.301'
 
@@ -307,7 +328,7 @@ jobs:
           }
 
       - name: Download Linux release artifacts for Studio UI
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: linux-release-artifacts
           path: linux-release
@@ -367,7 +388,7 @@ jobs:
         run: dotnet test setup.Tests/AgentOrchestratorSetup.Tests.csproj --filter "FullyQualifiedName~WindowsNativeSetupTests" --logger "console;verbosity=minimal"
 
       - name: Upload Windows release artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-release-artifacts
           path: |
@@ -382,7 +403,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build and save pinned images
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -410,7 +431,7 @@ jobs:
           done
           mkdir -p artifacts/images
           docker save "${images[@]}" | zstd -T0 -3 | split -b 1024m - artifacts/images/candidate-images.tar.zst.part-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: candidate-images
           path: artifacts/images/candidate-images.tar.zst.part-*
@@ -421,18 +442,21 @@ jobs:
   install-smoke-linux:
     name: Candidate installation scenarios on clean Linux
     needs: [version, test-build-release, build-images]
+    permissions:
+      contents: read
+      packages: read
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '10.0.301'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: linux-release-artifacts
           path: artifacts/release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: candidate-images
           path: artifacts/images
@@ -486,7 +510,7 @@ jobs:
         run: python3 scripts/release/installation-scenarios.py --scenario simulated-user --candidate-dir artifacts/release --report-dir artifacts/installation-evidence
       - name: Upload installation evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: installation-linux-${{ github.sha }}
           path: artifacts/installation-evidence/
@@ -499,11 +523,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '10.0.301'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-release-artifacts
           path: artifacts/release
@@ -522,7 +546,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows cross-host scenario failed.' }
       - name: Upload installation evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: installation-windows-${{ github.sha }}
           path: artifacts/installation-evidence/
@@ -537,12 +561,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ['ubuntu:24.04', 'debian:13', 'fedora:latest']
+        image: ['ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391', 'debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2', 'fedora:latest@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c']
     container:
       image: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: linux-release-artifacts
           path: artifacts/release
@@ -556,7 +580,7 @@ jobs:
           bash scripts/release/installation-container-probe.sh artifacts/release artifacts/installation-evidence
       - name: Upload installation evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: installation-native-${{ strategy.job-index }}-${{ github.sha }}
           path: artifacts/installation-evidence/
@@ -569,12 +593,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: linux-release-artifacts
           path: artifacts/release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-release-artifacts
           path: artifacts/release
@@ -590,7 +614,7 @@ jobs:
           chmod +x artifacts/release/agent-studio-setup artifacts/release/install.sh
           (cd artifacts/release && rm -f SHA256SUMS && sha256sum *.tar.gz *.zip agent-studio-setup agent-studio-setup.exe install.sh RELEASE-NOTES.md > SHA256SUMS)
           (cd artifacts/release && sha256sum -c SHA256SUMS)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-candidate-${{ github.sha }}
           path: artifacts/release/
@@ -600,11 +624,14 @@ jobs:
   publish-images:
     name: Stage tested candidate images by commit SHA
     if: github.event_name == 'push'
-    needs: [version, build-images, release-candidate]
+    needs: [version, build-images, release-candidate, security-posture]
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: candidate-images
           path: artifacts/images
@@ -632,24 +659,28 @@ jobs:
     name: Publish GitHub Release after every smoke passes
     if: github.event_name == 'push'
     needs: [version, release-candidate, promote-images]
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-candidate-${{ github.sha }}
           path: artifacts/release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: work-container-images
           path: artifacts/work-container
       - name: Verify release assets
         run: (cd artifacts/release && sha256sum -c SHA256SUMS)
       - name: Attest release assets
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: |
             artifacts/release/*.tar.gz
@@ -674,12 +705,15 @@ jobs:
     name: Promote tested images with rollback before release creation
     if: github.event_name == 'push'
     needs: [version, publish-images]
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install regctl for exact digest restore and tag removal
-        uses: regclient/actions/regctl-installer@dd58ad94f76adb73d8ac1bf75ed25f01545d5b32
+        uses: regclient/actions/regctl-installer@dd58ad94f76adb73d8ac1bf75ed25f01545d5b32 # v0.2.0
         with:
           release: 'v0.11.2'
       - name: Promote the staged images to version and latest tags
@@ -695,7 +729,7 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: scripts/release/work-container-image-manifest.sh "$VERSION" artifacts/work-container-images.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: work-container-images
           path: artifacts/work-container-images.json
@@ -715,7 +749,7 @@ jobs:
             url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$asset"
             available=false
             for attempt in 1 2 3 4 5 6; do
-              if status="$(curl --fail --silent --show-error --location --connect-timeout 10 --max-time 60 --output /dev/null --write-out '%{http_code}' "$url")" \
+              if status="$(curl -q --fail --silent --show-error --location --connect-timeout 10 --max-time 60 --output /dev/null --write-out '%{http_code}' "$url")" \
                 && [[ "$status" == 200 ]]; then
                 available=true
                 break
@@ -733,18 +767,20 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          set -uo pipefail
-          docker logout ghcr.io
+          set -euo pipefail
+          docker_config="$(mktemp -d)"
+          trap 'rm -rf -- "$docker_config"' EXIT
+          printf '%s\n' '{"auths":{"https://index.docker.io/v1/":{}}}' > "$docker_config/config.json"
           visibility=public
           for name in agent-studio-api agent-studio-web agent-task-server agent-orchestrator-engine agent-studio-bff agent-host agent-operations-server agent-operations-agent agent-work; do
             image="ghcr.io/agent-orc/$name:v$VERSION"
-            if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
+            if docker --config "$docker_config" buildx imagetools inspect "$image" >/dev/null 2>&1; then
               echo "$image: anonymous pull available" >> "$GITHUB_STEP_SUMMARY"
             else
-              echo "$image: anonymous pull unavailable; set this GHCR package to public" >> "$GITHUB_STEP_SUMMARY"
+              echo "$image: anonymous pull unavailable; replicate the pinned digest to the internal registry" >> "$GITHUB_STEP_SUMMARY"
               visibility=private
             fi
           done
           if [[ "$visibility" == private ]]; then
-            echo 'One or more release images require an operator package-visibility change.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'One or more release images require internal delivery.' >> "$GITHUB_STEP_SUMMARY"
           fi

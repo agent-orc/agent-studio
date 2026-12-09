@@ -5,6 +5,8 @@
   "summary": "Adopted D1-D14 target for remote candidate construction, verification, merge and push under Task Server authority, with local Studio as observer. Eight ordered, bounded implementation cards are specified. This is a concept decision, not shipped behavior or completed human sight review.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [

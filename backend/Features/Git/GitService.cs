@@ -3600,6 +3600,10 @@ public partial class GitService : IApiBudgetedCache
             _logger.LogInformation("Auto-push did not find origin/{Branch} before pushing {Sha}: {Error}", targetBranch, sha, remoteErr.Trim());
         }
 
+        if (targetBranch is ("develop" or "main") && PlatformPublicationRepository(root) is not null)
+            return Task.FromResult(new GitPushResult(false, sha, "platform-push-required",
+                "Protected branches require gated platform publication."));
+
         var lineageFailure = ValidateDirectMainAdvance(root, sha, targetBranch, ct);
         if (lineageFailure is not null)
             return Task.FromResult(lineageFailure);
@@ -3765,7 +3769,10 @@ public partial class GitService : IApiBudgetedCache
         CancellationToken ct = default,
         string? approvedSha = null,
         string? expectedOrigin = null,
-        string? candidateParent = null)
+        string? candidateParent = null,
+        string? deliveryTaskKey = null,
+        string? deliveryWatchPath = null,
+        string? deliveryAttempt = null)
     {
         if (ct.IsCancellationRequested)
             return Task.FromResult(new GitPushResult(false, string.Empty, "cancelled", "Push cancelled."));
@@ -3871,8 +3878,10 @@ public partial class GitService : IApiBudgetedCache
 
         // An explicit lease is a compare-and-swap on the target used by the receipt.
         // An ancestry check above ensures this remains a fast-forward.
-        var (pushOut, pushErr, pushCode) = RunGitArgs(
-            repoRoot, ct, "push", $"--force-with-lease={refName}:{target}", "origin", $"{sha}:{refName}");
+        var (pushOut, pushErr, pushCode) = PushGatedIntegration(
+            repoRoot, branch, target, sha, ct, !string.IsNullOrWhiteSpace(approvedSha), () => deliveryTaskKey is null
+                ? []
+                : [new GatedDeliveryRange(sha, deliveryTaskKey, deliveryWatchPath, deliveryAttempt)]);
         if (pushCode == 0)
         {
             // A push by object ID does not advance origin/<branch> in every Git
@@ -3898,12 +3907,17 @@ public partial class GitService : IApiBudgetedCache
             return Task.FromResult(new GitPushResult(false, sha, "cancelled", pushErr.Trim()));
 
         var err = string.IsNullOrWhiteSpace(pushErr) ? pushOut.Trim() : pushErr.Trim();
-        var status = err.Contains("non-fast-forward", StringComparison.OrdinalIgnoreCase)
-            || err.Contains("stale info", StringComparison.OrdinalIgnoreCase)
-            || err.Contains("fetch first", StringComparison.OrdinalIgnoreCase)
-            || err.Contains("rejected", StringComparison.OrdinalIgnoreCase)
+        var status = pushCode switch
+        {
+            42 => "ci-review-required",
+            43 => "platform-push-required",
+            _ => err.Contains("non-fast-forward", StringComparison.OrdinalIgnoreCase)
+                || err.Contains("stale info", StringComparison.OrdinalIgnoreCase)
+                || err.Contains("fetch first", StringComparison.OrdinalIgnoreCase)
+                || err.Contains("rejected", StringComparison.OrdinalIgnoreCase)
                 ? "remote-rejected"
-                : "failed";
+                : "failed",
+        };
         if (candidateParent is not null && status == "remote-rejected")
         {
             var (_, _, refreshed) = RunGitArgs(repoRoot, ct, "fetch", "origin", branch);
@@ -3929,25 +3943,6 @@ public partial class GitService : IApiBudgetedCache
                 RuntimeCompatibilityReceipt = receipt,
             });
         }
-    }
-
-    private bool RecordPushedIntegrationTip(string repoRoot, string branch, string pushedSha)
-    {
-        var trackingRef = $"refs/remotes/origin/{branch}";
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            var current = GetRefShaFresh(repoRoot, trackingRef);
-            if (string.Equals(current, pushedSha, StringComparison.OrdinalIgnoreCase)
-                || current is not null && IsAncestor(repoRoot, pushedSha, current))
-                return true;
-            var (_, _, code) = RunGitArgs(repoRoot, "update-ref", trackingRef, pushedSha, current ?? string.Empty);
-            if (code == 0)
-            {
-                GetRefShaFresh(repoRoot, trackingRef);
-                return true;
-            }
-        }
-        return false;
     }
 
     /// <summary>
@@ -7344,7 +7339,8 @@ public partial class GitService : IApiBudgetedCache
     /// <summary>Publish only the tested batch SHA with an exact remote pre-tip lease.</summary>
     public GitPushResult PublishBatchCandidate(
         string repoRoot, string integrationBranch, string preTipSha,
-        string testedCandidateSha, CancellationToken ct, Func<bool>? mutationFenceCurrent = null)
+        string testedCandidateSha, CancellationToken ct, Func<bool>? mutationFenceCurrent = null,
+        Func<IReadOnlyList<GatedDeliveryRange>>? deliveries = null)
     {
         if (!IsLikelyBranchName(integrationBranch)
             || !ReviewSubjectStore.IsValidResultSha(preTipSha)
@@ -7368,15 +7364,19 @@ public partial class GitService : IApiBudgetedCache
         if (mutationFenceCurrent is not null && !mutationFenceCurrent())
             return new GitPushResult(false, testedCandidateSha, "lease-lost",
                 "Publication lease expired before the remote mutation.");
-        var refName = $"refs/heads/{integrationBranch}";
         // The candidate is a fast-forward of preTipSha. An explicit expected
         // ref turns this into a remote compare-and-swap even against writers
         // outside the shared ref lease.
-        var (_, pushError, pushCode) = RunGitArgs(repoRoot, ct,
-            "push", $"--force-with-lease={refName}:{preTipSha}", "origin",
-            $"{testedCandidateSha}:{refName}");
+        var (_, pushError, pushCode) = PushGatedIntegration(repoRoot, integrationBranch, preTipSha,
+            testedCandidateSha, ct, hasGateSubject: true, deliveries ?? (() => []), mutationFenceCurrent);
         if (pushCode != 0)
-            return new GitPushResult(false, testedCandidateSha, "stale-base", pushError.Trim());
+            return new GitPushResult(false, testedCandidateSha, pushCode switch
+            {
+                42 => "ci-review-required",
+                43 => "platform-push-required",
+                44 => "lease-lost",
+                _ => "stale-base",
+            }, pushError.Trim());
         var (after, verifyError, verifyCode) = RunGitArgs(
             repoRoot, ct, "ls-remote", "--heads", "origin", integrationBranch);
         var remoteAfter = verifyCode == 0 ? after.Split('\t')[0].Trim() : null;
@@ -8167,58 +8167,6 @@ public partial class GitService : IApiBudgetedCache
             return new GitWorktreeResult(true, root, err.Trim());
         }
         return new GitWorktreeResult(true, root, null);
-    }
-
-    /// <summary>
-    /// Checks the <paramref name="branch"/> out into the worktree at
-    /// <paramref name="worktreePath"/>, creating it off <paramref name="baseRef"/>
-    /// when it does not exist yet. <c>--force</c> is used so a pooled worktree that
-    /// still carries the previous occupant's (already committed / integrated) HEAD
-    /// switches cleanly. This is the "checkout" half of the recycling-pool pre-step
-    /// (Slice A): an existing <c>task/&lt;id&gt;</c> branch is reused with its
-    /// commits (resume), a new one is cut fresh off the integration branch.
-    /// </summary>
-    public GitWorktreeResult CheckoutTaskBranch(string worktreePath, string branch, string baseRef)
-    {
-        if (string.IsNullOrWhiteSpace(worktreePath) || !Directory.Exists(worktreePath))
-            return new GitWorktreeResult(false, null, "Worktree path does not exist.");
-        if (!IsLikelyBranchName(branch))
-            return new GitWorktreeResult(false, null, $"Invalid branch name '{branch}'.");
-        if (!IsLikelyBranchName(baseRef))
-            return new GitWorktreeResult(false, null, $"Invalid base ref '{baseRef}'.");
-
-        var exists = RunGitArgs(worktreePath, "rev-parse", "--verify", "--quiet", $"refs/heads/{branch}").Code == 0;
-        var (_, err, code) = exists
-            ? RunGitArgs(worktreePath, "checkout", "--force", branch)
-            : RunGitArgs(worktreePath, "checkout", "--force", "-b", branch, baseRef);
-        if (code != 0)
-        {
-            _logger.LogWarning("Checkout of {Branch} (base {Base}) at {Path} failed: {Error}", branch, baseRef, worktreePath, err.Trim());
-            return new GitWorktreeResult(false, worktreePath, err.Trim());
-        }
-        return new GitWorktreeResult(true, worktreePath, null);
-    }
-
-    /// <summary>
-    /// Detaches HEAD in the worktree at <paramref name="worktreePath"/>
-    /// (<c>git checkout --detach</c>), freeing whatever branch it had checked out
-    /// so another pooled worktree can claim that branch. Used by the recycling
-    /// pool to release a <c>task/&lt;id&gt;</c> branch left checked out in an idle
-    /// slot before checking it out into the acquired slot (git forbids the same
-    /// branch in two live worktrees).
-    /// </summary>
-    public GitWorktreeResult DetachHead(string worktreePath)
-    {
-        if (string.IsNullOrWhiteSpace(worktreePath) || !Directory.Exists(worktreePath))
-            return new GitWorktreeResult(false, null, "Worktree path does not exist.");
-
-        var (_, err, code) = RunGitArgs(worktreePath, "checkout", "--detach");
-        if (code != 0)
-        {
-            _logger.LogWarning("Detach HEAD at {Path} failed: {Error}", worktreePath, err.Trim());
-            return new GitWorktreeResult(false, worktreePath, err.Trim());
-        }
-        return new GitWorktreeResult(true, worktreePath, null);
     }
 
     /// <summary>
@@ -9793,27 +9741,6 @@ public partial class GitService : IApiBudgetedCache
     private static string NormalizeRel(string? rel) =>
         string.IsNullOrWhiteSpace(rel) ? "" : rel.Replace('\\', '/').Trim().TrimStart('/');
 
-    /// <summary>
-    /// Counts commits in the SHA range without deserialising any
-    /// metadata. Cheap enough for the per-job kanban aggregate path
-    /// (one process per non-trivial range). Returns 0 when the range is
-    /// empty, the SHAs are missing, or the repo is unavailable.
-    /// </summary>
-    public int CountCommitsInShaRange(string jobId, string? watchPath, string? beforeSha, string? afterSha)
-    {
-        if (string.IsNullOrWhiteSpace(beforeSha) || string.IsNullOrWhiteSpace(afterSha)) return 0;
-        if (string.Equals(beforeSha, afterSha, StringComparison.OrdinalIgnoreCase)) return 0;
-        if (!IsLikelyShaOrRef(beforeSha!) || !IsLikelyShaOrRef(afterSha!)) return 0;
-        var configured = ResolveRepoRoot(jobId, watchPath);
-        if (configured == null) return 0;
-        var root = ResolveGitToplevel(configured);
-        if (root == null) return 0;
-
-        var (output, _, code) = RunGit(root, $"rev-list --no-merges --count {beforeSha}..{afterSha}");
-        if (code != 0) return 0;
-        return int.TryParse(output.Trim(), out var n) ? n : 0;
-    }
-
     private static (int Files, int Added, int Removed) ParseShortstat(string? line)
     {
         if (string.IsNullOrWhiteSpace(line)) return (0, 0, 0);
@@ -10413,14 +10340,8 @@ public partial class GitService : IApiBudgetedCache
     /// semantic-version order, or null when the package has never been tagged
     /// (the "first publish pending" case). One <c>git tag</c> spawn. Returns the
     /// raw tag name including the leading <c>v</c> (e.g. <c>v0.3.1</c>); callers
-    /// strip the prefix for display. Read-only; empty/failure yields null.
+    /// strip the prefix for display. Returns false if the tag lookup fails.
     /// </summary>
-    public string? GetLatestVersionTag(string repoRoot)
-    {
-        TryGetLatestVersionTag(repoRoot, out var tag);
-        return tag;
-    }
-
     internal bool TryGetLatestVersionTag(string repoRoot, out string? tag)
     {
         tag = null;
@@ -10491,28 +10412,8 @@ public partial class GitService : IApiBudgetedCache
     /// to this target?" by set-membership without any per-task git spawn. Scope is
     /// expressed as git pathspecs: <paramref name="includePrefixes"/> (empty =
     /// whole tree) and <paramref name="excludePrefixes"/> (git <c>:(exclude)</c>
-    /// magic). Ref and path arguments are validated so a crafted value yields an
-    /// empty list rather than a smuggled flag. Read-only; one spawn.
+    /// magic). Returns false if validation or the Git query fails.
     /// </summary>
-    public List<GitCommitInfo> GetMainlineCommitsForScope(
-        string repoRoot,
-        string branch,
-        IReadOnlyList<string> includePrefixes,
-        IReadOnlyList<string> excludePrefixes,
-        string? sinceRef = null,
-        string? sinceDateIso = null)
-    {
-        TryGetMainlineCommitsForScope(
-            repoRoot,
-            branch,
-            includePrefixes,
-            excludePrefixes,
-            out var commits,
-            sinceRef,
-            sinceDateIso);
-        return commits;
-    }
-
     internal bool TryGetMainlineCommitsForScope(
         string repoRoot,
         string branch,

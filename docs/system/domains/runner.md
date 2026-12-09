@@ -133,6 +133,36 @@ evidence in a relocated store. Live copies can exceed the target. Host filesyste
 telemetry reports the measured total as `ownedBytes["preparation copies"]`. A disk
 hold names free space and the preparation footprint in the card and Operations.
 
+## Coding repository preparation and host holds
+
+A coding runner checks a retained checkout for Git merge, cherry-pick or
+rebase state and unmerged index entries before resuming it. If HEAD is the
+previous attempt's recorded starting commit and Git can abort the operation
+cleanly, the runner logs `worktree-retained-operation-aborted`. Otherwise it
+keeps the checkout, index and Git operation state under
+`<project-cache>/.retained-worktrees/<task-key>/<id>` and records its location
+in `worktree-retained-moved-aside`. The replacement uses the claim's pinned
+continuation base when the claim supplies one. A resumed checkout whose
+repository preparation fails is also moved aside. The runner logs
+`worktree-retained-preparation-retry` and runs preparation once on its replacement.
+
+The legacy and standalone coding claim endpoints apply the same host hold.
+A fenced release with outcome `runner-environment-preparation-failed` and detail
+beginning with `Repository preparation failed` returns the card to Ready.
+A legacy `EnvironmentFailure` completion with the same reason also counts.
+The first failure delays new claims from that host for one minute and the
+second delays them for five minutes. The third failure starts a hold on
+that host and adds one `coding_preparation_held` entry to the card timeline.
+Other eligible hosts can claim the card throughout. An operator lane move, a
+new continuation round or a changed continuation base clears the hold for
+the next pickup. The server keeps this state across restarts. Existing cards
+without a record start with the full budget.
+
+Standalone host reports omit held work permits for that host. Attempting to
+accept an earlier permit during the hold returns HTTP 409 with code
+`coding-preparation-held`. Fenced release replay acknowledges the existing
+release without spending another retry.
+
 ## Clean context storage
 
 The coding daemon's startup and five-minute storage sweep inventories task
@@ -2451,6 +2481,12 @@ unreported claim expires with its lease and is queued again.
   `ProviderUnauthorized` drains only that provider's capability on the
   reporting host immediately; `GET /api/v1/management/remote-hosts` shows
   `healthState: draining` until a positive provider-auth probe clears it.
+  Claude's explicit pre-turn sign-in failure reports `ProviderSignInExpired`
+  and immediately publishes `signal: sign-in-expired` with
+  `healthOutcome: credential_invalid`. A managed Claude host that relies on
+  a native interactive file advertises `interactive-sign-in-unsupported`.
+  The provider-auth detail names the sign-in kind. The owner's credential
+  inventory projects these fresh signals into Needs you.
   Other providers and hosts remain claimable. The legacy process boundary records
   Bash's child wait status before it returns a conventional high exit code;
   CAR does not infer a signal from an exit number. A voluntary exit 137 remains
@@ -3179,6 +3215,17 @@ The watchdog emits the rate-limited `remote-ready-starvation` warning event and
 clears the acute signal when claim progress, the queue, or capacity recovers.
 A recorded `completion-pending` refusal is a block cause like host disk
 pressure: the card's `causes=` entry reads `completion-pending: <reason>`.
+A claim refusal that holds on the next poll (`linked-integration-conflict`,
+`host-capability-missing`, or `lease-acquire-refused` with `Held:`, see
+`RemoteClaimDurableRefusal`) marks a passed-over queue as soon as a live Runner
+has free slots and an unrefused routed Ready card has waited at least
+`RemoteQueueStarvationPolicy.ClaimableGrace` (2 minutes), without waiting for
+the age threshold (AGT-4815). Each refused card then carries `claimSkipped:
+true` and its `causes=` entry reads `skipped by the claim, <code>: <reason>`.
+The waiting card is returned with `waitsBehind` (the skipped card keys of its
+project), and its entry reads `claimable, not offered while the claim skips
+<keys>`. The snapshot lists the skipped keys in `claimSkippedTaskKeys`, and the
+warning line names them in `skippedTasks=`.
 
 `RemoteClaimDecisionLog` (AGT-4780) keeps the claim's decisions in memory for
 the operator: every refusal the claim records (also an unchanged one the
@@ -3364,6 +3411,49 @@ coding-capacity blocks behind `studio-op why`, and the starvation watchdog's
 `causes=` name the pending completion. An operator move of such a card to
 Ready is allowed. It appends a `ready_with_pending_completion` timeline event
 that names the attempt.
+
+A card whose linked integration conflict holds the claim (AGT-4815) is skipped
+before any lease is taken. The scan asks the same conflict claim decision the
+guarded acquire applies after its lease: a conflict owned by another card, a
+published conflict, and a conflict the card itself owns but that still waits
+for its fenced resolution (live earlier owner attempt, an approved publication
+candidate, or a recorded resolution the card's pin does not match) all record
+`linked-integration-conflict` with the hold reason and the scan continues with
+the next card. Before AGT-4815 the last case took a lease, released it at once,
+and recorded `lease-acquire-refused` (`Held: The linked integration conflict is
+waiting for its fenced resolution.`). That spent the claim's idempotency key, so
+every poll answered `Empty` and the cards behind it were never offered.
+`host-capability-missing` and an acquire the attempt authority holds also skip
+the card in the same scan. The refusal stays in the card's dispatch rejection
+and in `GET /api/operator/claim-decisions`; the Ready order is unchanged.
+
+When a saved base disagrees with a recorded resolution, the
+`linked-integration-conflict` reason includes both nine-character SHAs and
+the resolution ref. `studio-op why <card>` shows the reason through the
+coding-capacity dispatch block. On the next continue, steer or extend round
+that starts from a runner claim, a repair card still pinned to the original
+delivery uses its own recorded resolution by default, provided it owns the
+current conflict and there is no publication or approved candidate. Existing
+cards pick up this behavior when the next round is sent. An explicit
+`baseRef`, a review fix-round base, and a base that already matches the
+resolution keep their existing behavior. The timeline and the continue
+response identify the replacement base as `conflict-resolution` (AGT-4819).
+
+When the integration lane publishes a repair card's gated delivery that
+descends from the recorded resolution, it records the publication SHA and
+gate ID on the linked conflict. A merge carries the repair result by Git
+ancestry. A net-change commit identifies the exact repair result with its
+`Agent-Studio-Net-Change-Of` trailer. The recorded resolution remains the
+base for that conflict's history. If the published branch contains the
+original quarantined delivery, either by ancestry or through the source
+result of that net-change commit, and the delivery is still current, Studio
+moves the original card from Ready, Backlog or Escalated to Human Review and
+drops its pending recovery round. The lane change records the repair card,
+publication SHA and original delivery SHA.
+The original review verdict and the existing acceptance rules still apply. If
+the original card is still queued after publication, `linked-integration-conflict`
+names the publication and directs the operator to Human Review. Earlier
+deliveries are handled through the operator's usual lane move (AGT-4823).
 
 A pending completion is settled again in three ways (AGT-4790):
 

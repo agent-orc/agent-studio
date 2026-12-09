@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 using Xunit;
 
@@ -21,6 +22,8 @@ namespace AgentStudio.Tests;
 public sealed class DecisionDeskBatchTests : IDisposable
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan BatchCompletionDeadline = TimeSpan.FromMinutes(3);
+    private readonly SemaphoreSlim _claimGate = new(1, 1);
     private readonly string _watchPath = Path.Combine(Path.GetTempPath(), "atp-desk-batch-" + Guid.NewGuid().ToString("N"));
     private readonly string _repository = Path.Combine(Path.GetTempPath(), "atp-desk-batch-repo-" + Guid.NewGuid().ToString("N"));
 
@@ -32,6 +35,7 @@ public sealed class DecisionDeskBatchTests : IDisposable
 
     public void Dispose()
     {
+        _claimGate.Dispose();
         try { Directory.Delete(_watchPath, recursive: true); } catch { /* best-effort */ }
         try { Directory.Delete(_repository, recursive: true); } catch { /* best-effort */ }
     }
@@ -117,9 +121,21 @@ public sealed class DecisionDeskBatchTests : IDisposable
         Assert.NotEqual(submitted.Single(member => member.JobId == "epsilon").Revision,
             OperatorCoordinationStore.Revision(Path.GetDirectoryName(changed)!));
         // Test hosts do not start product workers; start the batch worker now.
-        await factory.Services.GetRequiredService<BatchMoveJobCoordinator>().StartAsync(CancellationToken.None);
+        var worker = factory.Services.GetRequiredService<BatchMoveJobCoordinator>();
+        var completion = worker.GetCompletion(accepted.Id);
+        await worker.StartAsync(CancellationToken.None);
+        try
+        {
+            await completion.WaitAsync(BatchCompletionDeadline);
+        }
+        finally
+        {
+            using var stopDeadline = new CancellationTokenSource(Deadline);
+            await worker.StopAsync(stopDeadline.Token);
+        }
 
-        var done = await WaitForTerminal(client, accepted.Id);
+        var done = (await client.GetFromJsonAsync<BatchMoveJobResponse>($"/api/tasks/batch-move/{accepted.Id}")
+            .WaitAsync(Deadline))!;
         Assert.Equal(BatchMoveJobStates.Completed, done.Status);
         Assert.Equal((5, 4, 1, 0), (done.Total, done.Succeeded, done.Skipped, done.Failed));
         var skipped = Assert.Single(done.Results, result => result.Status == BatchMoveItemStatuses.Skipped);
@@ -184,6 +200,22 @@ public sealed class DecisionDeskBatchTests : IDisposable
                 ["WatchPaths:0:RootPath"] = _watchPath,
                 ["TaskRepository"] = _repository,
             }));
+            builder.ConfigureServices(services =>
+            {
+                // This host has its own workspace and runs no other lease writers.
+                // Keep the real executor without waiting behind unrelated test hosts.
+                services.RemoveAll<IBatchMoveItemExecutor>();
+                services.AddSingleton<IBatchMoveItemExecutor>(provider => new BatchMoveItemExecutor(
+                    provider.GetRequiredService<TaskTransitionService>(),
+                    provider.GetRequiredService<TaskScannerService>(),
+                    provider.GetRequiredService<RunLeaseService>(),
+                    provider.GetRequiredService<AttemptAuthorityService>(),
+                    provider.GetRequiredService<TimelineLog>(),
+                    provider.GetRequiredService<BatchIsolationGuard>())
+                {
+                    ClaimGate = _claimGate,
+                });
+            });
         });
 
     private static HttpClient Client(WebApplicationFactory<Program> factory)
@@ -208,18 +240,6 @@ public sealed class DecisionDeskBatchTests : IDisposable
         using var response = await client.SendAsync(message).WaitAsync(Deadline);
         Assert.Equal(expected, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<BatchMoveJobResponse>())!;
-    }
-
-    private static async Task<BatchMoveJobResponse> WaitForTerminal(HttpClient client, string id)
-    {
-        var elapsed = System.Diagnostics.Stopwatch.StartNew();
-        while (true)
-        {
-            var job = await client.GetFromJsonAsync<BatchMoveJobResponse>($"/api/tasks/batch-move/{id}");
-            if (job is not null && BatchMoveJobStates.IsTerminal(job.Status)) return job;
-            if (elapsed.Elapsed > Deadline) throw new TimeoutException($"Batch {id} did not finish: {job?.Status}.");
-            await Task.Delay(25);
-        }
     }
 
     private void WriteCard(string state, string slug)

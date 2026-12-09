@@ -16,7 +16,9 @@ public sealed record BackupManifest(
     string? SecretKeyId,
     IReadOnlyList<BackupManifestSource> Sources,
     IReadOnlyList<BackupCheckout> Checkouts,
-    IReadOnlyList<string> NotIncluded);
+    IReadOnlyList<string> NotIncluded,
+    DateTimeOffset? BackupKeyEscrowConfirmedAt = null,
+    DateTimeOffset? SecretKeyEscrowConfirmedAt = null);
 
 public sealed record BackupManifestSource(string Name, string Path, bool Projects, bool Present);
 

@@ -94,9 +94,10 @@ function cardPath(card, rest = '') {
  * renews the card's attention lease and sends the revision it returned, so a
  * stale write is refused with 412 and an Owner action always wins.
  */
-export async function cardWrite(ctx, card, project, method, rest, body) {
+export async function cardWrite(ctx, card, project, method, rest, body, beforeWrite) {
   const query = { project };
   const attention = await ctx.client.request('POST', cardPath(card, '/attention'), { query });
+  await beforeWrite?.();
   return ctx.client.request(method, cardPath(card, rest), { query, body, headers: { 'If-Match': attention.revision } });
 }
 
@@ -527,20 +528,6 @@ export const COMMANDS = {
           `Short-step reserve: ${data.shortStepReservePoints} percentage points`,
           (data.cases ?? []).map(item => `${item.scenario} ${item.workClass}: ${item.selection.outcome} ${item.selection.route.cliType}/${item.selection.route.model}`),
           (data.missingEquivalence ?? []).map(item => `Missing equivalence: ${item.stepId ?? item.consumer} ${item.preferred.cliType}/${item.preferred.model}/${item.preferred.thinkingLevel ?? 'default'}`)) };
-    },
-  },
-
-  'routing set-step': {
-    summary: 'Preview a scoped route change for one future review step; routing apply runs it.',
-    spec: { step: 'string', cli: 'string', model: 'string', thinking: 'string', pinMode: 'string',
-      pipelineType: 'string', project: 'string', host: 'string' },
-    async run(ctx, positionals, options) {
-      if (positionals.length) throw usage('unexpected-argument', 'routing set-step takes options only.');
-      return previewRoute(ctx, required(options, 'project'), {
-        kind: 'review-step', target: required(options, 'step'), pipelineType: options.pipelineType ?? 'task',
-        cli: required(options, 'cli'), model: options.model, thinking: options.thinking,
-        pin: options.pinMode ?? 'preference', host: required(options, 'host'),
-      });
     },
   },
 

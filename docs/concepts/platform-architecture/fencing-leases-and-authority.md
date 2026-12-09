@@ -57,7 +57,7 @@ Identity of a holder is a tuple, not a single id. The enforced fields are
 `ExecutorId`, `LeaseId`, `Fence`, `AuthorityEpoch` and `AttemptId`. `HostId`,
 `ProcessId` and `BackendName` are carried for diagnosis and restart
 re-adoption but are not checked on ordinary writes
-(`backend/Shared/Lease/RunLeaseWireModels.cs`). A process id is explicitly not
+(`contracts/TaskServer.Contracts/RunLeaseWireModels.cs`). A process id is explicitly not
 a takeover criterion.
 
 ## Vocabulary
@@ -105,7 +105,7 @@ permitted to write.
 |---|---|---|---|---|
 | Run and review attempts (backend) | 2 min | 30 s | 10 min | `backend/Features/Runner/AttemptAuthorityService.cs` |
 | Task Server leases (SQLite plane) | requested, clamped | 30 s | 900 s | `task-server/TaskServerOptions.cs` |
-| Integration lease | 10 min | 30 s | 45 min | `backend/Features/Runner/IntegrationLeaseService.cs` |
+| Integration lease | 10 min | 30 s | 45 min | `backend/Features/RunnerProtocol/IntegrationLeaseService.cs` |
 | Runner request and heartbeat cadence | requests 900 s, beats every 30 s, interval floor 5 s | | | `runner/RunnerOptions.cs`, `runner/LeaseHeartbeat.cs` |
 
 Routes are asymmetric by history and worth knowing exactly:
@@ -115,6 +115,21 @@ Routes are asymmetric by history and worth knowing exactly:
 | Run lease | `POST /api/runner/lease/acquire` | `POST /api/runner/lease/renew` | `POST /api/runner/lease/release` | `GET /api/runner/lease/{taskKey}` |
 | Integration lease | `.../integration-lease/acquire` | `.../integration-lease/heartbeat` | `.../integration-lease/release` | `.../{projectName}/{integrationBranch}` |
 | Attempts | `POST /api/attempts/reviews/{id}/claim` | `.../renew` | settle via `.../settle`; a pending run completion via `POST /api/attempts/runs/{id}/recover-completion` | `GET /api/attempts/tasks/{taskKey}`, `GET /api/attempts/pending-completions` |
+
+Monolith runners can send an optional `inventory` on
+`POST /api/runner/claim` and `POST /api/runner/lease/renew`. It contains
+`observedAt` and a list of `processes`, with optional `reports` and
+`acknowledgedActionIds`. A new lease stores the inventory from the claim. An
+accepted renewal with an inventory replaces that lease's snapshot alongside the
+heartbeat. Omitted or null inventories and idempotent replays preserve the
+stored snapshot. Polls without a new lease leave lease inventory alone. The
+monolith stores the snapshot for future reconciliation and replies with the
+existing lease response.
+
+Claim `telemetry` can include `placement`, `networkReceiveBytesPerSecond`, and
+`networkTransmitBytesPerSecond`. The monolith keeps these optional values in
+host telemetry when received and exposes them in telemetry history. Historic
+buckets keep the latest placement and average the reported network rates.
 
 Revoked attempt references are recorded through
 `POST /api/runner/lease/{attemptId}/revoked-reference` on the legacy backend
@@ -141,7 +156,7 @@ The legacy timeline records `run_attempt_revoked` and
 `older_brief_delivery_offered` for those boundaries. Task Server schema 30
 stores the brief version on each run and the pending older-brief offer.
 
-Registered in `backend/Features/Tasks/LeaseEndpoints.cs`,
+Registered in `backend/Features/RunnerProtocol/LeaseEndpoints.cs`,
 `IntegrationLeaseEndpoints.cs` and `AttemptAuthorityEndpoints.cs`. There is no
 standalone steal or force-acquire route. An operator lane move with explicit
 `runIntent: revoke` uses the task move route to revoke its live coding attempt.
@@ -232,11 +247,11 @@ order is load-bearing, because it decides which rejection an operator sees.
 The rejection vocabulary is the `AttemptWriteStatus` enum
 (`backend/Shared/Attempts/AttemptAuthorityModels.cs`) and the check order is
 implemented in `ValidateRunWriteLocked`. HTTP mapping lives in
-`backend/Features/Tasks/AttemptAuthorityEndpoints.cs`.
+`backend/Features/RunnerProtocol/AttemptAuthorityEndpoints.cs`.
 
 Note the legacy lease facade returns HTTP 200 with `Granted = false` and an
 outcome string (`StaleToken`, `Expired`, `NotHeld`) rather than 409
-(`backend/Features/Runner/RunLeaseService.cs`). Callers must inspect the body,
+(`backend/Features/RunnerProtocol/RunLeaseService.cs`). Callers must inspect the body,
 not only the status code.
 
 Serialization has three layers:
@@ -347,7 +362,7 @@ general sandbox.
   ([agent-fencing.html](../../operations/haertung-verteilte-ausfuehrung/agent-fencing.html)).
 - **Log ingestion deliberately bypasses fencing** when the runner omits the
   write reference, because a diagnostic log line needs no authority
-  (`backend/Features/Diagnostics/LogIngestionEndpoints.cs`). Artifact ingestion
+  (`backend/Features/RunnerProtocol/LogIngestionEndpoints.cs`). Artifact ingestion
   does not bypass it.
 - **The runner token is not a security boundary.** It is a precursor, the
   split-brain guard is the fence, not the credential
@@ -376,7 +391,7 @@ Open, and honest about it:
   by discipline rather than by shared code. See
   [task-server topology](task-server-topology.md).
 - **The integration lease is in-memory only.** Its fences reset to zero on
-  process restart (`backend/Features/Runner/IntegrationLeaseService.cs`), so it
+  process restart (`backend/Features/RunnerProtocol/IntegrationLeaseService.cs`), so it
   does not survive the failure class the run lease was hardened against.
 - **`LaneMutexRegistry` fails open.** After a 30 second timeout it logs a
   warning and proceeds without exclusion. The comment correctly calls a timeout
@@ -384,7 +399,7 @@ Open, and honest about it:
 - **Fencing checks are skipped for unauthenticated callers.** Both
   `RunnerMatches` and `RunnerLeaseAuthorization.IsCurrent` return true when no
   runner principal is present
-  (`backend/Features/Security/RunnerLeaseAuthorization.cs`).
+  (`backend/Features/RunnerProtocol/RunnerLeaseAuthorization.cs`).
 - **No dead-letter or backoff for outbox delivery.** Retry is an unbounded
   5 second flush loop; only daemon startup has bounded linear backoff capped at
   60 seconds.

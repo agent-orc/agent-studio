@@ -36,6 +36,10 @@ npm --prefix frontend run build
 bash scripts/release/release-scripts.test.sh
 ```
 
+The `lint:ci` command runs frontend lint, repository lint, and the studio-op
+tools contract. For focused lint, run `npm --prefix frontend run lint` for the
+frontend or `node scripts/lint-repository.mjs` for the repository scripts.
+
 Frontend behavior changes also require relevant Playwright coverage. See
 [frontend/e2e/README.md](frontend/e2e/README.md) for the test setup and
 evidence conventions.

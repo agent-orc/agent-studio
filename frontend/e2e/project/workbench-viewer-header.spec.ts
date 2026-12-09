@@ -5,6 +5,24 @@ import { resolve } from 'node:path';
 import { connectStudio, edges, expectKeyboardRing, tapEdge, targetBox } from '../helpers/touch-target';
 import { setTheme } from '../helpers/theme';
 
+// The document fields the backend's lifecycle map serves for a Plan in
+// Proposed whose cards suggest In delivery (AGT-4766).
+const DOCUMENT_STATE = {
+  kind: 'plan', kindLabel: 'Plan',
+  state: 'proposed', stateLabel: 'Proposed', column: 'proposed', columnLabel: 'Proposed',
+  derivedState: 'in-delivery', derivedStateLabel: 'In delivery', derivedColumn: 'in-delivery',
+  derivedReason: 'Cards: 0 of 3 done', stateCheck: true,
+  owner: 'product-manager', ownerTitle: 'Product manager',
+  contributors: ['quality-lead'], contributorTitles: ['Quality lead'],
+};
+const PLAN_STATES = [
+  { state: 'draft', label: 'Draft', column: 'draft', columnLabel: 'Draft' },
+  { state: 'proposed', label: 'Proposed', column: 'proposed', columnLabel: 'Proposed' },
+  { state: 'in-delivery', label: 'In delivery', column: 'in-delivery', columnLabel: 'In delivery' },
+  { state: 'current', label: 'Current', column: 'current', columnLabel: 'Current' },
+  { state: 'archived', label: 'Archived', column: 'archived', columnLabel: 'Archived' },
+];
+
 const PROJECT = 'Viewer Header Evidence';
 const WORKBENCH_ID = 'compact-viewer-header';
 const WORKBENCH_KEY = 'VHE-W4';
@@ -275,6 +293,9 @@ async function installMocks(
     }),
   );
   await page.route('**/api/crash-recovery/pending**', (route) => json(route, { pending: [] }));
+  await page.route('**/api/product-state**', (route) =>
+    json(route, { documents: [], cards: [], paths: [], environments: [], releases: [] }),
+  );
   await page.route('**/api/tasks/archive**', (route) =>
     json(route, {
       items: [],
@@ -365,6 +386,7 @@ async function installMocks(
             openDecisionCount: 3,
             review: reviewMetadata(),
             reviewDue: false,
+            ...DOCUMENT_STATE,
           },
         },
       ],
@@ -392,6 +414,7 @@ async function installMocks(
             relatedTaskKeys: ['VHE-12', 'VHE-13'],
             review: reviewMetadata(),
             reviewDue: false,
+            ...DOCUMENT_STATE,
           },
         ],
       }),
@@ -424,7 +447,9 @@ async function installMocks(
           relatedTaskKeys: ['VHE-12', 'VHE-13'],
           review: reviewMetadata(),
           reviewDue: false,
+          ...DOCUMENT_STATE,
         },
+        states: PLAN_STATES,
         html: dossier.html,
         branch: 'task/compact-viewer-header',
         revision: '1234567890abcdef',
@@ -629,6 +654,12 @@ test('overview entry settles without a persistent loading surface', async ({
 
   await expect(page.getByTestId(`workbench-overview-item-${PROJECT}-${WORKBENCH_ID}`))
     .toBeVisible({ timeout: 30_000 });
+  // AGT-4766: the list shows the kind, the English state label, check and the owner.
+  await expect(page.getByTestId(`workbench-overview-kind-${PROJECT}-${WORKBENCH_ID}`)).toHaveText('Plan');
+  await expect(page.getByTestId(`workbench-overview-status-${PROJECT}-${WORKBENCH_ID}`)).toContainText('Proposed');
+  await expect(page.getByTestId(`workbench-overview-check-${PROJECT}-${WORKBENCH_ID}`)).toContainText('check');
+  await expect(page.getByTestId(`workbench-overview-owner-${PROJECT}-${WORKBENCH_ID}`))
+    .toHaveText('Owner: Product manager');
   await page.getByTestId(`workbench-overview-full-${PROJECT}-${WORKBENCH_ID}`).click();
   await expectViewerSettled(page);
   await setTheme(page, 'light');
@@ -648,10 +679,10 @@ test('direct dossier route settles without a persistent loading surface', async 
   await page.addStyleTag({
     content: '[data-testid="offline-banner"] { display: none !important; }',
   });
-  await expect(page).toHaveURL(
-    /#\/projects\/viewer-header-evidence\/workbenches\/compact-viewer-header(?:&|$)/,
-  );
   await expectViewerSettled(page);
+  await expect(page).toHaveURL(
+    /#\/projects\/(?:project-)?viewer-header-evidence\/workbenches\/compact-viewer-header(?:&|$)/i,
+  );
   await setTheme(page, 'dark');
   await page.screenshot({
     path: evidencePath(testInfo, 'dossier-direct-entry-settled-dark--mocked.png'),
@@ -690,6 +721,79 @@ test('unreadable dossier replaces loading feedback with the backend reason', asy
   }
 });
 
+test('the document state menu moves the state with a reason and shows the recent history', async ({
+  page,
+}, testInfo) => {
+  await installMocks(page);
+  await seedWorkbench(page);
+  const moves: unknown[] = [];
+  await page.route(
+    `**/api/projects/${encodeURIComponent(PROJECT)}/workbenches/${WORKBENCH_ID}/state`,
+    async (route) => {
+      moves.push(route.request().postDataJSON());
+      // The next document read returns the moved state and its history line.
+      await page.route(
+        `**/api/projects/${encodeURIComponent(PROJECT)}/workbenches/${WORKBENCH_ID}`,
+        (read) => json(read, {
+          workbench: {
+            id: WORKBENCH_ID, key: WORKBENCH_KEY, title: 'Compact viewer header', summary: 'Moved.',
+            status: 'decided', phase: 'decision-ready', updatedAtUtc: '2026-08-10T10:00:00Z',
+            entryPath: 'docs/operations/compact-viewer-header/index.html', valid: true, error: null,
+            sourceTaskKeys: [], relatedTaskKeys: ['VHE-12', 'VHE-13'], review: reviewMetadata(), reviewDue: false,
+            ...DOCUMENT_STATE,
+            state: 'in-delivery', stateLabel: 'In delivery', column: 'in-delivery', columnLabel: 'In delivery',
+            stateCheck: false,
+            lifecycleHistory: [{
+              state: 'in-delivery', editedBy: 'Operator', editedAtUtc: '2026-08-10T10:00:00Z',
+              note: 'Decision taken; cards are running.',
+            }],
+          },
+          states: PLAN_STATES,
+          html: '<h1>Compact viewer header</h1>',
+          branch: 'task/compact-viewer-header', revision: '1234567890abcdef',
+          workingTreeModified: false, fingerprint: 'a'.repeat(64),
+        }),
+      );
+      return json(route, {
+        success: true, errorCode: null, error: null, workbenchId: WORKBENCH_ID, kind: 'plan',
+        state: 'in-delivery', status: 'decided', owner: 'product-manager', contributors: ['quality-lead'],
+        revision: 'abc1234', idempotent: false,
+      });
+    },
+  );
+  await page.goto('/');
+  await page.addStyleTag({
+    content: '[data-testid="offline-banner"] { display: none !important; }',
+  });
+
+  const state = page.getByTestId('workbench-viewer-state');
+  await expect(state).toHaveText('Proposed', { timeout: 30_000 });
+  await expect(page.getByTestId('workbench-viewer-check')).toBeVisible();
+  await state.click();
+  const form = page.getByTestId('workbench-state-form');
+  await expect(form).toBeVisible();
+  await expect(form.locator('input[type="radio"]')).toHaveCount(5);
+  await form.getByTestId('workbench-state-option-in-delivery').check();
+  const save = form.getByTestId('workbench-state-save');
+  await expect(save).toBeDisabled();
+  await form.getByTestId('workbench-state-reason').fill('Decision taken; cards are running.');
+  await expect(save).toBeEnabled();
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.screenshot({ path: evidencePath(testInfo, `document-state-menu-${theme}--mocked.png`) });
+  }
+  await save.click();
+
+  await expect(form).toHaveCount(0);
+  expect(moves).toEqual([{ state: 'in-delivery', reason: 'Decision taken; cards are running.', actor: 'Operator' }]);
+  await expect(state).toHaveText('In delivery');
+  await expect(page.getByTestId('workbench-viewer-check')).toHaveCount(0);
+  await state.click();
+  await expect(page.getByTestId('workbench-state-history')).toContainText('Decision taken; cards are running.');
+  await setTheme(page, 'light');
+  await page.screenshot({ path: evidencePath(testInfo, 'document-state-history-light--mocked.png') });
+});
+
 test('compact viewer head centers controls and exposes honest live status with offline fallback', async ({
   page,
 }, testInfo) => {
@@ -705,9 +809,12 @@ test('compact viewer head centers controls and exposes honest live status with o
   await expect(header).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('workbench-viewer-key')).toContainText(WORKBENCH_KEY);
   await expect(page.getByTestId('workbench-viewer-open-decisions')).toContainText('3 open');
-  await expect(page.getByTestId('workbench-viewer-implementation-status')).toHaveText(
-    'In implementation',
-  );
+  // The backend's derived state replaces the client-side implementation chip (AGT-4766).
+  await expect(page.getByTestId('workbench-viewer-implementation-status')).toHaveCount(0);
+  await expect(page.getByTestId('workbench-viewer-kind')).toHaveText('Plan');
+  await expect(page.getByTestId('workbench-viewer-state')).toHaveText('Proposed');
+  await expect(page.getByTestId('workbench-viewer-check')).toContainText('check');
+  await expect(page.getByTestId('workbench-viewer-owner')).toHaveText('Owner: Product manager');
   await expect(page.getByTestId(/^workbench-viewer-task-VHE-(11|12|13)$/)).toHaveCount(3);
   await expect(page.getByTestId('workbench-viewer-refresh')).toHaveCount(0);
   await expect(page.getByTestId('workbench-viewer-stale-as-of')).toContainText(

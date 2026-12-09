@@ -8,7 +8,7 @@ using Xunit;
 
 namespace AgentRunner.Tests;
 
-public sealed class RemoteReviewWorkspaceTests : IDisposable
+public sealed partial class RemoteReviewWorkspaceTests : IDisposable
 {
     [Fact]
     public async Task Verify_definition_message_example_reaches_review_verdict_without_parsed_summary()
@@ -1152,7 +1152,7 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
             [ "$1" = exec ] || exit 64
             case " $* " in *" --sandbox read-only "*) ;; *) exit 64 ;; esac
             printf '%s\n' '{"type":"item.completed","item":{"type":"command_execution","command":"cat README.md","exit_code":1,"aggregated_output":"{{{failure}}}"}}'
-            printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"[[ASPECT_VERDICT: status=approve; summary=Reviewed README.md; evidence_checked=README.md; missing=none]]"}}'
+            printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"[[ASPECT_VERDICT: status=pass; summary=Reviewed README.md; evidence_checked=README.md; missing=none]]"}}'
             """);
         File.SetUnixFileMode(fakeCodex, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var command = new ReviewCommandDto("aspect-code-quality", "code-quality", "codex", [],
@@ -1166,7 +1166,7 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         {
             var review = await workspace.ExecutePlanAsync(default);
             Assert.Equal("Pass", review.Outcome);
-            Assert.Equal("approve", Assert.Single(review.Verdicts).Status);
+            Assert.Equal("pass", Assert.Single(review.Verdicts).Status);
             return;
         }
 
@@ -1231,48 +1231,6 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
             Assert.Equal("Reviewed by gpt-6.2-sol", verdict.NonBlockingReview.Summary);
             Assert.Equal("product.txt", verdict.NonBlockingReview.EvidenceChecked);
         }
-    }
-
-    [Fact]
-    public async Task Malformed_marker_in_an_aspect_reply_still_judges_the_aspect()
-    {
-        if (OperatingSystem.IsWindows()) return;
-        var sha = await SeedOriginAsync();
-        var fakeCodex = Path.Combine(_root, "fake-codex-malformed.sh");
-        await File.WriteAllTextAsync(fakeCodex, """
-            #!/bin/sh
-            printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"[[ASPECT_VERDICT: status=concerns; summary=needs work; summary=again; evidence_checked=README.md; missing=none]]"}}'
-            printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":21,"output_tokens":8,"cached_input_tokens":5}}'
-            """);
-        File.SetUnixFileMode(
-            fakeCodex,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var command = new ReviewCommandDto(
-            "aspect-code-quality",
-            "code-quality",
-            "codex",
-            [],
-            TimeoutSeconds: 30,
-            ExecutionKind: ReviewCommandKinds.AgentAspect,
-            Prompt: "Inspect the exact result and return the required aspect sentinel.",
-            CliType: CliSelection.CodexCli,
-            Model: "gpt-5.4-mini",
-            ThinkingLevel: "high");
-        var (workspace, _) = Workspace(
-            "attempt-agent-malformed",
-            sha,
-            [command],
-            24130,
-            integrationRef: "refs/heads/main",
-            codexCliBin: fakeCodex, deliveryRange: new(sha));
-
-        await workspace.PrepareAsync(null!, default);
-        var evidence = await workspace.ExecutePlanAsync(default);
-
-        var verdict = Assert.Single(evidence.Verdicts);
-        Assert.Equal("concerns", verdict.Status);
-        Assert.Equal("RemoteAspectVerdict; malformed: duplicate-key", verdict.Classification);
-        Assert.Equal("needs work Detail: summary=again", verdict.Summary);
     }
 
     // Serial aspects (parallelism 1): the run stops right after the second
@@ -2314,16 +2272,23 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         var seed = Path.Combine(_root, "seed");
         await GitAsync(seed, "checkout", "main");
         Directory.CreateDirectory(Path.Combine(seed, "scripts"));
-        await File.WriteAllTextAsync(Path.Combine(seed, "scripts", "check-release-build.sh"),
-            "#!/bin/sh\nprintf 'plan script ran\\n'\n");
-        await GitAsync(seed, "add", "scripts/check-release-build.sh");
+        const string script = "scripts/lint-repository.mjs";
+        await File.WriteAllTextAsync(Path.Combine(seed, script), "console.log('plan script ran');\n");
+        await GitAsync(seed, "add", script);
         await GitAsync(seed, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
             "commit", "-m", "add target review script");
         await GitAsync(seed, "push", "origin", "main");
         var planSha = (await GitAsync(seed, "rev-parse", "HEAD")).StdOut.Trim();
-        var command = new ReviewCommandDto("verify-2", "build-tests", PosixShell.RequirePath(),
-            ["-lc", "bash scripts/check-release-build.sh"]);
-        var (workspace, _) = Workspace("plan-skew", deliverySha, [command], 26441,
+        const string testClass = "Example.RequiredTests";
+        const string filter = "FullyQualifiedName~" + testClass + ".";
+        var commands = new ReviewCommandDto[]
+        {
+            new("verify-1", "build-tests", "sh", ["-lc", "printf 'build ran\\n'"]),
+            new("verify-2", "lint", "sh", ["-lc", $"node {script}"]),
+            new("verify-required", "build-tests", "sh", ["-lc", $"dotnet test --no-build --filter \"{filter}\""],
+                RequiredTests: new(filter, [testClass])),
+        };
+        var (workspace, subject) = Workspace("plan-skew", deliverySha, commands, 26441,
             resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main",
             planCommitSha: planSha);
         await workspace.PrepareAsync(null!, default);
@@ -2331,9 +2296,19 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         var evidence = await workspace.ExecutePlanAsync(default);
 
         Assert.Equal(ReviewOutcomeKinds.DeliveryPredatesReviewPlan, evidence.Outcome);
-        Assert.Contains("scripts/check-release-build.sh", evidence.Summary, StringComparison.Ordinal);
+        Assert.Contains(script, evidence.Summary, StringComparison.Ordinal);
         Assert.Empty(evidence.Commands);
         Assert.False(evidence.Workspace.DirtyAfter);
+
+        var report = Report(evidence, workspace) with { Summary = evidence.Summary };
+        var settled = ReviewMeasurementPolicy.NormalizeReport(report, subject.Plan);
+        Assert.Same(report, settled);
+        var oldSettlement = ReviewMeasurementPolicy.NormalizeReport(report, subject.Plan, replayInfrastructureOutcome: true);
+        Assert.Equal(ReviewOutcomeKinds.ReviewInfra, oldSettlement.Outcome);
+        Assert.Equal(ReviewRequiredTestPolicy.Incomplete, oldSettlement.FailureClassification);
+        Assert.Equal("verify-required: The planned command needs one candidate result.", oldSettlement.Summary);
+        Assert.Equal(ReviewOutcomeKinds.ReviewInfra,
+            ReviewMeasurementPolicy.NormalizeReport(report with { Summary = null }, subject.Plan).Outcome);
     }
 
     [Fact]

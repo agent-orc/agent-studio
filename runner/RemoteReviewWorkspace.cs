@@ -4375,9 +4375,10 @@ public sealed partial class RemoteReviewWorkspace
         IReadOnlyList<string>? sparsePaths, CancellationToken ct)
     {
         var credential = RepositoryCredential();
-        var keyPath = RunnerFirstRunGitCredentials.Key(_options.StateDir, repositoryUrl);
+        var keyPath = _options.EnrolledRepositoryIdentity || _options.Role == "gate" ? null
+            : RunnerFirstRunGitCredentials.Key(_options.StateDir, repositoryUrl);
         var cloneUrl = keyPath is null || repositoryUrl.StartsWith("git@github.com:", StringComparison.Ordinal)
-            ? repositoryUrl
+            ? RepositoryCredentialRouting.RepositoryUrl(repositoryUrl, _options.EnrolledRepositoryIdentity)
             : "git@github.com:" + new Uri(repositoryUrl).AbsolutePath.TrimStart('/');
         var resultRef = string.IsNullOrWhiteSpace(_subject.ResultRef)
             ? _subject.ExpectedResultSha
@@ -4414,9 +4415,9 @@ public sealed partial class RemoteReviewWorkspace
             throw new ReviewInfrastructureException(
                 "SnapshotUnavailable",
                 $"Repository fetch failed: the review host has no read access to '{repositoryUrl}'. "
-                + "A private repository needs repository visibility 'private' on its project and either "
-                + "the GitHub App installed on it (Settings > GitHub) or a "
-                + $"scoped read credential in {ReviewRepositoryCredentials.FileVariable}: {exception.Message}");
+                + (_options.EnrolledRepositoryIdentity
+                    ? $"Bind the host to the project and check GitHub App coverage or supply a verified source bundle: {exception.Message}"
+                    : $"Check GitHub App coverage or the scoped read credential in {ReviewRepositoryCredentials.FileVariable}: {exception.Message}"));
         }
         var (bytes, ready) = source;
         _log($"review_source_ready subject={_subject.SubjectId} bytes={bytes} ready_ms={ready.TotalMilliseconds:F0}");
@@ -4433,12 +4434,14 @@ public sealed partial class RemoteReviewWorkspace
     /// </summary>
     private ReviewRepositoryCredential? RepositoryCredential()
     {
-        if (string.IsNullOrWhiteSpace(_subject.RepositoryUrl)) return null;
+        if (_options.Role == "gate" || string.IsNullOrWhiteSpace(_subject.RepositoryUrl)) return null;
         try
         {
-            if (RunnerFirstRunGitCredentials.Token(_options.StateDir, _subject.RepositoryUrl) is { } firstRun)
+            if (!_options.EnrolledRepositoryIdentity
+                && RunnerFirstRunGitCredentials.Token(_options.StateDir, _subject.RepositoryUrl) is { } firstRun)
                 return firstRun;
-            return ReviewRepositoryCredentials.LoadForHost(_options.StateDir, _options.ReviewGitCredentialsFile)
+            return ReviewRepositoryCredentials.LoadForHost(_options.StateDir, _options.ReviewGitCredentialsFile,
+                    _options.EnrolledRepositoryIdentity)
                 .Find(_subject.RepositoryUrl);
         }
         catch (Exception exception) when (exception is ArgumentException or IOException
@@ -4454,7 +4457,12 @@ public sealed partial class RemoteReviewWorkspace
     private IReadOnlyDictionary<string, string?> GitTransportEnvironment()
     {
         var environment = new Dictionary<string, string?>(ProcessEnvironment(), StringComparer.Ordinal);
-        if (string.IsNullOrWhiteSpace(_subject.RepositoryUrl)
+        if (_options.EnrolledRepositoryIdentity)
+        {
+            RepositoryCredentialRouting.ApplyScoped(environment, config: null);
+            return environment;
+        }
+        if (_options.Role == "gate" || string.IsNullOrWhiteSpace(_subject.RepositoryUrl)
             || RunnerFirstRunGitCredentials.Key(_options.StateDir, _subject.RepositoryUrl) is not { } keyPath)
             return environment;
         var quotedKey = keyPath.Replace("'", "'\\''", StringComparison.Ordinal);
@@ -4575,13 +4583,14 @@ public sealed partial class RemoteReviewWorkspace
                 ["GIT_CONFIG_GLOBAL"] = NullDevice,
             };
             var init = await ProcessRunner.RunAsync(
-                "git", ["init", "--bare", "--quiet", "--template=", side], AttemptRoot,
+                "git", ["init", "--bare", "--quiet", "--template=",
+                    _subject.ExpectedResultSha.Length == 64 ? "--object-format=sha256" : "--object-format=sha1", side], AttemptRoot,
                 environment: initEnvironment, clearEnvironment: true, ct: ct);
             if (!init.Success) return init;
             var fetched = await ProcessRunner.RunAsync(
                 "git",
                 CredentialedGitArguments(
-                    credential, "fetch", "--no-tags", credential.CloneUrl, $"+{reference}:refs/agent-review/fetched"),
+                    credential, "fetch", "--no-tags", "--no-recurse-submodules", credential.CloneUrl, $"+{reference}:refs/agent-review/fetched"),
                 side,
                 environment: CredentialedGitEnvironment(credential),
                 clearEnvironment: true,
@@ -4697,56 +4706,6 @@ public sealed partial class RemoteReviewWorkspace
             // suite on a state nobody verified (AGT-2839).
             _baselineSha,
             _reviewedIntegrationTipSha);
-
-    private static ReviewVerdictDto ParseVerdict(ReviewCommandDto command, ProcessResult result)
-        // AGT-3016: command steps are judged by exit status; verdict markers
-        // come only from aspect replies. A test log can quote a literal
-        // [[ASPECT_VERDICT: ...]] sentinel, so command output never reaches
-        // the marker parser.
-        => ReviewCommandKinds.IsAgent(command.ExecutionKind)
-            ? ParseAspectReplyVerdict(command, result)
-            : ReviewCommandVerdictPolicy.FromExitCode(command.Aspect, command.StepId, result.ExitCode);
-
-    private static ReviewVerdictDto ParseAspectReplyVerdict(ReviewCommandDto command, ProcessResult result)
-    {
-        var marker = AspectVerdictMarkerParser.ParseLast(result.StdOut);
-        if (marker is not null)
-        {
-            var status = string.IsNullOrWhiteSpace(marker.Status)
-                ? result.Success ? "pass" : "block"
-                : marker.Status;
-            var summary = marker.Summary;
-            if (string.IsNullOrWhiteSpace(summary)
-                && !(CodeQualityReviewPolicy.IsCodeQuality(command.Aspect)
-                    && CodeQualityReviewPolicy.UsesProtocol(command.Prompt)))
-                summary = $"Remote aspect '{command.Aspect}' returned {status}.";
-            if (!string.IsNullOrWhiteSpace(marker.Detail))
-                summary += $" Detail: {marker.Detail}";
-            return ReviewFindingIdentity.ReadReply(new ReviewVerdictDto(
-                command.Aspect,
-                status,
-                AspectVerdictMarkerParser.ClassificationWithMalformed(
-                    marker,
-                    ReviewCommandVerdictPolicy.AspectMarkerClassification),
-                summary,
-                marker.EvidenceChecked,
-                marker.Missing)
-            {
-                UsesDossierCheckout = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase),
-                PreviousEvidenceChecked = marker.PreviousEvidenceChecked,
-                PreviousRecheck = marker.PreviousRecheck,
-            }, result.StdOut);
-        }
-        return new ReviewVerdictDto(
-            command.Aspect,
-            result.Success ? "concerns" : "block",
-            result.Success ? ReviewCommandVerdictPolicy.UnparseableClassification : "CommandFailed",
-            result.Success
-                ? $"Review command '{command.StepId}' produced no parseable aspect verdict."
-                : $"Review command '{command.StepId}' exited {result.ExitCode}.",
-            $"command:{command.StepId}",
-            result.Success ? "none" : $"successful execution of {command.StepId}");
-    }
 
     private TestQuarantinePartition QuarantinePartition(IReadOnlyList<string> failures)
     {

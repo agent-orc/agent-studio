@@ -61,7 +61,7 @@ interface SettingsRailItem {
  * AGT-1812 moved out of their standalone modal). Workspace group
  * (defaults applied across the workspace's projects): CLI Management (the CLI
  * catalog / models / routes / usage caps / completion-contracts hub), CLI
- * System prompts, Token usage, Visual evidence.
+ * Instructions, Token usage, Visual evidence.
  *
  * Each content section re-uses a stable outer test id
  * (`cli-admin-overlay`, `prompt-admin-overlay`, `workspace-tokens-overlay`,
@@ -118,7 +118,7 @@ export class WorkspaceOverlaysComponent {
   readonly openProjectSettings = output<string>();
   /** Task the shell should open in its detail panel (bubbled up from the
    *  remote-hosts panel). */
-  readonly openJobDetail = output<{ jobId: string; watchPath: string }>();
+  readonly openJobDetail = output<{ jobId: string; watchPath: string; projectId?: string }>();
 
 
   private readonly modalStack = inject(ModalStackService);
@@ -144,7 +144,7 @@ export class WorkspaceOverlaysComponent {
     { key: 'operations', label: 'Operations', description: 'Hosts, usage, security and backups.', icon: 'activity', group: 'global' },
     { key: 'orchestrator', label: 'Orchestrator', description: 'Platform-global supervisor, meta-cycle, and auto-intervention lifecycle flags.', icon: 'bot', group: 'global' },
     { key: 'caps', label: 'CLI Management', description: 'What CLIs and models are available, their fallback routes, usage caps and completion contracts.', icon: 'cli', group: 'workspace' },
-    { key: 'prompts', label: 'System prompts', description: 'Application-wide runtime prompt defaults and overrides.', icon: 'code', group: 'workspace' },
+    { key: 'prompts', label: 'Instructions', description: 'Prompts, skills, agent docs and persona charters with owner and release history; runtime prompt defaults and overrides.', icon: 'code', group: 'workspace' },
     { key: 'retention', label: 'Retention', description: 'Artifact rules, previews, archive runs, and full backups.', icon: 'archive', group: 'workspace' },
     { key: 'tokens', label: 'Token usage', description: 'The single usage area: token spend across every project.', icon: 'activity', group: 'workspace' },
     { key: 'screenshots', label: 'Visual evidence', description: 'Screenshots captured by tasks across all projects.', icon: 'eye', group: 'workspace' },

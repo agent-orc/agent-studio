@@ -25,7 +25,7 @@ A 4px base scale. Material-aligned. Components use it for `padding`, `margin`, a
 
 ### Density tokens (existing, not new)
 
-Density is a separate axis from the spacing scale. Surfaces pick a density variant (`compact` / `default` / `cozy`) and the density tokens resolve to the right row geometry without the surface knowing the underlying px. Already in `_tokens-semantic.scss`; see [`<app-row>`](../../../../frontend/src/app/components/row/row.component.ts) for the consumer.
+Density is a separate axis from the spacing scale. Surfaces pick a density variant (`compact` / `default` / `cozy`) and the density tokens resolve to the right row geometry without the surface knowing the underlying px. Already in `_tokens-semantic.scss`; see [`<app-row>`](../../../../frontend/projects/studio-ui/src/components/row/row.component.ts) for the consumer.
 
 | Token                                | Default (compact) |
 | ------------------------------------ | ----------------- |

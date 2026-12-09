@@ -2,7 +2,8 @@
 
 `deploy/networked/deploy.sh` drives one server-first release window. It uses
 the approved API and web image digests and builds engine, agent-host, and gate-worker
-artifacts from the same full Git commit in parallel. The repository-owned [`host_adapter.py`](../../../deploy/networked/host_adapter.py)
+artifacts from the same full Git commit in parallel. It prepares the image digests
+on their targets before draining work. The repository-owned [`host_adapter.py`](../../../deploy/networked/host_adapter.py)
 performs the artifact build, SSH transfer, host switch, health checks, and
 rollback. It sends [`remote_host.py`](../../../deploy/networked/remote_host.py)
 over SSH for each host action. The deploy snapshots the adapter, its local
@@ -106,20 +107,23 @@ the new gate variables are written. No host names,
 addresses, accounts, credentials, or private paths belong in the repository.
 The engine has its own manifest role and SSH target; it may share a physical
 host with a coding runner while remaining a separate release step.
-SSH uses batch mode and strict host-key checking. Registry and SSH credentials
-remain in the operator's normal local files; do not put them in the manifest
-or command arguments. The deploy journal records a SHA-256 of the manifest and
+SSH uses batch mode and strict host-key checking with agent forwarding disabled.
+The deployment SSH identity stays in the operator's SSH configuration. The
+manifest names the central builder endpoint and its workload certificate paths.
+The deploy journal records a SHA-256 of the manifest and
 refuses a changed manifest during deploy or rollback.
 
 The manifest contains command arrays already wired to the repository adapter.
 Keep that wiring. `repository` must contain the requested commit; the adapter
-builds from `git archive <commit>`, never from a dirty working tree. Docker
-Buildx pushes API, web, and engine images and returns their registry digests.
+builds from `git archive <commit>`. The controller submits image builds to an
+identity-authenticated BuildKit service with `buildctl`. BuildKit publishes in the
+internal registry and returns the content digest. API and web builds are available
+before the plan is prepared. The deploy builds the engine as part of the window.
 The agent-host and gate-worker releases are immutable tar archives under
 `artifactDirectory/<commit>` with checked SHA-256 values. The gate archive
 contains `OrchestratorApi.dll`; the coding archive is staged into the existing
 `agent-runner-deploy` incoming directory, then the installed helper performs
-its guarded promotion and service restart. Buildx, Docker registry access,
+its guarded promotion and service restart. `buildctl`,
 `dotnet`, `git`, `ssh`, `scp`, and `studio-op` must be available where the
 command runs. Remote hosts need a Python 3 with the tarfile data extraction
 filter (standard in 3.12 and available in earlier patched versions), plus
@@ -139,6 +143,58 @@ root-protected copy, the operator runs
 also refreshes these assets. This bootstrap uses operator privileges rather than
 extending the service account's sudo authority. See the German
 [CLI rollout and rollback runbook](../cli-rollout.md).
+
+### Internal artifact delivery
+
+Set `artifactRegistry` to the internal OCI registry host and optional port.
+Each `images.api`, `images.web`, `images.engine`, `reviewImageRepository`
+and pinned `reviewBaseImage` names a repository on that registry. Set
+`artifactBuilder.address` to the central BuildKit TLS listener and supply
+absolute `ca`, `certificate` and `key` paths for the controller's existing
+workload identity. Restrict the listener to deployment controllers. On
+BuildKit, configure server TLS for the listener, and the registry trust and
+client identity in its `[registry."<host>"]` and
+`[[registry."<host>".keypair]]` configuration. The registry authorizes that
+central builder to write only the declared destination repositories and to
+read their dependencies. Deploy and review target identities have read access
+only. Bind those grants to client certificate identities at the registry.
+Serve OCI requests over TLS and complete the pull on the internal endpoint
+without requiring a GitHub token or redirecting the client to GHCR.
+
+On each Docker target use the registry-specific Docker Engine TLS identity
+under `/etc/docker/certs.d/<host[:port]>/` (`ca.crt`, `client.cert` and
+`client.key`). Stage pulls use the local Docker socket and an isolated CLI
+configuration. Compose activates staged images with pulling disabled.
+The BuildKit session similarly starts with an isolated Docker configuration
+and lets the central BuildKit service present its own registry identity.
+Any supported GHCR credential used to copy release images or the review base
+belongs to central replication. GitHub Actions publication uses the job's
+short-lived permission separately. Keep the current and previous image
+manifests, platform manifests and blobs in the internal registry. Replicate
+without rewriting OCI manifests so the source and internal digests agree.
+
+For a fresh website stack, set `STUDIO_IMAGE_PREFIX` to the internal
+repository namespace, for example `registry.example.test/studio`, and supply
+the five published digests before running `setup.sh`. It stages all four
+Studio images and the public edge image before it creates installation state.
+`--preloaded` skips the fetch for an offline installation or a local test
+stack. In that case stage the exact images yourself before Compose startup.
+On an existing stack, set `STUDIO_IMAGE_PREFIX` for Operations images and
+stage both Operations digests before recreating those services. The networked
+switch writes the API and frontend repository overrides together with their
+digests. The first rollout can snapshot the legacy GHCR API, web and engine
+images. If review used another registry repository, set
+`legacyReviewImageRepository` on that review host. Keep these captured
+digests available under their internal repository names. A legacy tag must
+resolve to the running image's recorded repository digest.
+
+Migrate the manifest as a unit using the example's `prepare_images`,
+`engine_switch`, `review_build` and `review_recreate` command arrays.
+Capture a fresh snapshot and approve a new plan after changing the manifest.
+Existing approval and journal bindings continue to require their original
+manifest. Overlapping worker generations still use their declared slot
+commands. Make those commands start the staged engine reference and provision
+any site-managed review images by internal digest before enabling overlap.
 
 An interrupted release extraction leaves no completed gate or review release;
 the next attempt rebuilds it. An incomplete coding incoming directory is
@@ -193,7 +249,8 @@ and an `agent` runtime user. The repository-owned `review_dockerfile()` in
 `deploy/networked/remote_host.py` installs Codex 0.172.0 and Claude 2.1.332 as
 root, verifies the versions, then returns to `agent`. These pins participate in
 the build-plan digest; an old base cannot silently retain old CLIs. The adapter
-copies the checked agent-host publish output into the review image, records a
+extracts the checked agent-host archive on the controller, sends the review
+build context to central BuildKit, records a
 plan digest from the base image, release SHA, commit, and release identity, and
 verifies that digest on the running containers. The image sets
 `RUNNER_RELEASE_ID` (`<build instant>-review-<commit>`), `RUNNER_RELEASE_COMMIT`,
@@ -201,8 +258,7 @@ and `RUNNER_RELEASE_BUILT_AT` from the deploy: the commit is the deployed commit
 and the build instant is the end of the deploy's build step, passed to
 `review_build` as `{built_at}`. Without them the copied agent host reported only
 `0.9.5+sha.unknown` and Execution Hosts could not tell an old review build from
-the Stable one (AGT-3689). A manifest whose `review_build` command omits
-`{built_at}` falls back to the image build instant. Pass the pinned image into
+the Stable one (AGT-3689). Pass the pinned image into
 each review service as well, for example
 `environment: { RUNNER_REVIEW_IMAGE_REF: "${REVIEW_IMAGE_REF}" }`, so the review
 role reports the image it runs; set `Release__ReviewImages__<hostId>` on the
@@ -211,12 +267,17 @@ running one.
 
 ## Release startup preflight
 
-Before every release switch, stage the exact candidate API image on the target
-server and use its registry digest with the startup preflight from the installed
-stack directory.
+Before preparing the plan, stage the exact internal candidate API reference on
+the target server. Use the same repository and digest for the startup preflight
+from the installed stack directory.
 
 ```sh
-sudo ./preflight-start.sh "${api_image##*@}" 240
+(
+  registry_config=$(mktemp -d)
+  trap 'rm -rf -- "$registry_config"' EXIT
+  printf '%s\n' '{"auths":{"https://index.docker.io/v1/":{}}}' > "$registry_config/config.json"
+  docker --config "$registry_config" --host unix:///var/run/docker.sock pull "$api_image"
+) && sudo env STUDIO_API_IMAGE_REPOSITORY="${api_image%@*}" ./preflight-start.sh "${api_image##*@}" 240
 ```
 
 Install `preflight-start.sh` and `studio-copy.py` from the release's
@@ -244,8 +305,8 @@ bash deploy/networked/deploy.sh snapshot "$commit" --manifest "$manifest" > "$sn
 Use the snapshot's `manifestSha256`, `environment` and `liveIdentities` in the
 operator request JSON. Set `requestId` to the operator request reference,
 `rollbackCommit` to the captured server commit, and `candidate` to an object
-with `commit`, `apiImage` and `webImage`. Both images must use immutable
-registry digests from the exact candidate build. Set `healthDeadlineSeconds`
+with `commit`, `apiImage` and `webImage`. Both must name the configured internal
+repositories and immutable digests from the exact candidate build. Set `healthDeadlineSeconds`
 between 1 and 600 and record the expected `runnerMode`.
 
 The `verification` receipt carries `commit`, `checkedAtUtc`, `planDigest`,
@@ -270,6 +331,25 @@ Set `rollback: true` only if you approve restoring that captured server release
 after a failed switch. Keep the plan and approval files mode 0600. A normal
 `studio-op deploy plan` without evidence remains available for planning.
 
+### Checks before switching
+
+- Require a passing [release startup preflight](#release-startup-preflight)
+  for the exact candidate API image before each switch. A green verification
+  suite does not prove that the image starts against production data. Allow
+  the isolated copy-on-write rehearsal about four minutes to become healthy
+  (AGT-4239).
+- Block a release on a red verify step unless each failing test class passes
+  five targeted reruns on the exact candidate commit in a separate gate-host
+  worktree. Keep the results before starting release builds. A repeatable
+  failure needs a repair card (AGT-4467).
+- Deploy support for a new `project.yml` field to every reading host before
+  adding the field. Older runners can reject the configuration with
+  `unknown-field` or `runner-environment-broken` (AGT-4031, AGT-4141).
+- Wait for batch isolation to finish before switching the server. Check
+  `studio-op triage` for isolating flights as well as
+  `studio-op preflight deploy`, because restarting during isolation can
+  leave the batch red.
+
 ## Switch and observe
 
 ```sh
@@ -279,7 +359,12 @@ bash deploy/networked/deploy.sh deploy "$commit" --manifest "$manifest" --journa
 ```
 
 The live run starts with a fresh journal, or continues a journal whose artifact
-retry completed. In the default quiet-point procedure it rechecks the approved live identities, drains the listed
+retry completed. Before draining, it rechecks the approved live identities and
+stages current and candidate digests on the applicable targets. A missing
+digest or inaccessible registry fails the corresponding `prepare_images:<host>`
+step with the exact reference to check, and the deploy record reads
+`stopped-before-switch`. Restore registry access or complete replication, then
+prepare a fresh run. The default quiet-point procedure then drains the listed
 runner identities, waits for a quiet point, then checks pending pushes,
 publishing, active commits, integration gates, drain and review
 occupancy after server drain and immediately before the switch. The server lock
@@ -540,7 +625,7 @@ same identity. If `catalog.json` is unreadable, move it aside first.
 stack=/absolute/path/to/stack
 artifacts=/absolute/path/to/copied/releases
 commit=<full deployed commit>
-api_image=ghcr.io/agent-orc/agent-studio-api@sha256:<deployed API digest>
+api_image=<deployed internal API image reference>
 gate_release=<gate release directory name>
 coding_release=<coding runner release ID>
 review_release=<review RUNNER_RELEASE_ID>
@@ -622,3 +707,108 @@ Run fake-host checks without contacting an installation:
 bash deploy/networked/tests/deploy.test.sh
 python3 -m unittest discover -s deploy/networked/tests -p 'test_*.py'
 ```
+
+## Workload identity issuer
+
+Configure the issuer on the Studio backend. The following settings apply to
+the W1 issuer in Studio. Public edge routing, external publication and
+target trust setup are covered by WI-3 in the [workload identity plan](../../workload-identitaet/index.html#recommendation).
+
+| Backend setting | Value |
+|---|---|
+| `WorkloadIdentity:IssuerUrl` | Canonical HTTPS issuer URL with an optional path such as `/oidc`. Leaving it unset disables the issuer. Studio serves discovery and the JWKS beneath this path. |
+| `WorkloadIdentity:PublicHostName` | The installation's public DNS name, when it has one. This becomes the SPIFFE trust domain. The issuer URL may use a different host. |
+| `WorkloadIdentity:InstallationId` | Optional installation ID for backends without a connectivity manifest. Whenever there is no public DNS name, Studio derives the trust domain from the manifest installation ID, this setting, or the generated ID in the key file, in that order. |
+| `WorkloadIdentity:KeyFile` | Absolute path to a durable, writable file outside the workspace and project checkouts. Use a canonical path in a private directory writable by the backend service account. |
+| `WorkloadIdentity:Targets:<target>:Audiences:<index>` | One exact audience allowed for this target. Indices start at zero. The token caller selects the configured target and one of its audiences. |
+| `WorkloadIdentity:RotationDays` | Default 90 days. The minimum is two days. |
+
+For a container, mount the private **directory** with write access so Studio
+can replace the key file atomically. Studio creates the file with owner-only
+access and encrypts it with a separate key derived from the configured
+[secret-store KEK](../security/secret-provider.md#key-encryption-key).
+Provision that KEK before enabling the issuer. Preserve the issuer file
+and the matching KEK through restarts and restores. Keep the two in separate
+protected custody from workspace backups.
+
+From the Studio backend's HTTPS listener, check
+`<issuer-path>/.well-known/openid-configuration`. Verify the advertised issuer
+and open the path from `jwks_uri` on the same listener to check the public key. An issuer path of `/oidc` serves
+`/oidc/.well-known/openid-configuration` and `/oidc/jwks.json`. The signing
+key rollover check runs every five minutes and on JWKS and signing requests.
+When Studio first reaches an overdue rotation without a staged key, the
+24-hour publication window starts at that time. Keep the issuer URL and
+trust domain stable when bringing up a replacement backend.
+
+See the [workload identity HTTP contract](../security/overview.md#workload-identity-issuer-wi-2)
+for the request fields, refusal codes and audit behavior.
+
+## SSH deploy certificates
+
+On Studio, use the existing [host CA and Operations Server setup](./operator-agent.md).
+Keep the CA private key in the owner-only file outside the workspace. Its
+`.pub` file is the public trust anchor. Install the updated API and deploy
+runner, and drain existing jobs before switching a target to certificates.
+The runner and SSH target need OpenSSH and synchronized clocks.
+
+Set these backend configuration keys under `DeploySsh:Targets:<host-id>`.
+Use the target ID already used by the SSH deploy step and registered to the
+enrolled run host. In environment variables, use double underscores in
+place of colons.
+
+| Key | Value |
+|---|---|
+| `CredentialMode` | `certificate`. Omit it or use `stored-key` for the long-lived SSH fallback. |
+| `Login` | Dedicated, unprivileged deploy account. Use a distinct login on each target that trusts this CA. Studio enforces uniqueness across configured certificate targets and reserves `root` and `agent-operations`. |
+| `Address`, `Port` | SSH address and port. Defaults are the target ID and port 22. |
+| `HostTrust` | `certificate` by default. Use `known-hosts` for a server that can only present its pinned raw host key. |
+| `HostPublicKey` | The target's verified Ed25519 SSH host public key, obtained out of band from the target administrator. |
+
+Install the Studio CA public key on the server as
+`/etc/ssh/studio-host-ca.pub`. Enroll the target's Operations Agent and
+configure its `revokedKeysFile` to the path used by `RevokedKeys` below.
+If the target already runs SM-6, reuse the CA and KRL paths in its existing
+configuration. On a new target, use the SM-6 setup's initial KRL before
+reloading SSH and verify that the Operations Agent can replace it.
+Create the dedicated deploy login and grant it
+access to the release directories, or to the Compose files and Docker socket
+for a container deployment.
+
+For host certificate trust, an operator session with the existing grant for
+this host sends `{"kind":"deploy-host","publicKey":"<its Ed25519 host public key>"}`
+to `POST /api/hosts/<host-id>/certificates`. Install the response's public
+`certificate` on the target as `/etc/ssh/ssh_host_ed25519_key-cert.pub`.
+Keep the receipt's `id` for revocation. Repeat before its 30-day expiry.
+Set the following in `sshd_config`, before any existing `Match` block.
+Use the existing host key path if it differs.
+
+```text
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostCertificate /etc/ssh/ssh_host_ed25519_key-cert.pub
+RevokedKeys /var/lib/agent-operations/revoked.krl
+```
+
+In the fallback case use `HostTrust: known-hosts` with that same verified
+public key and omit `HostCertificate`. With either host trust mode, add
+the following block for the target's deploy login. Replace `deploy-site`
+with its configured login. Give the login that name only on its own target
+and restrict trust of the CA to the accounts that use it.
+
+```text
+Match User deploy-site
+    TrustedUserCAKeys /etc/ssh/studio-host-ca.pub
+    AuthorizedKeysFile none
+    AuthorizedKeysCommand none
+    AuthenticationMethods publickey
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    DisableForwarding yes
+```
+
+Run `sshd -t` and reload the SSH service. Check the first deployment, then
+remove the retired deploy key for this target from the runner's storage.
+To revoke a deploy or host certificate, use the target ID and the
+`certificateId` from the issuance audit with
+`POST /api/hosts/<host-id>/certificates/<certificate-id>/revoke`. Confirm the
+Operations Agent has installed the new KRL. Revocation blocks new
+authentication. Connections already authenticated keep their existing lifetime.

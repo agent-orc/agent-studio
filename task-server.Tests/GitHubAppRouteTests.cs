@@ -1,3 +1,7 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.AttemptCredentials;
@@ -47,6 +51,55 @@ public sealed class GitHubAppRouteTests
             issuer.IssueReadAsync("repository-one", "https://github.com/example/one.git", default));
 
         Assert.Contains("not provisioned", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Attempt_source_uses_the_deposited_repository_root_and_revokes_its_read_token()
+    {
+        const string repositoryKey = "repository-one";
+        const string repositoryUrl = "https://github.com/example/one.git";
+        var rootName = "github-app-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(repositoryKey)));
+        var roots = new MemoryRoots();
+        using var signingKey = RSA.Create(2048);
+        await roots.WriteAsync(rootName, JsonSerializer.Serialize(
+            new GitHubAppRoot(17, 42, 123, repositoryUrl, signingKey.ExportPkcs8PrivateKeyPem())), default);
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero));
+        var token = "fixture-" + Guid.NewGuid().ToString("N");
+        var github = new AttemptGitHub(token, clock.GetUtcNow().AddHours(1));
+        using var http = new HttpClient(github);
+        var issuer = new GitHubAppTokenIssuer(http, roots, clock: clock);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            issuer.IssueReadAsync(repositoryKey, "https://github.com/example/other.git", default));
+        var issued = await issuer.IssueReadAsync(repositoryKey, repositoryUrl, default);
+        Assert.Equal(123, issued.RepositoryId);
+        Assert.True(await issuer.RevokeAsync(issued.Value, default));
+        Assert.Equal(2, github.Requests);
+    }
+
+    private sealed class AttemptGitHub(string token, DateTimeOffset expiry) : HttpMessageHandler
+    {
+        public int Requests { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests++;
+            if (request.Method == HttpMethod.Delete)
+            {
+                Assert.Equal("/installation/token", request.RequestUri!.AbsolutePath);
+                Assert.Equal(token, request.Headers.Authorization?.Parameter);
+                return new(HttpStatusCode.NoContent);
+            }
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/app/installations/42/access_tokens", request.RequestUri!.AbsolutePath);
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            Assert.Equal(123, Assert.Single(body.RootElement.GetProperty("repository_ids").EnumerateArray()).GetInt64());
+            Assert.Equal("read", body.RootElement.GetProperty("permissions").GetProperty("contents").GetString());
+            return new(HttpStatusCode.Created)
+            {
+                Content = JsonContent.Create(new { token, expires_at = expiry, permissions = new { contents = "read" } }),
+            };
+        }
     }
 
     [Fact]

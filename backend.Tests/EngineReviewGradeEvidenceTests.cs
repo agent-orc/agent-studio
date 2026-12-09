@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Review;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -61,6 +62,46 @@ public sealed class EngineReviewGradeEvidenceTests : IDisposable
         Assert.False(RemoteReviewSettlementJournal.Read(card.FolderPath, attemptId).Entry!.EvidenceComplete);
     }
 
+    [Theory]
+    [InlineData("ReviewInfra", "PlanCommitUnavailable", "Review plan commit a1 is unavailable.")]
+    [InlineData(Contract.ReviewOutcomeKinds.DeliveryPredatesReviewPlan, null,
+        "Review plan needs scripts/lint-repository.mjs, which this delivery predates; merge round sent.")]
+    public async Task Early_worker_reason_survives_required_test_settlement_and_projection(
+        string outcome, string? classification, string message)
+    {
+        var stack = Build();
+        var card = Seed(stack, "early-worker");
+        var attemptId = Assert.Single(card.ReviewAttemptIds);
+        const string filter = "FullyQualifiedName~Example.RequiredTests.";
+        var required = new Contract.ReviewCommandDto("verify-required", "build-tests", "sh",
+            ["-lc", $"dotnet test --filter \"{filter}\""], RequiredTests: new(filter, ["Example.RequiredTests"]));
+        var plan = new Contract.ReviewPlanDto([required], [required.Aspect], IntegrationRef: "develop");
+        var entry = Journal(stack, card, attemptId, normalize: report =>
+            ReviewMeasurementPolicy.NormalizeReport(report with
+            {
+                Outcome = outcome, FailureClassification = classification, Summary = message,
+            }, plan));
+        var persisted = RemoteReviewSettlementJournal.Read(card.FolderPath, attemptId).Entry!;
+
+        await stack.Worker.ProcessAsync(new RemoteReviewEvidenceProjectionRequest(
+            attemptId, card.TaskKey, stack.Authority.GetReview(attemptId)!, persisted.Report,
+            RemoteReviewReportEvidence.EvidenceFileName(attemptId), entry.ReportSha256,
+            ReceivedAt, ReceivedAt), CancellationToken.None);
+
+        Assert.Equal(outcome, persisted.Report.Outcome);
+        Assert.Equal(classification, persisted.Report.FailureClassification);
+        Assert.StartsWith(message, persisted.Report.Summary, StringComparison.Ordinal);
+        if (outcome == "ReviewInfra")
+            Assert.Equal(Contract.ReviewRequiredTestPolicy.Incomplete, Assert.Single(persisted.Report.Verdicts).Classification);
+        else
+            Assert.Empty(persisted.Report.Verdicts);
+
+        var attempt = Assert.Single(stack.Projections.Read(Task(stack, card)).Attempts);
+        var projection = JsonSerializer.SerializeToElement(attempt, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.StartsWith(message, projection.GetProperty("summary").GetString(), StringComparison.Ordinal);
+        Assert.Equal(classification, projection.GetProperty("failureClassification").GetString());
+    }
+
     [Fact]
     public async Task Engine_mode_reconciler_backfills_every_accepted_attempt_once()
     {
@@ -79,6 +120,61 @@ public sealed class EngineReviewGradeEvidenceTests : IDisposable
         Assert.Empty(stack.Timeline.ReadAll(card.FolderPath));
         Assert.Equal(TaskStates.HumanReview, Task(stack, card).State);
         Assert.Equal(0, await stack.Reconciler.WriteMissingGradeEvidenceAsync());
+    }
+
+    [Fact]
+    public async Task Reconciler_reads_rollout_state_once_per_pass_over_many_cards()
+    {
+        var store = new OrchestrationRolloutStore(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build());
+        store.Switch("ReviewReport", "force-engine", "test", "Exercise Engine backfill");
+        var probe = new RolloutPathProbe(_root);
+        using var configuration = new ConfigurationRoot([probe]);
+        var stack = Build(configuration);
+        var cards = Enumerable.Range(1, 8).Select(index => Seed(stack, $"rollout-{index}")).ToArray();
+        foreach (var card in cards) Journal(stack, card, Assert.Single(card.ReviewAttemptIds));
+
+        await stack.Reconciler.RunOnceAsync();
+        // The store checks TaskRepository and then uses it to form the file path.
+        Assert.Equal(2, probe.RepositoryLookups);
+        Assert.All(cards, card => Assert.Single(stack.Projections.Read(Task(stack, card)).Attempts));
+
+        Assert.Equal(0, await stack.Reconciler.WriteMissingGradeEvidenceAsync());
+        Assert.Equal(4, probe.RepositoryLookups);
+
+        store.Switch("ReviewReport", "rollback", "test", "Exercise Monolith reconciliation");
+        var reconciled = 0;
+        stack.Reconciler.BeforeReconcile = () => reconciled++;
+        await stack.Reconciler.RunOnceAsync();
+        await stack.Reconciler.ResumePass;
+        Assert.Equal(cards.Length, reconciled);
+        Assert.Equal(6, probe.RepositoryLookups);
+    }
+
+    [Fact]
+    public async Task Engine_mode_backfill_checks_a_new_generation_after_its_report_is_accepted()
+    {
+        var stack = Build();
+        var card = Seed(stack, "next-generation");
+        var initial = stack.Authority.GetReview(Assert.Single(card.ReviewAttemptIds))!;
+        Journal(stack, card, initial.AttemptId);
+        Assert.Equal(1, await stack.Reconciler.WriteMissingGradeEvidenceAsync());
+
+        var next = stack.Authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
+            card.TaskKey, initial.Subject.RepositoryId, card.DeliverySha, initial.SourceRunAttemptId,
+            "req", "policy", [], "create-next-review")).ReviewAttempt!;
+        Assert.Equal(0, await stack.Reconciler.WriteMissingGradeEvidenceAsync());
+
+        var claimed = stack.Authority.ClaimReview(
+            next.AttemptId, "reviewer", "review-host", 60, "claim-next-review").ReviewAttempt!;
+        Journal(stack, card, next.AttemptId);
+        Assert.True(stack.Authority.SettleReview(new SettleReviewAttemptRequest(
+            new AttemptWriteReference(claimed.AttemptId, claimed.LastFence, claimed.AuthorityEpoch,
+                "review-settle-" + claimed.AttemptId),
+            card.DeliverySha, ReviewTerminalOutcome.Pass, Reason: "All aspects passed.")).Accepted);
+
+        Assert.Equal(1, await stack.Reconciler.WriteMissingGradeEvidenceAsync());
+        Assert.Equal(2, stack.Projections.Read(Task(stack, card)).Attempts.Count);
     }
 
     [Fact]
@@ -182,7 +278,8 @@ public sealed class EngineReviewGradeEvidenceTests : IDisposable
     }
 
     private static RemoteReviewSettlementEntry Journal(Stack stack, SeededCard card, string attemptId,
-        IReadOnlyList<Contract.ReviewVerdictDto>? verdicts = null)
+        IReadOnlyList<Contract.ReviewVerdictDto>? verdicts = null,
+        Func<Contract.ReviewReportRequest, Contract.ReviewReportRequest>? normalize = null)
     {
         var review = stack.Authority.GetReview(attemptId)!;
         var report = new Contract.ReviewReportRequest(
@@ -193,6 +290,7 @@ public sealed class EngineReviewGradeEvidenceTests : IDisposable
             new Contract.ReviewEnvironmentDto("review-host", "reviewer", "instance", "linux", "x64",
                 "10.0", new Dictionary<string, string>(), new Dictionary<string, string>()),
             [], [], verdicts ?? [], review.AuthorityEpoch);
+        report = normalize?.Invoke(report) ?? report;
         var entry = new RemoteReviewSettlementEntry
         {
             AttemptId = attemptId,
@@ -250,7 +348,7 @@ public sealed class EngineReviewGradeEvidenceTests : IDisposable
         return new SeededCard(taskKey, folder, deliverySha, attempts);
     }
 
-    private Stack Build()
+    private Stack Build(IConfiguration? reconcilerConfiguration = null)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -292,9 +390,22 @@ public sealed class EngineReviewGradeEvidenceTests : IDisposable
             configuration: configuration);
         var reconciler = new RemoteReviewSettlementReconciler(scanner, authority,
             new RemoteReviewEvidenceProjectionQueue(), resume, NullLogger<RemoteReviewSettlementReconciler>.Instance,
-            mutations, transitions, timeline, configuration);
+            mutations, transitions, timeline, reconcilerConfiguration ?? configuration);
         return new Stack(scanner, authority, timeline, worker, reconciler,
             new ReviewProjectionService(timeline, settings));
+    }
+
+    private sealed class RolloutPathProbe(string root) : ConfigurationProvider
+    {
+        public int RepositoryLookups { get; private set; }
+
+        public override bool TryGet(string key, out string? value)
+        {
+            if (key != "TaskRepository") return base.TryGet(key, out value);
+            RepositoryLookups++;
+            value = root;
+            return true;
+        }
     }
 
     private sealed record Stack(

@@ -273,6 +273,10 @@ public sealed partial class TaskServerStore
                     $"Permit '{permitId}' refers to task state '{taskState}', not '2-ready'.");
             }
 
+            if (await CodingPreparationWaitsAsync(connection, transaction, taskId, request.HostId, ct))
+                throw new TaskServerConflictException("coding-preparation-held",
+                    "Repository preparation is held for this card on this host.");
+
             var capacity = await ReadPhysicalCapacityAsync(connection, transaction, request.HostId, ct);
             PhysicalHostGrant? grant = null;
             if (capacity?.PhysicalReservation is not null)
@@ -683,6 +687,7 @@ public sealed partial class TaskServerStore
             // A permit re-offered after a launch rejection stays hidden until
             // this runner proves the effective model again.
             if (refusal is null
+                && !await CodingPreparationWaitsAsync(connection, transaction, permit.Task.TaskId, hostId, ct)
                 && await ModelAcceptanceRefusalAsync(connection, transaction, permit.Task.TaskId, runnerId, ct) is null)
                 admitted.Add(permit);
         }

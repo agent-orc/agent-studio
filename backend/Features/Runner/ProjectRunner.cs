@@ -4844,11 +4844,11 @@ public class ProjectRunner
 
         // Recent orchestrator activity, last 10 entries newest-first.
         var activity = new System.Text.StringBuilder();
-        var entries = _orchestratorLog.Read(Entry.Path);
+        var entries = _orchestratorLog.ReadLatest(Entry.Path, 10);
         if (entries.Count > 0)
         {
             activity.AppendLf("Recent orchestrator activity (newest first, latest 10):");
-            foreach (var e in entries.AsEnumerable().Reverse().Take(10))
+            foreach (var e in entries.AsEnumerable().Reverse())
                 activity.AppendLf($"- [{e.Kind}/{e.Topic}] {e.Summary}");
             activity.AppendLf();
         }

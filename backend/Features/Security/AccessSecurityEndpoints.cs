@@ -408,7 +408,7 @@ public static class AccessSecurityEndpoints
             }));
 
         auth.MapDelete("/runners/{id}", (string id, HttpContext context, AccessSecurityStore store,
-            AgentStudio.Runner.V1ReviewExecutorRegistry registry) =>
+            AgentStudio.Review.V1ReviewExecutorRegistry registry) =>
             Execute(() =>
             {
                 RequireOwner(context, store);

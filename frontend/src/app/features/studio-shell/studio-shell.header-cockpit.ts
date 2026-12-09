@@ -29,7 +29,7 @@ export const STUDIO_HEADER_NAV_ITEMS: readonly CockpitNavItem[] = [
   { id: 'chat', label: 'Project chat', inlineFrom: 'tablet' },
   // AGT-3836: the activity rail gives way to the content on a phone.
   { id: 'activity', label: 'Activity', inlineFrom: 'phone' },
-  { id: 'dossiers', label: 'Dossiers', inlineFrom: 'phone' },
+  { id: 'dossiers', label: 'Documents', inlineFrom: 'phone' },
   { id: 'theme', label: 'Switch theme', inlineFrom: 'desktop' },
   { id: 'environment', label: 'Environment', inlineFrom: 'tablet' },
   { id: 'settings', label: 'Orchestrator configuration', inlineFrom: null },
