@@ -1,3 +1,5 @@
+import { initialDecisionResponses, reworkRevisionSettled } from './workbench-viewer-decisions';
+import { DocumentDecisionsComponent } from '../document-decisions/document-decisions.component';
 import {
   ChangeDetectionStrategy, Component, ElementRef, HostListener, OnDestroy,
   computed, effect, inject, input, output, signal, untracked, viewChild,
@@ -29,7 +31,7 @@ import { PublicDemoModeService } from '../../../../services/public-demo-mode.ser
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
 import { WorkbenchDecisionPanelComponent } from '../workbench-decision-panel/workbench-decision-panel';
 import { tabbableIn } from '../workbench-decision-panel/workbench-decision-focus.util';
-import { carryRecordedSelections, hasUnsavedAnswers } from '../workbench-decision-panel/workbench-decision-panel.util';
+import { hasUnsavedAnswers } from '../workbench-decision-panel/workbench-decision-panel.util';
 import { DossierCardListComponent } from '../dossier-card-list/dossier-card-list.component';
 import { ConceptPromotionComponent } from '../../../../components/concept-promotion/concept-promotion.component';
 import { ActionPanelCoordinator } from '../../../../services/action-panel-coordinator.service';
@@ -55,6 +57,7 @@ import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
     StudioIconComponent,
     WorkbenchViewerHeaderComponent,
     WorkbenchDecisionPanelComponent,
+    DocumentDecisionsComponent,
     DossierCardListComponent,
     ConceptPromotionComponent,
     DossierPromotionNoticeComponent, DossierFrameAnchorsDirective, MarkdownViewComponent,
@@ -93,6 +96,11 @@ export class WorkbenchViewerComponent implements OnDestroy {
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
   readonly maximized = signal(false);
+  readonly showingDecisions = signal(false);
+  readonly decisionDocuments = computed(() => {
+    const workbench = this.document()?.workbench;
+    return workbench ? [{ workbench, projectName: this.projectName() }] : [];
+  });
   readonly decisionResponses = signal<WorkbenchDecisionResponse[]>([]);
   readonly documenting = signal(false);
   readonly documentationError = signal<string | null>(null);
@@ -154,6 +162,7 @@ export class WorkbenchViewerComponent implements OnDestroy {
       const id = this.workbenchId();
       untracked(() => this.warnUnsavedOnLeave());
       this.maximized.set(false);
+      this.showingDecisions.set(false);
       this.loadDocument(project, id);
     });
     effect(() => {
@@ -389,42 +398,6 @@ export class WorkbenchViewerComponent implements OnDestroy {
       },
     });
   }
-}
-
-/**
- * The responses the Dossier opens with. A landed revision shows the owner's
- * recorded selections from the rework receipt, not the authored defaults
- * (AGT-3703); otherwise the receipt, then the browser draft, then the saved
- * answers, then the markup.
- */
-function initialDecisionResponses(
-  document: WorkbenchDocument,
-  saved: readonly WorkbenchDecisionResponse[] | null,
-): WorkbenchDecisionResponse[] {
-  const discovered = discoverWorkbenchDecisionMarkup(document.html);
-  const decision = document.workbench.decision;
-  if (reworkRevisionSettled(document))
-    return carryRecordedSelections(decision?.responses ?? document.workbench.recordedResponses,
-      discovered.points, discovered.responses);
-  const restored = saved ? normalizeWorkbenchDecisionResponses(saved, discovered.points) : null;
-  // A saved answer set discards the draft, so a draft is newer than the saved answers (AGT-3875).
-  const recorded = document.workbench.recordedResponses?.length ? document.workbench.recordedResponses : null;
-  return decision?.responses ?? restored ?? recorded ?? discovered.responses;
-}
-
-function reworkRevisionLanded(document: WorkbenchDocument): boolean {
-  const decision = document.workbench.decision;
-  return decision?.outcome === 'rework'
-    && Boolean(decision.sourceEntryFingerprint)
-    && Boolean(document.entryFingerprint)
-    && decision.sourceEntryFingerprint !== document.entryFingerprint;
-}
-
-function reworkRevisionSettled(document: WorkbenchDocument): boolean {
-  return reworkRevisionLanded(document)
-    || document.revisionRound?.status === 'updated'
-    || document.revisionRound?.status === 'unchanged'
-    || document.revisionRound?.status === 'failed';
 }
 
 /** `entryPath` is repo-root relative (`docs/...`); the asset resolver wants it docs-root relative. */

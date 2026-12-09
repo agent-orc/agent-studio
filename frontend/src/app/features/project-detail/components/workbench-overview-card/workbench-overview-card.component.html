@@ -53,8 +53,11 @@
                                 [testId]="'workbench-overview-ready-' + item().projectName + '-' + item().workbench.id" />
         }
         <time [attr.datetime]="item().workbench.updatedAtUtc">{{ updatedLabel() }}</time>
-        @if (mode() === 'decision') {
+        @if (mode() === 'decision' || item().workbench.decisionEntries) {
           <span class="workbench-overview__open-count">{{ openDecisionCount() }} open</span>
+        }
+        @if (item().workbench.decisionEntries) {
+          <span class="workbench-overview__open-count">{{ item().workbench.assumedDecisionCount ?? 0 }} assumed</span>
         }
       }
     </div>

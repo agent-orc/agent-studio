@@ -11,6 +11,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
+// clock-independent: the Dossier fixture timestamp is stored as data and never compared with now.
 namespace AgentStudio.Tests;
 
 /// <summary>
@@ -125,11 +126,61 @@ public sealed class DossierStudioOpEndToEndTests : IDisposable
         Assert.Equal(1, current.GetProperty("count").GetInt32());
     }
 
+    [SkippableFact]
+    [Trait("Category", "MachineBound")]
+    public async Task Studio_op_decides_and_confirms_assumed_choices_by_document_key()
+    {
+        Skip.IfNot(NodeAvailable(out var node), "node is not on PATH; skipping the studio-op doc end-to-end test.");
+        var folder = Path.Combine(_repository, "docs", "choices");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "index.md"), "# Choices");
+        File.WriteAllText(Path.Combine(folder, "workbench.json"), """
+            {
+              "schemaVersion": 1, "id": "choices", "key": "PRO-W12", "status": "active",
+              "title": "Choices", "summary": "Recorded choices", "entrypoint": "index.md",
+              "updatedAt": "2026-12-01T00:00:00Z",
+              "openDecisions": [
+                { "id": "D1", "options": { "A": "Once", "B": "Twice" }, "recommended": "A" },
+                { "id": "D2", "status": "assumed", "assumedOption": "A" },
+                { "id": "D3", "status": "assumed", "assumedOption": "B" }
+              ]
+            }
+            """);
+        File.WriteAllText(Path.Combine(_repository, ".gitignore"), ".orchestrator/\n");
+        Git("init", "-q");
+        Git("add", "--", "docs", ".gitignore");
+        Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial");
+
+        using var factory = Factory();
+        factory.UseKestrel(0);
+        factory.StartServer();
+        var url = factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!
+            .Addresses.First().Replace("[::]", "127.0.0.1", StringComparison.Ordinal).Replace("localhost", "127.0.0.1", StringComparison.Ordinal);
+
+        var decide = await StudioOpAsync(node!, url, "doc", "decide", "PRO-W12", "D1",
+            "--option", "B", "--reason", "Use the longer budget.", "--json");
+        Assert.True(decide.Exit == 0, decide.Stdout + decide.Stderr);
+        var selective = await StudioOpAsync(node!, url, "doc", "confirm-assumed", "PRO-W12", "--json");
+        Assert.Equal(2, selective.Exit);
+        var confirm = await StudioOpAsync(node!, url, "doc", "confirm-assumed", "PRO-W12", "--all", "--json");
+        Assert.True(confirm.Exit == 0, confirm.Stdout + confirm.Stderr);
+        using var persisted = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "workbench.json")));
+        var entries = persisted.RootElement.GetProperty("openDecisions").EnumerateArray().ToArray();
+        Assert.Equal(["B", "A", "B"], entries.Select(entry => entry.GetProperty("selectedOption").GetString()));
+        Assert.All(entries, entry =>
+        {
+            Assert.Equal("decided", entry.GetProperty("status").GetString());
+            Assert.NotEmpty(entry.GetProperty("confirmedBy").GetString() ?? "");
+        });
+        Assert.Empty(Git("status", "--porcelain"));
+    }
+
     [Theory]
     [InlineData("POST", DossierAuthoringEndpoints.CreateRoute, OperatorOperationIds.DossierCreate)]
     [InlineData("PUT", DossierAuthoringEndpoints.PageRoute, OperatorOperationIds.DossierPublish)]
     [InlineData("PUT", DossierAuthoringEndpoints.FieldsRoute, OperatorOperationIds.DossierSet)]
     [InlineData("POST", DossierAuthoringEndpoints.MoveRoute, OperatorOperationIds.DossierMove)]
+    [InlineData("POST", DossierAuthoringEndpoints.DecisionRoute, OperatorOperationIds.DossierDecision)]
     public void Every_new_route_declares_the_dossier_permission_the_operator_role_holds(string method, string route, string operation)
     {
         using var factory = Factory();

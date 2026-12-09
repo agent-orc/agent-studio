@@ -4258,9 +4258,15 @@ public static class V1ReviewPlaneEndpoints
             "The review report exceeded the 512 KiB settlement journal limit after compaction.",
             request.Workspace with
             {
+                TreeHash = ReviewSubjectStore.IsValidResultSha(request.Workspace.TreeHash)
+                    ? request.Workspace.TreeHash : "unknown",
                 WorkspaceIdentity = string.Empty,
                 ResourceNamespace = string.Empty,
                 IntegrationRef = null,
+                MergeBaseSha = ReviewSubjectStore.IsValidResultSha(request.Workspace.MergeBaseSha)
+                    ? request.Workspace.MergeBaseSha : null,
+                IntegrationTipSha = ReviewSubjectStore.IsValidResultSha(request.Workspace.IntegrationTipSha)
+                    ? request.Workspace.IntegrationTipSha : null,
                 ChangedPaths = null,
                 DeliveryChangedPaths = null,
             },

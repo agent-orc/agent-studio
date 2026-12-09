@@ -167,5 +167,5 @@ browser that acts like the product controls. It covers the happy path, the
 refused preview feedback, a preview that never becomes ready, a fix round
 that ignores the feedback, a reachable credential route, a project that is
 not live, a non-Owner, a rerun, teardown only, the configuration guards, and
-the report. `npm --prefix frontend run lint` runs it as
-`lint:product-scenario`.
+the report. `node scripts/lint-repository.mjs` runs the product scenario check
+from the repository root.

@@ -50,7 +50,7 @@ public sealed class GateHostMemoryTests : IDisposable
         Assert.True(plan.HasStageDeclarations);
         Assert.All(plan.Commands, command => Assert.NotNull(command.Stage?.Resources));
 
-        // Baseline from the AGT-4698 central admission rules at the AGT-4720 merge base.
+        // Baseline from the AGT-4698 central admission rules, updated for the AGT-4844 lint declarations.
         // Entries follow commands.prepare, build, test and lint in project.yml.
         // Every backend test project (one, or one per area after the split of
         // AGT-4750) is admitted like the former backend test command.
@@ -60,9 +60,14 @@ public sealed class GateHostMemoryTests : IDisposable
         [
             (gib, null, 30),
             (gib, null, 30), (gib, null, 30), (16 * gib, "8GiB", 1),
-            (gib, null, 30), .. Enumerable.Repeat((16 * gib, (string?)null, 1), backendTests), (16 * gib, null, 1),
-            (16 * gib, null, 1), (16 * gib, null, 1), (16 * gib, null, 1), (gib, null, 30),
-            (gib, null, 30),
+            (gib, null, 30), .. Enumerable.Repeat((16 * gib, (string?)null, 1), backendTests),
+            (16 * gib, null, 1), // backend-isolated-tests
+            (16 * gib, null, 1), // runner-tests
+            (16 * gib, null, 1), // task-server-tests
+            (16 * gib, null, 1), // orchestrator-engine-tests
+            (gib, null, 30), // frontend-tests
+            (2 * gib, null, 15), // frontend-lint
+            (gib, null, 30), // repository-lint
         ];
         var commands = new[] { (Command: plan.Prepare!, Verification: (VerifyCommand?)null) }
             .Concat(plan.Commands.Select(command => (command.Command, (VerifyCommand?)command))).ToArray();

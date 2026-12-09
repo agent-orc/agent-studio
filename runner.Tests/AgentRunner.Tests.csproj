@@ -7,6 +7,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <DefineConstants>$(DefineConstants);RUNNER_TESTS</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -29,6 +30,10 @@
     <ProjectReference Include="..\runner\AgentRunner.csproj" />
     <ProjectReference Include="..\backend\OrchestratorApi.csproj" />
     <ProjectReference Include="..\testsupport\AgentStudio.TestSupport.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../backend.Tests/Architecture/CliInvocationCentralizationGuardTests.cs" Link="CliInvocationCentralizationGuardTests.cs" />
   </ItemGroup>
 
   <ItemGroup>

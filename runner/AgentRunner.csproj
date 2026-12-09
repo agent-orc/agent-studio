@@ -48,16 +48,11 @@
     <EmbeddedResource Include="StatusGuard/*" />
   </ItemGroup>
 
-  <!-- Post-merge shares the existing cross-process gate slot locks with bridge workers. -->
-  <ItemGroup>
-    <Compile Include="../backend/Features/Pipeline/MachineGateSlots.cs" Link="GateCapacity/MachineGateSlots.cs" />
-    <Compile Include="../backend/Features/Pipeline/GateFairness/GateSlotFairnessPolicy.cs" Link="GateCapacity/GateSlotFairnessPolicy.cs" />
-  </ItemGroup>
-
   <ItemGroup>
     <ProjectReference Include="..\contracts\TaskServer.Contracts\TaskServer.Contracts.csproj" />
     <ProjectReference Include="..\orchestration-decisions\Orchestration.Decisions.csproj" />
     <ProjectReference Include="..\cli-hosting\AgentStudio.CliHosting.csproj" />
+    <ProjectReference Include="..\gate-slots\AgentStudio.GateSlots.csproj" />
     <!--
       T1 (AGT-2370): the detached worker drives the coding CLI through the
       CodingAgentRunner library. PackageReference with an exact pin, NOT a
@@ -71,9 +66,5 @@
     <PackageReference Include="Porta.Pty" Version="1.0.7" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Compile Include="../cli-hosting/HostSources/ModelInvocationOutbox.cs" Link="ModelCalls/ModelInvocationOutbox.cs" />
   </ItemGroup>
 </Project>

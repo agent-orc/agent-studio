@@ -509,8 +509,6 @@ describe('WorkbenchOverviewComponent', () => {
     const http = TestBed.inject(HttpTestingController);
     http.expectOne(request => request.url === '/api/workbenches' && request.params.get('project') === 'Demo')
       .flush(overview([draft, item('plain', 'active')], 'Demo'));
-    http.expectOne(request => request.url === '/api/product-state' && request.params.get('project') === 'Demo')
-      .flush(productStateResponse('Demo', []));
     fixture.detectChanges();
     await fixture.whenStable();
 
@@ -521,6 +519,7 @@ describe('WorkbenchOverviewComponent', () => {
     expect(host.querySelector('[data-testid="workbench-overview-kind-Demo-retry-budget"]')?.textContent?.trim()).toBe('Decision');
     expect(host.querySelector('[data-testid="workbench-overview-kind-Demo-plain"]')).toBeNull();
     expect(host.querySelector('[data-testid="workbench-overview-current-count"]')?.textContent).toContain('2 in work');
-    http.match(() => true).forEach(request => request.flush(request.request.url.endsWith('/tags') ? { items: [] } : []));
+    http.expectOne('/api/projects/Demo/tags').flush({ items: [] });
+    http.verify();
   });
 });

@@ -1,3 +1,4 @@
+import { DocumentDecisionsComponent } from '../document-decisions/document-decisions.component';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -11,6 +12,7 @@ import {
   untracked,
 } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
+import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 import type { TaskReferenceStatus } from '../../../../components/task-reference-microcard/task-reference-microcard';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
@@ -31,6 +33,14 @@ import type { DocumentColumn, WorkbenchOverview, WorkbenchOverviewItem } from '.
 import type { WorkbenchKindOption } from './workbench-overview-view-state.service';
 import type { ProductStateValue } from '@studio/ui';
 import { ProductStateService } from '../../../../services/product-state.service';
+import { DocumentBoardComponent } from '../document-board/document-board.component';
+import { DocumentBoardViewStateService } from '../document-board/document-board-view-state.service';
+
+const VIEW_OPTIONS: readonly SegmentedOption<'list' | 'board'>[] = [
+  { value: 'list', label: 'List' },
+  { value: 'board', label: 'Board' },
+];
+
 @Component({
   selector: 'app-workbench-overview',
   standalone: true,
@@ -41,8 +51,11 @@ import { ProductStateService } from '../../../../services/product-state.service'
     WorkbenchOverviewCardComponent,
     WorkbenchOverviewControlsComponent,
     TagFiltersComponent,
+    DocumentDecisionsComponent,
+    DocumentBoardComponent,
+    SegmentedControlComponent,
   ],
-  providers: [WorkbenchOverviewViewStateService],
+  providers: [WorkbenchOverviewViewStateService, DocumentBoardViewStateService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workbench-overview.component.html',
   styleUrl: './workbench-overview.component.scss',
@@ -60,8 +73,19 @@ export class WorkbenchOverviewComponent {
   private readonly productStates = inject(ProductStateService);
   private readonly destroyRef = inject(DestroyRef);
   readonly viewState = inject(WorkbenchOverviewViewStateService);
+  readonly boardView = inject(DocumentBoardViewStateService);
+  readonly viewOptions = VIEW_OPTIONS;
   private refreshHandle: ReturnType<typeof setTimeout> | null = null;
   private requestGeneration = 0;
+
+  readonly showWaiting = signal(false);
+  readonly waitingVisible = computed(() => !this.projectName() && this.showWaiting());
+  readonly assumedCount = computed(() => (this.overview()?.items ?? [])
+    .reduce((count, item) => count + (item.workbench.assumedDecisionCount ?? 0), 0));
+
+  refreshDecisions(): void {
+    this.load(this.projectName(), false);
+  }
 
   readonly overview = signal<WorkbenchOverview | null>(null);
   readonly loading = signal(false);
@@ -114,6 +138,7 @@ export class WorkbenchOverviewComponent {
     effect(() => {
       const projectName = this.projectName();
       untracked(() => {
+        this.boardView.hydrate();
         this.viewState.setScope(projectName);
         this.expandedExcerptKeys.set(new Set());
         this.load(projectName, true);
@@ -151,6 +176,9 @@ export class WorkbenchOverviewComponent {
 
   open(item: WorkbenchOverviewItem): void {
     if (item.workbench.valid) this.openWorkbench.emit(item);
+  }
+  refresh(): void {
+    this.scheduleRefresh();
   }
   resetView(): void {
     this.viewState.reset();

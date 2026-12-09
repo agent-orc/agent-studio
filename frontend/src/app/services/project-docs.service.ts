@@ -38,6 +38,8 @@ import {
   WorkbenchReviewResult,
   MoveDocumentStateRequest,
   DocumentStateResult,
+  DocumentDecisionChange,
+  WorkbenchOverviewItem,
 } from '../models/project-docs.model';
 
 export interface WikiConditionalResponse<T> {
@@ -208,6 +210,13 @@ export class ProjectDocsService {
   }
 
   /** Shared workspace-wide/project-scoped Dossier queue projection. */
+  changeDocumentDecision({ projectName, workbench }: WorkbenchOverviewItem, change: DocumentDecisionChange) {
+    return this.http.post<{ changed: boolean; revision: string }>(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/dossiers/${encodeURIComponent(workbench.id)}/decisions`,
+      { ...change, expectedRevision: workbench.decisionRevision },
+    );
+  }
+
   getWorkbenchOverview(projectName: string | null = null) {
     return this.http.get<WorkbenchOverview>(`${this.baseUrl}/workbenches`, {
       params: projectName ? { project: projectName } : {},
