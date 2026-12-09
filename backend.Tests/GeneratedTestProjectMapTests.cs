@@ -86,6 +86,10 @@ public sealed class GeneratedTestProjectMapTests
             && command.Command == "bash scripts/npm-frontend.sh run typecheck");
         Assert.Contains(plan.Commands, command => command.Kind == VerifyCommandKind.Lint
             && command.Command == "bash scripts/npm-frontend.sh run lint");
+        var repositoryLint = Assert.Single(plan.Commands, command => command.Kind == VerifyCommandKind.Lint
+            && command.Command == "node scripts/lint-repository.mjs");
+        Assert.Equal("", repositoryLint.WorkingSubdir);
+        Assert.Equal("repository-lint", repositoryLint.Stage?.Id);
         Assert.Contains("fast check format: frontend/ declares no 'format:check' script", plan.Audit.Reasons);
     }
 
