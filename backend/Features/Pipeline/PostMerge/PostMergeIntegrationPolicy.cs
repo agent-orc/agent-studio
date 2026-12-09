@@ -9,7 +9,7 @@ public static class PostMergeIntegrationPolicy
     /// <item><c>fast</c>: always <see cref="TestExecutionLevels.CompileOnly"/>.
     /// The merged tree has to compile and merge without conflict; no test
     /// project runs before the merge. What the card touched is tested by the
-    /// merge-window run after integration (base suite plus affected suites).</item>
+    /// merge-window run after integration, using the merged checkout's selection rules.</item>
     /// <item><c>balanced</c> (and any other post-merge caller): <see cref="Level"/>,
     /// which keeps a work-package run in front of the merge only when develop
     /// moved over a path of the delivery, the merge was replayed or resolved,

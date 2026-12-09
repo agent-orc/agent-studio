@@ -176,6 +176,7 @@ public sealed class RunnerStateStore
             var path = StatePath(slot.TaskKey);
             if (File.Exists(path)) File.Delete(path);
         }
+        WorkerAttemptTemp.Remove(slot.WorkerDirectory);
         try
         {
             if (Directory.Exists(slot.WorkerDirectory)) Directory.Delete(slot.WorkerDirectory, recursive: true);

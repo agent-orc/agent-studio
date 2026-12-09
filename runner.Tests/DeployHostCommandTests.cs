@@ -63,7 +63,16 @@ public sealed class DeployHostCommandTests
             async Task RunCommand(string executable, IReadOnlyList<string> arguments, CancellationToken ct)
             {
                 Assert.Equal("docker", executable);
-                if (arguments[0] != "run") return;
+                Assert.Equal("--config", arguments[0]);
+                Assert.Equal("unix:///var/run/docker.sock", arguments[3]);
+                if (arguments[4] == "pull")
+                {
+                    Assert.Contains("@sha256:", arguments[^1]);
+                    Assert.Equal("""{"auths":{"https://index.docker.io/v1/":{}}}""",
+                        await File.ReadAllTextAsync(Path.Combine(arguments[1], "config.json"), ct));
+                }
+                if (arguments[4] != "run") return;
+                Assert.Contains("--pull=never", arguments);
                 var args = arguments.ToArray();
                 var name = args[Array.IndexOf(args, "--name") + 1];
                 var publish = args[Array.IndexOf(args, "--publish") + 1];
@@ -96,6 +105,38 @@ public sealed class DeployHostCommandTests
         {
             Directory.Delete(root, true);
         }
+    }
+
+    [Fact]
+    public async Task Container_image_pull_failure_reports_without_removing_the_running_container()
+    {
+        var tokenFile = Path.GetTempFileName();
+        await File.WriteAllTextAsync(tokenFile, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var artifact = "example/image@sha256:" + new string('a', 64);
+            var job = new
+            {
+                id = "job-image", project = "demo", environmentId = "stage", hostId = "host",
+                artifact, template = "container", destination = "8181", healthUrl = (string?)null,
+                secretRefs = Array.Empty<string>(), containerPort = 8080, status = "claimed", leaseToken = "lease-a",
+            };
+            var reports = new List<string>();
+            using var client = new HttpClient(new ClaimHandler(new Queue<object>([job]), reports))
+                { BaseAddress = new Uri("https://studio.test/") };
+            var requests = new List<string>();
+            Assert.Equal(1, await DeployHostCommand.RunAsync(
+                [client.BaseAddress.ToString(), "host", tokenFile, "/unused"], CancellationToken.None,
+                client, (_, arguments, _) =>
+                {
+                    requests.Add(arguments[4]);
+                    Assert.Equal(artifact, arguments[^1]);
+                    throw new InvalidOperationException("fixture registry unavailable");
+                }));
+            Assert.Equal("pull", Assert.Single(requests));
+            Assert.Contains("\"evidence\":\"deploy-step-failed\"", Assert.Single(reports));
+        }
+        finally { File.Delete(tokenFile); }
     }
 
     [Fact]

@@ -86,7 +86,7 @@ def build_inputs(manifest, manifest_sha, adapter, manifest_path, name, commit, p
     # Each invocation uses a fresh snapshot directory. Bind the recipe to the script name and bytes.
     argv = ["python3", adapter.name, "--config", str(manifest_path),
             "build-" + name.replace("_", "-"), commit]
-    launcher = "docker" if name == "engine" else "dotnet"
+    launcher = "buildctl" if name == "engine" else "dotnet"
     tools = {}
     for tool in ("git", "python3", launcher):
         executable = shutil.which(tool)
@@ -96,6 +96,7 @@ def build_inputs(manifest, manifest_sha, adapter, manifest_path, name, commit, p
     recipe = json_digest({"argv": argv, "adapter": digest(Path(adapter).read_bytes()),
                           "contract": digest(Path(__file__).read_bytes()),
                           "proof": digest(adapter.with_name("deploy_proof.py").read_bytes()),
+                          "registry": digest(adapter.with_name("remote_host.py").read_bytes()),
                           "tools": tools})
     return {"version": version, "recipe": recipe, "inputs": json_digest({
         "manifest": manifest_sha, "plan": plan_sha, "commit": commit, "version": digest(version_file),
