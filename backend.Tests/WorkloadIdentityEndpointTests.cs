@@ -81,7 +81,7 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
         var details = entries[0].Details!.Value;
         Assert.Equal(Audience, details.GetProperty("audience").GetString());
         Assert.Equal(lease.LeaseId, details.GetProperty("leaseId").GetString());
-        Assert.Equal(jwt.ValidTo, details.GetProperty("expiresAt").GetDateTime());
+        Assert.Equal(new DateTimeOffset(jwt.ValidTo), details.GetProperty("expiresAt").GetDateTimeOffset());
         Assert.Equal(jwt.Header.Kid, details.GetProperty("keyId").GetString());
         Assert.True(entries.All(entry => !entry.Raw.Contains(token, StringComparison.Ordinal)
             && !entry.Raw.Contains(second, StringComparison.Ordinal)));
