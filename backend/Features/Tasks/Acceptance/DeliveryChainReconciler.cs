@@ -21,7 +21,7 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
     private readonly ILogger<DeliveryChainReconciler> _logger;
     private readonly GateFailureRouter? _gateFailures;
     private readonly AiOperatorDecisionGateway _decisions;
-    private readonly AgentStudio.Pipeline.TaskGateCancellationRegistry? _gateCancellation;
+    private readonly AgentStudio.Gates.TaskGateCancellationRegistry? _gateCancellation;
     private readonly TaskIntegrationRecoveryService? _recovery;
     private readonly AgentStudio.Runner.AutoReviewStrandingWatchdog? _stranding;
     private readonly AgentStudio.Runner.HumanReviewEscalation? _escalation;
@@ -33,7 +33,7 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
         TaskIntegrationStatusService statuses, TaskTransitionService transitions,
         IConfiguration configuration, ILogger<DeliveryChainReconciler> logger,
         GateFailureRouter? gateFailures = null, AiOperatorDecisionGateway? decisions = null,
-        AgentStudio.Pipeline.TaskGateCancellationRegistry? gateCancellation = null,
+        AgentStudio.Gates.TaskGateCancellationRegistry? gateCancellation = null,
         TaskIntegrationRecoveryService? recovery = null,
         AgentStudio.Runner.AutoReviewStrandingWatchdog? stranding = null,
         TimelineLog? timeline = null,

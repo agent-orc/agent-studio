@@ -426,7 +426,7 @@ public partial class ProjectSettingsService
         }
     }
 
-    public void SetBatchGate(string projectName, AgentStudio.Pipeline.BatchGateFormationOptions options)
+    public void SetBatchGate(string projectName, AgentStudio.Gates.BatchGateFormationOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         if (!options.IsValid)
@@ -2042,7 +2042,7 @@ public partial class ProjectSettingsService
     /// <summary>
     /// AGT-2749/AGT-2843: per-project override of the build/test gate-run
     /// budget (<see cref="ProjectSettings.BuildTestGateTimeoutSeconds"/>). Null
-    /// clears the override so <see cref="AgentStudio.Pipeline.GateRunBudgetPolicy"/>
+    /// clears the override so <see cref="AgentStudio.Gates.GateRunBudgetPolicy"/>
     /// sizes the budget from history or the platform default instead.
     /// </summary>
     public void SetBuildTestGateTimeoutSeconds(string projectName, int? seconds)

@@ -23,9 +23,9 @@ public sealed partial class GitProcessBoundaryGuardTests
     /// </summary>
     private static readonly Dictionary<string, string> OwnsProcessForOtherTools = new(StringComparer.Ordinal)
     {
-        ["backend/Features/Pipeline/RemoteGateTransport.cs"] =
+        ["backend/Features/Gates/RemoteGateTransport.cs"] =
             "RemoteGateProcess streams ssh/scp and Git lines; its Git start opens GitProcessBoundary.Begin.",
-        ["backend/Features/Pipeline/BuildTestGateRunner.cs"] =
+        ["backend/Features/Gates/BuildTestGateRunner.cs"] =
             "Starts the project's build and test commands; its Git calls use GitProcessBoundary.RunAsync.",
     };
 

@@ -175,11 +175,11 @@ public sealed class OrchestrationRolloutStore
         ArgumentException.ThrowIfNullOrWhiteSpace(actor);
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         // AGT-3055: behind the Task Server proxy the engine cannot claim batch-plan occurrences.
-        if (profile == AgentStudio.Pipeline.BatchGatePilotService.BatchPlanProfile
+        if (profile == AgentStudio.Gates.BatchGatePilotService.BatchPlanProfile
             && target.ToLowerInvariant() is "shadow" or "canary" or "engine" or "force-engine"
             && AgentStudio.Host.TaskServerPlaneProxy.IsConfigured(_configuration))
             throw new InvalidOperationException("orchestration-profile-batch-plan-task-server-proxy: "
-                + AgentStudio.Pipeline.BatchGatePilotService.BatchPlanProxyRefusal(
+                + AgentStudio.Gates.BatchGatePilotService.BatchPlanProxyRefusal(
                     target.ToLowerInvariant() == "shadow" ? OrchestrationExecutionMode.Shadow
                         : OrchestrationExecutionMode.Engine));
         lock (Gate)

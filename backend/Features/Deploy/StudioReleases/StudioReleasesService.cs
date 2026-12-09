@@ -91,7 +91,7 @@ public sealed class StudioReleasesService(InstanceDeployService instance, Instan
             var integratedAt = card?.IntegrationRecords.Where(row => row.RecordedAtUtc != default)
                 .OrderByDescending(row => row.RecordedAtUtc).FirstOrDefault()?.RecordedAtUtc;
             if (integratedAt is null && card is not null && !attribution.ReadsTaskServer)
-                integratedAt = AgentStudio.Pipeline.IntegrationVerificationStore.Read(card.FolderPath)?.RecordedAtUtc.UtcDateTime;
+                integratedAt = AgentStudio.Integration.IntegrationVerificationStore.Read(card.FolderPath)?.RecordedAtUtc.UtcDateTime;
             if (integratedAt == default(DateTime)) integratedAt = null;
             return new StudioReleaseCard(record.Key, record.Title,
                 card is null ? null : card.Mode == TaskModes.Concept ? "concept" : card.TaskType,

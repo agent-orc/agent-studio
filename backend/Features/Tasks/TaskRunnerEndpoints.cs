@@ -178,7 +178,7 @@ public static class TaskRunnerEndpoints
             return Results.Ok(new { @base = runner.PreviewContinueBase(info) });
         });
 
-        group.MapPost("/{jobId}/continue", async (string jobId, string? project, string? watchPath, ContinueJobRequest req, TaskRunnerService runner, AgentStudio.Registry.ProjectRegistry projects, MonolithOrchestrationStore orchestration, TaskScannerService scanner, AgentStudio.Pipeline.BatchIsolationGuard isolation, HttpContext context, CancellationToken ct) =>
+        group.MapPost("/{jobId}/continue", async (string jobId, string? project, string? watchPath, ContinueJobRequest req, TaskRunnerService runner, AgentStudio.Registry.ProjectRegistry projects, MonolithOrchestrationStore orchestration, TaskScannerService scanner, AgentStudio.Gates.BatchIsolationGuard isolation, HttpContext context, CancellationToken ct) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             if (string.IsNullOrWhiteSpace(req?.Prompt))
@@ -189,7 +189,7 @@ public static class TaskRunnerEndpoints
             // AGT-3483: no continue, steer or extend round for a member of a
             // batch under isolation; eject stays allowed.
             if (prior is not null && isolation.Find(prior) is { } isolating)
-                return Results.Json(AgentStudio.Pipeline.BatchIsolationGuardPolicy.Body(isolating),
+                return Results.Json(AgentStudio.Gates.BatchIsolationGuardPolicy.Body(isolating),
                     statusCode: StatusCodes.Status409Conflict);
             IReadOnlyList<string> openDecisions = prior is null
                 ? [] : orchestration.OpenLaneDecisionIds(prior.ProjectName, prior.Id);
@@ -232,13 +232,13 @@ public static class TaskRunnerEndpoints
         group.MapPost("/{jobId}/preview-feedback", async (
             string jobId, string? project, string? watchPath, HttpContext context,
             TaskScannerService scanner, TaskMutationService mutations, TaskRunnerService runner,
-            AgentStudio.Registry.ProjectRegistry projects, AgentStudio.Pipeline.BatchIsolationGuard isolation,
+            AgentStudio.Registry.ProjectRegistry projects, AgentStudio.Gates.BatchIsolationGuard isolation,
             CancellationToken ct) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             if (scanner.FindJob(jobId, watchPath) is not { } card) return Results.NotFound();
             if (isolation.Find(card) is { } isolating)
-                return Results.Json(AgentStudio.Pipeline.BatchIsolationGuardPolicy.Body(isolating),
+                return Results.Json(AgentStudio.Gates.BatchIsolationGuardPolicy.Body(isolating),
                     statusCode: StatusCodes.Status409Conflict);
             if (!context.Request.HasFormContentType)
                 return Results.BadRequest(new { error = "A screenshot crop and comment are required." });

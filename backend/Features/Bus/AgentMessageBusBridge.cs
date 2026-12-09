@@ -773,7 +773,7 @@ public sealed class AgentMessageBusBridge
 
     /// <summary>Names the timed out shard and its last observed tests in Activity.</summary>
     public Task EmitBatchShardHangAsync(string project, string batchId, string runId,
-        AgentStudio.Pipeline.GateShardHangEvidence hang, CancellationToken ct = default)
+        AgentStudio.Gates.GateShardHangEvidence hang, CancellationToken ct = default)
     {
         var msg = NewMessage(
             participantId: ParticipantOrchestratorFor(project),

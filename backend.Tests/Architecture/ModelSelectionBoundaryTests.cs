@@ -146,8 +146,8 @@ public sealed class ModelSelectionBoundaryTests
                  {
                      ("AgentStudio.Cli.QuotaAdmissionPlanner.Plan", "Plan"),
                      ("AgentStudio.Cli.CliQuotaFallbackService.Resolve", "ResolveRoute"),
-                     ("AgentStudio.Pipeline.ModelRoutingPolicyRegistry.RouteMeetsFloor", "RouteMeetsFloor"),
-                     ("AgentStudio.Pipeline.ModelRoutingPolicyRegistry.ProviderRejectionFallback", "RejectionSibling"),
+                     ("AgentStudio.ModelRouting.ModelRoutingPolicyRegistry.RouteMeetsFloor", "RouteMeetsFloor"),
+                     ("AgentStudio.ModelRouting.ModelRoutingPolicyRegistry.ProviderRejectionFallback", "RejectionSibling"),
                      ("AgentStudio.Runner.MechanicalFreshRunRoutePolicy.Qualify", "QualifyFreshRun"),
                      ("AgentStudio.Cli.ModelSelectionService.Select", "Plan"),
                  })

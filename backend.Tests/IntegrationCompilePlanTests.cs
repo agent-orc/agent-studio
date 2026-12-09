@@ -9,7 +9,7 @@ public sealed class IntegrationCompilePlanTests
 {
     [Theory]
     [InlineData("frontend/src/app/app.ts", 1, "frontend")]
-    [InlineData("backend/Features/Pipeline/RemoteGateWorker.cs", 2, "backend")]
+    [InlineData("backend/Features/Gates/RemoteGateWorker.cs", 2, "backend")]
     [InlineData("backend/OrchestratorApi.csproj", 2, "backend")]
     [InlineData("global.json", 2, "backend")]
     public void Compile_check_uses_only_the_changed_stack(string path, int commands, string stack)

@@ -94,28 +94,28 @@
       "bytes": 27561
     },
     {
-      "path": "backend/Features/Pipeline/MergeIntoDevelopRunner.cs",
+      "path": "backend/Features/Integration/MergeIntoDevelopRunner.cs",
       "status": "measured-backlog",
       "strategy": "Move integration verification, develop-to-main promotion, and push and supersession recovery into partial files. Keep RunSerializedAsync as the coordinator.",
       "lines": 3094,
       "bytes": 164309
     },
     {
-      "path": "backend/Features/Pipeline/PostMerge/PostMergeIncidentService.Triage.cs",
+      "path": "backend/Features/Integration/PostMerge/PostMergeIncidentService.Triage.cs",
       "status": "measured-backlog",
       "strategy": "Extract partial files for guardian observations and owner requests, per-test triage facts and repair actions, and quarantine preparation and covering-run evidence.",
       "lines": 498,
       "bytes": 34422
     },
     {
-      "path": "backend/Features/Pipeline/PostMerge/PostMergeRunEndpoints.cs",
+      "path": "backend/Features/Integration/PostMerge/PostMergeRunEndpoints.cs",
       "status": "measured-backlog",
       "strategy": "Extract ordered endpoint mappings for develop-state and project reads, placement and window observation and control, and run receipts with their evidence validators. Preserve route mapping and authorization.",
       "lines": 244,
       "bytes": 16766
     },
     {
-      "path": "backend/Features/Pipeline/PostMerge/PostMergeRunStore.cs",
+      "path": "backend/Features/Integration/PostMerge/PostMergeRunStore.cs",
       "status": "measured-backlog",
       "strategy": "Separate window and incident updates, run receipt and command coverage validation, and custody renewal into partial files. Share the locked state reader, atomic writer and acceptance evidence cache.",
       "lines": 379,

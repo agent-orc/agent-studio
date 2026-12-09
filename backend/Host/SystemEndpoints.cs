@@ -72,9 +72,9 @@ public static class SystemEndpoints
         app.MapGet("/api/system/about", () => Results.Ok(About()));
 
         app.MapGet("/api/system/execution-infrastructure", (IConfiguration config,
-            AgentStudio.Pipeline.GateSlotUsageTracker gateSlots,
-            AgentStudio.Pipeline.PullGateStore pullGates,
-            AgentStudio.Pipeline.GateCapacitySettings capacity,
+            AgentStudio.Gates.GateSlotUsageTracker gateSlots,
+            AgentStudio.Gates.PullGateStore pullGates,
+            AgentStudio.Gates.GateCapacitySettings capacity,
             AgentStudio.Runner.OrchestrationEngineReadiness engine) =>
         {
             var pullHost = pullGates.HealthyHosts().FirstOrDefault();
@@ -100,7 +100,7 @@ public static class SystemEndpoints
         });
 
         // Which slot of the gate host runs what and why a gate waits (AGT-3423).
-        app.MapGet("/api/system/gate-slots", (AgentStudio.Pipeline.GateSlotUsageTracker gateSlots)
+        app.MapGet("/api/system/gate-slots", (AgentStudio.Gates.GateSlotUsageTracker gateSlots)
             => Results.Ok(gateSlots.Board()));
 
         // Lists the centrally-managed agent-rule files that are appended as a
