@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime.RunTime;
 
 /// <summary>A half-open time span <c>[Start, End)</c> tagged with its run-time category.</summary>
 public readonly record struct RunTimeSpan(DateTime Start, DateTime End, string Category)

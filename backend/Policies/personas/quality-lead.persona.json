@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "quality-lead",
-  "revision": "2026.11.1",
+  "revision": "2026.12.2",
+  "places": ["installation", "workspace", "project"],
   "title": "Quality lead",
   "aspect": "quality",
   "kind": "persona",
@@ -37,7 +38,6 @@
     "persona.decision.request"
   ],
   "model": {
-    "capabilityClass": "balanced",
     "thinking": "medium"
   },
   "cadence": {

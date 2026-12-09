@@ -36,6 +36,17 @@ public static class CliEndpoints
         return new { preference, active = endReason is null, endReason, usedPercent = ProviderPreferencePolicy.MostUsedPercent(reading) };
     }
 
+    private static async Task<IResult> EffectiveRoutes(string? project, string? pipelineType,
+        ModelSelectionEffectiveService selection, IHttpClientFactory clients,
+        V1ReviewExecutorRegistry registry, TimeProvider time, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(pipelineType) && !AgentStudio.Shared.PipelineTypes.IsValid(pipelineType))
+            return Results.BadRequest(new { error = "Unknown pipelineType." });
+        var persona = await selection.GetPersonaAsync(project, clients, registry, time, ct);
+        return Results.Ok(new { project, pipelineType, routes = selection.Get(project, pipelineType).Append(persona),
+            personaCategories = PersonaModelCategory.Categories });
+    }
+
     public static void MapCliEndpoints(this WebApplication app)
     {
         var pricing = app.Services.GetRequiredService<ITokenPricing>();
@@ -43,13 +54,8 @@ public static class CliEndpoints
 
         var cliGroup = app.MapGroup("/api/cli");
 
-        app.MapGet("/api/model-selection/effective", (
-            string? project, string? pipelineType, ModelSelectionEffectiveService selection) =>
-        {
-            if (!string.IsNullOrWhiteSpace(pipelineType) && !AgentStudio.Shared.PipelineTypes.IsValid(pipelineType))
-                return Results.BadRequest(new { error = "Unknown pipelineType." });
-            return Results.Ok(new { project, pipelineType, routes = selection.Get(project, pipelineType) });
-        });
+        app.MapGet("/api/model-selection", EffectiveRoutes);
+        app.MapGet("/api/model-selection/effective", EffectiveRoutes);
 
         app.MapGet("/api/model-selection/drill", (string? project, string? pipelineType, ModelRoutingDrill drill) =>
             Results.Ok(drill.Run(project, pipelineType)));
@@ -64,7 +70,7 @@ public static class CliEndpoints
             .WithMetadata(ModelSelectionServiceEndpoint.Instance);
         app.MapPost(RoutePermissionCatalog.ModelSelectionPlanPath, (HttpContext context,
             AgentStudio.TaskServer.Contracts.ModelRouteAdmissionRequest input,
-            IModelSelectionService selection, TaskScannerService scanner, AgentStudio.Pipeline.ModelRoutingPolicyRegistry routing) =>
+            IModelSelectionService selection, TaskScannerService scanner, AgentStudio.ModelRouting.ModelRoutingPolicyRegistry routing) =>
         {
             if (!context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -118,10 +124,8 @@ public static class CliEndpoints
                 return Results.BadRequest(new { error = "Primary route has an unknown CLI." });
             if (setting.Fallbacks?.Routes.Any(route => !CliTypes.IsValid(route.Cli)) == true)
                 return Results.BadRequest(new { error = "Fallback route has an unknown CLI." });
-            if (string.Equals(consumer, "persona", StringComparison.OrdinalIgnoreCase)
-                && (setting.Primary is { } persona && CliTypes.Normalize(persona.Cli) != CliTypes.Claude
-                    || setting.Fallbacks?.Routes.Any(route => CliTypes.Normalize(route.Cli) != CliTypes.Claude) == true))
-                return Results.BadRequest(new { error = "Persona leases require a Claude Code route." });
+            if (ModelSelectionPolicyStore.ValidateConsumerCategory(consumer, setting) is { } error)
+                return Results.BadRequest(new { error });
             return Results.Ok(policy.SetConsumer(consumer, setting));
         });
         app.MapGet("/api/model-selection/events", (string? provider, string? project,
@@ -216,7 +220,7 @@ public static class CliEndpoints
         // and Workspace CLI Management all look a pinned model id up against
         // this list client-side to decide whether to show "update available" -
         // no per-card backend computation needed.
-        cliGroup.MapGet("/model-migrations", (AgentStudio.Pipeline.ModelMigrationCatalogRegistry registry) =>
+        cliGroup.MapGet("/model-migrations", (AgentStudio.ModelRouting.ModelMigrationCatalogRegistry registry) =>
         {
             return Results.Ok(new
             {

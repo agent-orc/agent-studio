@@ -156,7 +156,7 @@ public sealed class TransitionDecisionBoundaryTests
                 .Select(call => $"{method.DeclaringType?.FullName}.{method.Name}: {call.DeclaringType?.Name}.{call.Name}"))
             .ToArray();
         Assert.True(directCalls.Length == 0, string.Join(", ", directCalls));
-        var batch = File.ReadAllText(Path.Combine(root, "backend/Features/Pipeline/BatchGate/BatchGatePilotService.cs"));
+        var batch = File.ReadAllText(Path.Combine(root, "backend/Features/Gates/BatchGate/BatchGatePilotService.cs"));
         Assert.Matches(@"TransitionDecision BatchShadowDecision\([^)]*\)\s*=>\s*AgentStudio\.Runner\.MonolithTransitionAdapter\.StageGateTransition\(", batch);
     }
 

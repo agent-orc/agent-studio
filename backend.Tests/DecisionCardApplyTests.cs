@@ -742,7 +742,7 @@ public sealed class DecisionCardApplyTests : IDisposable
                 },
             ],
         };
-        var dossierFolder = AgentStudio.Pipeline.ConceptWorkbenchContract.CreateScaffold(
+        var dossierFolder = AgentStudio.Concept.ConceptWorkbenchContract.CreateScaffold(
             _watchPath, "release", "Release", "Release implementation plan.", source.Key!);
         var descriptorPath = Path.Combine(dossierFolder, "workbench.json");
 
@@ -1041,7 +1041,7 @@ public sealed class DecisionCardApplyTests : IDisposable
         TaskMutationService Mutations,
         DecisionCardService Decisions,
         DecisionCardRequests Requests,
-        AgentStudio.Pipeline.ConceptPromotionService Promotion,
+        AgentStudio.Concept.ConceptPromotionService Promotion,
         TaskStateMachine States,
         OrchestratorLog ActivityFeed,
         Func<TimeProvider, DecisionReminderSweep> Reminders);
@@ -1079,13 +1079,13 @@ public sealed class DecisionCardApplyTests : IDisposable
             NullLogger<TaskTransitionService>.Instance);
         var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance);
         var records = new DecisionRecordService(docs);
-        var promotion = new AgentStudio.Pipeline.ConceptPromotionService(
+        var promotion = new AgentStudio.Concept.ConceptPromotionService(
             scanner, mutations,
             new AgentStudio.Git.ManagedRepositoryMutationService(
                 new GitService(NullLogger<GitService>.Instance, scanner, config, prompts)),
-            new AgentStudio.Docs.WorkbenchChangeNotifier(
-                NullLogger<AgentStudio.Docs.WorkbenchChangeNotifier>.Instance),
-            NullLogger<AgentStudio.Pipeline.ConceptPromotionService>.Instance);
+            new AgentStudio.Docs.Dossier.WorkbenchChangeNotifier(
+                NullLogger<AgentStudio.Docs.Dossier.WorkbenchChangeNotifier>.Instance),
+            NullLogger<AgentStudio.Concept.ConceptPromotionService>.Instance);
         var apply = new DecisionApplyService(scanner, mutations, transitions, promotion,
             NullLogger<DecisionApplyService>.Instance);
         var decisions = new DecisionCardService(scanner, mutations, transitions, timeline,

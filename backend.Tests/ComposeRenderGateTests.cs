@@ -37,7 +37,7 @@ public sealed class ComposeRenderGatePolicyTests
         => Assert.True(ComposeRenderGatePolicy.IsTrigger(path));
 
     [Theory]
-    [InlineData("backend/Features/Pipeline/BuildTestGateRunner.cs")]
+    [InlineData("backend/Features/Gates/BuildTestGateRunner.cs")]
     [InlineData("docs/operations/testing/deployment-scenario.md")]
     [InlineData("scripts/release/release-scripts.test.sh")]
     [InlineData("scripts/update-stable.sh")]

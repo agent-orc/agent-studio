@@ -454,7 +454,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         var scanner = factory.Services.GetRequiredService<TaskScannerService>();
         var leases = factory.Services.GetRequiredService<RunLeaseService>();
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
-        var branch = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+        var branch = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
             .Get(ProjectName).IntegrationBranch;
         var ownedByRepair = scanner.FindJob(ownedByRepairKey, _watchPath)!;
         var waitingResolution = scanner.FindJob(waitingResolutionKey, _watchPath)!;
@@ -516,7 +516,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         await AddRepositoryUrlAsync(http, "https://example.invalid/agent-studio.git");
         var scanner = factory.Services.GetRequiredService<TaskScannerService>();
         var leases = factory.Services.GetRequiredService<RunLeaseService>();
-        var branch = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+        var branch = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
             .Get(ProjectName).IntegrationBranch;
         var original = scanner.FindJob(sourceKey, _watchPath)!;
         var repair = LinkIntegrationConflict(original, branch);

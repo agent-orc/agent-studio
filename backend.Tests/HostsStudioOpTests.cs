@@ -121,6 +121,15 @@ public sealed class HostsStudioOpTests(ITestOutputHelper output) : IDisposable
             output.WriteLine("$ studio-op hosts");
             output.WriteLine(after.Stdout);
             Assert.Contains("4.51 per core, threshold 2.00 (central)", after.Stdout, StringComparison.Ordinal);
+
+            var status = await StudioOpAsync(node!, url, "host", "status", "kori-coding");
+            Assert.True(status.Exit == 0, status.Stdout + status.Stderr);
+            Assert.Contains("kori-coding (kori-coding): held", status.Stdout, StringComparison.Ordinal);
+            Assert.Contains("claim hold host-load-gate since", status.Stdout, StringComparison.Ordinal);
+
+            var capacity = await StudioOpAsync(node!, url, "capacity");
+            Assert.True(capacity.Exit == 0, capacity.Stdout + capacity.Stderr);
+            Assert.Contains("claim hold kori-coding host-load-gate since", capacity.Stdout, StringComparison.Ordinal);
         }
         finally
         {

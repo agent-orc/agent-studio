@@ -178,6 +178,7 @@ public sealed record RunnerServiceIdentity
     public DateTime? LastReportAt { get; init; }
     public int ActiveSlots { get; init; }
     public int AvailableSlots { get; init; }
+    public string? AuthenticationMode { get; init; }
     public bool RenewalDisabled { get; init; }
     public List<RunnerCredential> Credentials { get; init; } = [];
 }
@@ -340,6 +341,7 @@ public sealed record RunnerPrincipal(string RunnerId, string RunnerName, string 
     /// <summary>Bound projects; <c>*</c> grants every project. The default keeps hand-built principals unbound.</summary>
     public IReadOnlyList<string> Projects { get; init; } = [];
     public DateTime? CredentialExpiresAt { get; init; }
+    internal string AuthenticationMode { get; init; } = HostCertificateProtocol.Bearer;
     public string? CredentialRenewalState { get; init; }
 }
 

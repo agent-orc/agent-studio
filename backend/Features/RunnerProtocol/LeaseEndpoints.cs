@@ -30,7 +30,7 @@ namespace AgentStudio.RunnerProtocol;
 /// guard until the runner split (ADR-0059) cuts over.
 /// </para>
 /// </summary>
-public static class LeaseEndpoints
+public static partial class LeaseEndpoints
 {
     internal static readonly SemaphoreSlim ClaimGate = new(1, 1);
 
@@ -356,6 +356,9 @@ public static class LeaseEndpoints
             RunLeaseService leases,
             RemoteRunStopRequestStore stops,
             TaskScannerService scanner,
+            TaskStateMachine states,
+            TimelineLog timeline,
+            TimeProvider clock,
             TaskMutationService mutations,
             TaskTransitionService transitions,
             RunTimeoutContinuationService continuations,
@@ -384,6 +387,49 @@ public static class LeaseEndpoints
                     await ApplyLostWorkerContinuationAsync(
                         req, scanner, continuations, humanReviewEscalation, orchestratorLog,
                         reviewInputDecisions, loggerFactory, ct);
+                if (route == RemoteLeaseReleaseRoute.PrelaunchInfrastructure
+                    && req.Outcome == CodingPreparationFailure.ReleaseOutcome
+                    && CodingPreparationFailure.IsPreparationFailure(req.Detail))
+                {
+                    var holds = new CodingPreparationHolds(timeline, clock);
+                    var task = FindTask(scanner, req.TaskKey);
+                    RunLeaseResponse preparedRelease;
+                    if (task is { State: TaskStates.Progress })
+                    {
+                        using var lane = states.TryAcquireLaneMutation(task.WatchPath);
+                        if (lane is null)
+                            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                                title: "The card is moving. Retry the preparation failure release.");
+                        task = FindTask(scanner, req.TaskKey);
+                        var host = CodingPreparationHolds.Host(leases.Inspect(req.TaskKey).Lease?.Hostname, req.RunnerId);
+                        preparedRelease = leases.Release(req,
+                            beforeActiveRelease: () =>
+                            {
+                                if (task is { State: TaskStates.Progress })
+                                    holds.Record(task, host, req.AttemptId!, req.Detail!,
+                                        mutations.ReadStashedPendingIntent(task.FolderPath));
+                                stops.Clear(req.TaskKey, req.AttemptId, req.FencingToken, "released");
+                            });
+                    }
+                    else
+                    {
+                        preparedRelease = leases.Release(req,
+                            () => stops.Clear(req.TaskKey, req.AttemptId, req.FencingToken, "released"));
+                    }
+                    if (preparedRelease.Outcome == "Released" && task is { State: TaskStates.Progress }
+                        && holds.Recorded(task.FolderPath,
+                            CodingPreparationHolds.Host(preparedRelease.Lease?.Hostname, req.RunnerId), req.AttemptId!))
+                    {
+                        var write = leases.CurrentWriteReference(req.TaskKey, $"preparation-release:{req.AttemptId}:{req.LeaseId}");
+                        mutations.RollbackStashedPendingIntent(task.FolderPath);
+                        var moved = await RequeueCodingPreparationFailureAsync(task, transitions, write, ct);
+                        if (moved.Status is not (MoveJobStatus.Success or MoveJobStatus.SourceStateMismatch))
+                            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                                title: "The repository preparation failure was recorded. Retry moving the card to Ready.",
+                                detail: moved.Message);
+                    }
+                    return Results.Ok(preparedRelease);
+                }
                 var releaseWrite = leases.CurrentWriteReference(
                     req.TaskKey, $"infrastructure-release:{req.AttemptId}:{req.LeaseId}");
                 var released = leases.Release(req, () => stops.Clear(
@@ -559,7 +605,7 @@ public static class LeaseEndpoints
         app.MapPost("/api/runner/claim", async (
             RunnerClaimRequest req,
             TaskScannerService scanner,
-            AgentStudio.Projects.ProjectSettingsService settings,
+            AgentStudio.Projects.Settings.ProjectSettingsService settings,
             AgentStudio.Registry.ProjectRegistry projects,
             AgentStudio.Registry.OrchestratorDefaultsProvider orchestratorDefaults,
             TaskTransitionService transitions,
@@ -567,6 +613,7 @@ public static class LeaseEndpoints
             RemoteRunStopRequestStore stops,
             TaskSessionLog sessions,
             TimelineLog timeline,
+            TimeProvider clock,
             HttpContext context,
             AgentStudio.Clients.ClientIdentityStore clients,
             AgentStudio.Clients.HostTelemetryStore telemetry,
@@ -595,6 +642,7 @@ public static class LeaseEndpoints
         {
             using var work = scanner.BeginIndexWork("coding-claim");
             var logger = loggerFactory.CreateLogger("AgentStudio.Tasks.RemoteRunnerClaim");
+            var preparationHolds = new CodingPreparationHolds(timeline, clock);
             var remoteClaimFailures = new RemoteClaimFailureBudget(
                 loggerFactory.CreateLogger<RemoteClaimFailureBudget>(),
                 configuration.GetValue("Runner:RemoteClaimFailureBudget", RemoteClaimFailureBudget.MaxAttempts));
@@ -1100,7 +1148,16 @@ public static class LeaseEndpoints
                 // acquire is refused records the refusal and the scan resumes
                 // with the next card of the same window, so one card that cannot
                 // take a lease never empties the claim for the cards behind it.
-                var scanWindow = eligible.Take(RemoteClaimScan.MaxCandidates).ToList();
+                var claimHost = CodingPreparationHolds.Host(req.Hostname, req.RunnerId);
+                var scanWindow = eligible.Where(task =>
+                {
+                    if (preparationHolds.Waiting(task, claimHost) is not { } preparationHold) return true;
+                    var reason = preparationHold.RetryAtUtc is { } retryAt
+                        ? $"Repository preparation on {claimHost} can retry after {retryAt:O}."
+                        : $"Repository preparation on {claimHost} is held until the card changes.";
+                    RecordRejection(task, TimelineEventKinds.CodingPreparationHeld, reason);
+                    return false;
+                }).Take(RemoteClaimScan.MaxCandidates).ToList();
                 var scanFrom = 0;
                 while (true)
                 {
@@ -1657,6 +1714,7 @@ public static class LeaseEndpoints
                             Message: $"Prompt enrichment blocked dispatch: {ex.Message}"));
                     }
                     runSpec = AddPromptEnrichment(runSpec, enrichmentPreparation?.ContextMarkdown);
+                    preparationHolds.PrepareForClaim(candidate);
                     remoteClaimFailures.PrepareForClaim(candidate);
                     remoteDeliveryFailures.PrepareForClaim(candidate);
                     // Resolve provenance before the lane move. The scanner may
@@ -1979,10 +2037,11 @@ public static class LeaseEndpoints
             ReviewAttemptTaskLifecycleService reviewAttemptLifecycle,
             TaskSessionLog sessions,
             TimelineLog timeline,
+            TimeProvider clock,
             AccessSecurityStore accessSecurity,
             WorkspaceArtifactCommitService artifactCommits,
             AgentStudio.Registry.ProjectRegistry projects,
-            AgentStudio.Projects.ProjectSettingsService projectSettings,
+            AgentStudio.Projects.Settings.ProjectSettingsService projectSettings,
             RemoteReviewPlanBuilder remoteReviewPlans,
             TaskMutationService mutations,
             RemoteTokenReceiptService tokenReceipts,
@@ -2004,7 +2063,7 @@ public static class LeaseEndpoints
             AiOperatorDecisionGateway aiOperator,
             OrchestratorDecisionStore decisionReceipts,
             ReviewInputDecisionGateway reviewInputDecisions,
-            AgentStudio.Projects.RunTimeRecorder runTime,
+            AgentStudio.Projects.CycleTime.RunTime.RunTimeRecorder runTime,
             IConfiguration configuration,
             ILoggerFactory loggerFactory,
             CancellationToken ct) =>
@@ -2028,6 +2087,9 @@ public static class LeaseEndpoints
                     req.TaskKey, reportedOutcome, TaskStates.Progress, $"No task '{req.TaskKey}'."));
 
             var outcome = reportedOutcome.Trim().ToLowerInvariant();
+            var repositoryPreparationFailed = outcome == "environmentfailure"
+                && CodingPreparationFailure.IsPreparationFailure(req.Reason);
+            var preparationHolds = new CodingPreparationHolds(timeline, clock);
             var providerSignInExpired = req.OutcomeDecision?.Outcome
                 == AgentStudio.TaskServer.Contracts.ExecutionOutcomeKind.ProviderSignInExpired;
             var modelCapacity = req.OutcomeDecision?.Outcome
@@ -2174,6 +2236,9 @@ public static class LeaseEndpoints
                 title: "Status command receipt persistence failed",
                 detail: $"The card counters for run {attemptId} could not be saved. Retry completion.");
 
+            var abandonmentReceipt = MonolithTransitionAdapter.AbandonsCodingCompletion(task.State)
+                ? AttemptAuthorityService.BacklogCompletionReceipt(req.TaskKey, attemptId)
+                : null;
             var settled = authority.SettleRun(new SettleRunAttemptRequest
             {
                 Write = new AttemptWriteReference(
@@ -2194,8 +2259,12 @@ public static class LeaseEndpoints
             }, () =>
             {
                 tokenReceipt = PersistReceipt();
-                return tokenReceipt is not { Persisted: false, StatusCommands: not null };
-            });
+                if (tokenReceipt is { Persisted: false, StatusCommands: not null }) return false;
+                if (repositoryPreparationFailed && task.State == TaskStates.Progress)
+                    preparationHolds.Record(task, CodingPreparationHolds.Host(leasedRun?.Lease?.HostId, req.RunnerId),
+                        attemptId, req.Reason!, mutations.ReadStashedPendingIntent(task.FolderPath));
+                return true;
+            }, abandonmentReceipt);
             if (settled.Status == AttemptWriteStatus.ReceiptPersistenceFailed)
                 return ReceiptPersistenceFailure();
             if (!settled.Accepted)
@@ -2226,6 +2295,14 @@ public static class LeaseEndpoints
                         req.TaskKey, reportedOutcome, task.State, recovered.Message,
                         RunAttemptId: attemptId,
                         FailureClassification: AttemptWriteStatus.InvalidState.ToString()));
+            }
+            if (abandonmentReceipt is not null)
+            {
+                var abandoned = authority.AbandonSettledCodingCompletion(attemptId);
+                return abandoned is not null ? Results.Ok(abandoned)
+                    : Results.Conflict(new RemoteRunCompletionResponse(
+                        req.TaskKey, reportedOutcome, task.State, "The coding attempt is no longer current.",
+                        RunAttemptId: attemptId, FailureClassification: AttemptWriteStatus.Superseded.ToString()));
             }
 
             IResult Acknowledge(RemoteRunCompletionResponse response)
@@ -2590,16 +2667,16 @@ public static class LeaseEndpoints
                 // either side of a rename or a deleted path, never reaches review.
                 if (unverifiedDelivery is null && !string.IsNullOrWhiteSpace(repoRoot)
                     && !string.IsNullOrWhiteSpace(resultSha)
-                    && context.RequestServices.GetService<AgentStudio.Pipeline.SteeringDeliveryScope>() is { } steeringScope
+                    && context.RequestServices.GetService<AgentStudio.Integration.SteeringDeliveryScope>() is { } steeringScope
                     && steeringScope.RefuseBeforeReview(task, repoRoot,
                         ReviewSubjectStore.IsValidResultSha(deliveryRange?.MergeBaseSha)
                             ? deliveryRange!.MergeBaseSha!
                             : "refs/remotes/origin/" + TaskIntegrationBranch.Name(deliveryRange?.IntegrationBranch ?? req.IntegrationBranch),
                         resultSha) is { } steeringRefusal)
                 {
-                    unverifiedDelivery = AgentStudio.Pipeline.SteeringDeliveryScope.ParkPrefix + steeringRefusal;
+                    unverifiedDelivery = AgentStudio.Integration.SteeringDeliveryScope.ParkPrefix + steeringRefusal;
                     targetState = TaskStates.Escalated;
-                    mutations.AddJobTag(task.Id, AgentStudio.Pipeline.SteeringDeliveryScope.RefusedTag, task.WatchPath);
+                    mutations.AddJobTag(task.Id, AgentStudio.Integration.SteeringDeliveryScope.RefusedTag, task.WatchPath);
                 }
             }
 
@@ -2838,7 +2915,7 @@ public static class LeaseEndpoints
                 && queuedContinuation is not { State: TaskStates.Ready, PendingIntent: not null })
                 ContinuationBaseStore.ClearAfterCompletion(task.FolderPath);
             RemoteClaimFailureDecision? claimFailure = null;
-            if (outcome == "environmentfailure")
+            if (outcome == "environmentfailure" && !repositoryPreparationFailed)
             {
                 claimFailure = remoteClaimFailures.Record(task, reportedReason,
                     "runner-environment-preparation-failed",
@@ -3014,6 +3091,17 @@ public static class LeaseEndpoints
             // forms so a later round returns to the card's own route.
             if (activeModelFallback is not null && !providerSignInExpired)
                 mutations.DiscardPendingIntent(task.FolderPath);
+
+            if (repositoryPreparationFailed && task.State == TaskStates.Progress)
+            {
+                mutations.RollbackStashedPendingIntent(task.FolderPath);
+                var moved = await RequeueCodingPreparationFailureAsync(task, transitions, laneWrite, ct);
+                if (moved.Status != MoveJobStatus.Success)
+                    return Results.Conflict(new RemoteRunCompletionResponse(
+                        req.TaskKey, reportedOutcome, task.State, moved.Message, RunAttemptId: attemptId));
+                return Acknowledge(new RemoteRunCompletionResponse(
+                    req.TaskKey, reportedOutcome, TaskStates.Ready, reportedReason, RunAttemptId: attemptId));
+            }
 
             if (claimFailure is not null)
             {
@@ -4249,6 +4337,16 @@ public static class LeaseEndpoints
             $"attempt={attemptId}");
     }
 
+    private static Task<MoveJobOutcome> RequeueCodingPreparationFailureAsync(TaskInfo task,
+        TaskTransitionService transitions, AttemptWriteReference? write, CancellationToken ct)
+        => transitions.MoveAsync(task.Id, TaskStates.Ready, task.WatchPath, ct,
+            cause: "remote-runner-repository-preparation-retry",
+            authorityWrite: write,
+            expectedSourceState: TaskStates.Progress,
+            expectedSourceEnteredLaneAt: task.EnteredLaneAt,
+            suppressProductExecution: true,
+            transitionCause: LaneChangeCauses.ClaimEnvironmentRetry);
+
     private static TaskInfo? FindTask(ITaskScanner scanner, string taskKey)
     {
         if (string.IsNullOrWhiteSpace(taskKey)) return null;
@@ -4272,61 +4370,5 @@ public static class LeaseEndpoints
     private static bool IsSha256(string? value)
         => value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
-    private static (string Category, string Reason) RemoteEscalation(
-        string outcome,
-        string? reportedReason,
-        string? needsInputMessage,
-        IReadOnlyList<string>? gateItems,
-        RunSalvageReference? salvage = null,
-        int automaticContinuationRoundsUsed = 0)
-    {
-        var reason = CredentialRedactor.Redact(reportedReason)
-            .Replace('\r', ' ')
-            .Replace('\n', ' ')
-            .Trim();
-        if ((gateItems ?? []).Any(item =>
-                item.TrimStart().StartsWith(
-                    HumanReviewEscalationCategories.WorktreeBlocked + ":",
-                    StringComparison.OrdinalIgnoreCase)))
-        {
-            return (
-                HumanReviewEscalationCategories.WorktreeBlocked,
-                reason.Length == 0
-                    ? "The remote runner retained an unsecured worktree because its salvage fence could not be published."
-                    : reason);
-        }
-        return outcome switch
-        {
-            "blocked" when reason.StartsWith(
-                "Remote environment preparation failed after ",
-                StringComparison.OrdinalIgnoreCase)
-                => (
-                    HumanReviewEscalationCategories.RemoteEnvironmentPreparation,
-                    reason),
-            "blocked" => (
-                HumanReviewEscalationCategories.AgentBlocked,
-                reason.Length == 0
-                    ? "The remote agent reported that it could not continue."
-                    : $"The remote agent reported a blocker: {reason}"),
-            "needsinput" => (
-                HumanReviewEscalationCategories.NeedsHumanInput,
-                FirstNonEmptyLine(needsInputMessage) is { } question
-                    ? question
-                    : reason.Length == 0
-                    ? "The remote agent requires operator input before it can continue."
-                    : $"The remote agent requires operator input: {reason}"),
-            // A parked non-terminal outcome names its salvage and the automatic
-            // rounds already spent, so the manual recovery path needs no journal
-            // reading (AGT-2861).
-            _ => (
-                HumanReviewEscalationCategories.RemoteOutcomeUnknown,
-                MonolithTransitionAdapter.RunTimeoutSalvageContinuationPolicyComposeEscalationReason(
-                    reason, salvage, automaticContinuationRoundsUsed)),
-        };
-    }
 
-    private static string? FirstNonEmptyLine(string? text)
-        => text?.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => line.Trim())
-            .FirstOrDefault(line => line.Length > 0);
 }

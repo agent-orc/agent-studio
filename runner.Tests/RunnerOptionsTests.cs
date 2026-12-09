@@ -11,6 +11,17 @@ public class RunnerOptionsTests
         => RunnerTestOptions.Parse(args, name => _environment.GetValueOrDefault(name));
 
     [Fact]
+    public void Certificate_mode_starts_with_no_bearer_file()
+    {
+        using var certificate = new TemporaryTokenFile();
+        _environment["RUNNER_HOST_CERTIFICATE_FILE"] = certificate.Path;
+
+        var (options, _, _, _) = Parse(["--server", "https://studio.example", "--poll"]);
+
+        Assert.Null(options.AuthToken);
+    }
+
+    [Fact]
     public void Positional_argument_is_the_task_key()
     {
         var (_, taskKey, once, help) = Parse(["AGT-1939"]);

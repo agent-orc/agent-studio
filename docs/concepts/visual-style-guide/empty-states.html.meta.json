@@ -7,10 +7,10 @@
     "type": "html",
     "fingerprint": {
       "algorithm": "sha256",
-      "hash": "2b19d6c1aa3796d28024835595845bf3bab5d2a35fd0007569deefd8f678eb8d",
-      "sizeBytes": 7179,
+      "hash": "5e4d66aff8ba74e20bb7466d4d01c5660bc827377506e210a0b08957dc1f3afc",
+      "sizeBytes": 7177,
       "lineCount": 106,
-      "capturedAt": "2026-07-23T18:30:00.0000000Z"
+      "capturedAt": "2026-12-09T17:59:31.640Z"
     }
   },
   "classification": {

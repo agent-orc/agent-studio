@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime;
 
 /// <summary>Seconds spent in each additive stage. The sum equals the lead time.</summary>
 public sealed record CycleTimeStageSeconds

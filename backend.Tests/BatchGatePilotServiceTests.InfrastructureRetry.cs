@@ -53,7 +53,7 @@ public sealed class BatchGateInfrastructureRetryTests : BatchGatePilotServiceTes
 
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
         settings.SetBatchGate(ProjectName, Settings(factory) with { Enabled = false });
         var disabledRetry = await client.PostAsync(
             $"/api/projects/{ProjectName}/batch-gate/infrastructure/{member.Key}/retry", null);
@@ -111,7 +111,7 @@ public sealed class BatchGateInfrastructureRetryTests : BatchGatePilotServiceTes
             Assert.Equal("pending", request.Status);
             Assert.Equal(request.RequestId, store.ReadInfrastructureRetry(ProjectName, pending.ReviewAttemptId)?.RequestId);
             Assert.Contains(request.RequestId, JsonSerializer.Serialize(pilot.State(ProjectName)));
-            var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
+            var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
             settings.SetBatchGate(ProjectName, Settings(factory) with { Enabled = false });
         }
         finally { release.SetResult(); }
@@ -120,7 +120,7 @@ public sealed class BatchGateInfrastructureRetryTests : BatchGatePilotServiceTes
         Assert.Equal("refused", refused?.Status);
         Assert.Contains("disabled", refused?.Reason);
         AssertLane(member.Key, TaskStates.Escalated);
-        var settingsAfterRefusal = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
+        var settingsAfterRefusal = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
         settingsAfterRefusal.SetBatchGate(ProjectName, Settings(factory) with { Enabled = true });
         var repeated = await client.PostAsync(
             $"/api/projects/{ProjectName}/batch-gate/infrastructure/{member.Key}/retry", null);

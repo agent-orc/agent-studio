@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime;
 
 /// <summary>Shared ledger rule for a first completion and a completion after coding rework.</summary>
 public static class CompletionAnchors

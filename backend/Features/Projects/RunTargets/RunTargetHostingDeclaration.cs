@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.RunTargets;
 
 /// <summary>
 /// Boundary validation for the optional hosting fields of a container

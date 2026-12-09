@@ -11,7 +11,7 @@ public sealed record DispatchRecutReceipt(string Id, string Project, string Work
     DateTimeOffset At, string State, DispatchRecutFacts Facts, DispatchRecutPlan Plan,
     IReadOnlyList<DispatchRecutOriginal> Originals, IReadOnlyDictionary<string, DispatchRecutText> Texts,
     IReadOnlyDictionary<string, string> Replacements, IReadOnlyList<string> ProposalIds,
-    DateTimeOffset? UndoUntil = null, string? Error = null, long? LeaseFence = null);
+    DateTimeOffset? UndoUntil = null, string? Error = null, long? LeaseFence = null, string? PersonaId = null);
 
 public sealed partial class DispatchStore
 {

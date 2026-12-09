@@ -4,7 +4,7 @@ namespace AgentStudio.Publishing;
 public sealed class PublishEnvironmentReconciliationService(
     IPublishEnvironmentReconciler actions, TimeProvider clock,
     ILogger<PublishEnvironmentReconciliationService> logger,
-    AgentStudio.Projects.ProjectEnvironmentService? environments = null) : BackgroundService
+    AgentStudio.Projects.Environments.ProjectEnvironmentService? environments = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

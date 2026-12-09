@@ -17,7 +17,7 @@
         -X-Agent-Studio-Tag
         -X-Agent-Studio-Commit
     }
-    @api path /healthz /api /api/* /hubs /hubs/* /.well-known/agent-studio/*
+    @api path /healthz /api /api/* /hubs /hubs/* /.well-known/agent-studio/* {$STUDIO_WORKLOAD_ISSUER_PATH:}/.well-known/openid-configuration {$STUDIO_WORKLOAD_ISSUER_PATH:}/jwks.json
     handle @api {
         reverse_proxy api:5031 {
             # Retry a failed dial within the public origin deadline.

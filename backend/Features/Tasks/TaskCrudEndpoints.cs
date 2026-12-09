@@ -13,7 +13,7 @@ namespace AgentStudio.Tasks;
 /// cli-type, title). These are the routes that read or rewrite the
 /// canonical <c>task.json</c> on disk.
 /// </summary>
-public static class TaskCrudEndpoints
+public static partial class TaskCrudEndpoints
 {
     public static void MapTaskCrudEndpoints(this RouteGroupBuilder group)
     {
@@ -523,7 +523,7 @@ public static class TaskCrudEndpoints
         group.MapGet("/{jobId}/promote-concept", (string jobId, string? project, string? watchPath,
             TaskScannerService scanner,
             AgentStudio.Registry.ProjectRegistry projects,
-            AgentStudio.Pipeline.ConceptPromotionService promotion) =>
+            AgentStudio.Concept.ConceptPromotionService promotion) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var info = scanner.FindJob(jobId, watchPath);
@@ -536,7 +536,7 @@ public static class TaskCrudEndpoints
                 ? Results.Conflict(new { error = read.Refusal, code = read.RefusalCode })
                 : Results.Ok(promotion.WithPromotedSlices(info, plan) with
                 {
-                    Recovery = AgentStudio.Pipeline.ConceptPromotionRecoveryStore.Read(info.FolderPath) is null
+                    Recovery = AgentStudio.Concept.ConceptPromotionRecoveryStore.Read(info.FolderPath) is null
                         ? null : promotion.GetRecovery(info),
                 });
         });
@@ -548,7 +548,7 @@ public static class TaskCrudEndpoints
             PromoteConceptRequest request,
             TaskScannerService scanner,
             AgentStudio.Registry.ProjectRegistry projects,
-            AgentStudio.Pipeline.ConceptPromotionService promotion) =>
+            AgentStudio.Concept.ConceptPromotionService promotion) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var info = scanner.FindJob(jobId, watchPath);
@@ -716,7 +716,7 @@ public static class TaskCrudEndpoints
             RunLeaseService leases,
             AttemptAuthorityService authority,
             TimelineLog timeline,
-            AgentStudio.Pipeline.BatchIsolationGuard isolation,
+            AgentStudio.Gates.BatchIsolationGuard isolation,
             CancellationToken ct) =>
         {
             var project = AddressedTaskProject(ctx);
@@ -756,7 +756,7 @@ public static class TaskCrudEndpoints
             RunLeaseService leases,
             AttemptAuthorityService authority,
             TimelineLog timeline,
-            AgentStudio.Pipeline.BatchIsolationGuard isolation,
+            AgentStudio.Gates.BatchIsolationGuard isolation,
             CancellationToken ct) =>
         {
             var project = AddressedTaskProject(ctx);
@@ -792,7 +792,7 @@ public static class TaskCrudEndpoints
             string? watchPath, string? scope, HttpContext context, TaskScannerService scanner,
             TaskTransitionService transitions, AttemptAuthorityService authority,
             AgentStudio.Review.RemoteReviewPlanBuilder plans,
-            AgentStudio.Projects.ProjectSettingsService projectSettings,
+            AgentStudio.Projects.Settings.ProjectSettingsService projectSettings,
             AgentStudio.Git.GitService git, TimelineLog timeline,
             AgentStudio.Registry.ProjectRegistry projects, CancellationToken ct) =>
         {
@@ -1319,7 +1319,7 @@ public static class TaskCrudEndpoints
 
         group.MapPut("/{jobId}/dossier", (string jobId, string? project, string? watchPath,
             TaskDossier? req, TaskScannerService scanner, TaskMutationService mutations,
-            AgentStudio.Registry.ProjectRegistry projects, AgentStudio.Docs.WorkbenchCatalogueService workbenches) =>
+            AgentStudio.Registry.ProjectRegistry projects, AgentStudio.Docs.Dossier.WorkbenchCatalogueService workbenches) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var info = scanner.FindJob(jobId, watchPath);
@@ -1505,7 +1505,7 @@ public static class TaskCrudEndpoints
         // back as `warnings` for the FE to surface as an open dependency chip.
         group.MapPut("/{jobId}/references", (string jobId, string? project, string? watchPath, SetTaskReferencesRequest req,
             TaskScannerService scanner, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects,
-            AgentStudio.Docs.WorkbenchCatalogueService workbenches) =>
+            AgentStudio.Docs.Dossier.WorkbenchCatalogueService workbenches) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var info = scanner.FindJob(jobId, watchPath);
@@ -1761,197 +1761,6 @@ public static class TaskCrudEndpoints
             : "Your role cannot move this card to that lane; ask a project Admin or Owner to make the move.";
         return Results.Json(new { code = "product-move-forbidden", message },
             statusCode: StatusCodes.Status403Forbidden);
-    }
-
-    /// <param name="expectedState">
-    /// When set, the move happens only from this lane, checked under the claim
-    /// gate (the Human Review decision, AGT-3670); another lane answers 409.
-    /// </param>
-    internal static async Task<IResult> MoveOperatorWithRunIntentAsync(
-        string jobId, string? watchPath, MoveJobRequest request, HttpContext context,
-        TaskTransitionService transitions, TaskScannerService scanner, RunLeaseService leases,
-        AttemptAuthorityService authority, TimelineLog timeline,
-        AgentStudio.Pipeline.BatchIsolationGuard isolation, CancellationToken ct, string? expectedState = null, Func<TaskInfo, IResult?>? approvalItemGuard = null,
-        Func<TaskInfo, Task<IResult?>>? beforeMove = null, string? operationId = null,
-        bool requireCoveringPublicationProof = false, bool fenceSourceGeneration = false,
-        bool requireVerifiedPublication = false)
-    {
-        // Completion and claim use this same gate. Keep the lane move and its
-        // authority decision in one ordering so neither can settle in between.
-        await LeaseEndpoints.ClaimGate.WaitAsync(ct);
-        try
-        {
-            var card = scanner.FindJob(jobId, watchPath);
-            if (card is null) return Results.NotFound();
-            if (approvalItemGuard?.Invoke(card) is { } batchRefusal) return batchRefusal;
-            if (beforeMove is not null && await beforeMove(card) is { } refusal) return refusal;
-            expectedState ??= request.ExpectedSourceState;
-            if (request.RequireUnstarted && (card.ExecutionLocation?.StartedAt is not null || card.SessionChain.Count > 0
-                || card.SessionName is not null || card.LastUsage is not null || card.Commits.Count > 0
-                || authority.GetTaskProjection(card.Key ?? card.TaskKey).CurrentRunAttempt is not null))
-                return Results.Conflict(new { error = "card-started" });
-            if (expectedState is not null && card.State != expectedState)
-                return Results.Json(new { error = "lane-changed", message = $"The card left {expectedState}.", state = card.State },
-                    statusCode: StatusCodes.Status409Conflict);
-            AgentStudio.Dispatch.DispatchRecutArchivePermit? recutPermit = null;
-            if (request.DispatchRecutId is not null)
-            {
-                recutPermit = context.RequestServices.GetRequiredService<AgentStudio.Dispatch.DispatchRecutService>()
-                    .ArchivePermit(card, request.DispatchRecutId);
-                if (request.TargetState != TaskStates.Archive || !request.RequireUnstarted || recutPermit is null)
-                    return Results.Conflict(new { error = "recut-archive-refused" });
-            }
-            var attention = context.RequestServices.GetRequiredService<AgentStudio.Operator.OperatorCoordinationStore>();
-            var actor = AgentStudio.Operator.OperatorEndpoints.Actor(context);
-            var owner = context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human
-                && human.User.Role == StudioRoles.Owner;
-            if (CheckCardWriteCoordination(context, card, attention, requireRevision: false) is { } coordinationRefusal)
-                return coordinationRefusal;
-            // AGT-4743: an operator archives with a reason, and only what discards no work;
-            // after the lease check, because a refusal may record the request on the card.
-            var operatorArchive = OperatorArchivePolicy.Applies(context, request);
-            var archiveLogger = operatorArchive ? context.RequestServices.GetRequiredService<ILoggerFactory>()
-                .CreateLogger(typeof(OperatorArchivePolicy)) : null;
-            if (operatorArchive && OperatorArchivePolicy.Refusal(context, card, request, timeline, archiveLogger!) is { } archiveRefusal)
-                return archiveRefusal;
-            // AGT-3483: a requeue would replace the delivery an isolating batch
-            // is probing. Eject is the member action until isolation ends.
-            if (AgentStudio.Pipeline.BatchIsolationGuardPolicy.IsRequeue(card.State, request.TargetState)
-                && isolation.Find(card) is { } isolating)
-                return Results.Json(AgentStudio.Pipeline.BatchIsolationGuardPolicy.Body(isolating),
-                    statusCode: StatusCodes.Status409Conflict);
-            // AGT-3612, AGT-3719: the shared guard in MoveAsync refuses this
-            // move too; the route checks first so a withdrawal can request the
-            // eject before the move.
-            var batchStore = context.RequestServices.GetRequiredService<AgentStudio.Pipeline.BatchGateStore>();
-            var batchGuard = new AgentStudio.Pipeline.ActiveBatchMemberGuard(batchStore);
-            var activeBatch = batchGuard.Find(card, request.TargetState);
-            if (activeBatch is not null && !request.WithdrawFromBatch)
-                return Results.Json(AgentStudio.Pipeline.ActiveBatchMemberGuardPolicy.Body(activeBatch),
-                    statusCode: StatusCodes.Status409Conflict);
-            if (activeBatch is not null && string.IsNullOrWhiteSpace(request.Reason))
-                return Results.BadRequest(new { error = "withdrawal-reason-required",
-                    message = "Withdrawing from an active batch requires a written reason." });
-            var live = request.TargetState != card.State
-                ? leases.Peek(card.TaskKey).Lease : null;
-            var intent = RunDispositionPolicy.ParseMoveIntent(request.RunIntent);
-            if (live is not null && intent is null)
-                return Results.BadRequest(new { error = "Moving a card with a live remote run requires runIntent: revoke or steer." });
-            if (live is not null && intent == RunMoveIntent.Steer
-                && card.PendingIntent?.RunIntent != "steer")
-                return Results.BadRequest(new { error = "Steer requires a queued follow-up." });
-
-            // AGT-3617: the owner accepting a code-free intervention card is
-            // the decision that its shared cause is resolved; the claim records
-            // it instead of refusing the move for a delivery it never had.
-            if (InterventionOwnerDecisionPolicy.Applies(new InterventionOwnerDecisionFacts(
-                    request.TargetState,
-                    request.OperatorOverride,
-                    ProjectAccessAuthorization.HasOperatorAuthority(context),
-                    context.RequestServices.GetService<AgentStudio.Pipeline.FailureInterventionService>()
-                        ?.IsInterventionFollowUp(card) == true,
-                    HasAttributedCommits: card.Commits is { Count: > 0 },
-                    HasRunAttempt: new[] { card.Key, card.TaskKey, card.Id }
-                        .Where(key => !string.IsNullOrWhiteSpace(key))
-                        .Any(key => authority.GetTaskProjection(key!).CurrentRunAttempt is not null))))
-                request = request with
-                {
-                    OperatorOverride = true,
-                    Reason = InterventionOwnerDecisionPolicy.Reason(request.Reason),
-                };
-
-            Task<MoveJobOutcome> Move() => transitions.MoveAsync(
-                jobId, request.TargetState, watchPath, ct, request.TargetIndex,
-                cause: OperatorActor(context), reason: request.Reason,
-                expectedSourceState: expectedState,
-                recutArchive: recutPermit,
-                operatorOverride: request.OperatorOverride,
-                archiveOverride: request.ArchiveOverride,
-                reissueInstructions: request.ReissueInstructions,
-                batchWithdrawalId: activeBatch?.BatchId,
-                operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof,
-                expectedSourceEnteredLaneAt: fenceSourceGeneration ? card.EnteredLaneAt : null,
-                requireVerifiedPublication: requireVerifiedPublication);
-            var moved = activeBatch is null ? await Move()
-                : await batchGuard.WithdrawAsync(activeBatch, Move);
-            if (moved.Status != MoveJobStatus.Success
-                && TimelineActors.IsHuman(OperatorActor(context)))
-                timeline.Append(card.FolderPath, TimelineEventKinds.OwnerMoveRefused,
-                    OperatorActor(context),
-                    $"Move to {request.TargetState} refused: {moved.Message ?? moved.Status.ToString()}",
-                    details: new Dictionary<string, string>
-                    {
-                        ["target"] = request.TargetState,
-                        ["reason"] = moved.Message ?? moved.Status.ToString(),
-                    });
-            if (activeBatch is not null && moved.Status == MoveJobStatus.Success)
-            {
-                var actorName = OperatorActor(context);
-                var explanation = request.Reason!.Trim();
-                batchStore.RecordWithdrawal(new AgentStudio.Pipeline.BatchGateWithdrawal(
-                    activeBatch.BatchId, activeBatch.TaskKey, actorName, explanation, DateTimeOffset.UtcNow));
-                batchStore.RequestCloseNow(activeBatch.Project);
-                var folder = moved.NewFolderPath ?? scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath;
-                timeline.Append(folder, TimelineEventKinds.BatchWithdrawn, actorName,
-                    $"Withdrew {activeBatch.TaskKey} from batch {activeBatch.BatchId}: {explanation}",
-                    details: new Dictionary<string, string>
-                    {
-                        ["batchId"] = activeBatch.BatchId,
-                        ["reason"] = explanation,
-                    });
-            }
-            if (moved.Status == MoveJobStatus.Success && owner)
-                await attention.OwnerActionAsync(card.TaskKey, card.ProjectName, actor, ct);
-            if (moved.Status == MoveJobStatus.Success && request.TargetState == TaskStates.Ready)
-                WarnReadyWithPendingCompletion(leases, timeline, card.TaskKey,
-                    moved.NewFolderPath ?? scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath,
-                    OperatorActor(context));
-            if (moved.Status == MoveJobStatus.Success && live?.AttemptId is { } attemptId
-                && intent == RunMoveIntent.Revoke)
-            {
-                if (authority.RevokeRunForOperatorMove(card.TaskKey, attemptId,
-                        request.Reason ?? "Operator moved a card with a live run."))
-                {
-                    var folder = moved.NewFolderPath ?? scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath;
-                    timeline.Append(folder, TimelineEventKinds.RunAttemptRevoked, OperatorActor(context),
-                        $"Run {attemptId} was revoked by the operator move. Its result remains reference material; it cannot deliver this card.",
-                        attemptId,
-                        details: new Dictionary<string, string>
-                        {
-                            ["attemptId"] = attemptId,
-                            ["fence"] = live.FencingToken.ToString(),
-                            ["runIntent"] = "revoke",
-                        });
-                }
-            }
-            if (operatorArchive && moved.Status == MoveJobStatus.Success)
-                await OperatorArchivePolicy.LogAsync(context, card, request.Reason!.Trim(), archiveLogger!);
-            return MoveResult(moved);
-        }
-        finally
-        {
-            LeaseEndpoints.ClaimGate.Release();
-        }
-    }
-
-    /// <summary>
-    /// AGT-4774: a move to Ready stays allowed while the earlier attempt owns a
-    /// pending completion. The card names that attempt so the operator sees why
-    /// it does not run; the claim scan skips it and takes the cards behind it.
-    /// </summary>
-    internal static void WarnReadyWithPendingCompletion(RunLeaseService leases, TimelineLog timeline,
-        string taskKey, string folderPath, string actor)
-    {
-        if (leases.PendingCompletion(taskKey) is not { } pending) return;
-        timeline.Append(folderPath, TimelineEventKinds.ReadyWithPendingCompletion, actor,
-            $"Moved to Ready while run {pending.AttemptId} owns a pending completion since " +
-            $"{pending.Since.ToUniversalTime():O}. Remote dispatch skips this card until the server acknowledges that completion.",
-            pending.AttemptId,
-            details: new Dictionary<string, string>
-            {
-                ["attemptId"] = pending.AttemptId,
-                ["pendingSince"] = pending.Since.ToUniversalTime().ToString("O"),
-            });
     }
 
     internal static IResult? CheckCardWriteCoordination(HttpContext context, TaskInfo card,

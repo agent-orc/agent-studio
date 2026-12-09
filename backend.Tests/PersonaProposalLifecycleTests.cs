@@ -1,5 +1,4 @@
 using System.Text.Json;
-using AgentStudio.Docs;
 using AgentStudio.Git;
 using AgentStudio.Personas;
 using AgentStudio.Watcher;

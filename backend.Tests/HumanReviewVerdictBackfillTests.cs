@@ -349,7 +349,7 @@ public sealed class HumanReviewVerdictBackfillTests : IDisposable
             createdAt: LegacyParkedAt,
             hasRun: true);
         File.WriteAllText(
-            AgentStudio.Pipeline.ReviewSubjectStore.PathFor(
+            AgentStudio.Review.ReviewSubjectStore.PathFor(
                 Path.Combine(_watchPath, TaskStates.HumanReview, "reviewed-without-journal")),
             "{}");
 
