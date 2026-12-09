@@ -1521,6 +1521,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                 ["detail"] = result.Error ?? string.Empty,
                 ["stage"] = PreHumanReviewStage,
             });
+        if (success) new IntegrationConflictOwnership(scanner).ReleaseSettledOwner(job);
         return result;
     }
 
