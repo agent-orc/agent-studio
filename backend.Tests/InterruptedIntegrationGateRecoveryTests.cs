@@ -1,13 +1,18 @@
 using System.Diagnostics;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using AgentStudio.CliHosting.RuntimeAssets;
 using System.Text.Json;
 using AgentStudio.Git;
 using AgentStudio.Pipeline;
 using AgentStudio.Registry;
 using AgentStudio.Shared;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -895,15 +900,89 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         var result = await MergeHandoff(stack, folder, request);
 
         Assert.Equal(1, worker.Starts);
-        Assert.Equal(MergeIntoIntegrationOutcome.Error, result.Outcome);
-        Assert.Equal(AcceptedIntegrationFailureCodes.IntegrationPushBlocked, result.FailureCode);
+        Assert.Equal(MergeIntoIntegrationOutcome.RuntimeCatalogWaiting, result.Outcome);
+        Assert.Null(result.FailureCode);
         Assert.Contains("runtime-compatibility-unavailable", result.Error);
         Assert.Contains("was released", result.Error);
-        Assert.Equal(PipelineStepStatus.Failed, MergeStep(stack, folder).Status);
+        Assert.Equal(PipelineStepStatus.Pending, MergeStep(stack, folder).Status);
         Assert.Null(IntegrationGateJournal.Read(folder));
         Assert.Equal(originalBase, Line());
         Assert.Equal(originalBase, Git(_origin, "rev-parse", "develop"));
         await AssertNextMergeEntersAsync(originalBase);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnresolvedRuntimeReaderAppearsInPushLogLaneEventAndCardStatus(bool inline)
+    {
+        const string instance = "runner/retired-review-worker";
+        const string revision = "f2b1d3e8757e62c190c15a1eedbd812782ff2de8";
+        const string status = "runtime-compatibility-unavailable";
+        const string detail = $"Recorded runner release identity for {instance} is unavailable.";
+        var artifacts = Directory.CreateDirectory(Path.Combine(_root, "catalog")).FullName;
+        File.WriteAllText(Path.Combine(artifacts, "catalog.json"), JsonSerializer.Serialize(new[]
+        {
+            new { role = "studio", release = "release", revision, archive = "studio.zip", entryPoint = "probe",
+                sha256 = new string('a', 64) },
+        }));
+        var publication = new RuntimeAssetPublication(artifacts, Path.Combine(_root, "receipts"),
+            _ => Task.FromResult(new RuntimeReaderCohort([
+                new("studio", "live", "release", revision, null, []),
+                new("runner", instance, null, null, null, []),
+            ])), typeof(GitService).Assembly);
+        using var worker = inline
+            ? new HandoffWorker(_root) { CoordinatorStopsAtFirstProbe = false, Complete = true }
+            : null;
+        var logger = new PushLogger();
+        var stack = Build(false, worker: worker, publication: publication, logger: logger);
+        var baseline = Git(_origin, "rev-parse", "develop");
+        const string jobId = "handoff";
+        string folder;
+        if (worker is not null)
+        {
+            (folder, var request) = SeedHandoff(stack, worker, runtimeAsset: true);
+            using var delivery = IntegrationLaneEvents.BeginDelivery(1);
+            var result = await MergeHandoff(stack, folder, request);
+            Assert.Equal(MergeIntoIntegrationOutcome.RuntimeCatalogWaiting, result.Outcome);
+            Assert.Equal(baseline, Line());
+        }
+        else
+        {
+            folder = SeedDelivery(stack, jobId, runtimeAsset: true);
+            var merge = await stack.Runner.RunAsync(Project, jobId, folder, _repo, "develop", CancellationToken.None);
+            Assert.True(merge.Outcome.IsSuccessfulIntegration(), merge.Error);
+            var push = await stack.Runner.PushIntegrationBranchAsync(Project, jobId, folder, _repo, "develop",
+                approvedSha: Line(), deliverySequence: 1);
+            Assert.Equal(status, push.Status);
+            Assert.Equal(detail, push.Error);
+        }
+
+        var log = Assert.Single(logger.PushLines);
+        Assert.Contains($"status={status}", log);
+        Assert.EndsWith($"detail={detail}", log);
+        var laneEvent = Assert.Single(IntegrationLaneEvents.Read(folder), entry => entry.Kind == "push-finished");
+        Assert.Equal(status, laneEvent.Outcome);
+        Assert.Equal(detail, laneEvent.Reason);
+        var integration = Status(stack, jobId);
+        Assert.Equal(IntegrationStatuses.Pending, integration.Status);
+        Assert.Contains(detail, integration.Detail);
+        Assert.Contains(detail, integration.Failure?.Reason);
+        Assert.Equal(baseline, Git(_origin, "rev-parse", "develop"));
+    }
+
+    private sealed class PushLogger : ILogger<MergeIntoDevelopRunner>
+    {
+        internal List<string> PushLines { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            var line = formatter(state, exception);
+            if (line.StartsWith("merge-into-develop-push ", StringComparison.Ordinal))
+                PushLines.Add(line);
+        }
     }
 
     /// <summary>
@@ -934,7 +1013,7 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         // The handoff replay the push backstop enqueues publishes and fails.
         var replayed = await MergeHandoff(restarted, folder, request);
 
-        Assert.Equal(AcceptedIntegrationFailureCodes.IntegrationPushBlocked, replayed.FailureCode);
+        Assert.Equal(MergeIntoIntegrationOutcome.RuntimeCatalogWaiting, replayed.Outcome);
         Assert.Contains("runtime-compatibility-unavailable", replayed.Error);
         Assert.Null(IntegrationGateJournal.Read(folder));
         Assert.Equal(originalBase, Line());
@@ -1020,6 +1099,79 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         var merged = await next.Runner.RunAsync(Project, "after-publication", folder, _repo, "develop", CancellationToken.None);
         Assert.True(merged.Outcome.IsSuccessfulIntegration(), merged.Error);
         Assert.NotEqual(originalBase, Line());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CatalogGap_HoldsReviewedDeliveryUntilPublicationOrDeadline(bool expires)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var worker = new HandoffWorker(_root) { CoordinatorStopsAtFirstProbe = false, Complete = true };
+        var clock = new FakeTimeProvider();
+        var artifacts = Directory.CreateDirectory(Path.Combine(_root, "catalog")).FullName;
+        const string revision = "f2b1d3e8757e62c190c15a1eedbd812782ff2de8";
+        var publication = new RuntimeAssetPublication(artifacts, Path.Combine(_root, "receipts"),
+            _ => Task.FromResult(new RuntimeReaderCohort([new("studio", "live", "release", revision, null, [])])),
+            typeof(GitService).Assembly);
+        var stack = Build(false, worker: worker, publication: publication, catalogTime: clock);
+        var (folder, request) = SeedHandoff(stack, worker, runtimeAsset: true);
+        var baseline = Git(_origin, "rev-parse", "develop");
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var queue = new RemoteDeliveryIntegrationCoordinator(
+            delivery => MergeHandoff(stack, folder, delivery),
+            NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
+            checkCatalogWait: async (delivery, byOperator) =>
+            {
+                var result = await stack.Runner.CheckRuntimeCatalogWaitAsync(delivery, byOperator);
+                if (result?.Outcome == MergeIntoIntegrationOutcome.RuntimeCatalogWaiting)
+                    waiting.TrySetResult();
+                return result;
+            }) { HoldRetryDelay = TimeSpan.FromMilliseconds(20) };
+
+        var completed = queue.EnqueueAsync(request);
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.False(completed.IsCompleted);
+        Assert.Equal(baseline, Git(_origin, "rev-parse", "develop"));
+        Assert.Null(IntegrationGateJournal.Read(folder));
+        Assert.Equal(1, worker.Starts);
+
+        if (expires)
+        {
+            clock.Advance(TimeSpan.FromHours(6));
+            var timedOut = await completed.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal(MergeIntoIntegrationOutcome.RuntimeCatalogTimedOut, timedOut.Outcome);
+            Assert.Contains("within six hours", timedOut.Error);
+            Assert.Equal(TaskStates.Escalated, RemoteDeliveryParkReason.ReviewLane(timedOut.Outcome.ToString(), TaskStates.HumanReview));
+            var saved = stack.Pipeline.Read(folder)!.Steps.Single(step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId);
+            Assert.Equal("runtime-catalog-timeout", saved.Verdict);
+            Assert.Equal(timedOut, await queue.EnqueueAsync(request, discardCompletedReplay: true));
+            Assert.Equal(saved.CompletedAt, stack.Pipeline.Read(folder)!.Steps
+                .Single(step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId).CompletedAt);
+            Assert.Equal(1, worker.Starts);
+            Assert.Equal(baseline, Git(_origin, "rev-parse", "develop"));
+            return;
+        }
+
+        var archivePath = Path.Combine(artifacts, "studio.zip");
+        using (var zip = ZipFile.Open(archivePath, ZipArchiveMode.Create))
+        using (var entry = new StreamWriter(zip.CreateEntry("probe").Open()))
+        {
+            entry.WriteLine("#!/bin/sh");
+            entry.WriteLine("""echo '{"Compatible":true}'""");
+        }
+        var catalogPath = Path.Combine(artifacts, "catalog.json");
+        File.WriteAllText(catalogPath + ".tmp", JsonSerializer.Serialize(new[]
+        {
+            new { role = "studio", release = "release", revision, archive = "studio.zip", entryPoint = "probe",
+                sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(archivePath))) },
+        }));
+        File.Move(catalogPath + ".tmp", catalogPath);
+        var published = await completed.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.True(published.Outcome.IsSuccessfulIntegration(), published.Error);
+        Assert.Equal(published.MergedSha, Git(_origin, "rev-parse", "develop"));
+        Assert.Null(IntegrationGateJournal.Read(folder));
     }
 
     private (string Folder, RemoteDeliveryIntegrationRequest Request) SeedHandoff(Stack stack, HandoffWorker worker,
@@ -1257,7 +1409,9 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
     private string Line() => Head(GitService.IntegrationLaneRef("develop"));
 
     private Stack Build(bool gateDies, bool gateRed = false, bool recoverOnAdmission = true, Action<string>? mutationBoundary = null,
-        StartupRepairAdmission? startupRepairs = null, HandoffWorker? worker = null, bool remoteRunner = false)
+        StartupRepairAdmission? startupRepairs = null, HandoffWorker? worker = null, bool remoteRunner = false,
+        RuntimeAssetPublication? publication = null, TimeProvider? catalogTime = null,
+        ILogger<MergeIntoDevelopRunner>? logger = null)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -1276,7 +1430,7 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         settings.SetIntegrationBranch(Project, "develop");
         settings.SetAutoPushStrategy(Project, AutoPushStrategies.Never);
         settings.SetBuildProfile(Project, new BuildProfile { BuildCmds = ["cd ."] });
-        var git = new GitService(NullLogger<GitService>.Instance, scanner, configuration);
+        var git = new GitService(NullLogger<GitService>.Instance, scanner, configuration, runtimeAssetPublication: publication);
         var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
         var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
         var integration = new TaskIntegrationStatusService(
@@ -1289,7 +1443,7 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         var runner = new MergeIntoDevelopRunner(
             git,
             pipeline,
-            NullLogger<MergeIntoDevelopRunner>.Instance,
+            logger ?? NullLogger<MergeIntoDevelopRunner>.Instance,
             projectSettings: settings,
             preDevelopBuildGate: new PreDevelopBuildGate(transport is null
                 ? new DyingBuildTestGateRunner(gateDies, gateRed)
@@ -1300,7 +1454,7 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
             batchReservations: worker is null ? null : new BatchIntegrationReservationService(),
             integrationWorktrees: worktrees, refMutationLeases: leases,
             interruptedGateRecovery: recoverOnAdmission ? recovery : null,
-            startupRepairs: startupRepairs);
+            startupRepairs: startupRepairs, timeProvider: catalogTime);
         return new Stack(scanner, git, settings, pipeline, timeline, integration, worktrees, runner, recovery);
     }
 

@@ -1165,6 +1165,14 @@ public class TaskScannerService : ITaskScanner
         // Keep both partitions on the same generation, even if a card moves
         // while this lookup is in flight.
         var publication = _indexCache?.GetSnapshotPublication();
+        return FindJob(publication, jobId, watchPath, usePublicationIndex);
+    }
+
+    internal TaskInfo? FindJobInPublication(TaskIndexPublication publication, string jobId)
+        => FindJob(publication, jobId, null, usePublicationIndex: true);
+
+    private TaskInfo? FindJob(TaskIndexPublication? publication, string jobId, string? watchPath, bool usePublicationIndex)
+    {
         IEnumerable<TaskInfo> live = publication is null ? ScanAllJobs()
             : usePublicationIndex ? publication.IdentityCandidates(jobId, archived: false)
             : publication.Live;

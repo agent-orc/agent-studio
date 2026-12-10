@@ -59,6 +59,7 @@ const OPERATIONS: Readonly<Record<string, OperationText>> = {
   'card.archive-override': { group: 'cards', label: 'Archive with an override', explanation: 'Archive a card whose delivery is not integrated yet, with a written reason.' },
   'attention.dismiss': { group: 'cards', label: 'Dismiss attention items', explanation: 'Close open operator attention items.' },
   'operator-log.append': { group: 'cards', label: 'Write the operator log', explanation: 'Add an entry to a project\'s operator log.' },
+  'goal.change': { group: 'cards', label: 'Change a goal', explanation: 'Create or edit a goal, move its state, or link Dossiers to goals. Rank, hard limits and thresholds stay with the Owner.' },
   'host.inspect': { group: 'deploy-hosts', label: 'Inspect a host', explanation: 'Read a host\'s status and health.' },
   'host.logs.collect': { group: 'deploy-hosts', label: 'Collect host logs', explanation: 'Collect the allowlisted logs of a host.' },
   'operator-artifact.retry': { group: 'deploy-hosts', label: 'Retry an artifact', explanation: 'Ask a host to retry one exact artifact.' },

@@ -414,7 +414,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.ProjectRead, "/api/operator/claim-decisions");
         // AGT-4781: every runner role with its load gate, threshold and model
         // acceptance. Installation-wide runner facts, like /api/clients.
-        Add("R", IamPermissions.WorkspaceOperate, "/api/operator/hosts");
+        Add("R", IamPermissions.WorkspaceOperate, "/api/operator/hosts", "/api/operator/runtime-compatibility/readers");
         AddProjectChecked("POST", IamPermissions.ProjectCardsWrite, "/api/operator/log", "/api/operator/log/article");
         Under("R", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-admission/{}", "review", "state");
         Under("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/operator-admission/{}", "preview");
@@ -541,7 +541,7 @@ public static class RoutePermissionCatalog
             "older-brief-delivery/decision", "open-in-vscode", "review-evidence/**", "preview-feedback",
             "merge", "merge/**", "content-review",
             // AGT-4727: the handlers also require owner or operator authority.
-            "brief-check/run-anyway", "brief-check/skip");
+            "brief-check/run-anyway", "brief-check/skip", "brief-check/disagree");
         Under("W", IamPermissions.ProjectRunsOperate, "/api/runner/{}",
             "start", "stop", "mode", "orchestrator-log/override");
         Add("W", IamPermissions.ProjectRunsOperate,

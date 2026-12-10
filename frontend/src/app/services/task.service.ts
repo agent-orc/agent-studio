@@ -208,7 +208,7 @@ export interface IntegrationRecoveryResponse {
  * true: no review slot is spent by this action.
  */
 export interface IntegrationRetryResponse {
-  status: 'integrated' | 'failed';
+  status: 'integrated' | 'failed' | 'queued';
   reason: string;
   outcome: string | null;
   /** Ladder rung this replay spent; 0 for an operator replay, which restarts the ladder. */
@@ -1092,6 +1092,14 @@ export class TaskService {
     return this.http.post<{ briefCheck: BriefCheckRecord | null }>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/brief-check/run-anyway`,
       { reason: reason ?? null },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath));
+  }
+
+  disagreeWithCardSteward(jobId: string, reason: string, watchPath?: string) {
+    return this.http.post<{ briefCheck: BriefCheckRecord | null }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/brief-check/disagree`,
+      { reason },
       this.withWatchPath(watchPath),
     ).pipe(this.afterMutation(jobId, watchPath));
   }

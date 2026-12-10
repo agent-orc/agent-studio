@@ -13,7 +13,7 @@ public sealed record IntegrationGateHandoff(
 
     /// <summary>
     /// AGT-4749: the push status of a publication after the gate that returned a
-    /// definite failure (for example <c>runtime-compatibility-unavailable</c>).
+    /// refusal that ends this handoff. A catalog wait is queued separately.
     /// Written before the runner rolls the unpublished merge back and releases the
     /// handoff, so a process that stops in between never replays it.
     /// </summary>

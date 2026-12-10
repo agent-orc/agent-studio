@@ -301,7 +301,8 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
         openItems: [{ itemId: 'prior', title: 'Prior finding', importance: 70 }], sourcesRead: [],
         sourcesMissing: ['cadence'], tokensUsed: 0, sessionsUsed: 0 },
       { id: 'r1', personaId: 'mira', publishedAtUtc: stamp, state: 'published', template: 'security-v1',
-        reason: 'completed', openItems: [{ itemId: 'item-critical', title: 'Backup gap', importance: 97,
+        reason: 'completed', goalReports: [{ projectId: project.id, key: 'AGT-G2', state: 'healthy', trend: 'steady' }],
+        openItems: [{ itemId: 'item-critical', title: 'Backup gap', importance: 97,
           body: 'No scheduled off-host backup was found.' }], sourcesRead: ['audit'], sourcesMissing: [],
         tokensUsed: 30, sessionsUsed: 1 },
     ] });
@@ -824,6 +825,32 @@ test('Ask opens the in-app chat for the persona', async ({ page }) => {
   await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
 });
 
+test('persona page shows the next wake and its cause', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  await setup(page);
+  const atUtc = '2026-12-10T12:00:00Z';
+  let cause = 'base-rhythm';
+  await page.route('**/api/workspaces/*/personas/*/sheet', route =>
+    route.fulfill({ json: { nextWake: { atUtc, cause } } }));
+  for (const [value, label] of [['base-rhythm', 'Base rhythm'], ['self-set', 'Self-set'], ['alarm', 'Alarm']]) {
+    cause = value;
+    if (value !== 'base-rhythm') await page.getByRole('button', { name: '← Team', exact: true }).click();
+    await openPersona(page);
+    const wake = page.getByTestId('persona-next-wake');
+    await expect(wake).toContainText(label);
+    await expect(wake.locator('time')).toHaveAttribute('datetime', atUtc);
+    if (value === 'alarm') {
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const theme of ['light', 'dark'] as const) {
+          await setTheme(page, theme);
+          await page.getByTestId('persona-page').screenshot({ path: join(resultDir, `persona-next-wake-${theme}-${width}.png`) });
+        }
+      }
+    }
+  }
+});
+
 test('character sheet shows distinct time-window and revision statistics in both themes', async ({ page }) => {
   mkdirSync(resultDir, { recursive: true });
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -895,6 +922,7 @@ test('value panel links misses and outcomes; one report rating stays a count', a
   const completed = page.getByTestId('persona-report-r1');
   const refusal = page.getByTestId('persona-report-r0');
   await expect(completed).toContainText('Published report');
+  await expect(completed.getByRole('list', { name: 'Owned goals' })).toContainText('AGT-G2 · healthy · steady');
   await expect(completed).toContainText('Backup gap');
   await expect(completed).toContainText('No scheduled off-host backup was found.');
   await expect(completed).toContainText('Sources read: audit');

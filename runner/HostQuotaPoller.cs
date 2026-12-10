@@ -8,51 +8,68 @@ using Porta.Pty;
 namespace AgentRunner;
 
 /// <summary>Claims the Task Server's single subscription probe lease, then reads locally.</summary>
-public sealed class HostQuotaPoller(TaskServerClient client, RunnerOptions options, Action<string> log)
+public sealed class HostQuotaPoller(TaskServerClient client, RunnerOptions options, Action<string> log,
+    TimeProvider? timeProvider = null)
 {
-    public async Task PollAsync(CancellationToken ct)
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(30);
+    private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
+
+    public Task PollAsync(CancellationToken ct)
+        => Task.WhenAll(PollProviderAsync("claude", ct), PollProviderAsync("codex", ct));
+
+    private async Task PollProviderAsync(string provider, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
-            foreach (var provider in new[] { "claude", "codex" })
+            var attemptedAt = _clock.GetUtcNow().UtcDateTime;
+            DateTime? nextAt = null;
+            try
             {
-                try
+                var account = HostQuotaIdentity.Observe(provider);
+                var requestKey = !account.IsAlias && account.Digest is { } digest
+                    ? digest : ProviderAccountDigest.Create(provider, null);
+                var claim = await client.ClaimHostQuotaAsync(
+                    new(client.RunnerInstanceId, provider, requestKey, account), ct);
+                if (claim is null) return; // Older Task Server or local compatibility profile.
+                var key = claim.SubscriptionKey ?? requestKey;
+                var binary = provider == "claude" ? options.ClaudeCliBin : options.CodexCliBin;
+                if (claim.Reading is { Error: null } cached && cached.SubscriptionKey == key && cached.Provider == provider)
+                    Observe(cached.ObservedAt, cached.Windows);
+                if (!claim.Granted) nextAt = claim.NextAt;
+                else if (claim.ProbeId is { } probeId)
                 {
-                    var account = HostQuotaIdentity.Observe(provider);
-                    var requestKey = !account.IsAlias && account.Digest is { } digest
-                        ? digest : ProviderAccountDigest.Create(provider, null);
-                    var claim = await client.ClaimHostQuotaAsync(
-                        new(client.RunnerInstanceId, provider, requestKey, account), ct);
-                    if (claim is null) return; // Older Task Server or local compatibility profile.
-                    var key = claim.SubscriptionKey ?? requestKey;
-                    var binary = provider == "claude" ? options.ClaudeCliBin : options.CodexCliBin;
-                    if (claim.Reading is { Error: null } cached && cached.SubscriptionKey == key && cached.Provider == provider)
-                        Observe(cached.ObservedAt, cached.Windows);
-                    if (!claim.Granted || claim.ProbeId is null) continue;
                     var reading = await HostQuotaReader.ReadAsync(provider, binary, ct, log);
                     var current = HostQuotaIdentity.Observe(provider);
-                    if (account.Digest != current.Digest || account.IsAlias != current.IsAlias
-                        || account.Digest is null && account.Generation != current.Generation) continue;
-                    await client.ReportHostQuotaAsync(new(
-                        client.RunnerInstanceId, provider, requestKey, claim.ProbeId,
-                        reading.ObservedAt, reading.CliVersion, reading.Plan,
-                        reading.Windows, reading.Error, reading.HostTimeZone), ct);
-                    if (reading.Error is null) Observe(reading.ObservedAt, reading.Windows);
-
-                    void Observe(DateTime at, IReadOnlyList<HostQuotaWindowDto> windows)
+                    if (account.Digest == current.Digest && account.IsAlias == current.IsAlias
+                        && (account.Digest is not null || account.Generation == current.Generation))
                     {
-                        if (RunnerModelAcceptanceProbe.Shared.ObserveUsage(provider, key, at, windows))
-                            ProviderAuthProbe.Shared.UsageWindowChanged(binary, at);
+                        await client.ReportHostQuotaAsync(new(
+                            client.RunnerInstanceId, provider, requestKey, probeId,
+                            reading.ObservedAt, reading.CliVersion, reading.Plan,
+                            reading.Windows, reading.Error, reading.HostTimeZone), ct);
+                        if (reading.Error is null) Observe(reading.ObservedAt, reading.Windows);
                     }
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
-                catch (Exception exception)
+
+                void Observe(DateTime at, IReadOnlyList<HostQuotaWindowDto> windows)
                 {
-                    // CLI output and credential data must never enter runtime logs.
-                    log($"host quota {provider} transport failed: {exception.GetType().Name}");
+                    if (RunnerModelAcceptanceProbe.Shared.ObserveUsage(provider, key, at, windows))
+                        ProviderAuthProbe.Shared.UsageWindowChanged(binary, at);
                 }
             }
-            try { await Task.Delay(TimeSpan.FromSeconds(30), ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception exception)
+            {
+                // CLI output and credential data must never enter runtime logs.
+                log($"host quota {provider} transport failed: {exception.GetType().Name}");
+            }
+            var delay = PollInterval;
+            if (nextAt is { } retryAt && retryAt > attemptedAt)
+            {
+                var untilRetry = retryAt - _clock.GetUtcNow().UtcDateTime;
+                delay = TimeSpan.FromTicks(Math.Clamp(untilRetry.Ticks, 0, PollInterval.Ticks));
+            }
+            try { await Task.Delay(delay, _clock, ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
         }
     }

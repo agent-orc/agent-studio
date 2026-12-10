@@ -47,6 +47,20 @@ public sealed class OperatorDecisionBriefTests : IDisposable
         new HashSet<string> { OperatorOperationIds.PersonaReportPublish }, true);
 
     [Fact]
+    public void Render_names_affected_goals_and_reports_the_highest_priority_rank()
+    {
+        var brief = OperatorDecisionBrief.Render(Night(), Audience, goalsFor: decision => decision.Id == "dec-routing"
+            ?
+            [
+                new() { Key = "AGT-G4", Rank = 4 },
+                new() { Key = "AGT-G2", Rank = 2 },
+            ] : []);
+
+        Assert.Contains("Affected goals: AGT-G4, AGT-G2. Rank priority goes to AGT-G2 (rank 2).", brief.Body);
+        Assert.Contains("Affected goals: None identified.", brief.Body);
+    }
+
+    [Fact]
     public void Render_LeadsWithDecisionsAndDistinguishesStates()
     {
         var brief = OperatorDecisionBrief.Render(Night(), Audience);

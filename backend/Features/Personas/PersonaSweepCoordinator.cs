@@ -3,8 +3,6 @@ using AgentStudio.Operator;
 using AgentStudio.Quota;
 using AgentStudio.Registry;
 using AgentStudio.Security;
-using AgentStudio.Shared;
-using AgentStudio.Tasks;
 using AgentStudio.Cli;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Management;
@@ -25,7 +23,6 @@ public sealed class PersonaSweepCoordinator
     private readonly OperatorDecisionLog _decisions;
     private readonly AccessSecurityStore _security;
     private readonly ClientIdentityStore _clients;
-    private readonly TaskScannerService _scanner;
     private readonly WorkspaceSettingsService _workspaceSettings;
     private readonly StudioBackupService _backups;
     private readonly ControlPlaneAuditMonitor _audit;
@@ -36,15 +33,16 @@ public sealed class PersonaSweepCoordinator
     private readonly IHttpClientFactory _httpClients;
     private readonly V1ReviewExecutorRegistry _executionHosts;
     private readonly FleetDiagnosisGrounds? _fleetGrounds;
+    private readonly PersonaGoals? _goals;
 
     public PersonaSweepCoordinator(PersonaActivationStore activations, PersonaSchedulingService scheduling,
         WorkspaceRegistry workspaces, ProjectRegistry projects, WorkspaceQuotaService quotas,
         OperatorDecisionLog decisions, AccessSecurityStore security, ClientIdentityStore clients,
-        TaskScannerService scanner, IModelSelectionService selection,
+        IModelSelectionService selection,
         WorkspaceSettingsService workspaceSettings, StudioBackupService backups,
         ControlPlaneAuditMonitor audit, WeeklyIssueStore issues,
         IConfiguration configuration, IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts,
-        ILogger<PersonaSweepCoordinator> logger, FleetDiagnosisGrounds? fleetGrounds = null)
+        ILogger<PersonaSweepCoordinator> logger, FleetDiagnosisGrounds? fleetGrounds = null, PersonaGoals? goals = null)
     {
         _activations = activations;
         _scheduling = scheduling;
@@ -54,7 +52,6 @@ public sealed class PersonaSweepCoordinator
         _decisions = decisions;
         _security = security;
         _clients = clients;
-        _scanner = scanner;
         _selection = selection;
         _workspaceSettings = workspaceSettings;
         _backups = backups;
@@ -65,6 +62,7 @@ public sealed class PersonaSweepCoordinator
         _executionHosts = executionHosts;
         _logger = logger;
         _fleetGrounds = fleetGrounds;
+        _goals = goals;
     }
 
     /// <summary>
@@ -92,25 +90,33 @@ public sealed class PersonaSweepCoordinator
         IReadOnlyList<AgentStudio.Watcher.WatcherSignalObservation> observations, CancellationToken ct)
     {
         var result = new List<PersonaOccurrenceReceipt>();
-        var events = _decisions.Read(0, 10_000, _ => true).Events;
+        var events = _decisions.Read(0, int.MaxValue, e => e.Time >= now - _decisions.Retention).Events;
         IReadOnlyList<PersonaTrigger>? wardenFacts = null;
-        var tasks = _scanner.GetResidentIdentityFacts();
-        var hosts = _clients.ListPublished().Where(host => host.Kind == ClientIdentityKind.Service
-            && host.RunnerAvailableSlots is > 0 && host.DrainRequestedAt is null
-            && host.LastSeenAt is { } seen && now - seen < TimeSpan.FromMinutes(2)).ToArray();
-        var executionHosts = hosts.Length == 0 ? [] :
-            await CodexExecutionModelCatalogue.ReadHostsAsync(_configuration, _httpClients, _executionHosts, ct) ?? [];
+        var clients = _clients.ListPublished().Where(EligibleClient).ToDictionary(client => client.Id, StringComparer.Ordinal);
+        var executionHosts = clients.Count == 0 ? [] : await CodexExecutionModelCatalogue.ReadHostsAsync(
+            _configuration, _httpClients, _executionHosts, ct) ?? [];
+        var hosts = executionHosts.Where(host =>
+            clients.ContainsKey(host.RunnerId) && host.Status == "active" && host.LastSeenAt > now.AddMinutes(-3) &&
+            host.HostAdmission.AdmissionState == "open").ToArray();
         foreach (var workspace in _workspaces.List())
         {
             var projects = _projects.List().Where(p => p.WorkspaceId == workspace.Id && !p.Archived).ToArray();
             var activations = _activations.Instances(workspace.Id).Where(a => a.Steering is null
                 && (a.Place?.Kind != PersonaPlaces.Project || projects.Any(p => p.Id == a.Place.Id))).ToArray();
             if (activations.Length == 0) continue;
-            var quota = _quotas.Snapshot(workspace.Id);
-            var personaQuotaStatus = WorkspaceQuotaPolicy.Status(
-                new QuotaLimits(quota.Limits?.ModelTokensPerWeek,
-                    quota.Limits?.ComputeCoreHoursPerWeek, null, quota.Limits?.WeeklyBudgetUsd,
-                    quota.Limits?.IncludeCacheReads ?? true), quota.Usage);
+            if (_goals is not null && !_security.OperatorKillRequested)
+            {
+                foreach (var chief in activations.Where(a => a.RoleId == "chief-of-staff" &&
+                    a.State == PersonaStates.Active && a.Operations.Contains("card.requeue", StringComparer.Ordinal) &&
+                    _security.HasLivePersonaGrant(workspace.Id, a.InstanceId ?? a.PersonaId)))
+                {
+                    try { await _goals.OrderReadyAsync(chief, workspace.Id, ct); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        _logger.LogWarning(ex, "Chief of staff could not order Ready by goals in {Workspace}", workspace.Id);
+                    }
+                }
+            }
             var triggers = activations.ToDictionary(a => a.InstanceId ?? a.PersonaId, a =>
             {
                 var key = workspace.Id + ":" + (a.InstanceId ?? a.PersonaId);
@@ -125,9 +131,8 @@ public sealed class PersonaSweepCoordinator
                         fleet.Add(fleetManual);
                     return (IReadOnlyList<PersonaTrigger>)fleet;
                 }
-                var rows = events.Where(e => e.Time >= now.AddHours(-24)
-                    && (e.Project is null || projectNames.Contains(e.Project)))
-                    .Select(e => new PersonaTrigger(e.Time, e.Type, e.Id)).ToList();
+                var rows = events.Where(e => e.Project is null || projectNames.Contains(e.Project))
+                    .Select(e => new PersonaTrigger(e.Time, e.Type, e.Id, Project: e.Project)).ToList();
                 if ((a.RoleId ?? a.Descriptor.Id) == "presenter")
                     rows.AddRange(_issues.List(workspace.Id).Where(i => i.PublishedAtUtc >= now.AddDays(-31))
                         .Select(i => new PersonaTrigger(i.PublishedAtUtc, "magazine.issue-published", i.Id)));
@@ -140,59 +145,90 @@ public sealed class PersonaSweepCoordinator
                         && o.Details.TryGetValue("personaFact", out _))
                         .Select(o => new PersonaTrigger(o.ObservedAtUtc,
                             o.Details["personaFact"], AgentStudio.Watcher.WatcherFingerprint.Compute(o),
-                            o.Severity is "Critical" ? 90 : 0)));
+                            o.Severity is "Critical" ? 90 : 0, o.Project, IsObservation: true)));
                 }
                 if ((a.RoleId ?? a.Descriptor.Id) == "improvement-scout")
                     rows.AddRange(observations.Where(o => projectNames.Contains(o.Project)
                         && (o.Severity is "High" or "Critical"))
                         .Select(o => new PersonaTrigger(o.ObservedAtUtc, "watcher.material-case",
-                            AgentStudio.Watcher.WatcherFingerprint.Compute(o))));
+                            AgentStudio.Watcher.WatcherFingerprint.Compute(o), Project: o.Project, IsObservation: true)));
                 if (_manualRuns.TryGetValue(key, out var manual)) rows.Add(manual);
                 return (IReadOnlyList<PersonaTrigger>)rows;
             }, StringComparer.Ordinal);
-            var zoneId = _workspaceSettings.Get(workspace.Id).UsageTimeZone;
-            TimeZoneInfo zone;
-            try { zone = string.IsNullOrWhiteSpace(zoneId) ? TimeZoneInfo.Utc : TimeZoneInfo.FindSystemTimeZoneById(zoneId); }
-            catch (TimeZoneNotFoundException) { zone = TimeZoneInfo.Utc; }
-            result.AddRange(_scheduling.Sweep(workspace.Id, now, quota.Limits?.ModelTokensPerWeek,
-                activations, triggers, activation =>
-                {
-                    var fleet = FleetOperatorPolicy.Is(activation);
-                    var scoped = projects.Where(p => PersonaGroundsPolicy.AllowsProject(activation, p.Id, p.DisplayName)).ToArray();
-                    var scopedHosts = hosts.Where(h => scoped.Length == 0 || h.RunnerProjectPreflights.Count == 0
-                        || scoped.Any(p => h.RunnerProjectPreflights.Any(f => f.ProjectId == p.Id && f.Status == "ready")))
-                        .ToArray();
-                    var project = scoped.FirstOrDefault()?.DisplayName;
-                    var readyTasks = tasks.Where(t => t.State == TaskStates.Ready && scoped.Any(p =>
-                        p.DisplayName.Equals(t.ProjectName, StringComparison.OrdinalIgnoreCase))).ToArray();
-                    bool Serves(ClientIdentity host, TaskInfo task) => host.RunnerProjectPreflights.Count == 0
-                        || scoped.Any(p => p.DisplayName.Equals(task.ProjectName, StringComparison.OrdinalIgnoreCase)
-                            && host.RunnerProjectPreflights.Any(f => f.ProjectId == p.Id && f.Status == "ready"));
-                    var idleHosts = scopedHosts.Where(h => !readyTasks.Any(t => Serves(h, t))).ToArray();
-                    bool Accepts(ClientIdentity client, string cli, string? model) => executionHosts.Any(host =>
-                        host.RunnerId == client.Id && CodexExecutionModelCatalogue.AcceptsPersonaModel(host, cli, model, now));
-                    var candidates = fleet || idleHosts.Length == 0 ? scopedHosts : idleHosts;
-                    var route = SelectOccurrenceRoute(_selection, activation, project,
-                        (cli, model) => candidates.Any(h => Accepts(h, cli, model))).Result;
-                    var idle = route.ShouldLaunch
-                        ? idleHosts.Where(h => Accepts(h, route.Route.CliType, route.Route.Model)).Select(h => h.Id).ToArray()
-                        : [];
-                    var ready = fleet ? tasks.Any(t => t.State == TaskStates.Ready && !t.Fixture && projects.Any(p =>
-                            WatchPathComparison.PathsEqual(p.StorageLocation, t.WatchPath)))
-                        : idleHosts.Length == 0 && scopedHosts.Length > 0 && readyTasks.Length > 0;
-                    var investigationHosts = fleet && now.DayOfWeek == DayOfWeek.Sunday && route.ShouldLaunch
-                        ? scopedHosts.Where(h => Accepts(h, route.Route.CliType, route.Route.Model)).Select(h => h.Id).ToArray()
-                        : [];
-                    return new PersonaAdmissionFacts(personaQuotaStatus, quota.MeterComplete, idle, ready,
-                        (!fleet || !_security.OperatorKillRequested) && _security.HasLivePersonaGrant(workspace.Id, activation.InstanceId ?? activation.PersonaId),
-                        route.ShouldLaunch,
-                        !fleet || investigationHosts.Length > 0,
-                        fleet ? investigationHosts : null);
-                }, zone));
+            result.AddRange(Schedule(workspace.Id, now, activations, projects, triggers, hosts, clients,
+                client => client.RunnerAvailableSlots is > 0 && client.LastSeenAt > now.AddMinutes(-2),
+                PersonaSchedulingService.WorkspaceZone(_workspaceSettings, workspace.Id)));
             foreach (var activation in activations)
                 _manualRuns.TryRemove(workspace.Id + ":" + (activation.InstanceId ?? activation.PersonaId), out _);
         }
         return result;
+    }
+
+    internal bool AdmitWaiting(string workspaceId, RunnerCapabilitySnapshotDto host, DateTime now,
+        PersonaLeaseClaimRequest request)
+    {
+        var client = _clients.FindPublished(host.RunnerId);
+        if (client is null || !EligibleClient(client)) return false;
+        var projects = _projects.List().Where(project => project.WorkspaceId == workspaceId && !project.Archived).ToArray();
+        var activations = _activations.Instances(workspaceId).Where(activation => activation.Steering is null
+            && (activation.Place?.Kind != PersonaPlaces.Project || projects.Any(project => project.Id == activation.Place.Id)))
+            .ToArray();
+        var triggers = activations.Where(activation => request.FleetDiagnosisSupported && FleetOperatorPolicy.Is(activation))
+            .ToDictionary(activation => activation.InstanceId ?? activation.PersonaId,
+                activation => (IReadOnlyList<PersonaTrigger>)(_fleetGrounds?.Read(workspaceId, activation, projects) ?? [])
+                    .Select(source => new PersonaTrigger(source.ObservedAtUtc ?? now,
+                        FleetOperatorPolicy.DiagnosisTrigger, source.Ref)).ToArray(), StringComparer.Ordinal);
+        return Schedule(workspaceId, now, activations, projects, triggers, [host],
+            new Dictionary<string, ClientIdentity> { [client.Id] = client }, _ => true,
+            retryWaitingOnly: true, routedProviderSupported: request.RoutedProviderSupported)
+            .Any(receipt => receipt.State == PersonaOccurrenceStates.Admitted);
+    }
+
+    private static bool EligibleClient(ClientIdentity client)
+        => client.Kind == ClientIdentityKind.Service && client.DrainRequestedAt is null;
+
+    private IReadOnlyList<PersonaOccurrenceReceipt> Schedule(string workspaceId, DateTime now,
+        IReadOnlyList<PersonaActivationV1> activations, IReadOnlyList<ProjectRecord> projects,
+        IReadOnlyDictionary<string, IReadOnlyList<PersonaTrigger>> triggers,
+        IReadOnlyList<RunnerCapabilitySnapshotDto> hosts, IReadOnlyDictionary<string, ClientIdentity> clients,
+        Func<ClientIdentity, bool> slotAvailable, TimeZoneInfo? zone = null,
+        bool retryWaitingOnly = false, bool routedProviderSupported = true)
+    {
+        var quota = _quotas.Snapshot(workspaceId);
+        var status = WorkspaceQuotaPolicy.Status(
+            new QuotaLimits(quota.Limits?.ModelTokensPerWeek,
+                quota.Limits?.ComputeCoreHoursPerWeek, null, quota.Limits?.WeeklyBudgetUsd,
+                quota.Limits?.IncludeCacheReads ?? true), quota.Usage);
+        return _scheduling.Sweep(workspaceId, now, quota.Limits?.ModelTokensPerWeek,
+            activations, triggers, activation =>
+            {
+                var fleet = FleetOperatorPolicy.Is(activation);
+                var scoped = projects.Where(project => PersonaGroundsPolicy.AllowsProject(
+                    activation, project.Id, project.DisplayName)).ToArray();
+                var scopedHosts = hosts.Where(host =>
+                {
+                    var preflights = clients[host.RunnerId].RunnerProjectPreflights;
+                    return scoped.Length == 0 || preflights.Count == 0
+                        || scoped.Any(project => preflights.Any(fact => fact.ProjectId == project.Id && fact.Status == "ready"));
+                }).ToArray();
+                var idleHosts = scopedHosts.Where(host => slotAvailable(clients[host.RunnerId])).ToArray();
+                bool Accepts(RunnerCapabilitySnapshotDto host, string cli, string? model)
+                    => CodexExecutionModelCatalogue.AcceptsPersonaModel(host, cli, model, now, routedProviderSupported);
+                ModelSelectionDecision Select(IReadOnlyList<RunnerCapabilitySnapshotDto> candidates)
+                    => SelectOccurrenceRoute(_selection, activation, scoped.FirstOrDefault()?.DisplayName,
+                        (cli, model) => candidates.Any(host => Accepts(host, cli, model)));
+                var route = Select(idleHosts).Result;
+                var idle = route.ShouldLaunch
+                    ? idleHosts.Where(host => Accepts(host, route.Route.CliType, route.Route.Model))
+                        .Select(host => host.RunnerId).ToArray()
+                    : [];
+                var modelReady = scopedHosts.Length == 0 || route.ShouldLaunch
+                    || idleHosts.Length < scopedHosts.Length && Select(scopedHosts).Result.ShouldLaunch;
+                return new PersonaAdmissionFacts(status, quota.MeterComplete, idle,
+                    (!fleet || !_security.OperatorKillRequested) &&
+                        _security.HasLivePersonaGrant(workspaceId, activation.InstanceId ?? activation.PersonaId),
+                    modelReady, !fleet || now.DayOfWeek == DayOfWeek.Sunday && modelReady);
+            }, zone, retryWaitingOnly);
     }
 
     internal static ModelSelectionDecision SelectOccurrenceRoute(
@@ -222,7 +258,7 @@ public sealed class PersonaSweepCoordinator
                     "verification-failed" or "verification-overdue" => ("restore-test.due", 85),
                     _ => ("", 0),
                 };
-                if (type.Length > 0) facts.Add(new PersonaTrigger(now, type, "backup:" + warning.Code, floor));
+                if (type.Length > 0) facts.Add(new PersonaTrigger(now, type, "backup:" + warning.Code, floor, IsObservation: true));
             }
         }
         catch (Exception ex)
@@ -230,7 +266,7 @@ public sealed class PersonaSweepCoordinator
             _logger.LogWarning(ex, "Persona warden backup fact read failed");
         }
         if (_audit.Integrity.State == ControlPlaneAuditIntegrityStates.Failed)
-            facts.Add(new PersonaTrigger(now, "audit.chain-broken", "audit:chain-broken", 95));
+            facts.Add(new PersonaTrigger(now, "audit.chain-broken", "audit:chain-broken", 95, IsObservation: true));
         return facts;
     }
 }

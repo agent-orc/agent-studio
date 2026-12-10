@@ -199,6 +199,13 @@
       "bytes": 170051
     },
     {
+      "path": "backend/Host/EndpointMapping.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract ordered registration blocks into feature-owned extensions for task routes, project content routes, and operator routes. Keep MapAllEndpoints as the composition root and preserve task group filters, route order, and the local and proxied v1 ownership checks.",
+      "lines": 243,
+      "bytes": 10690
+    },
+    {
       "path": "backend/Host/Program.cs",
       "status": "measured-backlog",
       "strategy": "Extract ordered feature registration extension methods, preserving service and endpoint order.",

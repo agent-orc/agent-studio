@@ -200,7 +200,12 @@ public static class GateEnvironmentRetryFactsReader
            || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.ServerCheckoutMissing, ReplayAvailable: true }
            || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.GitCommandTimeout, ReplayAvailable: true }
            || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.RebaseAttributionFailed, ReplayAvailable: true }
-           || integration?.Failure?.Code == AcceptedIntegrationFailureCodes.ConceptDossierRejected;
+           || integration?.Failure?.Code == AcceptedIntegrationFailureCodes.ConceptDossierRejected
+           || IsRuntimeCatalogRetry(integration);
+
+    internal static bool IsRuntimeCatalogRetry(TaskIntegrationStatus? integration)
+        => integration?.Failure?.Code is RuntimeAssetPublicationPolicy.CatalogWaiting
+            or RuntimeAssetPublicationPolicy.CatalogTimedOut;
 
     /// <summary>
     /// The host-side integration faults this ladder replays. CAC-18 keeps a gate

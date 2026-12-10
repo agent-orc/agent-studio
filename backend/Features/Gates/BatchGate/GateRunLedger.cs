@@ -96,6 +96,10 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
     public const int FollowUpDays = 2;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly object _writeLock = new();
+    private long _changeVersion;
+    internal long ChangeVersion => Interlocked.Read(ref _changeVersion);
+    private long _fileReads;
+    internal long FileReads => Interlocked.Read(ref _fileReads);
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly ILogger<GateRunLedger> _logger = logger ?? NullLogger<GateRunLedger>.Instance;
     private readonly ConcurrentDictionary<string, DateTimeOffset> _lastFinished = new(StringComparer.OrdinalIgnoreCase);
@@ -124,7 +128,11 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
                     JsonSerializer.Serialize(file, row, Json);
                     file.Flush(true);
                 }
-                try { File.Move(temporary, path, false); }
+                try
+                {
+                    File.Move(temporary, path, false);
+                    Interlocked.Increment(ref _changeVersion);
+                }
                 catch (IOException) when (File.Exists(path))
                 {
                     if (!File.ReadAllBytes(temporary).AsSpan().SequenceEqual(File.ReadAllBytes(path)))
@@ -151,7 +159,7 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
             : Directory.Exists(root) ? Directory.GetDirectories(root) : [];
         var rows = directories.Where(Directory.Exists)
             .SelectMany(directory => Directory.EnumerateFiles(directory, "*.json"))
-            .Select(path => JsonSerializer.Deserialize<GateRunLedgerRow>(File.ReadAllText(path), Json))
+            .Select(ReadRow)
             .OfType<GateRunLedgerRow>()
             .Where(row => string.Equals(row.Project, project, StringComparison.OrdinalIgnoreCase)
                 && (type is null || string.Equals(row.Type, type, StringComparison.OrdinalIgnoreCase)))
@@ -167,21 +175,43 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
             : Directory.Exists(root) ? Directory.GetDirectories(root) : [];
         return directories.Where(Directory.Exists)
             .SelectMany(directory => Directory.EnumerateFiles(directory, "*.json"))
-            .Select(path => JsonSerializer.Deserialize<GateRunLedgerRow>(File.ReadAllText(path), Json))
+            .Select(ReadRow)
             .OfType<GateRunLedgerRow>()
             .Where(row => string.Equals(row.Project, project, StringComparison.OrdinalIgnoreCase))
             .ToArray();
     }
 
-    public GateRunDailySummary Summary(BatchGateStore store, string project, DateOnly day,
+    private GateRunLedgerRow? ReadRow(string path)
+    {
+        Interlocked.Increment(ref _fileReads);
+        return JsonSerializer.Deserialize<GateRunLedgerRow>(File.ReadAllText(path), Json);
+    }
+
+    internal IReadOnlyDictionary<DateOnly, BatchGateCapturedRecord<IReadOnlyList<GateRunLedgerRow>>> CaptureDays(string project)
+    {
+        var days = new Dictionary<DateOnly, BatchGateCapturedRecord<IReadOnlyList<GateRunLedgerRow>>>();
+        foreach (var directory in Directory.Exists(root) ? Directory.EnumerateDirectories(root) : [])
+            if (DateOnly.TryParseExact(Path.GetFileName(directory), "yyyy-MM-dd",
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+                days.Add(day, BatchGateCapturedRecord<IReadOnlyList<GateRunLedgerRow>>.Read(() => ReadAll(project, day)));
+        return days;
+    }
+
+    public GateRunDailySummary Summary(IBatchGateStateRecords store, string project, DateOnly day,
         IReadOnlyList<GateRunLedgerRow>? allRows = null)
+    {
+        return Summarize(store, project, day, date => ReadAll(project, date), allRows);
+    }
+
+    internal static GateRunDailySummary Summarize(IBatchGateStateRecords store, string project, DateOnly day,
+        Func<DateOnly, IReadOnlyList<GateRunLedgerRow>> readDay, IReadOnlyList<GateRunLedgerRow>? allRows)
     {
         var checks = store.ListPreChecks(project);
         var todayManifests = store.ListManifests().Where(manifest =>
             string.Equals(manifest.Scope.Project, project, StringComparison.OrdinalIgnoreCase)
             && store.ReadPublication(manifest.BatchId) is { } publication
             && DateOnly.FromDateTime(publication.VerifiedAtUtc.UtcDateTime) == day).ToArray();
-        allRows ??= BatchMemberTimelineProjection.Rows(this, project,
+        allRows ??= BatchMemberTimelineProjection.Rows(readDay,
             new[] { day, day.AddDays(-1) }
                 .Concat(todayManifests.SelectMany(manifest => BatchMemberTimelineProjection.Days(
                     manifest.Members.Min(member => member.ReviewCompletedAtUtc),
@@ -239,7 +269,7 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
                 .ToDictionary(group => group.Key, group => group.Sum(item => item.Value) / 60_000d,
                     StringComparer.Ordinal),
             PerCardSuites(rows, Enumerable.Range(0, FollowUpDays + 1)
-                .SelectMany(offset => ReadAll(project, day.AddDays(offset))).ToArray()))
+                .SelectMany(offset => readDay(day.AddDays(offset))).ToArray()))
         {
             SelectionEfficiency = SelectionEfficiency(rows),
         };
@@ -281,7 +311,10 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
         foreach (var directory in Directory.Exists(root) ? Directory.GetDirectories(root) : [])
             if (DateTime.TryParseExact(Path.GetFileName(directory), "yyyy-MM-dd",
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) && day < before)
-                Directory.Delete(directory, true);
+            {
+                try { Directory.Delete(directory, true); }
+                finally { Interlocked.Increment(ref _changeVersion); }
+            }
     }
 
     public static double? HostLoad()

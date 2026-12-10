@@ -110,11 +110,27 @@ public sealed class WorkbenchCatalogueService
         bool repair = true)
     {
         var root = source.BaseDir;
-
         var project = ResolveProject(projectName);
         if (repair && project != null && source.Info.Writable) EnsureCanonicalKeys(root, project);
 
-        var items = DiscoverCanonical(root, project, repair && source.Info.Writable, projectName, source.Info);
+        var docsRoot = ContainedPath(root, "docs");
+        var additions = docsRoot != null && Directory.Exists(docsRoot) ? CreatedDates(root, projectName, source.Info) : null;
+        var items = DiscoverCatalogue(root, project, repair && source.Info.Writable, additions);
+        if (repair && source.Info.Writable && _taskMutations != null)
+            DossierCardsService.Backfill(projectName, items, _scanner, _taskMutations);
+
+        return WithLinkedTaskKeys(FilterCatalogue(
+            new WorkbenchCatalogue(projectName, true, items.Count, items), includeHistory));
+    }
+
+    /// <summary>Cold graph reads reuse catalogue parsing without deriving Git dates or repairing records.</summary>
+    internal IReadOnlyList<WorkbenchListItem> ReadDescriptorCatalogue(string root) =>
+        DiscoverCatalogue(root, null, false, null);
+
+    private List<WorkbenchListItem> DiscoverCatalogue(string root, ProjectRecord? project, bool requireKey,
+        IReadOnlyDictionary<string, DateTime>? additions)
+    {
+        var items = DiscoverCanonical(root, project, requireKey, additions);
         foreach (var duplicate in items
                      .Where(item => item.Valid)
                      .GroupBy(item => item.Id, StringComparer.Ordinal)
@@ -166,12 +182,7 @@ public sealed class WorkbenchCatalogueService
                 legacy.SourceTaskKeys));
         }
 
-        if (repair && source.Info.Writable && _taskMutations != null)
-            DossierCardsService.Backfill(projectName, items, _scanner, _taskMutations);
-
-        return WithLinkedTaskKeys(FilterCatalogue(
-            new WorkbenchCatalogue(projectName, true, items.Count, items),
-            includeHistory));
+        return items;
     }
 
     /// <summary>
@@ -281,6 +292,12 @@ public sealed class WorkbenchCatalogueService
         var source = ResolveSource(projectName);
         if (source == null) return null;
         return ReadFromSource(projectName, id, source);
+    }
+
+    internal static string? ReadTaggingContent(WikiSourceContext source, WorkbenchListItem item)
+    {
+        var path = ContainedPath(source.BaseDir, item.EntryPath);
+        return path == null ? null : ReadHtmlWithinLimit(path);
     }
 
     internal WorkbenchCatalogue? ListForDecisionDesk(ProjectRecord project, WikiContentSnapshot? published)
@@ -531,13 +548,11 @@ public sealed class WorkbenchCatalogueService
         string root,
         ProjectRecord? project,
         bool requireKey,
-        string projectName,
-        WikiSourceInfo sourceInfo)
+        IReadOnlyDictionary<string, DateTime>? additions)
     {
         var result = new List<WorkbenchListItem>();
         var docsRoot = ContainedPath(root, "docs");
         if (docsRoot == null || !Directory.Exists(docsRoot)) return result;
-        var additions = CreatedDates(root, projectName, sourceInfo);
         foreach (var found in EnumerateWorkbenchDescriptors(docsRoot))
         {
             var dir = Path.GetDirectoryName(found)!;
@@ -582,7 +597,7 @@ public sealed class WorkbenchCatalogueService
                         throw new InvalidDataException("createdAt must be an ISO UTC timestamp ending in Z.");
                     created = explicitCreated.UtcDateTime;
                 }
-                else if (additions.TryGetValue(descriptorRel, out var firstAdded))
+                else if (additions?.TryGetValue(descriptorRel, out var firstAdded) == true)
                     created = firstAdded;
                 var editedBy = schema >= 2 ? RequiredString(obj, "editedBy") : OptionalString(obj, "editedBy");
                 // Schema v1 records its status moves in an optional history (AGT-4761); it is read leniently.
@@ -632,6 +647,7 @@ public sealed class WorkbenchCatalogueService
                     CreatedAtUtc = created,
                     Pattern = ArticlePatterns.Normalize(OptionalString(obj, "pattern")),
                     Tags = ReadTags(obj),
+                    Goals = WorkbenchGoalService.ReadDescriptorGoals(obj),
                     TaggingStatus = OptionalString(obj, "taggingStatus") switch
                     {
                         "tagged" => "tagged", "tags-proposed" => "tags-proposed", _ => null,
@@ -1623,6 +1639,11 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     /// </summary>
     public string[] Tags { get; init; } = [];
     public string? TaggingStatus { get; init; }
+    /// <summary>
+    /// AGT-4768: keys of the goals this Dossier contributes to, from the
+    /// descriptor's optional <c>goals[]</c>. Written by <see cref="WorkbenchGoalService"/>.
+    /// </summary>
+    public string[] Goals { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore]
     public string[] DescriptorSourceTaskKeys { get; init; } = [];
     public string[] RelatedTaskKeys { get; init; } = [];

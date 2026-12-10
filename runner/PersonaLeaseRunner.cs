@@ -14,28 +14,43 @@ public sealed record PersonaLeaseCompletionWire(string RunnerId, string Workspac
 /// <summary>One host-owned, bounded persona call at a time.</summary>
 internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient client, Action<string> log)
 {
-    public async Task PollAsync(CancellationToken shutdown)
+    private int _consecutiveFailures;
+    private DateTime _nextClaimAt;
+    public Task Completion { get; private set; } = Task.CompletedTask;
+    public int OccupiedSlots => Completion.IsCompleted ? 0 : 1;
+    public bool CanPoll => Completion.IsCompleted && DateTime.UtcNow >= _nextClaimAt;
+
+    public async Task<bool> TryStartAsync(CancellationToken claimToken, CancellationToken shutdown)
     {
-        var consecutiveFailures = 0;
-        while (!shutdown.IsCancellationRequested)
+        if (!CanPoll || shutdown.IsCancellationRequested) return false;
+        try
         {
-            try
-            {
-                var lease = await client.ClaimPersonaAsync(options.RunnerId, shutdown);
-                consecutiveFailures = 0;
-                if (lease is not null) await RunAsync(lease, shutdown);
-                else await Task.Delay(TimeSpan.FromSeconds(5), shutdown);
-            }
-            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { break; }
-            catch (Exception ex)
-            {
-                log($"persona-lease-poll-failed error={ex.GetType().Name}: {ex.Message}");
-                consecutiveFailures = Math.Min(consecutiveFailures + 1, 4);
-                var backoffSeconds = Math.Min(60, 5 * (1 << consecutiveFailures));
-                try { await Task.Delay(TimeSpan.FromSeconds(backoffSeconds), shutdown); }
-                catch (OperationCanceledException) { break; }
-            }
+            var lease = await client.ClaimPersonaAsync(options.RunnerId, claimToken);
+            _consecutiveFailures = 0;
+            if (lease is null) return false;
+            Completion = RunClaimedAsync(lease, shutdown);
+            return true;
         }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { return false; }
+        catch (Exception ex)
+        {
+            BackOff(ex);
+            return false;
+        }
+    }
+
+    private async Task RunClaimedAsync(PersonaLeaseWire lease, CancellationToken shutdown)
+    {
+        try { await RunAsync(lease, shutdown); }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
+        catch (Exception ex) { BackOff(ex); }
+    }
+
+    private void BackOff(Exception ex)
+    {
+        log($"persona-lease-poll-failed error={ex.GetType().Name}: {ex.Message}");
+        _consecutiveFailures = Math.Min(_consecutiveFailures + 1, 4);
+        _nextClaimAt = DateTime.UtcNow.AddSeconds(Math.Min(60, 5 * (1 << _consecutiveFailures)));
     }
 
     internal async Task RunAsync(PersonaLeaseWire lease, CancellationToken shutdown)

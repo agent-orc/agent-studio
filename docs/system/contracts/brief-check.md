@@ -110,6 +110,40 @@ answers one JSON object:
 `pass` must list no findings and `findings` at least one; any other answer is
 an unparseable verdict.
 
+## Card steward
+
+For every pending Ready check, the same worker starts the project's Card
+steward in parallel with the guide check when an eligible Persona exists.
+The role allows one Persona at each project and grants `card.object` at A1.
+An Owner creates it in shadow using
+`POST /api/workspaces/{workspaceId}/personas/instances` with
+`roleId: "card-steward"` and the project placement. Shadow has no automatic
+end. An Owner with a fresh step-up can activate a shadow instance through
+`POST /api/workspaces/{workspaceId}/personas/instances/{instanceId}/activate`
+with an empty body or a reason. The response is the existing instance with
+`state: "active"`. A repeat without settings changes returns the active
+instance. Existing persona placement and lifecycle permissions apply. The
+role has no scheduled runs.
+
+The one-shot call uses the project's brief-check CLI and model, with the role's thinking level. It supplies
+the card text, applicable repository rule data from `.agent-studio/prompt-rules/`,
+the Persona's unexpired notes and its recorded Owner outcomes with reasons.
+The call uses source and step `card-steward` in the usage ledger. The Persona
+log records the run and its source IDs. The model must name one or more
+supplied note IDs, decision IDs or rule paths for every objection. The
+role classifies a reversible hold as non-sensitive and decides without a
+second opinion.
+
+Shadow findings appear in the Persona feed. An active Persona with a live
+grant can add findings to the card's brief-check record when its result is
+ready at the guide verdict. The guide verdict sets the cutoff, with no
+separate waiting period for the steward. Later results cannot hold the card.
+A steward failure, invalid answer or call timeout is logged and leaves the
+guide verdict in effect. Active objections that arrive in time use the
+same Preparation routing as guide findings. Their `findings[]` entries
+also carry `reason`, `sources` and `personaInstanceId`. Older findings
+continue to load with their original fields.
+
 ## Verdict
 
 `BriefCheckService` checks every pending Ready card, at most four at a time,
@@ -164,9 +198,9 @@ it appears in the ad-hoc usage ledger (`source`), the model-call ledger
 
 The project settings page shows the setting as the "Brief check" card.
 
-## Run anyway and skip
+## Run anyway, disagree and skip
 
-Both routes need owner or operator authority (`HasOperatorAuthority`); the
+Run anyway and skip need owner or operator authority (`HasOperatorAuthority`); the
 route permission is `project.runs.operate`, and an operator agent session
 needs the `gate.bypass` operation. Both take an optional
 `{ "reason": "..." }`, accept `project` or `watchPath` like other task routes,
@@ -181,7 +215,23 @@ and return `{ "briefCheck": {...} }`. A refusal returns 409 with
   from now on (`skipped`, timeline `brief_check_skipped`); a held Ready card
   becomes claimable at once.
 
-The card detail shows the verdict, the findings and both actions.
+`POST /api/tasks/{jobId}/brief-check/disagree` requires a human Owner
+and `project.runs.operate`. It accepts `project` or `watchPath` and a JSON
+body `{ "reason": "..." }` of 1 to 500 characters after trimming. The task
+detail shows this action when a Card steward objection is open. The
+current summary and brief must still match the objection. The handler
+queues one `lesson` note for the cited Persona through the
+[project notes batch](persona-notes.md#run-and-batch-contract) using the
+card key as its source and the Owner's reason as its text. After the note
+is durable, it records `brief_check_released`, sets
+`briefCheck.status: "released"` and `briefCheck.actorAction: "disagree"`,
+and moves the card from Preparation to Ready with detail
+`brief-check-disagree`. The response is `{ "briefCheck": {...} }`.
+An invalid reason returns 400. A stale objection, a failed note write, or
+a refused move returns 409. A failure during the move leaves the release
+recorded. Retrying with the same reason can finish the move without
+creating another note. Use run anyway to release a card without writing a
+lesson.
 
 ## Evaluation
 

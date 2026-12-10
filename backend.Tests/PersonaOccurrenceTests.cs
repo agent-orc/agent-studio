@@ -2,6 +2,7 @@ using AgentStudio.Personas;
 using AgentStudio.Shared;
 using AgentStudio.Watcher;
 using AgentStudio.Bus;
+using System.Text.Json;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -10,6 +11,67 @@ public sealed class PersonaOccurrenceTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "persona-occurrence-" + Guid.NewGuid().ToString("N"));
     private static readonly DateTime Now = new(2026, 11, 9, 12, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void Legacy_refusal_copies_share_one_list_entry_and_keep_their_item_links()
+    {
+        const string occurrence = "deferred-run";
+        var activation = Warden();
+        var draft = new PersonaItemDraftV1(PersonaItemKinds.ReportLine, "Persona report unavailable",
+            "Runner slot unavailable.", null, [], 1, 1, 0, PersonaFingerprint.RefusalKey(occurrence));
+        var items = new PersonaItemStore(_root);
+        var first = items.Upsert("main", activation.PersonaId, activation.RoleId!, occurrence, draft, 0, Now);
+        var latest = first with { Id = "pit_legacy_latest", UpdatedAtUtc = Now.AddMinutes(1) };
+        File.WriteAllText(Path.Combine(_root, "main.json"),
+            JsonSerializer.Serialize(new[] { first, latest }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+
+        var reopened = new PersonaItemStore(_root);
+        Assert.Equal(latest.Id, Assert.Single(reopened.List("main")).Id);
+        Assert.Equal(first.Id, reopened.Find("main", first.Id)?.Id);
+        var updated = reopened.Upsert("main", activation.PersonaId, activation.RoleId!, occurrence,
+            draft with { Body = "Model route unavailable." }, 0, Now.AddMinutes(2));
+        Assert.Equal(latest.Id, updated.Id);
+        Assert.Equal("Model route unavailable.", Assert.Single(reopened.List("main")).Body);
+    }
+
+    [Fact]
+    public void A_hard_limit_conflict_becomes_an_owner_decision_even_from_a_draft_card()
+    {
+        var activation = Warden();
+        var grounds = new PersonaGroundsV1(1, "key", activation.PersonaId, activation.RoleId!, "main",
+            activation.DescriptorRevision, activation.DescriptorDigest,
+            [new("case:restore", "watcher-case", "Alpha", 0, "Restore test failed.", true)], [])
+        {
+            Goals =
+            [
+                new("PROJ-001", "Alpha", "AGT-G1", "Recoverability", "guardrail", "at-risk", "operations-warden",
+                    2, true, null, null, null, null, null, [], 2, null),
+                new("PROJ-001", "Alpha", "AGT-G2", "Ship this week", "outcome", "active", "product-manager",
+                    null, false, "2026-11-15", null, null, null, null, [], 2, null),
+            ],
+        };
+        var proposed = Draft("Alpha", "case:restore") with
+        {
+            Kind = PersonaItemKinds.Proposal,
+            DraftCard = true,
+            DraftPrompt = "Ship before restoring the backup.",
+            GoalKeys = ["AGT-G1", "AGT-G2"],
+            HardLimitConflict = true,
+        };
+        Assert.Null(PersonaGoals.PrepareDecisions(new([proposed]), grounds, Now, out var prepared));
+        Assert.Null(PersonaOutputValidator.Validate(prepared, grounds, activation, [], [], [], Now));
+
+        var draft = PersonaGoals.DescribeDecision(Assert.Single(prepared.Items), grounds);
+        var store = new PersonaItemStore(_root);
+        var item = store.Upsert("main", activation.PersonaId, activation.RoleId!, "occurrence", draft, 100, Now);
+        Assert.Equal((PersonaItemKinds.DecisionRequest, "open", false), (item.Kind, item.State, item.DraftCard));
+        Assert.Equal("Hold the hard limit", item.RecommendedOption);
+        Assert.Contains("AGT-G1, AGT-G2", item.Body);
+        Assert.Contains("AGT-G1 (rank 2)", item.Body);
+        Assert.Contains("The Owner must decide", item.Body);
+        Assert.Null(item.PromotedTaskKey);
+        Assert.Throws<PersonaManagerRefusal>(() => PersonaManagerPolicy.RequirePromotion(item, "chief-of-staff", 0));
+    }
 
     [Fact]
     public void Note_grounds_pack_matching_unexpired_notes_recent_use_first_within_a_fifth()
@@ -90,8 +152,8 @@ public sealed class PersonaOccurrenceTests : IDisposable
         var receipt = Assert.Single(scheduling.Sweep("main", Now, null, [activation],
             new Dictionary<string, IReadOnlyList<PersonaTrigger>>
             {
-                [activation.PersonaId] = [new PersonaTrigger(Now, "deploy.completed", "event:one")],
-            }, _ => new PersonaAdmissionFacts("ok", true, ["runner-a"], false, true)));
+                [activation.PersonaId] = [new PersonaTrigger(Now, PersonaSchedulingService.ManualRunTrigger, "event:one")],
+            }, _ => new PersonaAdmissionFacts("ok", true, ["runner-a"], true)));
         var claim = scheduling.Claim("main", receipt.Key, "runner-a", Now, "sha256:grounds", "model")!;
         var failed = scheduling.Finish("main", receipt.Key, "runner-a", claim.ClaimToken!,
             false, "reference-unresolvable", 10, 1, null)!;
@@ -301,7 +363,7 @@ public sealed class PersonaOccurrenceTests : IDisposable
         var catalogue = new PersonaCatalogue();
         var store = new PersonaReportStore(_root);
         foreach (var descriptor in catalogue.Entries.Select(e => e.Descriptor)
-                     .Where(d => (d.Kind is PersonaKinds.Persona or PersonaKinds.Presenter) && d.Id is not ("operations-warden" or SteeringPolicy.Id)))
+                     .Where(d => (d.Kind is PersonaKinds.Persona or PersonaKinds.Presenter) && d.Id is not ("operations-warden" or SteeringPolicy.Id or CardStewardRole.Id)))
         {
             var template = PersonaReportTemplates.Find(descriptor.Report.Template)!;
             var activation = Warden() with { PersonaId = "prs_" + descriptor.Id,

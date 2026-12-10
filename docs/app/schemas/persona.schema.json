@@ -64,9 +64,9 @@
       "uniqueItems": true,
       "items": {
         "enum": [
-          "observe", "persona.item.publish", "persona.report.publish", "persona.proposal.draft",
+          "observe", "persona.item.publish", "persona.report.publish", "persona.proposal.draft", "goal.draft",
           "persona.decision.request", "persona.proposal.accept", "persona.importance.adjust",
-          "persona.budget.rebalance", "persona.pause", "card.requeue",
+          "persona.budget.rebalance", "persona.pause", "card.requeue", "card.object",
           "dispatch.plan.write", "dispatch.hold", "dispatch.release", "dispatch.dependency.add",
           "dispatch.dependency.remove", "dispatch.exclusive.set", "dispatch.recut.propose",
           "dispatch.recut.apply", "dispatch.shadow.record",
@@ -98,13 +98,20 @@
           "items": { "enum": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] }
         },
         "dueAtLocal": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+        "minGap": { "description": "Minimum time after completion for a self-set wake.", "default": "PT30M", "type": "string", "pattern": "^PT(?=[0-9HMS]*[1-9])(?:[0-9]{1,6}H)?(?:[0-9]{1,6}M)?(?:[0-9]{1,6}S)?(?![\\s\\S])" },
         "window": { "description": "Analysis window.", "$ref": "#/$defs/days" },
         "investigation": { "description": "Period of the time-boxed investigation session, if any.", "$ref": "#/$defs/days" },
         "review": { "description": "Period of a review output, such as the presenter's monthly deck.", "type": "string", "pattern": "^P[1-9][0-9]?[DM]$" }
       }
     },
     "triggers": {
-      "description": "Decision stream and fact events that bring the next due occurrence forward.",
+      "description": "Decision stream and fact events to read on the next run.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)+$", "maxLength": 80 }
+    },
+    "alarms": {
+      "description": "Outage event types that make an occurrence due immediately.",
       "type": "array",
       "uniqueItems": true,
       "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)+$", "maxLength": 80 }

@@ -94,6 +94,7 @@ public static class ReviewSubjectStore
         var path = PathFor(taskFolder);
         new AtomicJsonFileWriter().Write(path, JsonSerializer.Serialize(subject, Json));
         ReadCache.Invalidate(path);
+        AgentStudio.Tasks.SidecarFileGeneration.MarkFolderChanged(path);
     }
 
     /// <summary>
@@ -109,6 +110,7 @@ public static class ReviewSubjectStore
 
         File.Move(path, path + ".invalidated", overwrite: true);
         ReadCache.Invalidate(path);
+        AgentStudio.Tasks.SidecarFileGeneration.MarkFolderChanged(path);
     }
 
     /// <summary>

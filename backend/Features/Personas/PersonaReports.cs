@@ -6,6 +6,8 @@ public sealed record PersonaReportItemV1(string ItemId, string Title, int Import
 {
     public string? Body { get; init; }
 }
+public sealed record PersonaPublishedGoalReport(string ProjectId, string Key, string State, string Trend);
+
 public sealed record PersonaReportRecordV1(string Id, string PersonaId, string RoleId,
     string OccurrenceKey, string Template, string State, string Reason, DateTime PublishedAtUtc,
     IReadOnlyList<PersonaReportItemV1> OpenItems,
@@ -16,6 +18,7 @@ public sealed record PersonaReportRecordV1(string Id, string PersonaId, string R
     public IReadOnlyList<string> Coverage { get; init; } = [];
     /// <summary>Published article refs (<c>magazine:scope/slug@revision</c>) this report contributes to the team issue.</summary>
     public IReadOnlyList<string> ReportRefs { get; init; } = [];
+    public IReadOnlyList<PersonaPublishedGoalReport> GoalReports { get; init; } = [];
     internal bool IsCompleted => State is "published" or "shadow";
 }
 
@@ -77,8 +80,9 @@ public sealed class PersonaReportStore
     public PersonaReportRecordV1 SaveCompleted(string workspaceId, PersonaOccurrenceReceipt receipt,
         PersonaActivationV1 activation, PersonaGroundsV1 grounds,
         IReadOnlyList<PersonaItemV1> items, IReadOnlyList<PersonaReportItemV1> completionItems,
-        DateTime now)
-        => SaveCompleted(workspaceId, BuildCompleted(receipt, activation, grounds, items, now, completionItems));
+        DateTime now, IReadOnlyList<PersonaPublishedGoalReport>? goalReports = null)
+        => SaveCompleted(workspaceId, BuildCompleted(receipt, activation, grounds, items, now, completionItems)
+            with { GoalReports = goalReports ?? [] });
 
     internal static PersonaReportRecordV1 BuildCompleted(PersonaOccurrenceReceipt receipt,
         PersonaActivationV1 activation, PersonaGroundsV1 grounds, IReadOnlyList<PersonaItemV1> items,

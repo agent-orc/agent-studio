@@ -2430,7 +2430,11 @@ records the Owner's decisions for PT-14.
   scope (projects, areas, excluded paths), owner-set attributes (focus weights
   summing to 100, autonomy A0 to A2, risk appetite, thoroughness, signal
   threshold), persona operations, model capability class and thinking, cadence,
-  triggers, weekly budget, report template and fact floors.
+  triggers, alarms, weekly budget, report template and fact floors.
+  Optional `cadence.minGap` is a positive ISO 8601 time duration (hours, minutes
+  and seconds) with a 30-minute default. `triggers` supply unread events and
+  optional `alarms` supply immediate outage wakes. Both lists use distinct
+  dotted event names. An omitted `alarms` list subscribes to zero alarms.
   `AgentStudio.Personas.PersonaDescriptorValidator` mirrors the schema in code
   and adds what a schema cannot state: focus weights sum to 100, A2 and the
   manager operations belong to managers only. `places` accepts a non-empty
@@ -2670,7 +2674,10 @@ records the Owner's decisions for PT-14.
   activation revisions, grant identities and historical events preserved.
   `GET .../personas/{personaId}/sheet` projects 30-day, lifetime and
   activation-revision records from persona items, occurrence receipts and
-  reports. Rates include denominators and hide below five decided items;
+  reports. `nextWake` is null for personas outside the standard workspace
+  scheduler or with no scheduled wake. Otherwise it supplies `atUtc` and
+  `cause` (`base-rhythm`, `self-set` or `alarm`). Due wakes waiting for
+  admission can show a time in the past. Rates include denominators and hide below five decided items;
   priced cost uses the historical token price catalogue and unknown-price
   sessions remain separate. Misses count externally raised Critical items
   with a matching scoped area and incident-tagged cards with an explicit

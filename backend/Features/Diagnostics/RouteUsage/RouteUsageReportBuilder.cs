@@ -85,6 +85,7 @@ public static class RouteUsageMarks
         ("POST", "/api/operator/deploy/integration-switch-window"),
         ("GET", "/api/clients"),
         ("GET", "/api/operator/hosts"),
+        ("GET", "/api/operator/runtime-compatibility/readers"),
         ("POST", "/api/clients/c1/drain"),
         ("GET", "/api/clients/c1/drain-status"),
         ("POST", "/api/clients/c1/resume"),
@@ -101,6 +102,15 @@ public static class RouteUsageMarks
         ("PUT", "/api/projects/p1/dossiers/d1/fields"),
         ("POST", "/api/projects/p1/dossiers/d1/move"),
         ("POST", "/api/projects/p1/dossiers/d1/decisions"),
+        ("GET", "/api/projects/p1/goals"),
+        ("POST", "/api/projects/p1/goals"),
+        ("GET", "/api/projects/p1/goals/AGT-G1"),
+        ("PUT", "/api/projects/p1/goals/AGT-G1"),
+        ("POST", "/api/projects/p1/goals/AGT-G1/move"),
+        ("POST", "/api/projects/p1/goals/AGT-G1/continue-as-guardrail"),
+        ("PUT", "/api/projects/p1/goals/AGT-G1/governance"),
+        ("GET", "/api/projects/p1/workbenches"),
+        ("PUT", "/api/projects/p1/workbenches/w1/goals"),
     ];
 
     public static readonly IReadOnlyList<(string Method, string Path)> V1AliasShapes =

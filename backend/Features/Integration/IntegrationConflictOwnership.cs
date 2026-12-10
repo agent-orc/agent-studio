@@ -534,10 +534,13 @@ public sealed partial class IntegrationConflictOwnership(TaskScannerService scan
         }
     }
 
+    internal bool HasPublicationLink(TaskInfo card)
+        => IsRepair(card) || File.Exists(Path.Combine(card.FolderPath, QuarantineFile))
+            || File.Exists(SelectedPath(card));
+
     internal LinkedIntegrationConflict? ForDelivery(TaskInfo card, string branch)
     {
-        if (!IsRepair(card) && !File.Exists(Path.Combine(card.FolderPath, QuarantineFile))
-            && !File.Exists(SelectedPath(card))) return null;
+        if (!HasPublicationLink(card)) return null;
         var subject = ReviewSubjectStore.Read(card.FolderPath);
         var selected = ForClaim(card, branch)?.Conflict;
         if (subject is null)
@@ -662,5 +665,8 @@ public sealed partial class IntegrationConflictOwnership(TaskScannerService scan
     }
 
     private static void Write<T>(string path, T value)
-        => new AtomicJsonFileWriter().ReplaceExisting(path, JsonSerializer.Serialize(value, Json));
+    {
+        new AtomicJsonFileWriter().ReplaceExisting(path, JsonSerializer.Serialize(value, Json));
+        SidecarFileGeneration.MarkFolderChanged(path);
+    }
 }

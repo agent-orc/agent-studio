@@ -45,7 +45,7 @@
 }
 
 .brief-check__proposal { font-size: var(--studio-compat-type-7); overflow-wrap: anywhere; }
-.brief-check__meta { color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; }
+.brief-check__meta { color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .brief-check__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); }
 
 .brief-check__reason {

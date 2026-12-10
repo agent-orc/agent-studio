@@ -41,7 +41,7 @@ public static class PersonaEndpoints
         personas.MapGet("/items", (string id, PersonaItemStore items) => Results.Ok(items.List(id)))
             .RequirePermission(IamPermissions.WorkspaceRead);
         personas.MapGet("/items/{itemId}", (string id, string itemId, PersonaItemStore items) =>
-            items.List(id).FirstOrDefault(item => item.Id == itemId) is { } item
+            items.Find(id, itemId) is { } item
                 ? Results.Ok(item) : Results.NotFound()).RequirePermission(IamPermissions.WorkspaceRead);
         personas.MapPost("/items/{itemId}/decision", (string id, string itemId, PersonaItemDecision request,
             HttpContext context, AccessSecurityStore security, PersonaActivationStore activations,
@@ -50,7 +50,7 @@ public static class PersonaEndpoints
             {
                 var owner = AccessSecurityEndpoints.RequireHuman(context, security);
                 security.RequirePersonaOwner(owner);
-                var source = items.List(id).FirstOrDefault(i => i.Id == itemId);
+                var source = items.Find(id, itemId);
                 if (source is not null && activations.FindByRecordKey(id, source.PersonaId)?.State == PersonaStates.Retired)
                     return Results.Conflict(new { error = "persona-retired", message = "A retired persona is read-only." });
                 try
@@ -87,7 +87,7 @@ public static class PersonaEndpoints
         personas.MapGet("/{personaId}/sheet", (string id, string personaId,
             PersonaActivationStore activations, PersonaItemStore items,
             PersonaSchedulingService scheduling, PersonaReportStore reports, TaskScannerService scanner,
-            PersonaReportRatingStore ratings, ITokenPricing pricing) =>
+            PersonaReportRatingStore ratings, ITokenPricing pricing, WorkspaceSettingsService settings, TimeProvider time) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 var team = activations.Instances(id);
@@ -96,11 +96,16 @@ public static class PersonaEndpoints
                 var allItems = items.List(id);
                 var receipts = scheduling.Receipts(id);
                 var cards = scanner.GetResidentIdentityFacts();
-                var now = DateTime.UtcNow;
+                var now = time.GetUtcNow().UtcDateTime;
                 var projectName = activations.ProjectName(activation);
                 return Results.Ok(PersonaStatsProjection.Build(activation, allItems, receipts, reports.List(id),
-                    now, cards, pricing, projectName) with { Value = PersonaValueProjection.Build(id, activation,
-                        team, allItems, receipts, ratings.List(id), cards, now, pricing: pricing, projectName: projectName) });
+                    now, cards, pricing, projectName) with
+                {
+                    Value = PersonaValueProjection.Build(id, activation, team, allItems, receipts,
+                        ratings.List(id), cards, now, pricing: pricing, projectName: projectName),
+                    NextWake = PersonaSchedulingService.NextWake(id, activation, receipts, now,
+                        PersonaSchedulingService.WorkspaceZone(settings, id)),
+                });
             })).RequirePermission(IamPermissions.WorkspaceRead);
 
         personas.MapGet("/issues", (string id, WeeklyIssueService issues) =>
@@ -153,11 +158,11 @@ public static class PersonaEndpoints
 
         app.MapPost("/api/runner/personas/claim", async (HttpContext context,
             PersonaLeaseClaimRequest request, PersonaOccurrenceService occurrences, TimeProvider time,
-            ModelInvocationPublisher modelCalls, CancellationToken ct) =>
+            ModelInvocationPublisher modelCalls, PersonaSweepCoordinator sweeps, CancellationToken ct) =>
         {
             if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal principal
                 && principal.RunnerId != request.RunnerId) return Results.Unauthorized();
-            var lease = await occurrences.ClaimAsync(request, time.GetUtcNow().UtcDateTime, ct);
+            var lease = await occurrences.ClaimAsync(request, time.GetUtcNow().UtcDateTime, ct, sweeps);
             if (lease is null) return Results.NoContent();
             var usageGrant = context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal
                 ? modelCalls.Grant(request.RunnerId, lease.Host ?? request.RunnerId, lease.CliType!, lease.Model,
