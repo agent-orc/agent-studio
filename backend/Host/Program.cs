@@ -551,6 +551,8 @@ var projectScopedSignalRProfile = networkedSecurityProfile || publicDemoExecutio
 var includeExceptionDetails = SecurityProfiles.IsLocal(app.Configuration)
     && app.Configuration.GetValue<bool>("ErrorHandling:IncludeExceptionDetails");
 
+app.UseMiddleware<AgentStudio.Diagnostics.ApiLatencyMiddleware>();
+
 // Loopback trust (first-owner bootstrap) is decided on the connection peer,
 // which forwarding replaces below (AGT-3230).
 app.UseConnectionPeerCapture();

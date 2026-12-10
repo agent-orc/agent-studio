@@ -283,6 +283,13 @@
       "bytes": 136051
     },
     {
+      "path": "docs/operations/production-configuration.md",
+      "status": "generated",
+      "strategy": "Regenerate the inventory from source defaults and deployment configuration with node tools/configuration-inventory/generate.mjs --write after merging source changes. Frontend lint checks the generated output with --check.",
+      "lines": 973,
+      "bytes": 214332
+    },
+    {
       "path": "docs/operations/setup/linux-runner-host.md",
       "status": "measured-backlog",
       "strategy": "Move provider authentication, worker resource and cache settings, and restart and deploy procedures into linked guide pages. Keep provisioning and enrolment in the host guide and preserve existing anchor targets.",
