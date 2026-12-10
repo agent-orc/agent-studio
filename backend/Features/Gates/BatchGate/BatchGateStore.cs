@@ -758,10 +758,8 @@ public sealed partial class BatchGateStore
         => _failureProjection.Rank(project, now, windowDays);
 
     /// <summary>
-    /// AGT-3577: the failed tests of one batch run, read from the same cached
-    /// projection as the failed-test ranking. It leaves unreadable evidence to
-    /// the ranking's retry, so the polled state route reads no evidence file
-    /// once the projection exists.
+    /// AGT-3577: the failed tests of one batch run, using the same evidence
+    /// cache as the failed-test ranking.
     /// </summary>
     public IReadOnlyList<BatchTestFailure> RunFailures(string project, string batchId, string batchRunId)
         => _failureProjection.RunFailures(project, batchId, batchRunId);
