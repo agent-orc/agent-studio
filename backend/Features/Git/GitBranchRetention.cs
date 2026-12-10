@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using AgentStudio.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AgentStudio.Git;
 
@@ -384,17 +386,14 @@ public sealed class GitBranchRetentionService
     public const int DefaultRetentionDays = 7;
 
     private const string OriginPrefix = "origin/";
-    private static readonly string[] LocalPatterns =
+    private static readonly string[] CandidatePatterns =
     [
         "refs/heads/task",
         "refs/heads/runner",
         "refs/heads/delivery",
         "refs/heads/agent-studio/results",
         "refs/heads/agent-studio/salvage",
-        "refs/heads/agent-studio/quarantine"
-    ];
-    private static readonly string[] RemotePatterns =
-    [
+        "refs/heads/agent-studio/quarantine",
         "refs/remotes/origin/task",
         "refs/remotes/origin/runner",
         "refs/remotes/origin/delivery",
@@ -402,6 +401,14 @@ public sealed class GitBranchRetentionService
         "refs/remotes/origin/agent-studio/salvage",
         "refs/remotes/origin/agent-studio/quarantine"
     ];
+
+    private static readonly string[] ProtectedPatterns =
+    [
+        "refs/remotes/origin/develop", "refs/heads/develop",
+        "refs/remotes/origin/main", "refs/heads/main"
+    ];
+
+    private static readonly string[] SweepPatterns = [.. CandidatePatterns, .. ProtectedPatterns];
 
     private readonly GitService _git;
     private readonly AgentStudio.Registry.ProjectRegistry _projects;
@@ -506,6 +513,30 @@ public sealed class GitBranchRetentionService
         bool dryRun,
         CancellationToken cancellationToken = default)
     {
+        using var telemetry = GitProcessTelemetry.BeginRequest(
+            "branch-retention", NullLogger.Instance, includeNested: true);
+        var timer = Stopwatch.StartNew();
+        try
+        {
+            return RunRepositoryCore(project, repositoryPath, now, retentionDays, dryRun, cancellationToken);
+        }
+        finally
+        {
+            var spawns = GitProcessTelemetry.CurrentTally()?.Spawns ?? 0;
+            _logger.LogInformation(
+                "git-branch-retention-repository project={Project} repository={Repository} gitProcesses={GitProcesses} elapsedMs={ElapsedMs}",
+                project, repositoryPath, spawns, timer.ElapsedMilliseconds);
+        }
+    }
+
+    private BranchRetentionProjectReport RunRepositoryCore(
+        string project,
+        string repositoryPath,
+        DateTimeOffset now,
+        int retentionDays,
+        bool dryRun,
+        CancellationToken cancellationToken)
+    {
         if (string.IsNullOrWhiteSpace(repositoryPath) || !Directory.Exists(repositoryPath))
             return Failed(project, repositoryPath, "Repository path does not exist.");
 
@@ -525,20 +556,20 @@ public sealed class GitBranchRetentionService
                 $"Origin refresh failed; retention skipped: {fetch.Error}");
         }
 
-        var develop = ResolveProtectedRef(repositoryPath, "develop");
-        var main = ResolveProtectedRef(repositoryPath, "main");
+        var refs = ListSweepRefs(repositoryPath);
+        var develop = ResolveProtectedRef(refs, "develop");
+        var main = ResolveProtectedRef(refs, "main");
+        var merged = ReadMergedTips(repositoryPath, develop, main);
         var worktrees = _git.ListWorktrees(repositoryPath);
         var checkedOut = worktrees
             .Where(worktree => Directory.Exists(worktree.Path) && !string.IsNullOrWhiteSpace(worktree.Branch))
             .Select(worktree => worktree.Branch!)
             .ToHashSet(StringComparer.Ordinal);
 
-        var candidates = RemotePatterns
-            .SelectMany(pattern => _git.ListRefs(repositoryPath, pattern))
-            .Select(reference => ToCandidate(reference, remote: true))
-            .Concat(LocalPatterns
-                .SelectMany(pattern => _git.ListRefs(repositoryPath, pattern))
-                .Select(reference => ToCandidate(reference, remote: false)))
+        var candidates = refs.Values
+            .Where(reference => MatchesSweepPattern(reference.FullName))
+            .Select(reference => ToCandidate(reference,
+                remote: reference.FullName.StartsWith("refs/remotes/origin/", StringComparison.Ordinal)))
             .OrderBy(candidate => candidate.Branch, StringComparer.Ordinal)
             .ThenBy(candidate => candidate.Remote ? 0 : 1)
             .ToList();
@@ -546,10 +577,13 @@ public sealed class GitBranchRetentionService
         var actions = new List<BranchRetentionAction>(candidates.Count);
         var authority = _boundary.Collect(project, repositoryPath);
         var minimumAge = TimeSpan.FromDays(Math.Clamp(retentionDays, 1, 3650));
+        IReadOnlyDictionary<string, GitRefLine>? dryRunRefs = null;
         foreach (var candidate in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var facts = FactsFor(repositoryPath, candidate, checkedOut, develop, main);
+            var facts = FactsFor(candidate, checkedOut.Contains(candidate.Branch), develop, main,
+                IsMerged(merged, develop, candidate.Reference.Sha),
+                IsMerged(merged, main, candidate.Reference.Sha));
             var decision = authority.ProtectionFor(candidate.Branch, candidate.Reference.Sha)
                 ?? BranchRetentionPolicy.Evaluate(facts, now, minimumAge);
             if (!BranchRetentionPolicy.IsDeletion(decision))
@@ -558,8 +592,11 @@ public sealed class GitBranchRetentionService
                 continue;
             }
 
+            // Preview the current refs once. Actual deletions still read live refs per candidate.
+            if (dryRun)
+                dryRunRefs ??= ListSweepRefs(repositoryPath);
             actions.Add(DeleteAfterRecheck(
-                project, repositoryPath, candidate, now, minimumAge, dryRun, cancellationToken));
+                project, repositoryPath, candidate, now, minimumAge, merged, dryRunRefs, cancellationToken));
         }
 
         _evidence?.AppendDeleted(project, actions);
@@ -580,32 +617,32 @@ public sealed class GitBranchRetentionService
         RetentionCandidate candidate,
         DateTimeOffset now,
         TimeSpan minimumAge,
-        bool dryRun,
+        IReadOnlyDictionary<string, IReadOnlySet<string>> merged,
+        IReadOnlyDictionary<string, GitRefLine>? dryRunRefs,
         CancellationToken cancellationToken)
     {
-        var current = _git.ListRefs(root, candidate.Reference.FullName)
-            .SingleOrDefault(reference => string.Equals(
-                reference.FullName, candidate.Reference.FullName, StringComparison.Ordinal));
+        var refs = dryRunRefs ?? _git.ListRefs(root, [candidate.Reference.FullName, .. ProtectedPatterns])
+            .ToDictionary(reference => reference.FullName, StringComparer.Ordinal);
+        var current = refs.GetValueOrDefault(candidate.Reference.FullName);
         if (current is null)
             return Changed(candidate, "Candidate disappeared before deletion.");
         if (!string.Equals(current.Sha, candidate.Reference.Sha, StringComparison.OrdinalIgnoreCase))
             return Changed(candidate, "Branch tip changed after retention classification; kept.");
 
-        var develop = ResolveProtectedRef(root, "develop");
-        var main = ResolveProtectedRef(root, "main");
+        var develop = ResolveProtectedRef(refs, "develop");
+        var main = ResolveProtectedRef(refs, "main");
         var checkedOut = _git.ListWorktrees(root)
             .Any(worktree => Directory.Exists(worktree.Path)
                 && string.Equals(worktree.Branch, candidate.Branch, StringComparison.Ordinal));
-        var facts = FactsFor(root, candidate with { Reference = current },
-            checkedOut ? new HashSet<string>(StringComparer.Ordinal) { candidate.Branch } : [],
-            develop,
-            main);
+        var facts = FactsFor(candidate with { Reference = current }, checkedOut, develop, main,
+            RecheckMerged(develop), RecheckMerged(main));
         var decision = BranchRetentionPolicy.Evaluate(facts, now, minimumAge);
         if (!BranchRetentionPolicy.IsDeletion(decision))
             return ToKeptAction(candidate with { Reference = current }, decision);
 
         var result = _boundary.DeleteAtTip(
-            project, root, [(candidate.Branch, current.Sha)], candidate.Remote, dryRun, cancellationToken).Single();
+            project, root, [(candidate.Branch, current.Sha)], candidate.Remote,
+            dryRun: dryRunRefs is not null, cancellationToken).Single();
         return new BranchRetentionAction(
             candidate.Remote ? "remote" : "local",
             candidate.Branch,
@@ -615,35 +652,56 @@ public sealed class GitBranchRetentionService
             result.Deleted,
             result.Reason ?? "Deleted after ancestry and authority recheck.",
             BranchRetentionPolicy.ClassifyNamespace(candidate.Branch));
+
+        // The candidate still has its original tip. A changed protected tip needs a fresh proof.
+        bool RecheckMerged(GitRefLine? target)
+            => target is not null && (merged.TryGetValue(target.Sha, out var tips)
+                ? tips.Contains(current.Sha)
+                : _git.IsAncestor(root, current.Sha, target.Sha));
     }
 
-    private BranchRetentionFacts FactsFor(
-        string root,
+    private static BranchRetentionFacts FactsFor(
         RetentionCandidate candidate,
-        IReadOnlySet<string> checkedOut,
+        bool checkedOut,
         GitRefLine? develop,
-        GitRefLine? main)
+        GitRefLine? main,
+        bool mergedIntoDevelop,
+        bool mergedIntoMain)
         => new(
             candidate.Branch,
             BranchRetentionPolicy.ClassifyNamespace(candidate.Branch),
             candidate.Reference.CommittedAtUtc,
-            checkedOut.Contains(candidate.Branch),
+            checkedOut,
             develop is not null,
             main is not null,
-            develop is not null && _git.IsAncestor(root, candidate.Reference.Sha, develop.Sha),
-            main is not null && _git.IsAncestor(root, candidate.Reference.Sha, main.Sha));
+            mergedIntoDevelop,
+            mergedIntoMain);
 
-    private GitRefLine? ResolveProtectedRef(string root, string branch)
+    private Dictionary<string, GitRefLine> ListSweepRefs(string root)
+        => _git.ListRefs(root, SweepPatterns).ToDictionary(reference => reference.FullName, StringComparer.Ordinal);
+
+    private static bool MatchesSweepPattern(string fullName)
+        => CandidatePatterns.Any(pattern => fullName.StartsWith(pattern, StringComparison.Ordinal)
+            && (fullName.Length == pattern.Length || fullName[pattern.Length] == '/'));
+
+    private static GitRefLine? ResolveProtectedRef(IReadOnlyDictionary<string, GitRefLine> refs, string branch)
+        => refs.GetValueOrDefault($"refs/remotes/origin/{branch}")
+            ?? refs.GetValueOrDefault($"refs/heads/{branch}");
+
+    private Dictionary<string, IReadOnlySet<string>> ReadMergedTips(string root, params GitRefLine?[] targets)
     {
-        var remote = _git.ListRefs(root, $"refs/remotes/origin/{branch}")
-            .SingleOrDefault(reference => string.Equals(
-                reference.FullName, $"refs/remotes/origin/{branch}", StringComparison.Ordinal));
-        if (remote is not null)
-            return remote;
-        return _git.ListRefs(root, $"refs/heads/{branch}")
-            .SingleOrDefault(reference => string.Equals(
-                reference.FullName, $"refs/heads/{branch}", StringComparison.Ordinal));
+        var merged = new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var target in targets)
+        {
+            if (target is not null && !merged.ContainsKey(target.Sha))
+                merged.Add(target.Sha, _git.ListBranchTipsMergedInto(root, target.Sha));
+        }
+        return merged;
     }
+
+    private static bool IsMerged(
+        IReadOnlyDictionary<string, IReadOnlySet<string>> merged, GitRefLine? target, string tip)
+        => target is not null && merged[target.Sha].Contains(tip);
 
     private static RetentionCandidate ToCandidate(GitRefLine reference, bool remote)
     {
@@ -717,8 +775,18 @@ public sealed class GitBranchRetentionService
                     startedAt);
             }
 
-            var integration = ResolveProtectedRef(repositoryPath, integrationBranch);
-            var main = ResolveProtectedRef(repositoryPath, "main");
+            var protectedRefs = _git.ListRefs(repositoryPath, ProtectedPatterns)
+                .ToDictionary(reference => reference.FullName, StringComparer.Ordinal);
+            var integration = integrationBranch is "develop" or "main"
+                ? ResolveProtectedRef(protectedRefs, integrationBranch)
+                : ResolveProtectedRef(_git.ListRefs(repositoryPath,
+                        $"refs/remotes/origin/{integrationBranch}", $"refs/heads/{integrationBranch}")
+                    .ToDictionary(reference => reference.FullName, StringComparer.Ordinal), integrationBranch);
+            var main = ResolveProtectedRef(protectedRefs, "main");
+            // Reclaim classifies against the configured integration line. The final sweep
+            // policy still rechecks develop and main before allowing a deletion.
+            var develop = ResolveProtectedRef(protectedRefs, "develop");
+            var merged = ReadMergedTips(repositoryPath, integration, main, develop);
             var worktrees = _git.ListWorktrees(repositoryPath);
             var checkedOut = worktrees
                 .Where(worktree => Directory.Exists(worktree.Path) && !string.IsNullOrWhiteSpace(worktree.Branch))
@@ -726,8 +794,7 @@ public sealed class GitBranchRetentionService
                 .ToHashSet(StringComparer.Ordinal);
 
             var taskPatterns = new[] { $"refs/remotes/origin/task/{taskKey}", $"refs/remotes/origin/runner/*/{taskKey}*", $"refs/remotes/origin/delivery/{taskKey}" };
-            var candidates = taskPatterns
-                .SelectMany(pattern => _git.ListRefs(repositoryPath, pattern))
+            var candidates = _git.ListRefs(repositoryPath, taskPatterns)
                 .Select(reference => ToCandidate(reference, remote: true))
                 .OrderBy(candidate => candidate.Branch, StringComparer.Ordinal)
                 .ToList();
@@ -739,7 +806,7 @@ public sealed class GitBranchRetentionService
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var facts = FactsForReclaim(
-                    repositoryPath, candidate, checkedOut, integration, main, taskKey, isArchive);
+                    candidate, checkedOut.Contains(candidate.Branch), integration, main, merged, isArchive);
                 var decision = authority.ProtectionFor(candidate.Branch, candidate.Reference.Sha)
                     ?? BranchRetentionPolicy.Evaluate(facts, startedAt, minimumAge);
                 if (!BranchRetentionPolicy.IsDeletion(decision))
@@ -749,7 +816,7 @@ public sealed class GitBranchRetentionService
                 }
 
                 actions.Add(DeleteAfterRecheck(
-                    project, repositoryPath, candidate, startedAt, minimumAge, dryRun: false, cancellationToken));
+                    project, repositoryPath, candidate, startedAt, minimumAge, merged, dryRunRefs: null, cancellationToken));
             }
 
             // Every candidate here was scoped to this one task key (the
@@ -777,27 +844,21 @@ public sealed class GitBranchRetentionService
         }
     }
 
-    private BranchRetentionFacts FactsForReclaim(
-        string root,
+    private static BranchRetentionFacts FactsForReclaim(
         RetentionCandidate candidate,
-        IReadOnlySet<string> checkedOut,
+        bool checkedOut,
         GitRefLine? integration,
         GitRefLine? main,
-        string taskKey,
+        IReadOnlyDictionary<string, IReadOnlySet<string>> merged,
         bool isArchive)
-        => new(
-            candidate.Branch,
-            BranchRetentionPolicy.ClassifyNamespace(candidate.Branch),
-            candidate.Reference.CommittedAtUtc,
-            checkedOut.Contains(candidate.Branch),
-            integration is not null,
-            main is not null,
-            integration is not null && _git.IsAncestor(root, candidate.Reference.Sha, integration.Sha),
-            main is not null && _git.IsAncestor(root, candidate.Reference.Sha, main.Sha),
-            false,
-            integration?.ShortName,
-            true,
-            isArchive);
+        => FactsFor(candidate, checkedOut, integration, main,
+            IsMerged(merged, integration, candidate.Reference.Sha),
+            IsMerged(merged, main, candidate.Reference.Sha)) with
+        {
+            IntegrationBranch = integration?.ShortName,
+            IsTaskIntegrated = true,
+            IsTaskTerminal = isArchive
+        };
 
     private sealed record RetentionCandidate(GitRefLine Reference, string Branch, bool Remote);
 }
