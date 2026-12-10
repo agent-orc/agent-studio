@@ -15,10 +15,10 @@ public sealed record RuntimeAssetPublicationResult(RuntimeAssetPublicationAction
     public bool Allowed => Action == RuntimeAssetPublicationAction.Publish;
     public string Status => Action switch
     {
-        RuntimeAssetPublicationAction.EvidenceUnavailable => "runtime-compatibility-unavailable",
+        RuntimeAssetPublicationAction.EvidenceUnavailable => RuntimeAssetPublicationPolicy.EvidenceUnavailable,
         RuntimeAssetPublicationAction.Incompatible => ProjectDefinitionIncompatible
             ? ProjectDefinitionIssueText.Incompatibility : "runtime-compatibility-incompatible",
-        RuntimeAssetPublicationAction.EvidenceChanged => "runtime-compatibility-changed",
+        RuntimeAssetPublicationAction.EvidenceChanged => RuntimeAssetPublicationPolicy.EvidenceChanged,
         _ => "runtime-compatible",
     };
 }
@@ -112,6 +112,26 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
         var action = RuntimeAssetPublicationPolicy.Decide(assetsChanged, evidenceAvailable, readersCompatible, evidenceCurrent);
         return action == RuntimeAssetPublicationAction.Publish
             ? new(action, null, receipt) : new(action, detail, null);
+    }
+
+    public async Task<string?> ReadCatalogRefusalAsync(CancellationToken ct)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            await ResolveAsync(budget.Token);
+            return null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return "Resolving the runtime compatibility catalog timed out.";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or JsonException or HttpRequestException or InvalidOperationException or ArgumentException)
+        {
+            return ex.Message;
+        }
     }
 
     private async Task<Reader[]> ResolveAsync(CancellationToken ct)

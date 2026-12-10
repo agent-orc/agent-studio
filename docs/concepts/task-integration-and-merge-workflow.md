@@ -250,6 +250,28 @@ is rolled back with failure code `rebase-attribution-failed`.
   repair is required`, and Retry integration refuses with
   `not-a-gate-environment-failure`.
 
+### Runtime catalog wait (AGT-4940)
+
+When publication reports `runtime-compatibility-unavailable` or
+`runtime-compatibility-changed`, Studio rolls back the unpublished merge and
+keeps the reviewed delivery in the integration queue. Integration status is
+`pending` with `failure.code: runtime-catalog-waiting`, the catalog reason,
+and `failure.replayAvailable: true`. The lane checks the catalog for the
+running readers on its planning tick. When it resolves, the lane replays the
+same delivery and checks compatibility again at publication. After six hours
+of unresolved evidence, the card enters Escalated once
+(`runtime-catalog-timeout`) and waits for the operator.
+
+**Retry integration** (`POST /api/tasks/{id}/integration/retry`) accepts the
+current catalog wait, its timeout, and older publication failures with either
+catalog status. It reuses the current delivery SHA and the recorded admission
+for that review. It joins any queued replay of that delivery. The response is
+HTTP `200` with the usual delivery SHA, integration branch, `rung: 0`, and
+`reviewReused: true`. It returns `status: integrated` after publication,
+`status: failed` if the replay ends without publication, or `status: queued`
+with `replayState: queued` if the replay is still pending when the request
+returns. Current-review and in-flight acceptance checks still apply.
+
 ### Gate environment retry (AGT-2824)
 
 On 15.09.2026 three cards passed Remote Review and then lost their merge gate to

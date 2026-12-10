@@ -2834,9 +2834,10 @@ public static class V1ReviewPlaneEndpoints
                         != attemptId)
                         return Results.Conflict(new Contract.ApiError("superseded-review-generation",
                             "A successor review generation owns this task."));
+                    var target = RemoteDeliveryParkReason.ReviewLane(integrationOutcome, TaskStates.HumanReview);
                     var moved = await transitions.MoveAsync(
                         task.Id,
-                        TaskStates.HumanReview,
+                        target,
                         task.WatchPath,
                         ct,
                         cause: $"remote-review:{attemptId}",
@@ -2850,7 +2851,7 @@ public static class V1ReviewPlaneEndpoints
                             $"lane:{request.IdempotencyKey}"),
                         suppressProductExecution: true,
                         expectedSourceState: TaskStates.AutoReview,
-                        transitionCause: LaneChangeCauses.ReviewVerdict,
+                        transitionCause: target == TaskStates.Escalated ? LaneChangeCauses.Escalated : LaneChangeCauses.ReviewVerdict,
                         transitionDetail: integrationOutcome ?? request.Outcome);
                     if (moved.Status == MoveJobStatus.SourceStateMismatch)
                     {
@@ -2889,7 +2890,7 @@ public static class V1ReviewPlaneEndpoints
                     }
                     else
                     {
-                        taskState = TaskStates.HumanReview;
+                        taskState = target;
                         if (deliverySettlement is not null) AdvanceDeliverySettlement(
                             moved.NewFolderPath ?? task.FolderPath,
                             deliverySettlement,
@@ -2903,13 +2904,14 @@ public static class V1ReviewPlaneEndpoints
                         // legacy (observed 28.07. after a backend restart).
                         // The move relocated the card folder; the epoch sidecar
                         // must be read from the NEW path or it stamps epoch 0.
-                        escalation.RecordRemoteReviewParkVerdict(
-                            task.ProjectName,
-                            task.Id,
-                            moved.NewFolderPath ?? task.FolderPath,
-                            request.Outcome,
-                            request.Summary ?? string.Empty,
-                            BuildAttemptChainSummary(authority, settled.ReviewAttempt.TaskKey));
+                        if (target == TaskStates.HumanReview)
+                            escalation.RecordRemoteReviewParkVerdict(
+                                task.ProjectName,
+                                task.Id,
+                                moved.NewFolderPath ?? task.FolderPath,
+                                request.Outcome,
+                                request.Summary ?? string.Empty,
+                                BuildAttemptChainSummary(authority, settled.ReviewAttempt.TaskKey));
                     }
                 }
                 else if (string.Equals(task.State, TaskStates.HumanReview, StringComparison.OrdinalIgnoreCase))
