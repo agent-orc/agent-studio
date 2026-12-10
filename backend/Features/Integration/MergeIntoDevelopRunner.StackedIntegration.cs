@@ -9,168 +9,200 @@ internal sealed record StackedIntegrationItem(RemoteDeliveryIntegrationRequest R
 
 internal sealed record StackedIntegrationCandidate(
     StackedIntegrationItem Item, string Parent, MergeIntoIntegrationResult Merge,
-    Task<BuildTestGateResult>? Gate = null, string? PostMergeLevel = null, string? TestingStrategy = null);
-
-internal sealed class StackedIntegrationBatch(CancellationTokenSource cancellation, Action release, ILogger logger) : IAsyncDisposable
+    BuildTestGateResult Gate, string? PostMergeLevel, string TestingStrategy, long? SettingsVersion)
 {
-    private readonly Queue<StackedIntegrationCandidate> _candidates = new();
+    internal bool VerdictApplied { get; set; }
+}
 
-    internal bool HasRemaining => _candidates.Count > 0;
+/// <summary>One lookahead owned by the queue head until the next delivery settles.</summary>
+internal sealed class IntegrationLookAhead(Func<StackedIntegrationItem?> next)
+{
+    internal Task<StackedIntegrationCandidate?>? Candidate { get; private set; }
+    internal string? Parent { get; private set; }
+    internal StackedIntegrationItem? Item { get; private set; }
+    private Func<string, bool, Task>? _finish;
 
-    internal void Add(StackedIntegrationCandidate candidate) => _candidates.Enqueue(candidate);
-
-    internal bool TryTake(RemoteDeliveryIntegrationRequest request, out StackedIntegrationCandidate? candidate)
+    internal void Start(string parent, Func<StackedIntegrationItem, Task<StackedIntegrationCandidate?>> run,
+        Func<string, bool, Task> finish)
     {
-        if (_candidates.TryPeek(out var head) && ReferenceEquals(head.Item.Request, request))
-        {
-            candidate = _candidates.Dequeue();
-            return true;
-        }
-
-        candidate = null;
-        return false;
+        if (Candidate is not null) return;
+        Item = next();
+        if (Item is null) return;
+        Parent = parent;
+        _finish = finish;
+        Candidate = run(Item);
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        try
-        {
-            try { await cancellation.CancelAsync().ConfigureAwait(false); }
-            catch (Exception ex) { logger.LogWarning(ex, "Stacked integration cancellation callback failed"); }
-            await Task.WhenAll(_candidates.Select(item => (Task?)item.Gate ?? Task.CompletedTask)).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "An invalidated stacked candidate failed while draining");
-        }
-        finally
-        {
-            cancellation.Dispose();
-            release();
-        }
-    }
+    internal Task FinishAsync(string reason, bool useVerdict = false)
+        => _finish?.Invoke(reason, useVerdict) ?? Task.CompletedTask;
 }
 
 public sealed partial class MergeIntoDevelopRunner
 {
     internal const string StackedCandidateInvalidated = "stacked-candidate-invalidated";
     private const string StackedGateId = "merge-into-develop-build-gate";
+    private sealed record SpeculativeGatePlan(IReadOnlyList<string> Changed, BuildProfile? Profile,
+        string Level, string? PostMergeLevel, string? GuardTree, IntegrationGateReuseDecision Reuse,
+        string TestingStrategy, long? SettingsVersion);
+
     private readonly GateSlotUsageTracker? _stackedGateSlots;
     private readonly PullGateStore? _stackedPullGates;
     private readonly GateCapacitySettings? _stackedGateCapacity;
     private readonly object _stackedSlotsLock = new();
     private int _stackedSlotsReserved;
+    private DateTimeOffset _deploySwitchUntil;
 
-    internal async Task<StackedIntegrationBatch?> PlanStackedIntegrationAsync(IReadOnlyList<StackedIntegrationItem> queue)
+    internal void HoldSpeculativeAdmissionUntil(DateTimeOffset until)
     {
-        var head = queue[0].Request;
-        if (ProjectSettingsFor(head.Project)?.StackedIntegrationQueue is not { Enabled: true } settings
-            || !CanStack(head) || _preDevelopBuildGate is null)
-            return null;
+        lock (_stackedSlotsLock)
+            if (until > _deploySwitchUntil) _deploySwitchUntil = until;
+    }
 
-        var root = _git.ResolveRepoRootForWatchPath(head.WatchPath) ?? head.WatchPath;
-        if (string.IsNullOrWhiteSpace(root)
-            || _git.ResolveIntegrationBranch(root, head.IntegrationBranch) != "develop"
-            || !PublishWithinGate(head.Project, head.PipelineType, root, "develop"))
-            return null;
-
-        await WaitForHostGitCredentialsAsync(head.Project, head.JobId, CancellationToken.None).ConfigureAwait(false);
-        await WaitForStartupAdmissionAsync(StartupAdmission.Integration, head.Project, head.JobId,
-            head.JobFolderPath, root, "develop", CancellationToken.None).ConfigureAwait(false);
-
-        var limit = queue.TakeWhile(item => CanStack(item.Request)
-                && item.Request.IntegrationBranch == head.IntegrationBranch
-                && WatchPathComparison.PathsEqual(item.Request.WatchPath, head.WatchPath))
-            .Take(Math.Clamp(settings.Width, 1, StackedIntegrationQueueSettings.MaxWidth)).Count();
-        var width = await ReserveStackedSlotsAsync(limit).ConfigureAwait(false);
-        Interlocked.Increment(ref _mergeGateUsers);
-        var cancellation = new CancellationTokenSource();
-        var batch = new StackedIntegrationBatch(cancellation, () =>
-        {
-            lock (_stackedSlotsLock) _stackedSlotsReserved -= width;
-            Interlocked.Decrement(ref _mergeGateUsers);
-        }, _logger);
+    private void StartSpeculativeGate(IntegrationLookAhead? lookAhead, string root, string branch,
+        string parent, RemoteDeliveryIntegrationRequest? head)
+    {
+        if (lookAhead is null || lookAhead.Candidate is not null || head is null || branch != "develop") return;
         try
         {
-            var parent = _git.FetchPublishedIntegrationTip(root, "develop");
-            if (parent is null)
+            if (!(ProjectSettingsFor(head.Project)?.StackedIntegrationQueue ?? new()).AllowsLookAhead
+                || !CanStack(head) || !PublishWithinGate(head.Project, head.PipelineType, root, branch))
+                return;
+            if (BatchGateOwnershipStore.Read(head.JobFolderPath) is not null) return;
+            // Reserve before queuing the detached work. The same admission boundary
+            // counts the run for deploy and prevents dispatch inside a switch window.
+            var dispatch = TryBeginSpeculativeIntegration(out var release);
+            if (!dispatch) return;
+            var cancellation = new CancellationTokenSource();
+            var pin = $"refs/agent-studio/speculative-integration/{branch}/{Guid.NewGuid():N}";
+            try
             {
-                batch.Add(new(queue[0], "", MergeIntoIntegrationResult.Failed(
-                    AcceptedIntegrationFailureCodes.IntegrationRefUnresolved,
-                    "The published develop tip is unavailable for stacked integration.")));
-                return batch;
+                using var flow = ExecutionContext.SuppressFlow();
+                lookAhead.Start(parent, item => Task.Run(() =>
+                    PrepareAndGateSpeculativeAsync(root, head, item, parent, pin, cancellation.Token)),
+                    async (reason, useVerdict) =>
+                    {
+                        try
+                        {
+                            var task = lookAhead.Candidate!;
+                            var cancelled = !task.IsCompleted;
+                            if (cancelled)
+                            {
+                                try { await cancellation.CancelAsync().ConfigureAwait(false); }
+                                catch (Exception ex) { _logger.LogWarning(ex, "Speculative integration cancellation callback failed"); }
+                            }
+                            var candidate = await task.ConfigureAwait(false);
+                            RecordSpeculativeDisposition(lookAhead,
+                                useVerdict ? "used" : cancelled ? "cancelled" : "discarded",
+                                reason, candidate?.Gate, candidate?.Merge.MergedSha);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "Speculative integration cleanup failed project={Project} job={JobId}",
+                                head.Project, head.JobId);
+                        }
+                        finally
+                        {
+                            cancellation.Dispose();
+                            try { _git.ReleaseStackedIntegrationCandidate(root, pin); }
+                            catch (Exception ex) { _logger.LogWarning(ex, "Speculative integration ref cleanup failed"); }
+                            finally { release!(); }
+                        }
+                    });
             }
-
-            var laneTip = _git.GetBranchTip(root, GitService.IntegrationLaneRef("develop"));
-            if (laneTip is not null && laneTip != parent && _git.IsAncestor(root, parent, laneTip))
+            finally
             {
-                // A legacy approved push still owns this unpublished prefix.
-                // Do not start a stack that could bypass its publication.
-                batch.Add(new(queue[0], parent, InvalidateStackedCandidate()));
-                return batch;
+                if (lookAhead.Candidate is null)
+                {
+                    cancellation.Dispose();
+                    release!();
+                }
             }
-
-            var keyProject = _projectRegistry?.FindByIdOrDisplayName(head.Project);
-            var projectSettings = ProjectSettingsFor(head.Project);
-            var testingStrategy = TestingStrategies.Resolve(projectSettings);
-            var postMerge = PostMergeModeService.Effective(_postMergeMode, head.Project, projectSettings)
-                == IntegrationTestModes.PostMerge;
-            var profile = BuildProfileFor(head.Project);
-            foreach (var item in queue.Take(width))
-            {
-                var request = item.Request;
-                var timer = System.Diagnostics.Stopwatch.StartNew();
-                var delivery = DeliveryRefResolver.Resolve(request.JobId, request.JobFolderPath);
-                MergeIntoIntegrationResult merge;
-                try
-                {
-                    merge = PrepareStackedMerge(root, parent, delivery, request, keyProject);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-                {
-                    _logger.LogWarning(ex, "Stacked candidate preparation failed project={Project} job={JobId}",
-                        request.Project, request.JobId);
-                    merge = MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.IntegrationError, ex.Message);
-                }
-                IntegrationLaneEvents.Append(request.JobFolderPath, request.Project, request.JobId, "merge-finished",
-                    sequence: item.Sequence, outcome: merge.Outcome.ToString(), receipt: merge.MergedSha,
-                    durationMs: timer.ElapsedMilliseconds,
-                    stageDurationsMs: new Dictionary<string, long> { ["merge"] = timer.ElapsedMilliseconds });
-                var candidate = new StackedIntegrationCandidate(item, parent, merge);
-                if (!merge.Outcome.IsFreshMerge() || merge.MergedSha is not { } merged)
-                {
-                    batch.Add(candidate);
-                    break;
-                }
-
-                var postMergeLevel = postMerge
-                    ? ResolvePostMergeLevel(root, request.JobFolderPath, parent, testingStrategy, merge)
-                    : null;
-                batch.Add(candidate with
-                {
-                    PostMergeLevel = postMergeLevel,
-                    TestingStrategy = testingStrategy,
-                    Gate = GateStackedCandidateAsync(root, candidate, profile, postMergeLevel,
-                        TestingStrategies.Normalize(testingStrategy) == TestingStrategies.Fast, cancellation.Token),
-                });
-                parent = merged;
-            }
-            return batch;
         }
-        catch
+        catch (Exception ex)
         {
-            await batch.DisposeAsync().ConfigureAwait(false);
-            throw;
+            _logger.LogWarning(ex, "Speculative integration admission failed project={Project} job={JobId}",
+                head.Project, head.JobId);
         }
+    }
+
+    private async Task<StackedIntegrationCandidate?> PrepareAndGateSpeculativeAsync(string root,
+        RemoteDeliveryIntegrationRequest head, StackedIntegrationItem item,
+        string parent, string pin, CancellationToken ct)
+    {
+        var request = item.Request;
+        try
+        {
+            if (!CanStack(request) || IntegrationGateJournal.Read(request.JobFolderPath)?.Handoff is not null
+                || BatchGateOwnershipStore.Read(request.JobFolderPath) is not null
+                || !WatchPathComparison.PathsEqual(head.WatchPath, request.WatchPath)
+                || request.IntegrationBranch != head.IntegrationBranch
+                || !PublishWithinGate(request.Project, request.PipelineType, root, "develop"))
+                return null;
+
+            ct.ThrowIfCancellationRequested();
+            var delivery = DeliveryRefResolver.Resolve(request.JobId, request.JobFolderPath);
+            var project = _projectRegistry?.FindByIdOrDisplayName(request.Project);
+            SpeculativeGatePlan? plan = null;
+            var merge = PrepareStackedMerge(root, parent, delivery, request, project, pin,
+                (worktree, candidate) => plan = PlanSpeculativeGate(worktree, request, parent, candidate), ct);
+            if (!merge.Outcome.IsFreshMerge() || merge.MergedSha is not { } sha || plan is null) return null;
+
+            Task<BuildTestGateResult> runningGate;
+            lock (_stackedSlotsLock)
+            {
+                if (_deploySwitchUntil > _gateTime.GetUtcNow()) return null;
+                runningGate = GateStackedCandidateAsync(root, item, sha, plan, ct);
+            }
+            var gate = await runningGate.ConfigureAwait(false);
+            return new(item, parent, merge, gate, plan.PostMergeLevel, plan.TestingStrategy, plan.SettingsVersion);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Speculative integration failed project={Project} job={JobId}",
+                request.Project, request.JobId);
+            return null;
+        }
+    }
+
+    private SpeculativeGatePlan? PlanSpeculativeGate(string worktree, RemoteDeliveryIntegrationRequest request,
+        string parent, MergeIntoIntegrationResult merge)
+    {
+        var settingsVersion = _projectSettings?.Version;
+        var settings = ProjectSettingsFor(request.Project);
+        var profile = BuildProfileFor(request.Project);
+        var testingStrategy = TestingStrategies.Resolve(settings);
+        var postMerge = PostMergeModeService.Effective(_postMergeMode, request.Project, settings)
+            == IntegrationTestModes.PostMerge;
+        var level = postMerge
+            ? ResolvePostMergeLevel(worktree, request.JobFolderPath, parent, testingStrategy, merge)
+            : null;
+        var sha = merge.MergedSha!;
+        var changed = ReadPublicationPaths(worktree, parent, sha);
+        var fast = postMerge && TestingStrategies.Normalize(testingStrategy) == TestingStrategies.Fast;
+        var guard = fast && IntegrationBackendGuardCheck.IsEnabled(_configuration)
+            && (changed is null || IntegrationBackendGuardCheck.AppliesTo(worktree, changed))
+                ? _git.GetCommitTree(worktree, sha) ?? string.Empty : null;
+        if (changed is null || guard is null && !PreDevelopBuildGate.AppliesTo(profile, changed, worktree))
+            return null;
+
+        var reuse = DecideGateReuse(request.Project, worktree, "develop", request.JobFolderPath, sha, parent,
+            merge, level == TestExecutionLevels.CompileOnly);
+        if (reuse.Reused && guard is null) return null;
+        return new(changed, profile, level ?? PreDevelopBuildGate.LevelFor(changed, reuse.Reused, worktree, profile),
+            level, guard, reuse, testingStrategy, settingsVersion);
     }
 
     private static bool CanStack(RemoteDeliveryIntegrationRequest request)
         => request.ReviewAttemptId is not null && ReviewSubjectStore.IsValidResultSha(request.ReviewedResultSha)
-            && IntegrationStrategies.Normalize(request.IntegrationStrategy) == IntegrationStrategies.DirectMerge
-            && IntegrationGateJournal.Read(request.JobFolderPath)?.Handoff is null;
+            && IntegrationStrategies.Normalize(request.IntegrationStrategy) == IntegrationStrategies.DirectMerge;
 
     private MergeIntoIntegrationResult PrepareStackedMerge(string root, string parent, DeliveryRefResolution delivery,
-        RemoteDeliveryIntegrationRequest request, ProjectRecord? keyProject)
+        RemoteDeliveryIntegrationRequest request, ProjectRecord? keyProject, string pin,
+        Action<string, MergeIntoIntegrationResult> inspect, CancellationToken ct)
     {
         var sha = request.ReviewedResultSha!;
         if (!string.Equals(delivery.ExpectedResultSha, sha, StringComparison.OrdinalIgnoreCase))
@@ -181,30 +213,36 @@ public sealed partial class MergeIntoDevelopRunner
         if (!delivery.IsRemote)
             return MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.StaleAttempt,
                 "The reviewed delivery has no fenced remote result ref.");
-        if (_git.FetchFencedDeliveryForInspection(root, delivery.Ref, sha) is { } error)
+        if (_git.FetchFencedDeliveryForInspection(root, delivery.Ref, sha, ct) is { } error)
             return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.NoTaskBranch, error: error);
         return _git.BuildStackedIntegrationCandidate(root, "develop", parent, sha,
-            MergeSubjectFor(request.JobId, request.WatchPath), keyProject, _projectRegistry);
+            MergeSubjectFor(request.JobId, request.WatchPath), keyProject, _projectRegistry, pin, inspect, ct);
     }
 
-    private async Task<int> ReserveStackedSlotsAsync(int limit)
+    private bool TryBeginSpeculativeIntegration(out Action? release)
     {
-        while (true)
+        release = null;
+        var pullHosts = _stackedPullGates?.HealthyHosts();
+        var free = pullHosts is { Count: > 0 }
+            ? Math.Min(pullHosts.Sum(host => host.Slots) - 1,
+                pullHosts.Sum(host => Math.Max(0, host.Slots - host.Busy)))
+            : FreeBridgeSlots();
+        lock (_stackedSlotsLock)
         {
-            var pullHosts = _stackedPullGates?.HealthyHosts();
-            var free = pullHosts is { Count: > 0 }
-                ? pullHosts.Sum(host => Math.Max(0, host.Slots - host.Busy))
-                : FreeBridgeSlots();
-            lock (_stackedSlotsLock)
+            if (_deploySwitchUntil > _gateTime.GetUtcNow() || free <= _stackedSlotsReserved
+                || _stackedPullGates?.HasRestartFence(_configuration?["RemoteGate:Host"] ?? "") == true)
+                return false;
+            var dispatch = _stackedGateSlots?.TryBeginDispatch($"speculation-{Guid.NewGuid():N}");
+            if (_stackedGateSlots is not null && dispatch is null) return false;
+            _stackedSlotsReserved++;
+            Interlocked.Increment(ref _mergeGateUsers);
+            release = () =>
             {
-                var width = Math.Min(limit, free - _stackedSlotsReserved);
-                if (width > 0)
-                {
-                    _stackedSlotsReserved += width;
-                    return width;
-                }
-            }
-            await Task.Delay(TimeSpan.FromSeconds(1), _gateTime).ConfigureAwait(false);
+                dispatch?.Dispose();
+                lock (_stackedSlotsLock) _stackedSlotsReserved--;
+                Interlocked.Decrement(ref _mergeGateUsers);
+            };
+            return true;
         }
     }
 
@@ -215,82 +253,44 @@ public sealed partial class MergeIntoDevelopRunner
         var slots = _stackedGateCapacity?.Current().Slots
             ?? _configuration?.GetValue<int?>("RemoteGate:GateSlots")
             ?? _configuration?.GetValue<int?>("LocalGate:GateSlots") ?? local?.Total ?? 1;
-        var busy = Math.Max(reportedBusy, Math.Max(local?.Busy ?? 0, _stackedGateSlots?.Dispatching ?? 0));
+        var busy = Math.Max(1, Math.Max(reportedBusy, Math.Max(local?.Busy ?? 0, _stackedGateSlots?.Dispatching ?? 0)));
         return Math.Max(0, slots - busy);
     }
 
-    private async Task<BuildTestGateResult> GateStackedCandidateAsync(string root, StackedIntegrationCandidate candidate,
-        BuildProfile? profile, string? postMergeLevel, bool fast, CancellationToken ct)
+    private async Task<BuildTestGateResult> GateStackedCandidateAsync(string root, StackedIntegrationItem item,
+        string sha, SpeculativeGatePlan plan, CancellationToken ct)
     {
-        var (request, sequence) = candidate.Item;
-        var sha = candidate.Merge.MergedSha!;
-        var level = postMergeLevel;
+        var (request, sequence) = item;
+        ct.ThrowIfCancellationRequested();
+        RepositoryFileCompatibility.InspectCandidate(_git, root, sha, plan.Changed, _logger);
+        IntegrationLaneEvents.Append(request.JobFolderPath, request.Project, request.JobId, "speculative-gate-requested",
+            sequence: sequence, level: plan.Level, receipt: sha);
+        var (timeout, source) = ResolveGateTimeout(request.Project, _preDevelopTimeout);
         long acquiredAtTicks = 0;
-        using var timing = IntegrationLaneEvents.BeginDelivery(sequence);
-        BuildTestGateResult result;
-        try
-        {
-            var changed = ReadPublicationPaths(root, candidate.Parent, sha);
-            var tree = fast && postMergeLevel == TestExecutionLevels.CompileOnly
-                && IntegrationBackendGuardCheck.IsEnabled(_configuration)
-                && (changed is null || IntegrationBackendGuardCheck.AppliesTo(root, changed))
-                    ? _git.GetCommitTree(root, sha) ?? string.Empty : null;
-            RepositoryFileCompatibility.InspectCandidate(_git, root, sha, changed, _logger);
-            // The verification plan is read from the isolated candidate by the
-            // gate. A new repository declaration must still get its affected checks.
-            level ??= PreDevelopBuildGate.AppliesTo(profile, changed, root)
-                ? PreDevelopBuildGate.ResolveTestLevel(changed, root, profile)
-                : TestExecutionLevels.WorkPackage;
-            IntegrationLaneEvents.Append(request.JobFolderPath, request.Project, request.JobId, "gate-requested",
-                level: level, receipt: sha, reason: "Stacked integration candidate");
-            if (changed is null)
-                result = UnresolvedPublicationPaths(sha);
-            else
+        var result = await _preDevelopBuildGate!.RunAsync(
+            new BuildTestGateRequest(root, sha, StackedGateId)
             {
-                var (timeout, source) = ResolveGateTimeout(request.Project, _preDevelopTimeout);
-                result = await _preDevelopBuildGate!.RunAsync(
-                    new BuildTestGateRequest(root, sha, StackedGateId)
-                    {
-                        Project = request.Project,
-                        JobId = request.JobId,
-                        Lane = TaskStates.Completed,
-                        JobFolderPath = request.JobFolderPath,
-                        SubjectRef = "develop",
-                        TestExecution = TestExecutionFor(request.Project),
-                        InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
-                        TimeoutBudgetSource = source,
-                        BackendGuardTree = tree,
-                        DisableVerdictCache = true,
-                        StackedIntegration = true,
-                        OnMachineGateAcquired = () => Interlocked.Exchange(ref acquiredAtTicks, _gateTime.GetUtcNow().UtcTicks),
-                    }, changed, profile, timeout, ct, postMergeLevel: level).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            result = UnresolvedPublicationPaths(sha) with
-            { FailureKind = BuildTestGateFailureKind.Cancellation, Reason = "The stacked candidate was invalidated." };
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Stacked candidate gate failed project={Project} job={JobId} sha={Sha}",
-                request.Project, request.JobId, sha);
-            result = UnresolvedPublicationPaths(sha) with
-            { FailureKind = BuildTestGateFailureKind.Environment, Reason = ex.Message };
-        }
-
+                Project = request.Project,
+                JobId = request.JobId,
+                Lane = TaskStates.Completed,
+                SubjectRef = "develop",
+                TestExecution = TestExecutionFor(request.Project),
+                QueueWaitTimeout = BatchIntegrationReservationService.IntegrationGateQueueCap,
+                InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
+                TimeoutBudgetSource = source,
+                BackendGuardTree = plan.GuardTree,
+                CoveredRequirements = plan.Reuse.Reused ? plan.Reuse.CoveredRequirements : [],
+                UseBackendGuardBuild = plan.Reuse.Reused,
+                DisableVerdictCache = true,
+                StackedIntegration = true,
+                OnMachineGateAcquired = () => Interlocked.Exchange(ref acquiredAtTicks, _gateTime.GetUtcNow().UtcTicks),
+            }, plan.Changed, plan.Profile, timeout, ct, plan.Reuse.Reused, plan.Level).ConfigureAwait(false);
         var acquired = Interlocked.Read(ref acquiredAtTicks);
-        var gateStarted = acquired > 0
-            ? new DateTimeOffset(acquired, TimeSpan.Zero)
-            : result.GateStartedAtUtc?.AddMilliseconds(result.GateQueueWaitMs);
-        IntegrationLaneEvents.Append(request.JobFolderPath, request.Project, request.JobId, "gate-finished",
-            level: level, durationMs: result.DurationMs, queueWaitMs: result.GateQueueWaitMs,
-            outcome: result.Verdict.ToString(), reason: result.Reason, receipt: sha,
-            collisionDetected: result.GateCollisionDetected, stageDurationsMs: result.StageDurationsMs,
-            gateAttempts: result.GateAttempts, gateRetryReasons: result.GateRetryReasons,
-            stageTimingsIncomplete: result.StageTimingsIncomplete,
-            gateStartedAtUtc: gateStarted, gateCompletedAtUtc: acquired > 0 ? _gateTime.GetUtcNow() : result.GateCompletedAtUtc);
-        return result;
+        return acquired <= 0 ? result : result with
+        {
+            GateStartedAtUtc = new DateTimeOffset(acquired, TimeSpan.Zero),
+            GateCompletedAtUtc = _gateTime.GetUtcNow(),
+        };
     }
 
     private (MergeIntoIntegrationResult, BuildTestGateResult?) ApplyStackedCandidate(
@@ -298,38 +298,43 @@ public sealed partial class MergeIntoDevelopRunner
         StackedIntegrationCandidate candidate, DeliveryRefResolution delivery,
         PublishedDeliveryContainment published, string pipelineType, CancellationToken ct)
     {
-        var merge = candidate.Merge;
         if (published == PublishedDeliveryContainment.Contained)
             return (MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.AlreadyMerged,
                 mergedSha: _git.GetBranchTip(repoRoot, _git.IntegrationLineRef(repoRoot, branch))), null);
-        if (candidate.Parent.Length == 0 || merge.FailureCode == StackedCandidateInvalidated) return (merge, null);
-        if (branch != "develop" || !PublishWithinGate(project, pipelineType, developerRoot, branch)
-            || !string.Equals(candidate.Parent, _git.GetBranchTip(repoRoot, _git.IntegrationLineRef(repoRoot, branch)), StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(candidate.Parent, _git.GetBranchTip(repoRoot, _git.PublishedIntegrationRef(repoRoot, branch)), StringComparison.OrdinalIgnoreCase))
-            return (InvalidateStackedCandidate(), null);
-        if (!merge.Outcome.IsFreshMerge()) return (merge, null);
 
+        var merge = candidate.Merge;
         var sha = merge.MergedSha!;
-        if (!string.Equals(_git.GetFirstParent(repoRoot, sha), candidate.Parent, StringComparison.OrdinalIgnoreCase))
+        if (branch != "develop" || candidate.SettingsVersion != _projectSettings?.Version
+            || BatchGateOwnershipStore.Read(folder) is not null
+            || !PublishWithinGate(project, pipelineType, developerRoot, branch)
+            || !SameCommit(candidate.Parent, _git.GetBranchTip(repoRoot, _git.IntegrationLineRef(repoRoot, branch)))
+            || !SameCommit(candidate.Parent, _git.GetBranchTip(repoRoot, _git.PublishedIntegrationRef(repoRoot, branch)))
+            || !SameCommit(candidate.Parent, _git.GetFirstParent(repoRoot, sha)))
             return (InvalidateStackedCandidate(), null);
         if (_git.FetchFencedDeliveryForInspection(repoRoot, delivery.Ref, delivery.ExpectedResultSha!, ct) is { } error)
             return (MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.NoTaskBranch, error: error), null);
-        var gate = candidate.Gate!.GetAwaiter().GetResult();
-        var exact = string.Equals(gate.ExpectedSha, sha, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(gate.TestedSha, sha, StringComparison.OrdinalIgnoreCase);
-        if (PreDevelopBuildGate.IsGreen(gate) && (!exact
-            || merge.Outcome == MergeIntoIntegrationOutcome.MergedAfterRebase && gate.Verdict != BuildTestGateVerdict.Ok))
-        {
-            gate = gate with
-            {
-                Verdict = BuildTestGateVerdict.Fail,
-                FailureKind = BuildTestGateFailureKind.MissingSource,
-                Reason = "The stacked candidate has no passing gate on its exact commit.",
-            };
-        }
-        if (gate.FailureKind != BuildTestGateFailureKind.Cancellation)
-            IntegrationGateReceipts.Record(folder, IntegrationGateJournal.PreDevelopBuildGateStep, gate, _timeline,
-                mergeLockWaitMs: _mergeLockWaitMs.Value);
+        // Fetch after the gate and delivery check, including for a red result.
+        // A red verdict on a superseded base is evidence for no delivery.
+        if (!SameCommit(candidate.Parent, _git.FetchPublishedIntegrationTip(repoRoot, branch, ct)))
+            return (InvalidateStackedCandidate(), null);
+
+        var gate = candidate.Gate;
+        var exact = SameCommit(gate.ExpectedSha, sha) && SameCommit(gate.TestedSha, sha);
+        if (!exact || gate.FailureKind is BuildTestGateFailureKind.Cancellation or BuildTestGateFailureKind.Environment)
+            return (InvalidateStackedCandidate(), null);
+        if (PreDevelopBuildGate.IsGreen(gate) && merge.Outcome == MergeIntoIntegrationOutcome.MergedAfterRebase
+            && gate.Verdict != BuildTestGateVerdict.Ok)
+            return (InvalidateStackedCandidate(), null);
+
+        IntegrationGateReceipts.Record(folder, IntegrationGateJournal.PreDevelopBuildGateStep, gate, _timeline,
+            mergeLockWaitMs: _mergeLockWaitMs.Value);
+        IntegrationLaneEvents.Append(folder, project, jobId, "gate-finished",
+            level: candidate.PostMergeLevel, durationMs: gate.DurationMs, queueWaitMs: gate.GateQueueWaitMs,
+            outcome: gate.Verdict.ToString(), reason: gate.Reason, receipt: sha,
+            collisionDetected: gate.GateCollisionDetected, stageDurationsMs: gate.StageDurationsMs,
+            gateAttempts: gate.GateAttempts, gateRetryReasons: gate.GateRetryReasons,
+            stageTimingsIncomplete: gate.StageTimingsIncomplete,
+            gateStartedAtUtc: gate.GateStartedAtUtc, gateCompletedAtUtc: gate.GateCompletedAtUtc);
         if (VerifyDefinitionPolicy.IsMissingDefinition(gate))
             return (MissingVerifyDefinition(repoRoot, BuildProfileFor(project)), gate);
         if (MonolithTransitionAdapter.IsGateQueueOverrun(gate.ViolatedBudget?.Name, gate.ViolatedBudget?.Phase))
@@ -337,19 +342,32 @@ public sealed partial class MergeIntoDevelopRunner
         if (gate.ProjectDefinitionIncompatible)
             return (MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible, gate.Reason), gate);
         if (!PreDevelopBuildGate.IsGreen(gate))
-            return (MergeIntoIntegrationResult.Of(gate.FailureKind == BuildTestGateFailureKind.Environment
-                ? MergeIntoIntegrationOutcome.GateEnvironmentFailure : MergeIntoIntegrationOutcome.GateFailed,
+            return (MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.GateFailed,
                 error: gate.Reason) with { GateExecuted = true }, gate);
 
         AfterGateReceiptForTesting?.Invoke();
         if (candidate.PostMergeLevel is { } level)
-            RecordWindowCoverage(project, jobId, folder, sha, candidate.TestingStrategy!, level, null);
+            RecordWindowCoverage(project, jobId, folder, sha, candidate.TestingStrategy, level, null);
         return (merge with { GateExecuted = gate.GateAttempts > 0 }, gate);
     }
 
+    private static bool SameCommit(string? left, string? right)
+        => left is not null && string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
     private static MergeIntoIntegrationResult InvalidateStackedCandidate()
         => MergeIntoIntegrationResult.Failed(StackedCandidateInvalidated,
-            "The stacked candidate's publication base changed. Rebuild on the current develop tip.");
+            "The speculative result could not be used. Rebuild on the current develop tip.");
+
+    private void RecordSpeculativeDisposition(IntegrationLookAhead flight, string disposition,
+        string reason, BuildTestGateResult? gate, string? sha)
+    {
+        var (request, sequence) = flight.Item!;
+        _logger.LogInformation(
+            "remote-delivery-integration speculation project={Project} job={JobId} sequence={Sequence} disposition={Disposition} gateTimeMs={GateTimeMs} reason={Reason}",
+            request.Project, request.JobId, sequence, disposition, gate?.DurationMs, reason);
+        IntegrationLaneEvents.Append(request.JobFolderPath, request.Project, request.JobId, "speculative-gate-settled",
+            sequence: sequence, outcome: disposition, reason: reason, durationMs: gate?.DurationMs, receipt: sha);
+    }
 
     private string? ResolvePostMergeLevel(string repoRoot, string jobFolderPath, string? preMergeTip,
         string testingStrategy, MergeIntoIntegrationResult result)

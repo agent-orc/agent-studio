@@ -57,23 +57,25 @@ function row(name: string, over: Partial<ExplorerProjectRow> = {}): ExplorerProj
 }
 
 function mount() {
-  TestBed.configureTestingModule({
-    providers: [
-      provideZonelessChangeDetection(),
-      provideHttpClient(),
-      provideHttpClientTesting(),
-      provideRouter([]),
-    ],
-  });
   return TestBed.createComponent(ExplorerWorkspaceTreeComponent);
 }
 
 const noop = (): void => { return; };
 
 describe('ExplorerWorkspaceTreeComponent', () => {
-  // ExplorerSectionsService persists collapsed branches across tests. Start
-  // every test expanded so the result does not depend on test order.
-  beforeEach(() => localStorage.removeItem('atp.studio.explorerSections'));
+  beforeEach(async () => {
+    // Start with expanded workspace branches independently of test order.
+    localStorage.removeItem('atp.studio.explorerSections');
+    await TestBed.configureTestingModule({
+      imports: [ExplorerWorkspaceTreeComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+      ],
+    }).compileComponents();
+  });
 
   it('constructs and wires its injected services', () => {
     const fixture = mount();
@@ -85,7 +87,7 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     }
   });
 
-  it('renders a newly registered project before watch paths refresh and offers Settings', () => {
+  it('renders a newly registered project before watch paths refresh and offers Settings', async () => {
     const fixture = mount();
     fixture.componentRef.setInput('registryWorkspaces', [
       workspace('ws-default', 'Default', 0, [project('New project', 'ws-default', '/store/PROJ-2/tasks')]),
@@ -95,6 +97,7 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     fixture.componentRef.setInput('activeProjectName', 'New project');
     fixture.componentRef.setInput('activeProjectSurface', 'settings');
     fixture.detectChanges();
+    await fixture.whenStable();
     expect(fixture.componentInstance.groups()[0].projects.map(p => p.name)).toEqual(['New project']);
     const settings = fixture.nativeElement.querySelector('[data-testid="studio-explorer-project-settings-New project"]');
     expect(settings).not.toBeNull();
@@ -273,7 +276,7 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     sections.setCollapsed('ws:ws-other', false);
   });
 
-  it('renders Board lane counters with a descriptive aria label', () => {
+  it('renders Board lane counters with a descriptive aria label', async () => {
     const fixture = mount();
     fixture.componentRef.setInput('registryWorkspaces', []);
     fixture.componentRef.setInput('projectRows', [
@@ -282,6 +285,7 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     fixture.componentRef.setInput('expandedProjects', new Set(['Alpha']));
 
     fixture.detectChanges();
+    await fixture.whenStable();
 
     const root: HTMLElement = fixture.nativeElement;
     const board = root.querySelector<HTMLElement>('[data-testid="studio-explorer-project-board-Alpha"]');
@@ -300,7 +304,7 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     expect(review?.textContent?.trim()).toBe('5');
   });
 
-  it('attaches a lane-explaining cacTooltip to each Board lane counter', () => {
+  it('attaches a lane-explaining cacTooltip to each Board lane counter', async () => {
     const fixture = mount();
     fixture.componentRef.setInput('registryWorkspaces', []);
     fixture.componentRef.setInput('projectRows', [
@@ -308,6 +312,7 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     ]);
     fixture.componentRef.setInput('expandedProjects', new Set(['Alpha']));
     fixture.detectChanges();
+    await fixture.whenStable();
 
     const tipFor = (testid: string) => {
       const node = fixture.debugElement
@@ -322,7 +327,7 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     expect(tipFor('studio-explorer-project-board-count-human-review-Alpha')).toMatchObject({ title: 'Human review' });
   });
 
-  it('renders a capped, stably ordered dot dashboard with numeric a11y text', () => {
+  it('renders a capped, stably ordered dot dashboard with numeric a11y text', async () => {
     const fixture = mount();
     fixture.componentRef.setInput('registryWorkspaces', []);
     fixture.componentRef.setInput('projectRows', [
@@ -331,6 +336,7 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     fixture.componentRef.setInput('expandedProjects', new Set(['Alpha']));
     fixture.componentRef.setInput('metricView', 'dots');
     fixture.detectChanges();
+    await fixture.whenStable();
 
     const root: HTMLElement = fixture.nativeElement;
     const dashboard = root.querySelector<HTMLElement>('[data-testid="studio-explorer-project-board-dots-Alpha"]');
@@ -397,13 +403,14 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     expect(cmp.isCollapsed('ws:ws-default')).toBe(false);
   });
 
-  it('highlights the active project subnavigation row', () => {
+  it('highlights the active project subnavigation row', async () => {
     const fixture = mount();
     fixture.componentRef.setInput('registryWorkspaces', []);
     fixture.componentRef.setInput('projectRows', [row('Alpha', { isActive: true })]);
     fixture.componentRef.setInput('expandedProjects', new Set(['Alpha']));
     fixture.componentRef.setInput('activeProjectSurface', 'hub');
     fixture.detectChanges();
+    await fixture.whenStable();
 
     const root: HTMLElement = fixture.nativeElement;
     const board = root.querySelector<HTMLElement>('[data-testid="studio-explorer-project-board-Alpha"]');
@@ -456,7 +463,7 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     })).toBe('Public development preview\nhttps://example.test/preview\nStatus unknown');
   });
 
-  it('insets every project destination one level below the project row (AGT-2057 regression)', () => {
+  it('insets every project destination one level below the project row (AGT-2057 regression)', async () => {
     // Explorer hierarchy is workspace -> project -> destinations. The project
     // row is `level="root"`; its Board / Deck / Wiki / Dossiers (+ URL)
     // destinations must be `level="child"` so they nest visibly one step in and
@@ -471,6 +478,7 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     ]);
     fixture.componentRef.setInput('expandedProjects', new Set(['Alpha']));
     fixture.detectChanges();
+    await fixture.whenStable();
 
     const root: HTMLElement = fixture.nativeElement;
 
@@ -494,13 +502,14 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     ).toBeGreaterThanOrEqual(4);
   });
 
-  it('renders project destinations in decision order and opens Wiki', () => {
+  it('renders project destinations in decision order and opens Wiki', async () => {
     const fixture = mount();
     const cmp = fixture.componentInstance;
     fixture.componentRef.setInput('registryWorkspaces', []);
     fixture.componentRef.setInput('projectRows', [row('Alpha', { isActive: true })]);
     fixture.componentRef.setInput('expandedProjects', new Set(['Alpha']));
     fixture.detectChanges();
+    await fixture.whenStable();
 
     const emitted: string[] = [];
     cmp.openWikiRequest.subscribe(name => emitted.push(name));
@@ -524,13 +533,14 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     wiki?.click();
     expect(emitted).toEqual(['Alpha']);
   });
-  it('highlights only the Wiki row when the active surface is the wiki rail', () => {
+  it('highlights only the Wiki row when the active surface is the wiki rail', async () => {
     const fixture = mount();
     fixture.componentRef.setInput('registryWorkspaces', []);
     fixture.componentRef.setInput('projectRows', [row('Alpha', { isActive: true })]);
     fixture.componentRef.setInput('expandedProjects', new Set(['Alpha']));
     fixture.componentRef.setInput('activeProjectSurface', 'wiki');
     fixture.detectChanges();
+    await fixture.whenStable();
 
     const root: HTMLElement = fixture.nativeElement;
     const hub = root.querySelector<HTMLElement>('[data-testid="studio-explorer-project-hub-Alpha"]');
@@ -620,7 +630,7 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     expect(cmp.projectActions.renameDraft()).toBe('Alpha');
   });
 
-  it('opens the project menu only from the project row, not its child rows', () => {
+  it('opens the project menu only from the project row, not its child rows', async () => {
     const fixture = mount();
     const cmp = fixture.componentInstance;
     fixture.componentRef.setInput('registryWorkspaces', [
@@ -629,6 +639,7 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     fixture.componentRef.setInput('projectRows', [row('Alpha')]);
     fixture.componentRef.setInput('expandedProjects', new Set(['Alpha']));
     fixture.detectChanges();
+    await fixture.whenStable();
 
     const root: HTMLElement = fixture.nativeElement;
     const projectRow = root.querySelector<HTMLElement>(
@@ -668,7 +679,7 @@ describe('ExplorerWorkspaceTreeComponent', () => {
   // not on the wrapping .studio-tree-project element — the wrapper also contains
   // every destination row, so binding there leaked Rename/Delete project onto
   // the deepest child rows too.
-  it('leaves the deepest destination rows (project URLs) to the native menu', () => {
+  it('leaves the deepest destination rows (project URLs) to the native menu', async () => {
     const fixture = mount();
     const cmp = fixture.componentInstance;
     const alpha = project('Alpha', 'ws-default', '/repos/Alpha');
@@ -681,6 +692,7 @@ describe('ExplorerWorkspaceTreeComponent', () => {
     fixture.componentRef.setInput('projectRows', [row('Alpha')]);
     fixture.componentRef.setInput('expandedProjects', new Set(['Alpha']));
     fixture.detectChanges();
+    await fixture.whenStable();
 
     const root: HTMLElement = fixture.nativeElement;
     for (const testid of [

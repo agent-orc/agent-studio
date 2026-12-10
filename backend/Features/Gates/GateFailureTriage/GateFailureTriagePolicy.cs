@@ -178,7 +178,8 @@ public static partial class GateFailureTriagePolicy
             && GateEnvironmentKinds.NamesOomKill(log.Reason))
             return Environment(GateEnvironmentKinds.OomKilled, log.Reason, [GateEnvironmentKinds.OomKilled]);
 
-        var items = FailingItems(log.Output);
+        var compilerError = FirstFrontendCompilerError(log.Output);
+        IReadOnlyList<string> items = compilerError is null ? FailingItems(log.Output) : [compilerError];
         var flakeClaim = GateFlakeLabelPolicy.Check(log.RetryPerformed, log.FlakyClassification, log.FlakyQuarantined);
         if (!flakeClaim.Allowed)
             return Undecidable(items, flakeClaim.Reason, ["flake-label-without-rerun"]);
@@ -246,6 +247,30 @@ public static partial class GateFailureTriagePolicy
             [], GateUndecidableKinds.MissingItems);
     }
 
+    private static string? FirstFrontendCompilerError(string output)
+    {
+        var lines = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        // The runner echoes each invocation without a stream prefix. Earlier
+        // commands may have printed diagnostics before completing successfully.
+        var start = Array.FindLastIndex(lines, line => line.StartsWith("> ", StringComparison.Ordinal)) + 1;
+        var commandOutput = lines.AsSpan(start);
+        foreach (var raw in commandOutput)
+        {
+            var line = CleanOutputLine(raw).Trim();
+            var error = FrontendCompilerError().Match(line);
+            if (!error.Success) continue;
+
+            var diagnostic = error.Groups["diagnostic"].Value;
+            // Angular prints esbuild service failures with the same error prefix.
+            if (diagnostic.StartsWith("The service was stopped", StringComparison.OrdinalIgnoreCase))
+                continue;
+            return BuildTestGateRunner.IsGenuineToolchainStartupCrash(string.Join('\n', commandOutput))
+                ? null
+                : diagnostic;
+        }
+        return null;
+    }
+
     /// <summary>
     /// Exact failing names in the output tail: xUnit/VSTest test names, vitest
     /// file-and-test paths, and MSBuild compiler errors. Deduplicated and
@@ -256,7 +281,7 @@ public static partial class GateFailureTriagePolicy
         // The evidence log prefixes every output line with its stream; the
         // test-name parsers expect the line as the test runner printed it.
         var lines = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(raw => StreamPrefix().Replace(AnsiEscape().Replace(raw, string.Empty), string.Empty))
+            .Select(CleanOutputLine)
             .ToArray();
         var items = new SortedSet<string>(
             GateFlakyRerunPolicy.ParseFailedTests(string.Join('\n', lines)), StringComparer.Ordinal);
@@ -270,6 +295,9 @@ public static partial class GateFailureTriagePolicy
         return items.ToArray();
     }
 
+    private static string CleanOutputLine(string line) =>
+        StreamPrefix().Replace(AnsiEscape().Replace(line, string.Empty), string.Empty);
+
     /// <summary>Identity of a set of failing items, independent of class, card, host, and timing.</summary>
     public static string ItemFingerprint(IReadOnlyList<string> items)
         => FailureItemFingerprint.Compute(items);
@@ -280,7 +308,7 @@ public static partial class GateFailureTriagePolicy
             null,
             ItemFingerprint(items),
             items,
-            $"The merge gate failed on {Describe(items)}.",
+            $"The merge gate failed on {Describe(items).TrimEnd('.')}.",
             null,
             markers);
 
@@ -420,6 +448,9 @@ public static partial class GateFailureTriagePolicy
 
     [GeneratedRegex(@"(?<file>[^\s\\/:]+\.(?:cs|csproj|ts|razor))\(\d+,\d+\):\s+error\s+(?<code>[A-Z]+\d+)\b")]
     private static partial Regex BuildError();
+
+    [GeneratedRegex(@"^(?:✘\s+\[ERROR\]\s+(?<diagnostic>\S.*)|(?<diagnostic>(?:.+(?:\(\d+,\d+\):|:\d+:\d+\s+-)\s+)?error TS\d+:\s+\S.*))$")]
+    private static partial Regex FrontendCompilerError();
 
     [GeneratedRegex(@"diagnosis=(?<value>[a-z-]+)")]
     private static partial Regex DiagnosisClass();

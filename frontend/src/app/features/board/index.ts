@@ -18,11 +18,9 @@ export { TagFiltersComponent } from '../../components/tag-filters/tag-filters.co
 export { TagChipsComponent } from '../../components/tag-chips/tag-chips.component';
 export type { PendingAttachment } from './components/create-task-dialog/create-task-dialog.component';
 export { BulkLaneActionsComponent } from './components/bulk-lane-actions/bulk-lane-actions.component';
-export { DecisionBacklogHintComponent } from './components/decision-backlog-hint/decision-backlog-hint.component';
 export type { TypeFilterOption } from './components/filters-dropdown/filters-dropdown.component';
 export { TaskCardComponent } from './components/task-card/task-card.component';
 export { TaskColumnComponent } from './components/task-column/task-column';
-export { DeliverySectionComponent } from './components/delivery-section/delivery-section';
 export { BoardGroupSwitcherComponent } from './components/board-group-switcher/board-group-switcher';
 // FiltersDropdownComponent and ProjectTabsComponent are legacy-layout chrome; see ./lazy.
 export type {

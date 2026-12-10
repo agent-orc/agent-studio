@@ -1,0 +1,92 @@
+@switch (review.route().area) {
+  @case ('development') {
+    <div class="area-detail">
+      <section class="deck-panel">
+        <div class="section-head">
+          <div><h2>{{ review.route().view === 'build' ? 'Build ' + review.build().id : 'Source and CI' }}</h2><p class="muted">Example repository and CI records · work zone</p></div>
+          @if (review.route().view === 'build') {
+            <a class="button" [href]="review.areaHref('development')">Back to source</a>
+          }
+        </div>
+        <dl class="facts">
+          <div><dt>Repository</dt><dd>{{ review.project().repository }}</dd></div>
+          <div><dt>Build queue</dt><dd>Waited {{ review.build().queue }} on work-zone workers</dd></div>
+          <div><dt>Fixed revision</dt><dd><code>{{ review.build().revision }}</code> · checkout → build → tests → publish</dd></div>
+          <div><dt>Tests</dt><dd>{{ review.build().tests }}</dd></div>
+          <div><dt>Review</dt><dd>{{ review.build().review }}</dd></div>
+          <div><dt>Versioned artifact</dt><dd><code>{{ review.build().package }}</code> · <code>{{ review.build().digest }}</code></dd></div>
+        </dl>
+        <nav class="actions" aria-label="Build records">
+          @for (id of review.projectRecords().builds; track id) {
+            <a [href]="review.href('build', id, 'development')" [attr.aria-current]="review.route().record === id ? 'page' : null">{{ id }}</a>
+          }
+        </nav>
+        @for (release of review.projectRecords().releases; track release.version) {
+          @if (release.build === review.build().id) {
+            <p><a [href]="review.href('release', release.version, 'delivery')">Delivery release {{ release.version }} <span aria-hidden="true">↗</span></a></p>
+          }
+        }
+      </section>
+      @if (review.project().agents) {
+        <section class="deck-panel">
+          <h2>Project coding capacity</h2>
+          <p class="muted">Example work-zone scheduler and model usage ledger · 13:00–14:00 UTC · refreshed 14:00 UTC</p>
+          <dl class="facts"><div><dt>Agent slots</dt><dd>2 running / 4 allocated · 1 queued</dd></div><div><dt>Coding tokens</dt><dd>184,200 tokens · 152,800 input + 31,400 output</dd></div></dl>
+          <a [href]="review.areaHref('administration')">View shared pools in Administration</a>
+        </section>
+      }
+    </div>
+  }
+  @case ('delivery') {
+    <div class="area-detail">
+      <div class="section-head">
+        <p><a [href]="review.areaHref('delivery')">Environment deployments</a> · {{ review.route().environment ? review.title(review.route().environment) : 'No environment connected' }}</p>
+        <a class="button" [href]="review.areaHref('operations')">Back to Operations</a>
+      </div>
+      @if (review.release(); as record) {
+        <section class="deck-panel">
+          <h2>Release {{ record.version }}</h2>
+          <p class="muted">Example immutable release record</p>
+          <dl class="facts">
+            <div><dt>Build and artifact</dt><dd><a [href]="review.href('build', record.build, 'development')">{{ record.build }} · {{ record.version }} package and digest in Development</a></dd></div>
+            <div><dt>Promotion check</dt><dd>{{ record.staging }}</dd></div>
+            <div><dt>Production approval</dt><dd>{{ record.approval }}</dd></div>
+            <div><dt>Rollback candidate</dt><dd>
+              @if (record.rollback) { <a [href]="review.href('release', record.rollback, 'delivery')">Release {{ record.rollback }}</a>
+                <details><summary>Review rollback plan</summary><p>Promote the previous immutable release with Production approval. Verify reads and searches before switching traffic. Keep the currently serving version if checks fail.</p></details> }
+              @else { No prior release in this capture }
+            </dd></div>
+          </dl>
+        </section>
+      }
+      @if (review.deployment(); as attempt) {
+        <section class="deck-panel">
+          <h2>Deployment {{ attempt.id }}</h2>
+          <p class="muted">{{ review.title(attempt.environment) }} · {{ attempt.time }} · example deployment history</p>
+          <dl class="facts">
+            <div><dt>Attempted release</dt><dd><a [href]="review.href('release', attempt.version, 'delivery')">{{ attempt.version }}</a></dd></div>
+            <div><dt>Result</dt><dd>{{ attempt.result }}</dd></div>
+            <div><dt>Serving after attempt</dt><dd><a [href]="review.href('release', attempt.serving, 'delivery')">{{ attempt.serving }}</a></dd></div>
+          </dl>
+        </section>
+      }
+      @if (review.latest(); as current) {
+        <section class="deck-panel">
+          <h2>{{ review.title(review.route().environment) }} deployment history</h2>
+          <dl class="facts">
+            <div><dt>Serving version</dt><dd><a [href]="review.href('release', current.serving, 'delivery')">{{ current.serving }}</a></dd></div>
+            @if (review.lastSuccess(); as success) {
+              <div><dt>Last successful deploy</dt><dd><a [href]="review.href('deployment', success.id, 'delivery')">{{ success.id }} · {{ success.time }}</a></dd></div>
+            }
+            <div><dt>Latest attempt</dt><dd><a [href]="review.href('deployment', current.id, 'delivery')">{{ current.id }} · {{ current.time }}</a></dd></div>
+          </dl>
+          @for (attempt of review.attempts(); track attempt.id) {
+            <p><a [href]="review.href('deployment', attempt.id, 'delivery')">{{ attempt.time }} · {{ attempt.version }}</a> · {{ attempt.result }}</p>
+          }
+        </section>
+      } @else {
+        <p class="deck-panel empty">Connect an environment in <a [href]="review.href('connect')">Operations</a> to review deployments.</p>
+      }
+    </div>
+  }
+}

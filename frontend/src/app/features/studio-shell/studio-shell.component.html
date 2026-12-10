@@ -527,11 +527,13 @@
           }
         }
         @if (activeTab()?.kind === 'decision-desk') {
-          <app-decision-desk #decisionDesk [allowed]="headerCockpit.shellAccess.operator()"
-                             (openShortcuts)="attentionControl()?.toggle()"
-                             (openOwner)="attentionControl()?.act($event.item, $event.spec, $event.task)"
-                             (openLinkedTask)="attentionControl()?.followDecisionTask($event.task, $event.event)"
-                             (openStandingGrants)="attentionControl()?.openStandingGrants()" />
+          @defer (on immediate) {
+            <app-decision-desk #decisionDesk [allowed]="headerCockpit.shellAccess.operator()"
+                               (openShortcuts)="attentionControl()?.toggle()"
+                               (openOwner)="attentionControl()?.act($event.item, $event.spec, $event.task)"
+                               (openLinkedTask)="attentionControl()?.followDecisionTask($event.task, $event.event)"
+                               (openStandingGrants)="attentionControl()?.openStandingGrants()" />
+          }
         }
         @if (activeTab()?.kind === 'deployment-dashboard') {
           @defer (on idle) {

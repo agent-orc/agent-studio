@@ -1020,7 +1020,10 @@ public sealed class GitWorkspaceTests : IDisposable
 
         Assert.False(result.Succeeded);
         Assert.Contains("write probe failed", result.Detail, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("permission denied", result.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("remote: permission denied", result.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("! [remote rejected]", result.Detail);
+        Assert.Contains("pre-receive hook declined", result.Detail);
+        Assert.Contains("error: failed to push some refs", result.Detail);
         Assert.Empty(Directory.EnumerateFiles(Path.Combine(_workDir, "PROJ-042", ".git-probe-cleanup"),
             "*.pending", SearchOption.AllDirectories));
     }

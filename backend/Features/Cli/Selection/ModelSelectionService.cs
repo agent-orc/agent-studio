@@ -66,6 +66,7 @@ public sealed record ModelSelectionCall(
 /// <summary>The shared planner result and its legacy admission view, which the existing launch code applies.</summary>
 public sealed record ModelSelectionDecision(SelectionResult Result, QuotaAdmissionPlan Admission)
 {
+    internal bool MissingQuotaEvidence { get; init; }
     public PersonaRouteEvidence? PersonaRouting { get; init; }
     public SelectionPinMode PinMode { get; init; }
     public bool HasContinuation { get; init; }
@@ -346,10 +347,11 @@ public sealed class ModelSelectionService : IModelSelectionService
         // Missing account evidence has an explicit recovery action. It must not
         // renew a provider-unavailable wait on every pickup tick. The planner
         // still chooses any usable equivalent before this recovery is surfaced.
-        if (bindings is null && snapshotOverride is null && result.Outcome == SelectionOutcome.Wait
+        var missingQuotaEvidence = bindings is null && snapshotOverride is null && result.Outcome == SelectionOutcome.Wait
             && result.Rule is SelectionRules.Capacity or SelectionRules.Pin
             && EvidenceFor(result.Primary.CliType).Kind == QuotaRoutingEvidenceKind.Missing
-            && _health?.UnavailableReason(result.Primary.CliType) is null)
+            && _health?.UnavailableReason(result.Primary.CliType) is null;
+        if (missingQuotaEvidence)
             result = result with
             {
                 Outcome = SelectionOutcome.Refused,
@@ -454,6 +456,7 @@ public sealed class ModelSelectionService : IModelSelectionService
         };
         return new ModelSelectionDecision(result, admission)
         {
+            MissingQuotaEvidence = missingQuotaEvidence,
             PinMode = request.Pins.Mode,
             HasContinuation = request.Continuation is not null,
             QuotaSubscriptionKey = subscriptionKey,

@@ -576,30 +576,38 @@ compile, so its evidence is its own build log. Only the combined tip is
 compiled; an intermediate merge commit of a green train is not compiled on its
 own, and the merge-window run is what tests develop.
 
-**Stacked integration queue.** A project can enable parallel exact-candidate
-gates for reviewed remote deliveries with direct publication to `develop`.
-Set `{"enabled":true,"width":4}` through
+**Speculative integration gate.** Reviewed remote deliveries with direct
+publication to `develop` use a queue depth of two. When the head starts its
+normal gate, the coordinator can test the next eligible delivery on the exact
+head candidate if capacity is available. The next delivery uses its own
+integration gate selection, against its diff on that base, in an isolated
+workspace. Strict batch admission and the fast post-merge train keep their
+existing behavior.
+
+The queue retains red-repair and conflict-reservation order. A speculative
+verdict belongs to the next delivery only after the head's exact commit is
+published. When that delivery reaches the head, the runner takes the existing
+branch lock, reservation and ref-mutation lease, checks the reviewed result
+and fetches origin. The local lane and origin must both match the tested first
+parent. Green then uses the existing checked, non-force push of the tested
+commit. Red is recorded for that delivery only after the same validation.
+A failed or ejected head cancels unfinished work and discards a completed
+verdict. A changed develop tip, stale review or displaced delivery also
+invalidates the verdict and the lane falls back to its normal gate. Pending
+deliveries are rebuilt from their review settlements after restart.
+
 `PUT /api/projects/{projectName}/stacked-integration-queue` with
-`project.settings.write`. `GET /api/projects/settings` exposes the effective
-setting. Width defaults to 4, accepts 1 through 64, and is capped by observed
-free gate capacity. Projects with the setting off use the serial lane and its
-existing post-merge train.
+`project.settings.write` accepts `{"enabled":true,"width":2}`. The defaults
+for a missing setting or omitted fields are enabled and width 2. Width 1 or
+an explicit `enabled: false` keeps the serial lane. Values 2 through 64 remain
+readable and writable for existing callers and all run at depth two.
+`GET /api/projects/settings` exposes the recorded setting, or the defaults
+when unset.
 
-The coordinator uses the existing red-repair and conflict-reservation order.
-Each candidate starts on the preceding candidate and uses the project's
-integration gate level. Gates share ordinary host slots and use isolated
-workspaces. Publication follows that order and pushes the exact approved SHA
-by fast-forward. A failed gate invalidates the suffix, and a conflict stops
-preparation at that delivery until the earlier candidates settle. A moved
-publication base triggers a bounded rebuild. The precheck still examines
-waiting deliveries after each publication.
-
-The review settlement is the restart queue. A published prefix is recognized
-through origin and its gate receipts. Pending deliveries are reconstructed
-from the current tip, so gates for an unfinished suffix can run again after a
-restart. The hourly lane endpoint includes `peakConcurrentStackedGates` where
-the gate host returned execution timestamps. Lane events carry the candidate
-SHA and gate start and finish timestamps, with fresh rows for rebuilt candidates.
+Lane events record queue wait from delivery to dequeue and gate duration.
+`speculative-gate-settled` reports `used`, `discarded` or `cancelled`. Only a
+consumed verdict is recorded as `gate-finished` for the delivery. Gate execution
+timestamps contribute to the hourly lane's `peakConcurrentStackedGates` measure.
 
 After a green integration gate in `fast` or `balanced` the card records
 `post-merge-window-coverage.json` and a `post-merge-window` lane event: the

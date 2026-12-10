@@ -75,7 +75,8 @@ import { GlobalSearchComponent } from './components/global-search/global-search.
 import { StudioKeyboardEntryComponent } from './components/studio-keyboard-entry/studio-keyboard-entry.component';
 import { OrchestratorFeedStore } from '../orchestrator';
 import { ChatSessionsPanelComponent } from '../orchestrator/lazy';
-import { DecisionDeskComponent, OperatorAttentionService } from '../operator-attention';
+import { OperatorAttentionService } from '../operator-attention';
+import { DecisionDeskComponent } from '../operator-attention/lazy';
 import { UsageDetailSurfaceComponent } from '../usage-cockpit/lazy';
 import { WorkspaceQuotaBannerComponent } from '../quota';
 import { AccountControlComponent } from '../shell/components/account-control/account-control';

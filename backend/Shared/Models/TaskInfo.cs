@@ -901,6 +901,8 @@ public sealed record RemoteDispatchRejection
     /// <summary>Rejection code of a claim that skipped the card because quota admission answered Wait or Throttle.</summary>
     public const string QuotaAdmissionCode = "quota-admission";
 
+    public const string QuotaEvidenceMissingCode = "quota-evidence-missing";
+
     /// <summary>
     /// AGT-4774: rejection code of a claim that skipped the card because its
     /// current run attempt still owns a pending completion.

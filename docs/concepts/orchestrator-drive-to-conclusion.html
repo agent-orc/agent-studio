@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4931-project-preflight-outage">
+          <td>2026-12-10</td>
+          <td><code>AGT-4931</code><br><span class="small">project-preflight-outage</span></td>
+          <td>No coding CLI started. Both eligible hosts refused Agent Studio claims from 22:45 UTC on 9 December until 07:30 UTC on 10 December. Up to 18 cards stayed in Ready and reached no run terminal during the outage.</td>
+          <td>GitHub's workflow check timed out with the default branch 4,042 commits behind develop. Stored preflight details omitted the rejection and kept the generic push error.</td>
+          <td>The owner set the default branch to develop and preflight recovered at 07:30:56 UTC. The runner now retains the rejection and the Watcher reports a sustained project-wide preflight outage to the owner.</td>
+        </tr>
         <tr id="case-agt-4901-coding-daemon-shutdown">
           <td>2026-12-09</td>
           <td><code>AGT-4901</code><br><span class="small">coding-daemon-shutdown</span></td>
@@ -4507,6 +4514,13 @@
           <td>No CLI crashed. The operator revoked the claim at 02:26Z. The run delivered at 02:43Z, moved from Backlog to Auto Review, and was integrated. It reached Human Review at 03:25Z.</td>
           <td>The Studio move route looked up the storage key while the claim used the visible card key. The completion path then used Backlog as the source lane for <code>CreateReview</code>.</td>
           <td>The Backlog revoke fences the claim and the next heartbeat stops the worker. A late coding completion is abandoned in Backlog with its result ref retained.</td>
+        </tr>
+        <tr id="case-agt-4925-frontend-budget-triage">
+          <td>2026-12-09</td>
+          <td><code>AGT-4906</code><br><span class="small">frontend-budget-triage (fix <code>AGT-4925</code>)</span></td>
+          <td>No CLI crashed. The integration build exited 1 when the Angular initial bundle exceeded its error budget by 596 bytes. The card reached the gate-environment failure path without a fix round.</td>
+          <td>Triage found no named build error in the Angular output and used the gate's toolchain fallback.</td>
+          <td>Triage uses the first frontend compiler error as a failing item, including the overshoot for a budget error. The router records <code>build-gate-failed</code> and uses the existing fix-round route.</td>
         </tr>
       </tbody>
     </table>

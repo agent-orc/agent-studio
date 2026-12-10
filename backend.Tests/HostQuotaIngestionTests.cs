@@ -79,6 +79,43 @@ public sealed class HostQuotaIngestionTests : IDisposable
     }
 
     [Fact]
+    public void WeeklyDropAfterAResetMinuteReadingIsAcceptedImmediately()
+    {
+        var service = NewService();
+        var reset = new DateTime(2026, 12, 10, 7, 29, 0, DateTimeKind.Utc);
+        var inResetMinute = reset.AddSeconds(37);
+        var parsed = Assert.Single(AgentStudio.CliHosting.SubscriptionQuotaParser.ParseCodex(
+            "Weekly limit: 12% left (resets 07:29)", inResetMinute, TimeZoneInfo.Utc));
+
+        Ingest(85, reset.AddMinutes(-10).AddSeconds(24), reset);
+        Ingest(88, inResetMinute, parsed.ResetAt);
+        Ingest(5, reset.AddMinutes(10).AddSeconds(50), reset.AddDays(7));
+        AssertCurrent(5, reset.AddMinutes(10).AddSeconds(50));
+        Ingest(11, reset.AddMinutes(21).AddSeconds(3), reset.AddDays(7));
+        AssertCurrent(11, reset.AddMinutes(21).AddSeconds(3));
+
+        void Ingest(double used, DateTime observed, DateTime? resetAt)
+        {
+            _clock.SetUtcNow(observed);
+            service.IngestHostReading(Reading('a', used, observed) with
+            {
+                Windows = [new HostQuotaWindowDto("Weekly", used, resetAt, null)]
+            });
+        }
+
+        void AssertCurrent(double used, DateTime observed)
+        {
+            var snapshot = service.GetCachedFor("codex");
+            Assert.NotNull(snapshot);
+            Assert.False(snapshot.Suspicious);
+            Assert.Equal(observed, snapshot.FetchedAt);
+            var window = Assert.Single(snapshot.Windows);
+            Assert.Equal(used, window.UsedPct);
+            Assert.Equal(reset.AddDays(7), window.ResetAt);
+        }
+    }
+
+    [Fact]
     public void FailedHostReportUpdatesFailureTimeWithoutChangingLastObservation()
     {
         var service = NewService();

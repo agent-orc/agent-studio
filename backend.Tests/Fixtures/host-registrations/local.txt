@@ -448,6 +448,7 @@ AgentStudio.Projects.IncidentWebhookService | Singleton | AgentStudio.Projects.I
 AgentStudio.Projects.ManagedDatabaseAlerts | Singleton | AgentStudio.Projects.ManagedDatabaseAlerts
 AgentStudio.Projects.ManagedDatabaseCredentials | Singleton | AgentStudio.Projects.ManagedDatabaseCredentials
 AgentStudio.Projects.ManagedDatabaseMetrics | Singleton | AgentStudio.Projects.ManagedDatabaseMetrics
+AgentStudio.Projects.ProjectBugsService | Singleton | AgentStudio.Projects.ProjectBugsService
 AgentStudio.Projects.ProjectCycleTimeService | Singleton | AgentStudio.Projects.ProjectCycleTimeService
 AgentStudio.Projects.ProjectDefinitionProposalService | Singleton | AgentStudio.Projects.ProjectDefinitionProposalService
 AgentStudio.Projects.ProjectDeploymentCompiler | Singleton | AgentStudio.Projects.ProjectDeploymentCompiler

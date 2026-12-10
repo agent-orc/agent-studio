@@ -853,6 +853,11 @@ An advertised `unavailable` verdict refuses the claim. An advertised `unknown`
 verdict, missing model entry, or stale verdict waits for the two-minute startup
 grace, then refuses the claim as `host-capability-missing`, without a quota reset
 date. A blank model uses the CLI default.
+A remote coding claim that has model acceptance but lacks current quota
+evidence and has no permitted equivalent leaves the card in Ready with
+`quota-evidence-missing` and the selector's recovery reason. No quota wait
+marker is written. The next claim rechecks quota evidence, and a successful
+claim clears the recorded refusal.
 A refused model stays held until the same runner instance advertises it as not
 ready and then advertises a ready verdict with a larger runner-local probe
 sequence. Runner and server clock order never clears the hold. A refused
@@ -3622,9 +3627,21 @@ The project cache and server guard share `GitStaleLockPolicy` from
 delivery preflight and before each fetch. It clears an aged lock only when no
 Git process owns the repository, and waits once for young or owned locks.
 Claim-path fetches disable automatic commit graph writes and maintenance.
-Failed project preflights retain the start of a continuous identical failure;
-after ten minutes the operational sweep opens one host and project case with
-the Git error. A successful preflight removes the fact and closes that case.
+Failed push details retain Git's remote messages and rejection lines before
+the final error, within 600 characters including the stage prefix. The first
+rejection and final error take priority when the output exceeds that limit.
+For the same repository registration, failed project preflights retain the
+start of the failure across changes in diagnostic text. After ten minutes
+the operational sweep opens one host and project case with the Git error.
+A successful preflight closes that host case.
+
+The sweep also raises a project-scoped owner notice once every eligible coding
+host's last reported project preflight is failed and at least one card has
+been waiting in Ready throughout the same 15-minute window. The notice names
+the project, eligible hosts, first failure and Git rejection. A ready report
+from any eligible host clears the notice on the next sweep. A break in either
+condition starts a new window. This uses the cached outcome for monitoring.
+Claim admission continues to use a five-minute proof lifetime.
 
 The Watcher runs an operational sweep every five minutes by default, including
 when proposal drafting is disabled. `Watcher:OperationalMonitoringEnabled` is
