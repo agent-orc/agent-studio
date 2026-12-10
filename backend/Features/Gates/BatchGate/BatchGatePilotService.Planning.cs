@@ -127,7 +127,7 @@ public sealed partial class BatchGatePilotService
                 _store.RecordEngineIntentReceipt(new(proposed.RunId, taskId, "rejected", error, now));
             }
         }
-        if (occurrences.List(facts.Project, null).Any(run => run.TaskId == taskId
+        if (occurrences.ListRunMetadata(facts.Project, null).Any(run => run.TaskId == taskId
                 && run.CurrentStage == OrchestrationStage.BatchPlan
                 && run.Status is "pending" or "leased" or "applying"))
             return null;

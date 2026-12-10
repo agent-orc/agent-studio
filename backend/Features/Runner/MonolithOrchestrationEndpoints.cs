@@ -343,7 +343,7 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
         var tasks = scanner.ScanAllJobs();
         var admissions = 0;
         var rearmed = 0;
-        foreach (var occurrence in store.NewestPerTask("ReviewReport").Where(item =>
+        foreach (var occurrence in store.NewestMetadataPerTask("ReviewReport").Where(item =>
             !item.Shadow && item.Run.Status == "completed"
             && item.EngineReceipt?.Action == nameof(TransitionAction.DeferToBatch)))
         {
@@ -360,7 +360,8 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
                     continue;
                 }
                 admissions++;
-                var outcome = await batchAdmission.AdmitAsync(card, occurrence, stoppingToken);
+                var recorded = store.GetOccurrence(occurrence.Run.RunId)!;
+                var outcome = await batchAdmission.AdmitAsync(card, recorded, stoppingToken);
                 scanner.PublishCoreFromKnownFolder(card.FolderPath);
                 ForgetRetry(occurrence.Run.RunId);
                 if (outcome != EngineBatchAdmissionOutcome.Skipped) rearmed++;
@@ -385,7 +386,7 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
         }
         // The monolith report path has no completed Engine occurrence to re-arm.
         // Its accepted review and current run still identify the exact delivery.
-        var engineAttempts = store.NewestPerTask("ReviewReport")
+        var engineAttempts = store.NewestMetadataPerTask("ReviewReport")
             .Where(item => item.EngineReceipt?.Action == nameof(TransitionAction.DeferToBatch)
                 || (!item.Shadow && item.Run.Status is ("pending" or "leased" or "applying")))
             .Select(item => item.AuthorityAttemptId)
@@ -505,8 +506,8 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
         var activeIds = applying.Select(run => run.RunId).ToHashSet(StringComparer.Ordinal);
         foreach (var runId in _loggedApplicationWaits.Keys.Where(id => !activeIds.Contains(id)).ToArray())
             _loggedApplicationWaits.Remove(runId);
-        var failed = store.List(null, "failed");
-        if (failed.Count == 0 && applying.Count == 0) return;
+        var failed = store.FailedApplications();
+        if (failed.Length == 0 && applying.Count == 0) return;
         var cards = scanner.ScanAllJobs().ToLookup(card => (card.ProjectName, card.Id));
         foreach (var run in applying)
         {
@@ -517,9 +518,8 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
         }
         foreach (var run in failed)
         {
-            var occurrence = store.GetOccurrence(run.RunId);
             var card = cards[(run.ProjectId, run.TaskId)].FirstOrDefault();
-            if (occurrence?.ApplicationFailure is null || card is null) continue;
+            if (card is null) continue;
             var topic = "engine-decision-application-refused:" + run.RunId;
             if (!operatorLog.Read(card.WatchPath).Any(item => item.Topic == topic))
                 operatorLog.Append(card.WatchPath, new OrchestratorLogEntry
@@ -528,7 +528,7 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
                     Topic = topic,
                     JobId = card.Id,
                     Summary = $"{card.Key ?? card.Id} needs operator attention after an engine decision could not be applied.",
-                    Reasoning = $"The card remains in {card.State}. {occurrence.ApplicationFailure} "
+                    Reasoning = $"The card remains in {card.State}. {run.ApplicationFailure} "
                         + "Resolve the lane refusal and decide the next card action.",
                 });
             if (EngineDecisionWaitMarker.Clear(card.FolderPath, run.RunId))
