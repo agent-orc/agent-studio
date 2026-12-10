@@ -262,6 +262,13 @@
       "bytes": 28642
     },
     {
+      "path": "docs/operations/production-configuration.md",
+      "status": "generated",
+      "strategy": "Regenerate from source and deployment declarations with node tools/configuration-inventory/generate.mjs --write. Frontend lint checks the generated inventory for drift.",
+      "lines": 978,
+      "bytes": 215273
+    },
+    {
       "path": "docs/dispatcher-personas/index.html",
       "status": "measured-backlog",
       "strategy": "Assemble feature fragments at publication; keep the standalone page until assembly is introduced.",
