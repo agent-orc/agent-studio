@@ -108,10 +108,13 @@ export class StudioClient {
   }
 
   headers(extra = {}) {
+    const owner = this.credential?.kind === 'persona-owner-session' ? this.credential : null;
+    const cookie = this.base.protocol === 'https:' ? '__Host-agentstudio-session' : 'agentstudio-session';
     return {
       Accept: 'application/json',
       'X-Client-Id': this.clientId,
-      ...(this.credential ? { Authorization: `Bearer ${this.credential.token}` } : {}),
+      ...(owner ? { Cookie: `${cookie}=${owner.token}`, 'X-CSRF-Token': owner.csrf, Origin: owner.origin }
+        : this.credential ? { Authorization: `Bearer ${this.credential.token}` } : {}),
       ...extra,
     };
   }

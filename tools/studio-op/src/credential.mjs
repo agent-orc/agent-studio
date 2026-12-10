@@ -145,6 +145,16 @@ function credentialFileError(info, code, message) {
  * group or others may read, write, or execute.
  */
 export function readCredential({ home, config }) {
+  const contents = readPrivateCredentialFile({ home, config });
+  if (!contents) return null;
+  const { info, text: token } = contents;
+  if (!token) throw new CredentialError('token-file-empty', `${info.file} is empty.`);
+  if (/\s/.test(token)) throw new CredentialError('token-file-invalid', `${info.file} must hold exactly one token.`);
+  const origin = info.kind === 'operator-session' ? recordedOrigin(info.file) : null;
+  return { token, file: info.file, kind: info.kind, name: info.name, origin };
+}
+
+function readPrivateCredentialFile({ home, config }) {
   const info = inspectCredential(home, config);
   if (!info.exists && (config.credential !== undefined || config.tokenFile !== undefined))
     throw new CredentialError('token-file-missing', `The config selects ${info.file}, which does not exist.`);
@@ -160,11 +170,23 @@ export function readCredential({ home, config }) {
       : `grants access to another principal. Run these commands in PowerShell:\n${info.permissionsFix}`;
     throw credentialFileError(info, 'token-file-permissions', `${info.file} ${detail}`);
   }
-  const token = fs.readFileSync(info.file, 'utf8').trim();
-  if (!token) throw new CredentialError('token-file-empty', `${info.file} is empty.`);
-  if (/\s/.test(token)) throw new CredentialError('token-file-invalid', `${info.file} must hold exactly one token.`);
-  const origin = info.kind === 'operator-session' ? recordedOrigin(info.file) : null;
-  return { token, file: info.file, kind: info.kind, name: info.name, origin };
+  return { info, text: fs.readFileSync(info.file, 'utf8').trim() };
+}
+
+export function readPersonaOwnerSession(home, file) {
+  const { info, text } = readPrivateCredentialFile({ home, config: { tokenFile: file } });
+  const invalid = () => new CredentialError('owner-session-file-invalid',
+    'The Owner session file must contain the Studio origin, session cookie value and CSRF token as JSON.');
+  let contents;
+  try { contents = JSON.parse(text); } catch { throw invalid(); }
+  const { origin, session, csrf } = contents ?? {};
+  if (typeof session !== 'string' || !/^ssn\.[0-9a-f]{32}\.[A-Za-z0-9_-]{16,}$/.test(session)
+      || typeof csrf !== 'string' || !/^[A-Za-z0-9_~-]+$/.test(csrf) || typeof origin !== 'string') throw invalid();
+  let url;
+  try { url = new URL(origin); } catch { throw invalid(); }
+  if (!['https:', 'http:'].includes(url.protocol) || url.origin !== origin || origin.includes(session) || origin.includes(csrf))
+    throw invalid();
+  return { kind: 'persona-owner-session', token: session, csrf, origin, file: info.file };
 }
 
 /**
