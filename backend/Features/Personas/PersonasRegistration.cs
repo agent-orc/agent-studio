@@ -17,6 +17,9 @@ internal static class PersonasRegistration
         registrations.AddSingleton<SteeringCaseCards>();
         registrations.AddSingleton<PersonaActivationStore>();
         registrations.AddSingleton<PersonaSchedulingService>();
+        registrations.AddSingleton<PersonaNotesService>();
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1435, () => registrations.AddHostedService<PersonaNotesWorker>());
         registrations.AddSingleton<PersonaItemStore>();
         registrations.AddSingleton<PersonaManagerService>();
         registrations.AddSingleton<PersonaProposalLifecycle>();

@@ -83,9 +83,18 @@ export class PersonaTeamViewComponent {
     return this.installationOwner() && id
       ? `/api/workspaces/${encodeURIComponent(this.workspaceId())}/personas/instances/${encodeURIComponent(id)}` : null;
   });
+  readonly noteEndpoint = computed(() => this.current()?.activation?.place?.kind === 'project'
+    ? this.memoryEndpoint() : null);
+  readonly copyProjects = computed(() => {
+    const instance = this.current()?.activation;
+    return instance && instance.roleId !== 'steering' ? this.guardianProjects().filter(project => !project.archived && project.id !== instance.place?.id
+      && !this.entries().some(entry => entry.activation?.roleId === instance.roleId
+        && entry.activation?.place?.id === project.id && entry.activation?.state !== 'retired')) : [];
+  });
   readonly tabOptions = computed(() => [
     { value: 'feed', label: 'Feed' }, { value: 'reports', label: 'Reports' },
     { value: 'proposals', label: 'Proposals' },
+    ...(this.noteEndpoint() ? [{ value: 'notes', label: 'Memory' }] as const : []),
     ...(this.memoryEndpoint() ? [{ value: 'decisions', label: 'Decisions' }, { value: 'log', label: 'Log' }] as const : []),
     { value: 'budget', label: 'Budget' }, { value: 'sheet', label: 'Sheet' },
     { value: 'charter', label: 'Charter' }, { value: 'history', label: 'History' },
@@ -198,15 +207,23 @@ export class PersonaTeamViewComponent {
     return 'Workspace ' + (this.workspaces().find(workspace => workspace.id === instance.place?.id)?.displayName ?? instance.place.id);
   }
 
-  async createProjectPersona(selection: { roleId: string; projectId: string }): Promise<void> {
+  async createProjectPersona(selection: { roleId: string; projectId: string; copyFromInstanceId?: string }): Promise<void> {
     this.busy.set('Create Persona'); this.error.set('');
     try {
       await firstValueFrom(this.http.post<PersonaInstance>(`/api/workspaces/${encodeURIComponent(this.workspaceId())}/personas/instances`, {
         roleId: selection.roleId, place: { kind: 'project', id: selection.projectId },
+        copyFromInstanceId: selection.copyFromInstanceId,
       }));
       this.load();
     } catch (failure) { this.actionFailed(failure, 'The Persona could not be created.'); }
     finally { this.busy.set(''); }
+  }
+
+  copyPersona(project: string): void {
+    const instance = this.current()?.activation;
+    if (instance?.instanceId && instance.roleId && this.copyProjects().some(row => row.id === project) && !this.busy()) {
+      void this.createProjectPersona({ roleId: instance.roleId, projectId: project, copyFromInstanceId: instance.instanceId });
+    }
   }
 
   async renamePersona(instance: PersonaInstance, displayName: string, handle: string): Promise<void> {

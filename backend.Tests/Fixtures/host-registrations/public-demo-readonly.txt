@@ -387,6 +387,7 @@ AgentStudio.Personas.PersonaActivationStore | Singleton | AgentStudio.Personas.P
 AgentStudio.Personas.PersonaCatalogue | Singleton | factory -> AgentStudio.Personas.PersonaCatalogue
 AgentStudio.Personas.PersonaItemStore | Singleton | AgentStudio.Personas.PersonaItemStore
 AgentStudio.Personas.PersonaManagerService | Singleton | AgentStudio.Personas.PersonaManagerService
+AgentStudio.Personas.PersonaNotesService | Singleton | AgentStudio.Personas.PersonaNotesService
 AgentStudio.Personas.PersonaOccurrenceService | Singleton | AgentStudio.Personas.PersonaOccurrenceService
 AgentStudio.Personas.PersonaProposalLifecycle | Singleton | AgentStudio.Personas.PersonaProposalLifecycle
 AgentStudio.Personas.PersonaReportRatingStore | Singleton | AgentStudio.Personas.PersonaReportRatingStore

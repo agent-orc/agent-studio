@@ -70,3 +70,44 @@
 .memory-button {
   @include controls.control;
 }
+
+.memory-note-text {
+  white-space: pre-wrap;
+}
+
+.memory-edit,
+.memory-edit label {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+
+.memory-edit {
+  width: min(100%, 40rem);
+}
+
+.memory-edit input,
+.memory-edit select,
+.memory-edit textarea {
+  @include controls.control;
+
+  min-width: 0;
+  cursor: auto;
+}
+
+.memory-danger {
+  color: var(--studio-status-danger);
+}
+
+.memory-copy {
+  margin-block: var(--studio-spacing-5);
+}
+
+.memory-copy h2 {
+  margin: 0;
+  font-size: var(--studio-font-size-lg);
+}
+
+.memory-copy label {
+  display: grid;
+  gap: var(--studio-spacing-1);
+}

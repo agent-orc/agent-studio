@@ -113,6 +113,7 @@ public sealed record PersonaActivationV1(
     public string? DisplayName { get; init; }
     public string? Handle { get; init; }
     public SteeringBinding? Steering { get; init; }
+    public IReadOnlyList<string> PreviousHandles { get; init; } = [];
 
     internal bool OwnsRecord(string personaId, string? instanceId)
         => InstanceId is not null && instanceId is not null ? InstanceId == instanceId : PersonaId == personaId;
@@ -174,6 +175,7 @@ public sealed partial class PersonaActivationStore
     private readonly Func<string, string?> _resolveWorkspace;
     private readonly TimeProvider _time;
     private readonly PersonaSchedulingService? _scheduling;
+    private readonly PersonaNotesService? _notes;
     private readonly WorkspaceQuotaService? _quota;
     private readonly SteeringScopeResolver? _steering;
     private readonly PersonaCatalogue? _installationCatalogue;
@@ -185,13 +187,14 @@ public sealed partial class PersonaActivationStore
     public PersonaActivationStore(IConfiguration config, PersonaCatalogue catalogue, AccessSecurityStore security,
         AgentStudio.Registry.WorkspaceRegistry workspaces, TimeProvider time,
         PersonaSchedulingService scheduling, WorkspaceQuotaService quota, SteeringScopeResolver steering,
-        ProjectRegistry projects)
+        ProjectRegistry projects, PersonaNotesService? notes = null)
         : this(string.IsNullOrWhiteSpace(config["TaskRepository"]) ? null
             : Path.Combine(config["TaskRepository"]!, ".metadata", "personas"),
             catalogue, security, id => workspaces.Find(id)?.Id, time, projects.FindById,
             id => workspaces.Find(id)?.DisplayName)
     {
         _scheduling = scheduling;
+        _notes = notes;
         _quota = quota;
         _steering = steering;
         _installationCatalogue = InstallationModelWatch.InstallationCatalogue(catalogue);
@@ -271,7 +274,7 @@ public sealed partial class PersonaActivationStore
     private PersonaActivationV1 Activate(string workspaceId, string personaId, PersonaActivateRequest request,
         string ownerId, Action? stepUp, PersonaSteeringChangePreview? approvedSteering = null,
         PersonaPlace? requestedPlace = null, PersonaRenameRequest? identity = null,
-        string? existingInstanceId = null)
+        string? existingInstanceId = null, PersonaActivationV1? copySource = null)
     {
         var reason = Reason(request.Reason);
         _security.RequirePersonaOwner(ownerId);
@@ -328,8 +331,18 @@ public sealed partial class PersonaActivationStore
                     revision, descriptor.Revision, digest, reason)])
             {
                 InstanceId = instanceId, Place = place, DisplayName = displayName, Handle = handle,
-                RoleId = descriptor.Id, Steering = steering,
+                RoleId = descriptor.Id, Steering = steering, PreviousHandles = existing?.PreviousHandles ?? [],
             };
+            if (copySource is not null)
+            {
+                try { _notes?.CopyPreferences(copySource, activation, now); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    SilentCatch.Warn(ex, "Could not copy the persona's owner preferences.");
+                    throw new SecurityOperationException(503, "persona-notes-unavailable",
+                        "The owner preferences could not be copied. Check the project checkout and try again.");
+                }
+            }
             _security.ActivatePersonaPrincipal(state.WorkspaceId, activation, ownerId);
             SaveLocked(state with { Activations = Replace(state.Activations, activation) });
             _security.AppendPersonaAudit(ownerId, "persona.activate", state.WorkspaceId, recordKey, new

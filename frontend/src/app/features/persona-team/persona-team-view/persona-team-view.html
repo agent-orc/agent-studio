@@ -113,6 +113,9 @@
     </nav>
     @let section = tab();
     @switch (section) {
+      @case ('notes') {
+        @if (noteEndpoint(); as endpoint) { <app-persona-memory [endpoint]="endpoint" section="notes" [copyProjects]="copyProjects()" [copyBusy]="!!busy()" [verification]="verification" (copyRequested)="copyPersona($event)" /> }
+      }
       @case ('decisions') {
         @if (memoryEndpoint(); as endpoint) { <app-persona-memory [endpoint]="endpoint" section="decisions" /> }
       }

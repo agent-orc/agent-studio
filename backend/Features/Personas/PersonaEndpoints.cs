@@ -374,7 +374,7 @@ public static class PersonaEndpoints
                 return Results.Ok(store.RequireInstance(Team(context), instanceId));
             })).RequirePermission(installation ? IamPermissions.WorkspaceAdminister : IamPermissions.WorkspaceRead);
 
-        PersonaMemoryEndpoints.Map(group, Team, Owner);
+        PersonaMemoryEndpoints.Map(group, Team, Owner, projectNotes: !installation);
 
         group.MapPost("", (PersonaCreateRequest request, HttpContext context, AccessSecurityStore security,
             PersonaActivationStore store, InstallationModelWatch modelWatch) => AccessSecurityEndpoints.Execute(() =>

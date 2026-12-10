@@ -1409,3 +1409,62 @@ test('persona memory shows decisions and pages the log in both themes', async ({
   }
   expect(errors).toEqual([]);
 });
+
+test('owner can edit, draft a rule from, and delete a Persona note', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setup(page, { owner: true, instanceTeam: true });
+  const base = '**/api/workspaces/ws-demo/personas/instances/prs_proj-003/notes';
+  let row = {
+    note: {
+      id: 'N-12', kind: 'owner-preference', source: 'owner', created: '2026-12-09',
+      expires: null, areas: ['review.evidence'], text: 'Keep evidence summaries short and link the verification result.',
+    },
+    revision: 'original', useCount: 6, lastUsedAtUtc: stamp,
+  };
+  let deleted = false;
+  await page.route(base, route => route.fulfill({ json: deleted ? [] : [row] }));
+  await page.route(base + '/N-12*', async route => {
+    if (route.request().method() === 'PUT') {
+      const { revision, text }: { revision: string; text: string } = route.request().postDataJSON();
+      expect(revision).toBe('original');
+      row = { ...row, revision: 'updated', note: { ...row.note, text } };
+    } else {
+      expect(route.request().method()).toBe('DELETE');
+      expect(new URL(route.request().url()).searchParams.get('revision')).toBe('updated');
+      deleted = true;
+    }
+    await route.fulfill({ status: 204 });
+  });
+  await page.route(base + '/N-12/propose-rule', route => {
+    expect(route.request().postDataJSON()).toEqual({ revision: 'updated' });
+    return route.fulfill({ json: { id: 'evidence-summary', taskKey: 'WEB-38' } });
+  });
+
+  await page.getByRole('button', { name: 'Quality · Website' }).click();
+  await openTab(page, 'Memory');
+  const memory = page.getByRole('region', { name: 'Persona notes' });
+  await expect(memory.getByText('Owner preference')).toBeVisible();
+  await expect(memory.getByText(row.note.text)).toBeVisible();
+  await expect(memory.getByText('6', { exact: true })).toBeVisible();
+  await memory.getByRole('button', { name: 'Edit', exact: true }).click();
+  await memory.getByRole('textbox', { name: 'Note', exact: true }).fill('Link the original verification result in each evidence summary.');
+  await memory.getByRole('button', { name: 'Save note' }).click();
+  await expect(memory.getByRole('status')).toContainText('Edit queued');
+  await expect(memory.getByText(row.note.text)).toBeVisible();
+
+  for (const [size, width] of [['desktop', 1280], ['phone', 390]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(await memory.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await page.getByTestId('persona-page').screenshot({ path: join(resultDir, `persona-notes-${size}-${theme}.png`) });
+    }
+  }
+
+  await memory.getByRole('button', { name: 'Propose as project rule' }).click();
+  await expect(memory.getByRole('status')).toContainText('Draft card WEB-38 created');
+  await memory.getByRole('button', { name: 'Delete', exact: true }).click();
+  await memory.getByRole('button', { name: 'Delete note' }).click();
+  await expect(memory.getByText('No notes recorded.')).toBeVisible();
+});
