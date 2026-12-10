@@ -678,6 +678,7 @@ builder.Services.AddSingleton(sp => new AgentStudio.Gates.PullGateStore(
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<IConfiguration>(),
     sp.GetRequiredService<AgentStudio.Gates.GateCapacitySettings>()));
 builder.Services.AddSingleton<ProjectCycleTimeService>();
+builder.Services.AddSingleton<ProjectBugsService>();
 // AGT-4740: run-time breakdowns are computed once per attempt and kept in local state.
 builder.Services.AddSingleton(sp => new AgentStudio.Projects.RunTimeStore(
     AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
