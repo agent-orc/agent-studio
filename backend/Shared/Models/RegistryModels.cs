@@ -94,6 +94,8 @@ public record ProjectRecord
     public int NextTaskKeySeq { get; init; } = 1;
     /// <summary>Next document reference key counter (monotonic, per project). Never re-used.</summary>
     public int NextWorkbenchKeySeq { get; init; } = 1;
+    /// <summary>Next goal key counter (<c>AGT-G&lt;n&gt;</c>, AGT-4768; monotonic, per project). Never re-used.</summary>
+    public int NextGoalKeySeq { get; init; } = 1;
     /// <summary>
     /// Absolute path to the project's task folder on disk. For legacy
     /// auto-discovered projects this is the resolved <c>WatchPathEntry.Path</c>;

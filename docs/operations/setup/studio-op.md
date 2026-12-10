@@ -567,6 +567,13 @@ The existing advanced operator commands remain available:
 | `doc show <id> --project <p> [--page]` | `GET /api/projects/{p}/dossiers/{id}` (with `--page` `?page=true`) | Fields, revision, cards done of total, Open and Assumed counts, decisions and history; `--page` prints the page. |
 | `doc board [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/dossiers/kinds`, `GET /api/workbenches` | The Dossiers grouped by the five board columns, each with its count, cards done of total and open decisions. |
 | `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--persona <name>]` | `GET` and `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
+| `goal list --project <p> [--type outcome\|guardrail]` | `GET /api/projects/{p}/goals` | Guardrails by rank, then Outcomes: key, type, state, rank and hard limit or health, owner, title; then the goal files that do not parse. See [Goals](#goals). |
+| `goal show <key> [--project <p>]` | `GET /api/projects/{p}/goals/{key}` | Fields, history and the Dossiers that serve the goal. Without `--project` the short code before `-G` names the project. |
+| `goal new --project <p> --type outcome\|guardrail --title <t> --owner <persona> [--contributor <persona>]... [--reason <text>]` | `POST /api/projects/{p}/goals` | Outcome: `[--measure <m>] [--target-date yyyy-MM-dd]`, starts `proposed`. Guardrail: `--check <what> --frequency <f> --threshold <t> --consequence <c> --rank <n> [--hard-limit] [--review-date yyyy-MM-dd]`, starts `defined`. A flag of the other type exits 2. Operation `goal.change`. |
+| `goal set <key> [--title <t>] [--owner <persona>] [--contributor <persona>]... [--clear-contributors] [--measure <m>] [--target-date <d>] [--health on-track\|at-risk\|off-track] [--check <what>] [--frequency <f>] [--threshold <t>] [--consequence <c>] [--review-date <d>] [--rank <n>] [--hard-limit\|--no-hard-limit] [--confirm-threshold] [--reason <text>]` | `GET /api/projects/{p}/goals/{key}`, `PUT /api/projects/{p}/goals/{key}`, `PUT /api/projects/{p}/goals/{key}/governance` | Reads the goal and sends its revision. `--rank`, `--hard-limit`, `--no-hard-limit` and `--confirm-threshold` go to the governance route, which is Owner only, and need `--reason`. With both kinds the fields go first. A 403 from the governance route exits 4 with `owner-only`. |
+| `goal move <key> --to <state> --reason <text>` | `GET /api/projects/{p}/goals/{key}`, `POST /api/projects/{p}/goals/{key}/move` | The reason is one line of 1 to 500 characters. A move the state machine does not allow exits 6 (`invalid-transition`). |
+| `goal continue <key> --check <what> --frequency <f> --threshold <t> --consequence <c> --rank <n> [--hard-limit] [--title <t>] [--review-date <d>] --reason <text>` | `GET /api/projects/{p}/goals/{key}`, `POST /api/projects/{p}/goals/{key}/continue-as-guardrail` | An achieved Outcome continues as a new Guardrail; prints both keys. |
+| `doc set <dossier> [--project <p>] (--goal <key>... \| --clear-goals)` | `GET /api/projects/{p}/workbenches`, `PUT /api/projects/{p}/workbenches/{id}/goals` | Replaces the goals a Dossier serves. `<dossier>` is the folder id or the key (`AGT-W12`); a key is looked up in the Dossier list and also names the project. Without `--goal` or `--clear-goals`, `doc set` changes the Dossier fields (row above); goal flags and field flags in one call exit 2 (`invalid-option`). |
 
 ### Runner hosts
 
@@ -1183,6 +1190,29 @@ If the scope changes before redemption, request a new approval.
 
 See the [Operator API role operations](../../system/contracts/operator-api.md#list-and-change-workspace-personas)
 for the wire contract.
+
+### Goals
+
+The `goal` commands read and change the goals of a project; `doc set` links a
+Dossier to the goals it serves. What a goal is, its states, rank, hard limits
+and thresholds: [Goals](../goals.md).
+
+- `goal set`, `goal move` and `goal continue` read the goal first and send
+  its `revision` as `expectedRevision`. Another writer in between makes
+  Studio answer 409 `stale-revision` (exit 6); run the command again. `goal
+  new` and `doc set --goal` send no revision; a write that collides with
+  another one also ends with `stale-revision` (exit 6).
+- `goal set` sends the field changes first and then, with the new revision,
+  the Owner-only fields to the governance route. When Studio refuses that
+  route with 403, the command exits 4 with `owner-only` and says whether the
+  other fields were saved.
+- `goal move`, `goal continue` and the governance flags need `--reason`: one
+  line of 1 to 500 characters, never a token-shaped value. A missing or
+  invalid reason exits 2 before any request.
+- The writes send `actor: Operator`; `--actor <name>` changes it.
+- With `--json`, `goal list` prints `{ project, count, goals, invalid }`,
+  `goal show` and the writes print `goal`, `goal continue` prints `outcome`
+  and `guardrail`, and `doc set` prints `dossier`, `key` and `goals`.
 
 ### Routing
 

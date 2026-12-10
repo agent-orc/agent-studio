@@ -1,0 +1,366 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using AgentStudio.Goals;
+using AgentStudio.Personas;
+using AgentStudio.Security;
+using AgentStudio.TestSupport;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using Xunit;
+
+namespace AgentStudio.Tests;
+
+/// <summary>
+/// Goal objects (AGT-4768): the seeded Guardrails, the Outcome life cycle up to
+/// its continuation as a Guardrail, the revision check, the Owner's
+/// governance fields, and the Dossier link seen from both sides.
+/// </summary>
+public sealed class GoalServiceTests : IDisposable
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 8, 9, 30, 0, TimeSpan.Zero);
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "goals-" + Guid.NewGuid().ToString("N"));
+
+    public GoalServiceTests()
+    {
+        Directory.CreateDirectory(_root);
+        WriteWorkbench();
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, true); } catch { /* best-effort */ }
+    }
+
+    [Fact]
+    public void The_repository_seeds_guardrails_G1_to_G8_in_state_defined_with_proposed_thresholds()
+    {
+        var source = Path.Combine(RepositoryRoot.Find(), "docs", "goals");
+        var target = Path.Combine(_root, "docs", "goals");
+        Directory.CreateDirectory(target);
+        foreach (var file in Directory.EnumerateFiles(source, "*.json"))
+            File.Copy(file, Path.Combine(target, Path.GetFileName(file)));
+        var (goals, _, _) = Services();
+
+        var list = goals.List("Project")!;
+
+        Assert.Empty(list.Invalid);
+        Assert.Equal(Enumerable.Range(1, 8).Select(n => $"AGT-G{n}"), list.Items.Select(goal => goal.Key));
+        Assert.All(list.Items, goal =>
+        {
+            Assert.Equal(GoalContracts.Guardrail, goal.Type);
+            Assert.Equal("defined", goal.State);
+            Assert.Equal(GoalContracts.ThresholdProposed, goal.Threshold!.Status);
+            Assert.Equal(GoalContracts.KeyNumber(goal.Key), goal.Rank);
+            Assert.NotNull(new PersonaCatalogue().Find(goal.Owner));
+            Assert.All(goal.Contributors, id => Assert.NotNull(new PersonaCatalogue().Find(id)));
+            Assert.Equal("defined", goal.LastStateChange!.To);
+        });
+        Assert.Equal(["AGT-G1", "AGT-G2"], list.Items.Where(goal => goal.HardLimit).Select(goal => goal.Key));
+        Assert.Equal("security-officer", list.Items[0].Owner);
+        Assert.Equal(["operations-warden", "quality-lead"], list.Items[0].Contributors);
+    }
+
+    [Fact]
+    public void An_outcome_is_created_moved_to_achieved_and_continues_as_a_guardrail()
+    {
+        var (goals, _, shortCode) = Services();
+
+        var created = goals.Create("Project", new CreateGoalRequest
+        {
+            Type = "outcome", Title = "Goals are visible in the Studio", Owner = "product-manager",
+            Contributors = ["design-lead"], Measure = "Goals page shows every goal", TargetDate = "2027-01-31",
+        });
+        Assert.True(created.Success, created.Error);
+        var key = created.Goal!.Key;
+        Assert.Equal($"{shortCode}-G1", key);
+        Assert.Equal("proposed", created.Goal.State);
+        Assert.True(File.Exists(Path.Combine(_root, "docs", "goals", key + ".json")));
+
+        var active = goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Work started.", ExpectedRevision = created.Goal.Revision });
+        Assert.True(active.Success, active.Error);
+        Assert.Equal("on-track", active.Goal!.Health);
+        var achieved = goals.Move("Project", key, new MoveGoalRequest { To = "achieved", Reason = "Page delivered.", Actor = "AGT-4768" });
+        Assert.True(achieved.Success, achieved.Error);
+        Assert.Null(achieved.Goal!.Health);
+
+        var continued = goals.ContinueAsGuardrail("Project", key, new ContinueAsGuardrailRequest
+        {
+            CheckWhat = "Goals page lists every goal file", CheckFrequency = "weekly", Threshold = "No goal file missing",
+            Consequence = "The design lead opens a fix card.", Rank = 9, Reason = "Keep what was achieved.",
+            ExpectedRevision = achieved.Goal.Revision,
+        });
+
+        Assert.True(continued.Success, continued.Error);
+        var guardrail = continued.Goal!;
+        Assert.Equal($"{shortCode}-G2", guardrail.Key);
+        Assert.Equal(GoalContracts.Guardrail, guardrail.Type);
+        Assert.Equal("defined", guardrail.State);
+        Assert.Equal(key, guardrail.ContinuesOutcome);
+        Assert.Equal("product-manager", guardrail.Owner);
+        Assert.Equal(["design-lead"], guardrail.Contributors);
+        Assert.Equal(GoalContracts.ThresholdProposed, guardrail.Threshold!.Status);
+        var outcome = continued.Outcome!;
+        Assert.Equal("achieved", outcome.State);
+        Assert.Equal(guardrail.Key, outcome.HeldAs);
+        Assert.Equal([(null, "proposed"), ("proposed", "active"), ("active", "achieved"), (null, guardrail.Key)],
+            outcome.History.Select(entry => (entry.From, entry.To)));
+        Assert.Equal("heldAs", outcome.History[^1].Field);
+        Assert.Equal("achieved", outcome.LastStateChange!.To);
+        Assert.Equal("AGT-4768", outcome.LastStateChange.Actor);
+        Assert.Equal("2026-12-08T09:30:00Z", outcome.LastStateChange.At);
+
+        var again = goals.ContinueAsGuardrail("Project", key, new ContinueAsGuardrailRequest
+        {
+            CheckWhat = "x", CheckFrequency = "weekly", Threshold = "y", Consequence = "z", Rank = 10, Reason = "Twice.",
+        });
+        Assert.Equal("invalid-transition", again.ErrorCode);
+    }
+
+    [Fact]
+    public void A_move_needs_a_reason_and_an_allowed_transition()
+    {
+        var (goals, _, _) = Services();
+        var key = CreateOutcome(goals);
+
+        Assert.Equal("validation", goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = " " }).ErrorCode);
+        var skip = goals.Move("Project", key, new MoveGoalRequest { To = "achieved", Reason = "Skipping." });
+        Assert.Equal("invalid-transition", skip.ErrorCode);
+        Assert.Contains("active or dropped", skip.Error);
+        Assert.Equal("validation", goals.Move("Project", key, new MoveGoalRequest { To = "healthy", Reason = "Wrong type." }).ErrorCode);
+        Assert.True(goals.Move("Project", key, new MoveGoalRequest { To = "dropped", Reason = "Not needed." }).Success);
+        Assert.Equal("invalid-transition", goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Back." }).ErrorCode);
+    }
+
+    [Fact]
+    public void A_write_against_an_older_revision_is_refused_and_leaves_the_file_unchanged()
+    {
+        var (goals, _, _) = Services();
+        var created = goals.Create("Project", new CreateGoalRequest { Type = "outcome", Title = "Original", Owner = "product-manager" });
+        var key = created.Goal!.Key;
+        Assert.True(goals.Set("Project", key, new SetGoalFieldsRequest { Title = "First edit" }).Success);
+        var path = Path.Combine(_root, "docs", "goals", key + ".json");
+        var before = File.ReadAllText(path);
+
+        var stale = goals.Set("Project", key, new SetGoalFieldsRequest { Title = "Lost edit", ExpectedRevision = created.Goal.Revision });
+
+        Assert.Equal("stale-revision", stale.ErrorCode);
+        Assert.Equal(before, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Fields_are_validated_against_the_goal_type_and_the_persona_catalogue()
+    {
+        var (goals, _, _) = Services();
+
+        Assert.Contains("not a persona", goals.Create("Project", new CreateGoalRequest
+            { Type = "outcome", Title = "T", Owner = "nobody-known" }).Error);
+        Assert.Contains("exactly one owner", goals.Create("Project", new CreateGoalRequest
+            { Type = "outcome", Title = "T", Owner = "quality-lead", Contributors = ["quality-lead"] }).Error);
+        Assert.Contains("rank is required", goals.Create("Project", new CreateGoalRequest
+            { Type = "guardrail", Title = "T", Owner = "quality-lead", CheckWhat = "c", CheckFrequency = "daily", Threshold = "t", Consequence = "k" }).Error);
+        var key = CreateOutcome(goals);
+        Assert.Contains("only while the Outcome is active", goals.Set("Project", key, new SetGoalFieldsRequest { Health = "at-risk" }).Error);
+        Assert.Contains("apply to Guardrails", goals.Set("Project", key, new SetGoalFieldsRequest { Threshold = "t" }).Error);
+    }
+
+    [Fact]
+    public void Ranks_are_unique_and_the_owner_sets_rank_hard_limit_and_confirms_the_threshold()
+    {
+        var (goals, _, _) = Services();
+        var first = CreateGuardrail(goals, rank: 1);
+        var second = CreateGuardrail(goals, rank: 2);
+
+        Assert.Equal("rank-taken", goals.Create("Project", Guardrail(rank: 1)).ErrorCode);
+        Assert.Equal("rank-taken", goals.SetGovernance("Project", second, new SetGoalGovernanceRequest { Rank = 1, Reason = "Swap." }).ErrorCode);
+
+        var governed = goals.SetGovernance("Project", second, new SetGoalGovernanceRequest
+            { Rank = 3, HardLimit = true, ConfirmThreshold = true, Reason = "Owner confirmed.", Actor = "Owner" });
+
+        Assert.True(governed.Success, governed.Error);
+        Assert.Equal(3, governed.Goal!.Rank);
+        Assert.True(governed.Goal.HardLimit);
+        Assert.Equal(GoalContracts.ThresholdConfirmed, governed.Goal.Threshold!.Status);
+        Assert.Equal(["rank", "hardLimit", "threshold"], governed.Goal.History.Where(entry => entry.Field != null).Select(entry => entry.Field));
+        Assert.Equal("defined", governed.Goal.LastStateChange!.To);
+
+        var edited = goals.Set("Project", second, new SetGoalFieldsRequest { Threshold = "A stricter threshold" });
+        Assert.Equal(GoalContracts.ThresholdProposed, edited.Goal!.Threshold!.Status);
+        Assert.Equal("validation", goals.SetGovernance("Project", first, new SetGoalGovernanceRequest { Reason = "Nothing." }).ErrorCode);
+    }
+
+    [Fact]
+    public void Guardrail_states_follow_defined_healthy_at_risk_breached_and_back()
+    {
+        var (goals, _, _) = Services();
+        var key = CreateGuardrail(goals, rank: 1);
+
+        Assert.Equal("invalid-transition", goals.Move("Project", key, new MoveGoalRequest { To = "breached", Reason = "Too early." }).ErrorCode);
+        foreach (var state in new[] { "healthy", "at-risk", "breached", "healthy" })
+            Assert.True(goals.Move("Project", key, new MoveGoalRequest { To = state, Reason = $"Now {state}." }).Success);
+    }
+
+    [Fact]
+    public void A_new_key_follows_the_highest_goal_file_even_when_the_registry_counter_is_behind()
+    {
+        var (goals, _, shortCode) = Services();
+        var directory = Path.Combine(_root, "docs", "goals");
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, $"{shortCode}-G7.json"), "{}");
+
+        Assert.Equal($"{shortCode}-G8", goals.Create("Project", Guardrail(rank: 5)).Goal!.Key);
+        Assert.Single(goals.List("Project")!.Invalid);
+    }
+
+    [Fact]
+    public void A_hand_edited_goal_file_with_a_wrong_field_type_is_listed_as_invalid_and_refuses_writes()
+    {
+        var (goals, _, _) = Services();
+        var key = CreateGuardrail(goals, rank: 1);
+        var path = Path.Combine(_root, "docs", "goals", key + ".json");
+        var goal = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        goal["hardLimit"] = "yes";
+        File.WriteAllText(path, goal.ToJsonString());
+
+        var list = goals.List("Project")!;
+
+        Assert.Empty(list.Items);
+        Assert.Contains("hardLimit", Assert.Single(list.Invalid).Error);
+        Assert.Equal("not-found", goals.SetGovernance("Project", key, new SetGoalGovernanceRequest { HardLimit = true, Reason = "Fix." }).ErrorCode);
+    }
+
+    [Fact]
+    public void A_dossier_links_goals_and_the_link_shows_on_both_sides()
+    {
+        var (goals, links, _, docs) = ServicesWithDocs();
+        var key = CreateGuardrail(goals, rank: 1);
+
+        Assert.Contains("does not exist", links.Set("Project", "linked", new SetWorkbenchGoalsRequest { Goals = ["AGT-G99"] }).Error);
+        var result = links.Set("Project", "linked", new SetWorkbenchGoalsRequest { Goals = [key] });
+
+        Assert.True(result.Success, result.Error);
+        // The endpoint drops the published Wiki snapshot after the descriptor write.
+        docs.InvalidateWikiContent("Project");
+        using (var json = JsonDocument.Parse(File.ReadAllText(Descriptor())))
+            Assert.Equal([key], json.RootElement.GetProperty("goals").EnumerateArray().Select(item => item.GetString()));
+        var (_, catalogue) = Catalogue();
+        Assert.Equal([key], Assert.Single(catalogue.List("Project")!.Items).Goals);
+        var document = Assert.Single(goals.Get("Project", key)!.Documents);
+        Assert.Equal(("linked", "Linked"), (document.Id, document.Title));
+
+        Assert.True(links.Set("Project", "linked", new SetWorkbenchGoalsRequest { Goals = [] }).Success);
+        docs.InvalidateWikiContent("Project");
+        Assert.Empty(goals.Get("Project", key)!.Documents);
+        Assert.False(JsonNode.Parse(File.ReadAllText(Descriptor()))!.AsObject().ContainsKey("goals"));
+    }
+
+    [Fact]
+    public void A_goal_link_write_is_refused_when_another_descriptor_writer_landed_since_its_snapshot()
+    {
+        var (_, catalogue) = Catalogue();
+        var snapshot = catalogue.ResolveCanonicalForMutation("Project", "linked")!;
+        Assert.True(WorkbenchGoalService.DescriptorUnchanged(snapshot));
+
+        var descriptor = JsonNode.Parse(File.ReadAllText(Descriptor()))!.AsObject();
+        descriptor["tags"] = new JsonArray("security");
+        File.WriteAllText(Descriptor(), descriptor.ToJsonString());
+
+        Assert.False(WorkbenchGoalService.DescriptorUnchanged(snapshot));
+    }
+
+    [Fact]
+    public void A_malformed_goals_field_never_invalidates_the_dossier()
+    {
+        var descriptor = JsonNode.Parse(File.ReadAllText(Descriptor()))!.AsObject();
+        descriptor["goals"] = JsonNode.Parse("""["AGT-G1", 4, "not a key"]""");
+        File.WriteAllText(Descriptor(), descriptor.ToJsonString());
+        var (_, catalogue) = Catalogue();
+
+        var item = Assert.Single(catalogue.List("Project")!.Items);
+
+        Assert.True(item.Valid, item.Error);
+        Assert.Equal(["AGT-G1"], item.Goals);
+    }
+
+    [Fact]
+    public void Goal_writes_need_the_operator_role_and_are_one_catalogued_operator_operation()
+    {
+        foreach (var (method, route) in new[]
+                 {
+                     ("POST", "/api/projects/{}/goals"), ("PUT", "/api/projects/{}/goals/{}"),
+                     ("POST", "/api/projects/{}/goals/{}/move"), ("POST", "/api/projects/{}/goals/{}/continue-as-guardrail"),
+                     ("PUT", "/api/projects/{}/workbenches/{}/goals"),
+                 })
+            Assert.Equal(OperatorOperationIds.GoalChange, OperatorOperationCatalog.ResolveWrite(method, route)?.OperationId);
+        Assert.Null(OperatorOperationCatalog.ResolveWrite("PUT", "/api/projects/{}/goals/{}/governance"));
+        Assert.Contains(IamPermissions.ProjectCardsWrite, IamRoles.All.Single(role => role.Id == IamRoles.OperatorAgent).Permissions);
+        Assert.Equal(OperatorConfirmationLevels.Free, OperatorConfirmationLevels.Default(OperatorOperationIds.GoalChange));
+    }
+
+    private static string CreateOutcome(GoalService goals) =>
+        goals.Create("Project", new CreateGoalRequest { Type = "outcome", Title = "Outcome", Owner = "product-manager" }).Goal!.Key;
+
+    private static string CreateGuardrail(GoalService goals, int rank)
+    {
+        var result = goals.Create("Project", Guardrail(rank));
+        Assert.True(result.Success, result.Error);
+        return result.Goal!.Key;
+    }
+
+    private static CreateGoalRequest Guardrail(int rank) => new()
+    {
+        Type = "guardrail", Title = $"Guardrail {rank}", Owner = "quality-lead", Contributors = ["reliability-engineer"],
+        CheckWhat = "Review rounds per card", CheckFrequency = "weekly", Threshold = "At most 2 rounds",
+        Consequence = "Fix the cause first.", Rank = rank,
+    };
+
+    private string Descriptor() => Path.Combine(_root, "docs", "linked", "workbench.json");
+
+    private void WriteWorkbench()
+    {
+        var dir = Path.GetDirectoryName(Descriptor())!;
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "index.html"), "<h1>Linked</h1>");
+        File.WriteAllText(Descriptor(), """
+          {"schemaVersion":1,"id":"linked","title":"Linked","summary":"Question","entrypoint":"index.html","status":"active","phase":"testing","updatedAt":"2026-09-13T10:00:00Z"}
+          """);
+    }
+
+    private (ProjectRegistry Registry, WorkbenchCatalogueService Catalogue, TaskScannerService Scanner, GitService Git) Core()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+            ["WatchPaths:0:Name"] = "Project",
+            ["WatchPaths:0:RootPath"] = _root,
+            ["WatchPaths:0:Path"] = Path.Combine(_root, ".orchestrator", "jobs"),
+        }).Build();
+        var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
+        var registry = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        registry.EnsureProjectForStorage(Path.Combine(_root, ".orchestrator", "jobs"), "Project", DefaultWorkspace.Id);
+        var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
+        return (registry, new WorkbenchCatalogueService(scanner, registry, git, configuration: config), scanner, git);
+    }
+
+    private (ProjectRegistry, WorkbenchCatalogueService) Catalogue()
+    {
+        var (registry, catalogue, _, _) = Core();
+        return (registry, catalogue);
+    }
+
+    private (GoalService Goals, WorkbenchGoalService Links, string ShortCode) Services()
+    {
+        var (goals, links, shortCode, _) = ServicesWithDocs();
+        return (goals, links, shortCode);
+    }
+
+    private (GoalService Goals, WorkbenchGoalService Links, string ShortCode, ProjectDocsService Docs) ServicesWithDocs()
+    {
+        var (registry, catalogue, scanner, git) = Core();
+        var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
+        var goals = new GoalService(scanner, registry, git, docs, new PersonaCatalogue(), new FakeTimeProvider(Now));
+        var shortCode = registry.FindByIdOrDisplayName("Project")!.ShortCode;
+        return (goals, new WorkbenchGoalService(catalogue, goals, git), shortCode, docs);
+    }
+}

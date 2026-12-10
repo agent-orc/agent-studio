@@ -54,6 +54,12 @@ public static class OperatorOperationIds
     public const string StepRouteSet = "project.step-route.set";
     /// <summary>AGT-4746: prefer one provider for new and waiting cards, or end it.</summary>
     public const string ProviderPreferenceSet = "routing.provider-preference";
+    /// <summary>
+    /// AGT-4768: create a goal, set its fields, move its state, continue an
+    /// Outcome as a Guardrail, or set a Dossier's goal links. Rank, hard limit
+    /// and threshold confirmation stay with the Owner.
+    /// </summary>
+    public const string GoalChange = "goal.change";
     public const string AttentionDismiss = "attention.dismiss";
     public const string OperatorArtifactRetry = "operator-artifact.retry";
     public const string OperatorLogAppend = "operator-log.append";
@@ -207,6 +213,8 @@ public static class OperatorOperationCatalog
             "Set or undo the model of review steps"),
         new(OperatorOperationIds.ProviderPreferenceSet, OperatorTier.T1, OperatorScopeKinds.Workspace,
             "Prefer one provider for new and waiting cards, or end it"),
+        new(OperatorOperationIds.GoalChange, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Change a goal or the goals a Dossier links"),
         new(OperatorOperationIds.AttentionDismiss, OperatorTier.T1, OperatorScopeKinds.Workspace, "Dismiss open operator attention items"),
         new(OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1, OperatorScopeKinds.Host, "Request one exact artifact retry"),
         new(OperatorOperationIds.OperatorLogAppend, OperatorTier.T1, OperatorScopeKinds.Project, "Append an operator log entry"),
@@ -303,6 +311,11 @@ public static class OperatorOperationCatalog
         new("POST", "/api/projects/{}/step-routes/{}/undo", OperatorOperationIds.StepRouteSet),
         new("W", "/api/model-selection/policy/provider-preference", OperatorOperationIds.ProviderPreferenceSet),
         new("POST", "/api/operator/attention/dismiss", OperatorOperationIds.AttentionDismiss),
+        new("POST", "/api/projects/{}/goals", OperatorOperationIds.GoalChange),
+        new("PUT", "/api/projects/{}/goals/{}", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/move", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/continue-as-guardrail", OperatorOperationIds.GoalChange),
+        new("PUT", "/api/projects/{}/workbenches/{}/goals", OperatorOperationIds.GoalChange),
         // AGT-4747: the desk's plain accept applies only a delivery its completion check admits: green acceptance.
         new("POST", "/api/operator/attention/{}/cards/{}/accept", OperatorOperationIds.CardAccept),
         new("POST", "/api/operator/attention/{}/cards/{}/accept-with-reason", OperatorOperationIds.CardAcceptOverride),

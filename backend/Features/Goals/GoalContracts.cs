@@ -1,0 +1,234 @@
+using System.Text.RegularExpressions;
+
+namespace AgentStudio.Goals;
+
+/// <summary>
+/// Goal objects (AGT-4768, Owner decision 07.12.2026, concept "Dokumente und
+/// Ziele" E3 to E6). An Outcome is achieved, a Guardrail is held. Every goal
+/// has exactly one owner persona; further personas contribute. Guardrails
+/// carry a fixed rank, and security and recoverability are hard limits that no
+/// persona weighs against other goals.
+/// </summary>
+public static partial class GoalContracts
+{
+    public const string Outcome = "outcome";
+    public const string Guardrail = "guardrail";
+    public const int SchemaVersion = 1;
+    public const string ThresholdProposed = "proposed";
+    public const string ThresholdConfirmed = "confirmed";
+    public const string DefaultActor = "Operator";
+    public const int MaxContributors = 20;
+    public const int MaxRank = 999;
+
+    public static readonly IReadOnlyList<string> OutcomeStates = ["proposed", "active", "achieved", "closed", "dropped"];
+    public static readonly IReadOnlyList<string> GuardrailStates = ["defined", "healthy", "at-risk", "breached"];
+    public static readonly IReadOnlyList<string> OutcomeHealth = ["on-track", "at-risk", "off-track"];
+
+    /// <summary>Allowed state moves. Outcomes end in Closed or Dropped; a breached Guardrail returns to Healthy.</summary>
+    private static readonly Dictionary<string, string[]> OutcomeMoves = new(StringComparer.Ordinal)
+    {
+        ["proposed"] = ["active", "dropped"],
+        ["active"] = ["achieved", "dropped"],
+        ["achieved"] = ["closed"],
+        ["closed"] = [],
+        ["dropped"] = [],
+    };
+
+    private static readonly Dictionary<string, string[]> GuardrailMoves = new(StringComparer.Ordinal)
+    {
+        ["defined"] = ["healthy"],
+        ["healthy"] = ["at-risk"],
+        ["at-risk"] = ["healthy", "breached"],
+        ["breached"] = ["healthy"],
+    };
+
+    public static string InitialState(string type) => type == Outcome ? "proposed" : "defined";
+
+    public static bool IsType(string? type) => type is Outcome or Guardrail;
+
+    public static bool IsState(string type, string? state) =>
+        state != null && (type == Outcome ? OutcomeStates : GuardrailStates).Contains(state);
+
+    public static IReadOnlyList<string> NextStates(string type, string state) =>
+        (type == Outcome ? OutcomeMoves : GuardrailMoves).GetValueOrDefault(state) ?? [];
+
+    public static bool CanMove(string type, string from, string to) => NextStates(type, from).Contains(to);
+
+    [GeneratedRegex("^[A-Z][A-Z0-9]{1,5}-G([0-9]{1,6})$", RegexOptions.CultureInvariant)]
+    private static partial Regex KeyPattern();
+
+    [GeneratedRegex("^[a-z][a-z0-9-]{1,63}$", RegexOptions.CultureInvariant)]
+    private static partial Regex PersonaIdPattern();
+
+    [GeneratedRegex("^[A-Za-z][A-Za-z0-9._:-]{0,79}$", RegexOptions.CultureInvariant)]
+    private static partial Regex ActorPattern();
+
+    [GeneratedRegex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", RegexOptions.CultureInvariant)]
+    private static partial Regex DatePattern();
+
+    /// <summary>True for a goal key in the form <c>AGT-G12</c>.</summary>
+    public static bool IsKey(string? key) => key != null && KeyPattern().IsMatch(key);
+
+    /// <summary>The number of a goal key of <paramref name="shortCode"/>, or false for another project's key.</summary>
+    public static bool TryKeyNumber(string? key, string shortCode, out int number)
+    {
+        number = 0;
+        if (key == null) return false;
+        var match = KeyPattern().Match(key);
+        return match.Success
+            && key.StartsWith(shortCode + "-G", StringComparison.Ordinal)
+            && int.TryParse(match.Groups[1].Value, out number);
+    }
+
+    /// <summary>A key's number for ordering; keys of any project sort by their number.</summary>
+    public static int KeyNumber(string key)
+    {
+        var match = KeyPattern().Match(key);
+        return match.Success && int.TryParse(match.Groups[1].Value, out var number) ? number : int.MaxValue;
+    }
+
+    public static bool IsPersonaId(string? id) => id != null && PersonaIdPattern().IsMatch(id);
+
+    public static string? NormalizeActor(string? actor)
+    {
+        var value = string.IsNullOrWhiteSpace(actor) ? DefaultActor : actor.Trim();
+        return ActorPattern().IsMatch(value) ? value : null;
+    }
+
+    /// <summary>A calendar date <c>yyyy-MM-dd</c>; null or blank is allowed by callers that treat it as absent.</summary>
+    public static bool IsDate(string value) =>
+        DatePattern().IsMatch(value)
+        && DateOnly.TryParseExact(value, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out _);
+
+    /// <summary>One line of text between 1 and <paramref name="max"/> characters, or an error naming <paramref name="field"/>.</summary>
+    public static string? LineError(string? value, string field, int max)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return $"{field} is required.";
+        var trimmed = value.Trim();
+        if (trimmed.Length > max) return $"{field} must be at most {max} characters.";
+        if (trimmed.Contains('\n') || trimmed.Contains('\r')) return $"{field} must be one line.";
+        return null;
+    }
+}
+
+public sealed record GoalCheck(string What, string Frequency);
+
+public sealed record GoalThreshold(string Value, string Status);
+
+public sealed record GoalHistoryEntry(string At, string Actor, string Reason, string? From, string To)
+{
+    /// <summary>Null for a state change; <c>rank</c>, <c>hardLimit</c> or <c>threshold</c> for an Owner governance change.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Field { get; init; }
+}
+
+/// <summary>A Dossier that names the goal in its <c>goals</c> field.</summary>
+public sealed record GoalDocumentLink(string Id, string? Key, string Title, string Status, string EntryPath);
+
+public sealed record GoalView
+{
+    public string Key { get; init; } = "";
+    public string Type { get; init; } = "";
+    public string Title { get; init; } = "";
+    public string State { get; init; } = "";
+    public string Owner { get; init; } = "";
+    public string[] Contributors { get; init; } = [];
+    public string? Measure { get; init; }
+    public string? TargetDate { get; init; }
+    public string? Health { get; init; }
+    public string? HeldAs { get; init; }
+    public GoalCheck? Check { get; init; }
+    public GoalThreshold? Threshold { get; init; }
+    public string? Consequence { get; init; }
+    public string? ReviewDate { get; init; }
+    public int? Rank { get; init; }
+    public bool HardLimit { get; init; }
+    public string? ContinuesOutcome { get; init; }
+    public GoalHistoryEntry[] History { get; init; } = [];
+    public GoalHistoryEntry? LastStateChange { get; init; }
+    public GoalDocumentLink[] Documents { get; init; } = [];
+    public string Path { get; init; } = "";
+    public string Revision { get; init; } = "";
+}
+
+public sealed record GoalFileError(string Path, string Error);
+
+public sealed record GoalList(string ProjectName, string Folder, int Count, List<GoalView> Items, List<GoalFileError> Invalid);
+
+public sealed record GoalWriteResult(bool Success, string? ErrorCode, string? Error, GoalView? Goal)
+{
+    /// <summary>The updated Outcome of a continue-as-guardrail write; <see cref="Goal"/> is the new Guardrail.</summary>
+    public GoalView? Outcome { get; init; }
+
+    public static GoalWriteResult Failure(string code, string error) => new(false, code, error, null);
+}
+
+public sealed record CreateGoalRequest
+{
+    public string? Type { get; init; }
+    public string? Title { get; init; }
+    public string? Owner { get; init; }
+    public List<string>? Contributors { get; init; }
+    public string? Measure { get; init; }
+    public string? TargetDate { get; init; }
+    public string? CheckWhat { get; init; }
+    public string? CheckFrequency { get; init; }
+    public string? Threshold { get; init; }
+    public string? Consequence { get; init; }
+    public string? ReviewDate { get; init; }
+    public int? Rank { get; init; }
+    public bool? HardLimit { get; init; }
+    public string? Actor { get; init; }
+    public string? Reason { get; init; }
+}
+
+/// <summary>Field write. Absent (null) fields stay as they are; rank, hard limit and threshold confirmation are Owner governance.</summary>
+public sealed record SetGoalFieldsRequest
+{
+    public string? ExpectedRevision { get; init; }
+    public string? Title { get; init; }
+    public string? Owner { get; init; }
+    public List<string>? Contributors { get; init; }
+    public string? Measure { get; init; }
+    public string? TargetDate { get; init; }
+    public string? Health { get; init; }
+    public string? CheckWhat { get; init; }
+    public string? CheckFrequency { get; init; }
+    public string? Threshold { get; init; }
+    public string? Consequence { get; init; }
+    public string? ReviewDate { get; init; }
+}
+
+public sealed record MoveGoalRequest
+{
+    public string? To { get; init; }
+    public string? Reason { get; init; }
+    public string? Actor { get; init; }
+    public string? ExpectedRevision { get; init; }
+}
+
+public sealed record ContinueAsGuardrailRequest
+{
+    public string? Title { get; init; }
+    public string? CheckWhat { get; init; }
+    public string? CheckFrequency { get; init; }
+    public string? Threshold { get; init; }
+    public string? Consequence { get; init; }
+    public string? ReviewDate { get; init; }
+    public int? Rank { get; init; }
+    public bool? HardLimit { get; init; }
+    public string? Reason { get; init; }
+    public string? Actor { get; init; }
+    public string? ExpectedRevision { get; init; }
+}
+
+public sealed record SetGoalGovernanceRequest
+{
+    public int? Rank { get; init; }
+    public bool? HardLimit { get; init; }
+    public bool? ConfirmThreshold { get; init; }
+    public string? Reason { get; init; }
+    public string? Actor { get; init; }
+    public string? ExpectedRevision { get; init; }
+}

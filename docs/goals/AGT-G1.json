@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "key": "AGT-G1",
+  "type": "guardrail",
+  "title": "The software is secure",
+  "state": "defined",
+  "owner": "security-officer",
+  "contributors": [
+    "operations-warden",
+    "quality-lead"
+  ],
+  "rank": 1,
+  "hardLimit": true,
+  "check": {
+    "what": "Open High security findings and their age",
+    "frequency": "daily"
+  },
+  "threshold": {
+    "value": "No open High finding older than 7 days",
+    "status": "proposed"
+  },
+  "consequence": "New feature work in the affected project pauses until the finding is fixed or the Owner accepts the risk.",
+  "reviewDate": "2027-03-08",
+  "createdAt": "2026-12-08T12:00:00Z",
+  "history": [
+    {
+      "at": "2026-12-08T12:00:00Z",
+      "actor": "AGT-4768",
+      "reason": "Seeded from the Owner decision of 07.12.2026 (Dokumente und Ziele, E3 to E6); the threshold is a proposal for the Owner to confirm.",
+      "from": null,
+      "to": "defined"
+    }
+  ]
+}

@@ -17,6 +17,8 @@ import { PersonaAttributes, PersonaBudget, PersonaEntry, PersonaInstance, Person
 import { GuardianReviewComponent } from '../guardian-review/guardian-review';
 import { DispatchReviewComponent } from '../dispatch-review/dispatch-review';
 import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
+import { GoalsViewComponent } from '../goals-view/goals-view';
+import { goalsProjectOf, goalsRoute } from '../goals-view/goals.model';
 import { PersonaReportCardComponent } from '../persona-report-card/persona-report-card';
 import { AgentRoleCatalogueComponent } from '../agent-role-catalogue/agent-role-catalogue';
 import { WeeklyIssueViewComponent } from '../weekly-issue-view/weekly-issue-view';
@@ -37,10 +39,12 @@ export class PersonaStatsTemplateDirective {
 }
 
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, AgentRoleCatalogueComponent, PersonaInstructionsComponent, PersonaMemoryComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, AgentRoleCatalogueComponent, PersonaInstructionsComponent, GoalsViewComponent, PersonaMemoryComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
   readonly dispatchRoute = dispatchRoute;
+  readonly goalsRoute = goalsRoute;
+  readonly goalsProject = computed(() => goalsProjectOf(this.personaId()));
   readonly dispatchProject = computed(() => this.personaId()?.startsWith('dispatch:') ? this.personaId()!.slice(9) : null);
   readonly installationRole = computed(() => {
     const id = this.personaId();
@@ -110,6 +114,7 @@ export class PersonaTeamViewComponent {
   readonly pageTitle = computed(() => {
     if (this.personaId() === 'line-guardian') return 'Line guardian';
     if (this.dispatchProject()) return 'Dispatch review';
+    if (this.goalsProject()) return 'Goals';
     if (this.personaId() === 'magazine') return 'Magazine';
     return this.current()?.title ?? 'Team';
   });
@@ -153,7 +158,7 @@ export class PersonaTeamViewComponent {
       }
     });
     effect(() => { const id = this.personaId(); const workspace = this.workspaceId();
-      if (id && workspace && !this.installationRole() && id !== 'magazine' && id !== 'line-guardian' && !id.startsWith('dispatch:')) this.loadSheet(workspace, id); });
+      if (id && workspace && !this.installationRole() && id !== 'magazine' && id !== 'line-guardian' && !id.startsWith('dispatch:') && !id.startsWith('goals:')) this.loadSheet(workspace, id); });
     effect(() => { const active = this.current()?.activation;
       this.editedAttributes.set(active ? structuredClone(active.attributes) : null); });
   }

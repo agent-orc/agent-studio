@@ -2,6 +2,7 @@
 // Authorization header the request arrived with, so a command that prints a
 // response unredacted would leak the token.
 import http from 'node:http';
+import { goalRoutes, seedGoals } from './fake-goals.mjs';
 
 export function fakeToken(prefix = 'api') {
   // Assembled at runtime: never a provider-shaped literal in source.
@@ -39,7 +40,10 @@ export function card(key, overrides = {}) {
  * Starts the fake. `cards` maps a card key to { card, projection }. Returns
  * helpers to push decision events to open streams and to inspect requests.
  */
-export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null, hosts = null, dossiers = null, roles = null } = {}) {
+export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null, hosts = null, dossiers = null, roles = null, goalScenario = null } = {}) {
+  // AGT-4768: goals and the Dossiers that serve them; `goalScenario` overrides the seed; `governanceForbidden` answers the Owner-only route with 403.
+  const goalState = { goals: seedGoals(), invalid: [], governanceForbidden: false,
+    workbenches: [{ id: 'goal-dossier', key: 'DEMO-W3', title: 'Goal Dossier', status: 'accepted', goals: [] }], ...goalScenario };
   const requests = [];
   const streams = new Set();
   const events = [];
@@ -252,6 +256,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     }
     if (method === 'GET' && path === '/api/operator/log')
       return send(200, { entries: log, cursor: log.length });
+    if (goalRoutes(goalState, method, path, body, send)) return;
     const article = path.match(/^\/api\/magazine\/([^/]+)\/([^/]+)$/);
     if (article) return magazine(req, method, decodeURIComponent(article[1]), decodeURIComponent(article[2]), body, send);
     if (method === 'POST' && /^\/api\/projects\/[^/]+\/batch-gate\/members\/[^/]+\/eject$/.test(path))
@@ -368,6 +373,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     approvalStates,
     articles,
     articleRaces,
+    goals: goalState,
     get lease() { return lease; },
     heartbeats,
     publish(type, overrides = {}) {

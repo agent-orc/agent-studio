@@ -1,0 +1,43 @@
+<section class="goals" data-testid="goals-page" aria-labelledby="goals-heading">
+  <header class="goals__head">
+    <div>
+      <p class="studio-label">Project</p>
+      <h2 id="goals-heading" data-testid="goals-project">{{ projectName() }}</h2>
+      <p class="goals__desc">Guardrails hold a level the project must keep. Outcomes name a result it works towards. Rank 1 wins when two Guardrails conflict.</p>
+    </div>
+  </header>
+
+  @if (loading() && !list()) {
+    <app-loading-surface kind="list" label="Loading goals…" />
+  } @else if (error()) {
+    <p class="goals__error" role="alert" data-testid="goals-error">{{ error() }}
+      <button type="button" (click)="load()" data-testid="goals-reload">Reload goals</button></p>
+  } @else if (list()) {
+    @if (invalid().length) {
+      <section class="goals__notice" aria-label="Unreadable goal files" data-testid="goals-invalid">
+        <p>{{ invalid().length === 1 ? 'One goal file could not be read.' : invalid().length + ' goal files could not be read.' }}</p>
+        <ul>@for (file of invalid(); track file.path) { <li><code>{{ file.path }}</code> {{ file.error }}</li> }</ul>
+      </section>
+    }
+    <div class="goals__lanes">
+      <section class="goals__lane" aria-labelledby="goals-guardrails" data-testid="goals-lane-guardrails">
+        <header class="goals__lane-head">
+          <h2 id="goals-guardrails">Guardrails <span class="goals__count" data-testid="goals-guardrail-count">{{ guardrails().length }}</span></h2>
+          <p>Ordered by rank.</p>
+        </header>
+        @for (goal of guardrails(); track goal.key) {
+          <app-goal-card [goal]="goal" (openDocument)="openDocument($event)" />
+        } @empty { <p class="goals__empty">This project has no Guardrails yet.</p> }
+      </section>
+      <section class="goals__lane" aria-labelledby="goals-outcomes" data-testid="goals-lane-outcomes">
+        <header class="goals__lane-head">
+          <h2 id="goals-outcomes">Outcomes <span class="goals__count" data-testid="goals-outcome-count">{{ outcomes().length }}</span></h2>
+          <p>Ordered by key.</p>
+        </header>
+        @for (goal of outcomes(); track goal.key) {
+          <app-goal-card [goal]="goal" (openDocument)="openDocument($event)" />
+        } @empty { <p class="goals__empty">This project has no Outcomes yet.</p> }
+      </section>
+    </div>
+  }
+</section>
