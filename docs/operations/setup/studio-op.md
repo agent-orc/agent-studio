@@ -556,6 +556,9 @@ The existing advanced operator commands remain available:
 | `role resume ROLE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Resumes scheduling after approval in [Needs you](#roles). |
 | `role deactivate ROLE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Revokes grants and keeps history after approval in [Needs you](#roles). |
 | `role set ROLE ATTRIBUTE=VALUE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Changes one attribute after Owner approval. See [Roles](#roles). |
+| `persona list [--project P] [--role R]`, `persona show @handle` | Instance collections and detail | Reads persona instances. See [Personas](#personas). |
+| `persona create`, `persona rename`, `persona pause`, `persona resume`, `persona retire` | Instance create, identity and lifecycle | Uses an active Owner browser session. See [Personas](#personas). |
+| `persona memory`, `persona memory forget`, `persona memory promote`, `persona decisions`, `persona log` | Instance notes, decision and log routes | Reads memory, queues a note deletion or drafts a project rule card. See [Personas](#personas). |
 | `routing drill [--project <p>] [--pipeline-type <type>] [--dry-run]` | `GET /api/model-selection/drill` | Dry run of model switching with fake quotas; invokes no model and writes no receipt. Lists missing Token Economy equivalents and the short-step reserve. Exits 1 when the drill fails. |
 | `routing set-step --project <p> (--step <id>... \| --match <regex>) --cli <cli> --model <model> --thinking <level> [--category <type>]... [--pin-mode <mode>] [--dry-run] [--reason <text>]` | `POST /api/projects/{p}/step-routes`, `POST /api/operator/log` | Set the model of review steps in one project at once and record it in the operator log with its undo id. See [Routing](#routing). |
 | `routing changes --project <p>` | `GET /api/projects/{p}/step-routes` | The project's last 50 step route changes, newest first, with id, time, actor, route, steps and undo state. |
@@ -1210,6 +1213,49 @@ If the scope changes before redemption, request a new approval.
 
 See the [Operator API role operations](../../system/contracts/operator-api.md#list-and-change-workspace-personas)
 for the wire contract.
+
+### Personas
+
+An Agent role is a versioned template. A persona is an instance at one
+installation, workspace or project. Every persona command accepts
+`--owner-session-file FILE` and `--json`.
+
+| Command | Behavior |
+|---|---|
+| `persona list [--project P] [--role R]` | Prints one row per readable instance, including retired instances. A project filter accepts a project name, ID or short code and selects only instances placed at that project. The role filter takes an Agent role ID. The row includes handle, display name, Agent role and descriptor revision, place kind and ID, state, goals owned, note count, open decision count and budget used. Open decisions include open, draft and deferred records. Goals owned and budget used show `Unavailable` because the instance and memory routes do not supply them. Protected or unavailable note and decision counts also show `Unavailable`. JSON uses `null` for unavailable counts and lists any refused collections under `inaccessibleCollections`. |
+| `persona show @handle` | Resolves the handle across readable collections, reads the instance by its stable ID and shows its identity, settings and history. |
+| `persona create --role R (--project P \| --workspace \| --installation) [--name N] [--from @handle]` | Creates at exactly one place. `--workspace` uses the default or sole workspace. Studio generates the default name and handle. The copy source must be in the destination collection and have the selected Agent role. Studio copies its settings and eligible owner-preference notes. |
+| `persona rename @handle [--name N] [--handle @new-handle]` | Changes either or both identity fields. Studio validates handle uniqueness. |
+| `persona pause @handle [--reason R]`, `persona resume @handle [--reason R]`, `persona retire @handle [--reason R]` | Sends the lifecycle request and shows the state returned by Studio. |
+| `persona memory @handle [--kind K]` | Lists project notes with their ID, kind, source, dates and text. Kinds are `owner-preference`, `observation` and `lesson`. |
+| `persona memory forget @handle N-<n> --reason R` | Reads the note revision and queues a deletion after Studio accepts it. The CLI requires a reason and returns it in JSON. The deletion route accepts the revision and records the deletion in the persona log. The reason stays in the CLI invocation. |
+| `persona memory promote @handle N-<n>` | Sends the current note revision and prints the Backlog project-rule card key. Repeating the proposal for the same revision returns the existing draft. |
+| `persona decisions @handle` | Reads decisions and their recorded Owner outcomes, including reasons, actors and links. |
+| `persona log @handle [--since ISO-DATE-OR-TIMESTAMP]` | Reads the newest page by default. JSON includes the event records and `nextBefore` cursor. With `--since`, the CLI follows Studio's cursors and returns entries at or after the given time. A date starts at midnight UTC. A timestamp must include a time zone. |
+
+`studio-op persona list --project "Agent Studio"` can run with a credential
+that has workspace read permission. Changes, installation instance reads and
+note, decision and log reads require an active Owner browser session. Studio
+returns its refusal if a service-account token lacks authority. Owner session
+confirmation for these routes takes place in Studio. Creating or copying
+consumes a fresh second-factor confirmation in the same browser session.
+Verify the factor there and rerun the CLI within five minutes.
+
+To send requests as the Owner, sign in at the Studio origin configured in
+`studio-op.json`. In the browser's storage inspector for that origin, find
+the session and CSRF cookie values. Over HTTPS these are
+`__Host-agentstudio-session` and `__Host-agentstudio-csrf`. On local HTTP
+they are `agentstudio-session` and `agentstudio-csrf`. In a private file
+readable and writable only by your user, save a JSON object with `origin`
+(scheme, host and optional port), `session` (session cookie value) and `csrf`
+(CSRF cookie value). Pass only the file path with `--owner-session-file`.
+Keep the file outside the repository and remove it when finished. The CLI
+sends the session cookie and CSRF header only to the recorded origin.
+
+For the API fields and permission rules, see the
+[instance and memory contract](../../system/domains/tasks.md#persona-catalogue-and-workspace-activation-pt-1),
+the [Owner notes API](../../system/contracts/persona-notes.md#owner-api) and
+the [Owner's persona decisions](../../persona-team/index.html#persona-owner-decisions).
 
 ### Goals
 
