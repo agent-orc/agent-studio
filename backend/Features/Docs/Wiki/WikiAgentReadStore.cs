@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace AgentStudio.Docs.Wiki;
+namespace AgentStudio.Docs;
 
 /// <summary>One retained item in a wiki page's agent-read history.</summary>
 public sealed record WikiAgentReadRecent(DateTime At, string TaskKey);

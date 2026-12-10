@@ -17,7 +17,7 @@ internal static class SecurityRegistration
         registrations.AddSecurityPosture();
         registrationOrder.Add(110, () => registrations.AddBreakGlassWindows());
         registrations.AddSingleton<IUserDisplayNames>(sp => sp.GetRequiredService<AccessSecurityStore>());
-        registrations.AddSingleton<AgentStudio.Security.PublicDemo.DemoReplayEpochLedger>();
+        registrations.AddSingleton<AgentStudio.Security.DemoReplayEpochLedger>();
 
         // SM-4: the operator policy step reads gate evidence to classify stage deploys and promotions (D2).
         registrations.AddSingleton<IOperatorGateEvidence, PostMergeGateEvidence>();

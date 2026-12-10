@@ -9,7 +9,7 @@ public sealed record SetChatMetadataEnabledRequest(bool? Enabled);
 /// AGT-1812 — read/write surface for per-workspace default orchestrator settings
 /// (the workspace tier of the two-tier orchestrator config). The workspace
 /// analog of the per-project routes in
-/// <c>AgentStudio.Projects.Settings.ProjectSettingsEndpoints</c>: each mutation validates
+/// <c>AgentStudio.Projects.ProjectSettingsEndpoints</c>: each mutation validates
 /// the workspace id against <see cref="WorkspaceRegistry"/> and 404s on an
 /// unknown id so a typo fails loud instead of writing orphan settings.
 /// </summary>

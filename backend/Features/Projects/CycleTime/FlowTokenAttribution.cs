@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects.CycleTime;
+namespace AgentStudio.Projects;
 
 /// <summary>Attributes stored calls to evidence segments without repricing them.</summary>
 public static class FlowTokenAttribution

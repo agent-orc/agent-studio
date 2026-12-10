@@ -51,9 +51,9 @@ internal static class RunnerRegistration
         registrations.AddSingleton<RemoteReviewEvidenceProjectionQueue>();
         // AGT-4740: the run-time report records each accepted review next to its evidence projection.
         registrations.AddSingleton<IRemoteReviewEvidenceProjectionQueue>(sp =>
-            new AgentStudio.Projects.CycleTime.RunTime.RunTimeReviewQueue(
+            new AgentStudio.Projects.RunTimeReviewQueue(
                 sp.GetRequiredService<RemoteReviewEvidenceProjectionQueue>(),
-                sp.GetRequiredService<AgentStudio.Projects.CycleTime.RunTime.RunTimeRecorder>()));
+                sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>()));
         registrations.AddSingleton<OperatorReviewRequeueService>();
         registrationOrder.Add(460, () => registrations.AddSingleton<IAiOperatorEffect>(sp => sp.GetRequiredService<DeliveryChainReconciler>()));
         registrations.AddSingleton<VisualQaService>();

@@ -4,7 +4,7 @@ using AgentStudio.Registry;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
 
-namespace AgentStudio.Projects.Settings;
+namespace AgentStudio.Projects;
 
 /// <summary>Copies the existing project visibility setting to registered Task Server repositories.</summary>
 public sealed class ProjectRepositoryVisibilitySync(

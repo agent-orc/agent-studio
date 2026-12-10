@@ -468,7 +468,7 @@ public sealed class GitHubAppBroker
         var installationId = await InstallationAsync(connection, secrets, repository, ct);
         if (installationId is not { } id || connection.Installations.All(item => item.Id != id)) return null;
         return await _github.CreateInstallationTokenAsync(connection.AppId, secrets.PrivateKeyPem, id, repository,
-            Permissions(connection, level, contentsOnly: true), ct);
+            Permissions(level), ct);
     }
 
     private async Task<GitHubAppFlowStep> FinishRegistrationAsync(Flow flow, string? code, string actor, CancellationToken ct)
@@ -608,7 +608,7 @@ public sealed class GitHubAppBroker
             // An installation nobody proved is never used, even when the App reaches the repository.
             if (installationId is not { } id || connection.Installations.All(item => item.Id != id)) return null;
             var token = await _github.CreateInstallationTokenAsync(connection.AppId, secrets.PrivateKeyPem, id, repository,
-                Permissions(connection, access), ct);
+                Permissions(access), ct);
             bool current;
             lock (_cache)
             {
@@ -628,26 +628,12 @@ public sealed class GitHubAppBroker
     private static RepositoryCredential Credential(GitHubRepositoryName repository, GitHubInstallationToken token, string access)
         => new(repository.CloneUrl, CredentialUsername, token.Value, token.ExpiresAtUtc, access);
 
-    /// <summary>
-    /// What a token may do. Metadata is implied by every token. A shared write token also carries
-    /// workflows when the App holds it: GitHub refuses a new ref whose workflow files differ from the
-    /// default branch without it, and develop differs from main whenever a workflow change waits for
-    /// promotion. Dedicated attempt tokens stay contents-only. Restored after Deploy 79, where every
-    /// delivery preflight of Agent Studio failed from 9 December 22:36 UTC.
-    /// </summary>
-    private static IReadOnlyDictionary<string, string> Permissions(
-        GitHubAppConnection connection, string access, bool contentsOnly = false)
-    {
-        var permissions = new Dictionary<string, string>(StringComparer.Ordinal)
+    private static IReadOnlyDictionary<string, string> Permissions(string access)
+        => new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["contents"] = access,
             ["metadata"] = RepositoryAccess.Read,
         };
-        if (!contentsOnly && access == RepositoryAccess.Write
-            && connection.WritePermissions.Contains("workflows", StringComparer.Ordinal))
-            permissions["workflows"] = RepositoryAccess.Write;
-        return permissions;
-    }
 
     /// <summary>Checks a new repository before it enters the registered repository catalog.</summary>
     public async Task<GitHubAppProvisioningCoverage> CheckProvisioningCoverageAsync(

@@ -45,7 +45,7 @@ public sealed class BatchGatePilotPlanningTests : BatchGatePilotServiceTests
         Assert.Equal("enabled", body.RootElement.GetProperty("field").GetString());
         Assert.Contains("RemoteGate:SshHost", body.RootElement.GetProperty("error").GetString());
         Assert.Contains("RemoteGate:WorkerPath", body.RootElement.GetProperty("error").GetString());
-        Assert.False(factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        Assert.False(factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .Get(ProjectName).BatchGate.Enabled);
     }
 
@@ -103,7 +103,7 @@ public sealed class BatchGatePilotPlanningTests : BatchGatePilotServiceTests
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         http.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetIntegrationBranch(ProjectName, "develop");
         var queued = SeedMember(factory, "DOC-REPLAN", "docs/replan.md",
             settleReview: false, deferredPlan: false);
@@ -136,7 +136,7 @@ public sealed class BatchGatePilotPlanningTests : BatchGatePilotServiceTests
         var member = SeedMember(factory, "DOC-PROFILE", "docs/profile.md");
         var store = factory.Services.GetRequiredService<BatchGateStore>();
         var oldDigest = Assert.Single(store.ListPending()).Subject.GateProfileDigest;
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBuildProfile(ProjectName, new BuildProfile { BuildCmds = ["cd ."] });
         _gate.Batch = request => Green(request.ExpectedSha);
 
@@ -263,7 +263,7 @@ public sealed class BatchGatePilotPlanningTests : BatchGatePilotServiceTests
             factory.Services.GetRequiredService<AttemptAuthorityService>(),
             factory.Services.GetRequiredService<TaskScannerService>(),
             factory.Services.GetRequiredService<AgentStudio.Git.GitService>());
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .Get(ProjectName).BatchGate;
         var pending = store.ListPending();
 
@@ -331,7 +331,7 @@ public sealed class BatchGatePilotPlanningTests : BatchGatePilotServiceTests
             factory.Services.GetRequiredService<AttemptAuthorityService>(),
             factory.Services.GetRequiredService<TaskScannerService>(),
             factory.Services.GetRequiredService<AgentStudio.Git.GitService>());
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .Get(ProjectName).BatchGate;
 
         var snapshot = builder.Build(ProjectName, "develop", store.ListPending(),

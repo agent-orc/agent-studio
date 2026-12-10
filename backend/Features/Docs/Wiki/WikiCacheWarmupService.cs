@@ -1,4 +1,4 @@
-namespace AgentStudio.Docs.Wiki;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Warms <see cref="WikiContentCache"/> for every watched project after the

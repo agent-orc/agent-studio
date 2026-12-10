@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using AgentStudio.Personas;
 using AgentStudio.Infrastructure.Persistence;
 
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 /// <summary>Body of <c>POST /api/projects/{project}/workbenches/{id}/state</c>.</summary>
 public sealed record MoveDocumentStateRequest

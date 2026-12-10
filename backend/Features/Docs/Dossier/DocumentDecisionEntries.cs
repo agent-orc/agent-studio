@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 public sealed record DocumentDecisionEntry(
     string Id, string? DecisionId, string Title, string? Question, IReadOnlyDictionary<string, string> Options,

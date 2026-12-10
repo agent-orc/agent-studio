@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace AgentStudio.Projects.HealthChecks;
+namespace AgentStudio.Projects;
 
 /// <summary>One probe result. <see cref="Error"/> is a bounded code, never remote output.</summary>
 public sealed record HealthSample(DateTimeOffset At, bool Ok, int? LatencyMs, int? Status, string? Error,

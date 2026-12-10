@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 
-namespace AgentStudio.Security.PublicDemo;
+namespace AgentStudio.Security;
 
 /// <summary>
 /// Issues and tracks the ephemeral public-demo viewer session (W34 §6

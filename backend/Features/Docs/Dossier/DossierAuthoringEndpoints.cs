@@ -1,4 +1,4 @@
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Dossier authoring from the terminal (AGT-4761, Owner decision S3): create a

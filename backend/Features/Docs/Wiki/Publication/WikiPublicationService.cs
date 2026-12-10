@@ -5,7 +5,7 @@ using AgentStudio.Diagnostics;
 using AgentStudio.Git;
 using AgentStudio.Registry;
 
-namespace AgentStudio.Docs.Wiki.Publication;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Advances the hosted wiki to the accepted documentation revision without any

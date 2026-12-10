@@ -116,7 +116,7 @@ public sealed class BatchGateHostUnreachableTests : BatchGatePilotServiceTests
         EnableBatchGate(factory, closeSize: 4);
         var member = SeedMember(factory, "DOC-UNREACHABLE-RED", "docs/unreachable-red.md");
         // Disabled, the queued member takes its own per-task gate on the tick.
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         _gate.Fallback = request => Red(request.ExpectedSha);
         var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();

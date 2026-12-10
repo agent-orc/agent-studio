@@ -1,4 +1,4 @@
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 public sealed record WorkbenchReviewRelatedCard(bool Exists, string? State, DateTime EnteredLaneAtUtc);
 

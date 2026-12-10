@@ -81,7 +81,7 @@ internal static class OperatorAdmissionEndpoints
             async (scope, _) => RecoveryResult(await handoff.ObserveAsync(scope, request,
                 OperatorEndpoints.Actor(ctx), ctx.RequestAborted))))
             .RequirePermission(IamPermissions.ProjectRunsOperate);
-        AgentStudio.Security.PublicDemo.PublicDemoExecutionEndpointExtensions.WithPublicDemoExecutionDenied(observe, ExecutionAdmissionPath.PostStep);
+        AgentStudio.Security.PublicDemoExecutionEndpointExtensions.WithPublicDemoExecutionDenied(observe, ExecutionAdmissionPath.PostStep);
         recovery.MapPost("/{key}/withdraw", (HttpContext ctx, string project, string key, FailureRecoveryHandoff handoff)
             => Owner(ctx, project, IamPermissions.ProjectRunsOperate,
                 (scope, _) => Task.FromResult(RecoveryResult(handoff.Withdraw(scope, key)))))

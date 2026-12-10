@@ -1,7 +1,7 @@
 using AgentStudio.Pipeline;
 using AgentStudio.Tasks;
 
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 /// <summary>Primary Dossier membership, migration, and the card progress view.</summary>
 public sealed class DossierCardsService(TaskScannerService scanner)

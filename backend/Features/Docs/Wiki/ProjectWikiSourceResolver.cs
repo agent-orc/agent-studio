@@ -1,4 +1,4 @@
-namespace AgentStudio.Docs.Wiki;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Selects the one repository view used by every Wiki-backed read surface.

@@ -1,7 +1,7 @@
 
 using AgentStudio.Security;
 
-namespace AgentStudio.Docs.ProjectDocs;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Project-level docs surface (prototype): security archive +

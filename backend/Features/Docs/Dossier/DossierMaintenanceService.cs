@@ -1,4 +1,4 @@
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 public sealed record DossierMaintenanceTarget(
     string Id,

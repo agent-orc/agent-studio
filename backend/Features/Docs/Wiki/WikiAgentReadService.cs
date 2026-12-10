@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 using AgentStudio.Cli;
 using AgentStudio.Registry;
 
-namespace AgentStudio.Docs.Wiki;
+namespace AgentStudio.Docs;
 
 /// <summary>Outcome of the startup-only historical CLI-log initialization.</summary>
 public sealed record WikiAgentReadBackfillResult(bool AlreadyCompleted, int LogsScanned, int ReadsApplied, string MarkerPath);

@@ -405,8 +405,8 @@ public sealed class ArtifactIngestionEndpointsTests : IDisposable
                 configuration, NullLogger<WorkspaceArtifactCommitService>.Instance));
             builder.Services.AddSingleton(new RemoteResultFinalizationService(
                 summaries, scanner, timeline, configuration, NullLogger<RemoteResultFinalizationService>.Instance));
-            builder.Services.AddSingleton(new AgentStudio.Projects.Settings.ProjectSettingsService(
-                NullLogger<AgentStudio.Projects.Settings.ProjectSettingsService>.Instance, configuration));
+            builder.Services.AddSingleton(new AgentStudio.Projects.ProjectSettingsService(
+                NullLogger<AgentStudio.Projects.ProjectSettingsService>.Instance, configuration));
             builder.Services.AddSingleton(new ArtifactRequestLimits(25L * 1024 * 1024));
             builder.Services.AddSingleton(new ArtifactUploadAfterSettlementSensor(clock, alarm));
             var app = builder.Build();

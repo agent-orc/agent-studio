@@ -9,7 +9,7 @@ internal static class DocsRegistration
         StartupServiceRegistrationOrder registrationOrder)
     {
         registrations.AddSingleton<DecisionRecordService>();
-        registrations.AddSingleton<AgentStudio.Docs.ProjectDocs.FileGenerationIndex>();
+        registrations.AddSingleton<AgentStudio.Docs.FileGenerationIndex>();
 
         // Hosted wiki publication (AGT-2278): the deployment checkout advances to the
         // accepted documentation revision through a supervised fetch + atomic
@@ -50,12 +50,12 @@ internal static class DocsRegistration
         // Wiki-grading maintenance run (AGT-2051): the maintenance-model default (its own
         // config class in the CLI-management area), the companion sidecar writer, the
         // grader seam (production = the one-shot CLI rail), and the run orchestrator.
-        registrations.AddSingleton<AgentStudio.Docs.Wiki.Grading.WikiMaintenanceModelService>();
-        registrations.AddSingleton<AgentStudio.Docs.Wiki.WikiAgentReadStore>();
-        registrations.AddSingleton<AgentStudio.Docs.Wiki.Grading.WikiCompanionStore>();
-        registrations.AddSingleton<AgentStudio.Docs.Wiki.WikiAgentReadService>();
-        registrations.AddSingleton<AgentStudio.Docs.Wiki.Grading.IWikiPageGrader, AgentStudio.Docs.Wiki.Grading.CliWikiPageGrader>();
-        registrations.AddSingleton<AgentStudio.Docs.Wiki.Grading.WikiGradingService>();
+        registrations.AddSingleton<AgentStudio.Docs.WikiMaintenanceModelService>();
+        registrations.AddSingleton<AgentStudio.Docs.WikiAgentReadStore>();
+        registrations.AddSingleton<AgentStudio.Docs.WikiCompanionStore>();
+        registrations.AddSingleton<AgentStudio.Docs.WikiAgentReadService>();
+        registrations.AddSingleton<AgentStudio.Docs.IWikiPageGrader, AgentStudio.Docs.CliWikiPageGrader>();
+        registrations.AddSingleton<AgentStudio.Docs.WikiGradingService>();
         registrations.AddSingleton<ProjectSteeringDocsService>();
         registrations.AddSingleton<AgentDocsReadAnalyticsService>();
         registrations.AddSingleton<ConceptDocsService>();

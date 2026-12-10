@@ -56,7 +56,7 @@ public static class RunnerEndpoints
         // force every other project out before timestamps are compared.
         runnerGroup.MapGet("/orchestrator-feed",
             (HttpContext context, TaskScannerService scanner, OrchestratorLog log,
-                TimelineLog timeline, AgentStudio.Docs.ProjectDocs.ProjectDocsService docs,
+                TimelineLog timeline, AgentStudio.Docs.ProjectDocsService docs,
                 SteeringFeedbackProjection feedback,
                 AgentStudio.Registry.ProjectRegistry projects,
                 AgentStudio.Watcher.WatcherActivityProjector? watcherActivity,

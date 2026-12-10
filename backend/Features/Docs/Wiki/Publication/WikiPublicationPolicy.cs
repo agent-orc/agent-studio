@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Docs.Wiki.Publication;
+namespace AgentStudio.Docs;
 
 /// <summary>What one supervised publication attempt should do.</summary>
 public enum WikiPublicationAction

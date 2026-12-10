@@ -606,7 +606,7 @@ public static partial class LeaseEndpoints
         app.MapPost("/api/runner/claim", async (
             RunnerClaimRequest req,
             TaskScannerService scanner,
-            AgentStudio.Projects.Settings.ProjectSettingsService settings,
+            AgentStudio.Projects.ProjectSettingsService settings,
             AgentStudio.Registry.ProjectRegistry projects,
             AgentStudio.Registry.OrchestratorDefaultsProvider orchestratorDefaults,
             TaskTransitionService transitions,
@@ -2061,7 +2061,7 @@ public static partial class LeaseEndpoints
             AccessSecurityStore accessSecurity,
             WorkspaceArtifactCommitService artifactCommits,
             AgentStudio.Registry.ProjectRegistry projects,
-            AgentStudio.Projects.Settings.ProjectSettingsService projectSettings,
+            AgentStudio.Projects.ProjectSettingsService projectSettings,
             RemoteReviewPlanBuilder remoteReviewPlans,
             TaskMutationService mutations,
             RemoteTokenReceiptService tokenReceipts,
@@ -2083,7 +2083,7 @@ public static partial class LeaseEndpoints
             AiOperatorDecisionGateway aiOperator,
             OrchestratorDecisionStore decisionReceipts,
             ReviewInputDecisionGateway reviewInputDecisions,
-            AgentStudio.Projects.CycleTime.RunTime.RunTimeRecorder runTime,
+            AgentStudio.Projects.RunTimeRecorder runTime,
             IConfiguration configuration,
             ILoggerFactory loggerFactory,
             CancellationToken ct) =>

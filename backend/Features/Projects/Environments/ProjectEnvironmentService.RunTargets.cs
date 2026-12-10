@@ -2,7 +2,7 @@ using System.Text.Json;
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Projects.Environments;
+namespace AgentStudio.Projects;
 
 // IP-1 run-target protocol on top of the deploy queue. Both routes run under
 // the queue's gate. A project Studio cannot read completely contributes

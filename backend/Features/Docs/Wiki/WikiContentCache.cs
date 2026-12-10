@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-namespace AgentStudio.Docs.Wiki;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Central in-memory projection of one project's complete wiki read model.

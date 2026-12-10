@@ -13,12 +13,12 @@ internal static class ProjectsRegistration
         registrations.AddSingleton<ProjectThroughputService>();
         registrations.AddSingleton<ProjectCycleTimeService>();
         // AGT-4740: run-time breakdowns are computed once per attempt and kept in local state.
-        registrations.AddSingleton(sp => new AgentStudio.Projects.CycleTime.RunTime.RunTimeStore(
+        registrations.AddSingleton(sp => new AgentStudio.Projects.RunTimeStore(
             AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
                 hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "run-time")));
-        registrations.AddSingleton<AgentStudio.Projects.CycleTime.RunTime.RunTimeRecorder>();
-        registrationOrder.Add(280, () => registrations.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Projects.CycleTime.RunTime.RunTimeRecorder>()));
-        registrations.AddSingleton<AgentStudio.Projects.CycleTime.RunTime.ProjectRunTimeService>();
+        registrations.AddSingleton<AgentStudio.Projects.RunTimeRecorder>();
+        registrationOrder.Add(280, () => registrations.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>()));
+        registrations.AddSingleton<AgentStudio.Projects.ProjectRunTimeService>();
         registrations.AddSingleton<ProjectVisualEvidenceService>();
         registrations.AddSingleton<ProjectDeploymentSummaryService>();
         registrations.AddSingleton<ProjectEnvironmentService>();

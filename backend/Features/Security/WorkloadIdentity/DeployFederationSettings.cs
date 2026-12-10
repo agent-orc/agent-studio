@@ -1,4 +1,3 @@
-using AgentStudio.Projects.Environments;
 using AgentStudio.Secrets;
 using AgentStudio.TaskServer.Contracts;
 

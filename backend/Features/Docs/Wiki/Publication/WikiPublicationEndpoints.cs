@@ -1,4 +1,4 @@
-namespace AgentStudio.Docs.Wiki.Publication;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Deployment evidence and supervised control for the hosted wiki revision.

@@ -824,7 +824,7 @@ catch (Exception ex)
 if (runRepairSweeps) try
 {
     startupPhases.Run("WikiAgentReadBackfill",
-        () => app.Services.GetRequiredService<AgentStudio.Docs.Wiki.WikiAgentReadService>().EnsureBackfilled());
+        () => app.Services.GetRequiredService<AgentStudio.Docs.WikiAgentReadService>().EnsureBackfilled());
 }
 catch (Exception ex)
 {
@@ -1296,7 +1296,7 @@ watcher.OnJobChanged += path => runnerForTransitions.ReconcileRunnerForPath(path
 
 // Wire up CLI events → SignalR push (across all CLI backends via the router)
 var cliRouter = app.Services.GetRequiredService<CliRouter>();
-var wikiAgentReads = app.Services.GetRequiredService<AgentStudio.Docs.Wiki.WikiAgentReadService>();
+var wikiAgentReads = app.Services.GetRequiredService<AgentStudio.Docs.WikiAgentReadService>();
 cliRouter.OnOutput += (cliType, jobId, line) =>
 {
     try { wikiAgentReads.ProcessOutput(jobId, new[] { line }); }

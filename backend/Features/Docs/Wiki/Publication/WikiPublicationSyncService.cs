@@ -1,4 +1,4 @@
-namespace AgentStudio.Docs.Wiki.Publication;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// The scheduled trigger for hosted wiki publication. It performs no decision

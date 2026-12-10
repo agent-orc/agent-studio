@@ -1,4 +1,4 @@
-namespace AgentStudio.Docs.Wiki.Publication;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// One immutable published wiki revision. Readers hold a reference to this
