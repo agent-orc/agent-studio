@@ -9,6 +9,7 @@ import { GoalDocument, GoalView, goalStateLabel, goalStateTone, healthLabel, hea
 export class GoalCardComponent {
   readonly goal = input.required<GoalView>();
   readonly openDocument = output<GoalDocument>();
+  readonly showInGraph = output<string>();
   readonly personaLabel = personaLabel;
   readonly healthLabel = healthLabel;
   readonly healthTone = healthTone;

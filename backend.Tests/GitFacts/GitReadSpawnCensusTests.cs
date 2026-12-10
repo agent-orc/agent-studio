@@ -256,6 +256,17 @@ public static class GitReadSpawnScenarios
                     await host.Get($"{project}/wiki/revisions/{host.Board.ReviewCommits[1]}/{page}");
                 }
             }),
+        Scenario("Focus graph: cold and published catalogue", "R13",
+            [Wiki + "/focus-graph"],
+            async host =>
+            {
+                var url = $"/api/projects/{GitFactsBoardFixture.ProjectName}/focus-graph?depth=3";
+                await host.GetCold(url);
+                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
+                    .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
+                using var response = await host.Get(url);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }),
         Scenario("R13 Wiki pinned to a fixed branch commit", "R13",
             [Wiki + "/wiki/recent", Wiki + "/wiki/history/{**relPath}", Wiki + "/wiki/revisions/{sha}/{**relPath}"],
             async host =>

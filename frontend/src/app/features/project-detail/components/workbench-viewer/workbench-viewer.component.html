@@ -58,17 +58,20 @@
         <p class="workbench-viewer__documentation-error" role="alert">{{ message }}</p>
       }
     </div>
-    @if (doc.workbench.decisionEntries?.length) {
-      <div class="workbench-viewer__views">
+    <div class="workbench-viewer__views">
+      <button type="button" class="studio-button studio-button--ghost" (click)="showInGraph(doc.workbench.id)">
+        Show in graph
+      </button>
+      @if (doc.workbench.decisionEntries?.length) {
         <button type="button" class="studio-button studio-button--ghost"
           (click)="showingDecisions.set(!showingDecisions())">
           {{ showingDecisions() ? 'Show document' : 'View decisions' }}
         </button>
-      </div>
-      @if (showingDecisions()) {
+      }
+    </div>
+    @if (doc.workbench.decisionEntries?.length && showingDecisions()) {
         <app-document-decisions [documents]="decisionDocuments()"
           [readOnly]="readOnly() || doc.workingTreeModified" (changed)="refreshDecision()" />
-      }
     }
     <div class="workbench-viewer__content" [hidden]="showingDecisions() && !!doc.workbench.decisionEntries?.length">
     @if (doc.cards) {

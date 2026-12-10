@@ -1,9 +1,9 @@
-import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
-import { AuthService } from '../../../services/auth.service';
+import { HttpClient } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, afterRenderEffect, computed, effect, ElementRef, inject, input, signal, untracked } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
+import { AuthService } from '../../../services/auth.service';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { GoalCardComponent } from '../goal-card/goal-card';
 import { GoalDocument, GoalList, GoalView, sortGuardrails, sortOutcomes } from './goals.model';
@@ -17,6 +17,8 @@ import { GoalDocument, GoalList, GoalView, sortGuardrails, sortOutcomes } from '
   templateUrl: './goals-view.html', styleUrl: './goals-view.scss', changeDetection: ChangeDetectionStrategy.OnPush })
 export class GoalsViewComponent {
   readonly projectId = input.required<string>();
+  readonly goalKey = input<string | null>(null);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);
   private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthService);
@@ -41,6 +43,12 @@ export class GoalsViewComponent {
   private request = 0;
 
   constructor() {
+    afterRenderEffect(() => {
+      const key = this.goalKey();
+      if (key && this.list()) {
+        this.host.nativeElement.querySelector<HTMLElement>(`#goal-title-${CSS.escape(key)}`)?.focus();
+      }
+    });
     effect(() => {
       const project = this.projectId();
       untracked(() => { this.reviewing.set(null); this.load(project); });
@@ -57,6 +65,11 @@ export class GoalsViewComponent {
         this.list.set(null); this.error.set('Goals could not be loaded.'); this.loading.set(false);
       },
     });
+  }
+
+  showInGraph(key: string): void {
+    this.tabs.open({ kind: 'graph', projectName: this.project()?.displayName ?? this.projectName(),
+      options: { focus: `goal:${key}` } });
   }
 
   review(key: string | null): void {

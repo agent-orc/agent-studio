@@ -6,10 +6,13 @@
     }
     <div class="goal__identity">
       <span class="goal__key">{{ item.key }}</span>
-      <h3 [id]="'goal-title-' + item.key">{{ item.title }}</h3>
+      <h3 tabindex="-1" [id]="'goal-title-' + item.key">{{ item.title }}</h3>
     </div>
     <app-status-indicator class="goal__state" [tone]="stateTone()" [label]="stateLabel()" [testId]="'goal-state-' + item.key" />
   </header>
+  <button type="button" class="studio-button studio-button--ghost" (click)="showInGraph.emit(item.key)">
+    Show in graph
+  </button>
 
   @if (item.hardLimit || (item.state === 'active' && item.health)) {
     <div class="goal__marks">

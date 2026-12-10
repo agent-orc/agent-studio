@@ -162,6 +162,8 @@ export class ProjectHubUrlService {
   }
 
   private publish(tab: StudioTab | null): void {
+    // The graph owns its focus query and pushes its destination in the app route mirror.
+    if (tab?.kind === 'graph') return;
     const current = parseProjectHubRoute(window.location.hash, this.projects());
     if (tab?.kind === 'hub') {
       const project = this.projects().find(candidate => candidate.displayName === tab.projectName);

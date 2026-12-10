@@ -78,9 +78,18 @@ public sealed partial class GoalService
     {
         var source = _docs.GetWikiSource(projectName);
         if (source == null) return null;
-        var (goals, invalid) = ReadFolder(source.BaseDir);
+        return ListFromSource(projectName, source.BaseDir, includeReports);
+    }
+
+    internal GoalList ListForGraph(string projectName, string root, IReadOnlyList<WorkbenchListItem> documents) =>
+        ListFromSource(projectName, root, includeReports: false, catalogueItems: documents);
+
+    private GoalList ListFromSource(string projectName, string root, bool includeReports,
+        IReadOnlyList<WorkbenchListItem>? catalogueItems = null)
+    {
+        var (goals, invalid) = ReadFolder(root);
         if (goals.Count == 0) return new GoalList(projectName, Folder, 0, [], invalid);
-        var documents = Documents(projectName);
+        var documents = catalogueItems == null ? Documents(projectName) : Documents(catalogueItems);
         var project = ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry);
         var personas = GoalPersonas(project);
         var recentReports = includeReports ? LatestReports(project) : null;
@@ -820,10 +829,13 @@ public sealed partial class GoalService
         : (1, 0, GoalContracts.KeyNumber(goal.Key));
 
     /// <summary>Dossiers by the goal keys their <c>goals</c> field names.</summary>
-    private IReadOnlyDictionary<string, List<GoalDocumentLink>> Documents(string projectName)
+    private IReadOnlyDictionary<string, List<GoalDocumentLink>> Documents(string projectName) =>
+        Documents(_docs.GetWikiWorkbenchCatalogue(projectName, includeHistory: true)?.Items ?? []);
+
+    private static IReadOnlyDictionary<string, List<GoalDocumentLink>> Documents(IReadOnlyList<WorkbenchListItem> items)
     {
         var result = new Dictionary<string, List<GoalDocumentLink>>(StringComparer.Ordinal);
-        foreach (var item in _docs.GetWikiWorkbenchCatalogue(projectName, includeHistory: true)?.Items ?? [])
+        foreach (var item in items)
         {
             if (!item.Valid) continue;
             foreach (var key in item.Goals)
