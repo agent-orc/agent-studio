@@ -145,6 +145,8 @@ AgentStudio.Drift.DriftPostStepRunner | Singleton | factory -> AgentStudio.Drift
 AgentStudio.Drift.RegressionRadarService | Singleton | AgentStudio.Drift.RegressionRadarService
 AgentStudio.Drift.SoftwareArchitectureDriftAnalysisService | Singleton | AgentStudio.Drift.SoftwareArchitectureDriftAnalysisService
 AgentStudio.Drift.SpecTaskDriftAnalysisService | Singleton | AgentStudio.Drift.SpecTaskDriftAnalysisService
+AgentStudio.FocusGraph.FocusGraphMetrics | Singleton | AgentStudio.FocusGraph.FocusGraphMetrics
+AgentStudio.FocusGraph.FocusGraphReader | Singleton | AgentStudio.FocusGraph.FocusGraphReader
 AgentStudio.Gates.ActiveBatchMemberGuard | Singleton | AgentStudio.Gates.ActiveBatchMemberGuard
 AgentStudio.Gates.ActiveBatchMemberGuard | Singleton | AgentStudio.Gates.ActiveBatchMemberGuard
 AgentStudio.Gates.BatchGateAdvisorService | Singleton | AgentStudio.Gates.BatchGateAdvisorService
