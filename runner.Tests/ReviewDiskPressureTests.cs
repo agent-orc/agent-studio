@@ -33,12 +33,17 @@ public sealed class ReviewDiskPressureTests
         };
         var full = new RunnerDiskAdmission(options, probe: new FixedHostFilesystemProbe(6 * GiB, 246 * GiB));
         var disk = full.Observe();
-        var decision = ReviewSlotAdmissionPolicy.Decide(null, 0, 1, 1, diskPressure: disk);
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var sample = new HostTelemetrySample(now, null, 0.1, null, null, null, null, null, null, null, null, 4, 0);
+        var decision = ReviewSlotAdmissionPolicy.Decide(sample, 0, 1, 1, diskPressure: disk, now: now);
         Assert.False(decision.Admitted);
         Assert.True(decision.ActiveSlotsContinue);
         Assert.Contains("disk", decision.Reason, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("6.0 GiB", decision.Reason);
         Assert.Contains(disk.Filesystem!.Path, decision.Reason);
+
+        var recovered = new RunnerDiskAdmission(options, probe: FixedHostFilesystemProbe.Healthy, initiallyCritical: true);
+        Assert.True(ReviewSlotAdmissionPolicy.Decide(sample, 0, 1, 1, diskPressure: recovered.Observe(), now: now).Admitted);
     }
 
     [Theory]
