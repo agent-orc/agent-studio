@@ -15,7 +15,8 @@ public static class ModelPinAdmissionPolicy
         string? model,
         bool explicitlyPinned,
         string? installedCliVersion,
-        IReadOnlyCollection<string>? supportedModels = null)
+        IReadOnlyCollection<string>? supportedModels = null,
+        bool probeRequiresAttempt = false)
     {
         if (string.IsNullOrWhiteSpace(model))
             return ModelPinAdmissionDecision.Allowed;
@@ -45,7 +46,7 @@ public static class ModelPinAdmissionPolicy
                     $"(minimum {claudeFloor})");
             }
 
-            if (claudeFloor is not null
+            if (claudeFloor is not null && !probeRequiresAttempt
                 && (supportedModels is null || !ContainsModel(supportedModels, requested, metadata.Id)))
                 return ModelPinAdmissionDecision.Reject(
                     $"model '{requested}' is not offered by this Claude Code provider");

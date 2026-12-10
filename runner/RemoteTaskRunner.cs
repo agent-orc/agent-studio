@@ -108,7 +108,24 @@ public sealed class RemoteTaskRunner
         var lease = acquire.Lease;
         _log($"lease {lease.LeaseId} granted, fencing token {lease.FencingToken}, expires {lease.ExpiresAt:o}");
 
-        return await RunClaimedAsync(taskKey, lease, shutdown);
+        RunSpecDto? runSpec = null;
+        if (ProviderAuthEnvironment.FederationProvider(_options.CliType) is { } provider
+            && _client.CreateProviderFederationClient(taskKey, lease, TimeProvider.System) is { } federation)
+        {
+            try
+            {
+                if (await federation.ReadModeAsync(provider, shutdown) is not null)
+                    runSpec = new(CliType: _options.CliType, FederatedProviderAuth: true);
+            }
+            catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException
+                or IOException or JsonException)
+            {
+                _log($"Could not confirm provider authentication for attempt {lease.AttemptId}.");
+                await ReleaseWithRetryAsync(lease, "provider-federation-unavailable");
+                return 3;
+            }
+        }
+        return await RunClaimedAsync(taskKey, lease, shutdown, runSpec: runSpec);
     }
 
     /// <summary>Runs a daemon-claimed task using the lease minted by the atomic claim endpoint.</summary>
@@ -151,7 +168,7 @@ public sealed class RemoteTaskRunner
         }
 
         var selection = CliSelection.Resolve(_options, runSpec);
-        if (selection.CliType == CliSelection.ClaudeCli
+        if (runSpec?.FederatedProviderAuth != true && selection.CliType == CliSelection.ClaudeCli
             && (ProviderCredentialMonitor.Inspect(selection.FileName).SignInKind == ProviderCredentialMonitor.InteractiveClaudeFile
                 || ProviderAuthProbe.Shared.Current(selection.FileName).Signal is
                     ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal))
@@ -744,6 +761,9 @@ public sealed class RemoteTaskRunner
                 + $"fileBytes={artifactLimits.TransferFileLimitBytes} totalBytes={artifactLimits.MaxTotalBytes} "
                 + $"requestBytes={artifactLimits.MaxRequestBodyBytes}");
             var exported = containerSpool.ReadExport();
+            await using var reattachedFederation = reattach && exported is null
+                ? await RestoreProviderFederationAsync(slot, stopRun.Token, daemonShutdown)
+                : null;
             var execution = exported is not null
                 ? await ImportContainerResultAsync(slot, workspace, exported, outbox, authority, shipper, stopRun.Token)
                 : reattach
@@ -1524,6 +1544,23 @@ public sealed class RemoteTaskRunner
     {
         var taskKey = slot.TaskKey;
         var lease = slot.Lease;
+        var invocation = CliSelection.Resolve(_options, slot.RunSpec);
+        var provider = ProviderAuthEnvironment.FederationProvider(invocation.CliType);
+        var federationClient = slot.RunSpec?.FederatedProviderAuth == true
+            ? _client.CreateProviderFederationClient(slot, TimeProvider.System)
+                ?? throw new InvalidOperationException("The federated attempt has no Studio lease client.")
+            : null;
+        var providerAuth = federationClient is null ? null
+            : await federationClient.ReadModeAsync(provider ?? throw new InvalidOperationException("Unsupported federated CLI."), stopRun.Token)
+                ?? throw new InvalidOperationException("Studio did not confirm the claimed provider federation mode.");
+        if (providerAuth is not null)
+        {
+            var inherited = Environment.GetEnvironmentVariables().Keys.OfType<string>()
+                .ToDictionary(name => name, _ => (string?)null, StringComparer.Ordinal);
+            foreach (var removed in ProviderAuthEnvironment.RemoveOverrides(inherited).Order(StringComparer.Ordinal))
+                shipper.Add("system", $"[runner] provider federation removed inherited variable {removed}");
+        }
+        shipper.Add("system", $"[runner] provider-auth attempt={slot.AttemptId} cli={invocation.CliType} mode={providerAuth?.Mode ?? "default"}");
         Func<bool> operatorStopRequested = () => heartbeat.StopRequest is not null;
         var resultsDir = ResultsDir(taskKey);
         if (Directory.Exists(resultsDir))
@@ -1619,7 +1656,7 @@ public sealed class RemoteTaskRunner
                 projectPreparation = await RunProjectPreparationAsync(
                     workspace, hasSavedResolution, resultsDir, slot.PreparationCopyId,
                     message => shipper.Add("system", "[runner] " + message), stopRun.Token, preparationLaunch,
-                    workspace.ReadIntegrationTargetDefinitionAsync);
+                    workspace.ReadIntegrationTargetDefinitionAsync, providerAuth is not null);
             }
             catch (PhysicalLaunchException exception)
             {
@@ -1726,7 +1763,6 @@ public sealed class RemoteTaskRunner
                 : $"[runner] claimed follow-up claim={acknowledgedFollowUp.ClaimId ?? "legacy"} mode={acknowledgedFollowUp.Mode} hash={acknowledgedFollowUp.PromptSha256} delivered as this run's prompt");
         // Record the effective typed provider selection in the durable journal
         // and the task's shipped log.
-        var invocation = CliSelection.Resolve(_options, runSpec);
         if (!string.IsNullOrWhiteSpace(slot.FreshRunReason))
         {
             slot = _state.Save(slot with
@@ -1878,6 +1914,9 @@ public sealed class RemoteTaskRunner
             throw new PrelaunchAuthorityException(ex.Message);
         }
         stopRun.Token.ThrowIfCancellationRequested();
+        await using var federation = providerAuth is null ? null : new ProviderFederationHost(
+            provider!, providerAuth, federationClient!, TimeProvider.System, stopRun.Token, daemonShutdown,
+            message => shipper.Add("system", "[runner] " + message));
         DurableAgentProcess process;
         try
         {
@@ -1900,7 +1939,8 @@ public sealed class RemoteTaskRunner
                 // `--no-restore` build resolves against a package folder the
                 // prepare restore never wrote to (TE-52).
                 environment: launchEnvironment,
-                log: _log, modelCallCapture: ModelCallCapture(slot, needsConflictEdits || hasSavedResolution), physicalGrant: slot.PhysicalGrant, preparedCgroup: cgroup);
+                log: _log, modelCallCapture: ModelCallCapture(slot, needsConflictEdits || hasSavedResolution),
+                physicalGrant: slot.PhysicalGrant, preparedCgroup: cgroup, providerFederation: federation?.Launch);
         }
         catch (Exception ex)
         {
@@ -1954,11 +1994,24 @@ public sealed class RemoteTaskRunner
             operatorStopRequested: operatorStopRequested);
     }
 
+    private async Task<ProviderFederationHost?> RestoreProviderFederationAsync(PersistedRunnerSlot slot,
+        CancellationToken stop, CancellationToken daemonShutdown)
+    {
+        var previous = DurableAgentProcess.TryReadSpec(slot.WorkerDirectory)?.ProviderFederation;
+        if (previous is null) return null;
+        var client = _client.CreateProviderFederationClient(slot, TimeProvider.System)
+            ?? throw new InvalidOperationException("The federated attempt has no Studio lease client.");
+        var mode = await client.ReadModeAsync(previous.Provider, stop)
+            ?? throw new InvalidOperationException("Provider federation was disabled during a running attempt.");
+        return new(previous.Provider, mode, client, TimeProvider.System, stop, daemonShutdown, _log, previous);
+    }
+
     internal static async Task<ProjectPreparationResult?> RunProjectPreparationAsync(
         GitWorkspace workspace, bool hasSavedResolution,
         string resultsDir, Guid? copyId, Action<string> log, CancellationToken ct,
         (WorkerCgroup Cgroup, PhysicalHostGrant Grant)? physicalLaunch = null,
-        Func<CancellationToken, Task<ProjectDefinitionTarget?>>? readIntegrationTarget = null)
+        Func<CancellationToken, Task<ProjectDefinitionTarget?>>? readIntegrationTarget = null,
+        bool federatedProvider = false)
     {
         if (workspace.ContinuationPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted || hasSavedResolution)
             return null;
@@ -1968,7 +2021,12 @@ public sealed class RemoteTaskRunner
             => ProjectPreparationExecutor.RunAsync(
                 workspace.RepoPath, workspace.PreparationCachePath,
                 Path.Combine(resultsDir, ProjectPreparationPaths.ManifestFileName),
-                workspace.BaseSha, log, TimeSpan.FromMinutes(20), ct, copyId, configureLaunch, integrationTarget);
+                workspace.BaseSha, log, TimeSpan.FromMinutes(20), ct, copyId,
+                federatedProvider ? start =>
+                {
+                    ProviderAuthEnvironment.RemoveOverrides(start.Environment);
+                    configureLaunch?.Invoke(start);
+                } : configureLaunch, integrationTarget);
 
         // AGT-4822: the integration target is read only after the card
         // checkout's own definition was refused. That refusal returns before
@@ -2065,6 +2123,7 @@ public sealed class RemoteTaskRunner
     {
         var process = DurableAgentProcess.Attach(slot);
         var activeInvocation = CliSelection.Resolve(_options, slot.RunSpec);
+        var federatedAuth = slot.RunSpec?.FederatedProviderAuth == true;
         var modelGeneration = RunnerModelAcceptanceProbe.Shared.CredentialGeneration(activeInvocation.CliType);
         ProviderAuthProbe.Shared.RecordRunStarted(activeInvocation.FileName);
         var providerRunRecorded = true;
@@ -2141,7 +2200,7 @@ public sealed class RemoteTaskRunner
                         completedSuccessfully: classified.Decision.Outcome == ExecutionOutcomeKind.SuccessfulCompletion);
                     var completedGeneration = processResult.ExitCode == 0
                         ? SameGenerationForCompletedWork(invocation.FileName, slot.ProcessStartedAtUtc) : null;
-                    if (processResult.ExitCode == 0 && !string.IsNullOrWhiteSpace(invocation.Model)
+                    if (!federatedAuth && processResult.ExitCode == 0 && !string.IsNullOrWhiteSpace(invocation.Model)
                         && classified.Decision.Outcome is (ExecutionOutcomeKind.SuccessfulCompletion
                             or ExecutionOutcomeKind.ExplicitAgentBlocker)
                         && (invocation.CliType != CliSelection.ClaudeCli
@@ -2152,9 +2211,9 @@ public sealed class RemoteTaskRunner
                     var raw = classified.Decision.RawFacts;
                     var providerFailure = processResult.ExitCode != 0 && !stopped && !raw.OperatorCancelled
                         && raw.Signal is null && !raw.HostShutdown && !daemonShutdown.IsCancellationRequested;
-                    var usageRetry = providerFailure && providerAccess.Kind == ProviderAccessEvidenceKind.RateLimited
+                    var usageRetry = !federatedAuth && providerFailure && providerAccess.Kind == ProviderAccessEvidenceKind.RateLimited
                         ? RunnerModelAcceptanceProbe.Shared.RecordQuota(invocation.CliType, invocation.Model, providerAccess) : (DateTimeOffset?)null;
-                    var providerAuth = RecordProviderProcessResult(
+                    var providerAuth = federatedAuth ? null : RecordProviderProcessResult(
                         ProviderAuthProbe.Shared,
                         invocation.FileName,
                         processResult,
@@ -2164,7 +2223,11 @@ public sealed class RemoteTaskRunner
                         daemonShutdownRecorded: daemonShutdown.IsCancellationRequested,
                         credentialGeneration: completedGeneration, usageRetry: usageRetry);
                     var expiredSignIn = classified.Decision.Outcome == ExecutionOutcomeKind.ProviderSignInExpired;
-                    if (providerFailure && (expiredSignIn || providerAccess.Kind == ProviderAccessEvidenceKind.AuthenticationFailure))
+                    if (federatedAuth && providerFailure)
+                    {
+                        shipper.Add("system", $"[runner] federated provider request failed cli={invocation.CliType} kind={providerAccess.Kind}");
+                    }
+                    else if (providerFailure && (expiredSignIn || providerAccess.Kind == ProviderAccessEvidenceKind.AuthenticationFailure))
                     {
                         var provider = invocation.CliType;
                         var claimId = outbox?.Authority.RunId;
@@ -2190,7 +2253,7 @@ public sealed class RemoteTaskRunner
                             $"[runner] capability-failure capability={CapabilityProtocol.ProviderAuthentication(provider)} classification={(expiredSignIn ? nameof(ExecutionOutcomeKind.ProviderSignInExpired) : "ProviderUnauthorized")} reason={diagnostic}");
                     }
                     else if (providerAccess.Kind == ProviderAccessEvidenceKind.RateLimited
-                             && providerAuth.Status == ProviderAuthProbe.Limited)
+                             && providerAuth?.Status == ProviderAuthProbe.Limited)
                     {
                         shipper.Add(
                             "system",
@@ -2292,7 +2355,8 @@ public sealed class RemoteTaskRunner
                             statusGuardDirectory: previousSpec?.StatusGuardDirectory,
                             log: _log, modelCallCapture: ModelCallCapture(resumeSlot,
                                 previousSpec?.ModelCallCapture?.ConflictResolution == true, technicalRetry: true),
-                            physicalGrant: resumeSlot.PhysicalGrant);
+                            physicalGrant: resumeSlot.PhysicalGrant,
+                            providerFederation: previousSpec?.ProviderFederation);
                         resumeSlot = _state.Save(resumeSlot with
                         {
                             ProcessId = resumed.ProcessId,
