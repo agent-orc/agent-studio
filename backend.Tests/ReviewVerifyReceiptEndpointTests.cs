@@ -1,6 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Runner;
 using AgentStudio.Security;
 using Microsoft.AspNetCore.Hosting;

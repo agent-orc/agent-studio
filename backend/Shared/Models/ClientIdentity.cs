@@ -115,7 +115,7 @@ public record ClientIdentity
     public DateTime? RunnerCapacityUpdatedAt { get; init; }
 
     [System.Text.Json.Serialization.JsonInclude]
-    internal IReadOnlyList<AgentStudio.Operator.CapacityTrialRecord>? CapacityTrials { get; init; }
+    internal IReadOnlyList<CapacityTrialRecord>? CapacityTrials { get; init; }
 
     /// <summary>Ceiling the live daemon reports as adopted. Telemetry, not policy.</summary>
     public int? RunnerEffectiveMaxParallelism { get; init; }
@@ -132,7 +132,7 @@ public record ClientIdentity
 
 /// <summary>
 /// How fast a host may grow its concurrency once work is already running.
-/// Paired with <see cref="HostCapacityPolicy.RampInterval"/>.
+/// Paired with <c>HostCapacityPolicy.RampInterval</c>.
 /// </summary>
 public static class RunnerRampStrategies
 {

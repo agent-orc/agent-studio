@@ -1,0 +1,43 @@
+using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Tokens;
+using TokenEconomy;
+
+namespace AgentStudio.Cli;
+
+/// <summary>Catalogue facts for category-based role routing.</summary>
+public static class PersonaModelCategory
+{
+    internal const string Default = nameof(CapabilityTier.Balanced);
+    internal const string DefaultThinking = "medium";
+    private static readonly ModelRoutingKnowledgeBase Knowledge = ModelRoutingKnowledgeBase.Default;
+
+    public static IReadOnlyList<string> Categories { get; } =
+        Array.AsReadOnly(Enum.GetNames<CapabilityTier>());
+
+    public static bool IsValid(string? category) => Categories.Contains(category, StringComparer.Ordinal);
+
+    internal static IEnumerable<PersonaModelCandidate> Rank(string category, string thinking,
+        DateTime now, ITokenPricing? pricing, string? preferredProvider)
+        => Knowledge.Models
+            .Where(model => model.CapabilityTier.ToString() == category && !model.TestOnly
+                && model.SupportedThinkingLevels.Contains(thinking, StringComparer.Ordinal))
+            .Select(model =>
+            {
+                var releaseDate = TokenEconomyPriceProvider.FindListing(model.PriceCatalogId)?.ReleaseDate;
+                var price = pricing?.Estimate(model.PriceCatalogId, 0, 0, 0, 0, now).PriceBasis;
+                return new PersonaModelCandidate(
+                    new(ModelEquivalenceCatalog.NormalizeCli(model.CliId), model.CanonicalId, thinking),
+                    releaseDate, price is null ? null : price.InputPerMillion + price.OutputPerMillion);
+            })
+            .Where(candidate => candidate.PricePerMillion is not null)
+            .OrderByDescending(candidate => candidate.ReleaseDate)
+            .ThenBy(candidate => candidate.PricePerMillion)
+            .ThenByDescending(candidate => candidate.Route.CliType == preferredProvider)
+            .ThenBy(candidate => candidate.Route.Model, StringComparer.Ordinal);
+}
+
+internal sealed record PersonaModelCandidate(SelectionRoute Route, DateOnly? ReleaseDate, decimal? PricePerMillion);
+
+/// <summary>Selection evidence stored with a persona claim and shown in routing previews.</summary>
+public sealed record PersonaRouteEvidence(
+    string Category, DateOnly? ReleaseDate, decimal? PricePerMillion, string Reason);

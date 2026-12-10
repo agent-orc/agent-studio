@@ -40,7 +40,7 @@ export function card(key, overrides = {}) {
  * Starts the fake. `cards` maps a card key to { card, projection }. Returns
  * helpers to push decision events to open streams and to inspect requests.
  */
-export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null, hosts = null, goalScenario = null } = {}) {
+export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null, hosts = null, dossiers = null, roles = null, goalScenario = null } = {}) {
   // AGT-4768: goals and the Dossiers that serve them; `goalScenario` overrides the seed; `governanceForbidden` answers the Owner-only route with 403.
   const goalState = { goals: seedGoals(), invalid: [], governanceForbidden: false,
     workbenches: [{ id: 'goal-dossier', key: 'DEMO-W3', title: 'Goal Dossier', status: 'accepted', goals: [] }], ...goalScenario };
@@ -85,6 +85,9 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     const path = url.pathname;
     const method = req.method;
     const cardMatch = path.match(/^\/api\/tasks\/([^/]+)(\/.*)?$/);
+    // AGT-4761: the Dossier routes of studio-op doc (test/dossier-fake.mjs).
+    if (dossiers?.handle(method, path, Object.fromEntries(url.searchParams), body, send)) return;
+    if (roles?.(method, path, body, req.headers['x-operator-approval'], send)) return;
     if (method === 'GET' && path === '/api/watch-paths')
       return send(200, [{ name: 'Demo App', path: '/demo/app' }]);
     if (path === '/api/test/unauthenticated') return send(401, { error: 'session-ended', message: 'The session ended. Run studio-op login.' });
@@ -199,6 +202,14 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         applyDigest: 'frozen-request-digest',
       });
 
+    // AGT-4746: a direct step route change answers its undo id and each step's previous route.
+    if (method === 'POST' && /^\/api\/projects\/[^/]+\/step-routes$/.test(path))
+      return send(200, { id: body.dryRun ? null : 'sr-0123456789ab', dryRun: Boolean(body.dryRun), modelAcceptanceWarnings: [],
+        route: { cli: body.cliType, model: body.model, thinking: body.thinkingLevel, pin: body.pinMode },
+        steps: (body.steps ?? []).map(stepId => ({ pipelineType: 'task', stepId,
+          before: { cliType: null, model: null, thinkingLevel: null, pinMode: 'preference' },
+          after: { cliType: body.cliType, model: body.model, thinkingLevel: body.thinkingLevel, pinMode: body.pinMode } })) });
+
     if (method === 'GET' && /^\/api\/operator\/preflight\/(restart|deploy)$/.test(path))
       return preflightBlockers.length
         ? send(409, { operation: path.split('/').pop(), allowed: false, blockers: preflightBlockers })
@@ -231,6 +242,8 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         switch: 'Settings > Access > Confirmation levels' });
     if (method === 'POST' && /^\/api\/projects\/[^/]+\/develop-check\/fresh-run$/.test(path))
       return send(200, { tipSha: '2bc014b2'.padEnd(40, '0'), requestedBy: 'operator-agent', reason: body?.reason });
+    if (method === 'POST' && path === '/api/operator/deploy/integration-switch-window')
+      return send(200, { gateBusy: true });
     if (method === 'POST' && path === '/api/operator/deploy/plan')
       return send(200, { createdAtUtc: '2026-11-05T10:00:00Z', expiresAtUtc: '2026-11-05T10:30:00Z',
         targetVersion: body?.targetVersion, steps: [
@@ -275,7 +288,10 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         entry.warming -= 1;
         return send(202, { state: 'warming', reason: 'task-index-warming' });
       }
-      if (method === 'GET' && rest === '') return send(200, { info: entry.card, promptMarkdown: entry.brief ?? '' });
+      if (method === 'GET' && rest === '') {
+        Object.assign(entry.card, entry.detailReads?.shift());
+        return send(200, { info: entry.card, promptMarkdown: entry.brief ?? '' });
+      }
       if (method === 'GET' && rest === '/review-projection') return send(200, entry.projection ?? reviewProjection({ attempts: [] }));
       if (method === 'POST' && rest === '/attention')
         return send(200, { lease: { holder: 'service-account:demo' }, revision: `"r${revision}"` });

@@ -467,6 +467,14 @@ coding hosts with free capacity. It can issue placement-only grants when a
 connected gate can take work from a busy coding host. A coding host already
 handling a suite requests placement-only grants for other eligible projects
 so it can observe their windows even when the gate is offline.
+On the coding host a suite starts only while at most half of its coding slots
+are in use (`PostMergeCodingShare.MaximumBusyShare`, AGT-4234). Above that share
+the run waits also when its window is due, logs
+`post-merge waiting: coding slots 6/8 in use, above the post-merge share of 50%`,
+and reports that sentence as the window's admission reason. Its test commands
+run with one worker's memory ceiling (`memory.max`, `memory.high`, no swap) in
+addition to the CPU ceiling; see the worker envelope in the
+[runner host guide](../../operations/setup/linux-runner-host.md).
 When placement sends a due window back to coding capacity, an active local
 nightly yields its slot. The next poll handles windows before recovering the
 nightly from its journal. Placement on a connected gate lets the nightly
@@ -568,30 +576,38 @@ compile, so its evidence is its own build log. Only the combined tip is
 compiled; an intermediate merge commit of a green train is not compiled on its
 own, and the merge-window run is what tests develop.
 
-**Stacked integration queue.** A project can enable parallel exact-candidate
-gates for reviewed remote deliveries with direct publication to `develop`.
-Set `{"enabled":true,"width":4}` through
+**Speculative integration gate.** Reviewed remote deliveries with direct
+publication to `develop` use a queue depth of two. When the head starts its
+normal gate, the coordinator can test the next eligible delivery on the exact
+head candidate if capacity is available. The next delivery uses its own
+integration gate selection, against its diff on that base, in an isolated
+workspace. Strict batch admission and the fast post-merge train keep their
+existing behavior.
+
+The queue retains red-repair and conflict-reservation order. A speculative
+verdict belongs to the next delivery only after the head's exact commit is
+published. When that delivery reaches the head, the runner takes the existing
+branch lock, reservation and ref-mutation lease, checks the reviewed result
+and fetches origin. The local lane and origin must both match the tested first
+parent. Green then uses the existing checked, non-force push of the tested
+commit. Red is recorded for that delivery only after the same validation.
+A failed or ejected head cancels unfinished work and discards a completed
+verdict. A changed develop tip, stale review or displaced delivery also
+invalidates the verdict and the lane falls back to its normal gate. Pending
+deliveries are rebuilt from their review settlements after restart.
+
 `PUT /api/projects/{projectName}/stacked-integration-queue` with
-`project.settings.write`. `GET /api/projects/settings` exposes the effective
-setting. Width defaults to 4, accepts 1 through 64, and is capped by observed
-free gate capacity. Projects with the setting off use the serial lane and its
-existing post-merge train.
+`project.settings.write` accepts `{"enabled":true,"width":2}`. The defaults
+for a missing setting or omitted fields are enabled and width 2. Width 1 or
+an explicit `enabled: false` keeps the serial lane. Values 2 through 64 remain
+readable and writable for existing callers and all run at depth two.
+`GET /api/projects/settings` exposes the recorded setting, or the defaults
+when unset.
 
-The coordinator uses the existing red-repair and conflict-reservation order.
-Each candidate starts on the preceding candidate and uses the project's
-integration gate level. Gates share ordinary host slots and use isolated
-workspaces. Publication follows that order and pushes the exact approved SHA
-by fast-forward. A failed gate invalidates the suffix, and a conflict stops
-preparation at that delivery until the earlier candidates settle. A moved
-publication base triggers a bounded rebuild. The precheck still examines
-waiting deliveries after each publication.
-
-The review settlement is the restart queue. A published prefix is recognized
-through origin and its gate receipts. Pending deliveries are reconstructed
-from the current tip, so gates for an unfinished suffix can run again after a
-restart. The hourly lane endpoint includes `peakConcurrentStackedGates` where
-the gate host returned execution timestamps. Lane events carry the candidate
-SHA and gate start and finish timestamps, with fresh rows for rebuilt candidates.
+Lane events record queue wait from delivery to dequeue and gate duration.
+`speculative-gate-settled` reports `used`, `discarded` or `cancelled`. Only a
+consumed verdict is recorded as `gate-finished` for the delivery. Gate execution
+timestamps contribute to the hourly lane's `peakConcurrentStackedGates` measure.
 
 After a green integration gate in `fast` or `balanced` the card records
 `post-merge-window-coverage.json` and a `post-merge-window` lane event: the
@@ -677,6 +693,24 @@ the oldest pending commit, whichever comes first. The worker fetches develop onc
 `FETCH_HEAD` before selecting the union of changed paths. Affected windows use
 the shared `testSelection` map above. Unknown paths and projects without a map
 select every routine suite. A full fallback or strategy-requested full routine window also runs the base suite.
+
+Affected windows can prioritize suites using `.agent-studio/merge-window-checks.json`
+from the pinned checkout. The optional file has `schemaVersion: 1` and a
+`checks` array of rows with `paths`
+(exact repository-relative files or directory prefixes ending in `/`) and
+`suites` (IDs declared in `project.yml` as `routine` or `merge-window`). The
+worker matches the union of each integration commit's first-parent paths,
+including both ends of a rename. It executes matching suites once after the
+selected builds and before lint and other tests. A `merge-window` suite runs
+only through a matching rule. Invalid rules stop planning before the worker
+posts a run. Recovered runs keep the command list recorded at admission.
+
+Studio prioritizes the full frontend unit suite for changes under `frontend/`
+and focused project-definition readers for changes to `.agent-studio/project.yml`.
+The post-merge receipt records their suite IDs and failing test names. A typed
+incident records the original card key when the attribution decision confirms
+the merge identified in the receipt.
+
 Nightly work can claim between 02:15 and 06:15 UTC. It runs the full routine
 suite on the same exact-tip rule, using AGT-3232 class partitions across free
 local host slots.
@@ -3066,7 +3100,12 @@ comparison before Quality Studio's verdict contract can decide a review.
   build-tests reading rule instead of re-parsing the report, so the Evidence
   tab and the projection can never disagree about what one report says. Served
   folded onto `TaskInfo.reviewProjection` on every task list/detail response
-  and standalone at `GET /api/tasks/{jobId}/review-projection`. The escalation
+  and standalone at `GET /api/tasks/{jobId}/review-projection`. A remote
+  attempt's `failureClassification` carries the grade's recorded classification
+  when present. Its `summary` gives the settled detail for review infrastructure
+  and pre-verification plan skew, including the worker's reason when recorded.
+  Older grade files without the summary field and local attempts return null
+  for that field. The escalation
   banner, Result header, and board chip all render off this one projection
   instead of each parsing their own subset of review artifacts - a remote-only
   review history (seven Remote Review rounds, zero local grade files) reads as
@@ -5079,7 +5118,18 @@ Rules an agent must follow when it writes the file:
   verify command and records `NotApplicable` (`No build/test defined`).
 
 An invalid definition is a code failure of the delivery that carries it, in
-every gate path:
+every gate path. A coding run on a card checkout is the one exception that may
+proceed (AGT-4822): `ProjectPreparationExecutor.RunAsync` accepts an optional
+`ProjectDefinitionTarget`, the definition at the tip of the card's integration
+branch. When the checkout's own definition is invalid without a compatibility
+issue and the target's definition is valid at its own commit, the run is
+prepared with the target's definition. `ProjectPreparationResult.DefinitionFallback`
+names both SHAs and the card's issues, and the round prompt opens with the
+repair. An invalid or unreadable target keeps the `definition:invalid` refusal.
+The runner then releases the claim as `card-definition-invalid`, a card delivery
+defect, never `runner-environment-broken`. See
+[the release contract](../../operations/remote-hosts.md). Gates never pass a
+target and keep refusing:
 
 - `ProjectPreparationExecutor.RunAsync` returns a reason that lists each issue
   as `path (line N) [code] message`, bounded by
@@ -5683,6 +5733,12 @@ follow the successor. The predecessor records the link under the same lock used
 for claims and publication approval. An unpublished owner carries forward to the
 successor, and its previous resolution and gate approval expire with the
 predecessor.
+
+AGT-4835: ownership ends when the owner settles or replaces the delivery. The
+admission path reconciles previously persisted owners and audits each release.
+An active source recovery round defers repair creation and takes priority over
+a repair whose attempt has retired. See the [operator contract for linked conflict
+ownership](../../operations/git/merge-and-integration.md#linked-conflict-ownership).
 
 The individual integration lane requires matching gate evidence and a durable
 candidate before it can publish the resolution. After a restart it can confirm

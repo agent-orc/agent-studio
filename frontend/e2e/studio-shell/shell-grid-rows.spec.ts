@@ -105,6 +105,7 @@ test('Dossiers Review here stays above the phone footer and opens the Dossier', 
       status: 'decision-pending', phase: 'decision-ready', updatedAtUtc: '2026-11-16T10:00:00Z',
       entryPath: 'docs/concepts/layout-decision.md', valid: true, error: null,
       sourceTaskKeys: [], openDecisionCount: 1,
+      state: 'proposed', stateLabel: 'Proposed', column: 'proposed',
     } }],
   } }));
   await page.setViewportSize({ width: 390, height: 844 });

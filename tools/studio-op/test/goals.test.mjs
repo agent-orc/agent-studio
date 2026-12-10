@@ -229,7 +229,8 @@ test('doc set resolves a Dossier key, replaces its goals and clears them', async
 
   const before = studio.requests.length;
   for (const args of [['DEMO-W3', '--project', 'Demo App'], ['DEMO-W3', '--project', 'Demo App', '--goal', 'DEMO-G1', '--clear-goals'],
-    ['DEMO-W3', '--project', 'Demo App', '--goal', 'G1'], ['goal-dossier', '--goal', 'DEMO-G1'], ['--project', 'Demo App', '--clear-goals']]) {
+    ['DEMO-W3', '--project', 'Demo App', '--goal', 'G1'], ['goal-dossier', '--goal', 'DEMO-G1'], ['--project', 'Demo App', '--clear-goals'],
+    ['DEMO-W3', '--project', 'Demo App', '--goal', 'DEMO-G1', '--title', 'Mixed']]) {
     const refused = await run(['doc', 'set', ...args]);
     assert.equal(refused.code, 2, `${args.join(' ')}: ${refused.stdout}`);
   }

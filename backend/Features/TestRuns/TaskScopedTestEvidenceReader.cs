@@ -213,6 +213,8 @@ internal static class TaskScopedTestEvidenceReader
             Commit: commit,
             ObservedAt: observedAt,
             Outcome: string.IsNullOrWhiteSpace(outcome) ? null : outcome,
+            FailureClassification: frontmatter.GetValueOrDefault("failureClassification"),
+            Summary: frontmatter.GetValueOrDefault("summary"),
             VerdictRows: verdictRows,
             BuildResult: buildResult,
             BuildResultLabel: buildResultLabel,
@@ -348,7 +350,7 @@ internal static class TaskScopedTestEvidenceReader
             GuardFailures = ReadToken(text, "guardViolation") == "true"
                 && string.Equals(ReadToken(text, "expectedSha"), ReadToken(text, "testedSha"),
                     StringComparison.OrdinalIgnoreCase)
-                ? AgentStudio.Pipeline.GateFlakyRerunPolicy.ParseFailedTests(text) : null,
+                ? AgentStudio.Gates.GateFlakyRerunPolicy.ParseFailedTests(text) : null,
         };
     }
 
@@ -591,6 +593,8 @@ internal sealed record RemoteReviewAttemptFacts(
     string Commit,
     DateTime ObservedAt,
     string? Outcome,
+    string? FailureClassification,
+    string? Summary,
     IReadOnlyList<ReviewVerdictRow> VerdictRows,
     string BuildResult,
     string BuildResultLabel,

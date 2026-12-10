@@ -15,6 +15,23 @@
         </p>
         <span class="api-stalls__state" data-testid="api-memory-status" [attr.data-status]="m.status">{{ memoryLabel() }}</span>
       </div>
+      @if (m.churnStatus) {
+        <div class="api-stalls__memory" data-testid="api-memory-churn" [attr.data-status]="m.churnStatus">
+          <p class="api-stalls__note" data-testid="api-memory-churn-summary">
+            @if (allocationRate() !== null) {
+              Allocation <strong class="api-stalls__num">{{ mib(allocationRate() ?? 0) }} MiB/s</strong>,
+              <span class="api-stalls__num">{{ m.gen2PerMinute }}</span> gen2 collections per minute,
+              <span class="api-stalls__num">{{ m.gcPausePercent }}</span> % of the time in GC pauses
+              over the last <span class="api-stalls__num">{{ minutes(m.churnWindowSeconds ?? 0) }}</span> minutes.
+            } @else {
+              Allocation rate appears after the second reading.
+            }
+            A warning is raised when the {{ m.churnWindowMinutes }}-minute average passes
+            {{ mib(m.allocationWarningBytesPerSecond ?? 0) }} MiB/s or one gen2 collection every {{ m.gen2WarningIntervalSeconds }} s.
+          </p>
+          <span class="api-stalls__state" data-testid="api-memory-churn-status" [attr.data-status]="m.churnStatus">{{ churnLabel() }}</span>
+        </div>
+      }
       @if (caches(); as k) {
         <p class="api-stalls__note" data-testid="api-memory-caches-summary">
           Budgeted caches hold <span class="api-stalls__num">{{ mibExact(k.estimatedBytes) }}</span> of

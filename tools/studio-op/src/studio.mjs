@@ -174,7 +174,7 @@ export class StudioClient {
     if (!waiting) throw failure(method, path, answer);
     const root = this.base.href.endsWith('/') ? this.base.href : `${this.base.href}/`;
     const link = waiting.link ?? `${root}#/workspace/settings/access?approval=${encodeURIComponent(waiting.approvalId)}`;
-    this.notify?.(`Waiting for the Owner: ${waiting.operation ?? 'this request'} at confirmation level ${waiting.level ?? 'second-factor'}. `
+    this.notify?.(`Waiting for the Owner: ${options.approvalLabel ?? waiting.operation ?? 'this request'} at confirmation level ${waiting.level ?? 'second-factor'}. `
       + `Confirm at ${link}`);
     if (!this.waitForApproval) throw failure(method, path, answer);
     const decided = await this.awaitApproval(waiting.approvalId);

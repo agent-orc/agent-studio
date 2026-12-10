@@ -121,6 +121,13 @@ public static class TestEnvelope
 /// <summary>The delegated parent of a review attempt's commands. A null path means delegation is unavailable.</summary>
 public sealed record TestCommandCgroupOwner(string? ParentDirectory);
 
+/// <summary>
+/// AGT-4234: memory ceiling of one test command's cgroup (<c>memory.max</c>,
+/// <c>memory.high</c> below it, <c>memory.swap.max</c>). Null on an envelope
+/// keeps the command without a memory limit, as before.
+/// </summary>
+public sealed record TestCommandMemoryLimit(long MaxBytes, long HighBytes, long SwapMaxBytes = 0);
+
 /// <summary>Fresh per-command writable roots and Linux cgroup. No delegation is measured, not fatal.</summary>
 public sealed class TestCommandEnvelope : IDisposable
 {
@@ -128,6 +135,7 @@ public sealed class TestCommandEnvelope : IDisposable
     private readonly string? _cgroup;
     private readonly bool _ownsCgroup;
     private readonly Action<string>? _log;
+    private readonly bool _memoryEnforced;
     public Dictionary<string, string?> Environment { get; }
     private readonly double? _startLoad = LoadPerCore();
     private double? _peakLoad;
@@ -142,12 +150,14 @@ public sealed class TestCommandEnvelope : IDisposable
     /// </param>
     public TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log = null,
         string? home = null, string? temp = null, TestEnvelopeDefinition? definition = null,
-        string? reservedCgroup = null, int? processorCount = null, TestCommandCgroupOwner? cgroupOwner = null)
-        : this(declared, log, home, temp, definition, null, null, reservedCgroup, processorCount, cgroupOwner) { }
+        string? reservedCgroup = null, int? processorCount = null, TestCommandCgroupOwner? cgroupOwner = null,
+        TestCommandMemoryLimit? memory = null)
+        : this(declared, log, home, temp, definition, null, null, reservedCgroup, processorCount, cgroupOwner, memory) { }
 
     internal TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log,
         string? home, string? temp, TestEnvelopeDefinition? definition, string? mountRoot, string? selfCgroup,
-        string? reservedCgroup = null, int? processorCount = null, TestCommandCgroupOwner? cgroupOwner = null)
+        string? reservedCgroup = null, int? processorCount = null, TestCommandCgroupOwner? cgroupOwner = null,
+        TestCommandMemoryLimit? memory = null)
     {
         var cores = Math.Clamp(processorCount ?? TestEnvelope.ProcessorCount, 1, TestEnvelope.ProcessorCount);
         _log = log;
@@ -165,6 +175,8 @@ public sealed class TestCommandEnvelope : IDisposable
             ?? TryCreateWorker(log, mountRoot ?? "/sys/fs/cgroup", selfCgroup,
                 $"{(long)cores * 100000} 100000", cgroupOwner);
         _ownsCgroup = reservedCgroup is null;
+        if (_ownsCgroup && _cgroup is not null && memory is not null)
+            _memoryEnforced = TryLimitMemory(_cgroup, memory, log);
         Environment["TEST_ENVELOPE_CGROUP"] = CgroupKind;
         Environment["TEST_ENVELOPE_SHAPE"] = (definition ?? TestEnvelope.Standard).Name;
     }
@@ -200,6 +212,57 @@ public sealed class TestCommandEnvelope : IDisposable
                 { log?.Invoke("Test envelope cleanup: " + cleanup.Message); }
             return null;
         }
+    }
+
+    /// <summary>
+    /// Best effort, like the CPU ceiling: without a delegated memory controller
+    /// the command still runs in its CPU envelope and the log says the memory
+    /// limit is not enforced.
+    /// </summary>
+    private static bool TryLimitMemory(string leaf, TestCommandMemoryLimit memory, Action<string>? log)
+    {
+        try
+        {
+            var parent = Path.GetDirectoryName(leaf)!;
+            var control = Path.Combine(parent, "cgroup.subtree_control");
+            if (File.Exists(control) && !File.ReadAllText(control)
+                    .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Contains("memory", StringComparer.Ordinal))
+                File.WriteAllText(control, "+memory");
+            var max = Path.Combine(leaf, "memory.max");
+            if (!File.Exists(max)) throw new IOException("the memory controller is not delegated to this subtree");
+            var swap = Path.Combine(leaf, "memory.swap.max");
+            if (File.Exists(swap)) File.WriteAllText(swap, memory.SwapMaxBytes.ToString(CultureInfo.InvariantCulture));
+            File.WriteAllText(Path.Combine(leaf, "memory.high"), memory.HighBytes.ToString(CultureInfo.InvariantCulture));
+            File.WriteAllText(max, memory.MaxBytes.ToString(CultureInfo.InvariantCulture));
+            log?.Invoke($"Test envelope memory limit enforced: memoryMax={memory.MaxBytes} memoryHigh={memory.HighBytes} memorySwapMax={memory.SwapMaxBytes}");
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log?.Invoke("Test envelope memory limit not enforced: " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>Peak memory and kernel OOM kills of this command's cgroup; null without an enforced limit.</summary>
+    public (long? PeakBytes, long? OomKills)? MemoryUsage()
+    {
+        if (!_memoryEnforced || _cgroup is null) return null;
+        long? Read(string file, string? key = null)
+        {
+            try
+            {
+                var path = Path.Combine(_cgroup, file);
+                if (!File.Exists(path)) return null;
+                var text = key is null ? File.ReadAllText(path).Trim()
+                    : File.ReadLines(path).Select(line => line.Split(' ', 2))
+                        .FirstOrDefault(parts => parts.Length == 2 && parts[0] == key)?[1].Trim();
+                return long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        }
+        return (Read("memory.peak"), Read("memory.events", "oom_kill"));
     }
 
     [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "mkdir", SetLastError = true)]
@@ -266,6 +329,10 @@ public sealed class TestCommandEnvelope : IDisposable
     public void Dispose()
     {
         _sampler.Dispose();
+        if (MemoryUsage() is { } usage)
+            _log?.Invoke($"Test envelope memory: peak={usage.PeakBytes?.ToString(CultureInfo.InvariantCulture) ?? "unknown"} "
+                + $"oomKills={usage.OomKills?.ToString(CultureInfo.InvariantCulture) ?? "unknown"}"
+                + (usage.OomKills > 0 ? " - the kernel killed a process of this command at its memory limit" : ""));
         if (_ownsCgroup && _cgroup is not null)
         {
             try

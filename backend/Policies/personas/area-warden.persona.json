@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "area-warden",
-  "revision": "2026.11.1",
+  "revision": "2026.12.2",
+  "places": ["workspace"],
   "title": "Area warden",
   "aspect": "delivery",
   "kind": "dispatcher",
@@ -34,7 +35,6 @@
     "dispatch.exclusive.set"
   ],
   "model": {
-    "capabilityClass": "balanced",
     "thinking": "medium"
   },
   "cadence": {

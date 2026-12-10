@@ -241,19 +241,23 @@
         [isDefault]="effectiveModelChip().isDefault"
         testId="task-card-effective-model"
         levelTestId="task-card-thinking-level" />
-      <app-model-migration-badge
-        [model]="job().model" [cliType]="job().cliType ?? null" [thinkingLevel]="job().thinkingLevel ?? null"
-        [explicit]="job().modelExplicit === true"
-        [jobId]="job().id" [project]="job().projectName"
-        [watchPath]="job().watchPath"
-        [pinMode]="job().pinMode"
-        testId="task-card-model-migration" />
+      @defer (when job().modelExplicit || (job().model && job().cliType && job().thinkingLevel)) {
+        <app-model-migration-badge
+          [model]="job().model" [cliType]="job().cliType ?? null" [thinkingLevel]="job().thinkingLevel ?? null"
+          [explicit]="job().modelExplicit === true"
+          [jobId]="job().id" [project]="job().projectName"
+          [watchPath]="job().watchPath"
+          [pinMode]="job().pinMode"
+          testId="task-card-model-migration" />
+      }
       <app-run-disposition-badges [execution]="displayedExecutionLocation()" [hostNamedElsewhere]="statusNamesHost()" [state]="job().state" [olderBriefPending]="job().olderBriefDelivery?.status === 'pending'" />
       @if (integrationStatus(); as integ) {
-        <app-integration-status-badge
-          [integration]="integ"
-          [jobId]="job().id"
-          [watchPath]="job().watchPath" />
+        @defer (on immediate) {
+          <app-integration-status-badge
+            [integration]="integ"
+            [jobId]="job().id"
+            [watchPath]="job().watchPath" />
+        }
       }
       @if (externalDoneBadge(); as edb) {
         <app-status-indicator tone="success" [label]="edb.label" [cacTooltip]="edb.tooltip"
@@ -416,7 +420,9 @@
   @if (job().state === '2-ready') {
     <app-server-checkout-notice [projectName]="job().projectName" [compact]="true" />
   }
-  <app-test-evidence-status [task]="job()" />
+  @if (job().testEvidence) {
+    @defer (on immediate) { <app-test-evidence-status [task]="job()" /> }
+  }
   <div class="task-card__activity">
     Last activity: {{ relativeActivity() }}
   </div>

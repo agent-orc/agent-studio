@@ -20,6 +20,7 @@ import uuid
 
 from artifact_retry import BUILD_ARTIFACTS, build_inputs, digest, json_digest, request_journal, retry_config
 from deploy_proof import DeployError, hex_value, identifier, load_plan, private_json, require
+from remote_host import pinned_in, registry_repository
 
 ADAPTER_ROOT = Path(__file__).resolve().parent
 ADAPTER_FILES = ("host_adapter.py", "remote_host.py", "artifact_retry.py", "deploy_proof.py")
@@ -31,7 +32,7 @@ ORDER = ("drain", "task-server", "readiness", "engine", "hosts")
 STEPS = (
     "build", "snapshot", "preflight", "work_state", "host_drain", "host_status", "host_resume",
     "drain", "gate_publish", "gate_verify",
-    "server_switch", "server_health", "engine_switch", "engine_health",
+    "integration_switch_window", "server_switch", "server_health", "engine_switch", "engine_health",
     "coding_install", "coding_health", "model_probe", "review_copy",
     "review_build", "review_idle", "review_recreate", "review_verify", "runtime_catalog", "resume",
 )
@@ -141,6 +142,8 @@ def save_json(path, value):
 def command(manifest, name, role=None):
     commands = manifest["commands"]
     value = commands.get(name)
+    if name == "integration_switch_window" and value is None:
+        value = ["studio-op", "deploy", "integration-switch-window", "--until", "{switch_until}", "--json"]
     if role is not None:
         value = value.get(role) if isinstance(value, dict) else None
     if not isinstance(value, list) or not value or not all(isinstance(x, str) and x for x in value):
@@ -291,6 +294,15 @@ def validate(manifest):
     for name, role in (("server_switch", None), ("server_health", None), ("rollback", "server")):
         if "{switch_fence}" not in command(manifest, name, role):
             raise DeployError(f"{name} must pass the server switch fence")
+    if "artifactRegistry" in manifest:
+        command(manifest, "prepare_images")
+        for action, parameter in (("prepare_images", "{image_plan}"), ("review_recreate", "{previous}"),
+                                  ("review_build", "{agent_host_ref}"), ("engine_switch", "{commit}")):
+            if parameter not in command(manifest, action):
+                raise DeployError(f"{action} must pass {parameter} for internal registry delivery")
+    elif any("{adapter}" in part for role in ("api", "web", "engine")
+             for part in command(manifest, "build", role)):
+        raise DeployError("the repository image builder requires artifactRegistry, artifactBuilder and prepare_images")
     if "recovery_observation" in manifest["commands"]:
         command(manifest, "recovery_observation")
 
@@ -639,6 +651,10 @@ def build_artifacts(manifest, state, journal):
     candidate = state["operatorRequest"]["candidate"]
     for name in ("api", "web"):
         ref = candidate[name + "Image"]
+        if "artifactRegistry" in manifest:
+            repository = registry_repository(manifest, manifest["images"][name])
+            if not pinned_in(repository, ref):
+                raise DeployError(f"approve the pinned {name} image in {repository} and repeat startup preflight")
         state["artifacts"][name] = artifact(
             {"ref": ref, "commit": state["commit"], "sha256": ref.rsplit("@sha256:", 1)[1]}, state["commit"], name)
     build_values = values(state)
@@ -801,6 +817,8 @@ def run_deploy(args, manifest, state, journal, build_complete=False):
 
     policy = quiet_policy(manifest)
     rollout = worker_rollout_policy(manifest)
+    if "artifactRegistry" in manifest:
+        prepare_images(manifest, state, journal, rollout)
     work_hosts = [host for host in manifest["hosts"] if host["role"] in WORK_ROLES]
 
     def preflight():
@@ -925,6 +943,45 @@ def run_deploy(args, manifest, state, journal, build_complete=False):
     observe_recovery(manifest, state)
 
 
+def build_review(manifest, state, journal, host):
+    def build():
+        result = execute(manifest, "review_build", state, host, timeout=600)
+        require(result, "commit", state["commit"])
+        require(result, "agentHostSha256", state["artifacts"]["agent_host"]["sha256"])
+        plan = result.get("planDigest")
+        if not isinstance(plan, str) or not plan:
+            raise DeployError("review build needs a planDigest")
+        image = result.get("imageRef")
+        if not isinstance(image, str) or not re.search(r"@sha256:[0-9a-f]{64}$", image):
+            raise DeployError("review build needs an immutable imageRef")
+        state.setdefault("runnerReleases", {})[host["id"]] = {"release": result.get("releaseId"), "integrity": image}
+        state["reviewPlanDigests"][host["id"]] = plan
+        state["reviewImages"][host["id"]] = image
+    run_step(state, journal, f"review_build:{host['id']}", build)
+
+
+def prepare_images(manifest, state, journal, rollout):
+    artifacts = state["artifacts"]
+
+    def stage(host, **spec):
+        assert_window(state)
+        spec.update(commit=state["commit"], previous=state["previous"][host["id"]]["value"])
+        require(execute(manifest, "prepare_images", state, host, timeout=540,
+                        image_plan=json.dumps(spec, separators=(",", ":"))), "prepared", True)
+
+    server = host_of(manifest, "server")[0]
+    engine = host_of(manifest, "engine")[0]
+    run_step(state, journal, f"prepare_images:{server['id']}", lambda: stage(
+        server, api=artifacts["api"]["ref"], web=artifacts["web"]["ref"]))
+    run_step(state, journal, f"prepare_images:{engine['id']}", lambda: stage(engine, image=artifacts["engine"]["ref"]))
+    if not rollout:
+        for host in host_of(manifest, "review"):
+            assert_window(state)
+            build_review(manifest, state, journal, host)
+            run_step(state, journal, f"prepare_images:{host['id']}", lambda: stage(
+                host, image=state["reviewImages"][host["id"]], plan=state["reviewPlanDigests"][host["id"]]))
+
+
 def deploy_window(args, manifest, state, journal, preflight, work_state, drained):
     def resume_host(host):
         for drained_host, client in list(drained):
@@ -952,8 +1009,25 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
             return execute(manifest, name, state, host, timeout=lease, **extra)
         return execute(manifest, name, state, host, **extra)
 
+    def wait_for_integration():
+        expiry = parse_utc(state["planExpiresAtUtc"])
+        deadline = expiry - dt.timedelta(seconds=state["operatorRequest"]["healthDeadlineSeconds"])
+        while (budget := (deadline - utc()).total_seconds()) > 0:
+            result = execute(manifest, "integration_switch_window", state, timeout=min(budget, 30),
+                             switch_until=state["planExpiresAtUtc"])
+            if result.get("supported") is False:
+                return
+            require(result, "supported", True)
+            if result.get("gateBusy") is False:
+                return
+            require(result, "gateBusy", True)
+            time.sleep(max(0, min(5, (deadline - utc()).total_seconds())))
+        raise DeployError("integration did not drain before the switch deadline")
+
     if work_state is not None:
         run_step(state, journal, "drain", lambda: require(checked("drain", server), "drained", True))
+    run_step(state, journal, "integration_switch_window", wait_for_integration)
+    if work_state is not None:
         run_step(state, journal, "preflight_after_drain", preflight)
         run_step(state, journal, "work_state_after_drain", work_state)
     else:
@@ -1021,24 +1095,10 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
     for host in host_of(manifest, "review"):
         run_step(state, journal, f"review_copy:{host['id']}", lambda h=host: require(
             checked("review_copy", h), "sha256", state["artifacts"]["agent_host"]["sha256"]))
-        def build_review(h):
-            result = checked("review_build", h)
-            require(result, "commit", args.commit)
-            require(result, "agentHostSha256", state["artifacts"]["agent_host"]["sha256"])
-            digest = result.get("planDigest")
-            if not isinstance(digest, str) or not digest:
-                raise DeployError("review build needs a planDigest")
-            image_ref = result.get("imageRef")
-            if not isinstance(image_ref, str) or not re.search(r"@sha256:[0-9a-f]{64}$", image_ref):
-                raise DeployError("review build needs an immutable imageRef")
-            # The review role reports its pinned image as the runner integrity.
-            state.setdefault("runnerReleases", {})[h["id"]] = {"release": result.get("releaseId"),
-                                                               "integrity": image_ref}
-            return digest, image_ref
-        digest, image_ref = run_step(state, journal, f"review_build:{host['id']}", lambda h=host: build_review(h))
-        state["reviewPlanDigests"][host["id"]] = digest
-        state["reviewImages"][host["id"]] = image_ref
-        save_json(journal, state)
+        if "artifactRegistry" not in manifest:
+            assert_window(state)
+            build_review(manifest, state, journal, host)
+        digest, image_ref = state["reviewPlanDigests"][host["id"]], state["reviewImages"][host["id"]]
         run_step(state, journal, f"review_idle:{host['id']}",
                  lambda h=host: require(checked("review_idle", h), "idle", True))
         run_step(state, journal, f"review_recreate:{host['id']}",
@@ -1424,8 +1484,12 @@ def print_dry_run(commit, manifest):
         print(f"  build {artifact_name} (parallel)")
     for host in manifest["hosts"]:
         print(f"  snapshot {host['role']} {host['id']}")
+    if "artifactRegistry" in manifest:
+        print("  stage pinned candidate and rollback images before draining")
+        if not manifest.get("workerRollout"):
+            print("  build and stage review images through the central builder")
     if manifest.get("workerRollout"):
-        print("  verify preflight, stage gate worker and switch fenced server")
+        print("  hold speculative integration and drain its gates, verify preflight, stage gate worker and switch fenced server")
         print("  canary, admit, drain and retire each worker generation")
         print("  runtime catalog: add the new reader records by hand")
         return
@@ -1434,7 +1498,7 @@ def print_dry_run(commit, manifest):
             print(f"  host_drain {host['id']} {client}")
     policy = quiet_policy(manifest)
     print(f"  quiet_point (preflight, work_state, host_status; deadline {policy['deadlineSeconds']} s)")
-    for name in ("drain", "preflight_after_drain",
+    for name in ("drain", "integration_switch_window", "preflight_after_drain",
                  "work_state_after_drain", "gate_publish", "gate_verify",
                  "preflight_before_switch", "work_state_before_switch", "server_switch", "server_health",
                  "engine_switch", "engine_health"):
@@ -1443,7 +1507,8 @@ def print_dry_run(commit, manifest):
         for name in ("coding_install", "coding_health", "model_probe", "host_resume"):
             print(f"  {name} {host['id']}")
     for host in host_of(manifest, "review"):
-        for name in ("review_copy", "review_build", "review_idle", "review_recreate", "review_verify", "host_resume"):
+        build = () if "artifactRegistry" in manifest else ("review_build",)
+        for name in ("review_copy", *build, "review_idle", "review_recreate", "review_verify", "host_resume"):
             print(f"  {name} {host['id']}")
     print("  runtime_catalog")
     print("  resume")
@@ -1528,7 +1593,7 @@ def main():
                         print(json.dumps(state["deployRecord"]))
                     else:
                         deploy(args, manifest, journal)
-    except (DeployError, OSError, ValueError, KeyError, TypeError) as error:
+    except (DeployError, RuntimeError, OSError, ValueError, KeyError, TypeError) as error:
         print(f"deploy: {error}", file=sys.stderr)
         return 1
     return 0

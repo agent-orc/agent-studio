@@ -46,8 +46,8 @@ describe('WorkspaceManagementComponent workspace-delete gating', () => {
   let fixture: ComponentFixture<WorkspaceManagementComponent>;
   let component: WorkspaceManagementComponent;
 
-  beforeEach(() => {
-    TestBed.configureTestingModule({
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
       imports: [WorkspaceManagementComponent],
       providers: [
         provideZonelessChangeDetection(),
@@ -55,7 +55,7 @@ describe('WorkspaceManagementComponent workspace-delete gating', () => {
         provideHttpClientTesting(),
         provideRouter([]),
       ],
-    });
+    }).compileComponents();
     fixture = TestBed.createComponent(WorkspaceManagementComponent);
     component = fixture.componentInstance;
   });

@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Review;
 
@@ -453,8 +453,8 @@ public sealed class RemoteResultFinalizationService
 
     private static string? ResolveResultSha(TaskInfo task, string? sha)
     {
-        sha ??= AgentStudio.Pipeline.ReviewSubjectStore.Read(task.FolderPath)?.ResultSha;
-        return AgentStudio.Pipeline.ReviewSubjectStore.IsValidResultSha(sha) ? sha!.ToLowerInvariant() : null;
+        sha ??= AgentStudio.Review.ReviewSubjectStore.Read(task.FolderPath)?.ResultSha;
+        return AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(sha) ? sha!.ToLowerInvariant() : null;
     }
 
     internal const string PendingFileName = "result-summary-pending.json";

@@ -283,7 +283,7 @@ public sealed class ResultVersionStore
     {
         try
         {
-            var path = Path.Combine(folderPath, AgentStudio.GeneratedFiles.FileGenerationIndex.RelativePath);
+            var path = Path.Combine(folderPath, AgentStudio.Docs.FileGenerationIndex.RelativePath);
             if (File.Exists(path))
             {
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,

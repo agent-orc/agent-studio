@@ -305,7 +305,8 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
         scheduling.Receipts(InstallationModelWatch.ScopeId).Where(row => row.InstallationDuty?.Duty == duty);
 
     private PersonaOccurrenceReceipt[] ForActivation(string duty, PersonaActivationV1 activation) =>
-        Receipts(duty).Where(row => row.ActivationRevision == activation.ActivationRevision)
+        Receipts(duty).Where(row => row.ActivationRevision == activation.ActivationRevision
+            && activation.OwnsRecord(row.PersonaId, row.InstanceId))
             .OrderBy(row => row.WindowEndUtc).ToArray();
 
     private (PersonaActivationV1 Activation, string Principal)? Active(string role)

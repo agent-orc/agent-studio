@@ -20,10 +20,13 @@ const files = [
   'tools/studio-op/test/accept-policy.test.mjs',
   'tools/studio-op/test/credential.test.mjs',
   'tools/studio-op/test/working-set.test.mjs',
+  'tools/studio-op/test/routing.test.mjs',
+  'tools/studio-op/test/roles.test.mjs',
   'tools/studio-op/test/json-output.test.mjs',
   'tools/studio-op/test/queue.test.mjs',
   'tools/studio-op/test/hosts.test.mjs',
   'tools/studio-op/test/card-ops.test.mjs',
+  'tools/studio-op/test/doc.test.mjs',
   'tools/studio-op/test/goals.test.mjs',
   'tools/studio-op/test/watch-policy.test.mjs',
   'tools/studio-op/test/cli.test.mjs',
@@ -49,7 +52,7 @@ const platformSkips = process.platform === 'win32' ? {
     'socket directory choice budgets the complete UTF-8 path',
   ],
 } : {
-  'credential.test.mjs': ['refuses Windows ACLs that grant access to Users or Authenticated Users'],
+  'credential.test.mjs': ['Windows ACL inspection accepts a private file and detects extra read grants'],
 };
 
 function inputDigest() {

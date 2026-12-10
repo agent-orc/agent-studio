@@ -42,7 +42,7 @@ public record TaskInfo
     /// <summary>One-based claimable review queue position, when an attempt is waiting.</summary>
     public int? ReviewQueuePosition { get; init; }
     /// <summary>Consecutive runner infrastructure failure shown in Execution Hosts.</summary>
-    public AgentStudio.Runner.RemoteClaimFailureState? RemoteClaimFailure { get; init; }
+    public AgentStudio.Shared.RemoteClaimFailureState? RemoteClaimFailure { get; init; }
     /// <summary>Cold-storage marker when this task has an archive manifest.</summary>
     public string? ArchiveState { get; init; }
     /// <summary>
@@ -253,15 +253,15 @@ public record TaskInfo
     /// </summary>
     public PendingIntent? PendingIntent { get; init; }
     /// <summary>A remote result held for a decision because the card brief changed after claim.</summary>
-    public AgentStudio.Tasks.OlderBriefDeliveryOffer? OlderBriefDelivery { get; init; }
+    public AgentStudio.Shared.OlderBriefDeliveryOffer? OlderBriefDelivery { get; init; }
     /// <summary>AGT-4727: brief check state from <c>task.json</c>; null when the card was never checked.</summary>
-    public AgentStudio.Tasks.BriefCheckRecord? BriefCheck { get; init; }
+    public AgentStudio.Shared.BriefCheckRecord? BriefCheck { get; init; }
     /// <summary>
     /// AGT-3076: set on the detail read when a Human Review card's RunAttempt
     /// is missing from the current authority epoch, so acceptance needs an
     /// operator override. Null otherwise.
     /// </summary>
-    public AgentStudio.Tasks.AcceptanceAttemptGap? AcceptanceAttemptGap { get; init; }
+    public AgentStudio.Shared.AcceptanceAttemptGap? AcceptanceAttemptGap { get; init; }
 
     /// <summary>
     /// Snapshot of the auto-mode "stuck loop" counter for this job, populated
@@ -531,7 +531,7 @@ public record TaskInfo
 
     /// <summary>
     /// AGT-2003 — read-time projection of the runner holding this task's active
-    /// <b>run lease</b> (ADR-0060, <see cref="AgentStudio.Runner.RunLeaseService"/>).
+    /// <b>run lease</b> (ADR-0060, <c>RunLeaseService</c>).
     /// Folded on by <c>TaskEndpointHelpers.WithRuntime</c> only while the task is
     /// in <see cref="TaskStates.Progress"/> and a lease is held; null otherwise.
     /// Never persisted to <c>task.json</c>. A remote runner acquires the run
@@ -900,6 +900,8 @@ public sealed record RemoteDispatchRejection
 
     /// <summary>Rejection code of a claim that skipped the card because quota admission answered Wait or Throttle.</summary>
     public const string QuotaAdmissionCode = "quota-admission";
+
+    public const string QuotaEvidenceMissingCode = "quota-evidence-missing";
 
     /// <summary>
     /// AGT-4774: rejection code of a claim that skipped the card because its

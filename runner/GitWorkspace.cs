@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 
@@ -142,6 +143,7 @@ public sealed partial class GitWorkspace
     public string IntegrationBranchRef =>
         $"refs/heads/{ToBranchName(_preparedIntegrationBranch ?? _baseBranch)}";
     public SalvageReconciliationResult? PickupReconciliation => _pickupReconciliation;
+    internal bool ResumedRetainedWorktree { get; private set; }
     public PushProtectionCause? PushProtectionRecovery => _pushProtectionRecovery;
     public ContinuationMergePreparation? ContinuationPreparation { get; private set; }
     internal WorkContainers.WorkContainerSourceLineage ContainerSourceLineage()
@@ -255,6 +257,7 @@ public sealed partial class GitWorkspace
             _preparedIntegrationBranch = _baseBranch;
             WriteWorktreeLease(marker.BaseSha);
             File.Delete(RetainedWorktreeMarkerPath);
+            ResumedRetainedWorktree = true;
             _log($"worktree-retained-resumed path={RepoPath} localSha={head} previousAttempt={marker.RunAttemptId ?? "legacy"}");
             return true;
         }
@@ -263,6 +266,65 @@ public sealed partial class GitWorkspace
             _log($"worktree-retained-resume-rejected path={RepoPath} error={OneLine(error.Message)}");
             return false;
         }
+    }
+
+    private async Task<(string State, string? AbortCommand)?> UnfinishedOperationAsync(CancellationToken ct)
+    {
+        var gitDir = (await Git(["rev-parse", "--absolute-git-dir"], RepoPath, ct)).StdOut.Trim();
+        if (Directory.Exists(Path.Combine(gitDir, "rebase-merge"))
+            || Directory.Exists(Path.Combine(gitDir, "rebase-apply"))
+            || File.Exists(Path.Combine(gitDir, "REBASE_HEAD")))
+            return ("rebase", "rebase");
+        if (File.Exists(Path.Combine(gitDir, "CHERRY_PICK_HEAD")))
+            return ("cherry-pick", "cherry-pick");
+        if (File.Exists(Path.Combine(gitDir, "MERGE_HEAD")))
+            return ("merge", "merge");
+        if (!string.IsNullOrEmpty((await Git(["ls-files", "--unmerged"], RepoPath, ct)).StdOut))
+            return ("unmerged-index", null);
+        return null;
+    }
+
+    private async Task RecoverRetainedOperationAsync(CancellationToken ct)
+    {
+        if (await UnfinishedOperationAsync(ct) is not { } operation) return;
+        var head = (await Git(["rev-parse", "HEAD"], RepoPath, ct)).StdOut.Trim();
+        var start = ReadWorktreeLeaseSubject();
+        if (operation.AbortCommand is { } command
+            && string.Equals(head, start, StringComparison.OrdinalIgnoreCase)
+            && (await ProjectGitAsync([command, "--abort"], RepoPath, ct)).Success
+            && await UnfinishedOperationAsync(ct) is null)
+        {
+            _log($"worktree-retained-operation-aborted path={RepoPath} operation={operation.State} startSha={start}");
+            return;
+        }
+        await PreserveRetainedWorktreeAsync(operation.State, ct);
+    }
+
+    private string? ReadWorktreeLeaseSubject()
+    {
+        try
+        {
+            using var lease = JsonDocument.Parse(File.ReadAllText(WorktreeLeasePath));
+            return lease.RootElement.GetProperty("subjectSha").GetString();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    private async Task PreserveRetainedWorktreeAsync(string reason, CancellationToken ct)
+    {
+        var root = Path.Combine(ProjectCachePath, ".retained-worktrees", _safeTaskKey);
+        Directory.CreateDirectory(root);
+        var destination = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        var head = (await Git(["rev-parse", "HEAD"], RepoPath, ct)).StdOut.Trim();
+        // Keep HEAD and the index intact when the active branch is reused by
+        // the replacement. Checkout/switch would refuse an unmerged index.
+        await Git(["update-ref", "--no-deref", "HEAD", head], RepoPath, ct);
+        await Git(["worktree", "move", RepoPath, destination], SharedRepoPath, ct);
+        _log($"worktree-retained-moved-aside path={RepoPath} destination={destination} reason={reason} localSha={head}");
+        DeleteWorktreeLease();
     }
 
     private async Task<bool> TryResumePushProtectionAsync(CancellationToken ct)
@@ -328,7 +390,12 @@ public sealed partial class GitWorkspace
         return scanner.Cause;
     }
 
-    public async Task<string> PrepareAsync(CancellationToken ct)
+    public Task<string> PrepareAsync(CancellationToken ct) => PrepareAsync(ct, replaceRetained: false);
+
+    internal Task<string> ReplaceRetainedAfterPreparationFailureAsync(CancellationToken ct)
+        => PrepareAsync(ct, replaceRetained: true);
+
+    private async Task<string> PrepareAsync(CancellationToken ct, bool replaceRetained)
     {
         if (string.IsNullOrWhiteSpace(_gitRemote))
             throw MissingRepositoryUrl();
@@ -339,11 +406,18 @@ public sealed partial class GitWorkspace
         var gate = await EnterRepositoryAsync(SharedRepoPath, GitDeadlines, ct);
         try
         {
+            if (replaceRetained)
+            {
+                await PreserveRetainedWorktreeAsync("repository-preparation-failed", ct);
+                ResumedRetainedWorktree = false;
+                _startedHead = null;
+                _startedFromSalvage = false;
+            }
             var existingClone = Directory.Exists(SharedGitDirectory(SharedRepoPath));
             if (!existingClone)
             {
                 _log($"git clone origin -> {SharedRepoPath}");
-                await Git(["clone", _gitRemote, SharedRepoPath], ProjectCachePath, ct);
+                await Git(["clone", TransportUrl(_gitRemote), SharedRepoPath], ProjectCachePath, ct);
             }
             await ConfigureOriginAsync(ct);
             if (existingClone)
@@ -361,25 +435,28 @@ public sealed partial class GitWorkspace
                     await QuarantineBrokenWorktreeAsync(ct);
                 else
                 {
-                    if (!_requiresFreshContinuationPreparation && await TryResumePushProtectionAsync(ct))
+                    if (File.Exists(RetainedWorktreeMarkerPath) || File.Exists(PushProtectionMarkerPath))
                     {
-                        _log($"push-protection-recovery-ready path={RepoPath} cause={_pushProtectionRecovery!.Summary}");
-                        return _workBranch;
+                        try { await RecoverRetainedOperationAsync(ct); }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            throw new InvalidOperationException(
+                                $"{CodingPreparationFailure.DiagnosticPrefix} while inspecting or preserving the retained worktree. {ex.Message}", ex);
+                        }
                     }
-                    if (!_requiresFreshContinuationPreparation && await TryResumeRetainedWorktreeAsync(ct))
-                        return _workBranch;
-                    var retained = HasFencedGeneration
-                        ? await SecureAndRemoveAsync(
-                            "Unknown",
-                            sourceRunAttemptId: null,
-                            quarantine: true,
-                            ct)
-                        : await SecureAndRemoveAsync(
-                            "Unknown",
-                            sourceRunAttemptId: null,
-                            quarantine: false,
-                            ct);
-                    _pickupReconciliation = retained.Reconciliation;
+                    if (Directory.Exists(RepoPath))
+                    {
+                        if (!_requiresFreshContinuationPreparation && await TryResumePushProtectionAsync(ct))
+                        {
+                            _log($"push-protection-recovery-ready path={RepoPath} cause={_pushProtectionRecovery!.Summary}");
+                            return _workBranch;
+                        }
+                        if (!_requiresFreshContinuationPreparation && await TryResumeRetainedWorktreeAsync(ct))
+                            return _workBranch;
+                        var retained = await SecureAndRemoveAsync(
+                            "Unknown", sourceRunAttemptId: null, quarantine: HasFencedGeneration, ct);
+                        _pickupReconciliation = retained.Reconciliation;
+                    }
                 }
             }
             await TryGit(["worktree", "prune"], SharedRepoPath, ct);
@@ -663,6 +740,31 @@ public sealed partial class GitWorkspace
         return failure;
     }
 
+    /// <summary>
+    /// AGT-4822: the definition at the tip of this card's integration branch,
+    /// read from git objects with the target commit's own file list, so a card
+    /// checkout whose definition is invalid can be prepared with it. Null when
+    /// the target has no definition or its objects cannot be read.
+    /// </summary>
+    internal async Task<ProjectDefinitionTarget?> ReadIntegrationTargetDefinitionAsync(CancellationToken ct)
+    {
+        var trackingRef = $"refs/remotes/origin/{ToBranchName(IntegrationBranchRef)}";
+        var resolved = await ProjectGitAsync(["rev-parse", "--verify", trackingRef + "^{commit}"], RepoPath, ct);
+        if (!resolved.Success) return null;
+        var sha = resolved.StdOut.Trim();
+        var blob = await ProjectGitAsync(["show", $"{sha}:{ProjectPreparationPaths.Definition}"], RepoPath, ct);
+        if (!blob.Success || string.IsNullOrWhiteSpace(blob.StdOut)) return null;
+        var listing = await ProjectGitAsync(["ls-tree", "-r", "--name-only", "-z", sha], RepoPath, ct);
+        // A listing at the capture bound may be truncated; it cannot prove a
+        // referenced file absent, so only the definition's shape is checked.
+        const int captureLimit = 2 * 1024 * 1024;
+        Func<string, bool>? files = listing.Success && listing.StdOut.Length < captureLimit
+            ? listing.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .ToHashSet(StringComparer.Ordinal).Contains
+            : null;
+        return new ProjectDefinitionTarget(IntegrationBranchRef, sha, blob.StdOut, files);
+    }
+
     private static string ToBranchName(string value)
     {
         var branch = value.Trim();
@@ -698,7 +800,7 @@ public sealed partial class GitWorkspace
         RunnerGitDeadlines deadlines,
         CancellationToken ct)
     {
-        var expected = repositoryUrl.Trim();
+        var expected = RepositoryCredentialRouting.RepositoryUrl(repositoryUrl.Trim(), options.EnrolledRepositoryIdentity);
         if (string.IsNullOrWhiteSpace(projectId) || string.IsNullOrWhiteSpace(expected)
             || string.IsNullOrWhiteSpace(defaultBranch))
             return new(false, expected, expected, "project id and repository URL are required");
@@ -710,8 +812,9 @@ public sealed partial class GitWorkspace
         Task<ProcessResult> ProjectGit(IReadOnlyList<string> args, string directory, CancellationToken token,
             Action<Task>? onTerminationPending = null)
         {
-            var (selected, environment) = RunnerFirstRunGitCredentials.ForProjectGit(
-                options.StateDir, expected, args);
+            var (selected, environment) = options.EnrolledRepositoryIdentity
+                ? (args, null)
+                : RunnerFirstRunGitCredentials.ForProjectGit(options.StateDir, expected, args);
             var command = args[0] == "fetch"
                 ? (IReadOnlyList<string>)["-c", "fetch.writeCommitGraph=false", "-c", "maintenance.auto=false", .. selected]
                 : selected;
@@ -720,7 +823,8 @@ public sealed partial class GitWorkspace
         }
         var probes = new PendingGitProbeCleanup(projectPath, expected,
             $"refs/heads/runner/{SafeSegment(options.RunnerId)}/delivery-preflight-", deadlines,
-            (args, token, onTerminationPending) => ProjectGit(args, sharedRepoPath, token, onTerminationPending));
+            (args, token, onTerminationPending) => ProjectGit(args, sharedRepoPath, token, onTerminationPending),
+            repositoryUrl.Trim());
         PendingGitProbeCleanup.ProbeLease? pendingProbe = null;
         var deleteAttempted = false;
 
@@ -739,9 +843,9 @@ public sealed partial class GitWorkspace
                 if (!clone.Success) return Failed("clone", clone, expected, expected);
             }
 
-            var fetchSet = await ProjectGit(["remote", "set-url", "origin", expected], sharedRepoPath, ct);
+            var fetchSet = await ProjectGit(["config", "--replace-all", "remote.origin.url", expected], sharedRepoPath, ct);
             if (!fetchSet.Success) return Failed("set fetch URL", fetchSet, expected, expected);
-            var pushSet = await ProjectGit(["remote", "set-url", "--push", "origin", expected], sharedRepoPath, ct);
+            var pushSet = await ProjectGit(["config", "--replace-all", "remote.origin.pushurl", expected], sharedRepoPath, ct);
             if (!pushSet.Success) return Failed("set push URL", pushSet, expected, expected);
 
             var fetch = await ProjectGit(["config", "--get", "remote.origin.url"], sharedRepoPath, ct);
@@ -809,10 +913,9 @@ public sealed partial class GitWorkspace
         }
     }
 
-    private static ProjectDeliveryPreflightResult Failed(
+    internal static ProjectDeliveryPreflightResult Failed(
         string stage, ProcessResult result, string fetchUrl, string pushUrl) =>
-        new(false, fetchUrl, pushUrl,
-            $"{stage} failed ({result.ExitCode}): {OneLine(string.IsNullOrWhiteSpace(result.StdErr) ? result.StdOut : result.StdErr)}");
+        new(false, fetchUrl, pushUrl, GitPushProbe.FormatFailure(stage, result));
 
     private static bool SameRemote(string actual, string expected) =>
         string.Equals(actual.Trim().TrimEnd('/'), expected.Trim().TrimEnd('/'), StringComparison.Ordinal);
@@ -826,7 +929,9 @@ public sealed partial class GitWorkspace
 
         var configured = await ProcessRunner.RunAsync("git",
             ["config", "--local", "--get-all", "remote.origin.url"], cache, ct: ct);
-        if (!configured.Success || !SameRemote(configured.StdOut, origin)) return false;
+        if (!configured.Success || !SameRemote(
+            RepositoryCredentialRouting.RepositoryUrl(configured.StdOut.Trim(), options.EnrolledRepositoryIdentity),
+            RepositoryCredentialRouting.RepositoryUrl(origin, options.EnrolledRepositoryIdentity))) return false;
 
         var trackingRef = $"refs/remotes/origin/{ToBranchName(integrationRef)}";
         var local = await ProcessRunner.RunAsync("git",
@@ -836,12 +941,11 @@ public sealed partial class GitWorkspace
 
     private async Task ConfigureOriginAsync(CancellationToken ct)
     {
-        var fetchUrl = _gitRemote
-            ?? throw new InvalidOperationException("Cannot configure origin without a repository URL.");
+        var fetchUrl = TransportUrl(RegisteredRepositoryUrl());
         // Enforce the project-clone invariant at the mutation point as well as
         // in constructor resolution. A later caller or fallback change must
         // never make a project push anywhere except its registered fetch URL.
-        var pushUrl = _isProjectClone ? fetchUrl : _gitPushRemote ?? fetchUrl;
+        var pushUrl = _isProjectClone || _gitPushRemote is null ? fetchUrl : TransportUrl(_gitPushRemote);
         var source = _isProjectClone ? "project-registry" : "runner-fallback";
         // replace-all repairs clones that accumulated more than one stale fetch
         // or push URL. `remote set-url` refuses either multi-value configuration.
@@ -1766,8 +1870,8 @@ public sealed partial class GitWorkspace
         string remoteRef, string expectedHead, ResultPushCustody custody, bool immutable, CancellationToken ct)
     {
         var refspec = $"{expectedHead}:{remoteRef}";
-        IReadOnlyList<string> args = ["push", "origin", refspec];
         var pushRemote = _gitPushRemote ?? RegisteredRepositoryUrl();
+        IReadOnlyList<string> args = ["push", _options.EnrolledRepositoryIdentity ? TransportUrl(pushRemote) : "origin", refspec];
         // Store progress in worktree metadata so both durable recovery and
         // compatibility finalization can resume it without touching the checkout.
         string? checkpoint = null;
@@ -1926,7 +2030,7 @@ public sealed partial class GitWorkspace
         {
             // The registered repository still determines delivery custody. Only
             // evidence from the affected push remote can resolve its refusal.
-            var result = await ProjectGitAsync(["ls-remote", "--refs", _gitPushRemote, targetRef],
+            var result = await ProjectGitAsync(["ls-remote", "--refs", TransportUrl(_gitPushRemote), targetRef],
                 SharedRepoPath, ct);
             if (!result.Success)
             {
@@ -2021,7 +2125,7 @@ public sealed partial class GitWorkspace
     private async Task<string?> ReadRemoteRefAsync(string remote, string targetRef, CancellationToken ct)
     {
         var result = await ProjectGitAsync(
-            ["ls-remote", "--refs", remote, targetRef],
+            ["ls-remote", "--refs", TransportUrl(remote), targetRef],
             SharedRepoPath, ct);
         if (!result.Success)
             throw new RepositoryRefLookupException(
@@ -2048,7 +2152,7 @@ public sealed partial class GitWorkspace
     [GeneratedRegex(@"(?i)\b(https?://)[^\s/@'""<>]+@", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex HttpRemoteUserInfo();
 
-    private static string RedactGitOutput(string output)
+    internal static string RedactGitOutput(string output)
         => CredentialRedactor.Redact(HttpRemoteUserInfo().Replace(output, "$1[REDACTED]@"));
 
     private async Task<string?> FetchRemoteBranchHeadAsync(string branch, CancellationToken ct)
@@ -2066,7 +2170,7 @@ public sealed partial class GitWorkspace
     private async Task<bool> BranchExistsOnOrigin(string branch, CancellationToken ct)
     {
         var result = await ProjectGitAsync(
-            ["ls-remote", "--heads", RegisteredRepositoryUrl(), branch],
+            ["ls-remote", "--heads", TransportUrl(RegisteredRepositoryUrl()), branch],
             SharedRepoPath, ct);
         return result.Success && result.StdOut.Contains($"refs/heads/{branch}", StringComparison.Ordinal);
     }
@@ -2075,6 +2179,9 @@ public sealed partial class GitWorkspace
         => _gitRemote
            ?? throw new InvalidOperationException(
                "Cannot verify delivery because the project registration has no repository URL.");
+
+    private string TransportUrl(string url)
+        => RepositoryCredentialRouting.RepositoryUrl(url, _options.EnrolledRepositoryIdentity);
 
     private async Task<string?> OriginDefaultBranch(CancellationToken ct)
     {
@@ -2092,7 +2199,7 @@ public sealed partial class GitWorkspace
     {
         IReadOnlyList<string> selected = args;
         IReadOnlyDictionary<string, string?>? environment = null;
-        if (_isProjectClone && _gitRemote is not null)
+        if (_isProjectClone && _gitRemote is not null && !_options.EnrolledRepositoryIdentity)
             (selected, environment) = RunnerFirstRunGitCredentials.ForProjectGit(
                 _options.StateDir, _gitRemote, selected);
         if (args.Count > 0 && args[0] == "fetch")

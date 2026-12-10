@@ -1,0 +1,20 @@
+Anthropic federation issuer
+{
+  "issuer_url": "https://issuer.example/oidc",
+  "jwks": {
+    "type": "discovery"
+  }
+}
+
+Anthropic federation rule
+{
+  "issuer_id": "<issuer-id>",
+  "match": {
+    "subject_prefix": "spiffe://studio.example/deploy/fixture/stage",
+    "audience": "urn:fixture:federation"
+  },
+  "service_account_id": "<service-account-id>",
+  "workspace_id": "<workspace-id>",
+  "scope": "workspace:developer",
+  "token_lifetime_seconds": 600
+}

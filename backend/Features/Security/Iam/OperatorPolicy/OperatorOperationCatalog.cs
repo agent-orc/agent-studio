@@ -46,6 +46,14 @@ public static class OperatorOperationIds
     /// review content verdict and, where required, the integration.
     /// </summary>
     public const string CardAccept = "card.accept";
+    /// <summary>AGT-4746: set the route (CLI, model, thinking level, pin) of a card that is not running.</summary>
+    public const string CardRoute = "card.route";
+    /// <summary>AGT-4746: append a section to the prompt of a card that is not running.</summary>
+    public const string CardPromptAppend = "card.prompt-append";
+    /// <summary>AGT-4746: set or undo the model of review steps of one project.</summary>
+    public const string StepRouteSet = "project.step-route.set";
+    /// <summary>AGT-4746: prefer one provider for new and waiting cards, or end it.</summary>
+    public const string ProviderPreferenceSet = "routing.provider-preference";
     /// <summary>
     /// AGT-4768: create a goal, set its fields, move its state, continue an
     /// Outcome as a Guardrail, or set a Dossier's goal links. Rank, hard limit
@@ -55,6 +63,15 @@ public static class OperatorOperationIds
     public const string AttentionDismiss = "attention.dismiss";
     public const string OperatorArtifactRetry = "operator-artifact.retry";
     public const string OperatorLogAppend = "operator-log.append";
+    /// <summary>AGT-4761: create a draft Dossier in a new docs/ folder.</summary>
+    public const string DossierCreate = "dossier.create";
+    /// <summary>AGT-4761: publish a page into a Dossier.</summary>
+    public const string DossierPublish = "dossier.publish";
+    /// <summary>AGT-4761: set a Dossier's kind, area, tags, title or summary.</summary>
+    public const string DossierSet = "dossier.set";
+    /// <summary>AGT-4761: move a Dossier's status with a reason; archiving is routine, like a card archive.</summary>
+    public const string DossierMove = "dossier.move";
+    public const string DossierDecision = "dossier.decision";
     public const string ServiceRestart = "service.restart";
     public const string HostDrain = "host.drain";
     public const string HostResume = "host.resume";
@@ -88,6 +105,7 @@ public static class OperatorOperationIds
     public const string CatalogueChange = "catalogue.change";
     public const string DeployBlockerOverride = "deploy.blocker-override";
     public const string PostMergeStopLift = "post-merge.stop-lift";
+    public const string PersonaChangeRequest = "persona.change-request";
     public const string PersonaItemPublish = "persona.item.publish";
     public const string PersonaReportPublish = "persona.report.publish";
     public const string PersonaProposalDraft = "persona.proposal.draft";
@@ -187,11 +205,27 @@ public static class OperatorOperationCatalog
             "Archive a card without unintegrated delivery, with a written reason"),
         new(OperatorOperationIds.CardAccept, OperatorTier.T1, OperatorScopeKinds.Project,
             "Accept a card in Human Review whose evidence the completion check admits"),
+        new(OperatorOperationIds.CardRoute, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Set the route of a card that is not running"),
+        new(OperatorOperationIds.CardPromptAppend, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Append a section to the prompt of a card that is not running"),
+        new(OperatorOperationIds.StepRouteSet, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Set or undo the model of review steps"),
+        new(OperatorOperationIds.ProviderPreferenceSet, OperatorTier.T1, OperatorScopeKinds.Workspace,
+            "Prefer one provider for new and waiting cards, or end it"),
         new(OperatorOperationIds.GoalChange, OperatorTier.T1, OperatorScopeKinds.Project,
             "Change a goal or the goals a Dossier links"),
         new(OperatorOperationIds.AttentionDismiss, OperatorTier.T1, OperatorScopeKinds.Workspace, "Dismiss open operator attention items"),
         new(OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1, OperatorScopeKinds.Host, "Request one exact artifact retry"),
         new(OperatorOperationIds.OperatorLogAppend, OperatorTier.T1, OperatorScopeKinds.Project, "Append an operator log entry"),
+        new(OperatorOperationIds.DossierCreate, OperatorTier.T1, OperatorScopeKinds.Project, "Create a draft Dossier"),
+        new(OperatorOperationIds.DossierPublish, OperatorTier.T1, OperatorScopeKinds.Project, "Publish a Dossier page"),
+        new(OperatorOperationIds.DossierSet, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Set a Dossier's kind, area, tags, title or summary"),
+        new(OperatorOperationIds.DossierDecision, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Edit or confirm a decision in a document"),
+        new(OperatorOperationIds.DossierMove, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Move a Dossier's status with a written reason, archiving included"),
         new(OperatorOperationIds.ServiceRestart, OperatorTier.T1, OperatorScopeKinds.Host, "Restart an allowlisted service"),
         new(OperatorOperationIds.HostDrain, OperatorTier.T1, OperatorScopeKinds.Host, "Drain a host"),
         new(OperatorOperationIds.HostResume, OperatorTier.T1, OperatorScopeKinds.Host, "Resume a host"),
@@ -208,6 +242,7 @@ public static class OperatorOperationCatalog
         new(OperatorOperationIds.ProductionPromote, OperatorTier.T1, OperatorScopeKinds.Environment,
             "Promote a commit with full gate evidence"),
         new(OperatorOperationIds.RouteRequestApply, OperatorTier.T2, OperatorScopeKinds.Project, "Confirm one scoped route operation"),
+        new(OperatorOperationIds.PersonaChangeRequest, OperatorTier.T2, OperatorScopeKinds.Workspace, "Confirm a persona change"),
         new(OperatorOperationIds.RunnerCapacityTrial, OperatorTier.T2, OperatorScopeKinds.Project, "Confirm a runner capacity trial"),
         new(OperatorOperationIds.ProjectTestingSet, OperatorTier.T2, OperatorScopeKinds.Project, "Set the testing strategy"),
         new(OperatorOperationIds.SecretsChange, OperatorTier.T2, OperatorScopeKinds.Project, "Change secrets"),
@@ -270,6 +305,11 @@ public static class OperatorOperationCatalog
         new("POST", "/api/tasks/{}/unpark", OperatorOperationIds.CardRequeue),
         new("POST", "/api/tasks/{}/continue", OperatorOperationIds.CardSteer),
         new("POST", "/api/tasks/{}/attention", OperatorOperationIds.CardAttention),
+        new("PUT", "/api/tasks/{}/route", OperatorOperationIds.CardRoute),
+        new("POST", "/api/tasks/{}/prompt/append", OperatorOperationIds.CardPromptAppend),
+        new("POST", "/api/projects/{}/step-routes", OperatorOperationIds.StepRouteSet),
+        new("POST", "/api/projects/{}/step-routes/{}/undo", OperatorOperationIds.StepRouteSet),
+        new("W", "/api/model-selection/policy/provider-preference", OperatorOperationIds.ProviderPreferenceSet),
         new("POST", "/api/operator/attention/dismiss", OperatorOperationIds.AttentionDismiss),
         new("POST", "/api/projects/{}/goals", OperatorOperationIds.GoalChange),
         new("PUT", "/api/projects/{}/goals/{}", OperatorOperationIds.GoalChange),
@@ -288,6 +328,12 @@ public static class OperatorOperationCatalog
         new("POST", "/api/projects/{}/operator-admission/{}/preview", OperatorOperationIds.PersonaReportPublish),
         new("POST", "/api/operator/log", OperatorOperationIds.OperatorLogAppend),
         new("POST", "/api/operator/log/article", OperatorOperationIds.OperatorLogAppend),
+        // AGT-4761: Dossier authoring from the terminal.
+        new("POST", "/api/projects/{}/dossiers", OperatorOperationIds.DossierCreate),
+        new("PUT", "/api/projects/{}/dossiers/{}/page", OperatorOperationIds.DossierPublish),
+        new("PUT", "/api/projects/{}/dossiers/{}/fields", OperatorOperationIds.DossierSet),
+        new("POST", "/api/projects/{}/dossiers/{}/decisions", OperatorOperationIds.DossierDecision),
+        new("POST", "/api/projects/{}/dossiers/{}/move", OperatorOperationIds.DossierMove),
         new("POST", "/api/hosts/{}/certificates", OperatorOperationIds.HostCertificateIssue),
         new("POST", "/api/hosts/{}/certificates/{}/revoke", OperatorOperationIds.HostCertificateRevoke),
         new("POST", "/api/hosts/{}/inspect", OperatorOperationIds.HostInspect),
@@ -313,6 +359,7 @@ public static class OperatorOperationCatalog
             OperatorRouteRefinement.GateEvidence),
         new("POST", "/api/projects/{}/deploy/releases/{}/deployments", OperatorOperationIds.StageDeploy,
             OperatorRouteRefinement.ReleaseDeployment),
+        new("POST", "/api/workspaces/{}/personas/{}/change-requests", OperatorOperationIds.PersonaChangeRequest),
         new("POST", "/api/workspaces/{}/personas/{}/operations/{}", OperatorOperationIds.PersonaItemPublish,
             OperatorRouteRefinement.PersonaOperation),
 

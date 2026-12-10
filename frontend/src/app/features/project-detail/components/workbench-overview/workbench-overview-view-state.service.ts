@@ -1,6 +1,7 @@
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import type { WorkbenchOverviewItem } from '../../../../models/project-docs.model';
-import { routeSegmentOf, withRouteSegment } from '../../../../services/url-hash.util';
+import { replaceStudioRouteQuery } from '../../../studio-shell/services/studio-route';
+import { overviewRouteQuery } from '../../state/document-overview-route';
 import { NowTickService } from '../../../../services/now-tick.service';
 
 export type WorkbenchSortKey =
@@ -15,6 +16,12 @@ export type WorkbenchSortKey =
 export type WorkbenchSortDirection = 'asc' | 'desc';
 export type WorkbenchReviewFilter = 'all' | 'never-reviewed' | 'older-30' | 'current' | 'partially-superseded' | 'superseded' | 'historical';
 export type WorkbenchCreatedFilter = 'all' | '24h' | '7d' | '30d';
+/** `all`, a kind id from the server's map, or `none` for documents without a kind. */
+export type WorkbenchKindFilter = string;
+export interface WorkbenchKindOption {
+  value: string;
+  label: string;
+}
 
 export interface WorkbenchOverviewViewState {
   query: string;
@@ -22,6 +29,7 @@ export interface WorkbenchOverviewViewState {
   direction: WorkbenchSortDirection;
   reviewFilter: WorkbenchReviewFilter;
   createdFilter: WorkbenchCreatedFilter;
+  kindFilter: WorkbenchKindFilter;
 }
 
 export const WORKBENCH_SORT_OPTIONS: readonly {
@@ -44,6 +52,7 @@ const DEFAULT_STATE: WorkbenchOverviewViewState = {
   direction: 'desc',
   reviewFilter: 'all',
   createdFilter: 'all',
+  kindFilter: 'all',
 };
 const DEFAULT_DIRECTIONS: Record<Exclude<WorkbenchSortKey, 'default'>, WorkbenchSortDirection> = {
   status: 'asc',
@@ -67,6 +76,7 @@ export class WorkbenchOverviewViewStateService {
   readonly direction = signal<WorkbenchSortDirection>('desc');
   readonly reviewFilter = signal<WorkbenchReviewFilter>('all');
   readonly createdFilter = signal<WorkbenchCreatedFilter>('all');
+  readonly kindFilter = signal<WorkbenchKindFilter>('all');
 
   constructor() {
     const onHashChange = () => this.hydrate();
@@ -91,6 +101,11 @@ export class WorkbenchOverviewViewStateService {
 
   setCreatedFilter(value: WorkbenchCreatedFilter): void {
     this.createdFilter.set(value);
+    this.commit();
+  }
+
+  setKindFilter(value: WorkbenchKindFilter): void {
+    this.kindFilter.set(value);
     this.commit();
   }
 
@@ -122,7 +137,7 @@ export class WorkbenchOverviewViewStateService {
 
   hasActiveState(): boolean {
     return this.query().trim().length > 0 || this.sortKey() !== 'default'
-      || this.reviewFilter() !== 'all' || this.createdFilter() !== 'all';
+      || this.reviewFilter() !== 'all' || this.createdFilter() !== 'all' || this.kindFilter() !== 'all';
   }
 
   filter(items: readonly WorkbenchOverviewItem[], statusLabel: (item: WorkbenchOverviewItem) => string): WorkbenchOverviewItem[] {
@@ -135,6 +150,8 @@ export class WorkbenchOverviewViewStateService {
         || reviewFilter === 'older-30' && Boolean(review && Date.parse(review.reviewedAt) < this.now() - 30 * 86_400_000)
         || review?.verdict === reviewFilter;
       if (!matchesReview) return false;
+      const kindFilter = this.kindFilter();
+      if (kindFilter !== 'all' && (item.workbench.kind ?? 'none') !== kindFilter) return false;
       const createdFilter = this.createdFilter();
       if (createdFilter !== 'all') {
         const created = Date.parse(item.workbench.createdAtUtc ?? '');
@@ -148,6 +165,8 @@ export class WorkbenchOverviewViewStateService {
       item.projectName,
       item.workbench.status,
       statusLabel(item),
+      item.workbench.kindLabel ?? '',
+      item.workbench.ownerTitle ?? '',
       review?.verdict ?? 'never reviewed',
     ].some(value => value.toLocaleLowerCase().includes(query));
     });
@@ -209,7 +228,7 @@ export class WorkbenchOverviewViewStateService {
   }
 
   private currentState(): WorkbenchOverviewViewState {
-    return { query: this.query(), sortKey: this.sortKey(), direction: this.direction(), reviewFilter: this.reviewFilter(), createdFilter: this.createdFilter() };
+    return { query: this.query(), sortKey: this.sortKey(), direction: this.direction(), reviewFilter: this.reviewFilter(), createdFilter: this.createdFilter(), kindFilter: this.kindFilter() };
   }
 
   private apply(state: WorkbenchOverviewViewState): void {
@@ -218,6 +237,7 @@ export class WorkbenchOverviewViewStateService {
     this.direction.set(state.direction);
     this.reviewFilter.set(state.reviewFilter);
     this.createdFilter.set(state.createdFilter);
+    this.kindFilter.set(state.kindFilter);
   }
 
   private readStoredState(): WorkbenchOverviewViewState | null {
@@ -246,39 +266,23 @@ export class WorkbenchOverviewViewStateService {
   }
 
   private writeRouteState(state: WorkbenchOverviewViewState): void {
-    if (!globalThis.location || !globalThis.history) return;
-    const route = routeSegmentOf(globalThis.location.hash);
-    if (!route || !route.split('?', 1)[0].endsWith('/workbenches')) return;
+    if (!overviewRouteQuery()) return;
     const query = new URLSearchParams();
     if (state.query.trim()) query.set('q', state.query.trim());
     if (state.reviewFilter !== 'all') query.set('review', state.reviewFilter);
     if (state.createdFilter !== 'all') query.set('created', state.createdFilter);
+    if (state.kindFilter !== 'all') query.set('kind', state.kindFilter);
     if (state.sortKey !== 'default') {
       query.set('sort', state.sortKey);
       query.set('dir', state.direction);
     }
-    const path = route.split('?', 1)[0];
-    const packed = query.toString();
-    const target = withRouteSegment(
-      globalThis.location.hash,
-      packed ? `${path}?dossier=${encodeURIComponent(packed)}` : path,
-    );
-    if (target === globalThis.location.hash) return;
-    globalThis.history.replaceState(
-      null,
-      '',
-      globalThis.location.pathname + globalThis.location.search + target,
-    );
+    replaceStudioRouteQuery({ dossier: query.toString() || null });
   }
 }
 
 function readRouteState(hash: string): { present: boolean; state: WorkbenchOverviewViewState } | null {
-  const route = routeSegmentOf(hash);
-  if (!route) return null;
-  const queryIndex = route.indexOf('?');
-  const path = queryIndex >= 0 ? route.slice(0, queryIndex) : route;
-  if (!path.endsWith('/workbenches')) return null;
-  const query = new URLSearchParams(queryIndex >= 0 ? route.slice(queryIndex + 1) : '');
+  const query = overviewRouteQuery(hash);
+  if (!query) return null;
   const packed = query.get('dossier');
   const view = new URLSearchParams(packed ?? '');
   const present = packed !== null;
@@ -288,7 +292,8 @@ function readRouteState(hash: string): { present: boolean; state: WorkbenchOverv
     : sortKey === 'default' ? 'desc' : DEFAULT_DIRECTIONS[sortKey];
   const reviewFilter = isReviewFilter(view.get('review')) ? view.get('review') as WorkbenchReviewFilter : 'all';
   const createdFilter = isCreatedFilter(view.get('created')) ? view.get('created') as WorkbenchCreatedFilter : 'all';
-  return { present, state: { query: view.get('q') ?? '', sortKey, direction, reviewFilter, createdFilter } };
+  const kindFilter = isKindFilter(view.get('kind')) ? view.get('kind')! : 'all';
+  return { present, state: { query: view.get('q') ?? '', sortKey, direction, reviewFilter, createdFilter, kindFilter } };
 }
 
 function validatedState(value: unknown): WorkbenchOverviewViewState | null {
@@ -297,7 +302,12 @@ function validatedState(value: unknown): WorkbenchOverviewViewState | null {
   if (typeof candidate.query !== 'string' || !isSortKey(candidate.sortKey) || !isDirection(candidate.direction)) return null;
   return { query: candidate.query, sortKey: candidate.sortKey, direction: candidate.direction,
     reviewFilter: isReviewFilter(candidate.reviewFilter) ? candidate.reviewFilter : 'all',
-    createdFilter: isCreatedFilter(candidate.createdFilter) ? candidate.createdFilter : 'all' };
+    createdFilter: isCreatedFilter(candidate.createdFilter) ? candidate.createdFilter : 'all',
+    kindFilter: isKindFilter(candidate.kindFilter) ? candidate.kindFilter : 'all' };
+}
+
+function isKindFilter(value: unknown): value is WorkbenchKindFilter {
+  return typeof value === 'string' && /^[a-z][a-z-]{0,39}$/.test(value);
 }
 
 function isCreatedFilter(value: unknown): value is WorkbenchCreatedFilter {

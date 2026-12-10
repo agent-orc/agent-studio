@@ -23,8 +23,7 @@ public sealed class DispatchRecutDrafting(PersonaSchedulingService scheduling, P
         var input = JsonSerializer.Serialize(stubs);
         // Do not truncate a finding or make a partial model cut. Large waves use the complete stub.
         if (input.Length > 12_000 || !scheduling.ReserveRecut(receipt.Workspace, key, receipt.Project,
-            time.GetUtcNow().UtcDateTime, activations.List(receipt.Workspace).Personas.Select(p => p.Activation)
-                .OfType<PersonaActivationV1>().ToArray(), envelope)) return stubs;
+            time.GetUtcNow().UtcDateTime, activations.Instances(receipt.Workspace), envelope, receipt.PersonaId ?? "packer")) return stubs;
         try
         {
             var model = configuration["Dispatch:RecutModel"] ?? ModelFamilyResolver.Resolve(ModelFamilies.ClaudeHaiku);
@@ -35,7 +34,7 @@ public sealed class DispatchRecutDrafting(PersonaSchedulingService scheduling, P
                 + "Keep the entire answer below 2000 tokens.\n" + input;
             var result = await models.Require("claude").RunAsync(new("claude", model, prompt)
             {
-                Source = "persona:packer", Project = receipt.Project, RecordUsage = false,
+                Source = "persona:" + (receipt.PersonaId ?? "packer"), Project = receipt.Project, RecordUsage = false,
                 Timeout = TimeSpan.FromSeconds(90), ExtraArgs = ["--tools", ""],
             }, ct);
             var usage = result.Usage;

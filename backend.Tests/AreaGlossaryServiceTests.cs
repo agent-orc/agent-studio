@@ -1,4 +1,4 @@
-using AgentStudio.Areas;
+using AgentStudio.Tags;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;

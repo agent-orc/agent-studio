@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "improvement-scout",
-  "revision": "2026.11.1",
+  "revision": "2026.12.2",
+  "places": ["workspace"],
   "title": "Improvement scout",
   "aspect": "improvement",
   "kind": "persona",
@@ -18,7 +19,7 @@
     "signalThreshold": 40
   },
   "operations": ["observe", "persona.item.publish", "persona.report.publish", "persona.proposal.draft", "persona.decision.request"],
-  "model": {"capabilityClass": "balanced", "thinking": "high"},
+  "model": {"thinking": "high"},
   "cadence": {"report": "P1D", "dueAtLocal": "07:30", "window": "P14D", "investigation": "P7D", "review": "P90D"},
   "triggers": ["watcher.material-case", "batch.red", "quota.warning", "credential.expiring"],
   "budget": {"tokensPerWeek": 110000, "sessionsPerWeek": 9, "investigationsPerWeek": 1, "proposalsPerWeek": 5, "draftCardsPerWeek": 2, "minutesPerSession": 15},

@@ -15,7 +15,8 @@ public sealed record OperationalStallSnapshot(
     IReadOnlyList<LegacyModelHostFact>? LegacyModelHosts = null,
     FleetClaimStallFact? FleetClaims = null,
     IReadOnlyList<ProjectPreflightStallFact>? ProjectPreflights = null,
-    IReadOnlyList<Runner.ReviewPlanReaderHoldSummary>? ReviewPlanReaderHolds = null);
+    IReadOnlyList<Runner.ReviewPlanReaderHoldSummary>? ReviewPlanReaderHolds = null,
+    IReadOnlyList<ProjectPreflightOutage>? ProjectPreflightOutages = null);
 
 public sealed record ProjectPreflightStallFact(string Host, string Project, string ProjectId,
     string Error, DateTime SinceUtc);
@@ -77,6 +78,18 @@ public static class OperationalStallDetector
                 0, "Repair the reported git error and verify the next project preflight passes.",
                 $"host={preflight.Host}; project={preflight.Project}; gitError={preflight.Error}",
                 project: preflight.Project);
+        }
+        foreach (var outage in facts.ProjectPreflightOutages ?? [])
+        {
+            if (nowUtc - outage.SinceUtc < TimeSpan.FromMinutes(15)) continue;
+            var hosts = string.Join(", ", outage.Hosts);
+            AddScoped(ProjectPreflightOutage.Kind, $"project:{outage.ProjectId}", "critical", outage.SinceUtc,
+                $"Delivery preflight is failing on every eligible host for {outage.Project} ({hosts}). "
+                + $"First failure at {outage.FirstFailureUtc:u}. {outage.Error}",
+                outage.ReadyCards.Count, "Inspect the Git rejection and verify that project preflight passes.",
+                null, [("hosts", hosts), ("firstFailureUtc", outage.FirstFailureUtc.ToString("O")),
+                    ("gitError", outage.Error)],
+                project: outage.Project, cards: outage.ReadyCards, repairOwned: true);
         }
         foreach (var heartbeat in facts.Heartbeats ?? [])
         {

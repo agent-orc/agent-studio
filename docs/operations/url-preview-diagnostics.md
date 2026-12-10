@@ -61,3 +61,11 @@ temporary validation process when the test completes. Preview can apply a safe
 matching detected rule directly from a setup failure. Otherwise, save the
 reviewed rule in Settings, return to the open Preview, and choose **Retry**. A
 full application reload is not required.
+
+## Embedded navigation
+
+- Report each embedded route change with
+  `window.parent.postMessage({ source: 'url-preview-embed', type: 'navigation', url: location.href }, '*')`.
+  Studio checks the mounted iframe and matching origin before updating the
+  preview address bar. The message does not change the stored project URL.
+  See the [Studio receiver](../../frontend/src/app/features/project-detail/services/project-url-embed-navigation.controller.ts).

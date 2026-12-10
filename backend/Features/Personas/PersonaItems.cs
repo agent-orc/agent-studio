@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentStudio.Watcher;
 
 namespace AgentStudio.Personas;
@@ -44,6 +45,8 @@ public sealed record PersonaItemV1(string Id, string PersonaId, string RoleId, s
     string? DraftTitle = null, string? DraftPrompt = null, string? Area = null,
     DateTime? DeferredUntilUtc = null, string? PromotedTaskKey = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? InstanceId { get; init; }
     public string? Summary { get; init; }
     public int ActivationRevision { get; init; }
     public DateTime? FirstPublishedAtUtc { get; init; }
@@ -136,13 +139,14 @@ public sealed class PersonaItemStore
         PersonaGroundsV1? grounds = null, bool replaySafe = false)
     {
         var fingerprint = PersonaFingerprint.Compute(draft, grounds);
+        var instanceId = PersonaActivationStore.InstanceKey(workspaceId, personaId);
         lock (_gate)
         {
             var items = Load(workspaceId).ToList();
             var confidence = PersonaImportanceService.CapConfidence(draft.Confidence, draft.Evidence);
             if (replaySafe)
             {
-                foreach (var delivered in items.Where(i => i.PersonaId == personaId && i.Fingerprint == fingerprint))
+                foreach (var delivered in items.Where(i => i.InstanceId == instanceId && i.Fingerprint == fingerprint))
                 {
                     var change = delivered.History.FirstOrDefault(c => c.OccurrenceKey == occurrenceKey &&
                         (c.AtUtc == now || roleId == FleetOperatorPolicy.RoleId));
@@ -159,7 +163,7 @@ public sealed class PersonaItemStore
                     };
                 }
             }
-            var priorIndex = items.FindIndex(i => i.PersonaId == personaId && i.Fingerprint == fingerprint
+            var priorIndex = items.FindIndex(i => i.InstanceId == instanceId && i.Fingerprint == fingerprint
                 && PersonaItemStates.IsDecidable(i.State));
             var score = PersonaImportanceService.Score(draft.Impact, draft.Urgency, confidence, floor);
             PersonaItemV1 item;
@@ -185,6 +189,7 @@ public sealed class PersonaItemStore
                     draft.DossierKey, draft.DossierSection, draft.DraftTitle, draft.DraftPrompt,
                     draft.Area)
                 {
+                    InstanceId = instanceId,
                     ActivationRevision = grounds?.ActivationRevision ?? 0,
                     FirstPublishedAtUtc = now,
                     Summary = draft.Summary,
@@ -352,7 +357,10 @@ public sealed class PersonaItemStore
         var path = PathFor(workspaceId);
         state = path is not null && File.Exists(path)
             ? JsonSerializer.Deserialize<List<PersonaItemV1>>(File.ReadAllText(path), Json) ?? [] : [];
-        return _states[workspaceId] = state;
+        return _states[workspaceId] = state.Select(item => item.InstanceId is not null ? item : item with
+        {
+            InstanceId = PersonaActivationStore.InstanceKey(workspaceId, item.PersonaId),
+        }).ToList();
     }
 
     private void Save(string workspaceId, List<PersonaItemV1> items)
@@ -367,7 +375,7 @@ public sealed class PersonaItemStore
     private string? PathFor(string id)
     {
         if (_root is null) return null;
-        if (!PersonaDescriptorValidator.Slug().IsMatch(id)) throw new ArgumentException("Invalid workspace id.");
+        if (!PersonaSlug.Pattern().IsMatch(id)) throw new ArgumentException("Invalid workspace id.");
         return Path.Combine(_root, id + ".json");
     }
 }

@@ -1,7 +1,7 @@
 # Brief check before Ready
 
-When a card enters Ready, one model call reads its summary and brief and
-checks them against the checklist of the
+On an eligible entry into Ready, one model call reads the card's summary and
+brief and checks them against the checklist of the
 [card-writing guide](card-writing-guide.md) (AGT-4727, owner decision of
 6 December 2026). A card that passes runs as before. A card with findings goes
 back to Preparation with the findings on the card. A check that fails or takes
@@ -10,34 +10,57 @@ longer than five minutes lets the card run and records
 
 ## Trigger
 
-Every lane writer that puts a card into `2-ready` records the entry under the
-lane lock, before a claimer can see the card:
+The lane writers apply the entry hook under the lane lock, before a claimer
+can see the card in `2-ready`.
 
 - `TaskStateMachine.MoveJob` (operator moves, returns from other lanes, runner
   requeues) and `MoveFolderToState` (restore from failed pickup);
 - `TaskMutationService.CreateJob` with `targetState: "2-ready"`, which writes
   the pending record into the first `task.json`.
 
-The entry hook (`BriefCheckEntry`) writes a `pending` record only when all of
-these hold:
+The entry hook (`BriefCheckEntry`) applies while the worker
+`BriefCheckService` runs on a host with `BriefCheck:Enabled` enabled (default
+`true`) and the project has `briefCheck.enabled` enabled (default `true`).
+Cards marked `skipped` or created from a platform template listed in
+`CardBrief.SystemCreationSources` are exempt. Studio-generated integration
+repair cards are also exempt because their creation source starts with
+`integration-conflict-repair:`, followed by the conflict hash.
 
-- the worker `BriefCheckService` runs on this host and the configuration key
-  `BriefCheck:Enabled` is not `false` (default `true`);
-- the project setting `briefCheck.enabled` is not `false`;
-- the card does not come from a platform system template: its
-  `creationSource` is not one of `CardBrief.SystemCreationSources` (the
-  creators listed under "System card builder" in the guide contract);
-- the card is not skipped.
+It writes a `pending` record in two cases.
 
-The record keeps the SHA-256 hash of the trimmed summary and the brief. An
-entry with an unchanged hash makes no new call: after `pass`, `unavailable` or
-`released` the card stays claimable; after `findings` the card returns to
-Preparation again.
+1. The card has no earlier verdict and has never been claimed. This includes
+   cards created directly in Ready. Existing claim history also covers cards
+   that ran before brief checks were enabled.
+2. The current summary or brief differs from the stored verdict hash, and a
+   person or operator agent moves the card from `0-backlog` or
+   `1-preparation` to Ready. This includes an authorized
+   `POST /api/tasks/{key}/move` with an operator API token, as used by
+   `studio-op move`. The promotion keeps the token's service-account actor
+   and records the lane-change cause `promoted`. The hook uses the hash change
+   and move attribution to identify an edited brief.
+
+The following lane-change causes bypass both cases.
+
+- `integration-recovery`
+- `quality-loop` and `gate-failure`, including review finding rounds
+- `claim-environment-retry`
+- `runner-requeue`
+- `lease-recovery`
+- `review-infrastructure`
+- `acceptance-integration-failed`
+
+An operator continue round on a previously claimed card also enters Ready
+without a fresh check. An unchanged hash makes no new model call. Open
+findings on a card manually promoted without edits still route it to
+Preparation. If a changed card with open findings enters Ready from Backlog
+or Preparation and its actor is ineligible for a recheck, the Ready entry
+records `details.causeDetail: brief-check-recheck-ineligible-actor` unless the
+move already has a detail or its cause bypasses the check.
 
 ## Record
 
-`task.json` carries the state as `briefCheck`. Records written before this
-change have no field and load unchanged; such a card is never held.
+`task.json` carries the state as `briefCheck`. Cards without the field load
+unchanged and stay claimable until an eligible entry records a check.
 
 | Field | Meaning |
 |---|---|

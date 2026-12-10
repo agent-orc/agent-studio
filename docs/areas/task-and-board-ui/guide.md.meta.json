@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-taskboard.local/schemas/wiki-document-companion.schema.json",
+  "schemaVersion": "wiki-document-companion/v1",
+  "title": "Task and board UI guide",
+  "kind": "guide",
+  "owner": "queue-keeper",
+  "contributors": [
+    "design-lead"
+  ],
+  "source": {
+    "path": "docs/areas/task-and-board-ui/guide.md",
+    "type": "markdown",
+    "fingerprint": {
+      "algorithm": "sha256",
+      "hash": "ee9770c936709dfd53df9f31ff97dfe09f6cd7803e6a96684745e78cb6bd41b8",
+      "sizeBytes": 11422,
+      "lineCount": 146,
+      "capturedAt": "2026-12-08T18:05:54.0000000Z"
+    }
+  }
+}

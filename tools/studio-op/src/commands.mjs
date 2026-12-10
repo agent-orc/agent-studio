@@ -1,5 +1,6 @@
 import { submitBatch } from './batches.mjs';
 import fs from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { evaluateAcceptance } from './accept-policy.mjs';
 import { positiveInteger, required, usage } from './args.mjs';
 import { credentialStatus, describeToken, inspectCredential, isTokenShaped } from './credential.mjs';
@@ -94,9 +95,10 @@ function cardPath(card, rest = '') {
  * renews the card's attention lease and sends the revision it returned, so a
  * stale write is refused with 412 and an Owner action always wins.
  */
-export async function cardWrite(ctx, card, project, method, rest, body) {
+export async function cardWrite(ctx, card, project, method, rest, body, beforeWrite) {
   const query = { project };
   const attention = await ctx.client.request('POST', cardPath(card, '/attention'), { query });
+  await beforeWrite?.();
   return ctx.client.request(method, cardPath(card, rest), { query, body, headers: { 'If-Match': attention.revision } });
 }
 
@@ -108,20 +110,33 @@ const WARMING_DELAY_MS = 500;
  * `task-index-warming` without the card; that answer is never judged, the
  * read is repeated for a bounded time instead.
  */
-export async function readCard(ctx, card, project) {
+export async function readCard(ctx, card, project, { signal } = {}) {
   for (let attempt = 0; ; attempt++) {
-    const answer = await ctx.client.send('GET', cardPath(card), { query: { project } });
+    const answer = await ctx.client.send('GET', cardPath(card), { query: { project }, signal });
     if (answer.status === 202 && answer.body?.reason === 'task-index-warming') {
       if (attempt >= WARMING_RETRIES)
         throw new OperationError('task-index-warming', `Studio is still indexing cards; ${card} could not be read yet.`,
           { exitCode: EXIT.CONFLICT });
-      await new Promise(resolve => setTimeout(resolve, WARMING_DELAY_MS));
+      await delay(WARMING_DELAY_MS, undefined, { signal });
       continue;
     }
     // The detail route wraps the card as `info` beside its prompt and history.
     if (answer.status >= 200 && answer.status < 300) return answer.body?.info ?? answer.body;
     throw failure('GET', cardPath(card), answer);
   }
+}
+
+/**
+ * The stable key of a card the create route just made. Studio answers
+ * `taskKey` beside the folder id; an older Studio answers `{id, routing}`
+ * only, so the key is read from the card detail by that id.
+ */
+export async function createdKey(ctx, answer, project) {
+  const key = answer?.taskKey ?? answer?.key;
+  if (key) return key;
+  if (!answer?.id) return null;
+  const card = await readCard(ctx, answer.id, project);
+  return card?.key ?? card?.taskKey ?? null;
 }
 
 export async function watchPathFor(ctx, project) {
@@ -429,11 +444,13 @@ export const COMMANDS = {
   },
 
   capacity: {
-    summary: 'Quota per CLI, active fallbacks, cards waiting on quota and routing pins.',
+    summary: 'Claim holds, quota per CLI, active fallbacks, cards waiting on quota and routing pins.',
     spec: {},
     async run(ctx) {
       const capacity = await ctx.client.request('GET', '/api/operator/capacity');
       return { data: capacity, text: lines(
+        (capacity.pressure?.hosts ?? []).filter(host => host.claimHold).map(({ executorId, claimHold }) =>
+          `claim hold ${executorId} ${claimHold.code} since ${claimHold.since ?? claimHold.observedAt}: ${claimHold.reason}`),
         (capacity.quota ?? []).map(item =>
           `quota ${item.cliType}: ${item.exhausted ? 'EXHAUSTED' : 'available'}${item.fresh ? '' : ' (cached, not fresh)'}`),
         (capacity.activeFallbacks ?? []).map(item =>
@@ -517,20 +534,6 @@ export const COMMANDS = {
     },
   },
 
-  'routing set-step': {
-    summary: 'Preview a scoped route change for one future review step; routing apply runs it.',
-    spec: { step: 'string', cli: 'string', model: 'string', thinking: 'string', pinMode: 'string',
-      pipelineType: 'string', project: 'string', host: 'string' },
-    async run(ctx, positionals, options) {
-      if (positionals.length) throw usage('unexpected-argument', 'routing set-step takes options only.');
-      return previewRoute(ctx, required(options, 'project'), {
-        kind: 'review-step', target: required(options, 'step'), pipelineType: options.pipelineType ?? 'task',
-        cli: required(options, 'cli'), model: options.model, thinking: options.thinking,
-        pin: options.pinMode ?? 'preference', host: required(options, 'host'),
-      });
-    },
-  },
-
   'routing receipt': {
     summary: 'Read a scoped route request and its review usage receipt.',
     spec: { project: 'string', attempt: 'string' },
@@ -608,6 +611,23 @@ export const COMMANDS = {
       if (answer.status < 200 || answer.status >= 300)
         throw failure('GET', `/api/operator/preflight/${operation}`, answer);
       return { data: answer.body, text: `Preflight ${operation}: clear (checked ${answer.body?.checkedAtUtc ?? 'now'}). Read it again right before acting.` };
+    },
+  },
+
+  'deploy integration-switch-window': {
+    summary: 'Hold speculative integration admission through a coordinator switch and report active integration.',
+    spec: { until: 'string' },
+    async run(ctx, _positionals, options) {
+      const untilUtc = required(options, 'until', 'until');
+      if (!Number.isFinite(Date.parse(untilUtc))) throw usage('invalid-switch-window', 'Provide a UTC timestamp for --until.');
+      const path = '/api/operator/deploy/integration-switch-window';
+      const answer = await ctx.client.send('POST', path, { body: { untilUtc } });
+      if (answer.status === 404)
+        return { data: { supported: false }, text: 'This coordinator uses the existing deploy preflight.' };
+      if (answer.status < 200 || answer.status >= 300 || typeof answer.body?.gateBusy !== 'boolean')
+        throw failure('POST', path, answer);
+      return { data: { supported: true, gateBusy: answer.body.gateBusy },
+        text: answer.body.gateBusy ? 'Waiting for integration to settle.' : 'Integration has settled.' };
     },
   },
 

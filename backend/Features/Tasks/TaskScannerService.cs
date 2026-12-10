@@ -1433,7 +1433,7 @@ public class TaskScannerService : ITaskScanner
             return ConceptPromotionPlanRead.Refused(ConceptPromotionRefusals.NoConceptCard,
                 $"{label} is not a concept card. Only a concept card's reviewed Dossier proposes implementation cards.");
 
-        var publication = AgentStudio.Pipeline.ConceptWorkbenchStore.Read(info.FolderPath);
+        var publication = AgentStudio.Concept.ConceptWorkbenchStore.Read(info.FolderPath);
         if (publication == null || string.IsNullOrWhiteSpace(publication.RepoRelativeDirectory))
             return ConceptPromotionPlanRead.Refused(ConceptPromotionRefusals.NoReview,
                 $"Concept card {label} has not delivered a reviewed Dossier yet. Run the concept card; its delivery runs the concept review.");
@@ -1449,14 +1449,14 @@ public class TaskScannerService : ITaskScanner
                 publication.RepoRelativeDirectory);
 
         var documentRoot = repositoryRoot;
-        var review = AgentStudio.Pipeline.ConceptWorkbenchContract.ReviewDirectory(
+        var review = AgentStudio.Concept.ConceptWorkbenchContract.ReviewDirectory(
             documentRoot, publication.RepoRelativeDirectory, info.Key ?? info.Id,
             allowAccepted: true);
-        var placedCopy = AgentStudio.Pipeline.ConceptWorkbenchStore.SnapshotRoot(info.FolderPath);
+        var placedCopy = AgentStudio.Concept.ConceptWorkbenchStore.SnapshotRoot(info.FolderPath);
         if (!review.IsComplete && Directory.Exists(placedCopy))
         {
             documentRoot = placedCopy;
-            review = AgentStudio.Pipeline.ConceptWorkbenchContract.ReviewDirectory(
+            review = AgentStudio.Concept.ConceptWorkbenchContract.ReviewDirectory(
                 documentRoot, publication.RepoRelativeDirectory, info.Key ?? info.Id,
                 allowAccepted: true);
         }
@@ -1471,7 +1471,7 @@ public class TaskScannerService : ITaskScanner
             {
                 RepoRelativePath = publication.RepoRelativeEntrypoint,
                 Title = review.Descriptor.Title,
-                Decisions = AgentStudio.Pipeline.ConceptDecisionAssumptions.Read(
+                Decisions = AgentStudio.Concept.ConceptDecisionAssumptions.Read(
                     Path.Combine(documentRoot, publication.RepoRelativeDirectory, "index.html"),
                     Path.Combine(documentRoot, publication.RepoRelativeDirectory, "workbench.json")),
             },

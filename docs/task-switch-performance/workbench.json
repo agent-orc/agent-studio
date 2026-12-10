@@ -5,6 +5,8 @@
   "summary": "A bounded task core within 100 ms, progressive detail resources, and versioned Git facts outside request paths. Preserves the 30-request Stable replay and both recovery-overlay captures; eight implementation scopes begin with missing stage and paint measurements.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",

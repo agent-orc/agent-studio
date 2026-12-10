@@ -8,6 +8,7 @@
   "properties": {
     "id": {"type": "string", "pattern": "^pit_[0-9a-f]{32}$"},
     "personaId": {"type": "string", "minLength": 1},
+    "instanceId": {"type": "string", "pattern": "^prs_[0-9a-f]{32}$"},
     "roleId": {"type": "string", "minLength": 1},
     "kind": {"enum": ["finding", "proposal", "decision-request", "report-line"]},
     "title": {"type": "string", "minLength": 1, "maxLength": 120},

@@ -34,11 +34,11 @@ internal sealed class OperatorFamilyAuthority(AccessSecurityStore security, Pers
 
     internal bool CanRequest(OperatorFamilyScope scope, string familyId, ServiceAccountPrincipal actor)
     {
-        if (actor is not { Origin: ServiceAccountOrigins.Persona, PersonaId: FleetOperatorPolicy.RoleId }
+        if (actor.Origin != ServiceAccountOrigins.Persona
             || actor.PersonaWorkspaceId != scope.Workspace || actor.OccurrenceId is null
             || !security.PersonaProjectsCover(actor.AccountId, [scope.Project], StringComparer.Ordinal.Equals)) return false;
         var activation = FleetActivation(scope);
-        return activation is not null && FleetOperatorPolicy.Observes(activation)
+        return activation is not null && actor.PersonaId == activation.PersonaId && FleetOperatorPolicy.Observes(activation)
             && (OperatorFamilyCatalog.Find(familyId) is not { } family
                 || PersonaGroundsPolicy.AllowsArea(activation, family.CaseFamily));
     }
@@ -105,7 +105,7 @@ public sealed partial class AccessSecurityStore
             var state = StateLocked();
             var account = state.ServiceAccounts.SingleOrDefault(candidate =>
                 candidate.Origin == ServiceAccountOrigins.Persona && candidate.DisabledAt is null
-                && candidate.PersonaWorkspaceId == scope.Workspace && candidate.PersonaId == FleetOperatorPolicy.RoleId);
+                && candidate.PersonaWorkspaceId == scope.Workspace && candidate.PersonaRoleId == FleetOperatorPolicy.RoleId);
             if (account is null || account.PersonaProjects is not { } projects
                 || !(projects.Contains("*") || projects.Contains(scope.Project))) return null;
             var owners = ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups);

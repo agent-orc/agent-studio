@@ -35,9 +35,18 @@ public sealed partial class PromptReviewService
         _repositoryMutations = repositoryMutations;
     }
 
-    public PromptReviewSnapshot GetSnapshot(IReadOnlyList<string> names)
+    public PromptReviewSnapshot GetSnapshot(IReadOnlyList<string> names) => GetSnapshot(names, readGitRevisions: true);
+
+    /// <summary>
+    /// Companions and project overrides; <paramref name="readGitRevisions"/>
+    /// false leaves <see cref="PromptReviewSnapshot.Revisions"/> empty and
+    /// starts no Git process, for read requests that take history elsewhere.
+    /// </summary>
+    public PromptReviewSnapshot GetSnapshot(IReadOnlyList<string> names, bool readGitRevisions)
     {
-        var revisions = ReadGitRevisions(names);
+        var revisions = readGitRevisions
+            ? ReadGitRevisions(names)
+            : new Dictionary<string, PromptSourceRevision>(StringComparer.OrdinalIgnoreCase);
         var reviews = names.ToDictionary(
             name => name,
             ReadSidecar,
@@ -126,6 +135,8 @@ public sealed partial class PromptReviewService
                 : "current";
         var metadata = new PromptReviewMetadata
         {
+            // The owner is curated in the companion; a review keeps it.
+            Owner = ReadSidecar(name)?.Owner,
             LastReviewedAt = DateTimeOffset.UtcNow,
             ReviewedBy = string.IsNullOrWhiteSpace(reviewedBy) ? "prompt-admin" : reviewedBy.Trim(),
             Status = status,
@@ -400,6 +411,8 @@ public sealed class PromptSourceRevision
 
 public sealed class PromptReviewMetadata
 {
+    /// <summary>Owner persona id of the prompt (Instructions family, AGT-4787).</summary>
+    public string? Owner { get; set; }
     public DateTimeOffset LastReviewedAt { get; set; }
     public string ReviewedBy { get; set; } = "";
     public string Status { get; set; } = "needs-review";

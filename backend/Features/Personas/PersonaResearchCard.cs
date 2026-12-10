@@ -35,7 +35,7 @@ internal static class PersonaResearchCard
         if (personaId == SteeringPolicy.Id)
             return Results.Conflict(new { error = "Steering uses the workspace build mandate." });
         if (catalogue.Find(personaId) is not { Descriptor: var descriptor })
-            return Results.NotFound(new { error = "This persona is outside the built-in catalogue." });
+            return Results.NotFound(new { error = "Choose an Agent role from the built-in catalogue." });
         if (request.RequestId == Guid.Empty || request.Start == default || request.End == default || request.Start > request.End)
             return Results.BadRequest(new { error = "Supply a request ID and an inclusive reporting window." });
 
@@ -69,14 +69,14 @@ internal static class PersonaResearchCard
             var eligibility = AccessSecurityEndpoints.Execute(() =>
                 activations.WithSnapshot<IResult?>(project.WorkspaceId, snapshot =>
                     snapshot.Personas.First(entry => entry.Id == personaId).Activation is { State: not PersonaStates.Inactive }
-                        ? Results.Conflict(new { error = "Choose an inactive catalogue persona." })
+                        ? Results.Conflict(new { error = "Choose an Agent role with an inactive workspace Persona or no workspace Persona." })
                         : null) ?? Results.Ok());
             if (eligibility is not IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK }) return eligibility;
 
             var services = context.RequestServices;
             var result = await TaskCrudEndpoints.CreateTask(Compose(descriptor, project, audience, source),
                 context, services.GetRequiredService<TaskMutationService>(), projects,
-                services.GetRequiredService<ComponentRoutingService>(), services.GetRequiredService<AgentStudio.Areas.AreaRegistryService>(),
+                services.GetRequiredService<ComponentRoutingService>(), services.GetRequiredService<AgentStudio.Tags.AreaRegistryService>(),
                 services.GetRequiredService<ModelRoutingPolicyRegistry>(),
                 services.GetRequiredService<IModelRoutingModeProvider>(), services.GetRequiredService<CliRouter>(),
                 services.GetRequiredService<QuotaAdmissionService>(), services.GetRequiredService<AgentStudio.Tags.AutoTagCreationWorker>(),

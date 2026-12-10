@@ -27,7 +27,7 @@ public static class OperatorDecisionFacts
     /// <summary>Watcher stall kinds that mean capacity is idle while cards wait.</summary>
     public static readonly IReadOnlySet<string> IdleWithReadyKinds = new HashSet<string>(StringComparer.Ordinal)
     {
-        "idle-capacity", "fleet-claim-stall",
+        "idle-capacity", "fleet-claim-stall", ProjectPreflightOutage.Kind,
     };
 
     private static readonly IReadOnlySet<BatchPhase> RunningPhases = new HashSet<BatchPhase>

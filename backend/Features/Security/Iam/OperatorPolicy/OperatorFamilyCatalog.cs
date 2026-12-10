@@ -34,13 +34,33 @@ internal static class OperatorFamilyCatalog
         new(Restart, "fleet.gates", OperatorOperationIds.ServiceRestart, false, true,
             Read<RestartArguments>(args => Identity(args.Host) && Identity(args.Service))),
         new(Capacity, "fleet.pressure", OperatorOperationIds.RunnerCapacityTrial, false, true,
-            Read<CapacityTrialPlan>(args => args.IsValid())),
+            Read<CapacityTrialPlan>(ValidCapacityTrialPlan)),
         new(Testing, "fleet.dispatch", OperatorOperationIds.ProjectTestingSet, false, false,
             Read<TestingArguments>(args => Identity(args.Strategy) &&
                 (args.PerCard is null || Identity(args.PerCard)) && (args.Mode is null || Identity(args.Mode)))),
         new(Acceptance, "fleet.acceptance", OperatorOperationIds.CardAcceptOverride, false, false,
             Read<AcceptanceArguments>(args => Identity(args.Card) && Identity(args.OpportunityId))),
     ];
+
+    private static bool ValidCapacityTrialPlan(CapacityTrialPlan plan) => Identity(plan.Host)
+        && Identity(plan.WorkloadMix) && plan.EndsAt != default
+        && double.IsFinite(plan.StopLoadPerCore) && plan.StopLoadPerCore > 0
+        && plan.RestoreAuthority == "fresh-settings-owner-confirmation"
+        && (plan.LocalOperatorStep is null or "confirm-local-limit-and-reload")
+        && plan.Target is not null && plan.Field switch
+        {
+            "max-parallelism" => Numeric(plan, HostCapacityPolicy.MinMaxParallelism, HostCapacityPolicy.MaxMaxParallelism),
+            "target-load" => Numeric(plan, HostCapacityPolicy.MinTargetLoadPercent, HostCapacityPolicy.MaxTargetLoadPercent),
+            "profile" => plan.ApprovedMin is null && plan.ApprovedMax is null && plan.Target.Number is null
+                && plan.ApprovedProfiles is { Length: > 0 and <= 3 }
+                && plan.ApprovedProfiles.All(profile => RunnerRampStrategies.All.Contains(profile))
+                && plan.ApprovedProfiles.Contains(plan.Target.Profile, StringComparer.Ordinal),
+            _ => false,
+        };
+
+    private static bool Numeric(CapacityTrialPlan plan, int min, int max) => plan.ApprovedProfiles is null
+        && plan.ApprovedMin is { } lower && plan.ApprovedMax is { } upper && lower >= min && upper <= max
+        && plan.Target.InRange(lower, upper);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {

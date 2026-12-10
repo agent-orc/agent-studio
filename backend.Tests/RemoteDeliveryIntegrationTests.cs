@@ -1117,6 +1117,35 @@ public sealed class IntegrationRecoveryHandoffTests : IDisposable
         Assert.Equal(0, Usage().ReservedRounds);
     }
 
+    [Theory]
+    [InlineData(TaskStates.Ready)]
+    [InlineData(TaskStates.Progress)]
+    public async Task Exhausted_delivery_with_a_queued_or_running_recovery_does_not_create_a_repair(string lane)
+    {
+        var job = Job();
+        for (var i = 0; i < 2; i++)
+            _timeline.Append(job.FolderPath, TimelineEventKinds.IntegrationRecoveryQueued, TimelineActors.System,
+                "Earlier automatic handoff", details: new() { ["automatic"] = "true" });
+        Assert.True(_states.PromoteToReadyTop(job.Id, job.WatchPath,
+            transitionCause: LaneChangeCauses.IntegrationRecovery) > 0);
+
+        if (lane == TaskStates.Progress)
+            Assert.Equal(MoveJobStatus.Success, _states.MoveJob(job.Id, lane, job.WatchPath).Status);
+
+        // The integration worker can start from an Auto Review snapshot taken before the move.
+        ReviewSubjectStore.Write(job.FolderPath, _subject);
+        using var index = new TaskIndexCache(_scanner, NullLogger<TaskIndexCache>.Instance,
+            new ConfigurationBuilder().Build(), () => [job]);
+        _scanner.SetIndexCache(index);
+        Assert.Equal(TaskStates.AutoReview, Job().State);
+
+        var result = await Service().TryStartAsync(Request(job), Conflict());
+        Assert.False(result.Started);
+        Assert.Contains("its own integration recovery round", result.Reason);
+        Assert.Single(TaskStorageLayout.EnumerateJobDirs(_root));
+        Assert.False(File.Exists(Path.Combine(job.FolderPath, IntegrationAgentRoundService.QuarantineFileName)));
+    }
+
     [Fact]
     public async Task ExhaustionAcrossChangedShasCreatesOneDurablePinnedRepairAndKeepsHumanHolds()
     {

@@ -9,6 +9,8 @@ public sealed record SubscriptionQuotaWindow(
 
 public static class SubscriptionQuotaParser
 {
+    private const int BareResetGraceMinutes = 15;
+
     private static readonly Regex ClaudeSession = new(
         @"Current\s*session[^\d]{0,160}?(?<pct>\d+)\s*%\s*used",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -77,7 +79,7 @@ public static class SubscriptionQuotaParser
         var tz = Zone(ianaTz);
         var now = TimeZoneInfo.ConvertTime(DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc), tz);
         var candidate = new DateTime(now.Year, now.Month, now.Day, local.Hour, local.Minute, 0);
-        if (candidate <= now) candidate = candidate.AddDays(1);
+        if (candidate < now.AddMinutes(-BareResetGraceMinutes)) candidate = candidate.AddDays(1);
         return TimeZoneInfo.ConvertTimeToUtc(candidate, tz);
     }
 
@@ -160,7 +162,7 @@ public static class SubscriptionQuotaParser
         if (!DateTime.TryParseExact(raw.Replace(" ", ""), ["H:mm", "HH:mm", "h:mmtt", "hh:mmtt"],
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out var clock)) return null;
         var next = new DateTime(now.Year, now.Month, now.Day, clock.Hour, clock.Minute, 0);
-        if (next <= now) next = next.AddDays(1);
+        if (next < now.AddMinutes(-BareResetGraceMinutes)) next = next.AddDays(1);
         return tz.IsInvalidTime(next) ? null : TimeZoneInfo.ConvertTimeToUtc(next, tz);
     }
 

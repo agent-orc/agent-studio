@@ -184,6 +184,7 @@ describe('FirstRunChecklistComponent probes', () => {
     http.expectOne('/api/v1/projects').flush([{ projectId: 'p', workspaceId: 'ws', name: 'Demo', taskKeyPrefix: 'DM' }]);
     http.expectOne('/api/v1/projects/p/repository').flush({
       registration: { projectId: 'p', deliveryPolicy: 'reviewed-publication' }, reviewProviders: [],
+      codingPlacement: { pinnedRunnerId: 'coding' },
       probes: [{ runnerId: 'coding', admitted: true, verdict: 'admitted', observedAt: now },
         { runnerId: 'review', admitted: true, verdict: 'admitted-read', observedAt: now }],
     });
@@ -258,7 +259,7 @@ describe('FirstRunChecklistComponent probes', () => {
     http.expectOne('/api/v1/projects/PROJ-1/repository').flush({ registration: {
       projectId: 'PROJ-1', repositoryUrl: 'https://github.com/example/demo.git', integrationRef: 'main',
       releaseRef: null, deliveryPolicy: 'manual-publication',
-    }, codingPlacement: { requiredCapabilities: ['platform:linux'] },
+    }, codingPlacement: { pinnedRunnerId: 'runner-a', requiredCapabilities: ['platform:linux'] },
     probes: [{ runnerId: 'runner-a', admitted: true, verdict: 'admitted', detail: null,
       observedAt: new Date().toISOString() }] });
     const component = fixture.componentInstance;
@@ -275,7 +276,7 @@ describe('FirstRunChecklistComponent probes', () => {
     fixture.destroy();
   }
 
-  it('creates a proof card through the networked Task Server project route', () => {
+  it('finds the existing host sample after an ambiguous create response', async () => {
     host.set([onlineHost('runner-a', { pinnedCodingProviders: codexReadiness() })]);
     badges.set([readyBadge()]);
     const fixture = TestBed.createComponent(FirstRunChecklistComponent);
@@ -286,51 +287,44 @@ describe('FirstRunChecklistComponent probes', () => {
     http.expectOne('/api/v1/projects/PROJ-1/repository').flush({ registration: {
       projectId: 'PROJ-1', repositoryUrl: 'https://github.com/example/demo.git', integrationRef: 'main',
       releaseRef: null, deliveryPolicy: 'manual-publication',
-    }, probes: [{ runnerId: 'runner-a', admitted: true, verdict: 'admitted', detail: null,
-      observedAt: new Date().toISOString() }] });
+    }, codingPlacement: { pinnedRunnerId: 'runner-a' },
+    probes: [{ runnerId: 'runner-a', admitted: true, verdict: 'admitted', observedAt: new Date().toISOString() }] });
+
+    const sampleRead = (url: string) => url.startsWith('/api/v1/projects/PROJ-1/tasks/tsk_first_run_');
+    const nextLookup = async () => (await vi.waitFor(() => {
+      const request = http.match(candidate => candidate.method === 'GET' && sampleRead(candidate.url));
+      expect(request).toHaveLength(1);
+      return request;
+    }))[0];
+    const notFound = { status: 404, statusText: 'Not Found' };
+    const initial = await nextLookup();
+    initial.flush({}, notFound);
     const component = fixture.componentInstance;
     component.demoRepositoryConfirmed.set(true);
     const refusal = "Provider authorization for 'codex' is blocked on this host.";
     host.update(([runner]) => [{ ...runner, pinnedCodingProviders: codexReadiness(null, refusal),
       providerAuthorizationVetoes: ['codex'] }]);
     expect(component.canStartProof()).toBe(false);
-    expect(component.readiness().providerReasons).toEqual([
-      `Coding (runner-a): ${refusal}`,
-    ]);
+    expect(component.readiness().providerReasons).toEqual([`Coding (runner-a): ${refusal}`]);
     component.startProof();
     http.expectNone('/api/v1/projects/PROJ-1/tasks');
     host.update(([runner]) => [{ ...runner, pinnedCodingProviders: codexReadiness(),
       providerAuthorizationVetoes: ['claude'] }]);
     expect(component.canStartProof()).toBe(true);
     component.startProof();
+    const lookup = await nextLookup();
+    expect(lookup.request.url).toBe(initial.request.url);
+    lookup.flush({}, notFound);
     const request = http.expectOne('/api/v1/projects/PROJ-1/tasks');
+    const taskId = request.request.body.taskId;
+    expect(lookup.request.url).toContain(taskId);
     expect(request.request.body).toMatchObject({ state: '2-ready', cliType: 'codex' });
-    request.flush({ taskId: 'proof-a' });
-    http.expectOne('/api/v1/projects/PROJ-1/tasks/proof-a').flush({ taskId: 'proof-a', state: '2-ready' });
-    http.expectOne('/api/v1/projects/PROJ-1/tasks/proof-a/attempts').flush([]);
-    http.expectOne('/api/v1/integrations?taskId=proof-a').flush([]);
-    expect(component.proof()?.id).toBe('proof-a');
+    request.flush({}, { status: 502, statusText: 'Bad Gateway' });
+    http.expectOne(lookup.request.url).flush({ taskId, projectId: 'PROJ-1' });
+    http.expectOne(`${lookup.request.url}/attempts`).flush([]);
+    expect(component.proof()?.id).toBe(taskId);
     expect(component.proofRan()).toBe(false);
-    expect(component.proofReviewed()).toBe(false);
-    expect(component.proofIntegrated()).toBe(false);
-    component.reload();
-    http.expectOne('/api/v1/installation').flush({ installationId: 'install-a', ownerBootstrapped: true });
-    http.expectOne('/api/v1/projects').flush([{ projectId: 'PROJ-1', workspaceId: 'ws-a',
-      name: 'Demo', taskKeyPrefix: 'DM' }]);
-    http.expectOne('/api/v1/projects/PROJ-1/repository').flush({ registration: {
-      projectId: 'PROJ-1', repositoryUrl: 'https://github.com/example/demo.git', integrationRef: 'main',
-      releaseRef: null, deliveryPolicy: 'manual-publication',
-    }, probes: [] });
-    http.expectOne('/api/v1/projects/PROJ-1/tasks/proof-a').flush({ taskId: 'proof-a', state: '6-completed' });
-    http.expectOne('/api/v1/projects/PROJ-1/tasks/proof-a/attempts').flush([{
-      run: { resultSha: 'example-sha', finishedAt: new Date().toISOString() },
-    }]);
-    http.expectOne('/api/v1/integrations?taskId=proof-a').flush([{
-      reviewAttemptId: 'review-a', status: 'integrated', integratedSha: 'example-sha',
-    }]);
-    expect(component.proofRan()).toBe(true);
-    expect(component.proofReviewed()).toBe(true);
-    expect(component.proofIntegrated()).toBe(true);
+    expect(component.canStartProof()).toBe(false);
     fixture.destroy();
   });
 

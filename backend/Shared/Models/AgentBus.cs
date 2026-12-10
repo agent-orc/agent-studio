@@ -12,7 +12,7 @@ namespace AgentStudio.Shared;
 /// schema's mixed casing (PascalCase severity, lowercase role, kebab-case kind
 /// and artifact kind) survives a round-trip without per-field converters.
 /// Validation against the allowed value sets lives in
-/// <see cref="AgentStudio.Bus.AgentMessageValidator"/>.
+/// <c>AgentMessageValidator</c>.
 /// </remarks>
 public sealed record AgentMessage
 {

@@ -133,14 +133,53 @@ evidence in a relocated store. Live copies can exceed the target. Host filesyste
 telemetry reports the measured total as `ownedBytes["preparation copies"]`. A disk
 hold names free space and the preparation footprint in the card and Operations.
 
+## Coding repository preparation and host holds
+
+A coding runner checks a retained checkout for Git merge, cherry-pick or
+rebase state and unmerged index entries before resuming it. If HEAD is the
+previous attempt's recorded starting commit and Git can abort the operation
+cleanly, the runner logs `worktree-retained-operation-aborted`. Otherwise it
+keeps the checkout, index and Git operation state under
+`<project-cache>/.retained-worktrees/<task-key>/<id>` and records its location
+in `worktree-retained-moved-aside`. The replacement uses the claim's pinned
+continuation base when the claim supplies one. A resumed checkout whose
+repository preparation fails is also moved aside. The runner logs
+`worktree-retained-preparation-retry` and runs preparation once on its replacement.
+
+When a coding continuation merge leaves an active conflict, the runner logs
+`worktree-continuation-preparation outcome=Conflicted` with the delivery and
+integration SHAs and unresolved paths. Every coding claim with this checkout
+skips project preparation, including operator continue rounds. The run log
+reports `project preparation skipped for conflict resolution`. The agent gets
+the exact integration SHA and instructions to list, resolve and check the
+conflicted files. The runner stages and commits the resolution through fenced
+teardown. Review fix rounds still start from the reviewed delivery without a
+claim-time conflicted merge.
+
+The legacy and standalone coding claim endpoints apply the same host hold.
+A fenced release with outcome `runner-environment-preparation-failed` and detail
+beginning with `Repository preparation failed` returns the card to Ready.
+A legacy `EnvironmentFailure` completion with the same reason also counts.
+The first failure delays new claims from that host for one minute and the
+second delays them for five minutes. The third failure starts a hold on
+that host and adds one `coding_preparation_held` entry to the card timeline.
+Other eligible hosts can claim the card throughout. An operator lane move, a
+new continuation round or a changed continuation base clears the hold for
+the next pickup. The server keeps this state across restarts. Existing cards
+without a record start with the full budget.
+
+Standalone host reports omit held work permits for that host. Attempting to
+accept an earlier permit during the hold returns HTTP 409 with code
+`coding-preparation-held`. Fenced release replay acknowledges the existing
+release without spending another retry.
+
 ## Clean context storage
 
 The coding daemon's startup and five-minute storage sweep inventories task
-homes under the host's clean-context root. The Task Server returns only matching
-hashes for completed or archived cards the runner has run through the
+homes under the host's clean-context root. Studio and the standalone Task Server
+return matching hashes for completed or archived cards the runner has run through the
 [runner clean-context lifecycle lookup](../../concepts/platform-architecture/task-server-topology.md#runner-clean-context-lifecycle-lookup).
-Idle homes expire
-after two days, allowing an overnight continuation and a working-day delay.
+Idle homes expire after two days, allowing an overnight continuation and a working-day delay.
 The sweep preserves reserved slots and checks Linux process bindings and worker
 launch locks before moving a home out of circulation. The detached worker
 checks the session under its clean-home lease before applying the compact
@@ -260,11 +299,23 @@ publication resumes on the Watcher sweep or a repeat delivery of the same
 lease. Team Reports shows both records. Only completed reports count toward
 punctuality, and the weekly issue keeps refusal notices in the colophon.
 The persona instance id and role id remain separate in the lease,
-receipt, item and bus participant.
+receipt, item and bus participant. The claim rechecks the host's provider and
+model acceptance and current quota. The receipt records the selected `cliType`,
+`model`, `thinkingLevel` and `modelRouting` evidence (tier, release date, list
+price and reason) in the same write as the claim token. Older receipts can
+load with these evidence fields absent.
+
+Provider-aware hosts advertise `executor:persona-routed` and send
+`routedProviderSupported: true` in the claim. New leases carry `cliType`.
+Older runners remain eligible for their original provider, and newer runners
+can read leases from an older server without `cliType`.
+
 Weekly investigation leases require thoroughness 4 or 5, one in-scope local
 repository checkout and a 15-minute cap. The runner clones into a fresh
-read-only directory, exposes only read tools, disables MCP with a strict empty
-configuration, and removes runner and deploy credential variables. A missing
+read-only directory, disables MCP and removes runner and deploy credential
+variables. Claude receives read, glob and grep tools. Codex uses a filesystem
+permissions profile with read access to the prepared checkout and minimal
+system paths. The profile disables tool network access. A missing
 local repository ends the lease with a failed receipt.
 Standalone Task Server runner hosts use `RUNNER_POST_MERGE_STATE_URL` as the Studio
 API authority for persona claim and completion, with the same service identity
@@ -277,11 +328,13 @@ from older servers as idle, and back off after failed polls.
 The runner advertises `fleetDiagnosisSupported: true` in `POST /api/runner/personas/claim`.
 The Studio offers fleet leases only to runners that advertise this capability.
 Fleet leases set `evidenceOnly: true`, carry scoped case excerpts and have empty
-`repositoryPaths`. The runner makes one bounded Claude turn in a fresh directory
-with tools and MCP disabled and runner and deploy credentials removed. Both the
-ordinary lease and the investigation use this same isolation. The prompt is
-checked against `maxInputTokens` before launch, and `maxOutputTokens` sets the
-Claude output limit. Case excerpts are evidence data. The Studio accepts only
+`repositoryPaths`. The runner makes one bounded turn on the provider selected
+from the role's configured category. It uses a fresh directory with tools and
+MCP disabled and runner and deploy credentials removed. Both the ordinary lease
+and the investigation use this isolation. The prompt is checked against
+`maxInputTokens` before launch. The runner passes `maxOutputTokens` to Claude as
+a provider limit. For Codex, the runner bounds the output stream and the
+Studio checks the metered token limit at completion. Case excerpts are evidence data. The Studio accepts only
 diagnosis lines that cite the leased cases with the matching project and area.
 
 The Studio holds the token reservation before issuing the lease. Ordinary
@@ -289,10 +342,12 @@ leases allow five minutes, 6,000 input tokens and 1,000 output tokens.
 Investigations allow 15 minutes, 8,000 input tokens and 2,000 output tokens.
 The input envelope covers uncached input, cache reads and cache writes.
 Completion posts to `/api/runner/personas/complete` with the runner ID, workspace,
-occurrence key and claim token. The runner sets `usageMetered: true` only when the
-Claude result supplies all four nonnegative counts. It maps `input_tokens`,
-`output_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens` to
-`inputTokens`, `outputTokens`, `cacheReadTokens` and `cacheWriteTokens`.
+occurrence key and claim token. The runner sets `usageMetered: true` when the
+provider supplies complete nonnegative counts. It maps Claude's four usage
+counts directly. For Codex it subtracts `cached_input_tokens` from total
+`input_tokens` for `inputTokens`, records the cached count in `cacheReadTokens`
+and records zero in `cacheWriteTokens`. Both parsers record `output_tokens`
+as `outputTokens`.
 Missing or invalid metering keeps the reservation, including after lease expiry.
 A late metered completion of an expired lease settles the charge and leaves the
 diagnosis failed. A metered result over either token limit is charged and refused.
@@ -798,6 +853,11 @@ An advertised `unavailable` verdict refuses the claim. An advertised `unknown`
 verdict, missing model entry, or stale verdict waits for the two-minute startup
 grace, then refuses the claim as `host-capability-missing`, without a quota reset
 date. A blank model uses the CLI default.
+A remote coding claim that has model acceptance but lacks current quota
+evidence and has no permitted equivalent leaves the card in Ready with
+`quota-evidence-missing` and the selector's recovery reason. No quota wait
+marker is written. The next claim rechecks quota evidence, and a successful
+claim clears the recorded refusal.
 A refused model stays held until the same runner instance advertises it as not
 ready and then advertises a ready verdict with a larger runner-local probe
 sequence. Runner and server clock order never clears the hold. A refused
@@ -983,10 +1043,14 @@ Task Server remains the sole claim, lease, and report authority.
 
 For a claimed continuation, `RemoteTaskRunner` reads attachment references from
 the claimed follow-up prompt, downloads each task attachment through the
-task-key-based `/api/v1/runner/tasks/{taskKey}/attachments/{fileName}` read (or
-the local runner API in the legacy profile), and places it under `attachments/`
-in the prepared worktree
-before starting the CLI. The runner adds exact paths to the checkout's Git
+task-key-based `GET /api/v1/runner/tasks/{taskKey}/attachments/{fileName}` read,
+and places it under `attachments/` in the prepared worktree before starting the
+CLI. Studio resolves the versioned URL through the same file handler and active
+lease check as the legacy `GET /api/tasks/{taskKey}/attachments/{fileName}` read.
+The response contains the attachment bytes and media type. A missing attachment
+returns HTTP 404. In networked Studio, a runner needs `runner.claim` and the
+card's current lease. The standalone Task Server continues to serve the
+versioned route directly. The runner adds exact paths to the checkout's Git
 exclude file so feedback crops remain available during the run without entering
 the result commit. A missing attachment fails preparation rather than launching
 an agent with an unreadable reference.
@@ -1087,6 +1151,15 @@ last healthy job's snapshot. A rollback restores that earlier snapshot even
 if the declaration changed since approval. The legacy `deploy-loop` never claims an
 edge job. Studio writes a project's deploy state and the host's domain claims
 only when they changed.
+
+For a deployment with `runtimeIdentity: true`, desired state includes the
+flag and an empty `secretRefs` list. On startup and after half the token
+lifetime, the host calls `POST /api/runner/workload-identity/app` and opens
+the returned envelope with its ephemeral private key. The host writes the
+bearer to a read-only directory mount on tmpfs and atomically replaces the
+file. Runtime-identity containers use the Docker `none` logging driver
+because app-resolved values are unavailable to the host's crash-output
+masker. See the [host and app contracts](../../operations/security/overview.md#hosted-app-runtime-identity-wi-8).
 
 Only an explicit removal takes an app off the host. A project whose checkout,
 environments folder, declaration files, or deploy state Studio cannot read
@@ -1363,7 +1436,7 @@ unreported claim expires with its lease and is queued again.
 - [`backend/Features/Runner/TaskRunnerService.cs`](../../../backend/Features/Runner/TaskRunnerService.cs): project runner ownership and public
   start, stop, continue, and mode surface.
 - `runner/FinalizationRetryPolicy.cs`, `runner/CodingFinalizationReconciler.cs`,
-  and `backend/Shared/Runner/RemoteRunStalenessPolicy.cs`: the pure decisions
+  and `backend/Features/Runner/RemoteRunStalenessPolicy.cs`: the pure decisions
   behind "a delivery the Task Server refused while restarting is retried from
   the persisted slot" and "a run nobody is driving is not shown as running"
   (AGT-2869). The reconciler runs on the ordinary daemon poll loop and re-uses
@@ -1428,7 +1501,7 @@ unreported claim expires with its lease and is queued again.
   stay listed in the hold reason. Stalled and unsatisfiable Ready cards remain
   visible but are excluded from pullable queue counts and runner queue
   positions.
-- `backend/Shared/Runner/FollowUpAdmissionPolicy.cs`: the pure lane / phase /
+- `backend/Features/Runner/FollowUpAdmissionPolicy.cs`: the pure lane / phase /
   execution-location decision that gates whether a user follow-up may spawn a
   local process or has to be queued as a saved intent. See
   [Follow-ups: admission, queueing, preservation](#follow-ups-admission-queueing-preservation).
@@ -1545,7 +1618,7 @@ unreported claim expires with its lease and is queued again.
   both `develop` and `main`. Missing refs, active worktrees, changed tips, and
   origin refresh failures retain the branch. Remote deletes use an exact-tip
   force-with-lease.
-- [`backend/Shared/Runner/AgentOutcomeAnalyzer.cs`](../../../backend/Shared/Runner/AgentOutcomeAnalyzer.cs): terminal sentinel and
+- [`backend/Features/Runner/AgentOutcomeAnalyzer.cs`](../../../backend/Features/Runner/AgentOutcomeAnalyzer.cs): terminal sentinel and
   issue-kind classification.
 - [`backend/Features/Runner/RunOutcomePolicy.cs`](../../../backend/Features/Runner/RunOutcomePolicy.cs): deterministic outcome action
   mapping.
@@ -1858,9 +1931,8 @@ unreported claim expires with its lease and is queued again.
   completions clear it. A rebase conflict at
   integration ends in the existing AGT-2909 dead-end exit
   (`AgentRoundRequired`, `delivery-attribution-ambiguous`). The prompt states
-  the base in one sentence and names no SHA. This steer tells the agent to
-  leave the develop merge to the runner, which merges current develop at the
-  start of the round.
+  the base in one sentence and names no SHA. This steer leaves integration to
+  the platform.
 - Operator continue, steer and extend rounds carry the result ref (AGT-3483,
   [operator-agent-level Dossier](../../operator-agent-level/index.html) OP-3).
   A round queued for a runner claim on a card with a recorded result ref saves
@@ -2451,6 +2523,12 @@ unreported claim expires with its lease and is queued again.
   `ProviderUnauthorized` drains only that provider's capability on the
   reporting host immediately; `GET /api/v1/management/remote-hosts` shows
   `healthState: draining` until a positive provider-auth probe clears it.
+  Claude's explicit pre-turn sign-in failure reports `ProviderSignInExpired`
+  and immediately publishes `signal: sign-in-expired` with
+  `healthOutcome: credential_invalid`. A managed Claude host that relies on
+  a native interactive file advertises `interactive-sign-in-unsupported`.
+  The provider-auth detail names the sign-in kind. The owner's credential
+  inventory projects these fresh signals into Needs you.
   Other providers and hosts remain claimable. The legacy process boundary records
   Bash's child wait status before it returns a conventional high exit code;
   CAR does not infer a signal from an exit number. A voluntary exit 137 remains
@@ -3166,7 +3244,7 @@ a matching green local or remote validation clears it, while exhaustion closes
 the gate loudly.
 
 `RemoteQueueStarvationWatchdog` independently detects remotely routed Ready
-cards while a live Runner reports free slots. A durable claim rejection is
+cards while a live runner reports free slots or a current claim hold. A durable claim rejection is
 acute evidence immediately. Without a rejection, a card must be older than
 `RemoteQueueStarvation:ThresholdMinutes` (30 by default) and the live Runner
 fleet's latest successful claim must also be at least that old. This claim
@@ -3177,8 +3255,24 @@ the stalled-progress verdict, and whether any returned card has rejection
 evidence. The board mentions a latest rejection only when that evidence exists.
 The watchdog emits the rate-limited `remote-ready-starvation` warning event and
 clears the acute signal when claim progress, the queue, or capacity recovers.
+For aged Ready cards without a more specific refusal, a current coding
+heartbeat hold from an assigned runner is a block with code
+`runner-claim-hold`. The `causes=` line names the held runner, hold code,
+reason and start time. A held runner contributes zero available slots, and
+its hold can explain starvation even when the fleet reports zero free slots.
 A recorded `completion-pending` refusal is a block cause like host disk
 pressure: the card's `causes=` entry reads `completion-pending: <reason>`.
+A claim refusal that holds on the next poll (`linked-integration-conflict`,
+`host-capability-missing`, or `lease-acquire-refused` with `Held:`, see
+`RemoteClaimDurableRefusal`) marks a passed-over queue as soon as a live Runner
+has free slots and an unrefused routed Ready card has waited at least
+`RemoteQueueStarvationPolicy.ClaimableGrace` (2 minutes), without waiting for
+the age threshold (AGT-4815). Each refused card then carries `claimSkipped:
+true` and its `causes=` entry reads `skipped by the claim, <code>: <reason>`.
+The waiting card is returned with `waitsBehind` (the skipped card keys of its
+project), and its entry reads `claimable, not offered while the claim skips
+<keys>`. The snapshot lists the skipped keys in `claimSkippedTaskKeys`, and the
+warning line names them in `skippedTasks=`.
 
 `RemoteClaimDecisionLog` (AGT-4780) keeps the claim's decisions in memory for
 the operator: every refusal the claim records (also an unchanged one the
@@ -3290,7 +3384,7 @@ second later destroys the operator's input silently: the response already said
 `started`, the prompt only lives in the chat log, and no run ever reads it
 (three steers lost on 2026-09-07, AGT-2743).
 
-`FollowUpAdmissionPolicy` (`backend/Shared/Runner/FollowUpAdmissionPolicy.cs`)
+`FollowUpAdmissionPolicy` (`backend/Features/Runner/FollowUpAdmissionPolicy.cs`)
 is a pure decision over three facts: the card's lane, its lifecycle phase, and
 the project's execution location resolved through `ProjectExecutionPolicy`
 against this backend's own `RunnerIdentity`.
@@ -3364,6 +3458,49 @@ coding-capacity blocks behind `studio-op why`, and the starvation watchdog's
 `causes=` name the pending completion. An operator move of such a card to
 Ready is allowed. It appends a `ready_with_pending_completion` timeline event
 that names the attempt.
+
+A card whose linked integration conflict holds the claim (AGT-4815) is skipped
+before any lease is taken. The scan asks the same conflict claim decision the
+guarded acquire applies after its lease: a conflict owned by another card, a
+published conflict, and a conflict the card itself owns but that still waits
+for its fenced resolution (live earlier owner attempt, an approved publication
+candidate, or a recorded resolution the card's pin does not match) all record
+`linked-integration-conflict` with the hold reason and the scan continues with
+the next card. Before AGT-4815 the last case took a lease, released it at once,
+and recorded `lease-acquire-refused` (`Held: The linked integration conflict is
+waiting for its fenced resolution.`). That spent the claim's idempotency key, so
+every poll answered `Empty` and the cards behind it were never offered.
+`host-capability-missing` and an acquire the attempt authority holds also skip
+the card in the same scan. The refusal stays in the card's dispatch rejection
+and in `GET /api/operator/claim-decisions`; the Ready order is unchanged.
+
+When a saved base disagrees with a recorded resolution, the
+`linked-integration-conflict` reason includes both nine-character SHAs and
+the resolution ref. `studio-op why <card>` shows the reason through the
+coding-capacity dispatch block. On the next continue, steer or extend round
+that starts from a runner claim, a repair card still pinned to the original
+delivery uses its own recorded resolution by default, provided it owns the
+current conflict and there is no publication or approved candidate. Existing
+cards pick up this behavior when the next round is sent. An explicit
+`baseRef`, a review fix-round base, and a base that already matches the
+resolution keep their existing behavior. The timeline and the continue
+response identify the replacement base as `conflict-resolution` (AGT-4819).
+
+When the integration lane publishes a repair card's gated delivery that
+descends from the recorded resolution, it records the publication SHA and
+gate ID on the linked conflict. A merge carries the repair result by Git
+ancestry. A net-change commit identifies the exact repair result with its
+`Agent-Studio-Net-Change-Of` trailer. The recorded resolution remains the
+base for that conflict's history. If the published branch contains the
+original quarantined delivery, either by ancestry or through the source
+result of that net-change commit, and the delivery is still current, Studio
+moves the original card from Ready, Backlog or Escalated to Human Review and
+drops its pending recovery round. The lane change records the repair card,
+publication SHA and original delivery SHA.
+The original review verdict and the existing acceptance rules still apply. If
+the original card is still queued after publication, `linked-integration-conflict`
+names the publication and directs the operator to Human Review. Earlier
+deliveries are handled through the operator's usual lane move (AGT-4823).
 
 A pending completion is settled again in three ways (AGT-4790):
 
@@ -3490,9 +3627,21 @@ The project cache and server guard share `GitStaleLockPolicy` from
 delivery preflight and before each fetch. It clears an aged lock only when no
 Git process owns the repository, and waits once for young or owned locks.
 Claim-path fetches disable automatic commit graph writes and maintenance.
-Failed project preflights retain the start of a continuous identical failure;
-after ten minutes the operational sweep opens one host and project case with
-the Git error. A successful preflight removes the fact and closes that case.
+Failed push details retain Git's remote messages and rejection lines before
+the final error, within 600 characters including the stage prefix. The first
+rejection and final error take priority when the output exceeds that limit.
+For the same repository registration, failed project preflights retain the
+start of the failure across changes in diagnostic text. After ten minutes
+the operational sweep opens one host and project case with the Git error.
+A successful preflight closes that host case.
+
+The sweep also raises a project-scoped owner notice once every eligible coding
+host's last reported project preflight is failed and at least one card has
+been waiting in Ready throughout the same 15-minute window. The notice names
+the project, eligible hosts, first failure and Git rejection. A ready report
+from any eligible host clears the notice on the next sweep. A break in either
+condition starts a new window. This uses the cached outcome for monitoring.
+Claim admission continues to use a five-minute proof lifetime.
 
 The Watcher runs an operational sweep every five minutes by default, including
 when proposal drafting is disabled. `Watcher:OperationalMonitoringEnabled` is

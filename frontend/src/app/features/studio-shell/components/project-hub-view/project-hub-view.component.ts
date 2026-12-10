@@ -33,6 +33,7 @@ import { ProjectCycleTimePanelComponent } from '../../../project-cycle-time';
 import { PromptAdminPanelComponent } from '../../../orchestrator/lazy';
 import { WorkspaceScreenshotsComponent } from '../../../screenshots';
 import { RegressionRadarComponent } from '../../../regression-radar';
+import { ReleasePagesComponent } from '../../../release-pages';
 import {
   DEFAULT_PROJECT_RAIL_KEY,
   ProjectRailKey,
@@ -125,6 +126,7 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
     PromptAdminPanelComponent,
     WorkspaceScreenshotsComponent,
     RegressionRadarComponent,
+    ReleasePagesComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   providers: [TASK_REFERENCE_CHAT_PROVIDER],

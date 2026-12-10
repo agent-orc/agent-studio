@@ -4,19 +4,26 @@ import path from 'node:path';
 import { GLOBAL_OPTIONS, parseArgs, usage } from './args.mjs';
 import { COMMANDS as EXISTING_COMMANDS } from './commands.mjs';
 import { workingSetCommands } from './working-set.mjs';
-import { goalCommands } from './goals.mjs';
+import { docCommands } from './doc.mjs';
+import { goalCommands, withGoalLinks } from './goals.mjs';
+import { routingCommands } from './routing.mjs';
+import { roleCommands } from './roles.mjs';
 import { CredentialError, configDirectory, readCredential, refuseTokenCarriers } from './credential.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { Output } from './output.mjs';
 import { OperationError, StudioClient } from './studio.mjs';
 
-export const COMMANDS = { ...EXISTING_COMMANDS, ...workingSetCommands(EXISTING_COMMANDS), ...goalCommands };
+// AGT-4768: doc set keeps the AGT-4761 field changes and also takes --goal/--clear-goals.
+export const COMMANDS = { ...EXISTING_COMMANDS, ...workingSetCommands(EXISTING_COMMANDS), ...routingCommands, ...docCommands, ...roleCommands, ...goalCommands,
+  'doc set': withGoalLinks(docCommands['doc set']) };
 
 export const VERSION = '1.0.0';
 export const CONFIG_FILE = 'studio-op.json';
 export const DEFAULT_URL = 'http://127.0.0.1:5031';
 const CONFIG_KEYS = new Set(['url', 'credential', 'clientId', 'hardwareDeviceKeys', 'tokenFile']);
-const GROUPS = { auth: ['status'], deploy: ['plan'], doc: ['set'], goal: ['new', 'list', 'show', 'set', 'move', 'continue'], host: ['drain', 'status', 'resume', 'set', 'reprobe'], log: ['append'], magazine: ['publish'], 'post-merge': ['lift-stop', 'run-again'], routing: ['drill', 'set-step'] };
+const GROUPS = { auth: ['status'], deploy: ['plan'], doc: ['new', 'publish', 'set', 'move', 'list', 'show', 'board'], goal: ['new', 'list', 'show', 'set', 'move', 'continue'], host: ['drain', 'status', 'resume', 'set', 'reprobe'], log: ['append'], magazine: ['publish'], 'post-merge': ['lift-stop', 'run-again'], prompt: ['append'],
+  routing: ['drill', 'set-step', 'receipt', 'apply', 'extend', 'undo', 'changes', 'prefer'],
+  role: ['list', 'activate', 'pause', 'resume', 'deactivate', 'set'] };
 
 /** Options that may stand before the command name: the global options and --version. */
 const LEADING_OPTIONS = { ...GLOBAL_OPTIONS, version: 'boolean' };

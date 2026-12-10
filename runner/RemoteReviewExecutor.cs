@@ -33,6 +33,15 @@ public sealed class RemoteReviewExecutor
     /// </summary>
     private bool _slotReaped;
     private long _renewSequence;
+    private bool AuthorityLost
+    {
+        get { lock (_slotGate) return _slot.Phase == ReviewStateStore.AuthorityLostPhase; }
+    }
+
+    private bool ReportSubmissionStarted
+    {
+        get { lock (_slotGate) return _slot.ReportSubmissionAttempts > 0; }
+    }
 
     /// <summary>
     /// Namespace the detached worker physically materialized under. A takeover
@@ -110,6 +119,11 @@ public sealed class RemoteReviewExecutor
     public async Task<int> ReattachAsync(PersistedReviewSlot slot, CancellationToken shutdown)
     {
         ValidateClaim(slot.Claim);
+        if (slot.Phase == ReviewStateStore.AuthorityLostPhase)
+        {
+            BindAuthority(slot);
+            return await FinishLostAuthorityAsync();
+        }
         // AGT-2863: an adopted worker is the previous generation's process, so
         // the build that grades this attempt can be older than the daemon that
         // reports it. Name both on the adoption line.
@@ -157,6 +171,7 @@ public sealed class RemoteReviewExecutor
     {
         lock (_slotGate)
         {
+            if (_slot.Phase == ReviewStateStore.AuthorityLostPhase) return _slot;
             // Phase writers commonly hold a snapshot captured before a
             // heartbeat began authority recovery. PendingReClaim is an
             // in-flight mutation journal, so that stale snapshot must never
@@ -223,6 +238,40 @@ public sealed class RemoteReviewExecutor
         _state.Delete(slot);
     }
 
+    private void ThrowIfAuthorityLost()
+    {
+        if (AuthorityLost) throw new OperationCanceledException("Review lease authority lost.");
+    }
+
+    private void MarkAuthorityLost()
+    {
+        lock (_slotGate)
+        {
+            if (_slotReaped) return;
+            // Even when the disk rejects the write, this generation must
+            // stop. A replacement with the older record verifies it again.
+            _slot = _slot.WithLostAuthority();
+            try { Write(_slot); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                _log($"review authority loss could not be persisted attempt={_slot.AttemptId}: {exception.Message}");
+            }
+        }
+    }
+
+    private async Task<int> FinishLostAuthorityAsync()
+    {
+        var slot = _slot;
+        if (slot.ProcessId is not null && slot.ProcessStartedAtUtc is not null)
+            DurableReviewProcess.Attach(slot).Kill(_log);
+        else if (DurableReviewProcess.TryRecoverIdentity(slot, out var recovered, out _))
+            DurableReviewProcess.Attach(recovered).Kill(_log);
+        if (!TryReleaseWorkerCgroups(slot, out _)) return 3;
+        var workspace = new RemoteReviewWorkspace(_options, slot.Claim.Subject!, slot.Claim.Lease!, _log);
+        return await FinalizeTerminalReportRejectionAsync(
+            slot, workspace, ReviewReportSubmissionAction.TerminalRejected, exception: null);
+    }
+
     /// <summary>
     /// Settles a persisted slot whose exact process generation cannot be proven.
     /// A caller may first replace <see cref="PersistedReviewSlot.Claim"/> with a
@@ -279,22 +328,21 @@ public sealed class RemoteReviewExecutor
         bool reattach)
     {
         var attempt = slot.Claim.Attempt!;
-        var subject = slot.Claim.Subject!;
-        var lease = slot.Claim.Lease!;
         var containerSpool = WorkContainerResultSpool.For(slot);
         if (containerSpool.OwnsAttempt)
             return await RunContainerAsync(slot, workspace, containerSpool, shutdown);
         var workerStarted = slot.ProcessId is not null || DurableReviewProcess.HasCompleted(slot);
 
-        // Adoption verifies before the first heartbeat. A handed-off lease that
-        // the Task Server no longer honours must be repaired now, while the
-        // worker is still provably alive - not thirty seconds later, when the
-        // only remaining move is to drop an expensive report.
         if (reattach)
         {
             try
             {
-                slot = await VerifyAdoptedAuthorityAsync(slot, shutdown);
+                if (!await VerifyAdoptedAuthorityAsync(attempt, shutdown) && !ReportSubmissionStarted)
+                {
+                    MarkAuthorityLost();
+                    return await FinishLostAuthorityAsync();
+                }
+                slot = _slot;
             }
             catch (OperationCanceledException) when (
                 shutdown.IsCancellationRequested && workerStarted)
@@ -304,8 +352,38 @@ public sealed class RemoteReviewExecutor
             }
         }
 
+        using var workStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         using var heartbeatStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
-        var heartbeat = RenewLoopAsync(attempt.TaskId, heartbeatStop.Token);
+        var heartbeat = RenewLoopAsync(attempt.TaskId, workStop, heartbeatStop.Token);
+        var exitCode = 3;
+        try
+        {
+            exitCode = await RunDetachedWorkerAsync(slot, workspace, workStop.Token, reattach, workerStarted);
+        }
+        catch (OperationCanceledException) when (AuthorityLost) { }
+        finally
+        {
+            heartbeatStop.Cancel();
+            try { await heartbeat; }
+            catch (OperationCanceledException) { }
+            catch (Exception exception)
+            {
+                _log($"review heartbeat stopped with error: {exception.Message}");
+            }
+        }
+        return AuthorityLost ? await FinishLostAuthorityAsync() : exitCode;
+    }
+
+    private async Task<int> RunDetachedWorkerAsync(
+        PersistedReviewSlot slot,
+        RemoteReviewWorkspace workspace,
+        CancellationToken shutdown,
+        bool reattach,
+        bool workerStarted)
+    {
+        var attempt = slot.Claim.Attempt!;
+        var subject = slot.Claim.Subject!;
+        var lease = slot.Claim.Lease!;
         try
         {
             if (reattach && DurableReviewProcess.HasCompleted(slot))
@@ -333,6 +411,7 @@ public sealed class RemoteReviewExecutor
             var attached = DurableReviewProcess.Attach(slot);
             while (true)
             {
+                ThrowIfAuthorityLost();
                 var result = attached.ReadResult();
                 if (result is not null)
                 {
@@ -391,6 +470,7 @@ public sealed class RemoteReviewExecutor
                 }
                 catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
                 {
+                    ThrowIfAuthorityLost();
                     // AGT-3647: a daemon stop during preparation is not a lost
                     // review. The replacement prepares again under this lease.
                     await HandOffAsync(attempt);
@@ -419,12 +499,31 @@ public sealed class RemoteReviewExecutor
                 slot = SaveSlot(slot with { Phase = "launching" });
                 await ReviewVerifyReceiptExchange.OfferAsync(
                     _client, _authority.Lease, slot.AttemptId, workspace, slot.WorkerDirectory, _log);
-                DurableReviewProcess process;
+                DurableReviewProcess? process = null;
                 try
                 {
-                    process = DurableReviewProcess.Start(_options, slot, _log);
+                    await _authorityOperationGate.WaitAsync(shutdown);
+                    try
+                    {
+                        ThrowIfAuthorityLost();
+                        slot = slot with { Claim = _authority.Claim };
+                        process = DurableReviewProcess.Start(_options, slot, _log);
+                        workerStarted = true;
+                        slot = SaveSlot(slot with
+                        {
+                            ProcessId = process.ProcessId,
+                            ProcessStartedAtUtc = process.ProcessStartedAtUtc,
+                            WorkerReleaseId = process.ReleaseId,
+                            WorkerBinaryPath = process.BinaryPath,
+                            Phase = "running",
+                        });
+                    }
+                    finally
+                    {
+                        _authorityOperationGate.Release();
+                    }
                 }
-                catch (Exception exception)
+                catch (Exception exception) when (exception is not OperationCanceledException && process is null)
                 {
                     if (exception is PhysicalLaunchException launchFailure)
                         _client.HoldPhysicalLaunch(launchFailure.Grant.AllocationVersion, launchFailure.Message);
@@ -435,15 +534,6 @@ public sealed class RemoteReviewExecutor
                         $"Detached review worker could not start: {exception.Message}",
                         shutdown);
                 }
-                slot = SaveSlot(slot with
-                {
-                    ProcessId = process.ProcessId,
-                    ProcessStartedAtUtc = process.ProcessStartedAtUtc,
-                    WorkerReleaseId = process.ReleaseId,
-                    WorkerBinaryPath = process.BinaryPath,
-                    Phase = "running",
-                });
-                workerStarted = true;
                 _log(
                     $"detached review worker started attempt={attempt.AttemptId} " +
                     $"fence={lease.Fence} pid={process.ProcessId}");
@@ -499,6 +589,7 @@ public sealed class RemoteReviewExecutor
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested && workerStarted)
         {
+            ThrowIfAuthorityLost();
             // A handoff must not let the lease expire in the restart window. The
             // replacement instance renews with exactly this authority, so the
             // outgoing instance buys it enough runway to get there.
@@ -509,16 +600,6 @@ public sealed class RemoteReviewExecutor
         {
             return await FinalizeInfrastructureAsync(slot, workspace, "DiskFull",
                 $"Review host state write failed because its disk is full: {exception.Message}", shutdown);
-        }
-        finally
-        {
-            heartbeatStop.Cancel();
-            try { await heartbeat; }
-            catch (OperationCanceledException) { }
-            catch (Exception exception)
-            {
-                _log($"review heartbeat stopped with error: {exception.Message}");
-            }
         }
     }
 
@@ -712,6 +793,7 @@ public sealed class RemoteReviewExecutor
         WorkResultOwner? containerOwner = null)
     {
         var attempt = slot.Claim.Attempt!;
+        ThrowIfAuthorityLost();
         if (failureClassification == "DiskFull")
             await RunnerDiskAdmission.WaitForRecoveryAsync(_options, _log, ct);
         if (!ReportWorkerEnvelope(slot)) return 3;
@@ -763,6 +845,7 @@ public sealed class RemoteReviewExecutor
             await _authorityOperationGate.WaitAsync(CancellationToken.None);
             try
             {
+                ThrowIfAuthorityLost();
                 // Built inside the gate and inside the retry loop: a takeover
                 // between attempts must make the next report use its new fence.
                 var lease = _authority.Lease;
@@ -935,6 +1018,7 @@ public sealed class RemoteReviewExecutor
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
+                ThrowIfAuthorityLost();
                 await ExtendLeaseForHandoffAsync(attempt.AttemptId);
                 PersistAuthority();
                 _log(
@@ -1107,7 +1191,7 @@ public sealed class RemoteReviewExecutor
         return !Directory.Exists(target);
     }
 
-    private async Task RenewLoopAsync(string taskId, CancellationToken stop)
+    private async Task RenewLoopAsync(string taskId, CancellationTokenSource workStop, CancellationToken stop)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(
             Math.Max(1, Math.Min(_options.HeartbeatSeconds, Math.Max(1, _options.TtlSeconds / 3)))));
@@ -1128,6 +1212,13 @@ public sealed class RemoteReviewExecutor
                         taskId,
                         exception,
                         stop);
+                    // A submitted report can already be accepted even if its
+                    // response was lost. Keep its existing settlement path.
+                    if (!recovered && !ReportSubmissionStarted)
+                    {
+                        MarkAuthorityLost();
+                        workStop.Cancel();
+                    }
                 }
             }
             finally
@@ -1180,14 +1271,13 @@ public sealed class RemoteReviewExecutor
     /// <summary>
     /// Confirms the adopted authority before the replacement instance starts
     /// heartbeating. A refusal here is repaired (re-registration, then takeover
-    /// under a higher fence) while the worker still exists; only a genuinely
-    /// gone or superseded attempt falls through to the report path.
+    /// under a higher fence) while the worker still exists. Unrecoverable
+    /// authority ends the slot before it can adopt or relaunch a worker.
     /// </summary>
-    private async Task<PersistedReviewSlot> VerifyAdoptedAuthorityAsync(
-        PersistedReviewSlot slot,
+    private async Task<bool> VerifyAdoptedAuthorityAsync(
+        ReviewAttemptDto attempt,
         CancellationToken shutdown)
     {
-        var attempt = slot.Claim.Attempt!;
         await _authorityOperationGate.WaitAsync(shutdown);
         try
         {
@@ -1200,6 +1290,7 @@ public sealed class RemoteReviewExecutor
                 _log(
                     $"review adoption lease verified attempt={attempt.AttemptId} " +
                     $"fence={_authority.Lease.Fence} expiresAt={_authority.Lease.ExpiresAt:O}");
+                return true;
             }
             catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
             {
@@ -1207,7 +1298,7 @@ public sealed class RemoteReviewExecutor
             }
             catch (Exception exception)
             {
-                await TryRecoverAuthorityAsync(
+                return await TryRecoverAuthorityAsync(
                     "adoption",
                     attempt.TaskId,
                     exception,
@@ -1218,9 +1309,6 @@ public sealed class RemoteReviewExecutor
         {
             _authorityOperationGate.Release();
         }
-        PersistedReviewSlot currentSlot;
-        lock (_slotGate) currentSlot = _slot;
-        return SaveSlot(currentSlot);
     }
 
     /// <summary>
@@ -1329,7 +1417,7 @@ public sealed class RemoteReviewExecutor
             $"review lease authority lost attempt={attemptId} " +
             $"({taskServer?.StatusCode.ToString() ?? "transport"}) scope={context} " +
             $"code={taskServer?.ErrorCode ?? exception.GetType().Name}; " +
-            $"stopping heartbeat: {exception.Message}");
+            $"recovery ended: {exception.Message}");
         return false;
     }
 
@@ -1549,6 +1637,7 @@ public sealed class RemoteReviewExecutor
         await _authorityOperationGate.WaitAsync(CancellationToken.None);
         try
         {
+            ThrowIfAuthorityLost();
             await RenewOnceAsync(_options.HandoffLeaseTtlSeconds, CancellationToken.None,
                 exactContainerAuthority: WorkContainerResultSpool.For(_slot).OwnsAttempt);
             _log(
@@ -1557,7 +1646,7 @@ public sealed class RemoteReviewExecutor
                 $"requestedTtlSeconds={_options.HandoffLeaseTtlSeconds} " +
                 $"expiresAt={_authority.Lease.ExpiresAt:O}");
         }
-        catch (Exception exception)
+        catch (Exception exception) when (!AuthorityLost)
         {
             _log(
                 $"review handoff lease extension failed attempt={attemptId}: {exception.Message}; " +

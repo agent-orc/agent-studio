@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Runner;
 
@@ -26,6 +26,13 @@ public class OrchestratorLog
     internal const string JournalDirectory = ".orchestrator-journal";
     internal const string LegacyRelativePath = ".orchestrator/orchestrator.jsonl";
     internal const string IndexName = "index-v1";
+
+    /// <summary>
+    /// Newest journal bytes read for <see cref="ReadLatest"/>. At the measured
+    /// average of 800 bytes per entry (AGT-4821) 2 MiB hold about 2,600
+    /// entries, more than the 500 the workspace feed shows.
+    /// </summary>
+    public const long RecentWindowBytes = 2L * 1024 * 1024;
     private const string IndexTempRelativePath = ".orchestrator/orchestrator-journal-index.tmp";
     private static readonly object[] JournalGates = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
 
@@ -80,7 +87,7 @@ public class OrchestratorLog
                 var durable = matchesReceipt != null;
                 // Replays still seal a torn tail and retry any failed durability flush.
                 var alreadyPublished = matchesReceipt != null
-                    && ReadEntries(watchPath, directory, legacy, last, requireComplete: true).Any(matchesReceipt.Invoke);
+                    && ReadEntries(watchPath, directory, legacy, last, requireComplete: true).Rows.Any(matchesReceipt.Invoke);
                 byte[] line = alreadyPublished ? [] : Encoding.UTF8.GetBytes(JsonSerializer.Serialize(entry, WriteOpts) + "\n");
                 if (last == 0 && !IsWorkspaceProject(watchPath)
                     && TryAppendWithinLimit(legacy, line, _maximumFileBytes, FileMode.OpenOrCreate, durable))
@@ -115,11 +122,28 @@ public class OrchestratorLog
     /// The parsed entries and the read position are kept in the shared
     /// <see cref="AppendOnlyLogCache"/>, so a repeated read of an unchanged
     /// journal reads no segment bytes and one after an append reads only the
-    /// new bytes (AGT-4796).
+    /// new bytes (AGT-4796). Callers that need the whole history, such as the
+    /// duplicate checks before an append, use this read.
     /// </summary>
-    public List<OrchestratorLogEntry> Read(string watchPath)
+    public List<OrchestratorLogEntry> Read(string watchPath) => Read(watchPath, long.MaxValue).Rows;
+
+    /// <summary>
+    /// The newest <paramref name="count"/> entries, oldest first (AGT-4821).
+    /// Reads only the newest <see cref="RecentWindowBytes"/> of the journal,
+    /// or serves them from a cached whole read; when that window holds fewer
+    /// entries and older content exists, the whole journal is read.
+    /// </summary>
+    public List<OrchestratorLogEntry> ReadLatest(string watchPath, int count)
     {
-        if (string.IsNullOrWhiteSpace(watchPath)) return [];
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
+        var recent = Read(watchPath, RecentWindowBytes);
+        var rows = recent.Rows.Count < count && recent.Truncated ? Read(watchPath) : recent.Rows;
+        return rows.Count > count ? rows.GetRange(rows.Count - count, count) : rows;
+    }
+
+    private LogRows<OrchestratorLogEntry> Read(string watchPath, long windowBytes)
+    {
+        if (string.IsNullOrWhiteSpace(watchPath)) return new([], false);
         lock (JournalGates[GateIndex(watchPath)])
         {
             var directory = Path.Combine(watchPath, JournalDirectory);
@@ -127,11 +151,11 @@ public class OrchestratorLog
             var hasSource = File.Exists(legacy);
             try
             {
-                return ReadEntries(watchPath, directory, legacy, ReadIndex(directory).Last, requireComplete: hasSource);
+                return ReadEntries(watchPath, directory, legacy, ReadIndex(directory).Last, requireComplete: hasSource, windowBytes);
             }
             catch (Exception ex) when (hasSource && ex is FileNotFoundException or InvalidDataException)
             {
-                return ReadEntries(watchPath, directory, legacy, 0, requireComplete: true);
+                return ReadEntries(watchPath, directory, legacy, 0, requireComplete: true, windowBytes);
             }
         }
     }
@@ -141,22 +165,23 @@ public class OrchestratorLog
     /// one byte stream. Without <paramref name="requireComplete"/>, a missing
     /// segment of an artifact checkout breaks any record spanning the gap.
     /// </summary>
-    private List<OrchestratorLogEntry> ReadEntries(string watchPath, string directory, string legacy, int last, bool requireComplete)
+    private LogRows<OrchestratorLogEntry> ReadEntries(string watchPath, string directory, string legacy, int last,
+        bool requireComplete, long windowBytes = long.MaxValue)
     {
         var key = "orchestrator:" + Path.TrimEndingDirectorySeparator(Path.GetFullPath(watchPath));
         if (last == 0)
         {
-            try { return _logCache.Read(key, [new LogPart(legacy)], long.MaxValue, ParseEntry).Rows; }
+            try { return _logCache.Read(key, [new LogPart(legacy)], windowBytes, ParseEntry); }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
                 _logCache.Forget(key);
-                return [];
+                return new([], false);
             }
         }
         var parts = new LogPart[last];
         for (var number = 1; number <= last; number++)
             parts[number - 1] = new LogPart(SegmentPath(directory, number), Optional: !requireComplete);
-        return _logCache.Read(key, parts, long.MaxValue, ParseEntry).Rows;
+        return _logCache.Read(key, parts, windowBytes, ParseEntry);
     }
 
     private static OrchestratorLogEntry? ParseEntry(string line)

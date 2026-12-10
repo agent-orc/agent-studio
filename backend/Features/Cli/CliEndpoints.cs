@@ -18,8 +18,35 @@ internal sealed class ModelSelectionServiceEndpoint
 /// </summary>
 public sealed record ReserveSetting(int Points);
 
+/// <summary>Body for <c>PUT /api/model-selection/policy/provider-preference</c> (AGT-4746).</summary>
+public sealed record ProviderPreferenceRequest(string? Provider, DateTimeOffset? Until = null, int? UntilUsedPercent = null,
+    IReadOnlyList<string>? Keep = null);
+
 public static class CliEndpoints
 {
+    public const string ProviderPreferencePath = "/api/model-selection/policy/provider-preference";
+
+    /// <summary>The provider preference with whether it applies now and why it ended.</summary>
+    private static object ProviderPreferenceState(ModelSelectionPolicy policy, QuotaService quota, TimeProvider clock)
+    {
+        var preference = policy.ProviderPreference;
+        if (preference is null) return new { preference = (ProviderPreference?)null, active = false, endReason = (string?)null, usedPercent = (double?)null };
+        var reading = quota.GetRoutingEvidence(preference.Provider).Snapshot;
+        var endReason = ProviderPreferencePolicy.EndReason(preference, clock.GetUtcNow(), reading);
+        return new { preference, active = endReason is null, endReason, usedPercent = ProviderPreferencePolicy.MostUsedPercent(reading) };
+    }
+
+    private static async Task<IResult> EffectiveRoutes(string? project, string? pipelineType,
+        ModelSelectionEffectiveService selection, IHttpClientFactory clients,
+        V1ReviewExecutorRegistry registry, TimeProvider time, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(pipelineType) && !AgentStudio.Shared.PipelineTypes.IsValid(pipelineType))
+            return Results.BadRequest(new { error = "Unknown pipelineType." });
+        var persona = await selection.GetPersonaAsync(project, clients, registry, time, ct);
+        return Results.Ok(new { project, pipelineType, routes = selection.Get(project, pipelineType).Append(persona),
+            personaCategories = PersonaModelCategory.Categories });
+    }
+
     public static void MapCliEndpoints(this WebApplication app)
     {
         var pricing = app.Services.GetRequiredService<ITokenPricing>();
@@ -27,13 +54,8 @@ public static class CliEndpoints
 
         var cliGroup = app.MapGroup("/api/cli");
 
-        app.MapGet("/api/model-selection/effective", (
-            string? project, string? pipelineType, ModelSelectionEffectiveService selection) =>
-        {
-            if (!string.IsNullOrWhiteSpace(pipelineType) && !AgentStudio.Shared.PipelineTypes.IsValid(pipelineType))
-                return Results.BadRequest(new { error = "Unknown pipelineType." });
-            return Results.Ok(new { project, pipelineType, routes = selection.Get(project, pipelineType) });
-        });
+        app.MapGet("/api/model-selection", EffectiveRoutes);
+        app.MapGet("/api/model-selection/effective", EffectiveRoutes);
 
         app.MapGet("/api/model-selection/drill", (string? project, string? pipelineType, ModelRoutingDrill drill) =>
             Results.Ok(drill.Run(project, pipelineType)));
@@ -48,7 +70,7 @@ public static class CliEndpoints
             .WithMetadata(ModelSelectionServiceEndpoint.Instance);
         app.MapPost(RoutePermissionCatalog.ModelSelectionPlanPath, (HttpContext context,
             AgentStudio.TaskServer.Contracts.ModelRouteAdmissionRequest input,
-            IModelSelectionService selection, TaskScannerService scanner, AgentStudio.Pipeline.ModelRoutingPolicyRegistry routing) =>
+            IModelSelectionService selection, TaskScannerService scanner, AgentStudio.ModelRouting.ModelRoutingPolicyRegistry routing) =>
         {
             if (!context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -73,6 +95,24 @@ public static class CliEndpoints
                 DecisionKey: request.AttemptId, RecordEveryCall: true)).Result);
         }).WithMetadata(ModelSelectionServiceEndpoint.Instance);
         app.MapGet("/api/model-selection/policy", (ModelSelectionPolicyStore policy) => Results.Ok(policy.Get()));
+        // AGT-4746: prefer one provider for new and waiting coding cards until a time or a quota level.
+        app.MapGet(ProviderPreferencePath, (ModelSelectionPolicyStore policy, QuotaService quota, TimeProvider clock)
+            => Results.Ok(ProviderPreferenceState(policy.Get(), quota, clock)));
+        app.MapPut(ProviderPreferencePath, (ProviderPreferenceRequest request, HttpContext context,
+            ModelSelectionPolicyStore policy, QuotaService quota, TimeProvider clock) =>
+        {
+            var (preference, error) = ProviderPreferencePolicy.Validate(request?.Provider, request?.Until,
+                request?.UntilUsedPercent, request?.Keep, clock.GetUtcNow(), AgentStudio.Tasks.TaskCrudEndpoints.OperatorActor(context));
+            if (error is not null) return Results.BadRequest(new { error = "invalid-provider-preference", message = error });
+            var previous = policy.Get().ProviderPreference;
+            return Results.Ok(new { previous, state = ProviderPreferenceState(policy.SetProviderPreference(preference), quota, clock) });
+        });
+        app.MapDelete(ProviderPreferencePath, (ModelSelectionPolicyStore policy, QuotaService quota, TimeProvider clock) =>
+        {
+            var previous = policy.Get().ProviderPreference;
+            var current = previous is null ? policy.Get() : policy.SetProviderPreference(null);
+            return Results.Ok(new { ended = previous is not null, previous, state = ProviderPreferenceState(current, quota, clock) });
+        });
         app.MapPut("/api/model-selection/policy/consumers/{consumer}",
             (string consumer, ConsumerModelPolicy setting, ModelSelectionPolicyStore policy) =>
         {
@@ -84,10 +124,8 @@ public static class CliEndpoints
                 return Results.BadRequest(new { error = "Primary route has an unknown CLI." });
             if (setting.Fallbacks?.Routes.Any(route => !CliTypes.IsValid(route.Cli)) == true)
                 return Results.BadRequest(new { error = "Fallback route has an unknown CLI." });
-            if (string.Equals(consumer, "persona", StringComparison.OrdinalIgnoreCase)
-                && (setting.Primary is { } persona && CliTypes.Normalize(persona.Cli) != CliTypes.Claude
-                    || setting.Fallbacks?.Routes.Any(route => CliTypes.Normalize(route.Cli) != CliTypes.Claude) == true))
-                return Results.BadRequest(new { error = "Persona leases require a Claude Code route." });
+            if (ModelSelectionPolicyStore.ValidateConsumerCategory(consumer, setting) is { } error)
+                return Results.BadRequest(new { error });
             return Results.Ok(policy.SetConsumer(consumer, setting));
         });
         app.MapGet("/api/model-selection/events", (string? provider, string? project,
@@ -120,7 +158,7 @@ public static class CliEndpoints
 
         cliGroup.MapGet("/{cliType}/models", async (HttpContext context, string cliType, bool? refresh, CliRouter router,
             IConfiguration configuration, IHttpClientFactory clients,
-            AgentStudio.Runner.V1ReviewExecutorRegistry executionHosts, CancellationToken ct) =>
+            AgentStudio.Review.V1ReviewExecutorRegistry executionHosts, CancellationToken ct) =>
         {
             if (!CliTypes.IsValid(cliType))
                 return Results.BadRequest(new { error = $"Unknown cliType '{cliType}'" });
@@ -182,7 +220,7 @@ public static class CliEndpoints
         // and Workspace CLI Management all look a pinned model id up against
         // this list client-side to decide whether to show "update available" -
         // no per-card backend computation needed.
-        cliGroup.MapGet("/model-migrations", (AgentStudio.Pipeline.ModelMigrationCatalogRegistry registry) =>
+        cliGroup.MapGet("/model-migrations", (AgentStudio.ModelRouting.ModelMigrationCatalogRegistry registry) =>
         {
             return Results.Ok(new
             {
@@ -322,9 +360,10 @@ public static class CliEndpoints
 
         cliGroup.MapPut("/quota/wait-policy", (SetCliQuotaWaitPolicyRequest req, CliQuotaWaitPolicyService policy) =>
         {
-            if (req.ThresholdMinutes is < CliQuotaWaitPolicyService.MinThresholdMinutes or > CliQuotaWaitPolicyService.MaxThresholdMinutes)
+            var thresholdMinutes = req.ThresholdMinutes ?? CliQuotaWaitPolicyService.DefaultThresholdMinutes;
+            if (thresholdMinutes is < CliQuotaWaitPolicyService.MinThresholdMinutes or > CliQuotaWaitPolicyService.MaxThresholdMinutes)
                 return Results.BadRequest(new { error = $"thresholdMinutes must be between {CliQuotaWaitPolicyService.MinThresholdMinutes} and {CliQuotaWaitPolicyService.MaxThresholdMinutes}" });
-            return Results.Ok(policy.SetGlobal(req.Enabled, req.ThresholdMinutes));
+            return Results.Ok(policy.SetGlobal(req.Enabled ?? CliQuotaWaitPolicyService.DefaultEnabled, thresholdMinutes));
         });
 
         // Every selectable CLI gets an effective row: the operator's persisted
@@ -657,12 +696,6 @@ public static class CliEndpoints
             }).ToArray() ?? [],
         };
     }
-}
-
-public sealed record SetCliQuotaWaitPolicyRequest
-{
-    public bool Enabled { get; init; }
-    public int ThresholdMinutes { get; init; } = CliQuotaWaitPolicyService.DefaultThresholdMinutes;
 }
 
 public sealed record SetCliFallbackPreferenceRequest(

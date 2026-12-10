@@ -188,6 +188,9 @@ launches a command is work, including when its script waits internally.
   subscription digest when multiple accounts need distinct rows. Host terminal output and
   credential material never cross this route. Gemini has no host-readable
   subscription quota and is shown as unavailable.
+  For Codex and Claude, a reset label that gives only a clock time uses the
+  host-local date. It rolls to tomorrow only when the time is more than
+  15 minutes past, so a probe at the reset boundary can still identify it.
   Claude uses its account UUID or, if needed, a locally hashed account email;
   Codex uses the ID token subject or account ID. If neither exposes a stable
   identity, the host hashes the provider name as the fallback subscription key.

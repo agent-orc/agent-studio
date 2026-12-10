@@ -1,8 +1,11 @@
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.TaskServer.Diagnostics;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TaskServer.Recovery;
+using AgentStudio.TaskServer.AttemptCredentials;
+using AgentStudio.TaskServer.RootKeys;
 using AgentStudio.Tokens;
 using Microsoft.Extensions.Options;
 using System.Text.Json;
@@ -12,6 +15,9 @@ if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAsse
 
 if (args.Length > 0 && args[0] == "attempt-credentials")
     return await AgentStudio.TaskServer.AttemptCredentials.AttemptCredentialImportCommand.RunAsync(args[1..], default);
+
+if (args is ["root-key", .. var rootKeyArgs])
+    return AttemptRootKeyCommand.Run(rootKeyArgs, Console.Out, Console.Error);
 
 TaskServerCommandLine command;
 try
@@ -45,6 +51,7 @@ builder.WebHost.ConfigureKestrel(options =>
 builder.Services.AddSingleton(serviceProvider =>
     TaskServerBootstrapOptions.Load(
         serviceProvider.GetRequiredService<IConfiguration>()));
+builder.Services.AddTaskServerHostIdentity();
 builder.Services.AddSingleton<TaskServerStartupExecutionAdmission>();
 builder.Services
     .AddOptions<TaskServerOptions>()
@@ -95,14 +102,8 @@ builder.Services.AddSingleton<ITokenPricing, TokenEconomyPriceProvider>();
 builder.Services.AddSingleton<ModelCallStore>();
 builder.Services.AddHostedService<ModelCallRetentionService>();
 builder.Services.AddSingleton<ArtifactChunkStore>();
-builder.Services.AddSingleton<AgentStudio.TaskServer.AttemptCredentials.IAttemptRootSecretStore>(services =>
-{
-    var options = services.GetRequiredService<Microsoft.Extensions.Options.IOptions<TaskServerOptions>>().Value;
-    var keyFile = options.AttemptCredentialWrappingKeyFile
-        ?? Path.Combine(options.ResolveDataDirectory(), "unconfigured-attempt-wrap-key");
-    return new AgentStudio.TaskServer.AttemptCredentials.EncryptedAttemptRootSecretStore(
-        Path.Combine(options.ResolveDataDirectory(), "attempt-root-secrets"), keyFile);
-});
+builder.Services.AddSingleton<IAttemptRootSecretStore>(services =>
+    services.GetRequiredService<TaskServerStore>().AttemptRoots);
 builder.Services.AddHttpClient<AgentStudio.TaskServer.AttemptCredentials.IRepositoryTokenIssuer,
     AgentStudio.TaskServer.AttemptCredentials.GitHubAppTokenIssuer>(client => client.Timeout = TimeSpan.FromSeconds(20));
 // SM-11: tokens of finished attempts are revoked even when their host never tears down.
@@ -148,6 +149,19 @@ builder.Services.AddHostedService(sp => new OperatorCaseRetentionService(
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<OperatorCaseRetentionService>>()));
 builder.Services.AddHostedService<CredentialReminderHostedService>();
 builder.Services.AddHostedService<ReviewCapabilityBlockerMonitor>();
+builder.Services.AddSingleton(services =>
+{
+    var options = services.GetRequiredService<IOptions<TaskServerOptions>>().Value;
+    var broker = services.GetRequiredService<GitHubAppBroker>();
+    return new GitHubRepositoryGit(options.GitCommand,
+        (repository, access, ct) => broker.IssueDedicatedAsync(repository.CloneUrl, access, ct));
+});
+builder.Services.AddSingleton(services =>
+{
+    var options = services.GetRequiredService<IOptions<TaskServerOptions>>().Value;
+    return new WorkspaceExportGit(options.GitCommand, remoteGit: services.GetRequiredService<GitHubRepositoryGit>(),
+        repositoryUrl: options.WorkspaceRepositoryUrl);
+});
 builder.Services.AddSingleton<WorkspaceExportService>();
 builder.Services.AddSingleton<WorkspaceExportStatus>();
 builder.Services.AddHostedService<WorkspaceExportHostedService>();
@@ -159,9 +173,25 @@ if (!string.IsNullOrWhiteSpace(configuredUrl)
     && string.IsNullOrWhiteSpace(builder.WebHost.GetSetting(WebHostDefaults.ServerUrlsKey)))
     builder.WebHost.UseUrls(configuredUrl);
 
+builder.Services.AddSingleton<ICodingRoleHandoff, SshCodingRoleHandoff>();
+
 await using var app = builder.Build();
+var attemptKeyDataDirectory = app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ResolveDataDirectory();
+using var attemptKeyLease = RootKeyRotation.Lock(attemptKeyDataDirectory, exclusive: false);
+new RootKeyRotation(EncryptedAttemptRootSecretStore.DirectoryFor(attemptKeyDataDirectory)).RequireIdle();
 if (command.Kind == TaskServerCommandKind.Serve && modelRouteAdmissionEnabled)
     app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ValidateModelRouteAdmission();
+if (command.Kind == TaskServerCommandKind.WorkspaceGit)
+{
+    var options = app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value;
+    var target = Path.GetFullPath(command.ExportTarget!);
+    var git = app.Services.GetRequiredService<WorkspaceExportGit>();
+    var timeout = TimeSpan.FromSeconds(Math.Clamp(options.WorkspaceExportPushTimeoutSeconds, 10, 3600));
+    var result = await git.SynchronizeAsync(command.WorkspaceGitOperation!, target, WorkspaceExportGit.Branch(options), timeout, default);
+    if (result.Code == 0) return 0;
+    Console.Error.WriteLine($"Task Server workspace {command.WorkspaceGitOperation} failed: {result.Error}");
+    return 1;
+}
 var store = app.Services.GetRequiredService<TaskServerStore>();
 // The broker lists the store's repositories, so the store reads GitHub's visibility through this hook.
 store.ReportedRepositoryPrivate = app.Services
@@ -236,9 +266,7 @@ if (command.Kind == TaskServerCommandKind.Export)
         var exported = await app.Services.GetRequiredService<WorkspaceExportService>().ExportAsync(target, default);
         WorkspaceExportCommit? committed = null;
         if (command.ExportCommit && WorkspaceExportGit.IsRepository(target))
-            committed = await new WorkspaceExportGit(
-                    app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.GitCommand)
-                .CommitAsync(target, exported, default);
+            committed = await app.Services.GetRequiredService<WorkspaceExportGit>().CommitAsync(target, exported, default);
         Console.WriteLine(JsonSerializer.Serialize(new { export = exported, commit = committed }, commandJson));
         return committed?.Error is null ? 0 : 1;
     }
@@ -374,6 +402,7 @@ app.UseMiddleware<StudioContributorMiddleware>();
 app.UseMiddleware<TaskServerProtocolMiddleware>();
 app.UseMiddleware<ArtifactRequestLimitMiddleware>();
 app.MapTaskServerEndpoints();
+app.MapTaskServerHostIdentity();
 app.MapCpuSampleEndpoints();
 TaskServerModelRoutingClient.MapServiceVerification(app);
 app.MapSourceFactsEndpoints();

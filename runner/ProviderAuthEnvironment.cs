@@ -1,3 +1,6 @@
+using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentRunner;
 
 /// <summary>
@@ -8,6 +11,90 @@ namespace AgentRunner;
 internal static class ProviderAuthEnvironment
 {
     public const string ClaudeCodeOAuthToken = "CLAUDE_CODE_OAUTH_TOKEN";
+    private static readonly HashSet<string> OverridingCredentials = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", ClaudeCodeOAuthToken, "OPENAI_API_KEY",
+        "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_ACCESS_TOKEN", "ANTHROPIC_IDENTITY_TOKEN"
+    };
+
+    internal static string? FederationProvider(string? cliType) => CliSelection.NormalizeCliType(cliType) switch
+    {
+        CliSelection.ClaudeCli => ModelProviderAuthentication.Anthropic,
+        CliSelection.CodexCli => ModelProviderAuthentication.OpenAI,
+        _ => null
+    };
+
+    internal static IReadOnlyList<string> RemoveOverrides(IDictionary<string, string?> environment)
+    {
+        var removed = environment.Keys.Where(OverridingCredentials.Contains).ToArray();
+        foreach (var name in removed) environment.Remove(name);
+        return removed;
+    }
+
+    internal static void ConfigureFederation(IDictionary<string, string?> environment, IList<string> arguments,
+        FederatedProviderLaunch launch)
+    {
+        if (!OperatingSystem.IsLinux() || !ProviderFederationHost.IsAttemptDirectory(launch.Directory)
+            || !Directory.Exists(launch.Directory))
+            throw new InvalidOperationException("The attempt's provider federation directory is unavailable.");
+        RemoveOverrides(environment);
+        var home = Path.Combine(launch.Directory, "home");
+        Directory.CreateDirectory(home);
+        environment["HOME"] = home;
+        environment["XDG_CONFIG_HOME"] = Path.Combine(home, "config");
+        environment["XDG_DATA_HOME"] = Path.Combine(home, "data");
+        environment["XDG_STATE_HOME"] = Path.Combine(home, "state");
+        environment["XDG_CACHE_HOME"] = Path.Combine(home, "cache");
+        if (launch.Provider == ModelProviderAuthentication.Anthropic)
+        {
+            environment["CLAUDE_CONFIG_DIR"] = Directory.CreateDirectory(Path.Combine(home, ".claude")).FullName;
+            var anthropicConfig = Directory.CreateDirectory(Path.Combine(home, "anthropic")).FullName;
+            // Claude Code continues with the in-memory credential when its SDK
+            // cannot write the on-disk federation cache.
+            Directory.CreateDirectory(Path.Combine(anthropicConfig, "credentials"),
+                UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            environment["ANTHROPIC_CONFIG_DIR"] = anthropicConfig;
+            environment["ANTHROPIC_FEDERATION_RULE_ID"] = launch.Mode.RuleId;
+            environment["ANTHROPIC_ORGANIZATION_ID"] = launch.Mode.OrganizationId;
+            if (launch.Mode.ServiceAccountId is { } account) environment["ANTHROPIC_SERVICE_ACCOUNT_ID"] = account;
+            if (launch.Mode.WorkspaceId is { } workspace) environment["ANTHROPIC_WORKSPACE_ID"] = workspace;
+            environment["ANTHROPIC_IDENTITY_TOKEN_FILE"] = ProviderFederationHost.AssertionPath(launch);
+            environment["CI"] = "1";
+            arguments.Add("--setting-sources");
+            arguments.Add("");
+        }
+        else
+        {
+            environment["CODEX_HOME"] = Directory.CreateDirectory(Path.Combine(home, ".codex")).FullName;
+            ConfigureCodexHelper(arguments, launch);
+        }
+    }
+
+    private static void ConfigureCodexHelper(IList<string> arguments, FederatedProviderLaunch launch)
+    {
+        const string provider = "model_providers.studio-federated";
+        var binary = RunnerReleaseIdentity.CurrentBinaryPath;
+        var helperArgs = new List<string> { "provider-access-token", ProviderFederationHost.SocketPath(launch) };
+        if (Path.GetFileNameWithoutExtension(binary) == "dotnet")
+            helperArgs.Insert(0, typeof(ProviderAuthEnvironment).Assembly.Location);
+        var overrides = new[]
+        {
+            "model_provider=\"studio-federated\"",
+            "cli_auth_credentials_store=\"file\"",
+            $"{provider}.name=\"OpenAI API federation\"",
+            $"{provider}.base_url={JsonSerializer.Serialize(launch.Mode.ApiBaseUrl)}",
+            $"{provider}.wire_api=\"responses\"",
+            $"{provider}.auth.command={JsonSerializer.Serialize(binary)}",
+            $"{provider}.auth.args={JsonSerializer.Serialize(helperArgs)}",
+            $"{provider}.auth.timeout_ms=30000",
+            $"{provider}.auth.refresh_interval_ms={launch.Mode.LifetimeSeconds * 500}"
+        };
+        for (var index = overrides.Length - 1; index >= 0; index--)
+        {
+            arguments.Insert(0, overrides[index]);
+            arguments.Insert(0, "-c");
+        }
+    }
 
     // A device sign-in's unverified Claude token, visible only to CLI children started from
     // that sign-in's own async flow (its probe). Every other child keeps the accepted token.

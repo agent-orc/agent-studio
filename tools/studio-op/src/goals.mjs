@@ -304,33 +304,52 @@ export const goalCommands = {
           + `${outcome?.key ?? key} stays ${outcome?.state ?? 'achieved'} and is held as ${guardrail.key}.` };
     },
   },
-
-  'doc set': {
-    summary: 'doc set DOSSIER --project P (--goal KEY ... | --clear-goals): replace the goals a Dossier serves.',
-    spec: { project: 'string', goal: 'list', clearGoals: 'boolean' },
-    async run(ctx, positionals, options) {
-      const dossier = one(positionals, 'doc set DOSSIER --project NAME (--goal KEY ... | --clear-goals)');
-      if (options.goal && options.clearGoals) throw usage('invalid-option', 'Give --goal or --clear-goals, not both.');
-      if (!options.goal && !options.clearGoals) throw usage('missing-option', 'Give --goal KEY (repeatable) or --clear-goals.');
-      const goals = options.clearGoals ? [] : options.goal.map(value => {
-        const text = field(value, 'goal');
-        if (!GOAL_KEY.test(text)) throw usage('invalid-option', `--goal ${text} is not a goal key such as AGT-G1.`);
-        return text.toUpperCase();
-      });
-      const project = projectOf(options, dossier, DOSSIER_KEY);
-      let id = dossier;
-      if (DOSSIER_KEY.test(dossier)) {
-        // A Dossier key (AGT-W12) names its folder through the catalogue, history included.
-        const catalogue = await ctx.client.request('GET', `/api/projects/${enc(project)}/workbenches`, { query: { history: 'true' } });
-        const item = (catalogue?.items ?? []).find(entry => String(entry.key ?? '').toLowerCase() === dossier.toLowerCase());
-        if (!item) throw new OperationError('dossier-not-found', `No Dossier with key ${dossier} in ${project}.`, { exitCode: EXIT.NOT_FOUND });
-        id = item.id;
-      }
-      const answer = await write(ctx, 'PUT', `/api/projects/${enc(project)}/workbenches/${enc(id)}/goals`, { goals });
-      const linked = answer?.goals ?? goals;
-      const name = id === dossier ? id : `${dossier} (${id})`;
-      return { data: { project, dossier: id, key: DOSSIER_KEY.test(dossier) ? dossier.toUpperCase() : null, goals: linked, revision: answer?.revision ?? null },
-        text: linked.length ? `Dossier ${name} serves ${linked.join(', ')}.` : `Dossier ${name} serves no goal.` };
-    },
-  },
 };
+
+/** The Dossier field flags of doc set (AGT-4761); a goal link goes in its own call. */
+const DOC_FIELD_FLAGS = ['kind', 'state', 'area', 'tag', 'clearTags', 'title', 'summary', 'reason', 'revision'];
+const flagName = name => name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
+
+/** Replaces the goals a Dossier serves through PUT /api/projects/{p}/workbenches/{id}/goals. */
+async function setDossierGoals(ctx, positionals, options) {
+  const dossier = one(positionals, 'doc set DOSSIER [--project NAME] (--goal KEY ... | --clear-goals)');
+  if (options.goal && options.clearGoals) throw usage('invalid-option', 'Give --goal or --clear-goals, not both.');
+  const goals = options.clearGoals ? [] : options.goal.map(value => {
+    const text = field(value, 'goal');
+    if (!GOAL_KEY.test(text)) throw usage('invalid-option', `--goal ${text} is not a goal key such as AGT-G1.`);
+    return text.toUpperCase();
+  });
+  const project = projectOf(options, dossier, DOSSIER_KEY);
+  let id = dossier;
+  if (DOSSIER_KEY.test(dossier)) {
+    // A Dossier key (AGT-W12) names its folder through the catalogue, history included.
+    const catalogue = await ctx.client.request('GET', `/api/projects/${enc(project)}/workbenches`, { query: { history: 'true' } });
+    const item = (catalogue?.items ?? []).find(entry => String(entry.key ?? '').toLowerCase() === dossier.toLowerCase());
+    if (!item) throw new OperationError('dossier-not-found', `No Dossier with key ${dossier} in ${project}.`, { exitCode: EXIT.NOT_FOUND });
+    id = item.id;
+  }
+  const answer = await write(ctx, 'PUT', `/api/projects/${enc(project)}/workbenches/${enc(id)}/goals`, { goals });
+  const linked = answer?.goals ?? goals;
+  const name = id === dossier ? id : `${dossier} (${id})`;
+  return { data: { project, dossier: id, key: DOSSIER_KEY.test(dossier) ? dossier.toUpperCase() : null, goals: linked, revision: answer?.revision ?? null },
+    text: linked.length ? `Dossier ${name} serves ${linked.join(', ')}.` : `Dossier ${name} serves no goal.` };
+}
+
+/**
+ * doc set with goal links: --goal or --clear-goals replaces the goals a Dossier
+ * serves; without them the AGT-4761 field command runs unchanged.
+ */
+export function withGoalLinks(fieldCommand) {
+  return {
+    ...fieldCommand,
+    summary: `${fieldCommand.summary} Or doc set DOSSIER [--project P] (--goal KEY ... | --clear-goals): replace the goals a Dossier serves.`,
+    spec: { ...fieldCommand.spec, goal: 'list', clearGoals: 'boolean' },
+    async run(ctx, positionals, options) {
+      if (options.goal === undefined && !options.clearGoals) return fieldCommand.run(ctx, positionals, options);
+      const fields = DOC_FIELD_FLAGS.filter(name => options[name] !== undefined && options[name] !== false);
+      if (fields.length)
+        throw usage('invalid-option', `Set goals in their own doc set; --${fields.map(flagName).join(', --')} need a second call.`);
+      return setDossierGoals(ctx, positionals, options);
+    },
+  };
+}

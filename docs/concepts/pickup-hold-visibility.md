@@ -76,6 +76,11 @@ The dispatch rejection is checked last: a card the local gate already refuses wa
 never offered to a runner, so a leftover refusal must not claim to be what is
 holding it.
 
+A `quota-evidence-missing` refusal uses the `dispatch-rejection` mechanism
+and shows the selector's recovery reason. The resolution offers to re-offer
+the card. A model acceptance gap uses the `host-capability-missing` mechanism
+and retains its capability remedy.
+
 Each hold carries `sinceUtc` (the refusal instant for a refused dispatch, the
 lane entry otherwise), `heldForSeconds`, `unsatisfiable`, and `resolutions[]`.
 The board card omits `heldForSeconds`; the client derives the age from

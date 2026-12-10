@@ -485,7 +485,7 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   Dossier proposals, or the `promote-to-coding` form) as buttons (AGT-3700).
   A follow-up that names a Dossier section, decision (`D3`), option, or open
   question is a Dossier edit and is never refused. This is `ContinueModeGuardPolicy`
-  (`backend/Shared/Runner/ContinueModeGuardPolicy.cs`): a card repurposed into
+  (`backend/Features/Runner/ContinueModeGuardPolicy.cs`): a card repurposed into
   a concept card must not silently re-run in concept mode against an
   implementation prompt, do no implementation, and escalate with no useful
   work (AGT-2795). The caller bypasses the guard by echoing the card's current
@@ -544,7 +544,22 @@ The standalone Task Server stores an optional, versioned project placement at
 `platform:linux` or `platform:windows` for coding and review roles. An
 optional `pinnedRunnerId` keeps work tied to one registered machine. A second
 host with matching capabilities and a project grant needs no task rewrite.
-Missing placement retains the previous claim behavior.
+Missing placement retains the previous claim behavior. Project Settings uses
+the placement version as `expectedVersion` when changing the runner pin and
+resubmits the current capability requirements and slot limit. A concurrent
+change returns a version conflict and Studio re-reads the current placement.
+
+The first-run checklist reads the pin from
+`GET /api/v1/projects/{projectId}/repository` and uses an ordinary Ready card
+for each installation, project, and pinned runner. Task creation accepts a
+client-supplied `taskId`. The checklist looks up that ID before creation and
+after an ambiguous response. A Task Server attempt read at
+`GET /api/v1/projects/{projectId}/tasks/{taskIdentity}/attempts` includes the
+stored `run.resultSha` and `run.repositoryId` when the attempt has a delivered
+result. These fields are null on attempts without that evidence. The checklist
+correlates these fields and the runner and fence with the acknowledged handoff,
+artifact inventory, passing review, and integrated publication for the same
+source attempt.
 
 The coding claim transaction checks the caller's authenticated runner and
 instance, host drain, fresh required capabilities, host project grant, available
@@ -2027,7 +2042,12 @@ content artifact remains in its folder.
 When the delivery or verdict brief version differs from the current brief,
 Human Review announces the acceptance block before the owner acts. Prompt edits
 record `brief_changed` and retain the immediately preceding text for a brief
-difference view. A refused acceptance records `completion_content_refused` with
+difference view. `POST /api/tasks/{id}/prompt/append` (AGT-4746, operation
+`card.prompt-append`) appends one section through the same write unless the
+prompt already holds the section's first non-blank line as a line of its own;
+it answers `appended` and refuses a running card with `409 card-running`. A
+card route write (`PUT /api/tasks/{id}/route`) records `route_changed` with the
+previous and new CLI, model, thinking level and pin mode. A refused acceptance records `completion_content_refused` with
 the refusal code, text, actor, and all three brief versions. The owner can
 request a content-only remote ReviewAttempt for the same completed RunAttempt;
 its plan contains only `requirement-fit` or `concept-fit` and uses the current
@@ -2326,10 +2346,49 @@ as `acceptance-rail-run`.
 
 ## Persona catalogue and workspace activation (PT-1)
 
-The persona team ([Dossier](../../persona-team/index.html), AGT-3573, decisions
-PT-D1 and PT-D12) starts with a versioned catalogue and an application-owned
-activation per workspace. Nothing runs yet: principals and grants (PT-2) and
-scheduling (PT-3) read these records.
+An Agent role is a versioned template. A Persona is an instance at one
+installation, workspace or project, with its own principal, allowance and
+history. The [persona team Dossier](../../persona-team/index.html#persona-owner-decisions)
+records the Owner's decisions for PT-14.
+
+- **Instance routes (PT-14).** `GET /api/workspaces/{id}/personas/instances`
+  lists Personas at the workspace and its projects. The parallel collection
+  `/api/personas/installation/instances` lists installation Personas for the
+  Owner. `GET {collection}/{instanceId}` reads the instance by its `prs_*`
+  `instanceId`. Each instance includes `roleId`, `descriptorRevision`,
+  `descriptorDigest`, `place: { kind, id }`, `displayName`, `handle`, the
+  effective settings, state and activation history.
+- **Create and rename.** `POST {collection}` takes `roleId` and `place`, plus
+  optional `displayName`, `handle`, `attributes`, `allowance`, `scope`,
+  `reason` and `steeringConfirmation`. The workspace route takes its own
+  workspace ID or an unarchived project ID in that workspace. The installation
+  route takes `{ "kind": "installation", "id": "installation-model-watch" }`.
+  Create needs Owner authority and fresh step-up, returns 201 in `shadow`,
+  and returns the instance URL in `Location`. Defaults are the short Agent
+  role title and place label, joined by ` · `, and an `@role-place` handle.
+  Automatic handles get a numeric suffix on collision. A role that disallows
+  the kind returns `400 persona-place-not-allowed`. A full place returns
+  `409 persona-place-limit`. Inactive Personas retain their slot and retired
+  Personas free it. `PUT {collection}/{instanceId}/identity` changes the name
+  or handle for the Owner, returns the updated instance, and rejects an
+  installation-wide handle collision with `409 persona-handle-taken`.
+- **Instance lifecycle.** `POST {collection}/{instanceId}/pause`, `/resume`,
+  `/deactivate` and `/retire` take an optional `reason` and return the updated
+  instance. `POST {collection}/{instanceId}/activate` reactivates an inactive
+  Persona at its saved place with fresh step-up and the saved settings as
+  defaults. Steering always requires the current scoped preview. Workspace
+  sheet, attributes, adopt and run-now routes also accept an instance ID.
+- **Migration and compatibility.** The workspace list still returns
+  `personas` (Agent roles and their compatibility activation) and adds an
+  `instances` array. Existing role IDs resolve to the workspace Persona, or
+  to the Persona at Steering's confirmed project. When a role allows several
+  workspace Personas, the earliest non-retired one supplies the alias.
+  The activation store derives each old activation's ID from its workspace and
+  original key, preserving the snapshot, principal, history and occurrence
+  references. Installation state keeps its existing directory. Historical
+  items, reports and receipts retain their `personaId` and expose
+  `instanceId`. The workspace budget returns the existing `personas` map and
+  an `instances` map keyed by instance ID.
 
 - **Descriptor.** `docs/app/schemas/persona.schema.json` (`PersonaDescriptorV1`):
   id, revision (`year.month.sequence`), title, aspect, kind
@@ -2340,8 +2399,10 @@ scheduling (PT-3) read these records.
   triggers, weekly budget, report template and fact floors.
   `AgentStudio.Personas.PersonaDescriptorValidator` mirrors the schema in code
   and adds what a schema cannot state: focus weights sum to 100, A2 and the
-  manager operations belong to managers only.
-- **Catalogue.** The eleven starter descriptors live in
+  manager operations belong to managers only. `places` accepts a non-empty
+  set of `installation`, `workspace` and `project`, defaulting to
+  `["workspace"]`. `maxPerPlace` is a positive integer and defaults to 1.
+- **Catalogue.** The 19 starter Agent role descriptors live in
   `backend/Policies/personas/<id>.persona.json` and are embedded in the
   backend (`PersonaCatalogue`). `revisions.lock.json` beside them records the
   digest of every published revision; `PersonaCatalogueTests` validates every
@@ -2355,7 +2416,7 @@ scheduling (PT-3) read these records.
   the routes below. An activation stores a snapshot of the descriptor it runs,
   so a new catalogue revision changes nothing until the Owner adopts it.
 - **Routes.** `GET /api/workspaces/{id}/personas` lists every catalogue entry
-  and custom persona with its activation (state `shadow`, `active`, `paused`
+  and custom Agent role with its compatibility activation (state `shadow`, `active`, `paused`
   or `inactive`) and `adoptableRevision` when the catalogue has a newer one.
   `POST .../personas/{personaId}/activate` takes optional `attributes`,
   `allowance` and `scope` (narrowing only) and `reason`; it needs an active
@@ -2374,6 +2435,8 @@ scheduling (PT-3) read these records.
   current catalogue revision plus the fork's own changes, or moves a live
   catalogue activation to the current revision; adopting into a live
   activation needs a step-up. Refusals answer `{ error, message }`.
+  An operator token or session uses the separate [persona change request](../contracts/operator-api.md#list-and-change-workspace-personas)
+  route and applies the change only after the Owner approves that exact request.
 - **Steering build mandate (GP-D8 B).** Team lists Steering as inactive until
   an Owner activates it. Configure one target per workspace in the backend
   configuration under `Steering:Workspaces:<workspaceId>` with `ProjectId`,
@@ -2560,6 +2623,17 @@ scheduling (PT-3) read these records.
   an Owner and fresh step-up, validates focus weights at 100 and A2 only for
   managers, and creates a new activation revision without changing the
   allowance. The Sheet tab states each attribute's effect.
+  The request may set `attributes.modelCategory` to an exact Token Economy
+  tier from `GET /api/model-selection`. The activation override takes priority
+  over the descriptor's optional `model.capabilityClass`, followed by the
+  central persona category. Omitting `modelCategory` preserves an existing
+  override. A category-only edit preserves the other attributes. Send
+  `resetModelCategory: true` alongside `attributes` to remove it
+  and resume descriptor or central inheritance. An unknown tier or a
+  simultaneous set and reset returns `invalid-persona-attributes` before
+  consuming the step-up. Stored descriptors and forks with legacy `balanced`
+  or `frontier` values migrate on load to `Balanced` or `Frontier`, with their
+  activation revisions, grant identities and historical events preserved.
   `GET .../personas/{personaId}/sheet` projects 30-day, lifetime and
   activation-revision records from persona items, occurrence receipts and
   reports. Rates include denominators and hide below five decided items;

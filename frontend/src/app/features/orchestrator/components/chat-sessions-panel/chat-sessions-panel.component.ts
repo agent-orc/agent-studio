@@ -46,7 +46,7 @@ export function chatLiveTone(live: string | null | undefined): StatusTone {
 const SCOPE_OPTIONS: readonly { value: ChatSessionScopeFilter; label: string }[] = [
   { value: 'all', label: 'All scopes' },
   { value: 'projects', label: 'Projects' },
-  { value: 'dossiers', label: 'Dossiers' },
+  { value: 'dossiers', label: 'Documents' },
   { value: 'tasks', label: 'Tasks' },
 ];
 
