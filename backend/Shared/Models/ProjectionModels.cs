@@ -37,7 +37,7 @@ public sealed record ProjectedEvent
     public DateTime TimestampUtc { get; init; }
 
     /// <summary>
-    /// Which <see cref="IConversationEventSource"/> emitted this event:
+    /// Which <c>IConversationEventSource</c> emitted this event:
     /// <c>cli</c>, <c>orchestrator</c>, <c>auto-review</c>, <c>runner-event</c>,
     /// <c>system</c>.
     /// </summary>

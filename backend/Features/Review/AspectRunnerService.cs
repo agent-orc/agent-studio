@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Prompts;
 using AgentStudio.TaskServer.Contracts;
 
@@ -412,7 +412,7 @@ public sealed class AspectRunnerService
             {
                 Verdict = "concerns",
                 VerdictSummary = verdict.Summary,
-                ReviewFindings = new AgentStudio.Review.ReviewFindingCounts(Major: 1),
+                ReviewFindings = new AgentStudio.Shared.ReviewFindingCounts(Major: 1),
             });
             if (_pipelineLog.ReadRestartCheckpoint(jobFolderPath, step.StepId) is not { Verdict: "concerns" })
                 throw new IOException($"Could not record repaired aspect checkpoint for {definition.Id}.");
@@ -657,9 +657,9 @@ public sealed class AspectRunnerService
                 Verdict = verdict.IsInfraFailure ? "environmental" : AspectVerdictParsing.StatusToken(verdict.Status),
                 ReviewFindings = verdict.IsInfraFailure ? null : verdict.Status switch
                 {
-                    AspectStatus.Block => new AgentStudio.Review.ReviewFindingCounts(Blocker: 1),
-                    AspectStatus.Concerns => new AgentStudio.Review.ReviewFindingCounts(Major: 1),
-                    _ => new AgentStudio.Review.ReviewFindingCounts(),
+                    AspectStatus.Block => new AgentStudio.Shared.ReviewFindingCounts(Blocker: 1),
+                    AspectStatus.Concerns => new AgentStudio.Shared.ReviewFindingCounts(Major: 1),
+                    _ => new AgentStudio.Shared.ReviewFindingCounts(),
                 },
                 ReviewCli = cliBinary,
                 Reason = verdict.IsInfraFailure

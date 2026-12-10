@@ -5,7 +5,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentStudio.Diagnostics;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Pipeline;
 using AgentStudio.Tasks;
 using Contract = AgentStudio.TaskServer.Contracts;

@@ -42,7 +42,7 @@ public sealed class PrivateRepositoryReviewClaimTests : IDisposable
     public PrivateRepositoryReviewClaimTests()
     {
         // Claims are persisted and reread, but this fixture never simulates a power loss.
-        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+        AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         _watchPath = Path.Combine(_workspace, "projects", ProjectName);
         foreach (var state in TaskStates.All)
             Directory.CreateDirectory(Path.Combine(_watchPath, state));

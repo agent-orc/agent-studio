@@ -59,7 +59,7 @@ public sealed partial class DispatchStore
         try { return Read<DispatchConflictRecordV1>(path); }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Warn(ex, $"Dispatch conflict record could not be read: {path}");
+            AgentStudio.Shared.SilentCatch.Warn(ex, $"Dispatch conflict record could not be read: {path}");
             return null;
         }
     }

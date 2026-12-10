@@ -1,11 +1,5 @@
 namespace AgentStudio.Review;
 
-public sealed record ReviewFindingCounts(int Blocker = 0, int Major = 0, int Minor = 0)
-{
-    [System.Text.Json.Serialization.JsonIgnore]
-    public int Total => Blocker + Major + Minor;
-}
-
 public sealed record ReviewObservation(
     string Id, string JobId, string Level, string? ResultSha, DateTime ReviewedAt,
     string? Model, string? ReasoningLevel, long InputTokens, long OutputTokens,

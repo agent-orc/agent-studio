@@ -10,14 +10,6 @@ using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Gates;
 
-/// <summary>How a gate verdict was obtained. This is independent of pass/fail.</summary>
-[JsonConverter(typeof(JsonStringEnumConverter<GateVerdictSource>))]
-public enum GateVerdictSource
-{
-    Executed,
-    CacheHit,
-}
-
 public sealed record GateRetestReport(
     int Executed,
     int SameShaRetests,

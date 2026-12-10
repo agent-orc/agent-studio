@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Caching.Memory;
 using System.Text;
 using System.Text.Json;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Tasks;
 

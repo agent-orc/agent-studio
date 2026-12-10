@@ -170,7 +170,7 @@ public sealed class SteeringScopeResolver(
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Steering preview: gate-stage evidence is unavailable");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Steering preview: gate-stage evidence is unavailable");
             return new(source, "unavailable");
         }
     }

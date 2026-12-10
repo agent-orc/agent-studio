@@ -77,7 +77,7 @@ internal static class ProjectReleaseExecution
             {
                 // Keep the release failure and its stack; retain cleanup evidence for diagnosis.
                 executionFailure.Data["ReleaseWorktreeCleanupFailure"] = cleanupFailure;
-                AgentStudio.Diagnostics.SilentCatch.Note(cleanupFailure,
+                AgentStudio.Shared.SilentCatch.Note(cleanupFailure,
                     $"ProjectReleaseExecution: could not remove release worktree {checkout}");
             }
         }

@@ -62,7 +62,7 @@ public sealed class GateDurationHistory
         catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
         {
             // A damaged history only costs the estimate: every project counts as long until it refills.
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "gate duration history read");
+            AgentStudio.Shared.SilentCatch.Note(exception, "gate duration history read");
         }
         return _seconds;
     }
@@ -79,7 +79,7 @@ public sealed class GateDurationHistory
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "gate duration history write");
+            AgentStudio.Shared.SilentCatch.Note(exception, "gate duration history write");
         }
     }
 

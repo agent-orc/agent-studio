@@ -9,7 +9,7 @@ namespace AgentStudio.Shared;
 /// per job and records per-step execution into a sibling
 /// <see cref="PipelineExecutionRecord"/>. The first concrete pipeline
 /// is <c>standard-task-pipeline</c> in
-/// <see cref="AgentStudio.Pipeline.PipelineCatalogue"/>;
+/// <c>PipelineCatalogue</c>;
 /// the four 4-auto-review aspect runs are explicit
 /// <see cref="StepKind.Aspect"/> post-steps that today's
 /// <c>AspectRunnerService</c> consumes.
@@ -94,14 +94,14 @@ public sealed record PipelineStep
     /// real <c>task/&lt;id&gt; -&gt; develop</c> merge only when the operator
     /// runs the "Merge into Develop" action, so it sits in the pipeline as a
     /// not-yet-run step until then. Implemented by
-    /// <c>AgentStudio.Integration.MergeIntoDevelopRunner</c>.
+    /// <c>MergeIntoDevelopRunner</c>.
     /// </summary>
     public bool Deferred { get; init; }
     /// <summary>
     /// Whether the step runs when a project has no explicit override for it.
     /// Most steps default on; the opt-in drift post-steps default off because
     /// a drift run is an expensive extra LLM pass the operator turns on per
-    /// project. <see cref="AgentStudio.Pipeline.PipelineStepConfigResolver.IsEnabled(ProjectSettings?, PipelineStep)"/>
+    /// project. <c>PipelineStepConfigResolver.IsEnabled(ProjectSettings?, PipelineStep)</c>
     /// resolves the project override against this default.
     /// </summary>
     public bool DefaultEnabled { get; init; } = true;
@@ -222,7 +222,7 @@ public sealed record PipelineStepExecution
     /// <summary>Exact integration commit released by this merge step for a deferred push.</summary>
     public string? ApprovedIntegrationSha { get; init; }
     /// <summary>Executed gate or reused verdict; null for other steps and legacy rows.</summary>
-    public AgentStudio.Gates.GateVerdictSource? GateVerdictSource { get; init; }
+    public AgentStudio.Shared.GateVerdictSource? GateVerdictSource { get; init; }
     /// <summary>Original gate evidence, even when this step used the cache.</summary>
     public string? GateOriginEvidencePath { get; init; }
     public DateTimeOffset? GateOriginCompletedAtUtc { get; init; }
@@ -277,7 +277,7 @@ public sealed record PipelineStepExecution
     public string? UsageNormalization { get; init; }
     /// <summary>
     /// How this execution's cost was measured, from
-    /// <c>AgentStudio.Pipeline.StepCostBasis</c>: <c>model</c> (an LLM call
+    /// <c>StepCostBasis</c>: <c>model</c> (an LLM call
     /// with recorded tokens), <c>deterministic</c> (no model call, a measured
     /// zero) or <c>not-run</c>. Null on legacy rows and while running, and on
     /// a model-backed row whose executor reported no model, which is a
@@ -349,7 +349,7 @@ public sealed record PipelineStepExecution
     /// </summary>
     public string? Verdict { get; init; }
     /// <summary>Named findings grouped by severity; null for legacy rows without counts.</summary>
-    public AgentStudio.Review.ReviewFindingCounts? ReviewFindings { get; init; }
+    public AgentStudio.Shared.ReviewFindingCounts? ReviewFindings { get; init; }
     public string? ReviewCli { get; init; }
     public int? ReviewedFileCount { get; init; }
     /// <summary>
@@ -398,7 +398,7 @@ public sealed record PipelineStepRunSummary
     public decimal? EstimatedCostUsd { get; init; }
     public bool? ModelPriced { get; init; }
     public string? Verdict { get; init; }
-    public AgentStudio.Review.ReviewFindingCounts? ReviewFindings { get; init; }
+    public AgentStudio.Shared.ReviewFindingCounts? ReviewFindings { get; init; }
     public string? ReviewCli { get; init; }
     public int? ReviewedFileCount { get; init; }
     public string? Reason { get; init; }

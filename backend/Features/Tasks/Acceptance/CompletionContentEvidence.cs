@@ -68,7 +68,7 @@ public static class CompletionContentEvidence
     public static bool TryWriteLocalAdmission(string folder, string reviewAttemptId, string? resultSha,
         IReadOnlyList<ReviewContentAdmission>? dispositions, LocalReviewEvidence? reviewedEvidence,
         Microsoft.Extensions.Logging.ILogger logger,
-        AgentStudio.Persistence.IAtomicJsonFileWriter? writer = null)
+        AgentStudio.Infrastructure.Persistence.IAtomicJsonFileWriter? writer = null)
     {
         try
         {
@@ -87,7 +87,7 @@ public static class CompletionContentEvidence
     /// <summary>Freezes the shared budget decision after all local acceptance gates have passed.</summary>
     public static void WriteLocalAdmission(string folder, string reviewAttemptId, string? resultSha,
         IReadOnlyList<ReviewContentAdmission>? dispositions, LocalReviewEvidence? reviewedEvidence,
-        AgentStudio.Persistence.IAtomicJsonFileWriter? writer = null)
+        AgentStudio.Infrastructure.Persistence.IAtomicJsonFileWriter? writer = null)
     {
         if (dispositions is not { Count: > 0 } || string.IsNullOrWhiteSpace(resultSha)
             || string.IsNullOrWhiteSpace(reviewAttemptId))
@@ -115,7 +115,7 @@ public static class CompletionContentEvidence
         var contextPath = Path.Combine(folder, LocalContextFile);
         var context = System.Text.Json.Nodes.JsonNode.Parse(reviewedEvidence.ContextJson)!;
         context["admissionReviewAttemptId"] = reviewAttemptId;
-        writer ??= new AgentStudio.Persistence.AtomicJsonFileWriter();
+        writer ??= new AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter();
         var sealedContext = context.ToJsonString();
         writer.ReplaceExisting(contextPath, sealedContext);
         // Hash the frozen finding, never a later replacement read from disk.

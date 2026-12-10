@@ -99,7 +99,7 @@ internal sealed class CapacityTrialAdapter(ClientIdentityStore clients, Operator
         using var lease = journal.TryEffect(scope.Workspace, id)
             ?? throw new OperatorAdmissionException(409, "effect-in-progress");
         var trial = Find(scope, id);
-        if (trial.RestoreDigest != confirmation.Digest)
+        if (RestoreDigest(trial) != confirmation.Digest)
             throw new OperatorAdmissionException(409, "capacity-trial-confirmation-mismatch");
         if (trial.Restored is not null)
         {
@@ -147,8 +147,27 @@ internal sealed class CapacityTrialAdapter(ClientIdentityStore clients, Operator
     {
         var client = clients.Find(trial.Plan.Host);
         var configured = client is null ? trial.Restored ?? trial.After : CapacityTrialTargets.From(client);
-        return trial.Receipt(configured, evidence.Read(trial.Scope, trial.Plan, client, clock.GetUtcNow()));
+        return Receipt(trial, configured, evidence.Read(trial.Scope, trial.Plan, client, clock.GetUtcNow()));
     }
+
+    private static string RestoreDigest(CapacityTrialRecord trial) => OperatorAdmissionJournal.Digest(new
+    {
+        trial.Id, trial.Scope, trial.Plan.Host, trial.Before.Configured, trial.After, trial.Plan.RestoreAuthority,
+    });
+
+    private static object Receipt(CapacityTrialRecord trial, CapacityTrialTargets configured, CapacityTrialObservation observed) => new
+    {
+        trial, configured, observed, actualClaims = trial.Claims.Count,
+        unattainedTarget = trial.Plan.Field == "max-parallelism" && (trial.PeakActiveSlots is null || trial.Plan.Target.Number > trial.PeakActiveSlots)
+            ? trial.Plan.Target.Number : null,
+        localOperatorStep = trial.Plan.LocalOperatorStep ??
+            (trial.Plan.Field == "max-parallelism" && trial.Plan.Target.Number > trial.AtApply.EffectiveHostCeiling
+                ? "confirm-local-limit-and-reload" : null),
+        restoreDigest = RestoreDigest(trial),
+        restoreRequest = trial.StoppedAt is not null && trial.Restored is null && configured == trial.After
+            ? new { authority = trial.Plan.RestoreAuthority, digest = RestoreDigest(trial) } : null,
+        throughput = MonolithTransitionAdapter.CapacityTrialThroughput(trial.Comparison, trial.Plan.WorkloadMix, trial.StartedAt, trial.StoppedAt ?? trial.RestoredAt),
+    };
 
     internal void ObserveActive()
     {

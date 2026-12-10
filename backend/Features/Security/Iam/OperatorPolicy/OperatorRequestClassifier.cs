@@ -147,7 +147,7 @@ public static class OperatorRequestClassifier
         }
         catch (JsonException exception)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "OperatorRequestClassifier: request body is not JSON");
+            AgentStudio.Shared.SilentCatch.Note(exception, "OperatorRequestClassifier: request body is not JSON");
             return fields;
         }
         finally

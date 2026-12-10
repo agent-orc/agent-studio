@@ -125,12 +125,12 @@ internal static class CarWorkerExecution
                 optionsCustomizer is null ? null : options.EnvironmentOverrides, unattendedCoding,
                 spec.CodexImageEnabled, spec.CodexWebEnabled, statusGuard,
                 capture is null ? null : start => capture.Register(
-                    start.FileName, start.WorkingDirectory, start.Environment, captureResume)),
+                    start.FileName, start.WorkingDirectory, start.Environment, captureResume), spec.ProviderFederation),
         };
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType);
 
-        if (cliType == CliSelection.ClaudeCli
+        if (spec.ProviderFederation is null && cliType == CliSelection.ClaudeCli
             && (unattendedCoding || CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
             && ProviderCredentialMonitor.Inspect("claude", cleanContextUserHome).SignInKind
                 == ProviderCredentialMonitor.InteractiveClaudeFile)
@@ -140,7 +140,8 @@ internal static class CarWorkerExecution
         }
 
         var cleanContext = borrowedCleanContext;
-        if (cleanContext is null && CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
+        if (spec.ProviderFederation is null && cleanContext is null
+            && CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
         {
             try
             {
@@ -275,7 +276,8 @@ internal static class CarWorkerExecution
             WorkerEdgeCredentialBoundary.RemoveFrom(extraEnvironment);
             // The candidate token must win over the clean home's inherited environment.
             // Only this sign-in's async flow sees it; other CAR children keep the accepted token.
-            if (ProviderAuthEnvironment.TryGetForCli(cliType, out var authName, out var authValue))
+            if (spec.ProviderFederation is null
+                && ProviderAuthEnvironment.TryGetForCli(cliType, out var authName, out var authValue))
                 extraEnvironment[authName] = authValue;
 
             var request = new CliRunRequest
@@ -293,7 +295,7 @@ internal static class CarWorkerExecution
                 // since CAR-B links the credential seed instead of copying it.
                 // The host owns a task-stable lease and injects its home. CAR
                 // must not cut a second process-scoped temp home around it.
-                ContextMode = cleanContext is null
+                ContextMode = cleanContext is null && spec.ProviderFederation is null
                     ? CliContextModes.Normalize(spec.ContextMode)
                     : CliContextModes.Shared,
                 ExtraEnvironment = extraEnvironment,
@@ -476,7 +478,8 @@ internal static class CarWorkerExecution
         bool codexImageEnabled = false,
         bool codexWebEnabled = false,
         StatusCommandGuard? statusGuard = null,
-        Action<ProcessStartInfo>? beforeSpawn = null) : ICliProcessSpawner
+        Action<ProcessStartInfo>? beforeSpawn = null,
+        FederatedProviderLaunch? providerFederation = null) : ICliProcessSpawner
     {
         public CliSpawn Spawn(ProcessStartInfo startInfo)
         {
@@ -500,10 +503,13 @@ internal static class CarWorkerExecution
                     startInfo.ArgumentList.Insert(nextOverride + 1, "web_search=\"disabled\"");
                 }
             }
-            WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(startInfo.Environment, cliType, unattendedCoding);
+            WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(startInfo.Environment, cliType, unattendedCoding,
+                federated: providerFederation is not null);
             statusGuard?.AddHookArguments(startInfo.ArgumentList, cliType);
             if (testEnvironmentOverrides is not null)
                 foreach (var pair in testEnvironmentOverrides) startInfo.Environment[pair.Key] = pair.Value;
+            if (providerFederation is not null)
+                ProviderAuthEnvironment.ConfigureFederation(startInfo.Environment, startInfo.ArgumentList, providerFederation);
             beforeSpawn?.Invoke(startInfo);
             if (inner is not null) return inner.Spawn(startInfo);
             if (OperatingSystem.IsWindows())

@@ -67,7 +67,7 @@ public static class BatchGateFlightQueue
             catch (Exception ex) when (ex is IOException or InvalidDataException
                 or System.Text.Json.JsonException or UnauthorizedAccessException)
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, "Re-formed batch predecessor unreadable");
+                AgentStudio.Shared.SilentCatch.Note(ex, "Re-formed batch predecessor unreadable");
                 break;
             }
             if (Earliest(predecessor) < since) since = Earliest(predecessor);

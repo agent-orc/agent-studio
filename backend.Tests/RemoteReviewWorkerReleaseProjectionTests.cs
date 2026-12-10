@@ -1,5 +1,5 @@
 using System.Text.Json;
-using AgentStudio.GeneratedFiles;
+using AgentStudio.Docs.ProjectDocs;
 using AgentStudio.Pipeline;
 using AgentStudio.Projects;
 using AgentStudio.Runner;

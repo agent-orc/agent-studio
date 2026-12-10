@@ -172,6 +172,8 @@ internal static class RunnerCapabilityProbe
             Capability($"platform:{Platform()}", "platform", RuntimeInformation.OSDescription, RuntimeInformation.ProcessArchitecture.ToString()),
             Capability($"platform:{PlatformClass()}", "platform", RuntimeInformation.OSDescription, RuntimeInformation.ProcessArchitecture.ToString()),
         };
+        if (options.Role == "coding" && !string.IsNullOrEmpty(options.AuthToken) && ProviderFederationHost.IsAvailable())
+            list.Add(new(ModelProviderAuthentication.Capability, "executor"));
         if (options.Role is "coding" or "review")
             list.Add(Capability(CapabilityProtocol.RepositoryCredentialAccess, "source", null, "GitHub App",
                 repositoryAccessRefusal is null ? "ready" : "unavailable", repositoryAccessRefusal));
