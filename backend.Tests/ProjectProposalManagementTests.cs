@@ -1,4 +1,4 @@
-using AgentStudio.Proposals;
+using AgentStudio.Design;
 using Xunit;
 
 namespace AgentStudio.Tests;

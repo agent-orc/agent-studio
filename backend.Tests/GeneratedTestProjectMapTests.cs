@@ -11,7 +11,8 @@ namespace AgentStudio.Tests;
 /// </summary>
 public sealed class GeneratedTestProjectMapTests
 {
-    private const string BackendTests = "backend.Tests/OrchestratorApi.Tests.csproj";
+    // One backend test project, or one per area once backend.Tests is split (AGT-4750).
+    private const string BackendTests = "backend.Tests/";
     private const string RunnerTests = "runner.Tests/AgentRunner.Tests.csproj";
     private const string TaskServerTests = "task-server.Tests/TaskServer.Tests.csproj";
     private const string SetupTests = "setup.Tests/AgentOrchestratorSetup.Tests.csproj";
@@ -40,8 +41,13 @@ public sealed class GeneratedTestProjectMapTests
 
         Assert.False(plan.Audit.FullSuiteRequired);
         var tests = Tests(plan).Select(command => command.Command).ToList();
-        // The declared commands are reused as written.
-        Assert.Contains($"dotnet test {BackendTests} --no-build --filter Category!=MachineBound", tests);
+        // The declared commands are reused as written; runner/ reaches every backend test project.
+        var backend = VerifyCommandPlanner.Plan(Root, null).Commands
+            .Where(command => command.Kind == VerifyCommandKind.Test
+                && command.Command.StartsWith("dotnet test " + BackendTests, StringComparison.Ordinal))
+            .Select(command => command.Command).ToList();
+        Assert.NotEmpty(backend);
+        Assert.All(backend, command => Assert.Contains(command, tests));
         Assert.Contains($"dotnet test {RunnerTests} --no-build --filter Category!=MachineBound", tests);
         Assert.Contains($"dotnet test {TaskServerTests} --no-build --filter Category!=MachineBound", tests);
         // The engine tests reference runner/ as well; the graph selects them.
@@ -80,6 +86,10 @@ public sealed class GeneratedTestProjectMapTests
             && command.Command == "bash scripts/npm-frontend.sh run typecheck");
         Assert.Contains(plan.Commands, command => command.Kind == VerifyCommandKind.Lint
             && command.Command == "bash scripts/npm-frontend.sh run lint");
+        var repositoryLint = Assert.Single(plan.Commands, command => command.Kind == VerifyCommandKind.Lint
+            && command.Command == "node scripts/lint-repository.mjs");
+        Assert.Equal("", repositoryLint.WorkingSubdir);
+        Assert.Equal("repository-lint", repositoryLint.Stage?.Id);
         Assert.Contains("fast check format: frontend/ declares no 'format:check' script", plan.Audit.Reasons);
     }
 

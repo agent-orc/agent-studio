@@ -7,8 +7,8 @@ namespace AgentStudio.TaskServer;
 public static class TaskServerTransitionAdapter
 {
     public static Contract.ReviewReportRequest ReviewMeasurements(
-        Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
-        => ReviewMeasurementPolicy.NormalizeReport(request, plan);
+        Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan, bool replayInfrastructureOutcome = false)
+        => ReviewMeasurementPolicy.NormalizeReport(request, plan, replayInfrastructureOutcome);
 
     public static bool ReviewCheckoutFailedOnHost(string? classification, string? failedHost, string claimingHost)
         => ReviewCheckoutRetryPolicy.FailedOnHost(classification, failedHost, claimingHost);

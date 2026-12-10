@@ -4,21 +4,24 @@
   "title": "Zielbild: Komponenten, Protokolle, Schnitt, Build, Deploy",
   "summary": "Aus dem Nacht-Incident 27.07. destilliertes Architektur-Zielbild. Kern-Befund: 3 von 5 Blockern waren Protokoll-Drift Runner<->Backend (POST/PUT-Capabilities, Log-Ingest-Canonical-Felder, fehlender ResultEnvelope -> alle Reviews eskalieren), und develop ist eine kaputte Integrations-Branch (orphaned Dossier-Typen aus einem frueheren wip-Salvage, baut nicht). Beschreibt Komponenten (Task-Server, agent-host, CAR, Studio, workspace-/projekt-repos) + ihre Vertraege (v1-Plane, Log-Ingest, Attempt-Authority, Artifact-Push, Delivery). Beantwortet Roberts 4 Steuerungsfragen: Schnitt (Feature=Task ja, Architektur/Binary=koordinierte Change nein), Build (Build-Gate vor Integration fehlt), Deploy (Runner+Backend synchron+protokoll-kompatibel, gepaarte Releases). 5 offene Entscheidungen E1-E5: Runner-Update-Weg, develop reparieren vs. resetten, Build-Gate scharf, Schnitt-Politik, gepaarte Releases.",
   "entrypoint": "index.html",
-  "status": "documented",
+  "status": "archived",
+  "kind": "guide",
+  "state": "archived",
   "phase": "decision-ready",
-  "updatedAt": "2026-09-14T00:00:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",
-  "statusReason": "The component and protocol target is implemented and retained as architecture history.",
+  "statusReason": "July 2026 component picture, superseded by AGT-W14 in September; its component cut and paired-release deploy are replaced by the five-role picture, the any-host decision and the k3s platform AGT-W3479 (2026-12-06, AGT-4757)",
   "sourceTaskKeys": [],
   "key": "AGT-W25",
   "review": {
     "verdict": "superseded",
     "supersededBy": [
-      "AGT-W14"
+      "AGT-W14",
+      "AGT-W3479"
     ],
-    "reviewedAt": "2026-09-14T00:00:00Z",
-    "reviewedBy": "AGT-2798",
-    "note": "Superseded by AGT-W14: absorbed as a history section in the rewritten North star (docs/operations/nordstern/index.html §6), which names the decision that replaced it. Follows AGT-W55 §2 and §3 and the operator's answers to D1 and D2 of 2026-09-13; per the D2 note a Dossier superseded by a theme Dossier needs no separate archive artefact, because its content lives in the theme Dossier. Status moved to documented so it leaves the current list and stays readable under History. Recorded by AGT-2798."
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Absorbed into the North star history (AGT-2798). The OrchestratorApi-as-Task-Server and agent-host role cut is replaced by the five roles of AGT-W14 and the any-host decision of 28.11.2026; deploy of Task Server, agent-host and Studio is replaced by the k3s platform (AGT-W3479, AGT-4731) where deploy, operations and access are areas of the one application."
   },
   "reviewHistory": [
     {
@@ -38,6 +41,21 @@
       "reviewedAt": "2026-09-14T00:00:00Z",
       "reviewedBy": "AGT-2798",
       "note": "Superseded by AGT-W14: absorbed as a history section in the rewritten North star (docs/operations/nordstern/index.html §6), which names the decision that replaced it. Follows AGT-W55 §2 and §3 and the operator's answers to D1 and D2 of 2026-09-13; per the D2 note a Dossier superseded by a theme Dossier needs no separate archive artefact, because its content lives in the theme Dossier. Status moved to documented so it leaves the current list and stays readable under History. Recorded by AGT-2798."
+    },
+    {
+      "verdict": "superseded",
+      "supersededBy": [
+        "AGT-W14",
+        "AGT-W3479"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Absorbed into the North star history (AGT-2798). The OrchestratorApi-as-Task-Server and agent-host role cut is replaced by the five roles of AGT-W14 and the any-host decision of 28.11.2026; deploy of Task Server, agent-host and Studio is replaced by the k3s platform (AGT-W3479, AGT-4731) where deploy, operations and access are areas of the one application."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "architecture"
+  ],
+  "taggingStatus": "tagged"
 }

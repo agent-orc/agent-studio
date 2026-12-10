@@ -62,6 +62,11 @@ Attention shortcuts retains the grouped list and its guarded actions. Below
 when the workspace cap has an actionable finding (`a98537a193`). Usage totals
 belong in the footer (AGT-3356), not this row.
 
+The document viewer header owns the separate Open and Assumed decision
+counts. The Decisions view switch sits below the header so the counts keep
+their existing place alongside document state and card progress. Both counts
+come from the document descriptor when it declares decision entries.
+
 Within task slot 2, the order is run activity (active or relevant run only),
 execution host (a concrete execution location), pane toggles (task tab),
 previous task, pager position, next task, paging lane select, acceptance
@@ -90,7 +95,7 @@ The refusal is rendered once: in the toolbar, or below 600 px in the phone's
 full-width block, never as a hidden twin. The primary action can be Run now
 or the current lane's decision; its label comes from triage policy. The host
 chip is a factual badge, the pager is a compact action group, and the lane
-select is a navigation control. The menu owns secondary task actions.
+select is a navigation control. The menu owns secondary task actions. Show in graph is a read action in the existing task toolbar menu when a card has a project.
 In Human Review, the primary action uses the fresh task-detail integration
 verdict. An integrated or not-applicable delivery offers Accept without waiting
 for optional Git provenance; a held action names its delivery reason on hover.

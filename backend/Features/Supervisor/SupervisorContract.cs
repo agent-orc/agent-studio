@@ -70,8 +70,7 @@ public sealed record SupervisorIntervention(
 
 /// <summary>
 /// Read-only snapshot of one project's runtime state, returned by
-/// <see cref="ISupervisor.ObserveAsync"/>. Pure data; the supervisor never
-/// learns project state any other way.
+/// <see cref="ProjectObservationService"/>.
 /// </summary>
 public sealed record SupervisorObservation(
     DateTime CapturedAt,
@@ -103,33 +102,3 @@ public sealed record SupervisorErrorCounts(
     int CliErrorsLastHour,
     int OrchestratorErrorsLastHour,
     int RunFailuresLastHour);
-
-/// <summary>
-/// The supervisor's surface against the orchestrator. Default behaviour is
-/// cooperative signalling via <see cref="AdviseAsync"/>; the four pre-emptive
-/// methods exist for the "agent is clearly broken / costing real money / about
-/// to do harm" case and each one writes its own typed log entry.
-/// </summary>
-/// <remarks>
-/// Implementations live under <see cref="Supervisor"/>:
-/// <list type="bullet">
-/// <item><description><c>ProjectObservationService</c> backs <see cref="ObserveAsync"/>.</description></item>
-/// <item><description><c>SupervisorInterventionService</c> backs the four primitives.</description></item>
-/// <item><description><c>HardHealthCheckHostedService</c> and <c>SoftReasoningHostedService</c> are the two writers of advisories.</description></item>
-/// </list>
-/// The full design rationale is in <c>docs/research/orchestrator-meta-loop-analysis-2026-05-04.md</c>.
-/// </remarks>
-public interface ISupervisor
-{
-    Task<SupervisorObservation> ObserveAsync(string project, CancellationToken ct);
-
-    Task AdviseAsync(SupervisorAdvisory advisory, CancellationToken ct);
-
-    Task CancelRunAsync(string project, string jobId, string reason, SupervisorSource source, CancellationToken ct);
-
-    Task PausePickupAsync(string project, string reason, TimeSpan? ttl, SupervisorSource source, CancellationToken ct);
-
-    Task ForceFailAsync(string project, string jobId, string reason, SupervisorSource source, CancellationToken ct);
-
-    Task ResumeAsync(string project, string reason, SupervisorSource source, CancellationToken ct);
-}

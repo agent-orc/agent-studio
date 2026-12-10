@@ -219,6 +219,21 @@ never empty a host-shared or foreign temp directory.
 Whole attempt workspaces are removed after report acceptance; inactive remnants
 older than 72 hours are swept hourly (`ReviewWorkspaceRetention`).
 
+## 2a. Coding workers: private temp and compiler CPU accounting (AGT-4745)
+
+With SDK 10.0.301 on Linux, builds with distinct `TMPDIR` values can still
+connect to the same `VBCSCompiler` pipe. The coding worker and its CLI receive
+`UseSharedCompilation=false`, so each build starts its own compiler process
+inside the worker's cgroup. Coding teardown skips the shared compiler endpoint
+when it asks the SDK to stop build servers.
+
+The runner starts each coding worker with `TMPDIR=/tmp/cw-<12 hex>`, a short
+path based on the worker directory digest that leaves room for Unix socket
+names. .NET diagnostics sockets and other tools that follow `TMPDIR` use this
+directory. Explicit cache paths and host-level locks retain their configured
+locations. The worker removes the folder before writing its result, and
+`RunnerStateStore.Delete` removes it during slot cleanup if the worker was killed.
+
 ## 3. Repository preparation cache: product-owned, bounded, resettable
 
 The prepare cache holds the restored npm, NuGet and Playwright trees that make a

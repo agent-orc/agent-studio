@@ -52,7 +52,7 @@ sizes and SHA-256 identity. Collection is repeatable after results cleanup.
 [ConceptDossierReviewMaterial.cs](../../backend/Features/Runner/ConceptDossierReviewMaterial.cs)
 queues the entrypoint and descriptor first with 256,000 characters per file
 and 512,000 total. Both complete contract files fit those limits.
-[ConceptDossierSnapshot.cs](../../backend/Features/Pipeline/ConceptDossierSnapshot.cs)
+[ConceptDossierSnapshot.cs](../../backend/Features/Concept/ConceptDossierSnapshot.cs)
 copies these two files at the exact source revision. The required section text
 and all full card prompts are therefore embedded in the entrypoint itself,
 without relying on a supporting source link. These are source-code observations;

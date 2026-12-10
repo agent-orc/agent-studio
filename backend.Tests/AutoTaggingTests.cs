@@ -1,6 +1,5 @@
 using System.Text.Json;
 using AgentStudio.Tags;
-using AgentStudio.Areas;
 using AgentStudio.Shared;
 using AgentStudio.Pipeline;
 using AgentStudio.Cli;
@@ -221,6 +220,85 @@ public sealed class AutoTaggingTests(ITestOutputHelper output)
         Assert.True(glossary.Shortlisted);
         Assert.Contains("retention", glossary.AllowedTags);
         Assert.DoesNotContain("delivery-chain", glossary.AllowedTags);
+    }
+
+    [Fact]
+    public void DossierTextLeadsWithSummaryAndPageTextInsteadOfTheStylesheet()
+    {
+        var html = "<!doctype html><html><head><title>Leases</title><style>"
+            + string.Concat(Enumerable.Range(0, 300).Select(i => $".rule-{i} {{ color: #151515; }}\n"))
+            + "</style></head><body><!-- draft --><h1>Runner leases</h1><svg><text>Fig</text></svg>"
+            + "<p>Leases expire after ten minutes &amp; renew.</p><script>var x = 1;</script></body></html>";
+
+        var text = TagMaintenancePolicy.DossierText("How runners hold their cards", null, html);
+
+        Assert.Equal("How runners hold their cards\nRunner leases Leases expire after ten minutes & renew.", text);
+    }
+
+    [Fact]
+    public async Task DossierWithOnlyFreeWordTagsIsStillABackfillCandidate()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "auto-tag-free-words-" + Guid.NewGuid().ToString("N"));
+        var watch = Path.Combine(root, "project");
+        Directory.CreateDirectory(watch);
+        try
+        {
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = root, ["WatchPaths:0:Name"] = "Project", ["WatchPaths:0:Path"] = watch,
+            }).Build();
+            var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
+                new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
+            new TaskStateMachine(scanner, NullLogger<TaskStateMachine>.Instance).EnsureStateFoldersAndMigrate();
+            var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+            var areas = new AreaRegistryService(new TagRegistryService(NullLogger<TagRegistryService>.Instance, config), settings);
+            var workspace = new InventoryWorkspace(
+            [
+                new("Project", "dossier", "free-words", "Runner leases", ["runner", "leases"], "Runner leases", true),
+                new("Project", "dossier", "tagged", "Runner leases", ["execution-and-runner"], "Runner leases", true),
+                new("Project", "wiki", "free-words.md", "Runner leases", ["runner"], "Runner leases", true),
+            ]);
+            var classifier = new AcceptingClassifier();
+            var service = new AutoTaggingService(workspace, classifier, settings, scanner, areas,
+                new TimelineLog(NullLogger<TimelineLog>.Instance),
+                new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, config), config);
+
+            var report = await service.BackfillAsync("Project", apply: false, CancellationToken.None);
+
+            Assert.Equal(["free-words"], classifier.Calls);
+            Assert.Equal("free-words", Assert.Single(report.Items).Id);
+            Assert.Equal(2, report.AlreadyTagged);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private sealed class InventoryWorkspace(List<TagMaintenanceItem> items) : ITagMaintenanceWorkspace
+    {
+        public IReadOnlyList<string> Projects() => ["Project"];
+        public TagMaintenanceSnapshot Capture(string project) => new([], ["execution-and-runner"],
+            new() { ["execution-and-runner"] = [] }, items, []);
+        public string CreateCard(string project, TagMaintenanceDecision decision) => throw new NotSupportedException();
+        public string Read(TagMaintenanceChange change) => throw new NotSupportedException();
+        public bool Write(TagMaintenanceChange change, string? taggingStatus = null) => throw new NotSupportedException();
+    }
+
+    private sealed class AcceptingClassifier : IAutoTagClassifier
+    {
+        public List<string> Calls { get; } = [];
+        public AutoTagAttempt Prepare(string project, TagMaintenanceItem item, TagMaintenanceSnapshot snapshot,
+            string thinkingLevel, bool recordPrompt = true)
+        {
+            var route = new AutoTagRoute("claude", "haiku", thinkingLevel);
+            return new(AutoTagCallPolicy.ContentFingerprint(item) + thinkingLevel, route, (beforeLaunch, _) =>
+            {
+                beforeLaunch(route);
+                Calls.Add(item.Id);
+                return Task.FromResult(AutoTagValidation.Accepted(new()
+                {
+                    Kind = item.Kind, Id = item.Id, Tags = ["execution-and-runner"], Confidence = 0.95,
+                }));
+            });
+        }
     }
 
     [Fact]

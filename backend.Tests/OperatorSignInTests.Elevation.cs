@@ -192,7 +192,7 @@ public sealed partial class OperatorSignInTests
             [new(0, item, "Completed card", "revision", null, null)]);
         var running = _store.DecideOperatorBatch(batch.Id, new([0]), SteppedUp());
         File.WriteAllText(_store.OperatorKillRequestPath, "{}");
-        Assert.Equal("The operator session or elevated class ended.", _store.ConsumeBatchItem(running, "alpha"));
+        Assert.Equal("The operator session or token ended.", _store.ConsumeBatchItem(running, "alpha"));
         Assert.Empty(_store.ListOperatorAgents().Single().Sessions!.Single().Elevation!.Classes.Single().Uses);
     }
 }

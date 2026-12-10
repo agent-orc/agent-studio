@@ -1,0 +1,173 @@
+<div #surface class="document-board" data-testid="document-board" role="region" aria-label="Document board"
+     tabindex="0" (keydown)="scrollOnKey($event, surface)">
+  <div class="board-controls">
+    <div class="board-toolbar">
+      <input #search type="search" aria-label="Search title or key" placeholder="Search title or key"
+             [value]="view.query()" (input)="view.setQuery(search.value)" />
+      <button type="button" class="filter-toggle" data-testid="document-only-check" [attr.aria-pressed]="view.onlyCheck()"
+              (click)="view.setOnlyCheck(!view.onlyCheck())">
+        Only check <app-count-badge [value]="checkCount()" />
+      </button>
+      <button type="button" class="filter-toggle mobile-filters" [attr.aria-expanded]="filtersExpanded()"
+              aria-controls="document-board-filters" (click)="filtersExpanded.set(!filtersExpanded())">
+        <app-disclosure-marker [open]="filtersExpanded()" /> Filters <app-count-badge [value]="selectedChipCount()" />
+      </button>
+      @if (hasFilters()) {
+        <button type="button" class="clear-filters" (click)="view.clearFilters()">Clear filters</button>
+      }
+      <div class="row-control">
+        <span>Rows</span>
+        <sui-segmented-control ariaLabel="Rows" [options]="rowOptions" [value]="view.rows()"
+                               (valueChange)="view.setRows($event)" />
+      </div>
+    </div>
+
+    <ng-template #chips let-group>
+      <div class="filter-options" role="group" [attr.aria-label]="group.label">
+        @for (chip of group.chips; track chip.id) {
+          <button type="button" class="filter-toggle" [attr.aria-pressed]="chip.selected"
+                  [attr.data-testid]="'document-filter-' + group.group + '-' + chip.id"
+                  [attr.data-kind]="group.group === 'kind' ? chip.id : null"
+                  (click)="view.toggle(group.group, chip.id)">
+            {{ chip.label }} <app-count-badge [value]="chip.count" />
+          </button>
+        } @empty {
+          <span class="quiet">No {{ group.label.toLowerCase() }} filters available.</span>
+        }
+      </div>
+    </ng-template>
+
+    <div class="filter-bar" id="document-board-filters" [class.mobile-open]="filtersExpanded()">
+      <ng-container [ngTemplateOutlet]="chips" [ngTemplateOutletContext]="{ $implicit: filterGroups()[0] }" />
+      <div class="filter-disclosures">
+        @for (group of filterGroups().slice(1); track group.group) {
+          @let expanded = expandedGroup() === group.group;
+          <button type="button" class="filter-toggle filter-group" [attr.aria-expanded]="expanded"
+                  [attr.aria-controls]="expanded ? 'document-filters-' + group.group : null"
+                  (click)="expandedGroup.set(expanded ? null : group.group)">
+            <app-disclosure-marker [open]="expanded" />
+            {{ group.label }}
+            @if (group.selected) { <app-count-badge [value]="group.selected" /> }
+          </button>
+        }
+      </div>
+      @for (group of filterGroups().slice(1); track group.group) {
+        @if (expandedGroup() === group.group) {
+          <div class="filter-group-options" [id]="'document-filters-' + group.group">
+            <ng-container [ngTemplateOutlet]="chips" [ngTemplateOutletContext]="{ $implicit: group }" />
+          </div>
+        }
+      }
+    </div>
+  </div>
+
+  <div class="board-feedback" role="status">
+    @if (hint()) { {{ hint() }} }
+    @else if (filtered().length === 0) { {{ hasFilters() ? 'No matching documents.' : 'No documents yet.' }} }
+  </div>
+
+  @for (row of rows(); track row.id) {
+    <section class="board-row" [attr.aria-label]="row.label || 'Document states'" [attr.data-kind-row]="row.id">
+      @if (row.label) {
+        <h2 class="row-title" [attr.data-kind]="row.id">{{ row.label }} <app-count-badge [value]="row.count" /></h2>
+      }
+      <div class="board-columns">
+        @for (cell of row.cells; track cell.column) {
+          @let collapsed = cell.column === 'archived' && !expandedArchive().has(row.id);
+          <section class="board-cell" [class.unavailable]="cell.unavailable" [class.archive-collapsed]="collapsed && !cell.unavailable"
+                   [class.drop-target]="dropTarget() === cell"
+                   [attr.aria-label]="cell.label" [attr.data-document-column]="cell.column"
+                   (dragover)="dragOver($event, cell, row.id)" (dragleave)="dragLeave($event, cell)"
+                   (drop)="drop($event, cell, row.id)">
+            <h3 class="cell-title">
+              @if (cell.column === 'archived' && !cell.unavailable) {
+                <button type="button" [attr.aria-expanded]="!collapsed" (click)="toggleArchive(row.id)"
+                        [attr.aria-controls]="!collapsed ? 'document-archive-' + row.id : null">
+                  <app-disclosure-marker [open]="!collapsed" />
+                  <span>{{ cell.label }}</span>
+                  <app-count-badge [value]="cell.cards.length" />
+                </button>
+              } @else {
+                <span>{{ cell.label }}</span>
+                <app-count-badge [value]="cell.cards.length" />
+              }
+            </h3>
+            @if (cell.unavailable) {
+              <p class="cell-note">No state for this kind</p>
+            } @else if (!collapsed) {
+              <div class="cell-cards" [attr.id]="cell.column === 'archived' ? 'document-archive-' + row.id : null">
+                @for (card of cell.cards; track card.id) {
+                  @let item = card.item.workbench;
+                  @let progressLabel = card.done + ' of ' + card.total + ' cards done';
+                  <article class="document-card" [attr.data-document-id]="item.id"
+                           [attr.draggable]="canMove(card)" [class.dragging]="drag()?.id === card.id"
+                           (dragstart)="startDrag($event, card)" (dragend)="endDrag()">
+                    <div class="card-state-line">
+                      @if (item.kind) {
+                        <span class="kind-label" [attr.data-kind]="item.kind">{{ item.kindLabel ?? item.kind }}</span>
+                      }
+                      @if (canMove(card)) {
+                        <button type="button" class="document-state-action" aria-haspopup="dialog"
+                                [attr.aria-label]="'Change state for ' + item.title + ': ' + stateLabel(item)"
+                                (click)="openMove(card)">
+                          <app-status-indicator [tone]="stateTone(item)" [label]="stateLabel(item)" [compact]="true" [wrap]="true" />
+                        </button>
+                      } @else {
+                        <app-status-indicator [tone]="stateTone(item)" [label]="stateLabel(item)" [compact]="true" [wrap]="true" />
+                      }
+                    </div>
+                    <h4><button type="button" class="document-title" (click)="openDocument.emit(card.item)">{{ item.title }}</button></h4>
+                    <div class="card-key-line">
+                      <span>{{ item.key ?? item.id }}</span>
+                      @if (card.age !== null) {
+                        <time [attr.datetime]="item.updatedAtUtc" [attr.aria-label]="card.age + ' days since update'"
+                              [attr.title]="card.age + ' days since update'">{{ card.age }}d</time>
+                      }
+                    </div>
+                    <p class="card-area">{{ card.area }}</p>
+                    <div class="card-progress">
+                      <div class="card-metrics">
+                        <span>{{ item.openDecisionCount ?? 0 }} open {{ item.openDecisionCount === 1 ? 'decision' : 'decisions' }}</span>
+                        <span aria-hidden="true">{{ card.done }}/{{ card.total }}</span>
+                      </div>
+                      <progress [value]="card.done" [max]="card.total || 1" [attr.aria-label]="progressLabel"
+                                [appTooltip]="progressLabel" tabindex="0"></progress>
+                    </div>
+                    <div class="card-people">
+                      <span>{{ item.ownerTitle ?? item.owner ?? 'Unassigned' }}</span>
+                      @if (card.check; as detail) {
+                        <app-status-indicator tone="warning" label="check" [compact]="true" [detail]="detail" />
+                      }
+                    </div>
+                  </article>
+                } @empty {
+                  <p class="cell-note">No documents</p>
+                }
+              </div>
+            }
+          </section>
+        }
+      </div>
+    </section>
+  }
+
+  @if (unplaced().length) {
+    <section class="unplaced">
+      <h2>Needs attention <app-count-badge [value]="unplaced().length" /></h2>
+      <ul>
+        @for (card of unplaced(); track card.id) {
+          <li><strong>{{ card.item.workbench.title }}</strong> · {{ card.item.workbench.error ?? 'Unknown document state' }}</li>
+        }
+      </ul>
+    </section>
+  }
+</div>
+
+@if (move(); as request) {
+  <sui-dialog title="Set state" [subtitle]="request.card.item.workbench.title" [closable]="!busy()"
+              testid="document-board-state-dialog" size="sm" (closeRequest)="closeMove()">
+    <app-document-state-form [projectName]="request.card.item.projectName" [id]="request.card.item.workbench.id"
+      [currentState]="request.card.item.workbench.state ?? null" [options]="request.options" [readOnly]="readOnly()"
+      (busyChange)="busy.set($event)" (cancelled)="closeMove()" (saved)="saved()" />
+  </sui-dialog>
+}

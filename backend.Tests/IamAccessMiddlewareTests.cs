@@ -32,7 +32,9 @@ public sealed class IamAccessMiddlewareTests : IDisposable
             ["TaskRepository"] = _root,
             ["Security:Profile"] = "networked",
         }).Build();
-        _store = new AccessSecurityStore(_config, NullLogger<AccessSecurityStore>.Instance, _clock);
+        // These tests prove authorization; retain real verification without production hash cost.
+        _store = new AccessSecurityStore(_config, NullLogger<AccessSecurityStore>.Instance, _clock,
+            PasswordSecretHasher.VerifyPassword, LowCostPasswordHashes.Hash);
         _ownerId = _store.Bootstrap(new BootstrapRequest("first.owner", Password, null)).User.Id;
     }
 
@@ -308,7 +310,7 @@ public sealed class IamAccessMiddlewareTests : IDisposable
     [Fact]
     public async Task A_runner_reads_card_attachments_only_while_it_holds_the_live_lease()
     {
-        var leases = new AgentStudio.Runner.RunLeaseService(NullLogger<AgentStudio.Runner.RunLeaseService>.Instance, () => _clock.GetUtcNow().UtcDateTime);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, () => _clock.GetUtcNow().UtcDateTime);
         var holder = _store.EnrollRunner(_store.CreateEnrollment(new RunnerEnrollmentRequest("holder", null, null, null)).Code);
         var other = _store.EnrollRunner(_store.CreateEnrollment(new RunnerEnrollmentRequest("other", null, null, null)).Code);
         var eventsOnly = _store.EnrollRunner(_store.CreateEnrollment(
@@ -591,7 +593,7 @@ public sealed class IamAccessMiddlewareTests : IDisposable
     private async Task<Outcome> Run(
         string method, string? pattern, string path, Action<HttpContext> authenticate,
         IConfiguration? configuration = null, object[]? metadata = null,
-        TaskScannerService? scanner = null, TaskIndexCache? index = null, AgentStudio.Runner.RunLeaseService? leases = null)
+        TaskScannerService? scanner = null, TaskIndexCache? index = null, RunLeaseService? leases = null)
     {
         var called = false;
         var middleware = new AccessSecurityMiddleware(_ => { called = true; return Task.CompletedTask; },

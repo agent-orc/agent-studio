@@ -34,6 +34,9 @@ public static class IntegrationResultPolicy
         if (normalized == IntegrationOutcomeKinds.StaleBase && attemptsUsed < maximumAttempts)
             return new(IntegrationResultAction.Requeue, null,
                 $"The integration ref moved during publication; retry {attemptsUsed + 1} of {maximumAttempts} on the new tip.");
+        if (normalized == RuntimeAssetPublicationPolicy.CatalogTimedOut)
+            return new(IntegrationResultAction.Escalate, TaskStates.Escalated,
+                "The runtime compatibility catalog did not resolve within six hours.");
         if (normalized == IntegrationOutcomeKinds.RuntimeCompatibilityHeld)
             return new(IntegrationResultAction.Requeue, null,
                 "Waiting for runtime compatibility evidence for the deployed readers.");
@@ -42,6 +45,7 @@ public static class IntegrationResultPolicy
                 "This delivery overlaps an active quarantine hold; wait for the repair while unrelated deliveries continue.");
         var reason = normalized switch
         {
+            IntegrationOutcomeKinds.ProjectDefinitionIncompatible => ProjectDefinitionIssueText.CompatibilityRecovery,
             IntegrationOutcomeKinds.Conflict => "The accepted delivery conflicts with the integration ref.",
             IntegrationOutcomeKinds.StaleBase => $"The integration ref kept moving; {attemptsUsed} publication attempts are spent.",
             _ => "The integration of the accepted delivery failed.",

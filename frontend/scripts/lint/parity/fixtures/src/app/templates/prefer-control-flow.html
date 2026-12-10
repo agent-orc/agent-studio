@@ -1,0 +1,7 @@
+<div *ngIf="ready">Ready</div>
+<ul><li *ngFor="let item of items">{{ item }}</li></ul>
+<div [ngSwitch]="mode"><span *ngSwitchCase="'a'">A</span></div>
+@if (ready) {
+  <div>Ready</div>
+}
+<ng-template [ngIf]="ready"><p>Ready</p></ng-template>

@@ -178,6 +178,97 @@ public sealed class OrchestrationRolloutTests
     }
 
     [Fact]
+    public async Task Shadow_recovery_pass_reads_and_writes_the_rollout_state_once()
+    {
+        using var fixture = new Fixture(threshold: 3);
+        fixture.Rollout.Switch("GateResult", "shadow", "operator", "compare gate outcomes");
+        // Receipts saved by a process that stopped before comparing them.
+        for (var index = 0; index < 6; index++)
+        {
+            var shadow = await CompletedGateShadow(fixture, $"gate:lost-{index}",
+                index == 1 ? TransitionAction.ReturnToReady : TransitionAction.Continue);
+            new MonolithOrchestrationStore(fixture.OccurrenceDirectory, fixture.Time, fixture.Applier)
+                .RecordMonolithDecision(shadow.RunId, TransitionAction.Continue.ToString(), "passed");
+        }
+        var rollout = new OrchestrationRolloutStore(fixture.Configuration, fixture.Time);
+        var recovered = new MonolithOrchestrationStore(fixture.OccurrenceDirectory, fixture.Time,
+            fixture.Applier, rollout);
+
+        recovered.RecoverShadowComparisons();
+
+        Assert.Equal((1, 1), (rollout.StateReads, rollout.StateWrites));
+        var profile = Profile(fixture);
+        Assert.Equal(("ready", 4, 1), (profile.State, profile.Streak, profile.MismatchCount));
+
+        // A pass whose comparisons are all recorded in the unchanged file reads nothing.
+        recovered.RecoverShadowComparisons();
+        recovered.RecoverShadowComparisons();
+        Assert.Equal((1, 1), (rollout.StateReads, rollout.StateWrites));
+
+        // A write by another store changes the file: the next pass reads it once, and writes nothing.
+        fixture.Rollout.Discount("ReviewReport", "unrelated");
+        recovered.RecoverShadowComparisons();
+        Assert.Equal((2, 1), (rollout.StateReads, rollout.StateWrites));
+    }
+
+    [Fact]
+    public void Batched_comparisons_record_the_same_state_as_one_compare_per_occurrence()
+    {
+        using var sequential = new Fixture(threshold: 3);
+        using var batched = new Fixture(threshold: 3);
+        var comparisons = new List<OrchestrationShadowComparison>();
+        var created = new DateTime(2026, 10, 14, 11, 0, 0, DateTimeKind.Utc);
+        // Out of creation order, a mismatch, a duplicate, an unswitched profile,
+        // and enough matches to cross the threshold and fall back again.
+        foreach (var (occurrence, sequence, engineAction) in new[]
+                 {
+                     ("gate-3", 3L, "Continue"), ("gate-1", 1L, "Continue"), ("gate-2", 2L, "ReturnToReady"),
+                     ("gate-4", 4L, "Continue"), ("gate-1", 1L, "Escalate"), ("gate-5", 5L, "Continue"),
+                     ("gate-6", 6L, "Escalate"),
+                 })
+        {
+            var monolith = Matching(occurrence) with { RecordedAt = created };
+            comparisons.Add(new("GateResult", monolith,
+                monolith with { Action = engineAction, Decider = "engine" }, created.AddMinutes(sequence), sequence));
+        }
+        var review = OrchestrationRolloutStore.Receipt("review-1", "review-report", "{}", "FindingRound",
+            "Fix the review findings.", "monolith") with { RecordedAt = created };
+        comparisons.Add(new("ReviewReport", review, review with { Decider = "engine" }));
+        foreach (var fixture in new[] { sequential, batched })
+        {
+            fixture.Rollout.Switch("GateResult", "shadow", "operator", "compare gate outcomes");
+            fixture.Rollout.Compare("GateResult", Matching("gate-0") with { RecordedAt = created },
+                Matching("gate-0") with { RecordedAt = created, Decider = "engine" }, created, 0);
+        }
+
+        foreach (var comparison in comparisons)
+            sequential.Rollout.Compare(comparison.Profile, comparison.Monolith, comparison.Engine,
+                comparison.CreatedAt, comparison.CreationSequence);
+        var reads = batched.Rollout.StateReads;
+        var writes = batched.Rollout.StateWrites;
+        Assert.Equal(7, batched.Rollout.CompareAll(comparisons));
+
+        Assert.Equal((reads + 1, writes + 1), (batched.Rollout.StateReads, batched.Rollout.StateWrites));
+        Assert.Equal(File.ReadAllText(sequential.RolloutPath), File.ReadAllText(batched.RolloutPath));
+        var gate = batched.Rollout.GetProfiles().Single(item => item.Profile == "GateResult");
+        Assert.Equal(("shadow", 0, 2), (gate.State, gate.Streak, gate.MismatchCount));
+        Assert.Equal(0, batched.Rollout.CompareAll(comparisons));
+    }
+
+    [Fact]
+    public void Batched_comparison_records_again_after_the_rollout_state_was_reset()
+    {
+        using var fixture = new Fixture();
+        var comparison = new OrchestrationShadowComparison("GateResult", Matching("gate-reset"),
+            Matching("gate-reset") with { Decider = "engine" });
+        Assert.Equal(1, fixture.Rollout.CompareAll([comparison]));
+        File.Delete(fixture.RolloutPath);
+
+        Assert.Equal(1, fixture.Rollout.CompareAll([comparison]));
+        Assert.Equal(1, fixture.Rollout.GetProfiles().Single(item => item.Profile == "GateResult").Streak);
+    }
+
+    [Fact]
     public async Task Recovering_an_older_match_cannot_extend_streak_across_a_newer_mismatch()
     {
         using var fixture = new Fixture();
@@ -544,6 +635,7 @@ public sealed class OrchestrationRolloutTests
         public MonolithOrchestrationStore Store { get; }
         public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 10, 14, 12, 0, 0, TimeSpan.Zero));
         public string OccurrenceDirectory => Path.Combine(_directory, ".orchestration-occurrences");
+        public string RolloutPath => Path.Combine(_directory, ".orchestration-rollout.json");
 
         public Fixture(int threshold = 50)
         {

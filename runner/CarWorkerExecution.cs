@@ -34,8 +34,8 @@ namespace AgentRunner;
 ///   CLI flag; absent means YOLO (the zielbild default), where the host config used
 ///   to decide silently.</item>
 ///   <item><b>Clean context</b>: the card's <c>contextMode</c> selects a stable,
-///   task-isolated config home from the shared host store. The credential file
-///   is linked so the host's OAuth refresh writes through.</item>
+///   task-isolated config home from the shared host store. Managed Claude
+///   runs use the daemon credential rather than linking a native file.</item>
 ///   <item><b>Prompt on stdin</b> is preserved via CAR-A
 ///   (<see cref="ClaudePromptTransport.Stdin"/>) — no argv-length or
 ///   <c>/proc/&lt;pid&gt;/cmdline</c> regression.</item>
@@ -125,13 +125,23 @@ internal static class CarWorkerExecution
                 optionsCustomizer is null ? null : options.EnvironmentOverrides, unattendedCoding,
                 spec.CodexImageEnabled, spec.CodexWebEnabled, statusGuard,
                 capture is null ? null : start => capture.Register(
-                    start.FileName, start.WorkingDirectory, start.Environment, captureResume)),
+                    start.FileName, start.WorkingDirectory, start.Environment, captureResume), spec.ProviderFederation),
         };
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType);
 
+        if (spec.ProviderFederation is null && cliType == CliSelection.ClaudeCli
+            && (unattendedCoding || CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
+            && ProviderCredentialMonitor.Inspect("claude", cleanContextUserHome).SignInKind
+                == ProviderCredentialMonitor.InteractiveClaudeFile)
+        {
+            append("system", ProviderAccessClassifier.InteractiveClaudeUnsupported);
+            return (new ProcessResult(1, "", ProviderAccessClassifier.InteractiveClaudeUnsupported), false, false);
+        }
+
         var cleanContext = borrowedCleanContext;
-        if (cleanContext is null && CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
+        if (spec.ProviderFederation is null && cleanContext is null
+            && CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
         {
             try
             {
@@ -266,7 +276,8 @@ internal static class CarWorkerExecution
             WorkerEdgeCredentialBoundary.RemoveFrom(extraEnvironment);
             // The candidate token must win over the clean home's inherited environment.
             // Only this sign-in's async flow sees it; other CAR children keep the accepted token.
-            if (ProviderAuthEnvironment.TryGetForCli(cliType, out var authName, out var authValue))
+            if (spec.ProviderFederation is null
+                && ProviderAuthEnvironment.TryGetForCli(cliType, out var authName, out var authValue))
                 extraEnvironment[authName] = authValue;
 
             var request = new CliRunRequest
@@ -284,14 +295,14 @@ internal static class CarWorkerExecution
                 // since CAR-B links the credential seed instead of copying it.
                 // The host owns a task-stable lease and injects its home. CAR
                 // must not cut a second process-scoped temp home around it.
-                ContextMode = cleanContext is null
+                ContextMode = cleanContext is null && spec.ProviderFederation is null
                     ? CliContextModes.Normalize(spec.ContextMode)
                     : CliContextModes.Shared,
                 ExtraEnvironment = extraEnvironment,
             };
 
             captureResume = request.ResumeSessionId;
-            var (run, error) = await driver.StartAsync(request, CancellationToken.None);
+            var (run, error) = await driver.StartAsync(request, stopToken);
             if (run is null)
             {
                 if (borrowedCleanContext is null && cleanContext is { Reused: false })
@@ -467,7 +478,8 @@ internal static class CarWorkerExecution
         bool codexImageEnabled = false,
         bool codexWebEnabled = false,
         StatusCommandGuard? statusGuard = null,
-        Action<ProcessStartInfo>? beforeSpawn = null) : ICliProcessSpawner
+        Action<ProcessStartInfo>? beforeSpawn = null,
+        FederatedProviderLaunch? providerFederation = null) : ICliProcessSpawner
     {
         public CliSpawn Spawn(ProcessStartInfo startInfo)
         {
@@ -491,10 +503,13 @@ internal static class CarWorkerExecution
                     startInfo.ArgumentList.Insert(nextOverride + 1, "web_search=\"disabled\"");
                 }
             }
-            WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(startInfo.Environment, cliType);
+            WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(startInfo.Environment, cliType, unattendedCoding,
+                federated: providerFederation is not null);
             statusGuard?.AddHookArguments(startInfo.ArgumentList, cliType);
             if (testEnvironmentOverrides is not null)
                 foreach (var pair in testEnvironmentOverrides) startInfo.Environment[pair.Key] = pair.Value;
+            if (providerFederation is not null)
+                ProviderAuthEnvironment.ConfigureFederation(startInfo.Environment, startInfo.ArgumentList, providerFederation);
             beforeSpawn?.Invoke(startInfo);
             if (inner is not null) return inner.Spawn(startInfo);
             if (OperatingSystem.IsWindows())

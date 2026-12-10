@@ -37,15 +37,15 @@ archive="$1"
 env_value() { sed -n "s/^$1=//p" .env | tail -n 1; }
 [ -f .env ] || fail 'no .env in the stack directory; run setup.sh for the new stack first'
 data_dir="$(env_value STUDIO_DATA_DIR)"
-version="$(env_value STUDIO_VERSION)"
-[ -n "$data_dir" ] && [ -n "$version" ] || fail 'STUDIO_DATA_DIR and STUDIO_VERSION must be set in .env'
-image="ghcr.io/agent-orc/agent-studio-api:v$version"
+[ -n "$data_dir" ] || fail 'STUDIO_DATA_DIR must be set in .env'
 command -v age > /dev/null || fail 'age is not installed (apt install age)'
 [ -r "$identity" ] || fail "cannot read the age identity $identity"
 [ -r "$archive" ] || fail "cannot read the archive $archive"
 if [ -n "$(docker compose ps --status running -q 2>/dev/null)" ]; then
   fail 'the stack is running; restore needs a fresh stack from setup.sh that has not been started'
 fi
+image="$(docker compose config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["services"]["api"]["image"])')"
+docker image inspect "$image" >/dev/null || fail "Stage the API helper image for restore: $image"
 
 if [ -f "$archive.sha256" ]; then
   (cd "$(dirname "$archive")" && sha256sum --check --quiet "$(basename "$archive").sha256") \
@@ -53,7 +53,7 @@ if [ -f "$archive.sha256" ]; then
 fi
 
 apply() {
-  docker run -i --rm --user 10001:10001 --network none \
+  docker run --pull=never -i --rm --user 10001:10001 --network none \
     -v "$stack_dir/restore-apply.sh:/usr/local/bin/restore-apply.sh:ro" "$@"
 }
 

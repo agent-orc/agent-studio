@@ -6,15 +6,19 @@ public sealed record PersonaReportItemV1(string ItemId, string Title, int Import
 {
     public string? Body { get; init; }
 }
+public sealed record PersonaPublishedGoalReport(string ProjectId, string Key, string State, string Trend);
+
 public sealed record PersonaReportRecordV1(string Id, string PersonaId, string RoleId,
     string OccurrenceKey, string Template, string State, string Reason, DateTime PublishedAtUtc,
     IReadOnlyList<PersonaReportItemV1> OpenItems,
     IReadOnlyList<string> SourcesRead, IReadOnlyList<string> SourcesMissing,
     long TokensUsed, int SessionsUsed)
 {
+    public string? InstanceId { get; init; }
     public IReadOnlyList<string> Coverage { get; init; } = [];
     /// <summary>Published article refs (<c>magazine:scope/slug@revision</c>) this report contributes to the team issue.</summary>
     public IReadOnlyList<string> ReportRefs { get; init; } = [];
+    public IReadOnlyList<PersonaPublishedGoalReport> GoalReports { get; init; } = [];
     internal bool IsCompleted => State is "published" or "shadow";
 }
 
@@ -57,9 +61,9 @@ public sealed class PersonaReportStore
                 (r.State == "stub" || template == FleetOperatorPolicy.ReportTemplate));
             if (existing is not null) return existing;
             var start = now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7));
-            var week = receipts.Where(r => r.PersonaId == receipt.PersonaId
+            var week = receipts.Where(r => r.InstanceId == receipt.InstanceId
                 && r.CreatedAtUtc >= start && r.CreatedAtUtc < start.AddDays(7)).ToArray();
-            var open = items.Where(i => i.PersonaId == receipt.PersonaId && i.State is "open" or "draft")
+            var open = items.Where(i => (i.InstanceId ?? PersonaActivationStore.InstanceKey(workspaceId, i.PersonaId)) == receipt.InstanceId && i.State is "open" or "draft")
                 .OrderByDescending(i => i.Importance).ThenBy(i => i.CreatedAtUtc)
                 .Take(maxItems)
                 .Select(i => new PersonaReportItemV1(i.Id, i.Title, i.Importance)).ToArray();
@@ -67,7 +71,7 @@ public sealed class PersonaReportStore
                 receipt.PersonaId, receipt.RoleId, receipt.Key, template,
                 "stub", receipt.Reason ?? "persona-admission-refused", now, open, [],
                 receipt.TriggerRefs, week.Sum(r => r.BudgetTokens),
-                week.Count(r => r.State != PersonaOccurrenceStates.Waiting));
+                week.Count(r => r.State != PersonaOccurrenceStates.Waiting)) { InstanceId = receipt.InstanceId };
             Save(workspaceId, [.. reports, report]);
             return report;
         }
@@ -76,8 +80,9 @@ public sealed class PersonaReportStore
     public PersonaReportRecordV1 SaveCompleted(string workspaceId, PersonaOccurrenceReceipt receipt,
         PersonaActivationV1 activation, PersonaGroundsV1 grounds,
         IReadOnlyList<PersonaItemV1> items, IReadOnlyList<PersonaReportItemV1> completionItems,
-        DateTime now)
-        => SaveCompleted(workspaceId, BuildCompleted(receipt, activation, grounds, items, now, completionItems));
+        DateTime now, IReadOnlyList<PersonaPublishedGoalReport>? goalReports = null)
+        => SaveCompleted(workspaceId, BuildCompleted(receipt, activation, grounds, items, now, completionItems)
+            with { GoalReports = goalReports ?? [] });
 
     internal static PersonaReportRecordV1 BuildCompleted(PersonaOccurrenceReceipt receipt,
         PersonaActivationV1 activation, PersonaGroundsV1 grounds, IReadOnlyList<PersonaItemV1> items,
@@ -106,7 +111,7 @@ public sealed class PersonaReportStore
             reportItems,
             grounds.Sources.Select(s => s.Ref).ToArray(),
             template?.SourceKinds.Where(kind => !kinds.Contains(kind)).ToArray() ?? [],
-            receipt.Tokens, 1) { Coverage = coverage };
+            receipt.Tokens, 1) { InstanceId = receipt.InstanceId, Coverage = coverage };
     }
 
     /// <summary>The operator's contribution to the team issue: brief items plus the published article ref.</summary>
@@ -116,7 +121,7 @@ public sealed class PersonaReportStore
             receipt.Key, FleetOperatorPolicy.ReportTemplate, "published", brief.NoCall ? "no-call" : "completed", now,
             brief.Items, [.. brief.Sources.Select(s => s.Kind + ":" + s.Ref)], [], receipt.Tokens, 1)
         {
-            ReportRefs = [reportRef],
+            InstanceId = receipt.InstanceId, ReportRefs = [reportRef],
         };
 
     internal PersonaReportRecordV1 SaveCompleted(string workspaceId, PersonaReportRecordV1 report)
@@ -124,6 +129,7 @@ public sealed class PersonaReportStore
         lock (_gate)
         {
             var reports = Load(workspaceId);
+            report = WithInstanceId(workspaceId, report);
             var existing = reports.FirstOrDefault(r => r.OccurrenceKey == report.OccurrenceKey && r.IsCompleted);
             if (existing is not null) return existing;
             if (report.Template == FleetOperatorPolicy.ReportTemplate &&
@@ -192,13 +198,19 @@ public sealed class PersonaReportStore
         var path = PathFor(workspaceId);
         reports = path is not null && File.Exists(path)
             ? JsonSerializer.Deserialize<List<PersonaReportRecordV1>>(File.ReadAllText(path), Json) ?? [] : [];
-        return _states[workspaceId] = reports;
+        return _states[workspaceId] = reports.Select(report => WithInstanceId(workspaceId, report)).ToArray();
     }
+
+    private static PersonaReportRecordV1 WithInstanceId(string workspaceId, PersonaReportRecordV1 report)
+        => report.InstanceId is not null ? report : report with
+        {
+            InstanceId = PersonaActivationStore.InstanceKey(workspaceId, report.PersonaId),
+        };
 
     private string? PathFor(string workspaceId)
     {
         if (_root is null) return null;
-        if (!PersonaDescriptorValidator.Slug().IsMatch(workspaceId))
+        if (!PersonaSlug.Pattern().IsMatch(workspaceId))
             throw new ArgumentException("Invalid workspace id.");
         return Path.Combine(_root, workspaceId + ".json");
     }

@@ -54,7 +54,7 @@ transport, fenced Runner authority, and no direct remote filesystem writer.
 | Runtime | Docker Compose instead of systemd packages (2026-09-06). Run Task Server, Orchestrator Engine, backup, and the private TLS edge as Compose services from `deploy/compose/control-plane/`, installed and updated by `deploy/release/agent-orchestrator/{install,update,rollback}-docker.sh` or `agent-orchestrator-setup --mode control-plane --target docker`. Reason: the same published images and the same guided installer as the local stack, one artifact family instead of a second systemd-only packaging path. Do not deploy the all-in-one legacy `OrchestratorApi` as the target service. See [control-plane-docker.md](setup/control-plane-docker.md). |
 | Studio location | Keep Angular and a small loopback-only Studio connector on Robert's Windows machine. Do not serve Angular from Hetzner. |
 | Private transport | Use WireGuard between `task-server-01`, `agent-runner-01`, and Robert's Windows device. The Task Server edge listens only on the WireGuard address; Kestrel remains on VM loopback. |
-| Application authentication | Use distinct, revocable bearer credentials for Studio, Engine, and each Runner. Enforce authorization on reads, mutations, management routes, and event streams. `X-Client-Id` remains audit attribution only. |
+| Application authentication | Use distinct, revocable bearer credentials for the Studio connector and Engine. Each Runner uses its enrolled bearer or mutual TLS on the host identity listener. Enforce authorization on reads, mutations, management routes, and event streams. `X-Client-Id` remains audit attribution only. |
 | Task data | Copy the complete `agent-taskboard-workspace`, including `.git`, to a frozen migration source on the VM. Import it into the standalone Task Server only after exact inventory and backup gates pass. |
 | Authority | The remote Task Server is the sole writer after cutover. The copied workspace and Windows store remain frozen recovery material, never a second live Task Server. |
 | Fallback | Keep an exact-version Windows Task Server and Studio connector profile pre-installed, with a recent verified backup locally available. Rehearse the full switch back in less than 15 minutes before production cutover. |
@@ -180,10 +180,15 @@ connection test. A wildcard bind such as `0.0.0.0` or `[::]` fails the gate.
 
 ## Authentication and authorization design
 
-Bearer authentication is selected over mTLS for the first deployment. WireGuard
-already supplies device-level encrypted transport, while bearer principals fit
-the existing Task Server and Runner seams and are simpler to rotate. TLS remains
-mandatory inside WireGuard so credentials are not sent over cleartext HTTP.
+The first deployment selected bearer principals over WireGuard with TLS.
+WI-7 adds mutual TLS for enrolled hosts while keeping that bearer path during
+migration. With WI-D1 A1 and WI-D2 cloud-first, the W4 host uses a locally
+generated key and a Studio-issued or standalone Task Server-issued X.509-SVID
+for `spiffe://<td>/host/<host-id>`. The certificate lives for 24 hours and the
+host renews from half-life. The issuing listener checks the same SM-9
+principal, role and project binding that apply to the bearer's requests.
+Studio connector and Engine connections continue to use distinct bearer
+principals. See the [host setup](setup/networked-task-server.md#host-identity-with-mutual-tls-wi-7).
 
 Task Server now maps `AUTH=bearer` onto distinct persisted principals with
 server-side hash-only credential storage and route scopes. Packaged setup
@@ -213,8 +218,9 @@ Requirements:
    overlap-and-prove procedure.
 6. The authenticated principal is the authorization input. `X-Client-Id` is
    stored separately as attribution and never changes the decision.
-7. `X-Client-Id` without a valid bearer returns 401. A valid Runner bearer on a
-   Studio, management, or other Runner identity's mutation returns 403.
+7. `X-Client-Id` only identifies an unauthenticated caller and returns 401 on
+   protected routes. A Runner using either credential mode receives 403 on a
+   Studio, management, or other Runner identity's mutation.
 
 The old `TaskServer:RequireAuthentication` plus `StudioBearerToken` and
 `RunnerBearerToken` profile maps into the principal model only as a deprecated

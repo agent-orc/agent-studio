@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.Clients;
 using AgentStudio.Projects;
@@ -79,6 +80,13 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             Assert.Equal(HttpStatusCode.NoContent, busy.StatusCode);
         using (var disabled = await excluded.PostAsJsonAsync(claimRoute, request))
             Assert.Equal(HttpStatusCode.NoContent, disabled.StatusCode);
+        // AGT-4760: a host that cannot build the reference envelope gets no execution grant.
+        // AGT-4738: a refusal reason after the envelope does not hide the measured kind.
+        using (var withoutEnvelope = Host("host-without-envelope", ["*"],
+                   envelope: PostMergeEnvironmentFaultPolicy.UnavailableEnvelope
+                       + PostMergeEnvironmentFaultPolicy.CapabilityDetailSeparator + "one claim (409): Window grant expired."))
+        using (var refused = await withoutEnvelope.PostAsJsonAsync(claimRoute, request))
+            Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
 
         // Either host may win the race. Only the winner receives a grant.
         var offers = await Task.WhenAll(first.PostAsJsonAsync(claimRoute, request), second.PostAsJsonAsync(claimRoute, request));
@@ -117,6 +125,13 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
         var store = factory.Services.GetRequiredService<PostMergeRunStore>();
         Assert.Equal(firstWon ? "host-first" : "host-second", Assert.Single(store.Read(one.Id).Runs).ExecutionHost);
+
+        using (var staleRenewal = await owner.PostAsync($"{route}/one/grant", null))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, staleRenewal.StatusCode);
+            Assert.Equal("Window grant belongs to another runner instance.",
+                Assert.Single(staleRenewal.Headers.GetValues(PostMergeClaimProtocol.RefusalHeader)));
+        }
 
         peer.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, nextGrant.Id);
         using (var released = await peer.PostAsync($"{route}/one/grant?release=true", null))
@@ -168,7 +183,7 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         Assert.Equal(placement.SubjectId, gateClaim.Subject!.SubjectId);
         Assert.Equal(dueTip, gateClaim.Subject.ExpectedSha);
 
-        HttpClient Host(string machine, string[] bindings, bool enabled = true)
+        HttpClient Host(string machine, string[] bindings, bool enabled = true, string envelope = "worker")
         {
             var enrollment = security.EnrollRunner(security.CreateEnrollment(
                 new RunnerEnrollmentRequest(machine, null, null, null, bindings)).Code);
@@ -179,7 +194,8 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             hosts.AdvertiseCapabilities(id, new CapabilityAdvertisementRequest(id, instance,
                 CapabilityProtocol.CurrentSchemaVersion, _clock.GetUtcNow().UtcDateTime, 120, 1,
                 [new(CapabilityProtocol.CodingExecutor, "executor", Identity: "coding"),
-                 new(CapabilityProtocol.CodingPostMerge, "executor", enabled ? "ready" : "disabled")]));
+                 new(CapabilityProtocol.CodingPostMerge, "executor", enabled ? "ready" : "disabled",
+                     Detail: PostMergeEnvironmentFaultPolicy.CapabilityDetailPrefix + envelope)]));
             var client = factory.CreateClient(options);
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", enrollment.Secret);
             client.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, instance);
@@ -641,6 +657,123 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         Assert.Equal(finished, File.ReadAllText(stateFile));
         Assert.Equal(tip, store.Read(project.Id).LastGreenSha);
         Assert.Single(store.Read(project.Id).Runs);
+    }
+
+    [Fact]
+    public async Task HostWithoutAnEnvelopeCannotDiscoverClaimOrRenewAndItsReceiptIsInconclusive()
+    {
+        using var factory = CreateIsolatedFactory(networked: true);
+        var project = Register(factory.Services, "envelope");
+        var hosts = factory.Services.GetRequiredService<V1ReviewExecutorRegistry>();
+        using var runner = RunnerClient(factory, "coding", [project.Id],
+            [RunnerScopes.Claim, RunnerScopes.Lease, RunnerScopes.Completion], out var runnerId);
+        runner.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, "test-instance");
+        const string discovery = "/api/runner/post-merge/projects";
+        var route = $"{discovery}/{project.Id}";
+        var target = Assert.Single((await runner.GetFromJsonAsync<PostMergeProjectTarget[]>(discovery))!);
+        var tip = new string('a', 40);
+        var request = new PostMergeClaimRequest(target.RepositoryUrl, target.Branch, tip, 0, 0.1);
+        using var claimed = await runner.PostAsJsonAsync(route + "/claim", request);
+        claimed.EnsureSuccessStatusCode();
+        var grant = (await claimed.Content.ReadFromJsonAsync<PostMergeGrant>())!;
+        runner.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, grant.Id);
+        var start = new PostMergeRunRecord("envelope", project.DisplayName, "window", tip, null, null, null, 1,
+            ["test"], [], "running", _clock.GetUtcNow(), null);
+        using (var started = await runner.PostAsJsonAsync(route + "/runs", start)) started.EnsureSuccessStatusCode();
+
+        hosts.AdvertiseCapabilities(runnerId, new CapabilityAdvertisementRequest(runnerId, "test-instance",
+            CapabilityProtocol.CurrentSchemaVersion, _clock.GetUtcNow().UtcDateTime, 180, 2,
+            [new(CapabilityProtocol.CodingExecutor, "executor", Identity: "coding"),
+             new(CapabilityProtocol.CodingPostMerge, "executor", "unavailable", Detail: PostMergeClaimProtocol.EnvelopeUnavailable)]));
+        Assert.Empty((await runner.GetFromJsonAsync<PostMergeProjectTarget[]>(discovery))!);
+        var capability = Assert.Single(Assert.Single(hosts.ListCapabilitySnapshots()).Capabilities,
+            item => item.Key == CapabilityProtocol.CodingPostMerge);
+        Assert.Equal(PostMergeClaimProtocol.EnvelopeUnavailable, capability.Detail);
+        using (var denied = await runner.PostAsJsonAsync(route + "/claim", request with { PlacementOnly = true }))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, denied.StatusCode);
+            Assert.Equal(PostMergeClaimProtocol.EnvelopeUnavailable, Assert.Single(denied.Headers.GetValues(PostMergeClaimProtocol.RefusalHeader)));
+        }
+        using (var denied = await runner.PostAsync(route + "/grant", null))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, denied.StatusCode);
+            Assert.Equal(PostMergeClaimProtocol.EnvelopeUnavailable, Assert.Single(denied.Headers.GetValues(PostMergeClaimProtocol.RefusalHeader)));
+        }
+
+        var red = start with { Status = "red", FinishedAtUtc = _clock.GetUtcNow(), Verdicts = [new("test", 1, false)] };
+        for (var delivery = 0; delivery < 2; delivery++)
+        {
+            using var posted = await runner.PostAsJsonAsync(route + "/runs", red);
+            posted.EnsureSuccessStatusCode();
+            var state = (await posted.Content.ReadFromJsonAsync<PostMergeProjectState>())!;
+            Assert.Equal("inconclusive", state.DevelopState);
+            Assert.Equal("Run had no reference envelope.", state.InconclusiveReason);
+            Assert.Null(state.LineStop);
+            Assert.Empty(state.Incidents!);
+            var measurement = Assert.Single(state.Runs);
+            Assert.Equal("inconclusive", measurement.Status);
+            Assert.True(measurement.HostEnvelopeUnavailable);
+            Assert.Equal("red", Assert.Single(factory.Services.GetRequiredService<PostMergeRunStore>()
+                .ReadReceiptEvidence(project.Id).Runs).Status);
+        }
+        using var released = await runner.PostAsync(route + "/grant?release=true", null);
+        Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task PlanningTickWithdrawsAStoredLineStopOnlyWhenAllItsEvidenceLackedAnEnvelope(
+        bool validEvidence, bool laterUnrelatedReceipt)
+    {
+        using var factory = CreateIsolatedFactory();
+        var project = Register(factory.Services, "stored-evidence");
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        const string test = "Example.Tests.BaseTests.Fail";
+        var now = _clock.GetUtcNow();
+        var tip = new string('b', 40);
+        var red = new PostMergeRunRecord("invalid", project.DisplayName, "window", tip, new string('a', 40),
+            now, now, 1, ["test"], [new("test", 1, false,
+                FailedTests: ["OrchestratorApi.Tests.TestEnvelopeCanaryTests.Test_process_has_the_declared_envelope", test])],
+            "red", now, now)
+        {
+            TestVerdicts = [new(test, "base", "base", [new("initial", "fail", null, tip)], "ambiguous")],
+        };
+        var firstRed = validEvidence ? now.AddMinutes(-10) : now;
+        PostMergeRunRecord[] runs = validEvidence
+            ? [red with { Id = "valid", StartedAtUtc = firstRed, FinishedAtUtc = firstRed, Verdicts = [new("test", 1, false)] }, red]
+            : [red];
+        if (laterUnrelatedReceipt)
+            runs = [.. runs, red with { Id = "unrelated", Status = "inconclusive", Verdicts = [], TestVerdicts = null,
+                FinishedAtUtc = now.AddSeconds(1) }];
+        const string stop = "Build, prepare or a base test failed twice in the reference envelope.";
+        var incident = new PostMergeIncident("fingerprint", "repair", "FixForward", firstRed, null, null, [test], [])
+            { TestId = test, LineStopReason = stop, LatestEvidenceRunId = red.Id };
+        var stored = new PostMergeProjectState(project.Id, "red", red.WindowFromSha, tip, null, runs, [incident])
+            { LineStop = stop + " " + test };
+        Directory.CreateDirectory(store.Root);
+        File.WriteAllText(Path.Combine(store.Root, project.Id + ".json"),
+            System.Text.Json.JsonSerializer.Serialize(stored, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+        Assert.NotNull(store.Read(project.Id).LineStop);
+
+        var scheduler = factory.Services.GetRequiredService<PostMergeGateScheduler>();
+        await scheduler.MaintainAsync(default);
+        await scheduler.MaintainAsync(default);
+        var state = store.Read(project.Id);
+        if (validEvidence)
+        {
+            Assert.Equal(stored.LineStop, state.LineStop);
+            Assert.Null(Assert.Single(state.Incidents!).ResolvedAtUtc);
+        }
+        else
+        {
+            Assert.Null(state.LineStop);
+            Assert.Equal(now, Assert.Single(state.Incidents!).ResolvedAtUtc);
+            Assert.Equal("inconclusive", state.DevelopState);
+            Assert.Equal("Run had no reference envelope.", state.InconclusiveReason);
+            Assert.Equal(red.WindowFromSha, state.LastWindowTipSha);
+        }
     }
 
     private WebApplicationFactory<Program> CreateIsolatedFactory(bool networked = false) => new TestHostFactory().WithWebHostBuilder(builder =>

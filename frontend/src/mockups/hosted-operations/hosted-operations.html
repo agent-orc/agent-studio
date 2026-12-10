@@ -1,0 +1,87 @@
+<div class="hosted-operations-review" [attr.data-studio-theme]="embedded() ? null : review.light() ? 'light' : 'dark'">
+  @if (!embedded()) {
+    <header class="titlebar">
+      <a class="brand" [href]="review.areaHref('operations')"><span aria-hidden="true">◆</span> Agent Studio</a>
+      <nav aria-label="Studio areas">
+        @for (area of review.areas; track area.id) {
+          <a [href]="review.areaHref(area.id)" [attr.aria-current]="review.route().area === area.id ? 'page' : null">{{ area.label }}</a>
+        }
+      </nav>
+      <button type="button" class="theme" (click)="review.light.set(!review.light())">{{ review.light() ? 'Dark theme' : 'Light theme' }}</button>
+    </header>
+  }
+  <main class="workspace">
+    <header class="context">
+      <div>
+        <p class="breadcrumb">{{ review.route().area === 'administration' ? 'Installation' : review.project().name }} / {{ review.title(review.route().area) }}</p>
+        <h1>{{ review.route().area === 'operations' ? (review.route().environment ? review.title(review.route().environment) : 'Operations') : review.title(review.route().area) }}</h1>
+        <p class="muted">
+          @switch (review.route().area) {
+            @case ('operations') { Runtime zone · {{ review.project().name }} }
+            @case ('development') { Work zone · {{ review.project().name }} }
+            @case ('delivery') { Releases and environment deployments · {{ review.project().name }} }
+            @case ('administration') { Shared settings for this Studio installation }
+          }
+        </p>
+      </div>
+      @if (review.route().area !== 'administration') {
+        <div class="scope">
+          <label>Project
+            <select #projectSelect (change)="review.changeScope('project', projectSelect.value)">
+              @for (project of review.projects; track project.id) {
+                <option [value]="project.id" [selected]="project.id === review.route().project">{{ project.name }}</option>
+              }
+            </select>
+          </label>
+          @if (review.route().area !== 'development') {
+            <label>Environment
+              <select #environmentSelect (change)="review.changeScope('environment', environmentSelect.value)" [disabled]="!review.route().environment">
+                @for (environment of review.project().environments; track environment) {
+                  <option [value]="environment" [selected]="environment === review.route().environment">{{ review.title(environment) }}</option>
+                } @empty {
+                  <option>None connected</option>
+                }
+              </select>
+            </label>
+          }
+          @if (review.route().area === 'operations') {
+            <label>Time range
+              <select #rangeSelect (change)="review.changeScope('range', rangeSelect.value)">
+                @for (range of review.windows; track range.id) {
+                  <option [value]="range.id" [selected]="review.route().range === range.id">{{ range.label }}</option>
+                }
+              </select>
+            </label>
+          }
+        </div>
+      }
+    </header>
+    <div class="capture"><app-status-indicator [compact]="true" tone="info" label="Illustrative data" /> <span>Scenario capture · {{ review.captureDate }}, {{ review.captureEnd }}</span></div>
+
+    @switch (review.route().area) {
+      @case ('operations') { <mockup-runtime-operations /> }
+      @case ('development') { <mockup-work-and-delivery /> }
+      @case ('delivery') { <mockup-work-and-delivery /> }
+      @case ('administration') {
+        <section class="area-detail admin">
+          <h2>Installation settings</h2>
+          <div class="admin-list">
+            <details><summary><strong>Runner pools</strong><span>8 shared work-zone slots</span></summary><p>Linux shared pool · 3 / 8 slots occupied across the installation. Runtime hosts are registered separately.</p></details>
+            <details><summary><strong>Model pools</strong><span>2 shared model pools</span></summary><p>Standard and review pools · quotas enforced across projects.</p></details>
+            <details><summary><strong>Allocation policies</strong><span>Project work budgets</span></summary><p>Example policy grants AGT up to 4 agent slots. Application CPU allocations are shown in project Operations.</p></details>
+            <details><summary><strong>Access</strong><span>Installation and scoped roles</span></summary><p>Installation owners manage shared settings. Maintainers are assigned within a project or environment.</p></details>
+            <details><summary><strong>Source connectors</strong><span>Git hosting</span></summary><p>Shared Git organization connector · individual repositories are selected in Development.</p></details>
+            <details><summary><strong>Installation backup policy</strong><span>Daily · 30-day retention</span></summary><p>Protects Studio control-plane metadata and configuration. See the selected application's Recovery view for its database, attachments and configuration evidence.</p></details>
+          </div>
+        </section>
+      }
+    }
+  </main>
+
+  @if (!embedded()) {
+    <footer>
+      <span>Studio review · Illustrative data</span>
+      <span>{{ review.route().area === 'administration' ? 'Installation scope' : review.project().name + (review.route().environment ? ' / ' + review.title(review.route().environment) : '') }} · {{ review.captureEnd }}</span>
+    </footer>
+  }
+</div>

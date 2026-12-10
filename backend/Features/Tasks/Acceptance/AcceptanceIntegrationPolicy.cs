@@ -23,7 +23,7 @@ public static class AcceptanceIntegrationPolicy
         // no-branch card that actually changed the repository still integrates.
         var changedCommit = (task.Commits.Count > 0 ? task.Commits : task.Commit is null ? [] : [task.Commit])
             .Any(TaskCommitSupersession.IsEffectiveDelivery);
-        var subject = AgentStudio.Pipeline.ReviewSubjectStore.Read(task.FolderPath);
+        var subject = AgentStudio.Review.ReviewSubjectStore.Read(task.FolderPath);
         var changedResult = subject is not null
             && !string.IsNullOrWhiteSpace(subject.BaseSha)
             && !string.Equals(subject.ResultSha, subject.BaseSha, StringComparison.OrdinalIgnoreCase);

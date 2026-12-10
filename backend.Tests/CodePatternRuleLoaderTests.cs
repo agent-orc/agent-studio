@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 
 using Xunit;
 using AgentStudio.TestSupport;
@@ -34,7 +35,7 @@ public class CodePatternRuleLoaderTests
         Assert.Equal(@"\.cs$", r.FilePattern);
         Assert.NotNull(r.BadVariant);
         Assert.True(r.BadVariant!.IsMatch("foo(prompt"));
-        Assert.Equal(DriftSeverity.High, r.SeverityIfBad);
+        Assert.Equal(ReportSeverity.High, r.SeverityIfBad);
     }
 
     [Fact]

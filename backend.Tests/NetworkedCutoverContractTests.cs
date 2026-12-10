@@ -67,6 +67,18 @@ public sealed class NetworkedCutoverContractTests
             File.ReadAllText(Path.Combine(stack, "compose.yaml")));
     }
 
+    [Theory]
+    [InlineData("Caddyfile.public")]
+    [InlineData("Caddyfile.cloudflare")]
+    public void Public_edge_forwards_only_the_configured_metadata_paths_without_interactive_auth(string file)
+    {
+        var edge = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "deploy", "compose", "monolith-networked", file));
+        Assert.Contains("forward_auth @studio_session", edge);
+        Assert.Contains("method GET HEAD", edge);
+        Assert.Contains("path {$STUDIO_WORKLOAD_ISSUER_PATH:}/.well-known/openid-configuration {$STUDIO_WORKLOAD_ISSUER_PATH:}/jwks.json", edge);
+        Assert.Contains("/.well-known/agent-studio/* {$STUDIO_WORKLOAD_ISSUER_PATH:}/.well-known/openid-configuration {$STUDIO_WORKLOAD_ISSUER_PATH:}/jwks.json", edge);
+    }
+
     private static int CountOf(string text, string value) =>
         (text.Length - text.Replace(value, "", StringComparison.Ordinal).Length) / value.Length;
 

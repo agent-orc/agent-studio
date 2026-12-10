@@ -7,18 +7,44 @@ on:
     paths:
       - 'backend/**'
       - 'backend.Tests/**'
+      - 'tools/studio-op/**'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - '.nvmrc'
       - '.github/workflows/build-profile-validation-windows.yml'
   workflow_dispatch:
 
 jobs:
+  studio-op-contract:
+    name: Studio operator CLI (Windows PowerShell)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies for the QR comparison
+        run: npm.cmd ci --prefix frontend
+
+      - name: Run the studio-op contract
+        run: node tools/studio-op/tools-contract.mjs
+
   build-profile-validation:
     name: Host-native dotnet profile
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '10.0.x'
 

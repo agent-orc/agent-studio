@@ -2,22 +2,33 @@
   <header class="workbench-overview__header">
     <div class="workbench-overview__heading">
       <div class="workbench-overview__title-line">
-        <h1>Dossiers</h1>
+        <h1>Documents</h1>
         <p class="workbench-overview__subtitle">
           @if (projectName(); as project) {
             <span data-testid="workbench-overview-scope">{{ project }}</span>
           } @else {
             <span>All projects</span>
           }
-          @if (overview()) {
+          @if (overview() && !boardView.visible() && !waitingVisible()) {
             <span aria-hidden="true">·</span>
-            <strong data-testid="workbench-overview-current-count">{{ currentCount() }} current</strong>
+            <strong data-testid="workbench-overview-current-count">{{ currentCount() }} in work</strong>
             <span aria-hidden="true">·</span>
-            <span data-testid="workbench-overview-history-count">{{ historyCount() }} history</span>
+            <span data-testid="workbench-overview-history-count">{{ historyCount() }} current or archived</span>
           }
         </p>
       </div>
+      @if (!waitingVisible()) {
+        <sui-segmented-control ariaLabel="Documents view" [options]="viewOptions"
+          [value]="boardView.visible() ? 'board' : 'list'" (valueChange)="boardView.setView($event)" />
+      }
     </div>
+    @if (!projectName()) {
+      <button type="button" class="studio-button studio-button--ghost workbench-overview__view-switch"
+        (click)="showWaiting.set(!showWaiting())">
+        {{ waitingVisible() ? 'All documents' : 'Waiting for me (' + assumedCount() + ')' }}
+      </button>
+    }
+    @if (!waitingVisible() && !boardView.visible()) {
     <app-workbench-overview-controls
       [query]="viewState.query()"
       [sortKey]="viewState.sortKey()"
@@ -25,6 +36,9 @@
       [active]="hasActiveFilters()"
       [reviewFilter]="viewState.reviewFilter()"
       [createdFilter]="viewState.createdFilter()"
+      [kindFilter]="viewState.kindFilter()"
+      [kindOptions]="kindOptions()"
+      (kindFilterChange)="viewState.setKindFilter($event)"
       (queryChange)="viewState.setQuery($event)"
       (sortSelectionChange)="viewState.setSort($event)"
       (directionToggle)="viewState.toggleDirection()"
@@ -33,20 +47,26 @@
       (resetView)="resetView()">
       <app-tag-filters [projectName]="projectName()" [compact]="true" />
     </app-workbench-overview-controls>
+    }
   </header>
   @if (loading() && !overview()) {
-    <app-loading-surface kind="list" label="Loading Dossiers…" />
+    <app-loading-surface kind="list" label="Loading documents…" />
   } @else if (error()) {
-    <p class="workbench-overview__state" role="alert">Dossiers could not be loaded.</p>
+    <p class="workbench-overview__state" role="alert">Documents could not be loaded.</p>
   } @else if (overview(); as value) {
-    @if (value.count === 0) {
+    @if (waitingVisible()) {
+      <app-document-decisions [documents]="value.items" [waiting]="true"
+        (documentOpened)="open($event)" (changed)="refreshDecisions()" />
+    } @else if (boardView.visible()) {
+      <app-document-board [overview]="value" (openDocument)="open($event)" (documentMoved)="refresh()" />
+    } @else if (value.count === 0) {
       <div class="workbench-overview__empty" data-testid="workbench-overview-empty">
-        <strong>No Dossiers yet</strong>
-        <span>Repository-owned Dossiers appear here when a descriptor is added.</span>
+        <strong>No documents yet</strong>
+        <span>Repository-owned documents appear here when a descriptor is added.</span>
       </div>
     } @else if (filteredCount() === 0) {
       <div class="workbench-overview__empty" data-testid="workbench-overview-no-matches">
-        <strong>No matching Dossiers</strong>
+        <strong>No matching documents</strong>
         <span>Change the text filter or reset the view.</span>
       </div>
     } @else {
@@ -60,7 +80,7 @@
                       aria-controls="workbench-overview-decision-list"
                       (click)="toggleSection('needs-decision', decisionHeader, 'workbench-overview-decision-list')">
                 <app-disclosure-marker class="workbench-overview__section-chevron" [open]="sectionExpanded('needs-decision')" />
-                <div><h2>Needs a decision</h2><p>Open decision gates.</p></div>
+                <div><h2>Proposed</h2><p>Waiting for a decision.</p></div>
                 <span data-testid="workbench-overview-decision-count"><app-count-badge [value]="decisionPending().length" /></span>
               </button>
             </header>
@@ -69,6 +89,7 @@
               @for (item of decisionPending(); track item.projectName + ':' + item.workbench.id) {
                 <app-workbench-overview-card mode="decision" [item]="item"
                   [references]="referenceStatuses(item)" [referencesLoading]="referenceStatusesLoading()"
+                  [productState]="productState(item)"
                   [excerptExpanded]="excerptExpanded(item)" [excerptCanExpand]="excerptCanExpand(item)"
                   (openRequested)="open(item)"
                   (excerptToggleRequested)="toggleExcerpt(item)" />
@@ -86,13 +107,39 @@
                       aria-controls="workbench-overview-active-list"
                       (click)="toggleSection('current', currentHeader, 'workbench-overview-active-list')">
                 <app-disclosure-marker class="workbench-overview__section-chevron" [open]="sectionExpanded('current')" />
-                <div><h2>Current</h2><p>Active work and accepted delivery, ordered by latest movement.</p></div>
+                <div><h2>In delivery</h2><p>Decided work whose cards are being delivered, ordered by latest movement.</p></div>
                 <span data-testid="workbench-overview-active-count"><app-count-badge [value]="current().length" /></span>
               </button>
             </header>
             @if (sectionExpanded('current')) {
             <div id="workbench-overview-active-list" class="workbench-overview__list" data-testid="workbench-overview-active-list">
               @for (item of current(); track item.projectName + ':' + item.workbench.id) {
+                <app-workbench-overview-card mode="current" [item]="item"
+                  [references]="referenceStatuses(item)" [referencesLoading]="referenceStatusesLoading()"
+                  [productState]="productState(item)"
+                  [excerptExpanded]="excerptExpanded(item)" [excerptCanExpand]="excerptCanExpand(item)"
+                  (openRequested)="open(item)" (excerptToggleRequested)="toggleExcerpt(item)" />
+              }
+            </div>
+            }
+          </section>
+        }
+        @if (drafts().length > 0) {
+          <section class="workbench-overview__section" data-testid="workbench-overview-draft">
+            <header>
+              <button #draftHeader type="button" class="workbench-overview__section-head"
+                      data-testid="workbench-overview-draft-toggle"
+                      [attr.aria-expanded]="sectionExpanded('draft')"
+                      aria-controls="workbench-overview-draft-list"
+                      (click)="toggleSection('draft', draftHeader, 'workbench-overview-draft-list')">
+                <app-disclosure-marker class="workbench-overview__section-chevron" [open]="sectionExpanded('draft')" />
+                <div><h2>Draft</h2><p>Not yet proposed.</p></div>
+                <span data-testid="workbench-overview-draft-count"><app-count-badge [value]="drafts().length" /></span>
+              </button>
+            </header>
+            @if (sectionExpanded('draft')) {
+            <div id="workbench-overview-draft-list" class="workbench-overview__list" data-testid="workbench-overview-draft-list">
+              @for (item of drafts(); track item.projectName + ':' + item.workbench.id) {
                 <app-workbench-overview-card mode="current" [item]="item"
                   [references]="referenceStatuses(item)" [referencesLoading]="referenceStatusesLoading()"
                   [excerptExpanded]="excerptExpanded(item)" [excerptCanExpand]="excerptCanExpand(item)"
@@ -134,7 +181,7 @@
                     aria-controls="workbench-overview-history-groups"
                     (click)="toggleSection('history', historyHeader, 'workbench-overview-history-groups')">
               <app-disclosure-marker class="workbench-overview__section-chevron" [open]="sectionExpanded('history')" />
-              <div><h2>History</h2><p>Documented and discarded decisions remain available without acute styling.</p></div>
+              <div><h2>Current and archived</h2><p>Documents that describe what applies now, and archived ones.</p></div>
               <span data-testid="workbench-overview-history-section-count"><app-count-badge [value]="historyCount()" /></span>
             </button>
           </header>
@@ -147,15 +194,16 @@
                       aria-controls="workbench-overview-completed-list"
                       (click)="toggleSection('documented', documentedHeader, 'workbench-overview-completed-list')">
                 <app-disclosure-marker [open]="sectionExpanded('documented')" />
-                <span>Documented</span><app-count-badge [value]="documented().length" />
+                <span>Current</span><app-count-badge [value]="documented().length" />
               </button>
               @if (sectionExpanded('documented')) {
                 <div id="workbench-overview-completed-list" class="workbench-overview__history-list" data-testid="workbench-overview-completed-list">
                   @for (item of documented(); track item.projectName + ':' + item.workbench.id) {
                     <app-workbench-overview-card mode="history" [item]="item"
+                      [productState]="productState(item)"
                       [excerptExpanded]="excerptExpanded(item)" [excerptCanExpand]="excerptCanExpand(item)"
                       (openRequested)="open(item)" (excerptToggleRequested)="toggleExcerpt(item)" />
-                  } @empty { <p class="workbench-overview__history-empty">No documented items.</p> }
+                  } @empty { <p class="workbench-overview__history-empty">No current documents.</p> }
                 </div>
               }
             </section>
@@ -166,7 +214,7 @@
                       aria-controls="workbench-overview-discarded-list"
                       (click)="toggleSection('discarded', discardedHeader, 'workbench-overview-discarded-list')">
                 <app-disclosure-marker [open]="sectionExpanded('discarded')" />
-                <span>Discarded</span><app-count-badge [value]="discarded().length" />
+                <span>Archived</span><app-count-badge [value]="discarded().length" />
               </button>
               @if (sectionExpanded('discarded')) {
                 <div id="workbench-overview-discarded-list" class="workbench-overview__history-list" data-testid="workbench-overview-discarded-list">
@@ -174,7 +222,7 @@
                     <app-workbench-overview-card mode="history" [item]="item"
                       [excerptExpanded]="excerptExpanded(item)" [excerptCanExpand]="excerptCanExpand(item)"
                       (openRequested)="open(item)" (excerptToggleRequested)="toggleExcerpt(item)" />
-                  } @empty { <p class="workbench-overview__history-empty">No discarded items.</p> }
+                  } @empty { <p class="workbench-overview__history-empty">No archived documents.</p> }
                 </div>
               }
             </section>

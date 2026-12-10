@@ -1,4 +1,7 @@
 using AgentRunner;
+using AgentStudio.TaskServer.Contracts;
+using Microsoft.Extensions.Time.Testing;
+using static AgentRunner.Tests.RunnerClaimLoadGateTests;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -171,9 +174,97 @@ public sealed class ReviewSlotAdmissionPolicyTests
         Assert.Contains("supports 0 review workers", decision.Reason, StringComparison.Ordinal);
     }
 
-    private static HostTelemetrySample Sample(double? load, int cores, int activeSlots)
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(31)]
+    public void Fresh_admission_rejects_observations_outside_the_sample_window(int ageInSeconds)
+    {
+        var now = new DateTime(2026, 11, 27, 12, 0, 0, DateTimeKind.Utc);
+        var decision = ReviewSlotAdmissionPolicy.Decide(
+            Sample(0.1, 12, activeSlots: 0) with { Timestamp = now.AddSeconds(-ageInSeconds) },
+            activeSlots: 0, slotCeiling: 4, maxLoadPerCore: 1.5, now: now);
+
+        Assert.False(decision.Admitted);
+        Assert.True(decision.ActiveSlotsContinue);
+        Assert.Contains("stale load telemetry", decision.Reason, StringComparison.Ordinal);
+        Assert.Contains($"sample age {ageInSeconds:0.000}s", decision.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    public async Task Review_admission_samples_after_the_blocked_provider_refresh()
+    {
+        using var root = new AdmissionDirectory();
+        var options = root.Options("review");
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var refreshing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clock = new FakeTimeProvider();
+        var load = 0;
+        var claims = 0;
+        string? refusal = null;
+        using var handler = new AdmissionTransport(async (request, ct) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/v1/protocol/compatibility")
+                return Json(new ProtocolCompatibilityResponse(true, new ProtocolRangeDto(
+                    RunnerOptions.ProtocolVersion, RunnerOptions.ProtocolVersion, RunnerOptions.ProtocolVersion,
+                    "fixture", "task-server", ["runner"],
+                    ["review-plane", "capability-advertisement", "credential-observation-v2", "credential-health-v2"])));
+            if (path.Contains("/provider-canary/", StringComparison.Ordinal))
+            {
+                refreshing.TrySetResult();
+                await resume.Task.WaitAsync(ct);
+                return Json(new ProviderCanaryPermitDto(false, null, "fixture"));
+            }
+            if (path.EndsWith("/review-claims", StringComparison.Ordinal))
+            {
+                claims++;
+                stop.Cancel();
+                return Json(new ReviewClaimResponse("empty"));
+            }
+            return DefaultResponse(request, options);
+        });
+        using var http = new HttpClient(handler) { BaseAddress = new Uri(options.ServerUrl) };
+        using var client = new TaskServerClient(http, options.RunnerId, options: options, usesDurableTaskServer: true);
+        await client.EnsureCompatibleAsync(stop.Token);
+        var daemon = new RemoteReviewDaemon(options, client, line =>
+        {
+            if (!line.StartsWith("review slot admission closed", StringComparison.Ordinal)) return;
+            refusal = line;
+            stop.Cancel();
+        },
+            (active, _) => Sample(Volatile.Read(ref load), 12, active, clock.GetUtcNow().UtcDateTime),
+            new ReviewPlaneBudgetProbe(() => 12, () => "max 100000", () => "throttled_usec 0"))
+        {
+            AdmissionClock = clock,
+            CapabilityClock = new FakeTimeProvider { AutoAdvanceAmount = TimeSpan.FromMinutes(2) },
+        };
+
+        var run = daemon.RunAsync(stop.Token);
+        try
+        {
+            await refreshing.Task.WaitAsync(stop.Token);
+            Volatile.Write(ref load, 120);
+            resume.TrySetResult();
+            await run;
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            resume.TrySetResult();
+            await run;
+        }
+        Assert.Equal(0, claims);
+        Assert.NotNull(refusal);
+        Assert.Contains("load/core 10.00", refusal, StringComparison.Ordinal);
+        Assert.Contains("sample age", refusal, StringComparison.Ordinal);
+    }
+
+    private static HostTelemetrySample Sample(double? load, int cores, int activeSlots, DateTime? timestamp = null)
         => new(
-            DateTime.UtcNow,
+            timestamp ?? DateTime.UtcNow,
             CpuPercent: 75,
             Load1: load,
             Load5: load,

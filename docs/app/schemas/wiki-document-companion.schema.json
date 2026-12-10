@@ -20,6 +20,22 @@
       "minLength": 1,
       "description": "Human label for the source document."
     },
+    "kind": {
+      "type": "string",
+      "enum": ["plan", "decision", "research", "guide", "story"],
+      "description": "Document kind (Owner decision E16, AGT-4786), the same five values as the document board. Optional: a page without it takes the kind of its folder rule in docs/app/wiki-page-rules.json, or stays unset. A Dossier entry page reads the kind of its workbench.json first."
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Owner persona id (a persona of backend/Policies/personas). Overrides the folder owner of docs/app/wiki-page-rules.json. Not the same as classification.owner, which names the docs area."
+    },
+    "contributors": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true,
+      "description": "Persona ids that contribute to the page besides its owner."
+    },
     "source": {
       "type": "object",
       "required": ["path", "type", "fingerprint"],

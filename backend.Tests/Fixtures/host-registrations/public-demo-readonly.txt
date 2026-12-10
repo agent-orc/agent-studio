@@ -1,0 +1,1144 @@
+AgentStudio.AdHoc.AdHocUsageRecorder | Singleton | AgentStudio.AdHoc.AdHocUsageRecorder
+AgentStudio.Analysis.RoadmapAlignmentReviewService | Singleton | AgentStudio.Analysis.RoadmapAlignmentReviewService
+AgentStudio.Analysis.SteeringDocsSummaryDriftService | Singleton | AgentStudio.Analysis.SteeringDocsSummaryDriftService
+AgentStudio.Bus.AgentMessageBusBridge | Singleton | AgentStudio.Bus.AgentMessageBusBridge
+AgentStudio.Bus.AgentMessageBusStore | Singleton | AgentStudio.Bus.AgentMessageBusStore
+AgentStudio.Bus.BusAggregationCache | Singleton | AgentStudio.Bus.BusAggregationCache
+AgentStudio.Cli.ClaudeModelDiscovery | Singleton | AgentStudio.Cli.ClaudeModelDiscovery
+AgentStudio.Cli.ClaudeOneShot | Singleton | AgentStudio.Cli.ClaudeOneShot
+AgentStudio.Cli.ClaudeSessionInspector | Singleton | AgentStudio.Cli.ClaudeSessionInspector
+AgentStudio.Cli.CliEnvironment | Singleton | AgentStudio.Cli.CliEnvironment
+AgentStudio.Cli.CliFallbackPreferenceService | Singleton | AgentStudio.Cli.CliFallbackPreferenceService
+AgentStudio.Cli.CliOneShotRegistry | Singleton | AgentStudio.Cli.CliOneShotRegistry
+AgentStudio.Cli.CliQuotaCapsService | Singleton | AgentStudio.Cli.CliQuotaCapsService
+AgentStudio.Cli.CliQuotaFallbackService | Singleton | AgentStudio.Cli.CliQuotaFallbackService
+AgentStudio.Cli.CliQuotaWaitPolicyService | Singleton | AgentStudio.Cli.CliQuotaWaitPolicyService
+AgentStudio.Cli.CliRouter | Singleton | factory -> AgentStudio.Cli.CliRouter
+AgentStudio.Cli.CliUsageParserRegistry | Singleton | AgentStudio.Cli.CliUsageParserRegistry
+AgentStudio.Cli.CliVersionTracker | Singleton | AgentStudio.Cli.CliVersionTracker
+AgentStudio.Cli.CodexModelDiscovery | Singleton | AgentStudio.Cli.CodexModelDiscovery
+AgentStudio.Cli.CodexOneShot | Singleton | AgentStudio.Cli.CodexOneShot
+AgentStudio.Cli.CombinedOneShotJobs | Singleton | AgentStudio.Cli.CombinedOneShotJobs
+AgentStudio.Cli.GenericCliExecutionService [key: claude] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
+AgentStudio.Cli.GenericCliExecutionService [key: codex] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
+AgentStudio.Cli.GenericCliExecutionService [key: gemini] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
+AgentStudio.Cli.ICliModelRegistry | Singleton | AgentStudio.Cli.CliModelRegistry
+AgentStudio.Cli.ICliOneShot | Singleton | factory -> AgentStudio.Cli.ICliOneShot
+AgentStudio.Cli.ICliOneShot | Singleton | factory -> AgentStudio.Cli.ICliOneShot
+AgentStudio.Cli.ICliUsageParser | Singleton | AgentStudio.Cli.ClaudeUsageParser
+AgentStudio.Cli.ICliUsageParser | Singleton | AgentStudio.Cli.CodexUsageParser
+AgentStudio.Cli.IMarkdownRenderer | Singleton | AgentStudio.Cli.MarkdigRenderer
+AgentStudio.Cli.IModelEquivalenceCatalog | Singleton | AgentStudio.Cli.ModelEquivalenceCatalog
+AgentStudio.Cli.IModelSelectionLedger | Singleton | factory -> AgentStudio.Cli.IModelSelectionLedger
+AgentStudio.Cli.IModelSelectionService | Singleton | factory -> AgentStudio.Cli.IModelSelectionService
+AgentStudio.Cli.IQuotaProbe | Singleton | AgentStudio.Cli.ClaudeQuotaProbe
+AgentStudio.Cli.IQuotaProbe | Singleton | AgentStudio.Cli.CodexQuotaProbe
+AgentStudio.Cli.IQuotaProbe | Singleton | AgentStudio.Cli.AntigravityQuotaProbe
+AgentStudio.Cli.LocalCliRepairService | Singleton | AgentStudio.Cli.LocalCliRepairService
+AgentStudio.Cli.ModelRoutingDrill | Singleton | AgentStudio.Cli.ModelRoutingDrill
+AgentStudio.Cli.ModelSelectionEffectiveService | Singleton | AgentStudio.Cli.ModelSelectionEffectiveService
+AgentStudio.Cli.ModelSelectionLedger | Singleton | AgentStudio.Cli.ModelSelectionLedger
+AgentStudio.Cli.ModelSelectionPolicyStore | Singleton | AgentStudio.Cli.ModelSelectionPolicyStore
+AgentStudio.Cli.ModelSelectionService | Singleton | AgentStudio.Cli.ModelSelectionService
+AgentStudio.Cli.NpmGlobalInstaller | Singleton | AgentStudio.Cli.NpmGlobalInstaller
+AgentStudio.Cli.ProviderRoutingHealth | Singleton | AgentStudio.Cli.ProviderRoutingHealth
+AgentStudio.Cli.QuotaAdmissionRecorder | Singleton | AgentStudio.Cli.QuotaAdmissionRecorder
+AgentStudio.Cli.QuotaAdmissionService | Singleton | factory -> AgentStudio.Cli.QuotaAdmissionService
+AgentStudio.Cli.QuotaCacheStore | Singleton | AgentStudio.Cli.QuotaCacheStore
+AgentStudio.Cli.QuotaHistoryStore | Singleton | AgentStudio.Cli.QuotaHistoryStore
+AgentStudio.Cli.QuotaService | Singleton | AgentStudio.Cli.QuotaService
+AgentStudio.Cli.SessionRegistry | Singleton | AgentStudio.Cli.SessionRegistry
+AgentStudio.Cli.SessionToTaskIndex | Singleton | AgentStudio.Cli.SessionToTaskIndex
+AgentStudio.Cli.StepPromptLog | Singleton | AgentStudio.Cli.StepPromptLog
+AgentStudio.CliHosting.RuntimeAssets.RuntimeAssetPublication | Singleton | factory -> AgentStudio.CliHosting.RuntimeAssets.RuntimeAssetPublication
+AgentStudio.Clients.ApiHostDiskService | Singleton | AgentStudio.Clients.ApiHostDiskService
+AgentStudio.Clients.ClientIdentityStore | Singleton | AgentStudio.Clients.ClientIdentityStore
+AgentStudio.Clients.HostTelemetryStore | Singleton | AgentStudio.Clients.HostTelemetryStore
+AgentStudio.Concept.ConceptDeliveryPostSteps | Singleton | AgentStudio.Concept.ConceptDeliveryPostSteps
+AgentStudio.Concept.ConceptPromotionService | Singleton | AgentStudio.Concept.ConceptPromotionService
+AgentStudio.Configuration.OrchestratorConfigService | Singleton | AgentStudio.Configuration.OrchestratorConfigService
+AgentStudio.Configuration.WorkspaceManagementService | Singleton | AgentStudio.Configuration.WorkspaceManagementService
+AgentStudio.Deploy.CardPreviewService | Singleton | AgentStudio.Deploy.CardPreviewService
+AgentStudio.Deploy.DeployRecordStore | Singleton | AgentStudio.Deploy.DeployRecordStore
+AgentStudio.Deploy.DeploySecretReadiness | Singleton | AgentStudio.Deploy.DeploySecretReadiness
+AgentStudio.Deploy.DeployService | Singleton | AgentStudio.Deploy.DeployService
+AgentStudio.Deploy.DeployStore | Singleton | AgentStudio.Deploy.DeployStore
+AgentStudio.Deploy.InstanceDeployService | Singleton | AgentStudio.Deploy.InstanceDeployService
+AgentStudio.Deploy.InstanceDeployStore | Singleton | AgentStudio.Deploy.InstanceDeployStore
+AgentStudio.Deploy.IntegrationReleaseService | Singleton | AgentStudio.Deploy.IntegrationReleaseService
+AgentStudio.Deploy.ObservedInstallation | Singleton | AgentStudio.Deploy.ObservedInstallation
+AgentStudio.Deploy.ProductStateService | Singleton | AgentStudio.Deploy.ProductStateService
+AgentStudio.Deploy.ReleaseArtifactRegistry | Singleton | AgentStudio.Deploy.ReleaseArtifactRegistry
+AgentStudio.Deploy.ReleaseCandidateEvidence | Singleton | AgentStudio.Deploy.ReleaseCandidateEvidence
+AgentStudio.Deploy.ReleaseCandidateGate | Singleton | AgentStudio.Deploy.ReleaseCandidateGate
+AgentStudio.Deploy.ReleaseCardAttributionSource | Singleton | AgentStudio.Deploy.ReleaseCardAttributionSource
+AgentStudio.Deploy.ReleaseChangeIndex | Singleton | AgentStudio.Deploy.ReleaseChangeIndex
+AgentStudio.Deploy.ReleasePageService | Singleton | AgentStudio.Deploy.ReleasePageService
+AgentStudio.Deploy.RunHostDirectory | Singleton | AgentStudio.Deploy.RunHostDirectory
+AgentStudio.Deploy.RunbookService | Singleton | AgentStudio.Deploy.RunbookService
+AgentStudio.Deploy.RunbookVerifier | Singleton | AgentStudio.Deploy.RunbookVerifier
+AgentStudio.Deploy.StudioReleasesService | Singleton | AgentStudio.Deploy.StudioReleasesService
+AgentStudio.Design.DesignEvidenceService | Singleton | AgentStudio.Design.DesignEvidenceService
+AgentStudio.Design.ProjectProposalDraftingService | Singleton | AgentStudio.Design.ProjectProposalDraftingService
+AgentStudio.Design.ProjectProposalService | Singleton | AgentStudio.Design.ProjectProposalService
+AgentStudio.Diagnostics.ApiMemoryMonitor | Singleton | AgentStudio.Diagnostics.ApiMemoryMonitor
+AgentStudio.Diagnostics.ApiStallDetector | Singleton | AgentStudio.Diagnostics.ApiStallDetector
+AgentStudio.Diagnostics.ArtifactUploadAfterSettlementSensor | Singleton | factory -> AgentStudio.Diagnostics.ArtifactUploadAfterSettlementSensor
+AgentStudio.Diagnostics.BackendFileLogSink | Singleton | AgentStudio.Diagnostics.BackendFileLogSink
+AgentStudio.Diagnostics.CrashRecorder | Singleton | AgentStudio.Diagnostics.CrashRecorder
+AgentStudio.Diagnostics.FilesystemLayerSnapshotService | Singleton | AgentStudio.Diagnostics.FilesystemLayerSnapshotService
+AgentStudio.Diagnostics.IApiBudgetedCache | Singleton | factory -> AgentStudio.Diagnostics.IApiBudgetedCache
+AgentStudio.Diagnostics.IApiBudgetedCache | Singleton | factory -> AgentStudio.Diagnostics.IApiBudgetedCache
+AgentStudio.Diagnostics.IApiBudgetedCache | Singleton | factory -> AgentStudio.Diagnostics.IApiBudgetedCache
+AgentStudio.Diagnostics.MemoryFootprintCensus | Singleton | AgentStudio.Diagnostics.MemoryFootprintCensus
+AgentStudio.Diagnostics.MemoryFootprintCensusService | Singleton | AgentStudio.Diagnostics.MemoryFootprintCensusService
+AgentStudio.Diagnostics.ProcessCrashHandlers | Singleton | factory -> AgentStudio.Diagnostics.ProcessCrashHandlers
+AgentStudio.Diagnostics.RouteTemplateResolver | Singleton | AgentStudio.Diagnostics.RouteTemplateResolver
+AgentStudio.Diagnostics.RouteUsageReportBuilder | Singleton | AgentStudio.Diagnostics.RouteUsageReportBuilder
+AgentStudio.Diagnostics.RouteUsageStore | Singleton | AgentStudio.Diagnostics.RouteUsageStore
+AgentStudio.Diagnostics.RunnerEventJournal | Singleton | AgentStudio.Diagnostics.RunnerEventJournal
+AgentStudio.Dispatch.DispatchForecastService | Singleton | AgentStudio.Dispatch.DispatchForecastService
+AgentStudio.Dispatch.DispatchLeaseScheduler | Singleton | AgentStudio.Dispatch.DispatchLeaseScheduler
+AgentStudio.Dispatch.DispatchRecutService | Singleton | AgentStudio.Dispatch.DispatchRecutService
+AgentStudio.Dispatch.DispatchReviewService | Singleton | AgentStudio.Dispatch.DispatchReviewService
+AgentStudio.Dispatch.DispatchStore | Singleton | AgentStudio.Dispatch.DispatchStore
+AgentStudio.Dispatch.DispatchWaveService | Singleton | AgentStudio.Dispatch.DispatchWaveService
+AgentStudio.Dispatch.DispatcherShadowService | Singleton | AgentStudio.Dispatch.DispatcherShadowService
+AgentStudio.Dispatch.IDispatchRecutDrafting | Singleton | AgentStudio.Dispatch.DispatchRecutDrafting
+AgentStudio.Docs.AgentDocsReadAnalyticsService | Singleton | AgentStudio.Docs.AgentDocsReadAnalyticsService
+AgentStudio.Docs.ConceptDocsService | Singleton | AgentStudio.Docs.ConceptDocsService
+AgentStudio.Docs.DecisionRecordService | Singleton | AgentStudio.Docs.DecisionRecordService
+AgentStudio.Docs.DocumentDecisionAcceptance | Singleton | AgentStudio.Docs.DocumentDecisionAcceptance
+AgentStudio.Docs.DocumentStateService | Singleton | AgentStudio.Docs.DocumentStateService
+AgentStudio.Docs.DossierAuthoringService | Singleton | AgentStudio.Docs.DossierAuthoringService
+AgentStudio.Docs.DossierCardsService | Singleton | AgentStudio.Docs.DossierCardsService
+AgentStudio.Docs.DossierItemReferenceService | Singleton | AgentStudio.Docs.DossierItemReferenceService
+AgentStudio.Docs.DossierMaintenanceService | Singleton | AgentStudio.Docs.DossierMaintenanceService
+AgentStudio.Docs.FileGenerationIndex | Singleton | AgentStudio.Docs.FileGenerationIndex
+AgentStudio.Docs.IWikiPageGrader | Singleton | AgentStudio.Docs.CliWikiPageGrader
+AgentStudio.Docs.IWorkbenchSpawnedCardCleanup | Singleton | AgentStudio.Docs.WorkbenchSpawnedCardCleanup
+AgentStudio.Docs.ProjectDocsService | Singleton | AgentStudio.Docs.ProjectDocsService
+AgentStudio.Docs.ProjectSteeringDocsService | Singleton | AgentStudio.Docs.ProjectSteeringDocsService
+AgentStudio.Docs.ProjectStyleGuideService | Singleton | AgentStudio.Docs.ProjectStyleGuideService
+AgentStudio.Docs.WikiAgentReadService | Singleton | AgentStudio.Docs.WikiAgentReadService
+AgentStudio.Docs.WikiAgentReadStore | Singleton | AgentStudio.Docs.WikiAgentReadStore
+AgentStudio.Docs.WikiCompanionStore | Singleton | AgentStudio.Docs.WikiCompanionStore
+AgentStudio.Docs.WikiContentCache | Singleton | AgentStudio.Docs.WikiContentCache
+AgentStudio.Docs.WikiGradingService | Singleton | AgentStudio.Docs.WikiGradingService
+AgentStudio.Docs.WikiMaintenanceModelService | Singleton | AgentStudio.Docs.WikiMaintenanceModelService
+AgentStudio.Docs.WikiPublicationService | Singleton | AgentStudio.Docs.WikiPublicationService
+AgentStudio.Docs.WikiSearchService | Singleton | AgentStudio.Docs.WikiSearchService
+AgentStudio.Docs.WorkbenchCatalogueService | Singleton | AgentStudio.Docs.WorkbenchCatalogueService
+AgentStudio.Docs.WorkbenchChangeNotifier | Singleton | AgentStudio.Docs.WorkbenchChangeNotifier
+AgentStudio.Docs.WorkbenchDecisionService | Singleton | AgentStudio.Docs.WorkbenchDecisionService
+AgentStudio.Docs.WorkbenchLifecycleService | Singleton | AgentStudio.Docs.WorkbenchLifecycleService
+AgentStudio.Docs.WorkbenchPromotionService | Singleton | AgentStudio.Docs.WorkbenchPromotionService
+AgentStudio.Docs.WorkbenchReviewService | Singleton | AgentStudio.Docs.WorkbenchReviewService
+AgentStudio.Docs.WorkbenchRevisionRoundService | Singleton | AgentStudio.Docs.WorkbenchRevisionRoundService
+AgentStudio.Docs.WorkbenchTagService | Singleton | AgentStudio.Docs.WorkbenchTagService
+AgentStudio.Drift.AdrCodeDriftAnalysisService | Singleton | AgentStudio.Drift.AdrCodeDriftAnalysisService
+AgentStudio.Drift.ArchitectureElementStateStore | Singleton | AgentStudio.Drift.ArchitectureElementStateStore
+AgentStudio.Drift.CodePatternDriftAnalysisService | Singleton | AgentStudio.Drift.CodePatternDriftAnalysisService
+AgentStudio.Drift.DocsMarketingDriftAnalysisService | Singleton | AgentStudio.Drift.DocsMarketingDriftAnalysisService
+AgentStudio.Drift.DriftPostStepRunner | Singleton | factory -> AgentStudio.Drift.DriftPostStepRunner
+AgentStudio.Drift.RegressionRadarService | Singleton | AgentStudio.Drift.RegressionRadarService
+AgentStudio.Drift.SoftwareArchitectureDriftAnalysisService | Singleton | AgentStudio.Drift.SoftwareArchitectureDriftAnalysisService
+AgentStudio.Drift.SpecTaskDriftAnalysisService | Singleton | AgentStudio.Drift.SpecTaskDriftAnalysisService
+AgentStudio.Gates.ActiveBatchMemberGuard | Singleton | AgentStudio.Gates.ActiveBatchMemberGuard
+AgentStudio.Gates.ActiveBatchMemberGuard | Singleton | AgentStudio.Gates.ActiveBatchMemberGuard
+AgentStudio.Gates.BatchGateAdvisorService | Singleton | AgentStudio.Gates.BatchGateAdvisorService
+AgentStudio.Gates.BatchGateLeaseService | Singleton | factory -> AgentStudio.Gates.BatchGateLeaseService
+AgentStudio.Gates.BatchGatePilotService | Singleton | AgentStudio.Gates.BatchGatePilotService
+AgentStudio.Gates.BatchGateStore | Singleton | factory -> AgentStudio.Gates.BatchGateStore
+AgentStudio.Gates.BatchIntegrationReservationService | Singleton | factory -> AgentStudio.Gates.BatchIntegrationReservationService
+AgentStudio.Gates.BatchIsolationGuard | Singleton | AgentStudio.Gates.BatchIsolationGuard
+AgentStudio.Gates.BatchLaneAdmission | Singleton | factory -> AgentStudio.Gates.BatchLaneAdmission
+AgentStudio.Gates.ClaimedBatchGateRunner | Singleton | AgentStudio.Gates.ClaimedBatchGateRunner
+AgentStudio.Gates.ClaimedGateCanaryLedger | Singleton | factory -> AgentStudio.Gates.ClaimedGateCanaryLedger
+AgentStudio.Gates.ClaimedGateTransport | Singleton | AgentStudio.Gates.ClaimedGateTransport
+AgentStudio.Gates.ConventionalGateTransport | Singleton | AgentStudio.Gates.ConventionalGateTransport
+AgentStudio.Gates.FailureInterventionService | Singleton | AgentStudio.Gates.FailureInterventionService
+AgentStudio.Gates.GateCapacitySettings | Singleton | factory -> AgentStudio.Gates.GateCapacitySettings
+AgentStudio.Gates.GateDurationHistory | Singleton | AgentStudio.Gates.GateDurationHistory
+AgentStudio.Gates.GateEconomicsProjection | Singleton | AgentStudio.Gates.GateEconomicsProjection
+AgentStudio.Gates.GateEnvironmentRetryService | Singleton | AgentStudio.Gates.GateEnvironmentRetryService
+AgentStudio.Gates.GateFailureRouter | Singleton | AgentStudio.Gates.GateFailureRouter
+AgentStudio.Gates.GateHostOutageMonitor | Singleton | factory -> AgentStudio.Gates.GateHostOutageMonitor
+AgentStudio.Gates.GateRunLedger | Singleton | factory -> AgentStudio.Gates.GateRunLedger
+AgentStudio.Gates.GateShardTimingStore | Singleton | AgentStudio.Gates.GateShardTimingStore
+AgentStudio.Gates.GateSlotUsageTracker | Singleton | AgentStudio.Gates.GateSlotUsageTracker
+AgentStudio.Gates.GateTransportSelector | Singleton | AgentStudio.Gates.GateTransportSelector
+AgentStudio.Gates.IBatchGateSubjectAuthority | Singleton | factory -> AgentStudio.Gates.IBatchGateSubjectAuthority
+AgentStudio.Gates.IBuildTestGateRunner | Singleton | factory -> AgentStudio.Gates.IBuildTestGateRunner
+AgentStudio.Gates.IGateFailureFingerprintCounter | Singleton | AgentStudio.Gates.TaskServerGateFailureFingerprintCounter
+AgentStudio.Gates.IGateHostProbe | Singleton | factory -> AgentStudio.Gates.IGateHostProbe
+AgentStudio.Gates.ILintScssRunner | Singleton | AgentStudio.Gates.RemoteRequiredLintScssRunner
+AgentStudio.Gates.IRemoteGateTransport | Singleton | factory -> AgentStudio.Gates.IRemoteGateTransport
+AgentStudio.Gates.PreDevelopBuildGate | Singleton | AgentStudio.Gates.PreDevelopBuildGate
+AgentStudio.Gates.PreMainTestGate | Singleton | AgentStudio.Gates.PreMainTestGate
+AgentStudio.Gates.PullGateStore | Singleton | factory -> AgentStudio.Gates.PullGateStore
+AgentStudio.Gates.PullGateTransport | Singleton | AgentStudio.Gates.PullGateTransport
+AgentStudio.Gates.RefMutationLeaseService | Singleton | AgentStudio.Gates.RefMutationLeaseService
+AgentStudio.Gates.RemoteBuildTestGateRunner | Singleton | AgentStudio.Gates.RemoteBuildTestGateRunner
+AgentStudio.Gates.RemoteGateTransport | Singleton | AgentStudio.Gates.RemoteGateTransport
+AgentStudio.Gates.ShardedRemoteGateTransport | Singleton | AgentStudio.Gates.ShardedRemoteGateTransport
+AgentStudio.Gates.SshGateHostProbe | Singleton | AgentStudio.Gates.SshGateHostProbe
+AgentStudio.Gates.TaskGateCancellationRegistry | Singleton | AgentStudio.Gates.TaskGateCancellationRegistry
+AgentStudio.Gates.TestQuarantineStore | Singleton | factory -> AgentStudio.Gates.TestQuarantineStore
+AgentStudio.Git.ArchivedResultRefPruner | Singleton | AgentStudio.Git.ArchivedResultRefPruner
+AgentStudio.Git.BranchReclaimTriggerService | Singleton | AgentStudio.Git.BranchReclaimTriggerService
+AgentStudio.Git.BranchRetentionEvidenceWriter | Singleton | AgentStudio.Git.BranchRetentionEvidenceWriter
+AgentStudio.Git.BranchSweepReportStore | Singleton | AgentStudio.Git.BranchSweepReportStore
+AgentStudio.Git.BranchSweepService | Singleton | AgentStudio.Git.BranchSweepService
+AgentStudio.Git.GitBranchRetentionService | Singleton | AgentStudio.Git.GitBranchRetentionService
+AgentStudio.Git.GitCardFactReader | Singleton | AgentStudio.Git.GitCardFactReader
+AgentStudio.Git.GitCleanupService | Singleton | AgentStudio.Git.GitCleanupService
+AgentStudio.Git.GitFactStore | Singleton | AgentStudio.Git.GitFactStore
+AgentStudio.Git.GitOriginStore | Singleton | AgentStudio.Git.GitOriginStore
+AgentStudio.Git.GitReachabilityIndex | Singleton | AgentStudio.Git.GitReachabilityIndex
+AgentStudio.Git.GitRefLockJanitor | Singleton | AgentStudio.Git.GitRefLockJanitor
+AgentStudio.Git.GitService | Singleton | AgentStudio.Git.GitService
+AgentStudio.Git.GitStaleLockGuard | Singleton | AgentStudio.Git.GitStaleLockGuard
+AgentStudio.Git.GitStateIndexService | Singleton | AgentStudio.Git.GitStateIndexService
+AgentStudio.Git.ISourceFactsReader | Singleton | AgentStudio.Git.TaskServerSourceFactsReader
+AgentStudio.Git.IntegrationWorktreeProvider | Singleton | AgentStudio.Git.IntegrationWorktreeProvider
+AgentStudio.Git.IntegrationWorktreeStartupLockSweep | Singleton | AgentStudio.Git.IntegrationWorktreeStartupLockSweep
+AgentStudio.Git.ManagedRepositoryMutationService | Singleton | AgentStudio.Git.ManagedRepositoryMutationService
+AgentStudio.Git.ProjectGitGraphService | Singleton | AgentStudio.Git.ProjectGitGraphService
+AgentStudio.Git.ProjectIntegrationViewService | Singleton | AgentStudio.Git.ProjectIntegrationViewService
+AgentStudio.GitHubApp.CredentialInventoryService | Singleton | AgentStudio.GitHubApp.CredentialInventoryService
+AgentStudio.GitHubApp.CredentialLifecycleMonitor | Singleton | factory -> AgentStudio.GitHubApp.CredentialLifecycleMonitor
+AgentStudio.GitHubApp.GitHubAppHostCredentialReadiness | Singleton | AgentStudio.GitHubApp.GitHubAppHostCredentialReadiness
+AgentStudio.GitHubApp.GitHubAppHostKeys | Singleton | factory -> AgentStudio.GitHubApp.GitHubAppHostKeys
+AgentStudio.GitHubApp.GitHubOperationReceiptStore | Singleton | factory -> AgentStudio.GitHubApp.GitHubOperationReceiptStore
+AgentStudio.GitHubApp.ICredentialLifecycleNotifier | Singleton | AgentStudio.GitHubApp.CredentialLifecycleNotifier
+AgentStudio.Host.GitStateHubBroadcaster | Singleton | AgentStudio.Host.GitStateHubBroadcaster
+AgentStudio.Host.OrchestratorContextHubBroadcaster | Singleton | AgentStudio.Host.OrchestratorContextHubBroadcaster
+AgentStudio.Host.StructureHubBroadcaster | Singleton | AgentStudio.Host.StructureHubBroadcaster
+AgentStudio.Host.TaskHubBroadcaster | Singleton | AgentStudio.Host.TaskHubBroadcaster
+AgentStudio.Host.WorkbenchHubBroadcaster | Singleton | AgentStudio.Host.WorkbenchHubBroadcaster
+AgentStudio.Infrastructure.Persistence.IAtomicJsonFileWriter | Singleton | AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter
+AgentStudio.Infrastructure.Persistence.IJsonlAppender | Singleton | AgentStudio.Infrastructure.Persistence.JsonlAppender
+AgentStudio.Infrastructure.State.SupervisorAdvisoryStore | Singleton | AgentStudio.Infrastructure.State.SupervisorAdvisoryStore
+AgentStudio.Infrastructure.State.SupervisorInterventionStore | Singleton | AgentStudio.Infrastructure.State.SupervisorInterventionStore
+AgentStudio.Instructions.InstructionCatalogService | Singleton | AgentStudio.Instructions.InstructionCatalogService
+AgentStudio.Instructions.InstructionHistoryService | Singleton | AgentStudio.Instructions.InstructionHistoryService
+AgentStudio.Instructions.InstructionOwnerMap | Singleton | factory -> AgentStudio.Instructions.InstructionOwnerMap
+AgentStudio.Instructions.InstructionProductStates | Singleton | AgentStudio.Instructions.InstructionProductStates
+AgentStudio.Integration.AcceptedIntegrationBackstopHostedService | Singleton | AgentStudio.Integration.AcceptedIntegrationBackstopHostedService
+AgentStudio.Integration.AcceptedIntegrationQueue | Singleton | AgentStudio.Integration.AcceptedIntegrationQueue
+AgentStudio.Integration.DeliveryIntegrationQueueBoard | Singleton | AgentStudio.Integration.DeliveryIntegrationQueueBoard
+AgentStudio.Integration.IArtifactUploadAfterSettlementAlarm | Singleton | factory -> AgentStudio.Integration.IArtifactUploadAfterSettlementAlarm
+AgentStudio.Integration.IDevelopCoverageGit | Singleton | AgentStudio.Integration.DevelopCoverageGit
+AgentStudio.Integration.IEvidenceFlushAlarm | Singleton | factory -> AgentStudio.Integration.IEvidenceFlushAlarm
+AgentStudio.Integration.IManagedProjectArtifactCommitService | Singleton | AgentStudio.Integration.ManagedProjectArtifactCommitService
+AgentStudio.Integration.ISteeringDeliveryDiff | Singleton | AgentStudio.Integration.GitSteeringDeliveryDiff
+AgentStudio.Integration.IntegrationAgentRoundService | Singleton | AgentStudio.Integration.IntegrationAgentRoundService
+AgentStudio.Integration.IntegrationBranchGateReporter | Singleton | AgentStudio.Integration.IntegrationBranchGateReporter
+AgentStudio.Integration.IntegrationConflictOwnership | Singleton | AgentStudio.Integration.IntegrationConflictOwnership
+AgentStudio.Integration.IntegrationPushQueue | Singleton | AgentStudio.Integration.IntegrationPushQueue
+AgentStudio.Integration.InterruptedIntegrationGateRecoveryService | Singleton | AgentStudio.Integration.InterruptedIntegrationGateRecoveryService
+AgentStudio.Integration.MergeIntoDevelopRunner | Singleton | AgentStudio.Integration.MergeIntoDevelopRunner
+AgentStudio.Integration.OperatorCandidateAuditRepair | Singleton | AgentStudio.Integration.OperatorCandidateAuditRepair
+AgentStudio.Integration.PostMergeCoverageService | Singleton | AgentStudio.Integration.PostMergeCoverageService
+AgentStudio.Integration.PostMergeGateScheduler | Singleton | AgentStudio.Integration.PostMergeGateScheduler
+AgentStudio.Integration.PostMergeIncidentService | Singleton | AgentStudio.Integration.PostMergeIncidentService
+AgentStudio.Integration.PostMergeModeService | Singleton | AgentStudio.Integration.PostMergeModeService
+AgentStudio.Integration.PostMergeRunStore | Singleton | AgentStudio.Integration.PostMergeRunStore
+AgentStudio.Integration.PublishedGateEvidenceBackfill | Singleton | AgentStudio.Integration.PublishedGateEvidenceBackfill
+AgentStudio.Integration.RemoteDeliveryIntegrationCoordinator | Singleton | AgentStudio.Integration.RemoteDeliveryIntegrationCoordinator
+AgentStudio.Integration.ResultPushJournal | Singleton | AgentStudio.Integration.ResultPushJournal
+AgentStudio.Integration.StartupRepairAdmission | Singleton | AgentStudio.Integration.StartupRepairAdmission
+AgentStudio.Integration.SteeringDeliveryScope | Singleton | AgentStudio.Integration.SteeringDeliveryScope
+AgentStudio.Integration.StudioRuntimeReaders | Singleton | AgentStudio.Integration.StudioRuntimeReaders
+AgentStudio.Integration.WorkspaceArtifactCommitService | Singleton | AgentStudio.Integration.WorkspaceArtifactCommitService
+AgentStudio.Integration.WorkspaceArtifactPushQueue | Singleton | AgentStudio.Integration.WorkspaceArtifactPushQueue
+AgentStudio.Integration.WorkspaceEvidenceBatcher | Singleton | factory -> AgentStudio.Integration.WorkspaceEvidenceBatcher
+AgentStudio.Integration.WorkspaceEvidenceQueue | Singleton | AgentStudio.Integration.WorkspaceEvidenceQueue
+AgentStudio.Integration.WorkspaceRepositoryMaintenanceService | Singleton | AgentStudio.Integration.WorkspaceRepositoryMaintenanceService
+AgentStudio.Magazine.AcceptedResearchArticlePublisher | Singleton | AgentStudio.Magazine.AcceptedResearchArticlePublisher
+AgentStudio.Magazine.DailyLeadArticle | Singleton | factory -> AgentStudio.Magazine.DailyLeadArticle
+AgentStudio.Magazine.MagazineOwnerNotifications | Singleton | AgentStudio.Magazine.MagazineOwnerNotifications
+AgentStudio.Magazine.MagazineReadStateStore | Singleton | AgentStudio.Magazine.MagazineReadStateStore
+AgentStudio.Magazine.MagazineStore | Singleton | AgentStudio.Magazine.MagazineStore
+AgentStudio.Magazine.ModelCallUsageReports | Singleton | AgentStudio.Magazine.ModelCallUsageReports
+AgentStudio.Magazine.PresenterDeckEditor | Singleton | AgentStudio.Magazine.PresenterDeckEditor
+AgentStudio.Magazine.PresenterDeckService | Singleton | AgentStudio.Magazine.PresenterDeckService
+AgentStudio.Magazine.PresenterDeckStore | Singleton | AgentStudio.Magazine.PresenterDeckStore
+AgentStudio.Magazine.WeeklyIssueEditor | Singleton | AgentStudio.Magazine.WeeklyIssueEditor
+AgentStudio.Magazine.WeeklyIssueService | Singleton | AgentStudio.Magazine.WeeklyIssueService
+AgentStudio.Magazine.WeeklyIssueStore | Singleton | AgentStudio.Magazine.WeeklyIssueStore
+AgentStudio.Management.BackupWritePause | Singleton | AgentStudio.Management.BackupWritePause
+AgentStudio.Management.ClaudeSignInCoordinator | Singleton | AgentStudio.Management.ClaudeSignInCoordinator
+AgentStudio.Management.CodexSignInCoordinator | Singleton | AgentStudio.Management.CodexSignInCoordinator
+AgentStudio.Management.IClaudeDeviceAuthTransport | Singleton | AgentStudio.Management.SshClaudeDeviceAuthTransport
+AgentStudio.Management.ICodexDeviceAuthTransport | Singleton | AgentStudio.Management.SshCodexDeviceAuthTransport
+AgentStudio.Management.IProviderAuthProvisioner | Singleton | AgentStudio.Management.SshProviderAuthProvisioner
+AgentStudio.Management.IProviderRenewalJournal | Singleton | AgentStudio.Management.ProviderRenewalTaskServerJournal
+AgentStudio.Management.IProviderSignInAudit | Singleton | AgentStudio.Management.ProviderSignInOperatorFeed
+AgentStudio.Management.IRunnerLinkAudit | Singleton | AgentStudio.Management.RunnerLinkAudit
+AgentStudio.Management.IRunnerLinkProcessLauncher | Singleton | AgentStudio.Management.RunnerLinkProcessLauncher
+AgentStudio.Management.LinkSupervisor | Singleton | AgentStudio.Management.LinkSupervisor
+AgentStudio.Management.ManagementService | Singleton | AgentStudio.Management.ManagementService
+AgentStudio.Management.MigrationStateStore | Singleton | AgentStudio.Management.MigrationStateStore
+AgentStudio.Management.ProviderRejectionFleetService | Singleton | AgentStudio.Management.ProviderRejectionFleetService
+AgentStudio.Management.StructureDataLocationService | Singleton | AgentStudio.Management.StructureDataLocationService
+AgentStudio.Management.StructureHistoryBuffer | Singleton | AgentStudio.Management.StructureHistoryBuffer
+AgentStudio.Management.StructureLibraryService | Singleton | AgentStudio.Management.StructureLibraryService
+AgentStudio.Management.StructurePlacementSource | Singleton | AgentStudio.Management.StructurePlacementSource
+AgentStudio.Management.StructureReportCache | Singleton | AgentStudio.Management.StructureReportCache
+AgentStudio.Management.StructureRuntimeSampler | Singleton | AgentStudio.Management.StructureRuntimeSampler
+AgentStudio.Management.StructureSnapshotService | Singleton | AgentStudio.Management.StructureSnapshotService
+AgentStudio.Management.StudioBackupService | Singleton | AgentStudio.Management.StudioBackupService
+AgentStudio.Management.StudioSelfObserver | Singleton | AgentStudio.Management.StudioSelfObserver
+AgentStudio.ModelRouting.BetterCandidateService | Singleton | AgentStudio.ModelRouting.BetterCandidateService
+AgentStudio.ModelRouting.IModelEconomyAdvisor | Singleton | AgentStudio.ModelRouting.CatalogueModelEconomyAdvisor
+AgentStudio.ModelRouting.IModelMigrationCatalogSource | Singleton | AgentStudio.ModelRouting.EmbeddedModelMigrationCatalogSource
+AgentStudio.ModelRouting.IModelRoutingModeProvider | Singleton | factory -> AgentStudio.ModelRouting.IModelRoutingModeProvider
+AgentStudio.ModelRouting.ModelMigrationCatalogRegistry | Singleton | AgentStudio.ModelRouting.ModelMigrationCatalogRegistry
+AgentStudio.ModelRouting.ModelQualificationService | Singleton | AgentStudio.ModelRouting.ModelQualificationService
+AgentStudio.ModelRouting.ModelRoutingPolicyRegistry | Singleton | AgentStudio.ModelRouting.ModelRoutingPolicyRegistry
+AgentStudio.ModelRouting.ModelRoutingPolicyStateStore | Singleton | AgentStudio.ModelRouting.ModelRoutingPolicyStateStore
+AgentStudio.Operator.BatchTriageReader | Singleton | AgentStudio.Operator.BatchTriageReader
+AgentStudio.Operator.CapacityIdleTracker | Singleton | AgentStudio.Operator.CapacityIdleTracker
+AgentStudio.Operator.CapacityTrialAdapter | Singleton | AgentStudio.Operator.CapacityTrialAdapter
+AgentStudio.Operator.CapacityTrialEvidence | Singleton | AgentStudio.Operator.CapacityTrialEvidence
+AgentStudio.Operator.CodingCapacityService | Singleton | AgentStudio.Operator.CodingCapacityService
+AgentStudio.Operator.CodingCapacityWaitReader | Singleton | AgentStudio.Operator.CodingCapacityWaitReader
+AgentStudio.Operator.ConfirmedRouteRequests | Singleton | AgentStudio.Operator.ConfirmedRouteRequests
+AgentStudio.Operator.DecisionDeskActions | Singleton | AgentStudio.Operator.DecisionDeskActions
+AgentStudio.Operator.DecisionDeskGapTransfer | Singleton | AgentStudio.Operator.DecisionDeskGapTransfer
+AgentStudio.Operator.DecisionDeskJournal | Singleton | AgentStudio.Operator.DecisionDeskJournal
+AgentStudio.Operator.DecisionDeskPersonSteps | Singleton | AgentStudio.Operator.DecisionDeskPersonSteps
+AgentStudio.Operator.DecisionDeskReadModel | Singleton | AgentStudio.Operator.DecisionDeskReadModel
+AgentStudio.Operator.DecisionDeskReceiptStore | Singleton | AgentStudio.Operator.DecisionDeskReceiptStore
+AgentStudio.Operator.DeployPreflightService | Singleton | AgentStudio.Operator.DeployPreflightService
+AgentStudio.Operator.FailureRecoveryHandoff | Singleton | AgentStudio.Operator.FailureRecoveryHandoff
+AgentStudio.Operator.FailureRecoveryJournal | Singleton | AgentStudio.Operator.FailureRecoveryJournal
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Personas.InstallationWardenHandoffs
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.ControlPlaneAuditAlertFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.OperatorElevationFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.OperatorApprovalFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorHostModelFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorIntegrationConflictHoldFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorReviewHostDriftFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorHostDiskFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Tasks.ArchiveRequestFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorFamilyEffect | Singleton | factory -> AgentStudio.Operator.IOperatorFamilyEffect
+AgentStudio.Operator.IQuotaChangeEvidence | Singleton | factory -> AgentStudio.Operator.IQuotaChangeEvidence
+AgentStudio.Operator.IQuotaChangePolicyStore | Singleton | factory -> AgentStudio.Operator.IQuotaChangePolicyStore
+AgentStudio.Operator.OperatorAdmissionCases | Singleton | AgentStudio.Operator.OperatorAdmissionCases
+AgentStudio.Operator.OperatorAdmissionJournal | Singleton | AgentStudio.Operator.OperatorAdmissionJournal
+AgentStudio.Operator.OperatorAdmissionService | Singleton | AgentStudio.Operator.OperatorAdmissionService
+AgentStudio.Operator.OperatorAttentionDismissals | Singleton | AgentStudio.Operator.OperatorAttentionDismissals
+AgentStudio.Operator.OperatorAttentionReadModel | Singleton | AgentStudio.Operator.OperatorAttentionReadModel
+AgentStudio.Operator.OperatorCoordinationStore | Singleton | AgentStudio.Operator.OperatorCoordinationStore
+AgentStudio.Operator.OperatorDecisionLog | Singleton | factory -> AgentStudio.Operator.OperatorDecisionLog
+AgentStudio.Operator.OperatorDecisionOptions | Singleton | factory -> AgentStudio.Operator.OperatorDecisionOptions
+AgentStudio.Operator.OperatorDecisionPublisher | Singleton | AgentStudio.Operator.OperatorDecisionPublisher
+AgentStudio.Operator.OperatorFamilyEffects | Singleton | AgentStudio.Operator.OperatorFamilyEffects
+AgentStudio.Operator.OperatorFamilyReviewService | Singleton | AgentStudio.Operator.OperatorFamilyReviewService
+AgentStudio.Operator.OperatorPressureReader | Singleton | AgentStudio.Operator.OperatorPressureReader
+AgentStudio.Operator.QuotaChangeAdapter | Singleton | AgentStudio.Operator.QuotaChangeAdapter
+AgentStudio.Operator.WatcherLeaseService | Singleton | factory -> AgentStudio.Operator.WatcherLeaseService
+AgentStudio.Orchestrator.IOrchestratorChatPersistence | Singleton | factory -> AgentStudio.Orchestrator.IOrchestratorChatPersistence
+AgentStudio.Orchestrator.LocalOrchestratorChatPersistence | Singleton | AgentStudio.Orchestrator.LocalOrchestratorChatPersistence
+AgentStudio.Orchestrator.OrchestratorContextDigestService | Singleton | AgentStudio.Orchestrator.OrchestratorContextDigestService
+AgentStudio.Orchestrator.OrchestratorSessionRegistry | Singleton | AgentStudio.Orchestrator.OrchestratorSessionRegistry
+AgentStudio.Orchestrator.OrchestratorTaskPromptContextComposer | Singleton | AgentStudio.Orchestrator.OrchestratorTaskPromptContextComposer
+AgentStudio.Orchestrator.OrchestratorTurnService | Singleton | AgentStudio.Orchestrator.OrchestratorTurnService
+AgentStudio.Orchestrator.OrchestratorWorkbenchPromptContextComposer | Singleton | AgentStudio.Orchestrator.OrchestratorWorkbenchPromptContextComposer
+AgentStudio.Orchestrator.TaskServerOrchestratorChatPersistence | Singleton | AgentStudio.Orchestrator.TaskServerOrchestratorChatPersistence
+AgentStudio.Personas.FleetDiagnosisGrounds | Singleton | AgentStudio.Personas.FleetDiagnosisGrounds
+AgentStudio.Personas.ILineGuardianClassifier | Singleton | AgentStudio.Personas.LineGuardianClassifier
+AgentStudio.Personas.ISteeringProjectRevision | Singleton | AgentStudio.Personas.GitSteeringProjectRevision
+AgentStudio.Personas.ISteeringRevisionHistory | Singleton | AgentStudio.Personas.GitSteeringRevisionHistory
+AgentStudio.Personas.InstallationAssignmentFacts | Singleton | AgentStudio.Personas.InstallationAssignmentFacts
+AgentStudio.Personas.InstallationAssignmentModel | Singleton | AgentStudio.Personas.InstallationAssignmentModel
+AgentStudio.Personas.InstallationAssignments | Singleton | AgentStudio.Personas.InstallationAssignments
+AgentStudio.Personas.InstallationChiefOfStaff | Singleton | factory -> AgentStudio.Personas.InstallationChiefOfStaff
+AgentStudio.Personas.InstallationDuties | Singleton | AgentStudio.Personas.InstallationDuties
+AgentStudio.Personas.InstallationModelWatch | Singleton | AgentStudio.Personas.InstallationModelWatch
+AgentStudio.Personas.InstallationOperationsDuty | Singleton | AgentStudio.Personas.InstallationOperationsDuty
+AgentStudio.Personas.InstallationOperationsSources | Singleton | AgentStudio.Personas.InstallationOperationsSources
+AgentStudio.Personas.InstallationQualitySources | Singleton | AgentStudio.Personas.InstallationQualitySources
+AgentStudio.Personas.InstallationResearchCards | Singleton | AgentStudio.Personas.InstallationResearchCards
+AgentStudio.Personas.InstallationSpendSources | Singleton | AgentStudio.Personas.InstallationSpendSources
+AgentStudio.Personas.InstallationTeam | Singleton | AgentStudio.Personas.InstallationTeam
+AgentStudio.Personas.LineGuardianStore | Singleton | factory -> AgentStudio.Personas.LineGuardianStore
+AgentStudio.Personas.ModelWatchInventory | Singleton | AgentStudio.Personas.ModelWatchInventory
+AgentStudio.Personas.ModelWatchSources | Singleton | AgentStudio.Personas.ModelWatchSources
+AgentStudio.Personas.OpsPostureSnapshotStore | Singleton | AgentStudio.Personas.OpsPostureSnapshotStore
+AgentStudio.Personas.PersonaActivationStore | Singleton | AgentStudio.Personas.PersonaActivationStore
+AgentStudio.Personas.PersonaCatalogue | Singleton | factory -> AgentStudio.Personas.PersonaCatalogue
+AgentStudio.Personas.PersonaItemStore | Singleton | AgentStudio.Personas.PersonaItemStore
+AgentStudio.Personas.PersonaManagerService | Singleton | AgentStudio.Personas.PersonaManagerService
+AgentStudio.Personas.PersonaNotesService | Singleton | AgentStudio.Personas.PersonaNotesService
+AgentStudio.Personas.PersonaOccurrenceService | Singleton | AgentStudio.Personas.PersonaOccurrenceService
+AgentStudio.Personas.PersonaProposalLifecycle | Singleton | AgentStudio.Personas.PersonaProposalLifecycle
+AgentStudio.Personas.PersonaReportRatingStore | Singleton | AgentStudio.Personas.PersonaReportRatingStore
+AgentStudio.Personas.PersonaReportStore | Singleton | AgentStudio.Personas.PersonaReportStore
+AgentStudio.Personas.PersonaSchedulingService | Singleton | AgentStudio.Personas.PersonaSchedulingService
+AgentStudio.Personas.PersonaSweepCoordinator | Singleton | AgentStudio.Personas.PersonaSweepCoordinator
+AgentStudio.Personas.SteeringCaseCards | Singleton | AgentStudio.Personas.SteeringCaseCards
+AgentStudio.Personas.SteeringCaseLedger | Singleton | AgentStudio.Personas.SteeringCaseLedger
+AgentStudio.Personas.SteeringEvidence | Singleton | AgentStudio.Personas.SteeringEvidence
+AgentStudio.Personas.SteeringScopeResolver | Singleton | AgentStudio.Personas.SteeringScopeResolver
+AgentStudio.Pipeline.IPipelineHealthSensor | Singleton | factory -> AgentStudio.Pipeline.IPipelineHealthSensor
+AgentStudio.Pipeline.IPipelineModelCatalogueProvider | Singleton | AgentStudio.Pipeline.CliPipelineModelCatalogueProvider
+AgentStudio.Pipeline.IQualityAnalysisStepRunner | Singleton | AgentStudio.Pipeline.QualityAnalysisStepRunner
+AgentStudio.Pipeline.IQualityStudioAnalysisCore | Transient | factory -> AgentStudio.Pipeline.IQualityStudioAnalysisCore
+AgentStudio.Pipeline.OnDemandPostStepService | Singleton | AgentStudio.Pipeline.OnDemandPostStepService
+AgentStudio.Pipeline.PipelineExecutionLog | Singleton | AgentStudio.Pipeline.PipelineExecutionLog
+AgentStudio.Pipeline.PipelineHealthDetector | Singleton | AgentStudio.Pipeline.PipelineHealthDetector
+AgentStudio.Pipeline.PipelineHealthService | Singleton | AgentStudio.Pipeline.PipelineHealthService
+AgentStudio.Pipeline.PipelineStepEconomyAdvisor | Singleton | AgentStudio.Pipeline.PipelineStepEconomyAdvisor
+AgentStudio.Pipeline.PipelineStepProbeService | Singleton | AgentStudio.Pipeline.PipelineStepProbeService
+AgentStudio.Pipeline.PipelineStepRecordedRelay | Singleton | AgentStudio.Pipeline.PipelineStepRecordedRelay
+AgentStudio.Pipeline.ProjectPipelineCostService | Singleton | AgentStudio.Pipeline.ProjectPipelineCostService
+AgentStudio.Pipeline.TaskSpawnerPostStepRunner | Singleton | AgentStudio.Pipeline.TaskSpawnerPostStepRunner
+AgentStudio.ProjectChat.ProjectChatIndex | Singleton | AgentStudio.ProjectChat.ProjectChatIndex
+AgentStudio.ProjectChat.ProjectChatMigration | Singleton | AgentStudio.ProjectChat.ProjectChatMigration
+AgentStudio.ProjectChat.ProjectChatStore | Singleton | AgentStudio.ProjectChat.ProjectChatStore
+AgentStudio.ProjectGraph.ProjectGraphDiscoveryService | Singleton | AgentStudio.ProjectGraph.ProjectGraphDiscoveryService
+AgentStudio.ProjectPreview.IProjectUrlPortInspector | Singleton | AgentStudio.ProjectPreview.ProjectUrlPortInspector
+AgentStudio.ProjectPreview.IProjectUrlProcessStarter | Singleton | factory -> AgentStudio.ProjectPreview.IProjectUrlProcessStarter
+AgentStudio.ProjectPreview.IProjectUrlProcessStopper | Singleton | factory -> AgentStudio.ProjectPreview.IProjectUrlProcessStopper
+AgentStudio.ProjectPreview.ProjectUrlDestinationConnector | Singleton | AgentStudio.ProjectPreview.ProjectUrlDestinationConnector
+AgentStudio.ProjectPreview.ProjectUrlDetectionService | Singleton | AgentStudio.ProjectPreview.ProjectUrlDetectionService
+AgentStudio.ProjectPreview.ProjectUrlPreviewAccess | Singleton | AgentStudio.ProjectPreview.ProjectUrlPreviewAccess
+AgentStudio.ProjectPreview.ProjectUrlProcessService | Singleton | factory -> AgentStudio.ProjectPreview.ProjectUrlProcessService
+AgentStudio.ProjectPreview.ProjectUrlReadinessService | Singleton | AgentStudio.ProjectPreview.ProjectUrlReadinessService
+AgentStudio.Projection.ConversationCache | Singleton | AgentStudio.Projection.ConversationCache
+AgentStudio.Projection.ConversationProjector | Singleton | AgentStudio.Projection.ConversationProjector
+AgentStudio.Projection.IConversationEventSource | Singleton | AgentStudio.Projection.CliOutputSource
+AgentStudio.Projection.IConversationEventSource | Singleton | AgentStudio.Projection.OrchestratorSource
+AgentStudio.Projection.IConversationEventSource | Singleton | AgentStudio.Projection.AutoReviewSource
+AgentStudio.Projection.IConversationEventSource | Singleton | AgentStudio.Projection.RunnerEventSource
+AgentStudio.Projection.IConversationEventSource | Singleton | AgentStudio.Projection.SystemEventSource
+AgentStudio.Projection.SourceWatcher | Singleton | AgentStudio.Projection.SourceWatcher
+AgentStudio.Projects.EnvironmentFlowService | Singleton | AgentStudio.Projects.EnvironmentFlowService
+AgentStudio.Projects.EnvironmentHealthService | Singleton | AgentStudio.Projects.EnvironmentHealthService
+AgentStudio.Projects.HealthAlerts | Singleton | AgentStudio.Projects.HealthAlerts
+AgentStudio.Projects.HealthCheckConnector | Singleton | factory -> AgentStudio.Projects.HealthCheckConnector
+AgentStudio.Projects.HealthCheckStore | Singleton | AgentStudio.Projects.HealthCheckStore
+AgentStudio.Projects.HostedVolumeBackupService | Singleton | AgentStudio.Projects.HostedVolumeBackupService
+AgentStudio.Projects.IHealthCheckProbe | Singleton | AgentStudio.Projects.NetworkHealthCheckProbe
+AgentStudio.Projects.IHealthIncidentContext | Singleton | AgentStudio.Projects.HealthIncidentContextReader
+AgentStudio.Projects.IHostedVolumeBackupEngine | Singleton | factory -> AgentStudio.Projects.IHostedVolumeBackupEngine
+AgentStudio.Projects.IOperationsTelemetryReader | Singleton | AgentStudio.Projects.StoreOperationsTelemetryReader
+AgentStudio.Projects.IncidentActions | Singleton | AgentStudio.Projects.IncidentActions
+AgentStudio.Projects.IncidentWebhookService | Singleton | AgentStudio.Projects.IncidentWebhookService
+AgentStudio.Projects.ManagedDatabaseAlerts | Singleton | AgentStudio.Projects.ManagedDatabaseAlerts
+AgentStudio.Projects.ManagedDatabaseCredentials | Singleton | AgentStudio.Projects.ManagedDatabaseCredentials
+AgentStudio.Projects.ManagedDatabaseMetrics | Singleton | AgentStudio.Projects.ManagedDatabaseMetrics
+AgentStudio.Projects.ProjectBugsService | Singleton | AgentStudio.Projects.ProjectBugsService
+AgentStudio.Projects.ProjectCycleTimeService | Singleton | AgentStudio.Projects.ProjectCycleTimeService
+AgentStudio.Projects.ProjectDefinitionProposalService | Singleton | AgentStudio.Projects.ProjectDefinitionProposalService
+AgentStudio.Projects.ProjectDeploymentCompiler | Singleton | AgentStudio.Projects.ProjectDeploymentCompiler
+AgentStudio.Projects.ProjectDeploymentSummaryService | Singleton | AgentStudio.Projects.ProjectDeploymentSummaryService
+AgentStudio.Projects.ProjectEnvironmentService | Singleton | AgentStudio.Projects.ProjectEnvironmentService
+AgentStudio.Projects.ProjectOperationsService | Singleton | AgentStudio.Projects.ProjectOperationsService
+AgentStudio.Projects.ProjectPipelineDefinitionService | Singleton | AgentStudio.Projects.ProjectPipelineDefinitionService
+AgentStudio.Projects.ProjectRepositoryVisibility | Singleton | AgentStudio.Projects.ProjectRepositoryVisibility
+AgentStudio.Projects.ProjectRepositoryVisibilitySync | Singleton | AgentStudio.Projects.ProjectRepositoryVisibilitySync
+AgentStudio.Projects.ProjectRunTimeService | Singleton | AgentStudio.Projects.ProjectRunTimeService
+AgentStudio.Projects.ProjectSettingsService | Singleton | AgentStudio.Projects.ProjectSettingsService
+AgentStudio.Projects.ProjectThroughputService | Singleton | AgentStudio.Projects.ProjectThroughputService
+AgentStudio.Projects.ProjectVisualEvidenceService | Singleton | AgentStudio.Projects.ProjectVisualEvidenceService
+AgentStudio.Projects.RunTimeRecorder | Singleton | AgentStudio.Projects.RunTimeRecorder
+AgentStudio.Projects.RunTimeStore | Singleton | factory -> AgentStudio.Projects.RunTimeStore
+AgentStudio.Projects.TelemetryAlertReader | Singleton | AgentStudio.Projects.TelemetryAlertReader
+AgentStudio.Prompts.PromptAdminService | Singleton | AgentStudio.Prompts.PromptAdminService
+AgentStudio.Prompts.PromptCallTelemetryService | Singleton | AgentStudio.Prompts.PromptCallTelemetryService
+AgentStudio.Prompts.PromptEnhancementService | Singleton | AgentStudio.Prompts.PromptEnhancementService
+AgentStudio.Prompts.PromptReviewService | Singleton | AgentStudio.Prompts.PromptReviewService
+AgentStudio.Prompts.RuntimePromptService | Singleton | AgentStudio.Prompts.RuntimePromptService
+AgentStudio.Publishing.GitHubPublishClient | Singleton | AgentStudio.Publishing.GitHubPublishClient
+AgentStudio.Publishing.IPublishEnvironmentReconciler | Singleton | factory -> AgentStudio.Publishing.IPublishEnvironmentReconciler
+AgentStudio.Publishing.PublishActionService | Singleton | AgentStudio.Publishing.PublishActionService
+AgentStudio.Publishing.PublishTargetService | Singleton | AgentStudio.Publishing.PublishTargetService
+AgentStudio.Publishing.TaskPublishableService | Singleton | AgentStudio.Publishing.TaskPublishableService
+AgentStudio.QualityStudio.QualityChangeReviewOutbox | Singleton | AgentStudio.QualityStudio.QualityChangeReviewOutbox
+AgentStudio.QualityStudio.QualityReleaseRangeVerdictClient | Singleton | AgentStudio.QualityStudio.QualityReleaseRangeVerdictClient
+AgentStudio.QualityStudio.QualityStudioConnectionStore | Singleton | AgentStudio.QualityStudio.QualityStudioConnectionStore
+AgentStudio.QualityStudio.QualityStudioRegistrationReconciler | Singleton | AgentStudio.QualityStudio.QualityStudioRegistrationReconciler
+AgentStudio.QualityStudio.QualityStudioRegistrationService | Transient | factory -> AgentStudio.QualityStudio.QualityStudioRegistrationService
+AgentStudio.QualityStudio.QualityStudioRevokeOutbox | Singleton | AgentStudio.QualityStudio.QualityStudioRevokeOutbox
+AgentStudio.Quota.WorkspaceQuotaService | Singleton | AgentStudio.Quota.WorkspaceQuotaService
+AgentStudio.Readiness.IReadinessGit | Singleton | AgentStudio.Readiness.ProcessReadinessGit
+AgentStudio.Readiness.ReadinessGitFacts | Singleton | AgentStudio.Readiness.ReadinessGitFacts
+AgentStudio.Readiness.ServerReadinessCollector | Singleton | AgentStudio.Readiness.ServerReadinessCollector
+AgentStudio.Readiness.ServerReadinessMonitor | Singleton | factory -> AgentStudio.Readiness.ServerReadinessMonitor
+AgentStudio.Registry.ComponentRoutingService | Singleton | AgentStudio.Registry.ComponentRoutingService
+AgentStudio.Registry.IProjectRepositoryAppCoverage | Singleton | AgentStudio.Registry.ProjectRepositoryAppCoverage
+AgentStudio.Registry.IProjectRepositoryCheckout | Singleton | AgentStudio.Registry.GitProjectRepositoryCheckout
+AgentStudio.Registry.IProjectRepositoryProvisioner | Singleton | AgentStudio.Registry.GitHubProjectRepositoryProvisioner
+AgentStudio.Registry.IProvisioningCredentialSource | Singleton | AgentStudio.Registry.SecretProvisioningCredentialSource
+AgentStudio.Registry.LocalFirstRunGitSetup | Singleton | AgentStudio.Registry.LocalFirstRunGitSetup
+AgentStudio.Registry.LocalFirstRunRepositoryProbe | Singleton | AgentStudio.Registry.LocalFirstRunRepositoryProbe
+AgentStudio.Registry.OrchestratorDefaultsProvider | Singleton | AgentStudio.Registry.OrchestratorDefaultsProvider
+AgentStudio.Registry.ProjectRegistry | Singleton | AgentStudio.Registry.ProjectRegistry
+AgentStudio.Registry.ProjectServerCheckoutService | Singleton | AgentStudio.Registry.ProjectServerCheckoutService
+AgentStudio.Registry.WorkspaceRegistry | Singleton | AgentStudio.Registry.WorkspaceRegistry
+AgentStudio.Registry.WorkspaceSettingsService | Singleton | AgentStudio.Registry.WorkspaceSettingsService
+AgentStudio.Reports.ReportStore`1<AgentStudio.Analysis.AnalysisReport> | Singleton | AgentStudio.Reports.ReportStore`1<AgentStudio.Analysis.AnalysisReport>
+AgentStudio.Reports.ReportStore`1<AgentStudio.Drift.DriftReport> | Singleton | AgentStudio.Reports.ReportStore`1<AgentStudio.Drift.DriftReport>
+AgentStudio.Review.AspectRunnerService | Singleton | AgentStudio.Review.AspectRunnerService
+AgentStudio.Review.AttemptAuthorityService | Singleton | AgentStudio.Review.AttemptAuthorityService
+AgentStudio.Review.CodeReviewStepService | Singleton | AgentStudio.Review.CodeReviewStepService
+AgentStudio.Review.IReviewPackageAuthority | Singleton | factory -> AgentStudio.Review.IReviewPackageAuthority
+AgentStudio.Review.IReviewPackageDeliveryFacts | Singleton | AgentStudio.Review.ReviewPackageDeliveryFacts
+AgentStudio.Review.RemoteResultFinalizationService | Singleton | AgentStudio.Review.RemoteResultFinalizationService
+AgentStudio.Review.RemoteReviewPlanBuilder | Singleton | AgentStudio.Review.RemoteReviewPlanBuilder
+AgentStudio.Review.ResultSummaryRetryScheduler | Singleton | AgentStudio.Review.ResultSummaryRetryScheduler
+AgentStudio.Review.ReviewBaselineService | Singleton | AgentStudio.Review.ReviewBaselineService
+AgentStudio.Review.ReviewClaimUnclaimableLog | Singleton | AgentStudio.Review.ReviewClaimUnclaimableLog
+AgentStudio.Review.ReviewDecisionOrchestrator | Singleton | AgentStudio.Review.ReviewDecisionOrchestrator
+AgentStudio.Review.ReviewHostPlacementLog | Singleton | AgentStudio.Review.ReviewHostPlacementLog
+AgentStudio.Review.ReviewObservationStore | Singleton | AgentStudio.Review.ReviewObservationStore
+AgentStudio.Review.ReviewPackageFormationService | Singleton | AgentStudio.Review.ReviewPackageFormationService
+AgentStudio.Review.ReviewPackagePlanBuilder | Singleton | AgentStudio.Review.ReviewPackagePlanBuilder
+AgentStudio.Review.ReviewPackageShadowReportService | Singleton | AgentStudio.Review.ReviewPackageShadowReportService
+AgentStudio.Review.ReviewPackageStore | Singleton | factory -> AgentStudio.Review.ReviewPackageStore
+AgentStudio.Review.ReviewProjectionService | Singleton | AgentStudio.Review.ReviewProjectionService
+AgentStudio.Review.ReviewQueueEvidence | Singleton | AgentStudio.Review.ReviewQueueEvidence
+AgentStudio.Review.SummaryGenerationService | Singleton | AgentStudio.Review.SummaryGenerationService
+AgentStudio.Review.V1ReviewExecutorRegistry | Singleton | AgentStudio.Review.V1ReviewExecutorRegistry
+AgentStudio.Runner.ActiveChoiceAdmissionAdapter | Singleton | AgentStudio.Runner.ActiveChoiceAdmissionAdapter
+AgentStudio.Runner.AdaptiveReviewParallelismAdvisor | Singleton | AgentStudio.Runner.AdaptiveReviewParallelismAdvisor
+AgentStudio.Runner.AiOperatorDecisionGateway | Singleton | factory -> AgentStudio.Runner.AiOperatorDecisionGateway
+AgentStudio.Runner.AutoReviewPostProcessingQueue | Singleton | AgentStudio.Runner.AutoReviewPostProcessingQueue
+AgentStudio.Runner.AutoReviewQueueStagnationWatchdog | Singleton | AgentStudio.Runner.AutoReviewQueueStagnationWatchdog
+AgentStudio.Runner.AutoReviewStatusSnapshot | Singleton | AgentStudio.Runner.AutoReviewStatusSnapshot
+AgentStudio.Runner.BuildProfileValidationService | Singleton | AgentStudio.Runner.BuildProfileValidationService
+AgentStudio.Runner.CardWritingGuide | Singleton | AgentStudio.Runner.CardWritingGuide
+AgentStudio.Runner.CauseBreakerHostedService | Singleton | AgentStudio.Runner.CauseBreakerHostedService
+AgentStudio.Runner.CauseBreakerService | Singleton | AgentStudio.Runner.CauseBreakerService
+AgentStudio.Runner.CodingYieldAdvisor | Singleton | AgentStudio.Runner.CodingYieldAdvisor
+AgentStudio.Runner.CompletedPushQueue | Singleton | AgentStudio.Runner.CompletedPushQueue
+AgentStudio.Runner.CompletionPendingWatchdog | Singleton | AgentStudio.Runner.CompletionPendingWatchdog
+AgentStudio.Runner.CrashRecoveryDismissalStore | Singleton | AgentStudio.Runner.CrashRecoveryDismissalStore
+AgentStudio.Runner.CrashRecoveryService | Singleton | AgentStudio.Runner.CrashRecoveryService
+AgentStudio.Runner.CrossSlugInfraCircuitBreaker | Singleton | AgentStudio.Runner.CrossSlugInfraCircuitBreaker
+AgentStudio.Runner.DecisionGroundsCollector | Singleton | AgentStudio.Runner.DecisionGroundsCollector
+AgentStudio.Runner.DecisionRuleVersionStore | Singleton | AgentStudio.Runner.DecisionRuleVersionStore
+AgentStudio.Runner.EngineApplierEffectProbe | Singleton | AgentStudio.Runner.EngineApplierEffectProbe
+AgentStudio.Runner.EngineBatchAdmission | Singleton | AgentStudio.Runner.EngineBatchAdmission
+AgentStudio.Runner.EngineReportReviewService | Singleton | AgentStudio.Runner.EngineReportReviewService
+AgentStudio.Runner.GlobalOrchestratorBootstrap | Singleton | AgentStudio.Runner.GlobalOrchestratorBootstrap
+AgentStudio.Runner.GlobalOrchestratorSessionStore | Singleton | AgentStudio.Runner.GlobalOrchestratorSessionStore
+AgentStudio.Runner.HostReleaseDriftWatchdog | Singleton | AgentStudio.Runner.HostReleaseDriftWatchdog
+AgentStudio.Runner.HumanReviewEscalation | Singleton | AgentStudio.Runner.HumanReviewEscalation
+AgentStudio.Runner.IAiOperatorDecisionQueue | Singleton | AgentStudio.Runner.AiOperatorDecisionQueue
+AgentStudio.Runner.IAiOperatorEffect | Singleton | factory -> AgentStudio.Runner.IAiOperatorEffect
+AgentStudio.Runner.IAiOperatorEffect | Singleton | factory -> AgentStudio.Runner.IAiOperatorEffect
+AgentStudio.Runner.IAiOperatorEffect | Singleton | factory -> AgentStudio.Runner.IAiOperatorEffect
+AgentStudio.Runner.IAiOperatorEffect | Singleton | factory -> AgentStudio.Runner.IAiOperatorEffect
+AgentStudio.Runner.IAiOperatorEffect | Singleton | factory -> AgentStudio.Runner.IAiOperatorEffect
+AgentStudio.Runner.IAiOperatorEffect | Singleton | factory -> AgentStudio.Runner.IAiOperatorEffect
+AgentStudio.Runner.IAiOperatorEffect | Singleton | AgentStudio.Runner.RunTimeoutSalvageEffect
+AgentStudio.Runner.IAiOperatorEffect | Singleton | AgentStudio.Runner.IntakeRoutingEffect
+AgentStudio.Runner.IAiOperatorEffect | Singleton | AgentStudio.Tasks.BriefCheckRoutingEffect
+AgentStudio.Runner.IAiOperatorEffect | Singleton | factory -> AgentStudio.Runner.IAiOperatorEffect
+AgentStudio.Runner.IAiOperatorEffect | Singleton | factory -> AgentStudio.Runner.IAiOperatorEffect
+AgentStudio.Runner.IAiOperatorEffect | Singleton | factory -> AgentStudio.Runner.IAiOperatorEffect
+AgentStudio.Runner.IAiOperatorEffect | Singleton | factory -> AgentStudio.Runner.IAiOperatorEffect
+AgentStudio.Runner.IAiOperatorTurnDispatcher | Singleton | AgentStudio.Runner.AiOperatorTurnDispatcher
+AgentStudio.Runner.IAutoReviewPostProcessingQueue | Singleton | factory -> AgentStudio.Runner.IAutoReviewPostProcessingQueue
+AgentStudio.Runner.IBuildCommandRunner | Singleton | factory -> AgentStudio.Runner.IBuildCommandRunner
+AgentStudio.Runner.ICauseWaitMarkerStore | Singleton | AgentStudio.Runner.FileCauseWaitMarkerStore
+AgentStudio.Runner.ICauseWaitRelease | Singleton | AgentStudio.Runner.SchedulerCauseWaitRelease
+AgentStudio.Runner.IGateExecutorDirectory | Singleton | factory -> AgentStudio.Runner.IGateExecutorDirectory
+AgentStudio.Runner.ILoadThrottleGate | Singleton | factory -> AgentStudio.Runner.ILoadThrottleGate
+AgentStudio.Runner.IMonolithOrchestrationApplier | Singleton | AgentStudio.Runner.MonolithOrchestrationApplier
+AgentStudio.Runner.IOperatorSweepActions | Singleton | AgentStudio.Runner.OperatorSweepActions
+AgentStudio.Runner.IOperatorSweepGateFacts | Singleton | AgentStudio.Runner.OperatorSweepGateFacts
+AgentStudio.Runner.IOperatorSweepRunner | Singleton | factory -> AgentStudio.Runner.IOperatorSweepRunner
+AgentStudio.Runner.IRemoteReviewEvidenceProjectionQueue | Singleton | factory -> AgentStudio.Runner.IRemoteReviewEvidenceProjectionQueue
+AgentStudio.Runner.ISteerTimeoutResolver | Singleton | AgentStudio.Runner.SteerTimeoutResolver
+AgentStudio.Runner.IVisualQaService | Singleton | factory -> AgentStudio.Runner.IVisualQaService
+AgentStudio.Runner.InfraHaltLog | Singleton | AgentStudio.Runner.InfraHaltLog
+AgentStudio.Runner.IntakeRunner | Singleton | AgentStudio.Runner.IntakeRunner
+AgentStudio.Runner.LocalChatUsageTracker | Singleton | AgentStudio.Runner.LocalChatUsageTracker
+AgentStudio.Runner.MonolithGateStore | Singleton | factory -> AgentStudio.Runner.MonolithGateStore
+AgentStudio.Runner.MonolithOrchestrationStore | Singleton | AgentStudio.Runner.MonolithOrchestrationStore
+AgentStudio.Runner.OperatorReviewRequeueService | Singleton | AgentStudio.Runner.OperatorReviewRequeueService
+AgentStudio.Runner.OperatorSweepService | Singleton | AgentStudio.Runner.OperatorSweepService
+AgentStudio.Runner.OrchestrationEngineReadiness | Singleton | AgentStudio.Runner.OrchestrationEngineReadiness
+AgentStudio.Runner.OrchestrationRolloutStore | Singleton | AgentStudio.Runner.OrchestrationRolloutStore
+AgentStudio.Runner.OrchestratorChat | Singleton | AgentStudio.Runner.OrchestratorChat
+AgentStudio.Runner.OrchestratorChatLog | Singleton | AgentStudio.Runner.OrchestratorChatLog
+AgentStudio.Runner.OrchestratorChatService | Singleton | AgentStudio.Runner.OrchestratorChatService
+AgentStudio.Runner.OrchestratorDecisionStore | Singleton | AgentStudio.Runner.OrchestratorDecisionStore
+AgentStudio.Runner.OrchestratorLog | Singleton | AgentStudio.Runner.OrchestratorLog
+AgentStudio.Runner.OrchestratorRunner | Singleton | factory -> AgentStudio.Runner.OrchestratorRunner
+AgentStudio.Runner.OrchestratorSessionStore | Singleton | AgentStudio.Runner.OrchestratorSessionStore
+AgentStudio.Runner.OverlapDispatchGuard | Singleton | AgentStudio.Runner.OverlapDispatchGuard
+AgentStudio.Runner.OverlapPredictionLedger | Singleton | AgentStudio.Runner.OverlapPredictionLedger
+AgentStudio.Runner.PendingCompletionRecoveryService | Singleton | AgentStudio.Runner.PendingCompletionRecoveryService
+AgentStudio.Runner.PickupFailureLog | Singleton | AgentStudio.Runner.PickupFailureLog
+AgentStudio.Runner.PickupLockFile | Singleton | AgentStudio.Runner.PickupLockFile
+AgentStudio.Runner.PostAbortReviewStepService | Singleton | AgentStudio.Runner.PostAbortReviewStepService
+AgentStudio.Runner.PostWorkSubjectCoordinator | Singleton | factory -> AgentStudio.Runner.PostWorkSubjectCoordinator
+AgentStudio.Runner.PromptEnrichmentService | Singleton | AgentStudio.Runner.PromptEnrichmentService
+AgentStudio.Runner.ProviderLimitRegistry | Singleton | AgentStudio.Runner.ProviderLimitRegistry
+AgentStudio.Runner.ProviderRejectionContinuationService | Singleton | AgentStudio.Runner.ProviderRejectionContinuationService
+AgentStudio.Runner.RemoteChatWorkBroker | Singleton | AgentStudio.Runner.RemoteChatWorkBroker
+AgentStudio.Runner.RemoteClaimDecisionLog | Singleton | AgentStudio.Runner.RemoteClaimDecisionLog
+AgentStudio.Runner.RemoteDispatchRejectionStore | Singleton | AgentStudio.Runner.RemoteDispatchRejectionStore
+AgentStudio.Runner.RemotePipelineReviewEvidenceProjector | Singleton | AgentStudio.Runner.RemotePipelineReviewEvidenceProjector
+AgentStudio.Runner.RemoteQueueStarvationWatchdog | Singleton | AgentStudio.Runner.RemoteQueueStarvationWatchdog
+AgentStudio.Runner.RemoteReviewChangeSizeMeter | Singleton | AgentStudio.Runner.RemoteReviewChangeSizeMeter
+AgentStudio.Runner.RemoteReviewEvidenceProjectionQueue | Singleton | AgentStudio.Runner.RemoteReviewEvidenceProjectionQueue
+AgentStudio.Runner.RemoteRunStopRequestStore | Singleton | AgentStudio.Runner.RemoteRunStopRequestStore
+AgentStudio.Runner.ReportContentReviewService | Singleton | AgentStudio.Runner.ReportContentReviewService
+AgentStudio.Runner.ReviewAttemptTaskLifecycleService | Singleton | AgentStudio.Runner.ReviewAttemptTaskLifecycleService
+AgentStudio.Runner.ReviewCapabilityBlockerService | Singleton | AgentStudio.Runner.ReviewCapabilityBlockerService
+AgentStudio.Runner.ReviewClaimStallRecovery | Singleton | AgentStudio.Runner.ReviewClaimStallRecovery
+AgentStudio.Runner.ReviewInfrastructureRetryScheduler | Singleton | AgentStudio.Runner.ReviewInfrastructureRetryScheduler
+AgentStudio.Runner.ReviewInputDecisionGateway | Singleton | AgentStudio.Runner.ReviewInputDecisionGateway
+AgentStudio.Runner.ReviewVerifyReceiptStore | Singleton | AgentStudio.Runner.ReviewVerifyReceiptStore
+AgentStudio.Runner.RunLivenessMonitor | Singleton | AgentStudio.Runner.RunLivenessMonitor
+AgentStudio.Runner.RunTimeoutContinuationService | Singleton | AgentStudio.Runner.RunTimeoutContinuationService
+AgentStudio.Runner.RunnerIdentity | Singleton | factory -> AgentStudio.Runner.RunnerIdentity
+AgentStudio.Runner.StableReleaseIdentity | Singleton | factory -> AgentStudio.Runner.StableReleaseIdentity
+AgentStudio.Runner.StaleProgressArchiver | Singleton | AgentStudio.Runner.StaleProgressArchiver
+AgentStudio.Runner.SteerTimeoutMonitor | Singleton | AgentStudio.Runner.SteerTimeoutMonitor
+AgentStudio.Runner.SteeringFeedbackProjection | Singleton | AgentStudio.Runner.SteeringFeedbackProjection
+AgentStudio.Runner.SystemKeepAwake | Singleton | factory -> AgentStudio.Runner.SystemKeepAwake
+AgentStudio.Runner.SystemLoadThrottle | Singleton | AgentStudio.Runner.SystemLoadThrottle
+AgentStudio.Runner.TaskRunnerService | Singleton | AgentStudio.Runner.TaskRunnerService
+AgentStudio.Runner.TaskServerCpuMonitor | Singleton | AgentStudio.Runner.TaskServerCpuMonitor
+AgentStudio.Runner.VisualQaService | Singleton | AgentStudio.Runner.VisualQaService
+AgentStudio.Runner.WorkspaceSummaryService | Singleton | AgentStudio.Runner.WorkspaceSummaryService
+AgentStudio.RunnerProtocol.ArtifactRequestLimits | Singleton | AgentStudio.RunnerProtocol.ArtifactRequestLimits
+AgentStudio.RunnerProtocol.IntegrationLeaseService | Singleton | AgentStudio.RunnerProtocol.IntegrationLeaseService
+AgentStudio.RunnerProtocol.RunLeaseService | Singleton | factory -> AgentStudio.RunnerProtocol.RunLeaseService
+AgentStudio.Runtime.BuildIdentity | Singleton | factory -> AgentStudio.Runtime.BuildIdentity
+AgentStudio.Runtime.ProductRuntimeEventStore | Singleton | AgentStudio.Runtime.ProductRuntimeEventStore
+AgentStudio.Runtime.PublishedArtifactSha | Singleton | factory -> AgentStudio.Runtime.PublishedArtifactSha
+AgentStudio.Runtime.SkillReadinessService | Singleton | AgentStudio.Runtime.SkillReadinessService
+AgentStudio.Search.GlobalSearchIndexes | Singleton | AgentStudio.Search.GlobalSearchIndexes
+AgentStudio.Search.GlobalSearchService | Singleton | AgentStudio.Search.GlobalSearchService
+AgentStudio.Secrets.BuiltInSecretStore | Singleton | AgentStudio.Secrets.BuiltInSecretStore
+AgentStudio.Secrets.IKeyEncryptionKeySource | Singleton | AgentStudio.Secrets.ConfiguredKeyEncryptionKeySource
+AgentStudio.Secrets.ISecretProvider | Singleton | AgentStudio.Secrets.SecretProvider
+AgentStudio.Secrets.ISecretStore | Singleton | factory -> AgentStudio.Secrets.ISecretStore
+AgentStudio.Secrets.ISecretWorkloadLeases | Singleton | AgentStudio.Secrets.SecretWorkloadLeases
+AgentStudio.Secrets.ProjectSecretBindings | Singleton | AgentStudio.Secrets.ProjectSecretBindings
+AgentStudio.Secrets.ScopedSecretStore | Singleton | AgentStudio.Secrets.ScopedSecretStore
+AgentStudio.Secrets.SecretAuditLog | Singleton | AgentStudio.Secrets.SecretAuditLog
+AgentStudio.Secrets.SecretBackendSettings | Singleton | AgentStudio.Secrets.SecretBackendSettings
+AgentStudio.Secrets.SecretProjectKeys | Singleton | AgentStudio.Secrets.SecretProjectKeys
+AgentStudio.Secrets.SecretValueScrubber | Singleton | AgentStudio.Secrets.SecretValueScrubber
+AgentStudio.Security.AccessSecurityStore | Singleton | AgentStudio.Security.AccessSecurityStore
+AgentStudio.Security.AuditSinkForwarder | Singleton | factory -> AgentStudio.Security.AuditSinkForwarder
+AgentStudio.Security.BreakGlassWindowService | Singleton | AgentStudio.Security.BreakGlassWindowService
+AgentStudio.Security.ControlPlaneAuditLog | Singleton | factory -> AgentStudio.Security.ControlPlaneAuditLog
+AgentStudio.Security.ControlPlaneAuditMonitor | Singleton | factory -> AgentStudio.Security.ControlPlaneAuditMonitor
+AgentStudio.Security.ControlPlaneAuditSinkHolder | Singleton | factory -> AgentStudio.Security.ControlPlaneAuditSinkHolder
+AgentStudio.Security.ControlPlaneAuditSinkOptions | Singleton | factory -> AgentStudio.Security.ControlPlaneAuditSinkOptions
+AgentStudio.Security.ControlPlaneAuditVerifier | Singleton | factory -> AgentStudio.Security.ControlPlaneAuditVerifier
+AgentStudio.Security.DemoReplayEpochLedger | Singleton | AgentStudio.Security.DemoReplayEpochLedger
+AgentStudio.Security.FileWorkloadSigner | Singleton | factory -> AgentStudio.Security.FileWorkloadSigner
+AgentStudio.Security.HostCertificateAuthority | Singleton | AgentStudio.Security.HostCertificateAuthority
+AgentStudio.Security.HostedAppIdentity | Singleton | AgentStudio.Security.HostedAppIdentity
+AgentStudio.Security.IBreakGlassReviewCardWriter | Singleton | AgentStudio.Security.TaskBreakGlassReviewCardWriter
+AgentStudio.Security.IControlPlaneAuditAlertChannel | Singleton | factory -> AgentStudio.Security.IControlPlaneAuditAlertChannel
+AgentStudio.Security.IOperatorApprovalPush | Singleton | factory -> AgentStudio.Security.IOperatorApprovalPush
+AgentStudio.Security.IOperatorGateEvidence | Singleton | AgentStudio.Security.PostMergeGateEvidence
+AgentStudio.Security.IOperatorKillNotifier | Singleton | factory -> AgentStudio.Security.IOperatorKillNotifier
+AgentStudio.Security.IOperatorPrincipalRevocation | Singleton | factory -> AgentStudio.Security.IOperatorPrincipalRevocation
+AgentStudio.Security.IUserDisplayNames | Singleton | factory -> AgentStudio.Security.IUserDisplayNames
+AgentStudio.Security.IWorkloadSigner | Singleton | factory -> AgentStudio.Security.IWorkloadSigner
+AgentStudio.Security.NetworkedLoginAddressHealth | Singleton | AgentStudio.Security.NetworkedLoginAddressHealth
+AgentStudio.Security.OperationsServerRevocationOptions | Singleton | factory -> AgentStudio.Security.OperationsServerRevocationOptions
+AgentStudio.Security.OperatorApprovalNotifier | Singleton | factory -> AgentStudio.Security.OperatorApprovalNotifier
+AgentStudio.Security.OperatorApprovalOptions | Singleton | factory -> AgentStudio.Security.OperatorApprovalOptions
+AgentStudio.Security.OperatorBatchService | Scoped | AgentStudio.Security.OperatorBatchService
+AgentStudio.Security.OperatorFamilyAuthority | Singleton | AgentStudio.Security.OperatorFamilyAuthority
+AgentStudio.Security.OperatorKillSwitch | Singleton | factory -> AgentStudio.Security.OperatorKillSwitch
+AgentStudio.Security.OperatorKillSwitchOptions | Singleton | factory -> AgentStudio.Security.OperatorKillSwitchOptions
+AgentStudio.Security.OperatorKillSwitchService | Singleton | AgentStudio.Security.OperatorKillSwitchService
+AgentStudio.Security.PublicDemoViewerSessionStore | Singleton | AgentStudio.Security.PublicDemoViewerSessionStore
+AgentStudio.Security.SecurityPostureService | Singleton | AgentStudio.Security.SecurityPostureService
+AgentStudio.Security.StartupExecutionAdmission | Singleton | AgentStudio.Security.StartupExecutionAdmission
+AgentStudio.Security.WorkloadIdentityBinding | Singleton | AgentStudio.Security.WorkloadIdentityBinding
+AgentStudio.Security.WorkloadIdentityIssuer | Singleton | AgentStudio.Security.WorkloadIdentityIssuer
+AgentStudio.Security.WorkloadIdentityOptions | Singleton | factory -> AgentStudio.Security.WorkloadIdentityOptions
+AgentStudio.Security.WorkloadProbeExchange | Singleton | AgentStudio.Security.WorkloadProbeExchange
+AgentStudio.SecurityReview.SecurityReviewService | Singleton | AgentStudio.SecurityReview.SecurityReviewService
+AgentStudio.Shared.AppendOnlyLogCache | Singleton | AgentStudio.Shared.AppendOnlyLogCache
+AgentStudio.Shared.ITaskScanner | Singleton | factory -> AgentStudio.Shared.ITaskScanner
+AgentStudio.Supervisor.ProjectObservationService | Singleton | AgentStudio.Supervisor.ProjectObservationService
+AgentStudio.Supervisor.SupervisorInterventionService | Singleton | AgentStudio.Supervisor.SupervisorInterventionService
+AgentStudio.Tags.AreaGlossaryService | Singleton | AgentStudio.Tags.AreaGlossaryService
+AgentStudio.Tags.AreaRegistryService | Singleton | AgentStudio.Tags.AreaRegistryService
+AgentStudio.Tags.AutoTagBackfillQueue | Singleton | AgentStudio.Tags.AutoTagBackfillQueue
+AgentStudio.Tags.AutoTagCreationWorker | Singleton | AgentStudio.Tags.AutoTagCreationWorker
+AgentStudio.Tags.AutoTaggingService | Singleton | AgentStudio.Tags.AutoTaggingService
+AgentStudio.Tags.IAutoTagClassifier | Singleton | AgentStudio.Tags.AutoTagClassifier
+AgentStudio.Tags.ITagGoldenSetClassifier | Singleton | AgentStudio.Tags.TagGoldenSetClassifier
+AgentStudio.Tags.ITagMaintenanceSynthesis | Singleton | AgentStudio.Tags.TagMaintenanceSynthesis
+AgentStudio.Tags.ITagMaintenanceWorkspace | Singleton | AgentStudio.Tags.TagMaintenanceWorkspace
+AgentStudio.Tags.TagGoldenSetEvaluator | Singleton | AgentStudio.Tags.TagGoldenSetEvaluator
+AgentStudio.Tags.TagMaintenanceService | Singleton | AgentStudio.Tags.TagMaintenanceService
+AgentStudio.Tags.TagRegistryService | Singleton | AgentStudio.Tags.TagRegistryService
+AgentStudio.TaskAccess.ITaskAccess | Singleton | factory -> AgentStudio.TaskAccess.ITaskAccess
+AgentStudio.TaskAccess.ITaskAccessHost | Singleton | factory -> AgentStudio.TaskAccess.ITaskAccessHost
+AgentStudio.TaskAccess.TaskAccessService | Singleton | AgentStudio.TaskAccess.TaskAccessService
+AgentStudio.TaskServer.Contracts.DeviceLoginSessions | Singleton | factory -> AgentStudio.TaskServer.Contracts.DeviceLoginSessions
+AgentStudio.TaskServer.Contracts.GitHubApp.GitHubAppBroker | Singleton | factory -> AgentStudio.TaskServer.Contracts.GitHubApp.GitHubAppBroker
+AgentStudio.TaskServer.Contracts.GitHubApp.IGitHubAppVault | Singleton | factory -> AgentStudio.TaskServer.Contracts.GitHubApp.IGitHubAppVault
+AgentStudio.TaskServer.Contracts.GitHubApp.IRegisteredRepositoryCatalog | Singleton | AgentStudio.GitHubApp.ProjectRegistryRepositoryCatalog
+AgentStudio.TaskServer.Contracts.HostQuotaCoordinator | Singleton | AgentStudio.TaskServer.Contracts.HostQuotaCoordinator
+AgentStudio.TaskServer.Contracts.IHostFilesystemProbe | Singleton | factory -> AgentStudio.TaskServer.Contracts.IHostFilesystemProbe
+AgentStudio.TaskServer.Contracts.RunnerGitSetupStore | Singleton | AgentStudio.TaskServer.Contracts.RunnerGitSetupStore
+AgentStudio.TaskServer.Diagnostics.ManagedCpuSampler | Singleton | AgentStudio.TaskServer.Diagnostics.ManagedCpuSampler
+AgentStudio.TaskServer.HostIdentity.HostIdentityAuthority | Singleton | factory -> AgentStudio.TaskServer.HostIdentity.HostIdentityAuthority
+AgentStudio.Tasks.AcceptanceDispositionAdapter | Singleton | AgentStudio.Tasks.AcceptanceDispositionAdapter
+AgentStudio.Tasks.AcceptanceEvidenceDetector | Singleton | AgentStudio.Tasks.AcceptanceEvidenceDetector
+AgentStudio.Tasks.AcceptanceRailHostedService | Singleton | AgentStudio.Tasks.AcceptanceRailHostedService
+AgentStudio.Tasks.AcceptanceReadinessService | Singleton | AgentStudio.Tasks.AcceptanceReadinessService
+AgentStudio.Tasks.AcceptedIntegrationInventorySweep | Singleton | AgentStudio.Tasks.AcceptedIntegrationInventorySweep
+AgentStudio.Tasks.AuditRunStore | Singleton | AgentStudio.Tasks.AuditRunStore
+AgentStudio.Tasks.BatchMoveJobCoordinator | Singleton | AgentStudio.Tasks.BatchMoveJobCoordinator
+AgentStudio.Tasks.BoardCardProjector | Singleton | AgentStudio.Tasks.BoardCardProjector
+AgentStudio.Tasks.BoardMergeStatusService | Singleton | AgentStudio.Tasks.BoardMergeStatusService
+AgentStudio.Tasks.BoardReadConcurrencyGate | Singleton | AgentStudio.Tasks.BoardReadConcurrencyGate
+AgentStudio.Tasks.BoardReadSignatureSource | Singleton | AgentStudio.Tasks.BoardReadSignatureSource
+AgentStudio.Tasks.BoardShadowLedger | Singleton | AgentStudio.Tasks.BoardShadowLedger
+AgentStudio.Tasks.BoardShadowWorker | Singleton | AgentStudio.Tasks.BoardShadowWorker
+AgentStudio.Tasks.BoardSourceSettings | Singleton | AgentStudio.Tasks.BoardSourceSettings
+AgentStudio.Tasks.BoardSummaryPersister | Singleton | AgentStudio.Tasks.BoardSummaryPersister
+AgentStudio.Tasks.BoardSummaryStore | Singleton | AgentStudio.Tasks.BoardSummaryStore
+AgentStudio.Tasks.BriefCheckEntry | Singleton | AgentStudio.Tasks.BriefCheckEntry
+AgentStudio.Tasks.BriefCheckRunner | Singleton | AgentStudio.Tasks.BriefCheckRunner
+AgentStudio.Tasks.BriefCheckService | Singleton | AgentStudio.Tasks.BriefCheckService
+AgentStudio.Tasks.CliOutputLogMaintenanceService | Singleton | AgentStudio.Tasks.CliOutputLogMaintenanceService
+AgentStudio.Tasks.CompletedLaneAuditService | Singleton | AgentStudio.Tasks.CompletedLaneAuditService
+AgentStudio.Tasks.DecisionApplyService | Singleton | AgentStudio.Tasks.DecisionApplyService
+AgentStudio.Tasks.DecisionCardRequests | Singleton | AgentStudio.Tasks.DecisionCardRequests
+AgentStudio.Tasks.DecisionCardService | Singleton | AgentStudio.Tasks.DecisionCardService
+AgentStudio.Tasks.DecisionReminderSweep | Singleton | AgentStudio.Tasks.DecisionReminderSweep
+AgentStudio.Tasks.DeliveryChainReconciler | Singleton | AgentStudio.Tasks.DeliveryChainReconciler
+AgentStudio.Tasks.DeliveryClaimSweep | Singleton | AgentStudio.Tasks.DeliveryClaimSweep
+AgentStudio.Tasks.ExternalCompletionService | Singleton | AgentStudio.Tasks.ExternalCompletionService
+AgentStudio.Tasks.FixtureMigrationService | Singleton | AgentStudio.Tasks.FixtureMigrationService
+AgentStudio.Tasks.HistoricalIntegrationVerificationSweep | Singleton | AgentStudio.Tasks.HistoricalIntegrationVerificationSweep
+AgentStudio.Tasks.IBatchMoveItemExecutor | Singleton | AgentStudio.Tasks.BatchMoveItemExecutor
+AgentStudio.Tasks.IParkedBlockerProbe | Singleton | factory -> AgentStudio.Tasks.IParkedBlockerProbe
+AgentStudio.Tasks.ITaskCoreRuntime | Singleton | AgentStudio.Tasks.TaskCoreRuntime
+AgentStudio.Tasks.ITaskHistoryGitRunner | Singleton | AgentStudio.Tasks.ProcessTaskHistoryGitRunner
+AgentStudio.Tasks.IntegrationGenerationReconcileSweep | Singleton | AgentStudio.Tasks.IntegrationGenerationReconcileSweep
+AgentStudio.Tasks.JobStatsMetadataCache | Singleton | AgentStudio.Tasks.JobStatsMetadataCache
+AgentStudio.Tasks.LaneMutexRegistry | Singleton | AgentStudio.Tasks.LaneMutexRegistry
+AgentStudio.Tasks.LegacyResultHistoryBackfill | Singleton | AgentStudio.Tasks.LegacyResultHistoryBackfill
+AgentStudio.Tasks.MergeAuditLog | Singleton | AgentStudio.Tasks.MergeAuditLog
+AgentStudio.Tasks.MergeCandidateFinder | Singleton | AgentStudio.Tasks.MergeCandidateFinder
+AgentStudio.Tasks.MergeService | Singleton | AgentStudio.Tasks.MergeService
+AgentStudio.Tasks.ParkedCardRecallSweep | Singleton | AgentStudio.Tasks.ParkedCardRecallSweep
+AgentStudio.Tasks.PickupHoldSweep | Singleton | AgentStudio.Tasks.PickupHoldSweep
+AgentStudio.Tasks.RemoteCompletionAttributionSweep | Singleton | AgentStudio.Tasks.RemoteCompletionAttributionSweep
+AgentStudio.Tasks.RemoteTokenReceiptService | Singleton | AgentStudio.Tasks.RemoteTokenReceiptService
+AgentStudio.Tasks.RestoredBoard | Singleton | AgentStudio.Tasks.RestoredBoard
+AgentStudio.Tasks.ResultHistoryQueryService | Singleton | AgentStudio.Tasks.ResultHistoryQueryService
+AgentStudio.Tasks.ResultVersionStore | Singleton | AgentStudio.Tasks.ResultVersionStore
+AgentStudio.Tasks.ScreenshotIndexService | Singleton | AgentStudio.Tasks.ScreenshotIndexService
+AgentStudio.Tasks.SupersededCommitSweep | Singleton | AgentStudio.Tasks.SupersededCommitSweep
+AgentStudio.Tasks.TaskArtifactsSourceSettings | Singleton | AgentStudio.Tasks.TaskArtifactsSourceSettings
+AgentStudio.Tasks.TaskChangeNotifier | Singleton | AgentStudio.Tasks.TaskChangeNotifier
+AgentStudio.Tasks.TaskDetailLatencyMetrics | Singleton | AgentStudio.Tasks.TaskDetailLatencyMetrics
+AgentStudio.Tasks.TaskFailureContinuationService | Singleton | AgentStudio.Tasks.TaskFailureContinuationService
+AgentStudio.Tasks.TaskFileHistoryService | Singleton | AgentStudio.Tasks.TaskFileHistoryService
+AgentStudio.Tasks.TaskFileMirrorWorker | Singleton | AgentStudio.Tasks.TaskFileMirrorWorker
+AgentStudio.Tasks.TaskIndexCache | Singleton | AgentStudio.Tasks.TaskIndexCache
+AgentStudio.Tasks.TaskIntegrationRecoveryService | Singleton | AgentStudio.Tasks.TaskIntegrationRecoveryService
+AgentStudio.Tasks.TaskIntegrationStatusService | Singleton | AgentStudio.Tasks.TaskIntegrationStatusService
+AgentStudio.Tasks.TaskKeyResolver | Singleton | AgentStudio.Tasks.TaskKeyResolver
+AgentStudio.Tasks.TaskListGitProjectionCache | Singleton | AgentStudio.Tasks.TaskListGitProjectionCache
+AgentStudio.Tasks.TaskLiveStatusProjection | Singleton | AgentStudio.Tasks.TaskLiveStatusProjection
+AgentStudio.Tasks.TaskMutationService | Singleton | AgentStudio.Tasks.TaskMutationService
+AgentStudio.Tasks.TaskProvenanceService | Singleton | AgentStudio.Tasks.TaskProvenanceService
+AgentStudio.Tasks.TaskReader | Singleton | AgentStudio.Tasks.TaskReader
+AgentStudio.Tasks.TaskScannerService | Singleton | AgentStudio.Tasks.TaskScannerService
+AgentStudio.Tasks.TaskServerBoardClient | Singleton | AgentStudio.Tasks.TaskServerBoardClient
+AgentStudio.Tasks.TaskServerBoardReader | Singleton | AgentStudio.Tasks.TaskServerBoardReader
+AgentStudio.Tasks.TaskServerBoardSource | Singleton | AgentStudio.Tasks.TaskServerBoardSource
+AgentStudio.Tasks.TaskSessionLog | Singleton | AgentStudio.Tasks.TaskSessionLog
+AgentStudio.Tasks.TaskSidecarGeneration | Singleton | AgentStudio.Tasks.TaskSidecarGeneration
+AgentStudio.Tasks.TaskStateMachine | Singleton | AgentStudio.Tasks.TaskStateMachine
+AgentStudio.Tasks.TaskTransitionService | Singleton | AgentStudio.Tasks.TaskTransitionService
+AgentStudio.Tasks.TaskWatcherService | Singleton | AgentStudio.Tasks.TaskWatcherService
+AgentStudio.Tasks.TimelineLog | Singleton | AgentStudio.Tasks.TimelineLog
+AgentStudio.Tasks.TitleGenerationService | Singleton | AgentStudio.Tasks.TitleGenerationService
+AgentStudio.Telemetry.DeployTelemetryCredentials | Singleton | AgentStudio.Telemetry.DeployTelemetryCredentials
+AgentStudio.Telemetry.ITelemetryEnvironmentDirectory | Singleton | AgentStudio.Telemetry.DeclaredTelemetryEnvironments
+AgentStudio.Telemetry.ITelemetryIngestCredentials | Singleton | AgentStudio.Telemetry.AccessStoreTelemetryIngestCredentials
+AgentStudio.Telemetry.ITelemetryValueMasker | Singleton | factory -> AgentStudio.Telemetry.ITelemetryValueMasker
+AgentStudio.Telemetry.TelemetryIntakeQueue | Singleton | AgentStudio.Telemetry.TelemetryIntakeQueue
+AgentStudio.Telemetry.TelemetryIntakeService | Singleton | AgentStudio.Telemetry.TelemetryIntakeService
+AgentStudio.Telemetry.TelemetryOptions | Singleton | factory -> AgentStudio.Telemetry.TelemetryOptions
+AgentStudio.Telemetry.TelemetryStore | Singleton | AgentStudio.Telemetry.TelemetryStore
+AgentStudio.Telemetry.TelemetryWriter | Singleton | AgentStudio.Telemetry.TelemetryWriter
+AgentStudio.TestRuns.TestRunService | Singleton | AgentStudio.TestRuns.TestRunService
+AgentStudio.TestRuns.TestRunStore | Singleton | AgentStudio.TestRuns.TestRunStore
+AgentStudio.Tokens.BetterCandidateUsageReportService | Singleton | AgentStudio.Tokens.BetterCandidateUsageReportService
+AgentStudio.Tokens.BusAdHocUsageReader | Singleton | AgentStudio.Tokens.BusAdHocUsageReader
+AgentStudio.Tokens.ContextUsageParser | Singleton | AgentStudio.Tokens.ContextUsageParser
+AgentStudio.Tokens.ITokenAggregator | Singleton | AgentStudio.Tokens.TokenAggregationService
+AgentStudio.Tokens.ITokenPriceProvider | Singleton | AgentStudio.Tokens.TokenEconomyPriceProvider
+AgentStudio.Tokens.ITokenPricing | Singleton | AgentStudio.Tokens.TokenPricingService
+AgentStudio.Tokens.ModelInvocationPublisher | Singleton | AgentStudio.Tokens.ModelInvocationPublisher
+AgentStudio.Tokens.ProjectTokenLedger | Singleton | AgentStudio.Tokens.ProjectTokenLedger
+AgentStudio.Tokens.ProjectTokenReceiptReader | Singleton | AgentStudio.Tokens.ProjectTokenReceiptReader
+AgentStudio.Tokens.ReviewStatisticsService | Singleton | AgentStudio.Tokens.ReviewStatisticsService
+AgentStudio.Tokens.TaskTokenUsageCache | Singleton | AgentStudio.Tokens.TaskTokenUsageCache
+AgentStudio.Tokens.TokenAnalysisService | Singleton | AgentStudio.Tokens.TokenAnalysisService
+AgentStudio.Tokens.TokenEndpointReads | Singleton | AgentStudio.Tokens.TokenEndpointReads
+AgentStudio.Tokens.TokenPricingDriftMonitor | Singleton | AgentStudio.Tokens.TokenPricingDriftMonitor
+AgentStudio.Tokens.TokenSummaryCacheStore | Singleton | AgentStudio.Tokens.TokenSummaryCacheStore
+AgentStudio.Tokens.WorkspaceTokensCacheStore | Singleton | AgentStudio.Tokens.WorkspaceTokensCacheStore
+AgentStudio.Watcher.IBatchGateControl | Singleton | AgentStudio.Watcher.BatchGateInterventionControl
+AgentStudio.Watcher.IContinuationControl | Singleton | AgentStudio.Watcher.DeliveryContinuationControl
+AgentStudio.Watcher.IHostAdmissionControl | Singleton | AgentStudio.Watcher.ClientIdentityAdmissionControl
+AgentStudio.Watcher.IProviderRouteControl | Singleton | AgentStudio.Watcher.ReviewProviderRouteControl
+AgentStudio.Watcher.IServiceRestartControl | Singleton | AgentStudio.Watcher.OperationsServerRestartControl
+AgentStudio.Watcher.IServiceWorkload | Singleton | AgentStudio.Watcher.ServiceWorkloadReader
+AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.HygieneDescriptorProbe
+AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.IntegrationFailureRepetitionProbe
+AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.TaskLaneIntegrationContradictionProbe
+AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.QuotaProbeSignalProbe
+AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.OperationalStallProbe
+AgentStudio.Watcher.ProviderRouteExclusions | Singleton | AgentStudio.Watcher.ProviderRouteExclusions
+AgentStudio.Watcher.QueueEvidenceProjection | Singleton | AgentStudio.Watcher.QueueEvidenceProjection
+AgentStudio.Watcher.StallInterventionEffect | Singleton | AgentStudio.Watcher.StallInterventionEffect
+AgentStudio.Watcher.StallInterventionFactsBuilder | Singleton | AgentStudio.Watcher.StallInterventionFactsBuilder
+AgentStudio.Watcher.StallInterventionReceipts | Singleton | AgentStudio.Watcher.StallInterventionReceipts
+AgentStudio.Watcher.StallInterventionService | Singleton | AgentStudio.Watcher.StallInterventionService
+AgentStudio.Watcher.StallInterventionStore | Singleton | AgentStudio.Watcher.StallInterventionStore
+AgentStudio.Watcher.WatcherActivityProjector | Singleton | AgentStudio.Watcher.WatcherActivityProjector
+AgentStudio.Watcher.WatcherAnalysisService | Singleton | AgentStudio.Watcher.WatcherAnalysisService
+AgentStudio.Watcher.WatcherCaseEngine | Singleton | AgentStudio.Watcher.WatcherCaseEngine
+AgentStudio.Watcher.WatcherCaseStore | Singleton | AgentStudio.Watcher.WatcherCaseStore
+AgentStudio.Watcher.WatcherContingentService | Singleton | AgentStudio.Watcher.WatcherContingentService
+AgentStudio.Watcher.WatcherEvidencePackBuilder | Singleton | AgentStudio.Watcher.WatcherEvidencePackBuilder
+AgentStudio.Watcher.WatcherHostedService | Singleton | AgentStudio.Watcher.WatcherHostedService
+AgentStudio.Watcher.WatcherProposalDraftingService | Singleton | AgentStudio.Watcher.WatcherProposalDraftingService
+AgentStudio.Watcher.WatcherProposalStore | Singleton | AgentStudio.Watcher.WatcherProposalStore
+AgentStudio.Watcher.WatcherSuppressionStore | Singleton | AgentStudio.Watcher.WatcherSuppressionStore
+AgentStudio.Wiki.AgentsWikiSyncPostStepRunner | Singleton | AgentStudio.Wiki.AgentsWikiSyncPostStepRunner
+AgentStudio.Wiki.WikiLearningsPostStepRunner | Singleton | AgentStudio.Wiki.WikiLearningsPostStepRunner
+AgentStudio.Wiki.WikiMaintenancePostStepRunner | Singleton | AgentStudio.Wiki.WikiMaintenancePostStepRunner
+AgentStudio.Wiki.WikiTaskCrossReferenceService | Singleton | AgentStudio.Wiki.WikiTaskCrossReferenceService
+Microsoft.AspNetCore.Authorization.AuthorizationMetrics | Singleton | Microsoft.AspNetCore.Authorization.AuthorizationMetrics
+Microsoft.AspNetCore.Authorization.IAuthorizationEvaluator | Transient | Microsoft.AspNetCore.Authorization.DefaultAuthorizationEvaluator
+Microsoft.AspNetCore.Authorization.IAuthorizationHandler | Transient | Microsoft.AspNetCore.Authorization.Infrastructure.PassThroughAuthorizationHandler
+Microsoft.AspNetCore.Authorization.IAuthorizationHandlerContextFactory | Transient | Microsoft.AspNetCore.Authorization.DefaultAuthorizationHandlerContextFactory
+Microsoft.AspNetCore.Authorization.IAuthorizationHandlerProvider | Transient | Microsoft.AspNetCore.Authorization.DefaultAuthorizationHandlerProvider
+Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler | Transient | Microsoft.AspNetCore.Authorization.Policy.AuthorizationMiddlewareResultHandler
+Microsoft.AspNetCore.Authorization.IAuthorizationPolicyProvider | Transient | Microsoft.AspNetCore.Authorization.DefaultAuthorizationPolicyProvider
+Microsoft.AspNetCore.Authorization.IAuthorizationService | Transient | Microsoft.AspNetCore.Authorization.DefaultAuthorizationServiceImpl
+Microsoft.AspNetCore.Authorization.Policy.AuthorizationPolicyCache | Singleton | Microsoft.AspNetCore.Authorization.Policy.AuthorizationPolicyCache
+Microsoft.AspNetCore.Authorization.Policy.AuthorizationPolicyMarkerService | Singleton | Microsoft.AspNetCore.Authorization.Policy.AuthorizationPolicyMarkerService
+Microsoft.AspNetCore.Authorization.Policy.IPolicyEvaluator | Transient | Microsoft.AspNetCore.Authorization.Policy.PolicyEvaluator
+Microsoft.AspNetCore.Connections.IConnectionListenerFactory | Singleton | Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.SocketTransportFactory
+Microsoft.AspNetCore.Connections.IMemoryPoolFactory`1<System.Byte> | Singleton | Microsoft.AspNetCore.Server.Kestrel.Internal.DefaultSimpleMemoryPoolFactory
+Microsoft.AspNetCore.Connections.IMemoryPoolFactory`1<System.Byte> | Singleton | factory -> Microsoft.AspNetCore.Connections.IMemoryPoolFactory`1<System.Byte>
+Microsoft.AspNetCore.Hosting.Builder.IApplicationBuilderFactory | Singleton | Microsoft.AspNetCore.Hosting.Builder.ApplicationBuilderFactory
+Microsoft.AspNetCore.Hosting.HostingMetrics | Singleton | Microsoft.AspNetCore.Hosting.HostingMetrics
+Microsoft.AspNetCore.Hosting.IApplicationLifetime | Singleton | Microsoft.AspNetCore.Hosting.GenericWebHostApplicationLifetime
+Microsoft.AspNetCore.Hosting.IHostingEnvironment | Singleton | Microsoft.AspNetCore.Hosting.HostingEnvironment
+Microsoft.AspNetCore.Hosting.IStartupFilter | Transient | Microsoft.AspNetCore.HostFilteringStartupFilter
+Microsoft.AspNetCore.Hosting.IStartupFilter | Transient | Microsoft.AspNetCore.ForwardedHeadersStartupFilter
+Microsoft.AspNetCore.Hosting.IWebHostEnvironment | Singleton | Microsoft.AspNetCore.Hosting.HostingEnvironment
+Microsoft.AspNetCore.Hosting.Server.IServer | Singleton | Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerImpl
+Microsoft.AspNetCore.Http.Connections.Internal.HttpConnectionDispatcher | Singleton | Microsoft.AspNetCore.Http.Connections.Internal.HttpConnectionDispatcher
+Microsoft.AspNetCore.Http.Connections.Internal.HttpConnectionManager | Singleton | Microsoft.AspNetCore.Http.Connections.Internal.HttpConnectionManager
+Microsoft.AspNetCore.Http.Connections.Internal.HttpConnectionsMetrics | Singleton | Microsoft.AspNetCore.Http.Connections.Internal.HttpConnectionsMetrics
+Microsoft.AspNetCore.Http.IHttpContextAccessor | Singleton | Microsoft.AspNetCore.Http.HttpContextAccessor
+Microsoft.AspNetCore.Http.IHttpContextFactory | Singleton | Microsoft.AspNetCore.Http.DefaultHttpContextFactory
+Microsoft.AspNetCore.Http.IMiddlewareFactory | Scoped | Microsoft.AspNetCore.Http.MiddlewareFactory
+Microsoft.AspNetCore.MemoryPoolMetrics | Singleton | Microsoft.AspNetCore.MemoryPoolMetrics
+Microsoft.AspNetCore.RateLimiting.RateLimitingMetrics | Singleton | Microsoft.AspNetCore.RateLimiting.RateLimitingMetrics
+Microsoft.AspNetCore.Routing.EndpointDataSource | Singleton | factory -> Microsoft.AspNetCore.Routing.EndpointDataSource
+Microsoft.AspNetCore.Routing.IEndpointAddressScheme`1<Microsoft.AspNetCore.Routing.RouteValuesAddress> | Singleton | Microsoft.AspNetCore.Routing.RouteValuesAddressScheme
+Microsoft.AspNetCore.Routing.IEndpointAddressScheme`1<System.String> | Singleton | Microsoft.AspNetCore.Routing.EndpointNameAddressScheme
+Microsoft.AspNetCore.Routing.IInlineConstraintResolver | Transient | Microsoft.AspNetCore.Routing.DefaultInlineConstraintResolver
+Microsoft.AspNetCore.Routing.Internal.DfaGraphWriter | Singleton | Microsoft.AspNetCore.Routing.Internal.DfaGraphWriter
+Microsoft.AspNetCore.Routing.LinkGenerator | Singleton | Microsoft.AspNetCore.Routing.DefaultLinkGenerator
+Microsoft.AspNetCore.Routing.LinkParser | Singleton | Microsoft.AspNetCore.Routing.DefaultLinkParser
+Microsoft.AspNetCore.Routing.MatcherPolicy | Singleton | Microsoft.AspNetCore.Routing.Matching.HttpMethodMatcherPolicy
+Microsoft.AspNetCore.Routing.MatcherPolicy | Singleton | Microsoft.AspNetCore.Routing.Matching.HostMatcherPolicy
+Microsoft.AspNetCore.Routing.MatcherPolicy | Singleton | Microsoft.AspNetCore.Routing.Matching.AcceptsMatcherPolicy
+Microsoft.AspNetCore.Routing.MatcherPolicy | Singleton | Microsoft.AspNetCore.Routing.Matching.ContentEncodingNegotiationMatcherPolicy
+Microsoft.AspNetCore.Routing.Matching.DataSourceDependentMatcher+Lifetime | Transient | Microsoft.AspNetCore.Routing.Matching.DataSourceDependentMatcher+Lifetime
+Microsoft.AspNetCore.Routing.Matching.DfaMatcherBuilder | Transient | Microsoft.AspNetCore.Routing.Matching.DfaMatcherBuilder
+Microsoft.AspNetCore.Routing.Matching.EndpointMetadataComparer | Singleton | factory -> Microsoft.AspNetCore.Routing.Matching.EndpointMetadataComparer
+Microsoft.AspNetCore.Routing.Matching.EndpointSelector | Singleton | Microsoft.AspNetCore.Routing.Matching.DefaultEndpointSelector
+Microsoft.AspNetCore.Routing.Matching.MatcherFactory | Singleton | Microsoft.AspNetCore.Routing.Matching.DfaMatcherFactory
+Microsoft.AspNetCore.Routing.ParameterPolicyFactory | Singleton | Microsoft.AspNetCore.Routing.DefaultParameterPolicyFactory
+Microsoft.AspNetCore.Routing.Patterns.RoutePatternTransformer | Singleton | Microsoft.AspNetCore.Routing.Patterns.DefaultRoutePatternTransformer
+Microsoft.AspNetCore.Routing.RoutingMarkerService | Singleton | Microsoft.AspNetCore.Routing.RoutingMarkerService
+Microsoft.AspNetCore.Routing.RoutingMetrics | Singleton | Microsoft.AspNetCore.Routing.RoutingMetrics
+Microsoft.AspNetCore.Routing.Template.TemplateBinderFactory | Singleton | Microsoft.AspNetCore.Routing.Template.DefaultTemplateBinderFactory
+Microsoft.AspNetCore.Routing.Tree.TreeRouteBuilder | Transient | factory -> Microsoft.AspNetCore.Routing.Tree.TreeRouteBuilder
+Microsoft.AspNetCore.Server.Kestrel.Core.HttpsConfigurationService+IInitializer | Singleton | Microsoft.AspNetCore.Server.Kestrel.Core.HttpsConfigurationService+Initializer
+Microsoft.AspNetCore.Server.Kestrel.Core.IHttpsConfigurationService | Singleton | Microsoft.AspNetCore.Server.Kestrel.Core.HttpsConfigurationService
+Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure.IHeartbeatHandler | Singleton | factory -> Microsoft.AspNetCore.Server.Kestrel.Core.Internal.PinnedBlockMemoryPoolFactory
+Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure.KestrelMetrics | Singleton | Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Infrastructure.KestrelMetrics
+Microsoft.AspNetCore.Server.Kestrel.Core.Internal.PinnedBlockMemoryPoolFactory | Singleton | Microsoft.AspNetCore.Server.Kestrel.Core.Internal.PinnedBlockMemoryPoolFactory
+Microsoft.AspNetCore.SignalR.HubConnectionHandler`1 | Singleton | Microsoft.AspNetCore.SignalR.HubConnectionHandler`1
+Microsoft.AspNetCore.SignalR.HubLifetimeManager`1 | Singleton | Microsoft.AspNetCore.SignalR.DefaultHubLifetimeManager`1
+Microsoft.AspNetCore.SignalR.IHubActivator`1 | Scoped | Microsoft.AspNetCore.SignalR.Internal.DefaultHubActivator`1
+Microsoft.AspNetCore.SignalR.IHubContext`1 | Singleton | Microsoft.AspNetCore.SignalR.Internal.HubContext`1
+Microsoft.AspNetCore.SignalR.IHubContext`2 | Singleton | Microsoft.AspNetCore.SignalR.Internal.HubContext`2
+Microsoft.AspNetCore.SignalR.IHubProtocolResolver | Singleton | Microsoft.AspNetCore.SignalR.Internal.DefaultHubProtocolResolver
+Microsoft.AspNetCore.SignalR.IUserIdProvider | Singleton | Microsoft.AspNetCore.SignalR.DefaultUserIdProvider
+Microsoft.AspNetCore.SignalR.Internal.HubDispatcher`1 | Singleton | Microsoft.AspNetCore.SignalR.Internal.DefaultHubDispatcher`1
+Microsoft.AspNetCore.SignalR.Internal.SignalRCoreMarkerService | Singleton | Microsoft.AspNetCore.SignalR.Internal.SignalRCoreMarkerService
+Microsoft.AspNetCore.SignalR.Internal.SignalRServerActivitySource | Singleton | Microsoft.AspNetCore.SignalR.Internal.SignalRServerActivitySource
+Microsoft.AspNetCore.SignalR.Protocol.IHubProtocol | Singleton | Microsoft.AspNetCore.SignalR.Protocol.JsonHubProtocol
+Microsoft.Extensions.Caching.Memory.IMemoryCache | Singleton | Microsoft.Extensions.Caching.Memory.MemoryCache
+Microsoft.Extensions.Configuration.IConfiguration | Singleton | factory -> Microsoft.Extensions.Configuration.IConfiguration
+Microsoft.Extensions.DependencyInjection.DefaultHttpClientConfigurationTracker | Singleton | Microsoft.Extensions.DependencyInjection.DefaultHttpClientConfigurationTracker
+Microsoft.Extensions.DependencyInjection.HttpClientMappingRegistry | Singleton | Microsoft.Extensions.DependencyInjection.HttpClientMappingRegistry
+Microsoft.Extensions.DependencyInjection.SignalRMarkerService | Singleton | Microsoft.Extensions.DependencyInjection.SignalRMarkerService
+Microsoft.Extensions.Diagnostics.Metrics.Configuration.IMetricListenerConfigurationFactory | Singleton | Microsoft.Extensions.Diagnostics.Metrics.Configuration.MetricListenerConfigurationFactory
+Microsoft.Extensions.Diagnostics.Metrics.Configuration.MetricsConfiguration | Singleton | Microsoft.Extensions.Diagnostics.Metrics.Configuration.MetricsConfiguration
+Microsoft.Extensions.Diagnostics.Metrics.MetricsSubscriptionManager | Singleton | Microsoft.Extensions.Diagnostics.Metrics.MetricsSubscriptionManager
+Microsoft.Extensions.Hosting.HostBuilderContext | Singleton | Microsoft.Extensions.Hosting.HostBuilderContext
+Microsoft.Extensions.Hosting.IApplicationLifetime | Singleton | factory -> Microsoft.Extensions.Hosting.IApplicationLifetime
+Microsoft.Extensions.Hosting.IHost | Singleton | factory -> Microsoft.Extensions.Hosting.IHost
+Microsoft.Extensions.Hosting.IHostApplicationLifetime | Singleton | Microsoft.Extensions.Hosting.Internal.ApplicationLifetime
+Microsoft.Extensions.Hosting.IHostEnvironment | Singleton | Microsoft.Extensions.Hosting.Internal.HostingEnvironment
+Microsoft.Extensions.Hosting.IHostLifetime | Singleton | Microsoft.Extensions.Hosting.Internal.ConsoleLifetime
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Dispatch.DispatchLeaseScheduler
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Dispatch.DispatchForecastService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.MonolithOrchestrationRecoveryService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.OrchestrationEngineReadinessService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.EngineApplierCanaryService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Runner.ReviewCapabilityBlockerService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Diagnostics.ApiStallDetector
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Security.AuditSinkForwarder
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Security.ControlPlaneAuditVerifier
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Security.WorkloadKeyRotation
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Security.OperatorKillSwitchService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Security.BreakGlassWindowService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Diagnostics.LastSeenPersistenceService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Diagnostics.RouteUsageService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.GitHubApp.CredentialLifecycleHostedService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.GitHubApp.GitHubAppHostCredentialService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Management.LinkSupervisor
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Clients.ApiHostDiskService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Integration.OperatorCandidateAuditRepair
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Integration.PublishedGateEvidenceBackfill
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Gates.AuthorCheckProtectedWorkPublisher
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Projects.RunTimeRecorder
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.ProjectChat.ProjectChatStartupService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Management.StructureSnapshotService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Management.StructureRegistryRefreshService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Publishing.PublishEnvironmentReconciliationService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.DecisionReminderSweepHostedService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.DeliveryChainReconciler
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.TaskIndexCacheDiagnosticsService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Diagnostics.MemoryFootprintCensusService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Diagnostics.ApiMemoryMonitor
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.BoardSummaryPersister
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.BoardShadowWorker
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.TaskFileMirrorWorker
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Review.AttemptArchiveIndexWarmupService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Bus.AgentMessageBusSeedHostedService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tokens.ModelInvocationPublisher
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Telemetry.TelemetryWriter
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Runner.SystemLoadThrottle
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tags.AutoTagCreationWorker
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tags.AutoTagBackfillQueue
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Pipeline.PipelineHealthService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Security.OperatorApprovalNotifier
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Gates.RemoteGateOrphanSweepService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.QualityStudio.QualityStudioRegistrationReconciler
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.QualityStudio.QualityStudioRevokeOutbox
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.QualityStudio.QualityChangeReviewOutbox
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Projects.ProjectRepositoryVisibilitySync
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Readiness.ServerReadinessMonitor
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Operator.CapacityTrialMonitor
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.TaskServer.OperatorCaseRetentionService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Magazine.ModelCallUsageReports
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.ParkedCardRecallSweepHostedService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Docs.WikiCacheWarmupService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Docs.WikiPublicationSyncService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Host.HostQuotaSyncService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.TaskWatcherService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Projection.SourceWatcher
+Microsoft.Extensions.Hosting.IHostedService | Singleton | Microsoft.AspNetCore.Hosting.GenericWebHostService
+Microsoft.Extensions.Hosting.IHostingEnvironment | Singleton | Microsoft.Extensions.Hosting.Internal.HostingEnvironment
+Microsoft.Extensions.Http.DefaultHttpClientFactory | Singleton | Microsoft.Extensions.Http.DefaultHttpClientFactory
+Microsoft.Extensions.Http.DefaultTypedHttpClientFactory`1+Cache | Singleton | Microsoft.Extensions.Http.DefaultTypedHttpClientFactory`1+Cache
+Microsoft.Extensions.Http.HttpMessageHandlerBuilder | Transient | Microsoft.Extensions.Http.DefaultHttpMessageHandlerBuilder
+Microsoft.Extensions.Http.IHttpMessageHandlerBuilderFilter | Singleton | Microsoft.Extensions.Http.LoggingHttpMessageHandlerBuilderFilter
+Microsoft.Extensions.Http.IHttpMessageHandlerBuilderFilter | Singleton | Microsoft.Extensions.Http.MetricsFactoryHttpMessageHandlerFilter
+Microsoft.Extensions.Http.ITypedHttpClientFactory`1 | Transient | Microsoft.Extensions.Http.DefaultTypedHttpClientFactory`1
+Microsoft.Extensions.Logging.Configuration.ILoggerProviderConfigurationFactory | Singleton | Microsoft.Extensions.Logging.Configuration.LoggerProviderConfigurationFactory
+Microsoft.Extensions.Logging.Configuration.ILoggerProviderConfiguration`1 | Singleton | Microsoft.Extensions.Logging.Configuration.LoggerProviderConfiguration`1
+Microsoft.Extensions.Logging.Configuration.LoggingConfiguration | Singleton | Microsoft.Extensions.Logging.Configuration.LoggingConfiguration
+Microsoft.Extensions.Logging.Console.ConsoleFormatter | Singleton | Microsoft.Extensions.Logging.Console.JsonConsoleFormatter
+Microsoft.Extensions.Logging.Console.ConsoleFormatter | Singleton | Microsoft.Extensions.Logging.Console.SystemdConsoleFormatter
+Microsoft.Extensions.Logging.Console.ConsoleFormatter | Singleton | Microsoft.Extensions.Logging.Console.SimpleConsoleFormatter
+Microsoft.Extensions.Logging.EventSource.LoggingEventSource | Singleton | Microsoft.Extensions.Logging.EventSource.LoggingEventSource
+Microsoft.Extensions.Logging.ILoggerFactory | Singleton | Microsoft.Extensions.Logging.LoggerFactory
+Microsoft.Extensions.Logging.ILoggerFactory | Singleton | factory -> Microsoft.Extensions.Logging.ILoggerFactory
+Microsoft.Extensions.Logging.ILoggerProvider | Singleton | factory -> Microsoft.Extensions.Logging.ILoggerProvider
+Microsoft.Extensions.Logging.ILogger`1 | Singleton | Microsoft.Extensions.Logging.Logger`1
+Microsoft.Extensions.ObjectPool.ObjectPoolProvider | Transient | Microsoft.Extensions.ObjectPool.DefaultObjectPoolProvider
+Microsoft.Extensions.ObjectPool.ObjectPool`1<Microsoft.AspNetCore.Routing.UriBuildingContext> | Singleton | factory -> Microsoft.Extensions.ObjectPool.ObjectPool`1<Microsoft.AspNetCore.Routing.UriBuildingContext>
+Microsoft.Extensions.Options.IConfigureOptions`1<AgentStudio.Diagnostics.BackendFileLoggerOptions> | Singleton | Microsoft.Extensions.Options.NamedConfigureFromConfigurationOptions`1<AgentStudio.Diagnostics.BackendFileLoggerOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions> | Transient | Microsoft.AspNetCore.ForwardedHeadersOptionsSetup
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Builder.WebSocketOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.AspNetCore.Builder.WebSocketOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Hosting.GenericWebHostServiceOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.AspNetCore.Hosting.GenericWebHostServiceOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Hosting.GenericWebHostServiceOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.AspNetCore.Hosting.GenericWebHostServiceOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Http.Connections.ConnectionOptions> | Singleton | Microsoft.AspNetCore.Http.Connections.ConnectionOptionsSetup
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Http.Json.JsonOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.AspNetCore.Http.Json.JsonOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.HttpsPolicy.HstsOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.HttpsPolicy.HstsOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.RateLimiting.RateLimiterOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.AspNetCore.RateLimiting.RateLimiterOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Routing.RouteHandlerOptions> | Transient | Microsoft.AspNetCore.Routing.ConfigureRouteHandlerOptions
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Routing.RouteOptions> | Transient | factory -> Microsoft.Extensions.DependencyInjection.ConfigureRouteOptions
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Routing.RouteOptions> | Singleton | Microsoft.Extensions.DependencyInjection.RegexInlineRouteConstraintSetup
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions> | Transient | Microsoft.AspNetCore.Server.Kestrel.Core.Internal.KestrelServerOptionsSetup
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Server.Kestrel.Transport.Quic.QuicTransportOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.AspNetCore.Server.Kestrel.Transport.Quic.QuicTransportOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.SocketTransportOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets.SocketTransportOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.SignalR.HubOptions> | Singleton | Microsoft.AspNetCore.SignalR.HubOptionsSetup
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.AspNetCore.SignalR.JsonHubProtocolOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.AspNetCore.SignalR.JsonHubProtocolOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Caching.Memory.MemoryCacheOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Caching.Memory.MemoryCacheOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.DependencyInjection.MetricsServiceExtensions+NoOpOptions> | Singleton | Microsoft.Extensions.DependencyInjection.MetricsServiceExtensions+SubscriptionActivator
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Diagnostics.Metrics.MetricsOptions> | Singleton | Microsoft.Extensions.Diagnostics.Metrics.Configuration.MetricsConfigureOptions
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Hosting.HostOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Hosting.HostOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Hosting.HostOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Hosting.HostOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.Console.ConsoleFormatterOptions> | Singleton | Microsoft.Extensions.Logging.ConsoleFormatterConfigureOptions
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions> | Singleton | Microsoft.Extensions.Logging.ConsoleLoggerConfigureOptions
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.Console.JsonConsoleFormatterOptions> | Singleton | Microsoft.Extensions.Logging.ConsoleFormatterConfigureOptions
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.Console.SimpleConsoleFormatterOptions> | Singleton | Microsoft.Extensions.Logging.ConsoleFormatterConfigureOptions
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.LoggerFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Logging.LoggerFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.LoggerFilterOptions> | Singleton | Microsoft.Extensions.Logging.DefaultLoggerLevelConfigureOptions
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.LoggerFilterOptions> | Singleton | Microsoft.Extensions.Logging.LoggerFilterConfigureOptions
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.LoggerFilterOptions> | Singleton | Microsoft.Extensions.Logging.EventLogFiltersConfigureOptions
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
+Microsoft.Extensions.Options.IOptionsChangeTokenSource`1<AgentStudio.Diagnostics.BackendFileLoggerOptions> | Singleton | Microsoft.Extensions.Options.ConfigurationChangeTokenSource`1<AgentStudio.Diagnostics.BackendFileLoggerOptions>
+Microsoft.Extensions.Options.IOptionsChangeTokenSource`1<Microsoft.AspNetCore.HostFiltering.HostFilteringOptions> | Singleton | Microsoft.Extensions.Options.ConfigurationChangeTokenSource`1<Microsoft.AspNetCore.HostFiltering.HostFilteringOptions>
+Microsoft.Extensions.Options.IOptionsChangeTokenSource`1<Microsoft.Extensions.Diagnostics.Metrics.MetricsOptions> | Singleton | Microsoft.Extensions.Options.ConfigurationChangeTokenSource`1<Microsoft.Extensions.Diagnostics.Metrics.MetricsOptions>
+Microsoft.Extensions.Options.IOptionsChangeTokenSource`1<Microsoft.Extensions.Logging.Console.ConsoleFormatterOptions> | Singleton | Microsoft.Extensions.Logging.ConsoleLoggerFormatterOptionsChangeTokenSource`2<Microsoft.Extensions.Logging.Console.SystemdConsoleFormatter, Microsoft.Extensions.Logging.Console.ConsoleFormatterOptions>
+Microsoft.Extensions.Options.IOptionsChangeTokenSource`1<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions> | Singleton | Microsoft.Extensions.Logging.Configuration.LoggerProviderOptionsChangeTokenSource`2<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions, Microsoft.Extensions.Logging.Console.ConsoleLoggerProvider>
+Microsoft.Extensions.Options.IOptionsChangeTokenSource`1<Microsoft.Extensions.Logging.Console.JsonConsoleFormatterOptions> | Singleton | Microsoft.Extensions.Logging.ConsoleLoggerFormatterOptionsChangeTokenSource`2<Microsoft.Extensions.Logging.Console.JsonConsoleFormatter, Microsoft.Extensions.Logging.Console.JsonConsoleFormatterOptions>
+Microsoft.Extensions.Options.IOptionsChangeTokenSource`1<Microsoft.Extensions.Logging.Console.SimpleConsoleFormatterOptions> | Singleton | Microsoft.Extensions.Logging.ConsoleLoggerFormatterOptionsChangeTokenSource`2<Microsoft.Extensions.Logging.Console.SimpleConsoleFormatter, Microsoft.Extensions.Logging.Console.SimpleConsoleFormatterOptions>
+Microsoft.Extensions.Options.IOptionsChangeTokenSource`1<Microsoft.Extensions.Logging.LoggerFilterOptions> | Singleton | Microsoft.Extensions.Options.ConfigurationChangeTokenSource`1<Microsoft.Extensions.Logging.LoggerFilterOptions>
+Microsoft.Extensions.Options.IOptionsChangeTokenSource`1<Microsoft.Extensions.Logging.LoggerFilterOptions> | Singleton | Microsoft.Extensions.Logging.EventLogFiltersConfigureOptionsChangeSource
+Microsoft.Extensions.Options.IOptionsFactory`1 | Transient | Microsoft.Extensions.Options.OptionsFactory`1
+Microsoft.Extensions.Options.IOptionsMonitorCache`1 | Singleton | Microsoft.Extensions.Options.OptionsCache`1
+Microsoft.Extensions.Options.IOptionsMonitor`1 | Singleton | Microsoft.Extensions.Options.OptionsMonitor`1
+Microsoft.Extensions.Options.IOptionsSnapshot`1 | Scoped | Microsoft.Extensions.Options.OptionsManager`1
+Microsoft.Extensions.Options.IOptions`1 | Singleton | Microsoft.Extensions.Options.UnnamedOptionsManager`1
+Microsoft.Extensions.Options.IPostConfigureOptions`1<Microsoft.AspNetCore.HostFiltering.HostFilteringOptions> | Singleton | Microsoft.Extensions.Options.PostConfigureOptions`1<Microsoft.AspNetCore.HostFiltering.HostFilteringOptions>
+Microsoft.Extensions.Options.IStartupValidator | Transient | Microsoft.Extensions.Options.StartupValidator
+Serilog.Extensions.Hosting.DiagnosticContext | Singleton | factory -> Serilog.Extensions.Hosting.DiagnosticContext
+Serilog.IDiagnosticContext | Singleton | factory -> Serilog.IDiagnosticContext
+Serilog.ILogger | Singleton | factory -> Serilog.ILogger
+Serilog.SerilogServiceCollectionExtensions+RegisteredLogger | Singleton | factory -> Serilog.SerilogServiceCollectionExtensions+RegisteredLogger
+System.Collections.Generic.IReadOnlyDictionary`2<System.String, AgentStudio.Security.WorkloadFederationTarget> | Singleton | factory -> System.Collections.Generic.IReadOnlyDictionary`2<System.String, AgentStudio.Security.WorkloadFederationTarget>
+System.Diagnostics.ActivitySource | Singleton | factory -> System.Diagnostics.ActivitySource
+System.Diagnostics.DiagnosticListener | Singleton | factory -> System.Diagnostics.DiagnosticListener
+System.Diagnostics.DiagnosticSource | Singleton | factory -> System.Diagnostics.DiagnosticSource
+System.Diagnostics.DistributedContextPropagator | Singleton | System.Diagnostics.W3CPropagator
+System.Diagnostics.Metrics.IMeterFactory | Singleton | Microsoft.Extensions.Diagnostics.Metrics.DefaultMeterFactory
+System.Net.Http.HttpClient | Transient | factory -> System.Net.Http.HttpClient
+System.Net.Http.IHttpClientFactory | Singleton | factory -> System.Net.Http.IHttpClientFactory
+System.Net.Http.IHttpMessageHandlerFactory | Singleton | factory -> System.Net.Http.IHttpMessageHandlerFactory
+System.TimeProvider | Singleton | System.TimeProvider+SystemTimeProvider

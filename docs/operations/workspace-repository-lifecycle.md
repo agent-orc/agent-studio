@@ -225,7 +225,13 @@ pushes `HEAD` to `TaskServer:WorkspaceExportBranch` (default `main`) within
 `TaskServer:WorkspaceExportPushTimeoutSeconds` (default 600). A failed or
 hanging push leaves commits ahead; the next cycle's push publishes the whole
 backlog. `GET /api/v1/workspace-export/status` (scope `operations:inspect`)
-shows the last export, commit, push result and ahead count.
+shows the last export, commit, push result and ahead count. Set
+`TaskServer:WorkspaceRepositoryUrl` to the canonical HTTPS URL authorized by
+the Task Server GitHub App. The checkout must name the same GitHub repository
+for origin fetch and push. Existing SSH origin URLs can stay in place. The
+export uses the authorized HTTPS destination and a fresh, repository-scoped
+App write token. Missing authorization leaves the local commit ahead for
+the next cycle.
 
 `task-server export --target <dir> [--commit]` runs one full export offline,
 read-only on the store and without lease quarantine, so it may run beside a
@@ -244,8 +250,8 @@ SQLite and never waits for the export.
    Server ([board source cutover](board-source-cutover.md)).
 2. `TaskArtifacts:Source = task-server-shadow`. Wait until mirror cycles log
    no deferred files and no `task-missing` rejection.
-3. Clone the workspace repository for the export and set
-   `TaskServer:WorkspaceExportRoot`; push to a separate branch such as
+3. [Bootstrap the workspace clone](#bootstrap-and-recover-the-export-checkout)
+   and set `TaskServer:WorkspaceExportRoot`; push to a separate branch such as
    `workspace-export` first. Enable the export only after step 2 has caught
    up: an export taken before the mirror holds a card's files removes them from
    the export (the rehearsal's first cycle removed 54 files that the next
@@ -253,6 +259,39 @@ SQLite and never waits for the export.
 4. `TaskArtifacts:Source = task-server`. From now on the backend neither
    commits nor pushes the TaskRepository; point the export at `main` when the
    export branch has been reviewed.
+
+### Bootstrap and recover the export checkout
+
+Use the Task Server installation's configuration and central App vault. The
+owner must have authorized the exact workspace repository on an adopted
+installation with Contents write. The commands mint Contents read for
+clone and fetch. Keep `TaskServer:WorkspaceRepositoryUrl` and
+`TaskServer:WorkspaceExportBranch` in the same configuration as the service.
+
+Run these from the Task Server's deployment context, with the service's
+configuration available and `WORKSPACE_CHECKOUT` set to the absolute path.
+Pause export writers before recovering an existing checkout.
+
+```bash
+task-server workspace-git clone --target "$WORKSPACE_CHECKOUT"
+task-server workspace-git fetch --target "$WORKSPACE_CHECKOUT"
+```
+
+Clone into a new or empty directory. It checks out the configured branch
+(default `main`). When preparing a new export branch on an existing
+repository, bootstrap from the existing branch with
+`--TaskServer:WorkspaceExportBranch main` (or its actual name), then set the
+service's export branch for the first publish. On an existing checkout run
+only fetch. It updates `origin/*` and leaves local branches and unpublished
+commits in place. Confirm the branch and parent commits before resuming the
+export. Recover any unpublished commits from the previous checkout or its
+backup first. If the remote has advanced and the local branch has no
+unpublished work, fast-forward with `git -C "$WORKSPACE_CHECKOUT" merge
+--ff-only "origin/$WORKSPACE_BRANCH"`, where `WORKSPACE_BRANCH` is the
+checked-out branch.
+
+The [GitHub App runbook](setup/github-app.md#task-server-workspace-and-result-ref-writes)
+covers live canary evidence and the credential rollback window.
 
 ### Rollback
 

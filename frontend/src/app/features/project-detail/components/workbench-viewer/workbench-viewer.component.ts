@@ -1,3 +1,6 @@
+import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
+import { initialDecisionResponses, reworkRevisionSettled } from './workbench-viewer-decisions';
+import { DocumentDecisionsComponent } from '../document-decisions/document-decisions.component';
 import {
   ChangeDetectionStrategy, Component, ElementRef, HostListener, OnDestroy,
   computed, effect, inject, input, output, signal, untracked, viewChild,
@@ -5,11 +8,7 @@ import {
 import { HttpClient } from '@angular/common/http';
 import { ProjectDocsService } from '../../../../services/project-docs.service';
 import { JobsHubClient } from '../../../../services/jobs-hub-client.service';
-import {
-  WorkbenchDecisionResponse,
-  WorkbenchDocument,
-  DocumentWorkbenchResult,
-} from '../../../../models/project-docs.model';
+import { WorkbenchDecisionResponse, WorkbenchDocument, DocumentWorkbenchResult } from '../../../../models/project-docs.model';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { WorkbenchViewerHeaderComponent } from '../workbench-viewer-header/workbench-viewer-header.component';
@@ -33,13 +32,15 @@ import { PublicDemoModeService } from '../../../../services/public-demo-mode.ser
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
 import { WorkbenchDecisionPanelComponent } from '../workbench-decision-panel/workbench-decision-panel';
 import { tabbableIn } from '../workbench-decision-panel/workbench-decision-focus.util';
-import { carryRecordedSelections, hasUnsavedAnswers } from '../workbench-decision-panel/workbench-decision-panel.util';
+import { hasUnsavedAnswers } from '../workbench-decision-panel/workbench-decision-panel.util';
 import { DossierCardListComponent } from '../dossier-card-list/dossier-card-list.component';
 import { ConceptPromotionComponent } from '../../../../components/concept-promotion/concept-promotion.component';
 import { ActionPanelCoordinator } from '../../../../services/action-panel-coordinator.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { DossierPromotionNoticeComponent } from '../dossier-promotion-notice/dossier-promotion-notice.component';
+import { DossierFrameAnchorsDirective } from './dossier-frame-anchors.directive';
 import { ThemeService } from '../../../studio-shell/services/theme.service';
+import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 
 /**
  * Trusted host chrome around repository-authored HTML. The artifact receives an
@@ -57,9 +58,10 @@ import { ThemeService } from '../../../studio-shell/services/theme.service';
     StudioIconComponent,
     WorkbenchViewerHeaderComponent,
     WorkbenchDecisionPanelComponent,
+    DocumentDecisionsComponent,
     DossierCardListComponent,
     ConceptPromotionComponent,
-    DossierPromotionNoticeComponent,
+    DossierPromotionNoticeComponent, DossierFrameAnchorsDirective, MarkdownViewComponent,
   ],
   // One open action panel per Dossier view (AGT-3875).
   providers: [ActionPanelCoordinator],
@@ -80,6 +82,7 @@ export class WorkbenchViewerComponent implements OnDestroy {
    */
   readonly documentResolved = output<WorkbenchDocument>();
   private readonly docs = inject(ProjectDocsService);
+  private readonly tabs = inject(StudioTabStateService);
   private readonly http = inject(HttpClient);
   private readonly hub = inject(JobsHubClient);
   private readonly decisionDrafts = inject(WorkbenchDecisionDraftStore);
@@ -95,6 +98,15 @@ export class WorkbenchViewerComponent implements OnDestroy {
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
   readonly maximized = signal(false);
+  readonly showingDecisions = signal(false);
+  readonly decisionDocuments = computed(() => {
+    const workbench = this.document()?.workbench;
+    return workbench ? [{ workbench, projectName: this.projectName() }] : [];
+  });
+  showInGraph(id: string): void {
+    this.tabs.open({ kind: 'graph', projectName: this.projectName(), options: { focus: `document:${id}` } });
+  }
+
   readonly decisionResponses = signal<WorkbenchDecisionResponse[]>([]);
   readonly documenting = signal(false);
   readonly documentationError = signal<string | null>(null);
@@ -123,22 +135,22 @@ export class WorkbenchViewerComponent implements OnDestroy {
     this.document()!, this.decisionDrafts.draft(this.projectName(), this.document()!.workbench.id)?.responses));
   private viewedDossier: { project: string; id: string; title: string } | null = null;
 
-  readonly srcdoc = computed(() => {
-    const document = this.document();
+  /** Resolves page-relative images and assets of the HTML frame and the Markdown view alike. */
+  readonly assetResolver = computed(() => {
     const project = this.projectName();
-    const docRelPath = workbenchDocRelPath(document?.workbench.entryPath);
-    return buildIsolatedHtmlSrcdoc(document?.html ?? '', {
-      workbenchDecisions: true,
-      documentPattern: document?.workbench.pattern === 'ui' ? 'ui' : 'concept',
-      colorScheme: this.theme(),
-      resolveAssetSrc: docRelPath
-        ? (src) => resolveWikiImageSrc(src, docRelPath, (rel) => this.docs.wikiAssetUrl(project, rel))
-        : undefined,
-    });
+    const docRelPath = workbenchDocRelPath(this.document()?.workbench.entryPath);
+    return docRelPath
+      ? (src: string) => resolveWikiImageSrc(src, docRelPath, (rel) => this.docs.wikiAssetUrl(project, rel)) : null;
   });
-  readonly decisionMarkup = computed(() =>
-    discoverWorkbenchDecisionMarkup(this.document()?.html ?? ''),
-  );
+  readonly srcdoc = computed(() => buildIsolatedHtmlSrcdoc(this.document()?.html ?? '', {
+    workbenchDecisions: true,
+    documentPattern: this.document()?.workbench.pattern === 'ui' ? 'ui' : 'concept',
+    colorScheme: this.theme(),
+    resolveAssetSrc: this.assetResolver() ?? undefined,
+  }));
+  /** AGT-4761: an index.md entrypoint renders with the wiki Markdown renderer instead of the HTML frame. */
+  readonly markdownEntry = computed(() => this.document()?.workbench.entryFormat === 'markdown');
+  readonly decisionMarkup = computed(() => discoverWorkbenchDecisionMarkup(this.document()?.html ?? ''));
 
   constructor() {
     effect(() => {
@@ -156,6 +168,7 @@ export class WorkbenchViewerComponent implements OnDestroy {
       const id = this.workbenchId();
       untracked(() => this.warnUnsavedOnLeave());
       this.maximized.set(false);
+      this.showingDecisions.set(false);
       this.loadDocument(project, id);
     });
     effect(() => {
@@ -203,19 +216,21 @@ export class WorkbenchViewerComponent implements OnDestroy {
       return;
     }
     if (message?.type !== ISOLATED_HTML_LINK_MESSAGE || typeof message.href !== 'string') return;
+    this.followLink(message.href, message.button === 1 || message.ctrlKey === true || message.metaKey === true);
+  }
+
+  /** A link in a Markdown page crosses the same boundary as a link in the HTML frame. */
+  onMarkdownLink(event: MouseEvent): void {
+    const href = (event.target as Element | null)?.closest?.('a[href]')?.getAttribute('href');
+    if (!href || href.startsWith('#')) return;
+    event.preventDefault();
+    this.followLink(href, event.button === 1 || event.ctrlKey || event.metaKey);
+  }
+  private followLink(href: string, newTab: boolean): void {
     const entryPath = this.document()?.workbench.entryPath;
-    if (!entryPath) return;
-    const navigation = resolveIsolatedHtmlNavigation(entryPath, message.href);
-    if (navigation?.kind === 'wiki') {
-      this.openWiki.emit({
-        relPath: navigation.relPath,
-        reuse: message.button === 1 || message.ctrlKey === true || message.metaKey === true
-          ? 'new'
-          : 'replace-current',
-      });
-    } else if (navigation?.kind === 'external') {
-      void openIsolatedHtmlExternalLink(this.confirmDialog, navigation.url);
-    }
+    const navigation = entryPath ? resolveIsolatedHtmlNavigation(entryPath, href) : null;
+    if (navigation?.kind === 'wiki') this.openWiki.emit({ relPath: navigation.relPath, reuse: newTab ? 'new' : 'replace-current' });
+    else if (navigation?.kind === 'external') void openIsolatedHtmlExternalLink(this.confirmDialog, navigation.url);
   }
 
   /** Closing or reloading the browser tab with unsaved answers asks first. */
@@ -389,42 +404,6 @@ export class WorkbenchViewerComponent implements OnDestroy {
       },
     });
   }
-}
-
-/**
- * The responses the Dossier opens with. A landed revision shows the owner's
- * recorded selections from the rework receipt, not the authored defaults
- * (AGT-3703); otherwise the receipt, then the browser draft, then the saved
- * answers, then the markup.
- */
-function initialDecisionResponses(
-  document: WorkbenchDocument,
-  saved: readonly WorkbenchDecisionResponse[] | null,
-): WorkbenchDecisionResponse[] {
-  const discovered = discoverWorkbenchDecisionMarkup(document.html);
-  const decision = document.workbench.decision;
-  if (reworkRevisionSettled(document))
-    return carryRecordedSelections(decision?.responses ?? document.workbench.recordedResponses,
-      discovered.points, discovered.responses);
-  const restored = saved ? normalizeWorkbenchDecisionResponses(saved, discovered.points) : null;
-  // A saved answer set discards the draft, so a draft is newer than the saved answers (AGT-3875).
-  const recorded = document.workbench.recordedResponses?.length ? document.workbench.recordedResponses : null;
-  return decision?.responses ?? restored ?? recorded ?? discovered.responses;
-}
-
-function reworkRevisionLanded(document: WorkbenchDocument): boolean {
-  const decision = document.workbench.decision;
-  return decision?.outcome === 'rework'
-    && Boolean(decision.sourceEntryFingerprint)
-    && Boolean(document.entryFingerprint)
-    && decision.sourceEntryFingerprint !== document.entryFingerprint;
-}
-
-function reworkRevisionSettled(document: WorkbenchDocument): boolean {
-  return reworkRevisionLanded(document)
-    || document.revisionRound?.status === 'updated'
-    || document.revisionRound?.status === 'unchanged'
-    || document.revisionRound?.status === 'failed';
 }
 
 /** `entryPath` is repo-root relative (`docs/...`); the asset resolver wants it docs-root relative. */

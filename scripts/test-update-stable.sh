@@ -132,6 +132,7 @@ run_update() {
   env \
     ATP_DEVSPACE_DIR="$devspace" \
     ATP_STABLE_CHECKOUT="$stable_checkout" \
+    ATP_STABLE_READ_URL="file://$remote" \
     ATP_STOP_SCRIPT="$devspace/stop-stable.sh" \
     ATP_START_SCRIPT="$devspace/start-stable.sh" \
     ATP_TASK_SERVER_START_SCRIPT="$devspace/start-task-server.sh" \
@@ -149,6 +150,9 @@ run_update() {
     PATH="$fake_bin:$PATH" \
     "$updater" 2>&1
 }
+
+# The deployed checkout may still contain the old SSH remote.
+git -C "$stable_checkout" remote set-url origin 'git@old-key.invalid:fixture/obsolete.git'
 
 # A changed postinstall patch causes npm install. The updater must invalidate
 # the old optimizer prebundle before the browser probe observes the new export.
@@ -180,6 +184,15 @@ test "$same_version_rc" -ne 0
 test ! -e "$stop_marker"
 printf '%s' "$same_version_output" | grep -q 'lacks the required host protocol'
 printf '%s\n' '[]' > "$ATP_HOST_PREFLIGHT_SNAPSHOT_FILE"
+
+old_sha=$(git -C "$stable_checkout" rev-parse HEAD)
+if mismatch_output=$(ATP_STABLE_EXPECTED_SHA="$old_sha" run_update); then
+  printf '%s\n' 'updater accepted a target that moved after the watcher check' >&2
+  exit 1
+fi
+printf '%s' "$mismatch_output" | grep -q 'source advanced after the quiet-point check'
+test ! -e "$stop_marker"
+test "$(git -C "$stable_checkout" rev-parse HEAD)" = "$old_sha"
 
 output=$(run_update)
 test -f "$stop_marker"
@@ -239,19 +252,21 @@ printf '%s\n' '// another patch revision' > "$source_checkout/frontend/scripts/p
 git -C "$source_checkout" commit --quiet -am 'another compatibility patch revision'
 git -C "$source_checkout" push --quiet origin main
 
-holder_file="$stable_checkout/frontend/node_modules/playwright-core/index.cjs"
-( exec 9<"$holder_file"; sleep 30 ) &
-holder_pid=$!
-# Give the background holder a moment to actually open the fd before the
-# updater runs its lock check.
-sleep 0.2
+# Make the holder report deterministic on hosts without lsof or mandatory
+# file sharing locks. The updater still invokes its normal lock check.
+cat > "$fake_bin/lsof" <<'EOF'
+#!/usr/bin/env sh
+set -eu
+test "$1" = +D
+test -d "$2"
+printf '%s\n' 'COMMAND PID' 'fixture 123'
+EOF
+chmod +x "$fake_bin/lsof"
 
 set +e
 locked_output=$(run_update)
 locked_rc=$?
 set -e
-kill "$holder_pid" 2>/dev/null || true
-wait "$holder_pid" 2>/dev/null || true
 
 test "$locked_rc" -ne 0
 printf '%s' "$locked_output" | grep -q 'frontend/node_modules is still held open by'

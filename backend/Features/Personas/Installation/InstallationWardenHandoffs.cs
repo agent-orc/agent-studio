@@ -16,7 +16,7 @@ internal sealed class InstallationWardenHandoffs(InstallationModelWatch installa
         if (active is null || principal is null) return [];
         return installation.WithActiveDuty(role, active.ActivationRevision, principal, _ =>
             scheduling.Receipts(InstallationModelWatch.ScopeId)
-                .Where(row => row.PersonaId == role && row.ActivationRevision == active.ActivationRevision
+                .Where(row => active.OwnsRecord(row.PersonaId, row.InstanceId) && row.ActivationRevision == active.ActivationRevision
                     && row.InstallationDuty?.Trigger is not (null or "daily"))
                 .GroupBy(row => row.InstallationDuty!.Duty)
                 .SelectMany(group => group.OrderBy(row => row.CreatedAtUtc).Last().InstallationDuty!.Handoffs)

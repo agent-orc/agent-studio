@@ -170,7 +170,7 @@ public sealed partial class RuntimePromptService
         {
             parts.Add(Render(ModeFramingVerificationScope, new Dictionary<string, string?>
             {
-                ["guard_filter"] = AgentStudio.Pipeline.GuardFirstGatePlan.GuardFilter,
+                ["guard_filter"] = AgentStudio.Gates.GuardFirstGatePlan.GuardFilter,
                 ["documentation_impact_severity"] = RenderDocumentationImpactSeverity(context),
             }, context).Trim());
             parts.Add(RenderCodeQualityChecklist(context));

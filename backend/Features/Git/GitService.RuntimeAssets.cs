@@ -7,10 +7,12 @@ public partial class GitService
 {
     private readonly RuntimeAssetPublication _runtimeAssetPublication;
 
-    /// <summary>Fingerprint of the evidence a held publication waits for (AGT-4735).</summary>
-    public string RuntimeCompatibilityEvidence() => _runtimeAssetPublication.EvidenceStamp();
+    internal Task<string?> ReadRuntimeCatalogRefusalAsync(CancellationToken ct)
+        => _runtimeAssetPublication.ReadCatalogRefusalAsync(ct);
 
-    private Task<RuntimeAssetPublicationResult> VerifyRuntimeAssetPublicationAsync(string root, string branch,
+    internal bool RuntimeCatalogFileExists() => _runtimeAssetPublication.CatalogFileExists();
+
+    internal Task<RuntimeAssetPublicationResult> VerifyRuntimeAssetPublicationAsync(string root, string branch,
         string? target, string candidate, CancellationToken ct)
         => _runtimeAssetPublication.VerifyAsync((args, token) => ReadPublicationGitAsync(root, args, token),
             $"refs/heads/{branch}", target, candidate, ct);

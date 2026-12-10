@@ -30,6 +30,17 @@ tools/*
 # Whitelisted: the studio-op operator CLI (operator-agent-level OP-8).
 !tools/studio-op/
 !tools/studio-op/**
+# Whitelisted: the Roslyn test-to-area mapping that plans the backend test
+# split (AGT-4750, scripts/split-backend-tests.py).
+!tools/dependency-map/
+!tools/dependency-map/**
+# Whitelisted: the allocation-site aggregator of the API memory runbook
+# (AGT-4797, docs/operations/api-memory.md).
+!tools/alloc-sites/
+!tools/alloc-sites/**
+# Whitelisted: the generated operations configuration inventory.
+!tools/configuration-inventory/
+!tools/configuration-inventory/**
 # Whitelisted: idempotent self-heal script that start.sh runs as a hard
 # pre-flight before the backend boots. Tracked so stable picks it up via
 # update-stable.sh; everything else under tools/ stays local.
@@ -166,3 +177,6 @@ frontend/.frontend-dev.log
 
 # Local docker-compose overrides (ports, version pin, distributed tokens).
 /.env
+
+# Quality Studio consumes the generated posture report from its dedicated checkout.
+/.quality/security/security-posture.sarif

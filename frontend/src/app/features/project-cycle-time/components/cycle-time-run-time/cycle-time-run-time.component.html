@@ -1,0 +1,119 @@
+<section class="rt" data-testid="cycle-time-run-time" aria-labelledby="rt-title" [attr.aria-busy]="loading()">
+  <h3 id="rt-title" class="rt__title">Run time</h3>
+  <p class="rt__lead">
+    Where the time inside coding runs, reviews and the integration check goes: model, build, tests, lint and guards,
+    end-to-end and other commands. Each attempt is measured once when it completes; this view reads no logs.
+  </p>
+
+  @if (error(); as err) {
+    <div class="rt__error" role="alert" data-testid="run-time-error">{{ err }}</div>
+  }
+
+  @if (data(); as d) {
+    <p class="rt__coverage" data-testid="run-time-coverage">
+      <strong>{{ d.coverage.codingAttempts }}</strong> coding runs
+      <span class="rt__sep" aria-hidden="true">·</span> <strong>{{ d.coverage.reviews }}</strong> reviews
+      <span class="rt__sep" aria-hidden="true">·</span> <strong>{{ d.coverage.integrationChecks }}</strong> integration checks
+      @if (d.coverage.codingWithoutCommandEvents > 0) {
+        <span class="rt__sep" aria-hidden="true">·</span> {{ d.coverage.codingWithoutCommandEvents }} runs without command events (not split)
+      }
+      @if (d.coverage.codingUnfinished > 0) {
+        <span class="rt__sep" aria-hidden="true">·</span> {{ d.coverage.codingUnfinished }} runs that did not finish
+      }
+    </p>
+
+    @if (!hasData()) {
+      <p class="rt__empty" data-testid="run-time-empty">No measured attempt in this window. Older attempts appear after a backfill.</p>
+    } @else {
+      <div class="rt__metrics" data-testid="run-time-metrics">
+        @for (m of metrics(); track m.key) {
+          <div class="rt__metric" [attr.data-metric]="m.key">
+            <span>{{ m.label }}</span>
+            <strong>{{ m.value }}</strong>
+            <small>{{ m.detail }}</small>
+          </div>
+        }
+      </div>
+
+      <section class="rt__section" aria-labelledby="rt-shares-title">
+        <h4 id="rt-shares-title" class="rt__heading">Share of wall time</h4>
+        <app-run-time-shares [composition]="d.composition" />
+        @if (reviewSums(); as sums) {
+          <p class="rt__note">Review commands run in parallel; mean command time per review: {{ sums }}.</p>
+        }
+      </section>
+
+      <section class="rt__section" aria-labelledby="rt-days-title">
+        <h4 id="rt-days-title" class="rt__heading">Hours per day</h4>
+        <app-run-time-days [days]="d.days" />
+      </section>
+
+      <section class="rt__section" aria-labelledby="rt-checks-title">
+        <h4 id="rt-checks-title" class="rt__heading">Checks</h4>
+        <app-run-time-checks [checks]="d.checks" [loadBuckets]="d.loadBuckets" [loadPressure]="d.loadPressure" />
+      </section>
+
+      <section class="rt__section" aria-labelledby="rt-cards-title" data-testid="run-time-cards-section">
+        <h4 id="rt-cards-title" class="rt__heading">Builds and waits per card</h4>
+        @if (cardsError(); as err) {
+          <div class="rt__error" role="alert" data-testid="run-time-cards-error">{{ err }}</div>
+        } @else if (cards(); as c) {
+          <app-run-time-cards [data]="c" (openTask)="openTask.emit($event)" />
+        } @else {
+          <p class="rt__note">Loading builds and waits per card.</p>
+        }
+      </section>
+
+      <section class="rt__section" aria-labelledby="rt-docs-only-title" data-testid="run-time-docs-only-section">
+        <h4 id="rt-docs-only-title" class="rt__heading">Documentation-only cards</h4>
+        @if (docsOnlyError(); as err) {
+          <div class="rt__error" role="alert" data-testid="run-time-docs-only-error">{{ err }}</div>
+        } @else if (docsOnly(); as docs) {
+          <app-run-time-docs-only [data]="docs" (openTask)="openTask.emit($event)" />
+        } @else {
+          <p class="rt__note">Loading documentation-only cards.</p>
+        }
+      </section>
+
+      <section class="rt__section" aria-labelledby="rt-groups-title">
+        <h4 id="rt-groups-title" class="rt__heading">By host, CLI and model</h4>
+        <div class="rt-table-wrap">
+          <table class="rt-table rt__groups" data-testid="run-time-groups">
+            <caption>Wall time and category shares per host, CLI and model</caption>
+            <thead>
+              <tr>
+                <th scope="col">Kind</th>
+                <th scope="col">By</th>
+                <th scope="col">Value</th>
+                <th scope="col" class="rt-num">Attempts</th>
+                <th scope="col" class="rt-num">Hours</th>
+                <th scope="col" class="rt-num">Model</th>
+                <th scope="col" class="rt-num">Build</th>
+                <th scope="col" class="rt-num">Tests</th>
+                <th scope="col" class="rt-num">Lint and guards</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of groups(); track groupKey(row)) {
+                <tr [attr.data-group]="groupKey(row)">
+                  <td>{{ row.kind === 'coding' ? 'Coding' : 'Review' }}</td>
+                  <td>{{ row.dimension === 'cli' ? 'CLI' : row.dimension === 'host' ? 'Host' : 'Model' }}</td>
+                  <th scope="row">{{ row.value }}</th>
+                  <td class="rt-num">{{ row.attempts }}</td>
+                  <td class="rt-num">{{ hours(row.wallSeconds) }}</td>
+                  <td class="rt-num">{{ groupShare(row, 'model') }}</td>
+                  <td class="rt-num">{{ groupShare(row, 'build') }}</td>
+                  <td class="rt-num">{{ groupShare(row, 'tests') }}</td>
+                  <td class="rt-num">{{ groupShare(row, 'lintGuards') }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        @if (outcomes(); as text) {
+          <p class="rt__note" data-testid="run-time-review-outcomes">Review outcomes: {{ text }}</p>
+        }
+      </section>
+    }
+  }
+</section>

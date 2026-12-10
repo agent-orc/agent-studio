@@ -132,6 +132,10 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("RemoteReviewPlanBuilder", "Build", "Concept Dossier fit against prompt.md."),
         },
+        ["review-aspect-documentation-fit.md"] = new[]
+        {
+            new PromptUsageRef("RemoteReviewPlanBuilder", "Build", "Low-effort documentation-fit review of a confirmed documentation-only delivery."),
+        },
         ["review-aspect-tests-and-evidence.md"] = new[]
         {
             new PromptUsageRef("AspectRunnerService", "RenderAspectPrompt", "Tests-and-evidence review aspect."),
@@ -228,6 +232,10 @@ internal static class PromptUsageCatalog
         ["proposal-draft-generate.md"] = new[]
         {
             new PromptUsageRef("ProjectProposalDraftingService", "GenerateAsync", "Generates a structured project proposal draft."),
+        },
+        ["brief-check.md"] = new[]
+        {
+            new PromptUsageRef("BriefCheckRunner", "CheckAsync", "Checks a card summary and brief against the card-writing guide checklist before Ready."),
         },
         ["task-spawner-relevance.md"] = new[]
         {

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using AgentStudio.Clients;
 using AgentStudio.Pipeline;
 using AgentStudio.Registry;
 using AgentStudio.Shared;
@@ -19,7 +20,7 @@ namespace AgentStudio.Tests;
 /// in and the typed blocker it carries there.
 /// </summary>
 [Trait("Category", "MachineBound")]
-public sealed class GateFailureRouterTests : IDisposable
+public sealed partial class GateFailureRouterTests : IDisposable
 {
     private const string Project = "Fixture";
 
@@ -269,6 +270,33 @@ public sealed class GateFailureRouterTests : IDisposable
     }
 
     [Fact]
+    public async Task BudgetError_RetypesEnvironmentFailure_AndStartsFixRound()
+    {
+        var prompts = new List<string>();
+        var stack = Build((_, prompt, _) =>
+        {
+            prompts.Add(prompt);
+            return Task.CompletedTask;
+        });
+        var id = SeedRedGate(stack, "frontend budget", "frontend-budget.AGT-4906.log", TaskStates.AutoReview,
+            failureCode: AcceptedIntegrationFailureCodes.GateEnvironmentFailure);
+
+        await stack.Reconciler.RunOnceAsync();
+
+        var card = Card(stack, id);
+        var step = stack.Integration.ReadLatestMergeStep(card)!;
+        Assert.Equal(AcceptedIntegrationFailureCodes.BuildGateFailed, step.FailureCode);
+        Assert.StartsWith("[gate-triage product]", step.Reason);
+        Assert.Equal(GateFailureRouteAction.FixRound, GateFailureRouter.ReadReceipt(card.FolderPath)!.Route!.Action);
+
+        await stack.Reconciler.RunOnceAsync();
+
+        var startedPrompt = Assert.Single(prompts);
+        Assert.Contains("bundle initial exceeded maximum budget", startedPrompt);
+        Assert.Contains("596 bytes", startedPrompt);
+    }
+
+    [Fact]
     public async Task InvalidDefinition_SameFingerprintAcrossDeliveryShas_StopsAfterTwoFixRounds()
     {
         var started = 0;
@@ -432,19 +460,21 @@ public sealed class GateFailureRouterTests : IDisposable
     /// gate log, and the failed merge step. The returned id doubles as the
     /// card key the assertions use.
     /// </summary>
-    private string[] SeedCompletedCards(int count, string sha, bool withClaim)
+    private string[] SeedCompletedCards(int count, string sha, bool withClaim, string lane = TaskStates.Completed,
+        int offset = 0, string? watchPath = null, string project = Project)
     {
         var ids = new string[count];
         for (var i = 0; i < count; i++)
         {
-            var id = $"accepted-{i}";
+            var index = offset + i;
+            var id = $"accepted-{index}";
             ids[i] = id;
-            var folder = Path.Combine(_watchPath, TaskStates.Completed, id);
+            var folder = Path.Combine(watchPath ?? _watchPath, lane, id);
             Directory.CreateDirectory(folder);
             File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
             {
-                id, key = $"FIX-{i}", title = id, state = TaskStates.Completed,
-                projectName = Project, mode = TaskModes.Coding, requiresIntegration = true,
+                id, key = $"FIX-{index}", title = id, state = lane, ownerClientId = DefaultClientIdentity.Id,
+                projectName = project, mode = TaskModes.Coding, requiresIntegration = true,
                 commits = new[] { Commit(sha) },
                 completionClaim = withClaim ? new TaskCompletionClaim
                 {
@@ -535,9 +565,10 @@ public sealed class GateFailureRouterTests : IDisposable
     private Stack Build(
         Func<TaskInfo, string, CancellationToken, Task>? fixRoundStarter = null,
         bool withoutInterventions = false,
-        ILogger<DeliveryChainReconciler>? reconcileLogger = null)
+        ILogger<DeliveryChainReconciler>? reconcileLogger = null,
+        (string Name, string WatchPath, string Repository)? secondProject = null)
     {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        var values = new Dictionary<string, string?>
         {
             ["WatchPaths:0:Name"] = Project,
             ["WatchPaths:0:Path"] = _watchPath,
@@ -545,12 +576,21 @@ public sealed class GateFailureRouterTests : IDisposable
             ["WatchPaths:0:RepositoryPath"] = _repo,
             ["TaskRepository"] = _root,
             ["DeliveryChain:Guarded"] = "true",
-        }).Build();
+        };
+        if (secondProject is { } second)
+        {
+            values["WatchPaths:1:Name"] = second.Name;
+            values["WatchPaths:1:Path"] = second.WatchPath;
+            values["WatchPaths:1:RootPath"] = second.Repository;
+            values["WatchPaths:1:RepositoryPath"] = second.Repository;
+        }
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         var scanner = new TaskScannerService(configuration, NullLogger<TaskScannerService>.Instance,
             new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, configuration));
         var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
         var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, configuration);
         settings.SetIntegrationBranch(Project, "develop");
+        if (secondProject is { } branchProject) settings.SetIntegrationBranch(branchProject.Name, "develop");
         var git = new GitService(NullLogger<GitService>.Instance, scanner, configuration);
         var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
         var integration = new TaskIntegrationStatusService(
@@ -577,7 +617,9 @@ public sealed class GateFailureRouterTests : IDisposable
             withoutInterventions ? null : interventions, fixRoundStarter: fixRoundStarter);
         var reconciler = new DeliveryChainReconciler(scanner, integration, transitions, configuration,
             reconcileLogger ?? NullLogger<DeliveryChainReconciler>.Instance, router);
-        return new Stack(scanner, mutations, timeline, pipeline, integration, interventions, counter, router, reconciler);
+        var merge = new BoardMergeStatusService(git, settings, NullLogger<BoardMergeStatusService>.Instance, integration);
+        return new Stack(scanner, mutations, timeline, pipeline, integration, interventions, counter, router, reconciler,
+            transitions, merge, configuration);
     }
 
     private static object Commit(string sha) => new
@@ -628,7 +670,10 @@ public sealed class GateFailureRouterTests : IDisposable
         FailureInterventionService Interventions,
         InMemoryFingerprintCounter Counter,
         GateFailureRouter Router,
-        DeliveryChainReconciler Reconciler);
+        DeliveryChainReconciler Reconciler,
+        TaskTransitionService Transitions,
+        BoardMergeStatusService Merge,
+        IConfiguration Configuration);
 
     private sealed class CollectingReconcileLogger(List<string> summaries)
         : ILogger<DeliveryChainReconciler>

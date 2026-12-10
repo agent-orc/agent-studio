@@ -18,6 +18,8 @@ export class OwnerStepUpComponent {
   readonly disabled = input(false);
   readonly codeLabel = input('Verify code');
   readonly inputTestId = input<string>();
+  /** The status after a verified factor; a page whose action needs more than the factor names the next step here. */
+  readonly acceptedText = input('Verification completed.');
   readonly verified = output<void>();
   readonly pendingChange = output<boolean>();
   readonly code = signal('');

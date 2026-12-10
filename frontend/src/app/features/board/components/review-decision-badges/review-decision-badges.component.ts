@@ -45,7 +45,7 @@ export class ReviewDecisionBadgesComponent {
     const job = this.job();
     // AGT-4735: an accepted card whose publication is held still waits for something.
     const held = job.parkedBlocker?.blockerType === RUNTIME_COMPATIBILITY_BLOCKER;
-    return job.state === TaskState.Archive || job.state === TaskState.Completed && !held
+    return job.state === TaskState.Archive || (job.state === TaskState.Completed && !held)
       ? null : buildParkedBadge(job, this.now());
   });
   readonly humanReviewBadge = computed(() =>

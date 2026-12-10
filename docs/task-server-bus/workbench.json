@@ -5,9 +5,11 @@
   "summary": "Task Server as the steering bus between the Orchestrator Engine and runner hosts. All decisions recorded: D5 to D13 on 26 September 2026 (delivered as AGT-2933 to AGT-2941), D14 to D21 by the operator on 11 October 2026: the engine is the only decider and everything moves out of the monolith, engine and Operations Server stay separate processes, claimable work stays on runner hosts, fix rounds continue on the reviewed delivery, one per-card round budget, review prefers another host, interchangeable engine instances, Operations Broker as documentation and UI term. Programme cards AGT-3054, AGT-3056 to AGT-3062, AGT-3069 and AGT-3071; AGT-3055 carries the batch part.",
   "entrypoint": "index.html",
   "status": "decided",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-10-11T14:30:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-2905"
   ],
@@ -274,5 +276,31 @@
       }
     }
   ],
-  "key": "AGT-W65"
+  "key": "AGT-W65",
+  "review": {
+    "verdict": "partially-superseded",
+    "supersededBy": [
+      "AGT-W3479"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "D5 to D21 stay decided and the engine-decides, Task-Server-as-bus direction matches the current Owner line; the programme cards AGT-2933 to AGT-2941 and AGT-3054 to AGT-3071 were merged in September and October 2026. D11 host classes and project host pins are superseded by the k3s platform (AGT-W3479) and the any-host decision of 28.11.2026."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "partially-superseded",
+      "supersededBy": [
+        "AGT-W3479"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "D5 to D21 stay decided and the engine-decides, Task-Server-as-bus direction matches the current Owner line; the programme cards AGT-2933 to AGT-2941 and AGT-3054 to AGT-3071 were merged in September and October 2026. D11 host classes and project host pins are superseded by the k3s platform (AGT-W3479) and the any-host decision of 28.11.2026."
+    }
+  ],
+  "tags": [
+    "execution-and-runner",
+    "architecture",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

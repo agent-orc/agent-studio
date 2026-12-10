@@ -4,9 +4,11 @@
   "title": "Live improvement log",
   "summary": "Operator-ordered rolling log (2026-08-18): the orchestrator records improvement observations from live supervision over the coming hours. Every entry is reconciled against in-flight cards and existing dossiers before it may propose new work - dedup is the core discipline. Entries carry one of three verdicts: covered-by (existing key), operator-action (no ticket needed, a hand must move), or new-candidate (becomes a card only after a second sighting or operator nod). [Curation 2026-09-07 (AGT-2671): stays in the active list as a standing rolling log rather than a single-decision dossier, and is not closable - no related task key is fully terminal yet. The former status \u0022accepted\u0022 and phase \u0022in-progress\u0022 were outside the descriptor vocabulary (status: active | decision-pending | decided | documented | archived, phase: informational | shaping | testing | decision-ready) and made this dossier render as \u0022Descriptor needs repair\u0022; the descriptor repair in develop corrected them to decided/testing, which this pass adopts because it keeps the log in the active list.]",
   "entrypoint": "index.html",
-  "status": "documented",
+  "status": "archived",
+  "kind": "research",
+  "state": "outdated",
   "phase": "testing",
-  "updatedAt": "2026-09-14T18:43:49Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [],
   "relatedTaskKeys": [
     "AGT-2658",
@@ -47,5 +49,10 @@
       "reviewedBy": "Operator",
       "note": "Operator review: AGT-W39 is historical; its durable knowledge is synthesised in AGT-W57 Delivery chain Dossier section 5 E5. No archive artefact is needed."
     }
-  ]
+  ],
+  "statusReason": "Rolling log of August and September 2026; the operator classified it historical on 2026-09-25 and its failure classes live in AGT-W57 section 5 E5 (2026-12-06, AGT-4757)",
+  "tags": [
+    "observation"
+  ],
+  "taggingStatus": "tagged"
 }

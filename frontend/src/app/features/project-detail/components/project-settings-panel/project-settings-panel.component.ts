@@ -29,6 +29,7 @@ import {
 } from '../../../../services/workspace-orchestrator-settings.service';
 import { ExecutionAssignmentCardComponent } from '../execution-assignment-card/execution-assignment-card';
 import { ParallelExecutionCardComponent } from '../parallel-execution-card/parallel-execution-card';
+import { BriefCheckSettingsCardComponent } from '../brief-check-settings-card/brief-check-settings-card';
 import { ProjectBasicsCardComponent } from '../project-basics-card/project-basics-card.component';
 import { ProjectUrlsPanelComponent } from '../project-urls-panel/project-urls-panel.component';
 import {
@@ -45,6 +46,7 @@ import { AUTONOMY_STOPS } from '../autonomy-slider/autonomy-slider';
 import { WorkspaceQuotaComponent } from '../../../quota/components/workspace-quota/workspace-quota.component';
 import { QualityStudioConnectionSettingsComponent } from '../quality-studio-connection-settings/quality-studio-connection-settings.component';
 import { IncidentWebhookSettingsComponent } from '../incident-webhook-settings/incident-webhook-settings.component';
+import { WorkloadTrustSettingsComponent } from '../workload-trust-settings/workload-trust-settings.component';
 import { ServerCheckoutStore } from '../../../server-checkout';
 const STORAGE_DEFAULT_CLI = 'defaultCliType';
 const STORAGE_DEFAULT_MODEL_PREFIX = 'defaultModel:';
@@ -77,6 +79,7 @@ interface WorkspaceListItemLite {
     TooltipDirective,
     ExecutionAssignmentCardComponent,
     ParallelExecutionCardComponent,
+    BriefCheckSettingsCardComponent,
     ProjectBasicsCardComponent,
     ProjectUrlsPanelComponent,
     ProjectBuildProfileNoticeComponent,
@@ -87,6 +90,7 @@ interface WorkspaceListItemLite {
     WorkspaceQuotaComponent,
     QualityStudioConnectionSettingsComponent,
     IncidentWebhookSettingsComponent,
+    WorkloadTrustSettingsComponent,
   ],
   templateUrl: './project-settings-panel.component.html',
   styleUrl: './project-settings-panel.component.scss',

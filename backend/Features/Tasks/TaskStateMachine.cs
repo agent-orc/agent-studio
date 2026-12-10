@@ -37,19 +37,21 @@ public class TaskStateMachine
     // debounced, off-thread, by WorkspaceEvidenceWorker — NEVER synchronously in
     // this move path. Optional for the same test-compat reason as the others;
     // when null the move still lands, just without an evidence nudge.
-    private readonly AgentStudio.Pipeline.WorkspaceEvidenceQueue? _evidenceQueue;
+    private readonly AgentStudio.Integration.WorkspaceEvidenceQueue? _evidenceQueue;
 
     private static bool DecisionGuardApplies(TaskInfo task, string targetState) =>
         TaskKinds.IsDecision(task.Kind)
         || (targetState is TaskStates.Ready or TaskStates.Progress
             && task.References?.DependsOn.Count is > 0);
     private readonly TaskIntegrationStatusService? _integrationStatus;
-    private readonly AgentStudio.Runner.AttemptAuthorityService? _attemptAuthority;
-    private readonly AgentStudio.Pipeline.TaskGateCancellationRegistry? _gateCancellation;
+    private readonly AgentStudio.Review.AttemptAuthorityService? _attemptAuthority;
+    private readonly AgentStudio.Gates.TaskGateCancellationRegistry? _gateCancellation;
     private readonly TaskMutationService? _mutations;
     private readonly bool _guardedDelivery;
     private readonly CliRouter? _cliRouter;
-    private readonly AgentStudio.Pipeline.BatchGateStore? _batchStore;
+    private readonly AgentStudio.Gates.BatchGateStore? _batchStore;
+    // Checks Ready entry eligibility under the lane lock.
+    private readonly BriefCheckEntry? _briefCheck;
 
     public TaskStateMachine(
         TaskScannerService scanner,
@@ -58,14 +60,15 @@ public class TaskStateMachine
         TaskChangeNotifier? notifier = null,
         ProjectRegistry? projectRegistry = null,
         TimelineLog? timeline = null,
-        AgentStudio.Pipeline.WorkspaceEvidenceQueue? evidenceQueue = null,
+        AgentStudio.Integration.WorkspaceEvidenceQueue? evidenceQueue = null,
         TaskIntegrationStatusService? integrationStatus = null,
         IConfiguration? configuration = null,
-        AgentStudio.Runner.AttemptAuthorityService? attemptAuthority = null,
-        AgentStudio.Pipeline.TaskGateCancellationRegistry? gateCancellation = null,
+        AgentStudio.Review.AttemptAuthorityService? attemptAuthority = null,
+        AgentStudio.Gates.TaskGateCancellationRegistry? gateCancellation = null,
         TaskMutationService? mutations = null,
         CliRouter? cliRouter = null,
-        AgentStudio.Pipeline.BatchGateStore? batchStore = null)
+        AgentStudio.Gates.BatchGateStore? batchStore = null,
+        BriefCheckEntry? briefCheck = null)
     {
         _scanner = scanner;
         _logger = logger;
@@ -83,6 +86,7 @@ public class TaskStateMachine
         _mutations = mutations;
         _cliRouter = cliRouter;
         _batchStore = batchStore;
+        _briefCheck = briefCheck;
         _guardedDelivery = configuration?.GetValue("DeliveryChain:Guarded", true) ?? true;
     }
 
@@ -90,14 +94,14 @@ public class TaskStateMachine
     /// Transition-Committer hook. Best-effort, non-blocking: a channel write
     /// that must never throw into — and therefore never break — the lane move
     /// that already landed on disk. The actual git commit is debounced and runs
-    /// on <see cref="AgentStudio.Pipeline.WorkspaceEvidenceWorker"/>.
+    /// on <see cref="AgentStudio.Integration.WorkspaceEvidenceWorker"/>.
     /// </summary>
     private void EnqueueEvidence(string? watchPath, string? project, string? slug, string? fromState, string? toState)
     {
         if (_evidenceQueue == null || string.IsNullOrWhiteSpace(watchPath)) return;
         try
         {
-            _evidenceQueue.Enqueue(new AgentStudio.Pipeline.WorkspaceEvidenceRequest(
+            _evidenceQueue.Enqueue(new AgentStudio.Integration.WorkspaceEvidenceRequest(
                 watchPath!, project ?? string.Empty, slug ?? string.Empty,
                 fromState ?? string.Empty, toState ?? string.Empty));
         }
@@ -213,6 +217,12 @@ public class TaskStateMachine
                 "The card changed after the intervention.");
         if (recheck.State == targetState) return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: recheck.FolderPath);
 
+        // AGT-4727: a claim that raced the pickup filters cannot start a card
+        // whose brief check is still open. The hold expires on its own.
+        if (targetState == TaskStates.Progress && BriefCheckGate.Holds(recheck))
+            return new MoveJobOutcome(MoveJobStatus.Failure,
+                "brief-check-pending: the brief check of this card has not finished. Wait for it, or skip the check.");
+
         if (archiveOverrideRollback && (recheck.State != TaskStates.Archive
             || targetState != TaskStates.Completed))
             return new MoveJobOutcome(MoveJobStatus.Failure,
@@ -230,7 +240,10 @@ public class TaskStateMachine
         if (_guardedDelivery && _integrationStatus is not null && !archiveOverrideRollback
             && !(targetState == TaskStates.Archive && recutArchive?.Allows(recheck) == true))
         {
-            var status = targetState == TaskStates.Completed
+            // Archive reads the card's own status in every lane: a queue-lane
+            // card has no board projection, and the guard must still see
+            // whether it ever delivered (AGT-4743).
+            var status = targetState is TaskStates.Completed or TaskStates.Archive
                 ? _integrationStatus.BuildForCompletion(recheck)
                 : _integrationStatus.BuildLookup([recheck]).GetValueOrDefault(recheck.TaskKey);
             var authorizedPark = operatorDecisionPark && cause == "engine-decision"
@@ -252,6 +265,7 @@ public class TaskStateMachine
                     $"{admission.Category}: {admission.RecoveryAction} Current status: {status?.Status ?? "unknown"}.");
             }
             if (targetState == TaskStates.Archive && !archiveOverride
+                && !DeliveryLanePolicy.IsNeverDelivered(recheck.State, status?.Status)
                 && AcceptanceIntegrationPolicy.IsIntegrationRequired(recheck)
                 && DeliveryLanePolicy.IsAcceptedDeliveryStale(recheck, status))
                 return new MoveJobOutcome(MoveJobStatus.IntegrationFailed,
@@ -282,7 +296,7 @@ public class TaskStateMachine
         {
             try
             {
-                AgentStudio.Pipeline.ReviewSubjectStore.InvalidateForNewAttempt(recheck.FolderPath);
+                AgentStudio.Review.ReviewSubjectStore.InvalidateForNewAttempt(recheck.FolderPath);
             }
             catch (Exception ex)
             {
@@ -331,6 +345,9 @@ public class TaskStateMachine
                     if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                         TaskJsonFile.RemoveField(recheck.FolderPath, "completionClaim", _logger);
                     ClearIncompatiblePhase(recheck.FolderPath, targetState, recheck.State);
+                    if (targetState == TaskStates.Ready
+                        && _briefCheck?.OnReadyEntry(recheck.FolderPath, recheck, cause, transitionCause) is { } briefCheckDetail)
+                        transitionDetail ??= briefCheckDetail;
                     RecordLaneChange(recheck.FolderPath, recheck.State, targetState, cause, authorityWrite, reason,
                         transitionCause, transitionDetail, operationId);
                     RecordParkedBlocker(recheck.FolderPath, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
@@ -339,6 +356,7 @@ public class TaskStateMachine
                     EnqueueEvidence(recheck.WatchPath, recheck.ProjectName, recheck.Id, recheck.State, targetState);
                     ClearReviewPriorityOnExit(recheck, targetState);
                     UpdateCompletionGateCancellation(recheck, targetState);
+                    ReleaseSettledConflict(recheck, targetState, recheck.FolderPath);
                 }
                 return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: recheck.FolderPath);
             }
@@ -418,6 +436,9 @@ public class TaskStateMachine
             if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                 TaskJsonFile.RemoveField(targetDir, "completionClaim", _logger);
             ClearIncompatiblePhase(targetDir, targetState, recheck.State);
+            if (targetState == TaskStates.Ready
+                && _briefCheck?.OnReadyEntry(targetDir, recheck, cause, transitionCause) is { } briefCheckDetail)
+                transitionDetail ??= briefCheckDetail;
             // T2b: write the lane-change ledger row to the *new* folder (the
             // source folder is gone after the move above).
             RecordLaneChange(targetDir, recheck.State, targetState, cause, authorityWrite, reason,
@@ -438,6 +459,7 @@ public class TaskStateMachine
             EnqueueEvidence(recheck.WatchPath, recheck.ProjectName, targetSlug, recheck.State, targetState);
             ClearReviewPriorityOnExit(recheck, targetState);
             UpdateCompletionGateCancellation(recheck, targetState);
+            ReleaseSettledConflict(recheck, targetState, targetDir);
             // Hand the post-move path back to the caller so chat-log writes
             // and follow-up files cannot land in the now-vanished source
             // folder via a stale FindJob result (see MoveJobOutcome docs).
@@ -497,6 +519,15 @@ public class TaskStateMachine
         if (card.State == TaskStates.AutoReview && targetState != TaskStates.AutoReview)
             _attemptAuthority?.ClearReviewPriority(card.Key ?? card.TaskKey ?? card.Id);
     }
+
+    private void ReleaseSettledConflict(TaskInfo card, string targetState, string folder)
+    {
+        if (targetState is TaskStates.Completed or TaskStates.Archive)
+            new AgentStudio.Integration.IntegrationConflictOwnership(_scanner)
+                .ReleaseSettledOwner(card with { State = targetState, FolderPath = folder });
+    }
+
+    internal IDisposable? TryAcquireLaneMutation(string watchPath) => _laneMutex.TryAcquireStrict(watchPath);
 
     /// <summary>Apply a review side effect while holding the same lane mutex as operator moves.</summary>
     public async Task<bool> ApplyIfCurrentAsync(
@@ -600,10 +631,12 @@ public class TaskStateMachine
         // Build the new ordering: existing pending-intent jobs first (keep
         // their relative order), then the promoted job, then the other
         // placed jobs.
-        var pendingHead = ready.Where(j => j.Id != jobId && j.PendingIntent != null).ToList();
-        var rest = ready.Where(j => j.Id != jobId && j.PendingIntent == null
+        // AGT-4775: compare the resolved card id; jobId may be the card key.
+        var id = info.Id;
+        var pendingHead = ready.Where(j => j.Id != id && j.PendingIntent != null).ToList();
+        var rest = ready.Where(j => j.Id != id && j.PendingIntent == null
                                     && j.Order != LaneSortStrategies.UnpinnedOrder).ToList();
-        var target = ready.FirstOrDefault(j => j.Id == jobId)
+        var target = ready.FirstOrDefault(j => j.Id == id)
                      ?? _scanner.FindJob(jobId, watchPath); // post-move re-fetch
         if (target == null) return 0;
 
@@ -622,7 +655,7 @@ public class TaskStateMachine
         _scanner.InvalidateCache();
         _notifier?.PublishBulkChanged();
 
-        return ordered.FindIndex(j => j.Id == jobId) + 1;
+        return ordered.FindIndex(j => j.Id == id) + 1;
     }
 
     /// <summary>
@@ -765,7 +798,8 @@ public class TaskStateMachine
 
         var outcome = MoveFolderToState(
             info.FolderPath, restoredSlug, resolvedTargetState,
-            transitionCause: LaneChangeCauses.OperatorMove, transitionDetail: "restore-from-failed-pickup");
+            transitionCause: LaneChangeCauses.OperatorMove, transitionDetail: "restore-from-failed-pickup",
+            restoredCard: info);
         return outcome.Status switch
         {
             MoveJobStatus.Success => new RestoreFromFailedPickupOutcome(
@@ -798,7 +832,8 @@ public class TaskStateMachine
         string targetState,
         bool writePlaceholderJobJson = false,
         string? transitionCause = null,
-        string? transitionDetail = null)
+        string? transitionDetail = null,
+        TaskInfo? restoredCard = null)
     {
         if (string.IsNullOrWhiteSpace(newSlug))
             return new MoveJobOutcome(MoveJobStatus.Failure, "Slug must not be empty");
@@ -850,6 +885,8 @@ public class TaskStateMachine
                 // lane changes, so re-stamp the entry time like a normal move.
                 TaskJsonFile.UpdateField(targetDir, "enteredLaneAt", enteredLaneAt, _logger);
                 ClearIncompatiblePhase(targetDir, targetState, Path.GetFileName(stateDir));
+                if (targetState == TaskStates.Ready && restoredCard is not null)
+                    _briefCheck?.OnReadyEntry(targetDir, restoredCard, actor: null, transitionCause: transitionCause);
                 // T2b: archive / dead-letter / restore are real lane crossings;
                 // record them in the ledger like a normal move. From-lane is the
                 // source folder's parent directory name.
@@ -968,7 +1005,7 @@ public class TaskStateMachine
             return "run attempt";
         // Deletion ends membership regardless of the card's current lane, so
         // inspect even a member whose lane was changed outside the batch path.
-        if (_batchStore is not null && new AgentStudio.Pipeline.ActiveBatchMemberGuard(_batchStore)
+        if (_batchStore is not null && new AgentStudio.Gates.ActiveBatchMemberGuard(_batchStore)
             .Find(card with { State = TaskStates.AutoReview }, TaskStates.Archive) is not null)
             return "active batch membership";
         if (card.Commit is not null) return "task.json commit";
@@ -979,9 +1016,9 @@ public class TaskStateMachine
         if (card.SessionChain.Count > 0) return "task.json sessionChain";
         var pickupLock = Path.Combine(card.FolderPath, AgentStudio.Runner.PickupLockFile.LockFileName);
         if (File.Exists(pickupLock)) return Path.GetRelativePath(card.FolderPath, pickupLock);
-        var reviewSubject = AgentStudio.Pipeline.ReviewSubjectStore.PathFor(card.FolderPath);
+        var reviewSubject = AgentStudio.Review.ReviewSubjectStore.PathFor(card.FolderPath);
         if (File.Exists(reviewSubject)) return Path.GetRelativePath(card.FolderPath, reviewSubject);
-        if (AgentStudio.Pipeline.BatchGateOwnershipStore.Read(card.FolderPath) is not null)
+        if (AgentStudio.Gates.BatchGateOwnershipStore.Read(card.FolderPath) is not null)
             return "batch gate ownership";
         if (File.Exists(TaskPaths.CliOutputLog(card.FolderPath))) return "logs/cli-output.log";
         if (File.Exists(TaskPaths.SessionEventsLog(card.FolderPath))) return "logs/session-events.jsonl";
@@ -1483,10 +1520,12 @@ public class TaskStateMachine
             .ThenBy(j => j.Id, StringComparer.Ordinal)
             .ToList();
 
-        var moved = laneJobs.FirstOrDefault(j => j.Id == jobId);
+        // AGT-4775: callers may address the card by key; FindJob resolves
+        // either, the lane rows carry the card id.
+        var moved = laneJobs.FirstOrDefault(j => j.Id == info.Id);
         if (moved == null) return false;
 
-        var others = laneJobs.Where(j => j.Id != jobId).ToList();
+        var others = laneJobs.Where(j => j.Id != info.Id).ToList();
         var slot = Math.Clamp(targetIndex, 0, others.Count);
         var ordered = new List<TaskInfo>(others.Count + 1);
         ordered.AddRange(others.Take(slot));
@@ -1501,6 +1540,28 @@ public class TaskStateMachine
         }
         _scanner.InvalidateCache();
         return true;
+    }
+
+    internal void OrderReadyByGoal(string watchPath, IReadOnlyList<AgentStudio.Goals.GoalView> goals,
+        AgentStudio.RunnerProtocol.RunLeaseService leases)
+    {
+        using var lane = _laneMutex.Acquire(watchPath);
+        var ready = _scanner.ScanAllAutomationJobs()
+            .Where(card => WatchPathComparison.PathsEqual(card.WatchPath, watchPath) && card.State == TaskStates.Ready)
+            .OrderBy(card => card.Order).ThenBy(card => card.Id, StringComparer.Ordinal).ToArray();
+        if (ready.Length < 2 || ready.Any(card => leases.Peek(card.TaskKey).Lease is not null)) return;
+        var ordered = AgentStudio.Personas.PersonaGoals.OrderReady(ready, goals);
+        if (ready.SequenceEqual(ordered)) return;
+        var written = true;
+        for (var index = 0; index < ordered.Length; index++)
+        {
+            var card = ordered[index];
+            written &= TaskJsonFile.UpdateOrder(card.FolderPath, index + 1, _logger);
+            _scanner.PublishCoreFromKnownFolder(card.FolderPath);
+        }
+        _scanner.InvalidateCache();
+        _notifier?.PublishBulkChanged();
+        if (!written) throw new IOException("Ready goal ordering could not be saved.");
     }
 
     public bool ReorderJobs(List<TaskOrderItem> jobs)
@@ -1519,6 +1580,9 @@ public class TaskStateMachine
         foreach (var info in _scanner.ScanAllJobs())
         {
             byKey[(info.WatchPath.ToLowerInvariant(), info.Id)] = info.FolderPath;
+            // AGT-4775: an operator client addresses cards by key.
+            if (!string.IsNullOrWhiteSpace(info.Key))
+                byKey.TryAdd((info.WatchPath.ToLowerInvariant(), info.Key), info.FolderPath);
         }
 
         for (int i = 0; i < jobs.Count; i++)

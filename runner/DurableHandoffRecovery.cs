@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
+using ArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 
 namespace AgentRunner;
 
@@ -150,7 +151,8 @@ public sealed class DurableHandoffRecovery
             restoredBaseSha: context.BaseSha,
             sourceRunAttemptId: outbox.Authority.RunId,
             fencingToken: outbox.Authority.Fence,
-            taskTitle: context.TaskTitle)
+            taskTitle: context.TaskTitle,
+            commitCoAuthor: context.CommitCoAuthor)
         {
             PushRecovery = PushRecovery,
             ResultPushRecorded = outbox.RecordResultPushAsync,

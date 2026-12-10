@@ -6,11 +6,13 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Cli;
+using AgentStudio.Security;
 
 namespace AgentStudio.Personas;
 
 /// <summary>
-/// One persona descriptor (persona team PT-D1). Mirrors
+/// One versioned Agent role descriptor. Mirrors
 /// <c>docs/app/schemas/persona.schema.json</c>; <see cref="PersonaDescriptorValidator"/>
 /// enforces the schema in code plus the rules a schema cannot state (focus
 /// weights sum to 100, A2 and manager operations only for managers).
@@ -36,9 +38,26 @@ public sealed record PersonaDescriptorV1(
     PersonaDispatchV1? Dispatch = null)
 {
     [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Places { get; init; }
+    [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxPerPlace { get; init; }
+
+    [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Alarms { get; init; }
+
+    public bool AllowsPlace(string kind) => Places?.Contains(kind, StringComparer.Ordinal) ?? kind == PersonaPlaces.Workspace;
+
+    [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? RequiredCapabilities { get; init; }
     [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, JsonElement>? Extensions { get; init; }
+}
+
+public static class PersonaPlaces
+{
+    public const string Installation = "installation";
+    public const string Workspace = "workspace";
+    public const string Project = "project";
 }
 
 public sealed record PersonaDispatchStrategyV1(string Id, string Revision);
@@ -58,7 +77,7 @@ public sealed record PersonaAttributesV1(
     int SignalThreshold,
     IReadOnlyDictionary<string, int>? Focus = null);
 
-public sealed record PersonaModelV1(string CapabilityClass, string Thinking);
+public sealed record PersonaModelV1(string Thinking, string? CapabilityClass = null);
 
 public sealed record PersonaCadenceV1(
     string Report,
@@ -66,7 +85,8 @@ public sealed record PersonaCadenceV1(
     IReadOnlyList<string>? Days = null,
     string? DueAtLocal = null,
     string? Investigation = null,
-    string? Review = null);
+    string? Review = null,
+    [property: DisallowNull] string? MinGap = null);
 
 public sealed record PersonaBudgetV1(
     int TokensPerWeek,
@@ -96,7 +116,7 @@ public static class PersonaAutonomy
     public const string Propose = "A1";
     public const string Decide = "A2";
 
-    private static readonly string[] ObserveOperations = ["observe", "persona.item.publish", "persona.report.publish"];
+    private static readonly string[] ObserveOperations = ["observe", "persona.item.publish", "persona.report.publish", OperatorOperationIds.GoalDraft];
     private static readonly string[] ProposeOperations = ["persona.proposal.draft", "persona.decision.request"];
 
     /// <summary>Operations only a manager at A2 may hold (PT-D6).</summary>
@@ -120,6 +140,11 @@ public static class PersonaAutonomy
             Propose => [.. ObserveOperations, .. ProposeOperations],
             _ => ObserveOperations,
         };
+        if (descriptor.Id == CardStewardRole.Id && autonomy == Propose)
+            return descriptor.Operations.Where(op => op == CardStewardRole.Object).ToArray();
+        if (descriptor.Id == SteeringPolicy.Id && descriptor.Operations.Any(SteeringPolicy.Operations.Contains))
+            return descriptor.Operations.Where(op => SteeringPolicy.Operations.Contains(op)
+                && (autonomy == Propose || op is SteeringPolicy.Read or SteeringPolicy.Publish)).ToList();
         if (descriptor.Kind == PersonaKinds.Dispatcher)
             return descriptor.Operations.Where(op => op is "observe" or "dispatch.shadow.record").ToList();
         return descriptor.Operations.Where(allowed.Contains).ToList();
@@ -181,13 +206,12 @@ public static partial class PersonaDescriptorValidator
     private static readonly string[] Kinds = [PersonaKinds.Persona, PersonaKinds.Presenter, PersonaKinds.Manager, PersonaKinds.Dispatcher];
     private static readonly string[] Autonomies = [PersonaAutonomy.Observe, PersonaAutonomy.Propose, PersonaAutonomy.Decide];
     private static readonly string[] RiskAppetites = ["low", "medium", "high"];
-    private static readonly string[] CapabilityClasses = ["balanced", "frontier"];
     private static readonly string[] ThinkingLevels = ["low", "medium", "high", "xhigh"];
     private static readonly string[] Weekdays = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
-    [GeneratedRegex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$")] public static partial Regex Slug();
     [GeneratedRegex("^[0-9]{4}\\.(1[0-2]|[1-9])\\.[1-9][0-9]*$")] public static partial Regex RevisionPattern();
     [GeneratedRegex("^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)+$")] private static partial Regex DottedName();
+    [GeneratedRegex("^PT(?=[0-9HMS]*[1-9])(?:[0-9]{1,6}H)?(?:[0-9]{1,6}M)?(?:[0-9]{1,6}S)?(?![\\s\\S])")] private static partial Regex Gap();
     [GeneratedRegex("^P[1-9][0-9]?D$")] private static partial Regex Days();
     [GeneratedRegex("^P[1-9][0-9]?[DM]$")] private static partial Regex Period();
     [GeneratedRegex("^([01][0-9]|2[0-3]):[0-5][0-9]$")] private static partial Regex LocalTime();
@@ -204,7 +228,7 @@ public static partial class PersonaDescriptorValidator
             for (var index = 0; index < requirements.Count; index++)
                 if (RuntimeAssetContracts.Persona.UnsupportedRequirement(requirements[index]) is { } message)
                     errors.Add($"requiredCapabilities[{index}]: {message}");
-        Check(d.Id is { Length: <= 64 } && Slug().IsMatch(d.Id), "id must be a lowercase slug of at most 64 characters.");
+        Check(d.Id is { Length: <= 64 } && PersonaSlug.Pattern().IsMatch(d.Id), "id must be a lowercase slug of at most 64 characters.");
         Check(d.Revision is not null && RevisionPattern().IsMatch(d.Revision), "revision must be year.month.sequence.");
         Check(d.Title is { Length: >= 1 and <= 80 }, "title must have 1 to 80 characters.");
         Check(Aspects.Contains(d.Aspect), "aspect is not a catalogued aspect.");
@@ -212,23 +236,33 @@ public static partial class PersonaDescriptorValidator
         Check(d.Kind != PersonaKinds.Manager || d.Aspect == "management", "a manager has aspect management.");
         Check(d.Kind != PersonaKinds.Presenter || d.Aspect == "presentation", "a presenter has aspect presentation.");
         Check(d.Charter is { Length: >= 1 and <= MaxCharterLength }, $"charter must have 1 to {MaxCharterLength} characters.");
+        if (d.Places is { } places)
+            Check(places.Count > 0 && places.Distinct(StringComparer.Ordinal).Count() == places.Count
+                && places.All(place => place is PersonaPlaces.Installation or PersonaPlaces.Workspace or PersonaPlaces.Project),
+                "places must be a non-empty list of distinct installation, workspace, or project values.");
+        Check(d.MaxPerPlace is null or >= 1, "maxPerPlace must be a positive integer.");
         ValidateScope(d.Scope, errors);
         ValidateAttributes(d.Kind, d.Attributes, errors);
         Check(d.Operations is { Count: > 0 } && d.Operations.Distinct().Count() == d.Operations.Count
               && d.Operations.All(op => PersonaAutonomy.AllOperations.Contains(op)
+                  || (d.Id == CardStewardRole.Id && op == CardStewardRole.Object)
+                  || (d.Id == SteeringPolicy.Id && SteeringPolicy.Operations.Contains(op))
                   || (d.Kind == PersonaKinds.Dispatcher && AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(op))), "operations must be distinct catalogued persona operations.");
         Check(d.Kind == PersonaKinds.Manager || d.Operations?.Any(PersonaAutonomy.ManagerOperations.Contains) != true,
             "only a manager holds manager operations.");
-        Check(d.Model is not null && CapabilityClasses.Contains(d.Model.CapabilityClass) && ThinkingLevels.Contains(d.Model.Thinking),
-            "model needs capability class balanced or frontier and a thinking level.");
+        Check(d.Model is not null && ThinkingLevels.Contains(d.Model.Thinking)
+              && (d.Model.CapabilityClass is null || PersonaModelCategory.IsValid(d.Model.CapabilityClass)),
+            "model needs a thinking level and may name a published Token Economy capability tier.");
         ValidateCadence(d.Cadence, errors);
         Check(d.Triggers is not null && d.Triggers.Distinct().Count() == d.Triggers.Count
-              && d.Triggers.All(t => t.Length <= 80 && DottedName().IsMatch(t)), "triggers must be distinct dotted event names.");
+              && d.Triggers.All(IsEventName), "triggers must be distinct dotted event names.");
+        Check(d.Alarms is null || d.Alarms.Distinct().Count() == d.Alarms.Count
+              && d.Alarms.All(IsEventName), "alarms must be distinct dotted event names.");
         ValidateBudget(d.Budget, errors);
         Check(d.Report is not null && Template().IsMatch(d.Report.Template) && d.Report.MaxItems is >= 1 and <= 20
               && d.Report.MaxWords is null or (>= 50 and <= 1200)
               && (d.Report.Sections is null || (d.Report.Sections.Distinct().Count() == d.Report.Sections.Count
-                  && d.Report.Sections.All(Slug().IsMatch))), "report needs a versioned template, 1 to 20 items and 50 to 1200 words.");
+                  && d.Report.Sections.All(PersonaSlug.Pattern().IsMatch))), "report needs a versioned template, 1 to 20 items and 50 to 1200 words.");
         Check(d.Floors is not null && d.Floors.Distinct().Count() == d.Floors.Count && d.Floors.All(Floor().IsMatch),
             "floors must be distinct '<fact>[<op><threshold>]:<0-100>' rules.");
         if (d.Kind == PersonaKinds.Dispatcher)
@@ -278,7 +312,7 @@ public static partial class PersonaDescriptorValidator
         if (!RiskAppetites.Contains(a.RiskAppetite)) errors.Add("attributes.riskAppetite must be low, medium or high.");
         if (a.Thoroughness is < 1 or > 5) errors.Add("attributes.thoroughness must be 1 to 5.");
         if (a.SignalThreshold is < 0 or > 100) errors.Add("attributes.signalThreshold must be 0 to 100.");
-        if (a.Focus is not null && (a.Focus.Count == 0 || a.Focus.Keys.Any(key => key.Length > 64 || !Slug().IsMatch(key))
+        if (a.Focus is not null && (a.Focus.Count == 0 || a.Focus.Keys.Any(key => key.Length > 64 || !PersonaSlug.Pattern().IsMatch(key))
             || a.Focus.Values.Any(weight => weight is < 0 or > 100) || a.Focus.Values.Sum() != 100))
             errors.Add("attributes.focus weights must be 0 to 100 per slug area and sum to 100.");
     }
@@ -293,6 +327,8 @@ public static partial class PersonaDescriptorValidator
                 + "1 investigation and 1 to 15 minutes per session.");
     }
 
+    private static bool IsEventName(string? name) => name is { Length: <= 80 } && DottedName().IsMatch(name);
+
     private static void ValidateCadence(PersonaCadenceV1? c, List<string> errors)
     {
         if (c is null) { errors.Add("cadence is required."); return; }
@@ -302,10 +338,14 @@ public static partial class PersonaDescriptorValidator
             errors.Add("cadence.days must name distinct weekdays.");
         if (c.DueAtLocal is not null && !LocalTime().IsMatch(c.DueAtLocal)) errors.Add("cadence.dueAtLocal must be HH:mm.");
         if (c.Investigation is not null && !Days().IsMatch(c.Investigation)) errors.Add("cadence.investigation must be a day duration.");
+        if (c.MinGap is not null && !Gap().IsMatch(c.MinGap)) errors.Add("cadence.minGap must be a positive ISO 8601 time duration such as PT30M.");
         if (c.Review is not null && !Period().IsMatch(c.Review)) errors.Add("cadence.review must be a day or month duration.");
     }
 
     /// <summary>The length of one report period, which is also the shadow period after activation.</summary>
+    internal static TimeSpan MinimumWakeGap(PersonaCadenceV1 cadence)
+        => System.Xml.XmlConvert.ToTimeSpan(cadence.MinGap ?? "PT30M");
+
     public static TimeSpan ReportPeriod(PersonaCadenceV1 cadence)
         => TimeSpan.FromDays(int.Parse(cadence.Report[1..^1], System.Globalization.CultureInfo.InvariantCulture));
 }

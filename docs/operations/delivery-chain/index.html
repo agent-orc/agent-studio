@@ -108,6 +108,7 @@
     <span><b>Concept card</b> see workbench.json</span>
   </div>
 </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> documented - the slices are built (cause breaker, flaky quarantine, integrated-only review, bounded session resume, overlap check); conflict recovery is now a fallback because every merge conflict counts as an orchestration error and overlapping cards are chained (AGT-4757).</p>
 
 <p class="lede"><b>Status 11 October 2026.</b> The operator decided D1 to D7 on 25 September 2026. On 11 October 2026 AGT-W65 D14 placed every transition decision in the Orchestrator Engine: the deterministic first-bounce rule of D1 and the strong guardian of D2 keep their content and run in the engine, not in the monolith (programme AGT-3057 to AGT-3060).</p>
 
@@ -377,6 +378,7 @@
   <label data-option-id="session" data-option-label="B &middot; Keep the session orchestrator as owner"><input type="radio" name="first-bounce-owner" value="session"><span><b>B &middot; Session orchestrator keeps it</b><span class="d">Adaptable and available today, but session availability is queue availability. On one night seventeen eligible cards accumulated because the session stopped.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
   <p><b>Decision, 2026-09-25, operator: A.</b> A deterministic backend rule owns one idempotent round per operator review epoch. Its action receipt records the planned route before changing the task route, and replay completes the same obligation after a backend restart.</p>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> in part by the Owner decision that every merge conflict is an orchestration error and overlapping cards are chained (20.11., overlap check AGT-3990, chains AGT-3999): conflicts are to be prevented before claim; the backend recovery round stays only as a fallback.</p>
 </div>
 
 <div class="decision" data-decision-id="guardian-trigger" data-decision-kind="single" data-decision-label="Guardian escalation trigger" data-decision-status="decided" data-selected-option-id="on-repeat">
@@ -394,6 +396,7 @@
   <label data-option-id="fix-replay" data-option-label="B &middot; Fix rebase replay now and treat its replacement map as a launch-blocking evidence contract"><input type="radio" name="batch-member-assembly" value="fix-replay"><span><b>B &middot; Fix replay now</b><span class="d">No shadow phase, but the per-member original-to-replacement map becomes a launch blocker that the batch evidence contract must own completely.</span></span></label>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
   <p><b>Decision, 2026-09-25, operator: A.</b> Shadow measurement compares mapped replay with member merges before fixing the assembly shape.</p>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decision that testing strategy "fast" is the default (20./22.11., AGT-3965): the batch gate runs only in the "strict" strategy, so batch member assembly is no longer on the main path.</p>
 </div>
 
 <div class="decision" data-decision-id="flaky-policy" data-decision-kind="single" data-decision-label="Flaky test policy" data-decision-status="decided" data-selected-option-id="quarantine">
@@ -430,6 +433,7 @@
   <p><b>Decision, 2026-09-25:</b> Adopt A. A fenced coding generation records its captured session and usage on the task. The next integration-recovery generation receives a compact base-SHA, conflict-path, steer and verification delta. Resume is single-use and requires matching task, provider, clean-context identity, repository, worktree and delivery-branch lineage. Mismatch, stale or missing session, semantic conflict and failed deterministic gate produce a typed, policy-qualified fresh-run decision. A resumed round is limited to 1,211,213 observed tokens and 300 seconds. The 17.6 to 19.8 quota-point saving remains an estimate pending live pilot evidence; it is not additive with B.</p>
   <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
   <p><b>Decision, 2026-09-25, operator: A.</b> Resume is bounded by lineage checks, a compact delta and token cap, with a typed fresh-run fallback.</p>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> in part by the Owner decision that every merge conflict is an orchestration error and overlapping cards are chained (20.11., AGT-3990, AGT-3999): mechanical rebase rounds are a fallback, not a routine path; AGT-4476 found 16 of 16 automatic conflict rounds ending in the fallback.</p>
   <p><b>Task Server completion and claim contract:</b> A resumed mechanical fallback is a typed completion that returns the task to Ready and records the reason on the fenced session entry. Both direct claims and accepted host permits qualify a pending delta before runner admission. The next claim after a fallback reads that reason and selects a policy-qualified fresh route.</p>
 </div>
 

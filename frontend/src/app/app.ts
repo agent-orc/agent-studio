@@ -27,7 +27,7 @@ import {
   BoardDragStateService,
   BoardMutationsService,
   CreateTaskFormService,
-  DeliverySectionComponent, BoardGroupSwitcherComponent, DELIVERY_GROUP_ID,
+  BoardGroupSwitcherComponent, DELIVERY_GROUP_ID,
   buildFocusLanes,
   buildLaneGroups,
   buildProjectTokenChip,
@@ -38,7 +38,7 @@ import {
   projectAutoInfo,
   projectRunnerIndicator,
 } from './features/board';
-import { CreateTaskDialogComponent, FiltersDropdownComponent, ProjectTabsComponent, DossierGroupBoardComponent, KanbanFilterSidesheetComponent } from './features/board/lazy';
+import { CreateTaskDialogComponent, FiltersDropdownComponent, ProjectTabsComponent, DossierGroupBoardComponent, KanbanFilterSidesheetComponent, DeliverySectionComponent } from './features/board/lazy';
 import { projectRunnerMode } from './features/studio-shell/studio-shell.auto-pickup';
 import {
   TaskDetailComponent,
@@ -628,7 +628,7 @@ export class App implements OnInit, OnDestroy {
     this.mobileLaneChoice.set(id);
   }
   readonly deliveryGroupId = DELIVERY_GROUP_ID;
-  private readonly deliverySection = viewChild(DeliverySectionComponent);
+  private readonly deliverySection = viewChild<DeliverySectionComponent>('deliverySection');
   readonly visibleDeliveryGroup = computed(() => {
     const section = this.deliverySection();
     return section?.visible() ? section.group() : null;
@@ -859,10 +859,17 @@ export class App implements OnInit, OnDestroy {
     });
     effect(() => {
       if (this.projectHubUrls.appliedRevision() === 0) return;
-      // A Hub resolution may release its route gate. A task URL still owns
-      // that gate until its detail has opened the matching task tab.
-      if (parseStudioRoute(window.location.hash)?.kind !== 'hub') return;
+      // Project Hub resolves the stable-ID Document routes as well as hub pages.
+      const route = parseStudioRoute(window.location.hash);
+      if (route?.kind !== 'hub' && route?.kind !== 'workbench' && route?.kind !== 'workbenches') return;
       untracked(() => this.studioRouteReady.set(true));
+    });
+
+    effect(() => {
+      if (!this.projectLookup.loaded() || this.studioRouteReady()) return;
+      if (parseStudioRoute(window.location.hash)?.kind === 'graph') {
+        untracked(() => this.syncStudioRouteFromHash());
+      }
     });
 
     // Cycle 10a: refresh the kanban after a successful create — the
@@ -927,6 +934,7 @@ export class App implements OnInit, OnDestroy {
         case 'feed':
           project = null;
           break;
+        case 'graph':
         case 'workbenches':
         case 'workbench':
         case 'hub':
@@ -1055,7 +1063,9 @@ export class App implements OnInit, OnDestroy {
         const selected = this.selectedJob();
         if (selected) publicTaskReference = selected.info.key?.trim() || selected.info.displayKey?.trim() || selected.info.id;
       }
-      const route = studioRouteForTab(tab, publicTaskReference);
+      const graphProjectId = tab.kind === 'graph' && tab.projectName
+        ? this.projectLookup.getProjectDisplay(tab.projectName).id : null;
+      const route = studioRouteForTab(tab, publicTaskReference, graphProjectId);
       if (!route) return;
       const detailTab = this.routeDetailTab() ?? 'overview';
       const selected = this.selectedJob();
@@ -1378,6 +1388,11 @@ export class App implements OnInit, OnDestroy {
       ? null : selected;
   });
 
+  readonly studioProjectedContentHidden = computed(() => {
+    const kind = this.studioTabState.activeTab()?.kind;
+    return kind === 'structure' || kind === 'magazine' || kind === 'team' || kind === 'graph';
+  });
+
   readonly studioTabActionsPager = computed<StudioTabPager>(() => ({
     position: this.slimPagerPosition(),
     total: this.slimPagerTotal(),
@@ -1388,7 +1403,7 @@ export class App implements OnInit, OnDestroy {
     const primary = this.studioTriagePrimary();
     const label = this.studioPrimaryLabel();
     return {
-      hasActions: this.studioTriageHasActions(),
+      hasActions: !!this.selectedJob()?.info.projectName || this.studioTriageHasActions(),
       primaryId: primary?.id ?? null,
       primaryLabel: label,
       primaryTooltip: this.studioPrimaryDecisionRefusal()
@@ -1430,6 +1445,7 @@ export class App implements OnInit, OnDestroy {
       disabled: blocked,
       ...(info ? triageDecisionRowState(info, b) : {}),
     }));
+    if (info?.projectName) items.push({ kind: 'row', id: 'show-in-graph', label: 'Show in graph' });
     if (this.studioCommitActionsAvailable()) {
       if (items.length > 0) items.push({ kind: 'separator' });
       items.push(
@@ -1463,6 +1479,12 @@ export class App implements OnInit, OnDestroy {
   }
 
   onStudioTriageMenuItemClick(ev: MenuItemClickEvent): void {
+    if (ev.id === 'show-in-graph') {
+      const info = this.selectedJob()?.info;
+      if (info?.projectName) this.studioTabState.open({ kind: 'graph', projectName: info.projectName,
+        options: { focus: `card:${info.key ?? info.id}` } });
+      return;
+    }
     if (ev.id === 'generate-commit-message') {
       this.jobDetailRef?.generateCommitMessage();
       return;
@@ -1959,10 +1981,13 @@ export class App implements OnInit, OnDestroy {
       return true;
     }
 
-    const projectName = 'projectSlug' in route && route.projectSlug
-      ? this.watchPaths().find(entry => studioProjectSlug(entry.name) === route.projectSlug)?.name ?? null : null;
-    if ('projectSlug' in route && route.projectSlug && !projectName) {
-      if (this.watchPathsLoaded()) {
+    const handle = 'projectSlug' in route ? route.projectSlug : null;
+    const registryProject = handle
+      ? this.projectLookup.allProjects().find(project => project.id.toLowerCase() === handle.toLowerCase()) : null;
+    const projectName = registryProject?.displayName
+      ?? this.watchPaths().find(entry => studioProjectSlug(entry.name) === handle)?.name ?? null;
+    if (handle && !projectName) {
+      if (this.watchPathsLoaded() && (route.kind !== 'graph' || this.projectLookup.loaded())) {
         this.studioTabState.activateAllProjectsBoard();
         this.notifications.info('This project is unavailable or archived. Restore an archived project in Workspace Settings.',
           'Project unavailable');
@@ -1994,6 +2019,14 @@ export class App implements OnInit, OnDestroy {
         const tab = this.studioTabState.activeTab();
         const canonical = tab && tab.kind !== 'hub' ? studioRouteForTab(tab, null) : null;
         replaceStudioRoute(canonical ?? '/board');
+        break;
+      }
+      case 'graph': {
+        const tab = { kind: 'graph' as const, projectName, options: route.options };
+        const id = projectName ? this.projectLookup.getProjectDisplay(projectName).id : null;
+        const canonical = studioRouteForTab(tab, null, id);
+        if (id && canonical) replaceStudioRoute(canonical);
+        this.studioTabState.open(tab);
         break;
       }
       case 'workbench':
@@ -2167,7 +2200,11 @@ export class App implements OnInit, OnDestroy {
   onOpenProjectSettingsFromUsage(name: string): void {
     if (!name) return;
     this.workspaceOverlays.close();
-    this.openProjectShell(name, 'settings');
+    if (this.featureFlags.vsCodeLayout()) {
+      this.studioTabState.open({ kind: 'hub', projectName: name, section: 'settings' });
+    } else {
+      this.openProjectShell(name, 'settings');
+    }
   }
 
   /**
@@ -2176,10 +2213,13 @@ export class App implements OnInit, OnDestroy {
    * shell keeps `selectedJob` + the URL query the single owner of detail
    * navigation rather than letting a leaf component drive it.
    */
-  onOpenTaskFromSession(ref: { jobId: string; watchPath: string }): void {
+  onOpenTaskFromSession(ref: { jobId: string; watchPath: string; projectId?: string }): void {
     this.workspaceOverlays.close();
-    if (!ref?.jobId || !ref?.watchPath) return;
-    this.jobService.getDetail(ref.jobId, ref.watchPath).subscribe({
+    if (!ref?.jobId || !(ref.watchPath || ref.projectId)) return;
+    const detail = ref.projectId
+      ? this.jobService.getDetailByProject(ref.jobId, ref.projectId)
+      : this.jobService.getDetail(ref.jobId, ref.watchPath);
+    detail.subscribe({
       next: (detail) => this.jobSelection.selectResolvedDetail(detail, 'push'),
       error: () => {
         /* keep the user where they were */

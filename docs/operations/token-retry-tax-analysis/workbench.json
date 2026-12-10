@@ -4,9 +4,11 @@
   "title": "Token and retry tax, 11 to 12 August 2026",
   "summary": "Decision dossier reconciling the observed 68 to 95 percent GPT weekly-quota rise against Codex token events, coding rounds, deterministic reviews, infrastructure incidents, API-equivalent cost, and concrete savings controls. [Curation 2026-08-17: stays decision-pending; no operator decision is recorded yet. The descriptor carried the source card key AGT-2652 in its key field instead of a document reference key, which made this Dossier render as \u0022Descriptor needs repair\u0022; the key is corrected to a document reference key and the required implementationTasks array is restored. The correction landed as AGT-W44, not AGT-W40: AGT-W40 is already held by the decision-briefing dossier, so reusing it would have produced a duplicate document key.]",
   "entrypoint": "index.html",
-  "status": "documented",
+  "status": "archived",
+  "kind": "research",
+  "state": "outdated",
   "phase": "decision-ready",
-  "updatedAt": "2026-09-14T18:43:49Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-2652"
   ],
@@ -25,9 +27,9 @@
     "supersededBy": [
       "AGT-W57"
     ],
-    "reviewedAt": "2026-09-25T12:39:43Z",
-    "reviewedBy": "Operator",
-    "note": "Operator review: AGT-W44 is consolidated into AGT-W57 Delivery chain Dossier; section 7 maps its durable knowledge. No archive artefact is needed."
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Archived on 6 December 2026 (AGT-4757). Operator review of 25 September 2026 consolidated it into AGT-W57; per-call cost evidence now comes from the model call ledger (AGT-W3474)."
   },
   "reviewHistory": [
     {
@@ -57,6 +59,21 @@
       "reviewedAt": "2026-09-25T12:39:43Z",
       "reviewedBy": "Operator",
       "note": "Operator review: AGT-W44 is consolidated into AGT-W57 Delivery chain Dossier; section 7 maps its durable knowledge. No archive artefact is needed."
+    },
+    {
+      "verdict": "superseded",
+      "supersededBy": [
+        "AGT-W57"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Archived on 6 December 2026 (AGT-4757). Operator review of 25 September 2026 consolidated it into AGT-W57; per-call cost evidence now comes from the model call ledger (AGT-W3474)."
     }
-  ]
+  ],
+  "statusReason": "Dated report on 11 to 12 August 2026, already consolidated into the Delivery chain Dossier AGT-W57 (2026-12-06, AGT-4757)",
+  "tags": [
+    "token-economy",
+    "evidence"
+  ],
+  "taggingStatus": "tagged"
 }

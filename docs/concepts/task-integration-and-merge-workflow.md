@@ -215,6 +215,63 @@ elapsed time, attempt count and one-minute host load average. **Retry
 integration** on the parked delivery posts to `POST /api/tasks/{id}/integration/retry`
 and reuses the same delivery SHA and passed review.
 
+### Rebase attribution failures (AGT-4802)
+
+A mechanical rebase or net-change replay gives the delivery new commit SHAs.
+Before anything is pushed, Studio records each replacement in the card's
+`task.json` `commits[]` chain. If that write is refused, the integration branch
+is rolled back with failure code `rebase-attribution-failed`.
+
+- **Cause.** Every refused write logs `rebase-attribution-refused` with job,
+  run attempt, result SHA, attempt count, the refusal
+  (`commit-state-write-failed`, `commit-chain-unreadable`,
+  `no-chain-commit-replaced`, `empty-chain-without-reviewed-delivery`,
+  `no-replacements`, `task-folder-missing`), the store that refused it
+  (`task.json commits[]`, `review-subject.json`, `task folder`, `rebase
+  replacement map`) and the exception type and message. The failure reason
+  repeats the same cause, for example `Mechanical rebase attribution could not
+  be persisted after 3 attempt(s) (commit-state-write-failed in task.json
+  commits[]: IOException: ...); develop was rolled back and nothing was pushed.`
+- **Bounded retry.** Only an I/O or access error from the store is retried. The
+  write runs up to three times, with 100 ms and 400 ms waits. Each try re-reads
+  the chain under the task-file lock, and a repeated mapping is idempotent. A
+  refusal the chain itself decides fails on the first try.
+- **Operator retry.** When the rollback succeeded, the failure is
+  `replayAvailable`, is classed as infrastructure, and reads as `pending` with
+  detail `rebase attribution: <reason>`, not as a conflict. The card parks with
+  `[rebase-attribution-failed] <reason>. Use Retry integration to replay the
+  reviewed delivery.` No follow-up intervention card is created. **Retry
+  integration** (`POST /api/tasks/{id}/integration/retry`) accepts this park.
+  That includes parks written before AGT-4802, whose transition detail carries
+  the code. The replay reuses the same delivery SHA and passed review. Its
+  timeline receipt names the code and the cause. The automatic gate-environment
+  ladder never replays it.
+- **Failed rollback.** If the rollback failed, the reason ends with `manual
+  repair is required`, and Retry integration refuses with
+  `not-a-gate-environment-failure`.
+
+### Runtime catalog wait (AGT-4940)
+
+When publication reports `runtime-compatibility-unavailable` or
+`runtime-compatibility-changed`, Studio rolls back the unpublished merge and
+keeps the reviewed delivery in the integration queue. Integration status is
+`pending` with `failure.code: runtime-catalog-waiting`, the catalog reason,
+and `failure.replayAvailable: true`. The lane checks the catalog for the
+running readers on its planning tick. When it resolves, the lane replays the
+same delivery and checks compatibility again at publication. After six hours
+of unresolved evidence, the card enters Escalated once
+(`runtime-catalog-timeout`) and waits for the operator.
+
+**Retry integration** (`POST /api/tasks/{id}/integration/retry`) accepts the
+current catalog wait, its timeout, and older publication failures with either
+catalog status. It reuses the current delivery SHA and the recorded admission
+for that review. It joins any queued replay of that delivery. The response is
+HTTP `200` with the usual delivery SHA, integration branch, `rung: 0`, and
+`reviewReused: true`. It returns `status: integrated` after publication,
+`status: failed` if the replay ends without publication, or `status: queued`
+with `replayState: queued` if the replay is still pending when the request
+returns. Current-review and in-flight acceptance checks still apply.
+
 ### Gate environment retry (AGT-2824)
 
 On 15.09.2026 three cards passed Remote Review and then lost their merge gate to
@@ -230,7 +287,7 @@ The one contention allowance and slow-test evidence are documented in
 [build/test gate recovery](../operations/testing/build-test-gate-flaky-rerun.md#budget-overruns-and-contention-agt-2872).
 
 `GateEnvironmentRetryService`
-(`backend/Features/Pipeline/GateEnvironmentRetry/`) closes that gap.
+(`backend/Features/Gates/GateEnvironmentRetry/`) closes that gap.
 
 - **Eligibility.** `GateEnvironmentRetryPolicy` is a pure matrix. A card
   qualifies when it sits in `4-auto-review`, `5-human-review`, or `5e-escalated`, expects a code
@@ -242,7 +299,12 @@ The one contention allowance and slow-test evidence are documented in
   `ProductFailure` overturned is not a green light. Any other failure code
   belongs to its existing owner: `merge-conflict` to rebase recovery,
   `build-gate-failed` to the operator, `integration-push-blocked` to the push
-  backstop.
+  backstop. Engine dispositions `AcceptAndIntegrate` and `DegradeWithFollowUp`
+  can reuse the matching settlement from the task sidecar or accepted review
+  journal. A degraded delivery also needs its linked follow-up receipt. When an
+  admitted decision has no recoverable settlement, the endpoint returns HTTP
+  `409` with code `review-admission-settlement-unavailable`. Restore the matching
+  settlement from task evidence and submit the same retry for the same card.
 - **Ladder.** Rungs of 5, 15, and 45 minutes. The first rung measures from the
   recorded gate failure, every later rung from the replay that produced the
   current completed failure (or its retry receipt if later). An unfinished review
@@ -261,14 +323,19 @@ The one contention allowance and slow-test evidence are documented in
   durable merge step, so the integration chip, its tooltip, and the Evidence tab
   all name the environment failure the ladder gave up on, together with the
   original gate reason. An `integration_gate_environment_parked` receipt makes
-  the write idempotent across sweeps.
+  the write idempotent across sweeps. After the repair card reaches Completed,
+  either retry path can take a newly affected delivery into custody and reserve
+  one verification replay for it. Its verified pass clears quarantine. A
+  separate delivery's executed pre-develop gate pass also clears quarantine
+  when it ran on the quarantined host after repair completion. This proof works
+  without a waiting delivery and excludes cache hits, shard relocations, and
+  receipts without a recorded host.
 - **Operator action.** `POST /api/tasks/{id}/integration/retry` and the
   **Retry integration** button next to the card's integration badge run the same
   replay with the same semantics: same delivery SHA, reused passed review, no new
-  review round. It ignores the remaining backoff, because an operator asking for
-  it is the signal that the gate host was repaired, and it restarts the bounded
-  ladder, so a parked card recovers its automatic budget instead of parking again
-  on its next fault. An operator replay is not a rung and reports `rung: 0`.
+  review round. It ignores the remaining backoff and restarts the delivery's
+  bounded ladder subject to the host's quarantine and replay budget. An operator
+  replay is outside the automatic ladder and reports `rung: 0`.
   It overrides the ladder's *timing* only: eligibility is decided by the same
   `GateEnvironmentRetryPolicy` evaluation the sweep runs, so a card the policy
   ignores is refused with `409` carrying the policy's reason slug in `code`

@@ -22,11 +22,11 @@ changes it only after an operator approves the exact proposal.
 
 | Concern | Owner |
 |---|---|
-| Product-default areas, facet lists, id grammar, stability rules | `backend/Features/Areas/AreaTaxonomy.cs` (pure) |
-| Glossary page format (render and parse) | `backend/Features/Areas/AreaGlossaryDocument.cs` (pure) |
-| Area / tag filter semantics | `backend/Features/Areas/TagFilter.cs` (pure) |
-| Per-project areas registry and the closed tag list | `backend/Features/Areas/AreaRegistryService.cs` |
-| Glossary page read and write | `backend/Features/Areas/AreaGlossaryService.cs` |
+| Product-default areas, facet lists, id grammar, stability rules | `backend/Features/Tags/AreaTaxonomy.cs` (pure) |
+| Glossary page format (render and parse) | `backend/Features/Tags/AreaGlossaryDocument.cs` (pure) |
+| Area / tag filter semantics | `backend/Features/Tags/TagFilter.cs` (pure) |
+| Per-project areas registry and the closed tag list | `backend/Features/Tags/AreaRegistryService.cs` |
+| Glossary page read and write | `backend/Features/Tags/AreaGlossaryService.cs` |
 | Workspace tag registry (`tags.json`) | `backend/Features/Tags/TagRegistryService.cs` |
 | Dossier `tags[]` write boundary | `backend/Features/Docs/WorkbenchTagService.cs` |
 | Periodic usage review and durable per-project reports | `backend/Features/Tags/Maintenance/TagMaintenanceService.cs` |
@@ -92,6 +92,11 @@ write and its path-scoped commit share one gate. `docs/areas` is registered as
 a producer write-target in `backend/Features/Docs/WikiProducerTargets.cs`, so
 the write path lives in one place and the wiki-path guard covers it.
 
+The same folder holds the area's Guide, `docs/areas/<area-id>/guide.md`
+(Owner decision E18, AGT-4789): what the product does today in the area,
+written by hand and owned by the area persona named in
+`docs/app/wiki-page-rules.json`. See [area guides](../../areas/README.md).
+
 ## Where tags live
 
 | Subject | Storage |
@@ -112,6 +117,44 @@ included in the report item. No proposal status is written to a subject file.
 Readers treat missing and unrecognized values as no status marker; they do
 not infer successful tagging from an unknown value. Archived items are not
 classified.
+
+### Dossiers
+
+A Dossier is classified from its title and from text built by
+`TagMaintenancePolicy.DossierText`: the recorded decision, the descriptor
+`summary`, and the readable text of the entry page, without `<head>`, styles,
+scripts, inline SVG, templates and comments. The classifier reads a 4,000
+character excerpt, and every Dossier page opens with an inline stylesheet
+longer than that. Until AGT-4763 the excerpt held only CSS, so a Dossier
+classification stayed below the confidence threshold and remained a proposal
+in auto-tag state. That proposal was invisible on the Dossier list. Changing
+the input changes the item's input digest. The creation worker therefore
+classifies these stuck proposals again on its next scan.
+
+A Dossier counts as untagged when its descriptor has no tags or carries any id
+outside the project's effective vocabulary. Agents often write free words into
+`workbench.json`. The Dossier tag boundary refuses those ids, so an accepted
+classification replaces them. Cards and wiki articles still count as untagged
+only with an empty tag list.
+
+New Dossiers reach the step through the creation worker's inventory scan.
+Every 2 minutes, and when card or wiki page creation wakes it, it compares the Dossier
+inventory of the project checkout with the inventory it recorded. It does not
+depend on the creation path, so a Dossier written by an agent run, by hand, or
+by `studio-op doc new` (AGT-4761) is classified once it is in the checkout.
+Above the confidence threshold the tags and `taggingStatus: tagged` are written
+through `WorkbenchTagService`. Below the threshold the result stays a proposal,
+as AGT-W55 decided.
+
+Dossiers that existed when the worker first ran are baselined and are not
+classified automatically. AGT-4763 backfilled all 112 Agent Studio Dossiers,
+archived ones included, on 7 December 2026. Each Dossier got one area and up
+to three facets, checked against its page. Seven Dossiers have no area yet.
+Five of them cover security and operator access and wait for the Owner
+question "Add an area security-and-access?" in
+`docs/operations/dossier-cleanup-2026-12/index.html`. `security` resolves to a
+product area, so it is not used as a facet on those Dossiers in the meantime.
+No area fits the North star and Luhmann Dossiers.
 
 Normal backfills skip any item already recorded in the project's auto-tag
 state, including a tag-empty `tags-proposed` item. Repeating a dry run or

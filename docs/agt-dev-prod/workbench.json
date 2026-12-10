@@ -1,0 +1,167 @@
+{
+  "schemaVersion": 1,
+  "id": "agt-dev-prod",
+  "title": "AGT-DEV can qualify releases while AGT-PROD keeps serving projects",
+  "summary": "Keep Agent Studio\u0027s own cards on AGT-PROD and qualify each promotion candidate on an isolated AGT-DEV. The proposal covers host capacity, representative workload, reader retention, immutable delivery, promotion, rollback and identity boundaries.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "updatedAt": "2026-12-09T09:34:04Z",
+  "pattern": "concept",
+  "sourceTaskKeys": [
+    "AGT-4893"
+  ],
+  "implementationTasks": [
+    {
+      "id": "reader-retention",
+      "title": "Retain runtime artifacts for all live readers",
+      "summary": "Make the deploy catalog retain releases still needed by registered roles, unresolved work and eligible rollback. The fixed generation count can evict a reader still in use, as the operator reported on 7 December. Keep this platform repair independent of DEV provisioning. The rollout slice will use the resulting reader evidence.",
+      "promptMarkdown": "## Goal\n\nMake runtime compatibility retention follow live reader and rollback evidence during both standard and overlapping deploys.\n\n## Why\n\nAGT-4893 records the 7 December catalog eviction during Deploy 77. The current networked writer keeps the current and previous deploy generations, while StudioRuntimeReaders can still report unresolved workers from older releases.\n\n## Do\n\n1. Apply the options recorded for AGT-4893 at docs/agt-dev-prod/index.html, using its recommendations where the Owner has not selected an alternative. Record the options implemented and follow the repository\u0027s verification and delivery rules.\n2. Update deploy/networked/remote_host.py and the runtime catalog path in deploy/networked/deploy.py. Inventory registered readers, unresolved coding, review and gate readers where applicable, the running API and any configured Task Server and SSH gate releases. Use StudioRuntimeReaders and the runtime-assets reader-cohort API contract. Bind retention decisions to the installation and exact identities.\n3. Add candidate records and verified archives before candidate claims open. Keep records needed for live work, intended rollback and uncertain cohorts. Reconcile from observed slot receipts during overlapping rollouts. Coordinate catalog writes and garbage collection, verify that the referenced bytes resolve, and prune only after checked retirement. An unavailable cohort or unresolved archive blocks affected admission or publication without deleting the last known records.\n4. Deploy the compatible retention change on the existing installation through the approved platform path and record observed rollout and publication receipts before enabling faster rollouts.\n\n## Not in this card\n\nLeave worker packaging to the card to be created titled Roll KORI workers from pinned agent-host archives. Leave project-data fields to separate cards after all their consumer hosts are running the compatible platform.\n\n## Acceptance\n\n- A regression exercises overlapping releases across at least three deploy generations with an older unresolved worker. Compatible runtime publication stays green, a missing or unknown reader holds, and retirement allows safe cleanup.\n- A catalog write retry preserves referenced artifacts. A standard and a mixed-version rehearsal journal name the observed readers and the retained rollback artifact.",
+      "dependsOn": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Retain runtime artifacts for all live readers",
+        "criteria": [
+          "A regression exercises overlapping releases across at least three deploy generations with an older unresolved worker. Compatible runtime publication stays green, a missing or unknown reader holds, and retirement allows safe cleanup.",
+          "A catalog write retry preserves referenced artifacts. A standard and a mixed-version rehearsal journal name the observed readers and the retained rollback artifact."
+        ]
+      }
+    },
+    {
+      "id": "identity-boundaries",
+      "title": "Scope identities and quota to each installation",
+      "summary": "Provision environment-bound source, deploy, host and operator identities. Separate credential custody limits a DEV incident to DEV repositories and workloads. Establish model caps before enabling billable DEV routes. The isolated installation will consume these identities.",
+      "promptMarkdown": "## Goal\n\nEstablish distinct GitHub, deployment, enrollment, operator and provider credential boundaries for AGT-DEV and AGT-PROD.\n\n## Why\n\nAGT-4893 records one fleet for about 19 projects as of 9 December 2026. The GitHub App runbook documents repository and role scopes, and studio-op already supports explicit origin-bound profiles.\n\n## Do\n\n1. Apply the options recorded for AGT-4893 at docs/agt-dev-prod/index.html, using its recommendations where the Owner has not selected an alternative. Record the options implemented and follow the repository\u0027s verification and delivery rules.\n2. Use docs/operations/setup/github-app.md and the networked host enrollment path to prepare separate Apps, key custody and origin callbacks. Restrict DEV publication to rehearsal repositories. Give review roles read access. Give deploy and registry identities separate environment bindings and read only artifact pulls where appropriate.\n3. Prepare explicit studio-op configuration and owner-only token files per HTTPS origin, with separate client IDs and no ambient token overrides. Document one watcher per home and verify auth status against each intended origin.\n4. Reserve independent provider accounts and capped spend and concurrency for DEV live probes. If D7 selects a shared account, enforce one cross-installation ceiling with a PROD reserve and suspend DEV billable calls when usage is unavailable or reserve is threatened. Keep provider CLI homes and meter labels separate.\n\n## Not in this card\n\nLeave actual runner and service placement to the card to be created titled Provision the isolated DEV installation. Leave promotion permissions and workflow to the card to be created titled Gate PROD promotion and rehearse rollback.\n\n## Acceptance\n\n- A dry-run authorization matrix proves DEV identities cannot write a PROD repository, claim PROD work or switch PROD. Two redacted auth status records show distinct origins and identities.\n- Provider quota tests prove DEV admission stops at its cap and PROD capacity remains reserved under the selected account option.",
+      "dependsOn": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Scope identities and quota to each installation",
+        "criteria": [
+          "A dry-run authorization matrix proves DEV identities cannot write a PROD repository, claim PROD work or switch PROD. Two redacted auth status records show distinct origins and identities.",
+          "Provider quota tests prove DEV admission stops at its cap and PROD capacity remains reserved under the selected account option."
+        ]
+      }
+    },
+    {
+      "id": "dev-installation",
+      "title": "Provision the isolated DEV installation",
+      "summary": "Bring up a small always-on DEV installation and reserve its work capacity. The 9 December CPU sample makes agent-runner-01 unsuitable for additional DEV services. Keep the existing installation and board authoritative. The next slices exercise the new DEV origin and roles.",
+      "promptMarkdown": "## Goal\n\nProvision an isolated, measured DEV control plane and separately enrolled execution capacity.\n\n## Why\n\nAGT-4893 records load 15 to 21 on the 12-core agent-runner-01 on 9 December 2026. AGT-4731 records the k3s execution-platform decision and assigns the memucho node to production hosting.\n\n## Do\n\n1. Apply the options recorded for AGT-4893 at docs/agt-dev-prod/index.html, using its recommendations where the Owner has not selected an alternative. Record the options implemented and follow the repository\u0027s verification and delivery rules.\n2. Use deploy/networked/manifest.example.json and docs/operations/setup/networked-deploy.md to create a private DEV manifest and journal path. Use a qualified independently managed k3s node or a temporary Compose node with a documented qualification path. Keep DEV state, backups, runner work roots, registry access, edge and scheduler identity isolated.\n3. Start with a capped eight-core, 16 GiB pilot and one coding and one review slot. Reserve at least two cores for review and account for gate/build load and overlapping generations. If sharing physical capacity temporarily, document the PROD and hosting reserve and prove caps under contention. Confirm whether the incoming server is the documented memucho node.\n4. Enroll the DEV roles and verify authorization, availability and a baseline under representative load. Keep notebooks limited to previews and best-effort fixture work.\n\n## Not in this card\n\nLeave test project data to the card to be created titled Seed DEV rehearsal projects. Leave the existing production hosting migration in the execution-platform workstream.\n\n## Acceptance\n\n- A topology inventory and independent DEV endpoint show distinct state and enrollments. A refusal test shows DEV roles cannot claim PROD work.\n- Resource recordings under load show the DEV cap and protected host reserves. A forced DEV outage leaves PROD admission and hosting operating within the agreed baseline.",
+      "dependsOn": [
+        "reader-retention",
+        "identity-boundaries"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Provision the isolated DEV installation",
+        "criteria": [
+          "A topology inventory and independent DEV endpoint show distinct state and enrollments. A refusal test shows DEV roles cannot claim PROD work.",
+          "Resource recordings under load show the DEV cap and protected host reserves. A forced DEV outage leaves PROD admission and hosting operating within the agreed baseline."
+        ]
+      }
+    },
+    {
+      "id": "worker-rollout",
+      "title": "Roll KORI workers from pinned agent-host archives",
+      "summary": "Separate the KORI role base from the agent-host release payload and prove a rolling activation. This removes the per-wave worker image build and avoids waiting for every role to become idle at once. Limit the initial rollout to DEV with retained releases and a budgeted compatibility window. DEV delivery automation will consume its receipts.",
+      "promptMarkdown": "## Goal\n\nStage a verified per-release agent-host archive on a pinned KORI worker base and roll DEV roles without dropping work.\n\n## Why\n\nAGT-4893 reports 1 to 7 hours of subsequent KORI recreation and cites a missing catalog generation on 7 December. The networked deploy already stages coding archives and has an opt-in overlapping worker contract.\n\n## Do\n\n1. Apply the options recorded for AGT-4893 at docs/agt-dev-prod/index.html, using its recommendations where the Owner has not selected an alternative. Record the options implemented and follow the repository\u0027s verification and delivery rules.\n2. Adapt the review packaging and staging paths in deploy/networked/host_adapter.py and deploy/networked/remote_host.py, reusing checked agent-host archives and the workerRollout protocol. Keep pinned provider tooling on the qualified base. Record base and archive digests and release identities before and after the role switch.\n3. Start an isolated spare slot with admission closed. Check exact release and role acknowledgments, open the candidate, then close old claims and let old leases settle. Under the hard cap, fall back to one bounded role drain when overlap cannot fit. Keep the previous archive, base and catalog entries available for rollback.\n4. Produce per-role preparation, eligibility, first admission and old-reader retirement receipts. Verify the gate artifact, mixed-release runtime publication, capacity refusal, partial rollout recovery and worker rollback in DEV.\n\n## Not in this card\n\nLeave automatic triggers to the card to be created titled Deploy exact green waves continuously to DEV. Leave PROD activation to the card to be created titled Cut over to the DEV-to-PROD release path.\n\n## Acceptance\n\n- A busy DEV review settles once under its original lease during rollout while a new slot starts eligible work. A compatible push and a deliberately refused push are distinguishable in evidence.\n- A warm rollout delivers the exact pinned worker artifact without a fresh base image build. A saturated host preserves active work and reports pending convergence or a bounded deadline failure.",
+      "dependsOn": [
+        "dev-installation"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Roll KORI workers from pinned agent-host archives",
+        "criteria": [
+          "A busy DEV review settles once under its original lease during rollout while a new slot starts eligible work. A compatible push and a deliberately refused push are distinguishable in evidence.",
+          "A warm rollout delivers the exact pinned worker artifact without a fresh base image build. A saturated host preserves active work and reports pending convergence or a bounded deadline failure."
+        ]
+      }
+    },
+    {
+      "id": "soak-platform",
+      "title": "Add repeatable soak and recovery probes",
+      "summary": "Provide the probes and evidence shape for a DEV release qualification. Long-lived work, runtime publication and restore tests catch failures that an API startup alone cannot exercise. Keep the PROD copy rehearsal disposable and isolated. The fixture slice supplies the DEV projects that the probes will run on.",
+      "promptMarkdown": "## Goal\n\nRecord exact-release workload, compatibility and recovery evidence for promotion from DEV.\n\n## Why\n\nThe 7 December incident and the Deploy 77 timing in AGT-4893 show the cost of a deploy that appears healthy before runtime publication succeeds. The existing preflight runs a candidate API with disposable writes and loopback-only networking.\n\n## Do\n\n1. Apply the options recorded for AGT-4893 at docs/agt-dev-prod/index.html, using its recommendations where the Owner has not selected an alternative. Record the options implemented and follow the repository\u0027s verification and delivery rules.\n2. Extend the release rehearsal and deploy journal mechanisms in deploy/networked/deploy_proof.py and the deploy record contract. Bind probes to the exact candidate manifest and environment and report reader identities, health, error deltas, claim, renew, settle and runtime publication receipts. Use equivalent workload baselines for ready, error, queue and saturation signals.\n3. Exercise the offline PROD-shaped startup preflight separately from DEV. Add a DEV test path for restart and old-format reads, same-schema rollback and verified restore after schema advances, without exporting production secrets or active work. Include an active review and gate across a switch and real but capped model canaries. Run deterministic stress without billable calls.\n4. Ship any required reader or fixture harness changes as platform code. Record observed compatible platform releases on every affected fixture consumer before the project-data slice adds or enables any new field.\n\n## Not in this card\n\nLeave project files to the card to be created titled Seed DEV rehearsal projects. Leave PROD scheduling and approval to the card to be created titled Gate PROD promotion and rehearse rollback.\n\n## Acceptance\n\n- A rehearsal evidence bundle reports the selected release and expected failures for a lost sample, unknown reader, dropped lease and blocked downgrade.\n- Preflight verifies the exact digest on disposable data with external networking blocked, and DEV restore proof includes old-format results.",
+      "dependsOn": [
+        "worker-rollout"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Add repeatable soak and recovery probes",
+        "criteria": [
+          "A rehearsal evidence bundle reports the selected release and expected failures for a lost sample, unknown reader, dropped lease and blocked downgrade.",
+          "Preflight verifies the exact digest on disposable data with external networking blocked, and DEV restore proof includes old-format results."
+        ]
+      }
+    },
+    {
+      "id": "dev-fixtures",
+      "title": "Seed DEV rehearsal projects",
+      "summary": "Create DEV-owned fixture projects that cover fast work, long review, archived state and runtime publication. Representative data exercises more of the release than a startup check alone. Keep production credentials and leases out of the DEV stores. The continuous delivery slice will use the fixtures as release workload.",
+      "promptMarkdown": "## Goal\n\nProvision deterministic project data for the required DEV soak probes.\n\n## Why\n\nAGT-4893 asks that DEV exercise the conditions that exposed the 7 December runtime catalog failure. This slice uses the rehearsal harness and verified compatible readers from the preceding platform slice.\n\n## Do\n\n1. Apply the options recorded for AGT-4893 at docs/agt-dev-prod/index.html, using its recommendations where the Owner has not selected an alternative. Record the options implemented and follow the repository\u0027s verification and delivery rules.\n2. Create DEV-owned sample repositories and tasks through the supported project and task interfaces. Include small end-to-end work, a long review and gate, archived and old-format data, and a real sandbox runtime-asset publication. Keep the environment resettable with documented seed and cleanup.\n3. If a project-data field is needed, add it only after recorded release identities show the reading platform is live on every affected host. Keep PROD schema and project data outside this DEV fixture change. Any reviewed shape export must remove secrets, private content, identifiers, destinations and runnable leases before import.\n4. Run the exact release workload with synthetic stress and capped provider canaries. Prove destination controls allow only the DEV repositories, callbacks and stores named in the fixture inventory.\n\n## Not in this card\n\nLeave live PROD project changes to separately scoped cards after those readers are deployed. Leave trigger wiring to the card to be created titled Deploy exact green waves continuously to DEV.\n\n## Acceptance\n\n- A published DEV reset-and-run command or runbook produces the W1 to W4 receipts from AGT-4893, with separate paths for injected failures.\n- Fixture inventory and access checks show no live PROD leases or secrets and no unexpected outbound destinations.",
+      "dependsOn": [
+        "soak-platform"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Seed DEV rehearsal projects",
+        "criteria": [
+          "A published DEV reset-and-run command or runbook produces the W1 to W4 receipts from AGT-4893, with separate paths for injected failures.",
+          "Fixture inventory and access checks show no live PROD leases or secrets and no unexpected outbound destinations."
+        ]
+      }
+    },
+    {
+      "id": "dev-trigger",
+      "title": "Deploy exact green waves continuously to DEV",
+      "summary": "Connect verified green integration evidence to automatic DEV delivery. A manual window delays first exercise of an integrated change. Serialize switches while building candidates independently and recording any superseded waves. PROD promotion will consume the resulting exact-release evidence.",
+      "promptMarkdown": "## Goal\n\nAutomatically build and deploy a release candidate to DEV from a durable green integration wave for the exact develop SHA.\n\n## Why\n\nAGT-4893 reports hand-started deploys once or twice a day and an integrated-to-live median of 3.3 hours for Deploy 77. The existing networked path has pinned artifact inputs and environment-bound plans.\n\n## Do\n\n1. Apply the options recorded for AGT-4893 at docs/agt-dev-prod/index.html, using its recommendations where the Owner has not selected an alternative. Record the options implemented and follow the repository\u0027s verification and delivery rules.\n2. Use the durable integration and required exact-SHA post-merge verdict described in docs/system/domains/pipeline.md. A push or stale verdict cannot authorize a switch. Reuse deploy/networked/deploy.sh and the private DEV manifest, with a DEV-only controller grant.\n3. Build and store a single immutable candidate manifest, with source, artifact and recipe digests. Deduplicate attempts and serialize switches. Record superseded queued waves only when a newer eligible descendant covers them. While a PROD candidate is booked for a 24-hour DEV soak, keep collecting green wave evidence and staging newer descendants. Allow automatic delivery after the pin before taking the next soak booking.\n4. Publish DEV switch, workload, canary and retirement receipts and separate queue, build, client availability and convergence times. Rehearse a retry, an approved rollback and a pin with backlog recovery. Check initial targets of 15 minutes from artifact-ready release into a free switch lane to canary admission and 30 minutes from green wave on a warm build with a free lane.\n\n## Not in this card\n\nLeave PROD promotion authority to the card to be created titled Gate PROD promotion and rehearse rollback.\n\n## Acceptance\n\n- Replay proves a red verdict, duplicate event and stale exact SHA do not cause extra switches. A warm green wave yields a measured DEV release record and canary with the same digest set.\n- Booking a soak blocks replacement and leaves newer waves visible. After the pin, automatic delivery resumes for an eligible descendant with explicit supersession records before the next soak booking.",
+      "dependsOn": [
+        "dev-fixtures"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Deploy exact green waves continuously to DEV",
+        "criteria": [
+          "Replay proves a red verdict, duplicate event and stale exact SHA do not cause extra switches. A warm green wave yields a measured DEV release record and canary with the same digest set.",
+          "Booking a soak blocks replacement and leaves newer waves visible. After the pin, automatic delivery resumes for an eligible descendant with explicit supersession records before the next soak booking."
+        ]
+      }
+    },
+    {
+      "id": "prod-gate",
+      "title": "Gate PROD promotion and rehearse rollback",
+      "summary": "Bind PROD promotion to exact DEV evidence and rehearse recovery from a failed switch. This creates a staffed approval point for changes to the installation used by all projects. Keep rehearsals on authorized test targets before enabling regular promotion. The cutover slice will exercise the policy in the live window.",
+      "promptMarkdown": "## Goal\n\nPrepare and enforce a scheduled, approval-bound PROD promotion of the exact qualified DEV release.\n\n## Why\n\nThe operator report in AGT-4893 counts four attempts for Deploy 77, with 5 hours 43 minutes from the first. The networked deploy already binds target, plan, artifacts and rollback approval, and the orchestrator Docker scripts document the store schema guard.\n\n## Do\n\n1. Apply the options recorded for AGT-4893 at docs/agt-dev-prod/index.html, using its recommendations where the Owner has not selected an alternative. Record the options implemented and follow the repository\u0027s verification and delivery rules.\n2. In the deploy controller and evidence consumer, require the exact green release and the G1 to G5 checks in the AGT-4893 Dossier. Require 24 continuous hours on exact ready release after canary admission, workload W1 to W4, convergence and no blocking health or runtime signals. Reset qualification on a new deployment or unexplained telemetry gaps. Require a written like-load budget before automating approval.\n3. Prepare the PROD plan for the staffed daily window using the exact DEV artifact digests, independently pinned environment settings, a fresh PROD startup preflight and the quiet-point checks. Require authorized exact approval. Record any Owner-approved fast-track dwell exception alongside the workload, preflight and rollback evidence.\n4. Rehearse fenced rollback with the retained compatible release and partial worker recovery. Rehearse maintenance and verified restore or forward fix for a schema advance. Compare edge availability and worker recovery and report the effect of restoring a backup taken before later writes.\n\n## Not in this card\n\nLeave activation on the existing PROD installation to the card to be created titled Cut over to the DEV-to-PROD release path. Further automatic PROD approval can be assessed after recorded reliable releases.\n\n## Acceptance\n\n- Promotion fixtures refuse stale evidence, mismatched digest, red health, missing reader, unavailable backup where required and unapproved target. A matching release passes the rehearsal without rebuilding.\n- The rehearsal shows compatible exact-release rollback and incompatible downgrade refusal with a successful reviewed restore or forward-fix drill.",
+      "dependsOn": [
+        "dev-trigger"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Gate PROD promotion and rehearse rollback",
+        "criteria": [
+          "Promotion fixtures refuse stale evidence, mismatched digest, red health, missing reader, unavailable backup where required and unapproved target. A matching release passes the rehearsal without rebuilding.",
+          "The rehearsal shows compatible exact-release rollback and incompatible downgrade refusal with a successful reviewed restore or forward-fix drill."
+        ]
+      }
+    },
+    {
+      "id": "promotion-cutover",
+      "title": "Cut over to the DEV-to-PROD release path",
+      "summary": "Run the first staffed promotion from DEV to the existing installation. Compare the observed PROD release and card history against the current baseline. Move routine deployment authority to the proven path after the first successful window. Keep this cutover independent of the PROD hosting and k3s migration.",
+      "promptMarkdown": "## Goal\n\nAdopt the split while retaining the current PROD board and verify the first exact-artifact promotion.\n\n## Why\n\nAGT-4893 describes one live installation for Agent Studio and about 19 projects. The Studio releases contract uses verified integration ancestry and the observed running release when marking cards live.\n\n## Do\n\n1. Apply the options recorded for AGT-4893 at docs/agt-dev-prod/index.html, using its recommendations where the Owner has not selected an alternative. Record the options implemented and follow the repository\u0027s verification and delivery rules.\n2. Inventory project and card authority, private PROD and DEV manifests, and installed role releases. Retain the current installation as the authoritative AGT-PROD, including its workspace and backup history. Confirm DEV holds only its rehearsal data and release receipts.\n3. With an authorized PROD plan at the first staffed window, promote an eligible soaked release, confirm edge availability and all expected identities and canary receipts, then verify release history and card live attribution. Use the rehearsed playbook on red evidence and leave further rollout held.\n4. After successful proof, restore routine admission on the intended generation and retire the unqualified direct-develop deployment path as the normal procedure. Publish the rollback entrypoint and compare integration-to-DEV and integration-to-PROD timings in the operator record.\n\n## Not in this card\n\nLeave the production control plane replatforming in the execution-platform workstream. Leave any new production project-data fields to separately scoped cards after their compatible readers are observed on all relevant hosts.\n\n## Acceptance\n\n- One staffed window records green exact-artifact promotion and post-switch canary. The prior PROD recovery plan is recorded and the installation still owns its existing projects and AGT cards.\n- Separate release histories show which commit is exercising DEV and which release is live in PROD. A DEV failure drill preserves PROD card and deployment authority.",
+      "dependsOn": [
+        "prod-gate"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Cut over to the DEV-to-PROD release path",
+        "criteria": [
+          "One staffed window records green exact-artifact promotion and post-switch canary. The prior PROD recovery plan is recorded and the installation still owns its existing projects and AGT cards.",
+          "Separate release histories show which commit is exercising DEV and which release is live in PROD. A DEV failure drill preserves PROD card and deployment authority."
+        ]
+      }
+    }
+  ],
+  "key": "AGT-W3494"
+}

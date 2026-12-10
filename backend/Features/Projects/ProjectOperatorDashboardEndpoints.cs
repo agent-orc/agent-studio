@@ -323,7 +323,9 @@ public static class ProjectOperatorDashboardEndpoints
             // F4: a run host deploys only the projects its credential is bound to.
             var job = environments.Claim(request.HostId, requireVerifiedRelease: true,
                 project => RunnerProjectBinding.Allows(context, project, projects), jobId: request.JobId,
-                runbookCapability: request.RunbookCapability, hostBinary: request.HostBinary);
+                runbookCapability: request.RunbookCapability, hostBinary: request.HostBinary,
+                sshCredentialCapability: request.SshCredentialCapability,
+                federatedDeployCapability: request.FederatedDeployCapability);
             runHosts.RecordContact(RunnerCredential(context, configuration, security),
                 job is null ? DeployHostContact.Poll : DeployHostContact.Claim);
             var endpoint = TelemetryEndpoints.RequestEndpoint(context);
@@ -509,7 +511,7 @@ public static class ProjectOperatorDashboardEndpoints
         try
         {
             sync(job.Project);
-            if (job.RetryStep == "health" || job.RunbookName is not null
+            if (job.FederationTarget is not null || job.RetryStep == "health" || job.RunbookName is not null
                 || job.Kind is "preview" or "preview-remove") return Results.Ok(job);
             if (job.Telemetry is not null && telemetry is not null) job = await telemetry(job, ct);
             var names = PreflightNames(job);

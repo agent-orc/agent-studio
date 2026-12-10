@@ -1,4 +1,5 @@
 using AgentStudio.Security;
+using AgentStudio.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -102,6 +103,7 @@ public sealed class BreakGlassWindowTests : IDisposable
         Assert.Contains("break-glass.open", cards.Created[0].Prompt);
         Assert.Contains("break-glass.close", cards.Created[0].Prompt);
         Assert.Contains("Host journal: matches", cards.Created[0].Prompt);
+        CardBriefAssert.HasSummaryAndSections(cards.Created[0].Summary, cards.Created[0].Prompt);
     }
 
     [Fact]
@@ -149,12 +151,12 @@ public sealed class BreakGlassWindowTests : IDisposable
 
     private sealed class RecordingCards : IBreakGlassReviewCardWriter
     {
-        public List<(string Id, string Prompt)> Created { get; } = [];
+        public List<(string Id, string Summary, string Prompt)> Created { get; } = [];
         public bool ValidProject(string project) => true;
         public string? Find(string id) => Created.FirstOrDefault(card => card.Id == id).Id;
-        public string? Create(BreakGlassWindow window, string id, string prompt)
+        public string? Create(BreakGlassWindow window, string id, CardBrief brief)
         {
-            Created.Add((id, prompt));
+            Created.Add((id, brief.CardSummary, brief.Prompt));
             return id;
         }
     }

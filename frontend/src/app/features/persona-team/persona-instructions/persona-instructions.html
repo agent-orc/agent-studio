@@ -1,0 +1,47 @@
+<section class="persona-instructions" data-testid="persona-instructions" aria-labelledby="persona-instructions-title">
+  <h2 id="persona-instructions-title">Instructions</h2>
+  @if (message(); as text) {
+    <p class="persona-instructions__note">{{ text }}</p>
+  } @else if (data(); as d) {
+    <h3>Owns {{ d.owned.length }}</h3>
+    <ul data-testid="persona-instructions-owned">
+      @for (item of d.owned; track item.id) {
+        <li [attr.data-testid]="'persona-instruction-owned-' + item.id">
+          <span class="persona-instructions__type">{{ typeLabels[item.type] }}</span>
+          <span class="persona-instructions__title">
+            <strong>{{ item.title }}</strong>
+            @if (item.path) { <code>{{ item.path }}</code> }
+          </span>
+          <small>
+            @if (item.lastChange; as change) {
+              {{ change.committedAt | date:'dd.MM.yyyy' }} · {{ change.release ? 'in ' + change.release : 'not in a release yet' }}
+            }
+          </small>
+          @if (item.productState; as state) {
+            <sui-product-state-badge [value]="state" [compact]="true" testId="persona-instruction-product-state" />
+          }
+        </li>
+      } @empty {
+        <li class="persona-instructions__note">Owns no instruction.</li>
+      }
+    </ul>
+    <h3>Read by its runs {{ d.reads.length }}</h3>
+    <ul data-testid="persona-instructions-reads">
+      @for (read of d.reads; track read.item.id) {
+        <li [attr.data-testid]="'persona-instruction-read-' + read.item.id">
+          <span class="persona-instructions__type">{{ typeLabels[read.item.type] }}</span>
+          <span class="persona-instructions__title">
+            <strong>{{ read.item.title }}</strong>
+            <span>{{ read.reason }}</span>
+          </span>
+          <small>Owner: {{ read.item.ownerTitle ?? read.item.owner ?? 'Unowned' }}</small>
+          @if (read.item.productState; as state) {
+            <sui-product-state-badge [value]="state" [compact]="true" testId="persona-instruction-product-state" />
+          }
+        </li>
+      }
+    </ul>
+  } @else {
+    <p class="persona-instructions__note">Loading instructions…</p>
+  }
+</section>

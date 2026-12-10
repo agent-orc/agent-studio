@@ -45,9 +45,11 @@ public sealed class RunTargetReconciler(
     TimeProvider clock,
     Func<TimeSpan, CancellationToken, Task> delay,
     Action<string> log,
-    IRunTargetCredentialSource? credentials = null)
+    IRunTargetCredentialSource? credentials = null,
+    IRunTargetIdentitySource? identities = null)
 {
     private const int MaxEvents = 20;
+    private readonly RunTargetAppIdentity _identity = new(identities, secretFiles, clock, log);
 
     private readonly RunTargetDatabaseBackups _backups = new(docker, store,
         settings.BackupDirectory ?? store.Directory.TrimEnd(Path.DirectorySeparatorChar) + "-backups",
@@ -122,6 +124,15 @@ public sealed class RunTargetReconciler(
             foreach (var deletion in desired.DatabaseDeletions ?? [])
             {
                 if (await DeleteDatabaseAsync(deletion, specs, state, ct)) deletedDatabases.Add(deletion);
+            }
+            if (offlineReason is null)
+            {
+                foreach (var (key, app) in state.Apps)
+                {
+                    if (!removals.ContainsKey(key) && app.Current is { RuntimeIdentity: true } slot
+                        && (await docker.InspectAsync(slot.ComposeProject, ct)).State == RunTargetContainerState.Running)
+                        await _identity.EnsureAsync(app, slot, ct);
+                }
             }
             var edgeReady = await EnsureEdgeAsync(state, ct);
             foreach (var (key, spec) in specs)
@@ -270,15 +281,22 @@ public sealed class RunTargetReconciler(
         var composeProject = key + "-" + revision;
         var candidate = restoring ? app.Previous! : new RunTargetSlot(revision, spec.Artifact, composeProject,
             Path.Combine(store.AppsDirectory, composeProject, "compose.yaml"), spec.ContainerPort, spec.HealthPath,
-            spec.SecretRefs, SlotDatabases(key, spec));
+            spec.SecretRefs, SlotDatabases(key, spec), spec.RuntimeIdentity);
         if (state.PendingCleanup.Any(item => item.ComposeProject == candidate.ComposeProject))
         {
             log($"run-target: {name} cannot start revision {revision} while its previous Docker cleanup is pending");
             Fail(app, spec, reports, RunTargetEvidence.StepFailed, "deploy-step-failed");
             return;
         }
+        var compose = RunTargetComposeFile.App(spec, key, revision, secretFiles.Directory(candidate.ComposeProject));
+        if (candidate.RuntimeIdentity)
+        {
+            store.WriteIfChanged(candidate.ComposeFile, compose);
+            TrackIdentityCandidate(candidate, restoring, state);
+        }
         if (await PrepareSecretsAsync(name, app, candidate, ct) is not { } resolved)
         {
+            if (candidate.RuntimeIdentity) await DiscardCandidateAsync(candidate, restoring, state, ct);
             Fail(app, spec, reports, RunTargetEvidence.StepFailed, "deploy-step-failed");
             return;
         }
@@ -286,13 +304,13 @@ public sealed class RunTargetReconciler(
         if (!pulled.Ok)
         {
             log($"run-target: {name} pull failed: {resolved.Mask(pulled.Detail)}");
-            secretFiles.Remove(candidate.ComposeProject);
+            if (candidate.RuntimeIdentity) await DiscardCandidateAsync(candidate, restoring, state, ct);
+            else secretFiles.Remove(candidate.ComposeProject);
             Fail(app, spec, reports, RunTargetEvidence.StepFailed, "deploy-step-failed");
             return;
         }
         AddEvent(app, "pulled", spec.Artifact);
-        store.WriteIfChanged(candidate.ComposeFile,
-            RunTargetComposeFile.App(spec, key, revision, secretFiles.Directory(candidate.ComposeProject)));
+        if (!candidate.RuntimeIdentity) store.WriteIfChanged(candidate.ComposeFile, compose);
         var started = await docker.ComposeUpAsync(candidate.ComposeProject, candidate.ComposeFile, ct);
         if (!started.Ok)
         {
@@ -336,25 +354,15 @@ public sealed class RunTargetReconciler(
             await DiscardCandidateAsync(candidate, restoring, state, ct);
             return false;
         }
-        if (replaced is not null)
-        {
-            var stopped = await docker.ComposeStopAsync(replaced.ComposeProject, replaced.ComposeFile, ct);
-            if (!stopped.Ok)
-            {
-                log($"run-target: {name} could not stop replaced revision {replaced.Revision}: {stopped.Detail}");
-                if (!state.PendingStops.Any(item => item.ComposeProject == replaced.ComposeProject))
-                    state.PendingStops.Add(replaced);
-            }
-            else
-            {
-                secretFiles.Remove(replaced.ComposeProject);
-                state.PendingStops.RemoveAll(item => item.ComposeProject == replaced.ComposeProject);
-            }
-        }
         var older = app.Previous is { } prior && prior.Revision != candidate.Revision
             && prior.Revision != replaced?.Revision ? prior : null;
         app.Previous = replaced;
         state.PendingStops.RemoveAll(item => item.ComposeProject == candidate.ComposeProject);
+        state.PendingCleanup.RemoveAll(item => item.ComposeProject == candidate.ComposeProject);
+        if (replaced is not null && !state.PendingStops.Any(item => item.ComposeProject == replaced.ComposeProject))
+            state.PendingStops.Add(replaced);
+        if (older is not null && !state.PendingCleanup.Any(item => item.ComposeProject == older.ComposeProject))
+            state.PendingCleanup.Add(older);
         if (app.CrashRollbackRevision is { } crashed && crashed != app.Current.Revision && crashed != app.Previous?.Revision)
             app.CrashRollbackRevision = null;
         app.Status = "running";
@@ -364,8 +372,10 @@ public sealed class RunTargetReconciler(
         app.LastRestartAt = app.NextRestartAt = null;
         app.RecentRestarts.Clear();
         // A crash rollback still needs the failed revision's output in the host report.
-        if (!restoring) app.CrashOutput.Clear();
+        if (!restoring || candidate.RuntimeIdentity) app.CrashOutput.Clear();
+        // A restart after this save can finish retiring the old container without reverting the active slot.
         store.Save(state);
+        if (replaced is not null) await StopQueuedSlotAsync(replaced, state, ct);
         if (older is not null) await RemoveOrQueueAsync(older, state, ct);
         return true;
     }
@@ -380,7 +390,7 @@ public sealed class RunTargetReconciler(
         var dockerRestarts = status.RestartCount >= app.DockerRestarts ? status.RestartCount - app.DockerRestarts : status.RestartCount;
         app.TotalDockerRestarts += dockerRestarts;
         app.DockerRestarts = status.RestartCount;
-        if (dockerRestarts > 0 || status.State is RunTargetContainerState.Exited or RunTargetContainerState.Restarting)
+        if (!slot.RuntimeIdentity && (dockerRestarts > 0 || status.State is RunTargetContainerState.Exited or RunTargetContainerState.Restarting))
         {
             var output = await docker.LogsAsync(slot.ComposeProject, ct);
             if (output.Ok)
@@ -471,7 +481,12 @@ public sealed class RunTargetReconciler(
     private async Task<bool> RestoreForRollbackAsync(string name, RunTargetAppState app, RunTargetSlot previous,
         RunTargetHostState state, CancellationToken ct)
     {
-        if (await PrepareSecretsAsync(name, app, previous, ct) is not { } resolved) return false;
+        if (previous.RuntimeIdentity) TrackIdentityCandidate(previous, restoring: true, state);
+        if (await PrepareSecretsAsync(name, app, previous, ct) is not { } resolved)
+        {
+            if (previous.RuntimeIdentity) await DiscardCandidateAsync(previous, restoring: true, state, ct);
+            return false;
+        }
         var started = await docker.ComposeUpAsync(previous.ComposeProject, previous.ComposeFile, ct);
         if (!started.Ok || !await WaitHealthyAsync(previous, settings.HealthAttempts, ct))
         {
@@ -483,6 +498,16 @@ public sealed class RunTargetReconciler(
         return await SwapAsync(name, app, previous, restoring: true, state, ct);
     }
 
+    private void TrackIdentityCandidate(RunTargetSlot slot, bool restoring, RunTargetHostState state)
+    {
+        // Record cleanup before requesting a bearer or starting a container. A renewed poll
+        // can retry the candidate after a crash, even if its old job timed out.
+        var pending = restoring ? state.PendingStops : state.PendingCleanup;
+        if (pending.Any(item => item.ComposeProject == slot.ComposeProject)) return;
+        pending.Add(slot);
+        store.Save(state);
+    }
+
     /// <summary>
     /// Resolves the slot's secrets from its project's own root, adds the
     /// connection string of each managed database, and writes them to tmpfs.
@@ -490,6 +515,9 @@ public sealed class RunTargetReconciler(
     private async Task<RunTargetResolvedSecrets?> PrepareSecretsAsync(string name, RunTargetAppState app, RunTargetSlot slot,
         CancellationToken ct)
     {
+        if (slot.RuntimeIdentity)
+            return await _identity.EnsureAsync(app, slot, ct)
+                ? RunTargetResolvedSecrets.FromValues(new Dictionary<string, string>()) : null;
         var secretRefs = slot.SecretRefs ?? [];
         var resolved = await RunTargetResolvedSecrets.ResolveAsync(secrets, app.Project, secretRefs, ct);
         if (resolved.Missing.Count > 0)
@@ -629,7 +657,11 @@ public sealed class RunTargetReconciler(
 
     private async Task RemoveOrQueueAsync(RunTargetSlot slot, RunTargetHostState state, CancellationToken ct)
     {
-        if (await RemoveSlotAsync(slot, ct)) return;
+        if (await RemoveSlotAsync(slot, ct))
+        {
+            if (state.PendingCleanup.RemoveAll(item => item.ComposeProject == slot.ComposeProject) > 0) store.Save(state);
+            return;
+        }
         if (!state.PendingCleanup.Any(item => item.ComposeProject == slot.ComposeProject))
             state.PendingCleanup.Add(slot);
         store.Save(state);
@@ -656,16 +688,21 @@ public sealed class RunTargetReconciler(
                 store.Save(state);
                 continue;
             }
-            var stopped = await docker.ComposeStopAsync(slot.ComposeProject, slot.ComposeFile, ct);
-            if (!stopped.Ok)
-            {
-                log($"run-target: could not stop replaced revision {slot.Revision}: {stopped.Detail}");
-                continue;
-            }
-            secretFiles.Remove(slot.ComposeProject);
-            state.PendingStops.Remove(slot);
-            store.Save(state);
+            await StopQueuedSlotAsync(slot, state, ct);
         }
+    }
+
+    private async Task StopQueuedSlotAsync(RunTargetSlot slot, RunTargetHostState state, CancellationToken ct)
+    {
+        var stopped = await docker.ComposeStopAsync(slot.ComposeProject, slot.ComposeFile, ct);
+        if (!stopped.Ok)
+        {
+            log($"run-target: could not stop replaced revision {slot.Revision}: {stopped.Detail}");
+            return;
+        }
+        secretFiles.Remove(slot.ComposeProject);
+        state.PendingStops.RemoveAll(item => item.ComposeProject == slot.ComposeProject);
+        store.Save(state);
     }
 
     private async Task<bool> RemoveSlotAsync(RunTargetSlot? slot, CancellationToken ct)

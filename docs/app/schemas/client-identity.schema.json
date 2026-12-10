@@ -102,6 +102,13 @@
     },
     "runnerCapacityUpdatedAt": { "type": ["string", "null"], "format": "date-time" },
     "runnerEffectiveMaxParallelism": { "type": ["integer", "null"], "minimum": 1, "maximum": 256 },
-    "runnerEffectiveMaxParallelismAppliedAt": { "type": ["string", "null"], "format": "date-time" }
+    "runnerEffectiveMaxParallelismAppliedAt": { "type": ["string", "null"], "format": "date-time" },
+    "runnerClaimMaxLoadPerCore": {
+      "type": ["number", "null"],
+      "minimum": 0.1,
+      "maximum": 100,
+      "description": "AGT-4781: central claim load threshold in load per core; null uses the runner's bootstrap RUNNER_CLAIM_MAX_LOAD_PER_CORE."
+    },
+    "runnerClaimMaxLoadPerCoreUpdatedAt": { "type": ["string", "null"], "format": "date-time" }
   }
 }

@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using AgentStudio.ExecutionPreparation;
+using AgentStudio.Projects;
 using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -112,18 +112,18 @@ public class ProjectRunner
     // of a permanent "- -". Optional so test fixtures that build the runner
     // directly keep working; production DI always supplies an instance.
     private readonly AgentStudio.Pipeline.PipelineExecutionLog? _pipelineLog;
-    private readonly AgentStudio.Pipeline.ModelQualificationService? _modelQualification;
+    private readonly AgentStudio.ModelRouting.ModelQualificationService? _modelQualification;
     // AGT-2716: optional so existing test fixtures keep working; production DI
     // always supplies an instance. Null => the auto-migration check at run
     // admission is skipped (no catalog available), same as _modelQualification.
-    private readonly AgentStudio.Pipeline.ModelMigrationCatalogRegistry? _modelMigrationCatalog;
-    private readonly AgentStudio.Pipeline.IntegrationPushQueue? _integrationPushQueue;
+    private readonly AgentStudio.ModelRouting.ModelMigrationCatalogRegistry? _modelMigrationCatalog;
+    private readonly AgentStudio.Integration.IntegrationPushQueue? _integrationPushQueue;
     private readonly PromptEnrichmentService? _promptEnrichment;
     private readonly DossierMaintenanceService? _dossierMaintenance;
     private readonly IVisualQaService? _visualQa;
     private readonly FailureInterventionService? _failureInterventions;
     private readonly IReadOnlyList<ProjectUrlRecord> _projectUrls;
-    private readonly AgentStudio.Registry.IProjectUrlPortInspector? _projectUrlPortInspector;
+    private readonly AgentStudio.ProjectPreview.IProjectUrlPortInspector? _projectUrlPortInspector;
     private readonly RemoteDispatchRejectionStore? _dispatchRejections;
     private readonly CliRouter _router;
     private readonly SummaryGenerationService _summaryService;
@@ -484,18 +484,18 @@ public class ProjectRunner
         AgentStudio.Registry.OrchestratorDefaultsProvider? orchestratorDefaults = null,
         CliQuotaFallbackService? quotaFallback = null,
         ILoadThrottleGate? loadThrottle = null,
-        AgentStudio.Pipeline.ModelQualificationService? modelQualification = null,
-        AgentStudio.Pipeline.IntegrationPushQueue? integrationPushQueue = null,
+        AgentStudio.ModelRouting.ModelQualificationService? modelQualification = null,
+        AgentStudio.Integration.IntegrationPushQueue? integrationPushQueue = null,
         CliQuotaWaitPolicyService? quotaWaitPolicy = null,
         PromptEnrichmentService? promptEnrichment = null,
         DossierMaintenanceService? dossierMaintenance = null,
         IVisualQaService? visualQa = null,
         ProviderLimitRegistry? providerLimits = null,
         QuotaAdmissionService? quotaAdmission = null,
-        AgentStudio.Pipeline.ModelMigrationCatalogRegistry? modelMigrationCatalog = null,
+        AgentStudio.ModelRouting.ModelMigrationCatalogRegistry? modelMigrationCatalog = null,
         FailureInterventionService? failureInterventions = null,
         IReadOnlyList<ProjectUrlRecord>? projectUrls = null,
-        AgentStudio.Registry.IProjectUrlPortInspector? projectUrlPortInspector = null,
+        AgentStudio.ProjectPreview.IProjectUrlPortInspector? projectUrlPortInspector = null,
         RemoteDispatchRejectionStore? dispatchRejections = null,
         LocalRunClaimAdapter? localRunClaims = null,
         ILocalCodingAdmissionPolicy? localCodingAdmission = null,
@@ -3017,12 +3017,14 @@ public class ProjectRunner
             }
 
             PromptEnrichmentPreparation? preparedPromptEnrichment = null;
-            if (_promptEnrichment is not null && ShouldForegroundIntakeEnrichment(plan))
+            if (_promptEnrichment is not null)
             {
                 preparedPromptEnrichment = _promptEnrichment.Prepare(
                     info,
                     ReadPromptText(promptPath),
-                    runModel);
+                    runModel,
+                    launchCli: cli.CliType,
+                    rulesOnly: !ShouldForegroundIntakeEnrichment(plan));
             }
 
             // Disk-backed pickup lock (ADR-0044). When the lock is configured
@@ -4842,11 +4844,11 @@ public class ProjectRunner
 
         // Recent orchestrator activity, last 10 entries newest-first.
         var activity = new System.Text.StringBuilder();
-        var entries = _orchestratorLog.Read(Entry.Path);
+        var entries = _orchestratorLog.ReadLatest(Entry.Path, 10);
         if (entries.Count > 0)
         {
             activity.AppendLf("Recent orchestrator activity (newest first, latest 10):");
-            foreach (var e in entries.AsEnumerable().Reverse().Take(10))
+            foreach (var e in entries.AsEnumerable().Reverse())
                 activity.AppendLf($"- [{e.Kind}/{e.Topic}] {e.Summary}");
             activity.AppendLf();
         }
@@ -5401,7 +5403,7 @@ public class ProjectRunner
             || CodexRoutingPolicy.IsSupersededSolPreference(info.Model)) return info;
 
         var autoApplyEnabled = _orchestratorDefaults?.WorkspaceForProject(ProjectName).AutoApplyModelMigrations ?? true;
-        var migration = AgentStudio.Pipeline.ModelMigrationPolicy.DecideAutoMigration(
+        var migration = AgentStudio.ModelRouting.ModelMigrationPolicy.DecideAutoMigration(
             info.ModelExplicit, info.Model, autoApplyEnabled, _modelMigrationCatalog);
         if (migration == null) return info;
 
@@ -5523,7 +5525,7 @@ public class ProjectRunner
             _logger.LogWarning("integration-push enqueue skipped project={Project} job={JobId} reason=repository-root-unavailable", ProjectName, info.Id);
             return;
         }
-        var enqueued = _integrationPushQueue.Enqueue(new AgentStudio.Pipeline.IntegrationPushRequest(
+        var enqueued = _integrationPushQueue.Enqueue(new AgentStudio.Integration.IntegrationPushRequest(
             ProjectName, info.Id, info.FolderPath, repositoryRoot, branch));
         if (!enqueued)
             _logger.LogWarning("integration-push enqueue failed project={Project} job={JobId} branch={Branch}", ProjectName, info.Id, branch);
@@ -8905,6 +8907,8 @@ public class ProjectRunner
                 DeliveryFailureEvidence.Append(info.FolderPath, plan.PromptOverride), runWorkingDir, worktreeCheckout);
             if (dossierFraming.Length > 0)
                 rewrittenOverride = rewrittenOverride.TrimEnd() + "\n\n" + dossierFraming;
+            rewrittenOverride = PromptEnrichmentService.AppendContext(
+                rewrittenOverride, preparedPromptEnrichment?.ContextMarkdown);
             var containment = IsWorktreePath(runWorkingDir)
                 ? BuildWorktreeContainmentNotice(runWorkingDir, worktreeCheckout)
                 : "";
@@ -9240,6 +9244,8 @@ public class ProjectRunner
         => AgentTypes.IsAutoPickupEligible(job.Agent)
            && !job.Fixture
            && !job.WaitingForEngineDecision
+           // AGT-4782: an operator park holds the card in Ready until it is unparked.
+           && job.OperatorPark is null
            && !IsUnpickableDecision(job)
            && !RetiredContainerTask.IsRetired(job)
            // Hard safety net for the human-decision-needed marker:
@@ -9251,6 +9257,8 @@ public class ProjectRunner
            // its exponential cooldown elapses (RapidCrashBreaker).
            && !IsInRapidCrashBackoff(job.Id)
            && IsPickupAllowed(job, intakeEnabled)
+           // AGT-4727: the brief check of the card is still open.
+           && !BriefCheckGate.Holds(job)
            // AGT-2029: don't pull a card whose waits-on (dependsOn) targets are
            // not yet fulfilled, or that sits on a dependency cycle. The card
            // falls out of the candidate list and stays visibly "waiting" on the
@@ -10970,10 +10978,12 @@ public class ProjectRunner
         => AgentTypes.IsAutoPickupEligible(job.Agent)
            && !job.Fixture
            && !job.WaitingForEngineDecision
+           && job.OperatorPark is null
            && !TaskKinds.IsDecision(job.Kind)
            && !RetiredContainerTask.IsRetired(job)
            && !TaskSlugs.IsHumanDecisionNeeded(job.Id)
            && IsPickupAllowed(job, intakeEnabled)
+           && !BriefCheckGate.Holds(job)
            && !HoldsOnWaitsOn(job, waitsOnIndex, integration, targetBranch);
 
     private static bool HoldsOnWaitsOn(TaskInfo job, TaskReferenceIndex waitsOnIndex,

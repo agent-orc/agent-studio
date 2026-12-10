@@ -4,9 +4,11 @@
   "title": "System and operations documentation drift audit",
   "summary": "A code-anchored sweep of 363 system and operations pages, with 23 verified drift rows, ten replacement paragraphs, and five documentation follow-up slices; the inventory separates mechanical coverage from manual claim checks.",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "archived",
+  "kind": "research",
+  "state": "outdated",
   "phase": "decision-ready",
-  "updatedAt": "2026-10-03T04:32:10Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3004"
   ],
@@ -35,7 +37,25 @@
   "key": "AGT-W71",
   "tags": [
     "dossiers-and-documentation",
-    "docs"
+    "docs",
+    "evidence"
   ],
-  "taggingStatus": "tagged"
+  "taggingStatus": "tagged",
+  "statusReason": "Dated 29 September 2026 documentation audit; its five doc follow-up slices were never promoted as cards, later doc work (AGT-4600 and others) reworked the pages, and the December cleanup AGT-4757 replaces it (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "historical",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Point-in-time audit of 363 pages against origin/develop 12d180d08. The five slices (release runbooks, host and runner instructions, CLI onboarding, review contracts, link repair) are not found as cards on develop; the target pages changed since (for example AGT-4600 reconciled CLI and review contracts). Any remaining drift should be found by a fresh audit, not by applying this October text."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "historical",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Point-in-time audit of 363 pages against origin/develop 12d180d08. The five slices (release runbooks, host and runner instructions, CLI onboarding, review contracts, link repair) are not found as cards on develop; the target pages changed since (for example AGT-4600 reconciled CLI and review contracts). Any remaining drift should be found by a fresh audit, not by applying this October text."
+    }
+  ]
 }

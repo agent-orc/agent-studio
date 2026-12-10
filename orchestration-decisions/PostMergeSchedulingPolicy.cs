@@ -55,6 +55,9 @@ public readonly record struct PostMergeVerification(string TipSha, string Kind)
     {
         if (state.NightlyRequiredTipSha is { } requiredTip) return new(requiredTip, "nightly");
         if (requested is not null) return requested;
+        // AGT-4760: an owner lift or a run-again request measures the tip again, receipt or not.
+        // The newest observation names the current tip once develop moved after the request.
+        if (state.FreshRun is { } fresh) return new(state.PendingWindow?.TipSha ?? fresh.TipSha, "window");
         return state.PendingWindow is { } window
             && PostMergeSchedulingPolicy.DeadlineReached(window.OpenedAtUtc, window.WindowMinutes, now)
             ? new(window.TipSha, "window") : null;
@@ -74,7 +77,7 @@ public readonly record struct PostMergeVerification(string TipSha, string Kind)
            && (Kind == candidate.Kind || candidate.Kind == "nightly");
 
     public bool IsMeasuredBy(PostMergeRunRecord run)
-        => run.Status is "green" or "red" && IsCoveredBy(new(run.TipSha, run.Kind));
+        => run.Status is "green" or "red" && !run.HasMissingEnvelopeEvidence() && IsCoveredBy(new(run.TipSha, run.Kind));
 }
 
 /// <summary>

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using AgentStudio.Pipeline;
 using Microsoft.Extensions.Configuration;
@@ -744,6 +743,6 @@ public sealed class TokenUsageCharacterizationTests : IDisposable
             JsonSerializer.Serialize(new { id = taskId, title = taskId, tokenSummary = summary }));
     }
 
-    private static string GoldenPath([CallerFilePath] string source = "")
-        => Path.Combine(Path.GetDirectoryName(source)!, "Golden", "token-usage-characterization.json");
+    private static string GoldenPath()
+        => Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "backend.Tests", "Golden", "token-usage-characterization.json");
 }

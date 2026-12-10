@@ -25,15 +25,22 @@ import agent_check_scope as scope
 
 
 ROOT = Path(__file__).resolve().parent.parent
-PROJECTS = {
-    "backend": "backend.Tests/OrchestratorApi.Tests.csproj",
+BACKEND_TESTS = Path("backend.Tests")
+# Runs every backend test project in parallel once backend.Tests is split (AGT-4750).
+BACKEND_SOLUTION_FILTER = BACKEND_TESTS / "OrchestratorApi.Tests.slnf"
+OTHER_PROJECTS = {
+    "backend-isolated": "backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj",
     "runner": "runner.Tests/AgentRunner.Tests.csproj",
     "task-server": "task-server.Tests/TaskServer.Tests.csproj",
     "orchestrator-engine": "orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj",
 }
+# Projects without guard tests: the guard filter would match nothing there, which verify rejects.
+GUARDLESS_PROJECTS = {"backend-isolated"}
+CLASS_DECLARATION = r"^[ \t]*(?:(?:public|internal|sealed|static|abstract|partial|file)\s+)*(?:class|record)\s+{}\b"
 GUARD_FILTER = "FullyQualifiedName~.Architecture.|Category=Guard"
 TEST_FILTER = "Category!=MachineBound"
 NPM = ["bash", "scripts/npm-frontend.sh", "run"]
+REPOSITORY_LINT = ["node", "scripts/lint-repository.mjs"]
 CHECKS = {
     "build": (1800, ["dotnet", "build", "agent-taskboard.sln", "--no-restore"]),
     "release-build": (1800, ["bash", "scripts/check-release-build.sh"]),
@@ -54,6 +61,65 @@ MAX_SUMMARY_LINES = 20
 VERIFY_TEMP_ROOT = Path("/tmp")
 
 
+def backend_projects():
+    """The backend test projects: one before the split of AGT-4750, one per area after it."""
+    folder = ROOT / BACKEND_TESTS
+    found = sorted(path.relative_to(ROOT) for path in folder.rglob("*.csproj")
+                   if not {"bin", "obj"} & set(path.relative_to(folder).parts))
+    return found or [BACKEND_TESTS / "OrchestratorApi.Tests.csproj"]
+
+
+def project_aliases():
+    """Alias to its test projects. `backend` names every backend test project and,
+    after the split, `backend-<area>` one of them."""
+    backend = backend_projects()
+    aliases = {"backend": backend}
+    if len(backend) > 1:
+        aliases.update({f"backend-{project.parent.name.lower()}": [project] for project in backend})
+    aliases.update({name: [Path(path)] for name, path in OTHER_PROJECTS.items()})
+    return aliases
+
+
+def guard_projects():
+    """The backend Guards project once it exists, else every backend test project, and the other
+    projects that hold guard tests."""
+    backend = backend_projects()
+    guards = [project for project in backend if project.parent.name == "Guards"] or backend
+    return [*guards, *(Path(path) for name, path in OTHER_PROJECTS.items() if name not in GUARDLESS_PROJECTS)]
+
+
+def test_targets(projects):
+    """One parallel run of the solution filter replaces the separate backend test projects."""
+    backend = backend_projects()
+    if len(backend) > 1 and (ROOT / BACKEND_SOLUTION_FILTER).is_file() and set(backend) <= set(projects):
+        return [BACKEND_SOLUTION_FILTER, *(project for project in projects if project not in backend)]
+    return projects
+
+
+def shared_test_sources():
+    """Sources backend.Tests/Directory.Build.props compiles into every backend test project.
+
+    They hold module initializers and global usings, not tests, so a change to
+    one needs no focused test class; the guards still run.
+    """
+    props = ROOT / BACKEND_TESTS / "Directory.Build.props"
+    if not props.is_file():
+        return set()
+    includes = re.findall(r'<Compile Include="\$\(MSBuildThisFileDirectory\)([^"*]+)"', props.read_text(encoding="utf-8"))
+    return {BACKEND_TESTS / include.replace("\\", "/") for include in includes}
+
+
+def declaring_project(projects, test_class):
+    """The one project among projects whose sources declare a class named in test_class."""
+    names = [name for name in test_class.split(".") if name]
+    found = [project for project in projects if any(
+        re.search(CLASS_DECLARATION.format(re.escape(name)), path.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)
+        for path in (ROOT / project.parent).rglob("*.cs") for name in names)]
+    if len(found) != 1:
+        raise ValueError(f"{test_class} is declared in {len(found)} of these projects; name one with backend-<area>")
+    return found[0]
+
+
 def parse_check(argv=None, named=False):
     parser = argparse.ArgumentParser(description=__doc__)
     checks = parser.add_subparsers(dest="check", required=True)
@@ -66,7 +132,7 @@ def parse_check(argv=None, named=False):
     verify.add_argument("--full", action="store_true", help="build the full solution")
     test = checks.add_parser("test", help="run a .NET test class or VSTest filter")
     test.add_argument("filter", nargs="?" if named else None)
-    test.add_argument("--project", choices=PROJECTS)
+    test.add_argument("--project", choices=project_aliases())
     specs = checks.add_parser("frontend-specs", help="run selected Angular unit specs")
     specs.add_argument("paths", nargs="+")
     e2e = checks.add_parser("frontend-e2e", help="run Playwright, optionally narrowed to selected specs")
@@ -88,19 +154,22 @@ def check_commands(args):
         return 1800, [command]
     if args.check == "docs":
         return 300, [
+            ["node", "--test", "scripts/check-doc-index.test.mjs"],
+            ["node", "scripts/check-doc-index.mjs"],
             ["node", "--test", "scripts/check-public-docs.test.mjs"],
             ["node", "scripts/check-public-docs.mjs", "--verify-install-urls"],
         ]
 
     test_filter = GUARD_FILTER
-    projects = PROJECTS.values()
+    projects = guard_projects()
     if args.check == "test":
-        if args.project:
-            projects = [PROJECTS[args.project]]
+        aliases = project_aliases()
+        projects = aliases[args.project] if args.project else list(dict.fromkeys(
+            project for listed in aliases.values() for project in listed))
         test_filter = args.filter
         if test_filter and re.fullmatch(r"[\w.]+", test_filter):
             test_filter = f"FullyQualifiedName~{test_filter}"
-    return 300 * len(projects), [dotnet_test(project, test_filter) for project in projects]
+    return 300 * len(projects), [dotnet_test(project, test_filter) for project in test_targets(projects)]
 
 
 def dotnet_test(project, test_filter):
@@ -450,24 +519,28 @@ def matched_tests(directory):
 
 def author_tests(request, projects, changed, solution):
     focused = set()
+    aliases = project_aliases()
     for name, test_class in request["tests"]:
-        project = Path(PROJECTS.get(name, name))
-        if project not in projects or not project.stem.endswith(".Tests"):
-            raise ValueError(f"Unknown solution test project: {name}")
         if not re.fullmatch(r"[\w.]+", test_class):
             raise ValueError(f"Expected a test class name: {test_class}")
+        candidates = aliases.get(name, [Path(name)])
+        project = candidates[0] if len(candidates) == 1 else declaring_project(candidates, test_class)
+        if project not in projects or not project.stem.endswith(".Tests"):
+            raise ValueError(f"Unknown solution test project: {name}")
         focused.add((project, f"FullyQualifiedName~{test_class}"))
 
     test_projects = {project for project in projects if project.stem.endswith(".Tests")}
+    shared = shared_test_sources()
     changed_tests = scope.source_owners(
-        {path for path in changed if path.suffix == ".cs" and any(part.endswith(".Tests") for part in path.parts[:-1])},
+        {path for path in changed if path.suffix == ".cs" and path not in shared
+         and any(part.endswith(".Tests") for part in path.parts[:-1])},
         test_projects,
     )
     selected = {project for project, _ in focused}
     if changed_tests is None or changed_tests - selected:
         missing = ", ".join(map(str, sorted(changed_tests - selected))) if changed_tests else "unmapped tests"
         raise ValueError(f"Supply required --test filters for changed test projects: {missing}")
-    guards = [(Path(project), GUARD_FILTER) for project in PROJECTS.values()]
+    guards = [(project, GUARD_FILTER) for project in guard_projects()]
     required_projects = selected | {project for project, _ in guards}
     for project in sorted(required_projects):
         if not scope.default_test_build(solution, project):
@@ -503,7 +576,9 @@ def run_author(request, results, flight, output_lock):
     details = []
     code = 1
     timed_out = False
-    budget = host_timeout(1800 + 300 * (len(request["tests"]) + len(PROJECTS)) + CHECKS["frontend-lint"][0])
+    budget = host_timeout(
+        1800 + 300 * (len(request["tests"]) + len(guard_projects()) + 1) + CHECKS["frontend-lint"][0]
+    )
     deadline = started + budget
     receipt = {"inputFingerprint": request["fingerprint"], "steps": steps}
     with (
@@ -537,6 +612,7 @@ def run_author(request, results, flight, output_lock):
                 ]
                 checks.append(("test", command, reports))
             checks.append(("lint", CHECKS["frontend-lint"][1], None))
+            checks.append(("repository-lint", REPOSITORY_LINT, None))
             build_failed = False
             # If this worker is killed or inputs drift during the check, the
             # next verification must replace potentially mixed build outputs.

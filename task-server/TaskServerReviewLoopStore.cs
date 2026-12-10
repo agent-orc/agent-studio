@@ -392,14 +392,8 @@ public sealed partial class TaskServerStore
         CancellationToken ct)
     {
         var commandId = $"review-round:{run.RunId}";
-        if (await ScalarAsync(connection, "SELECT 1 FROM continuation_intents WHERE command_id = $command;", ct,
-                transaction, ("$command", commandId)) is not null)
-            return;
         var prompt = ReviewFindingRoundPrompt.Build(decision.Findings, decision.Receipt.AttemptId,
             decision.ContinuationBase is not null);
-        var round = Convert.ToInt64(await ScalarAsync(connection,
-            "SELECT COALESCE(MAX(round), 0) FROM continuation_intents WHERE task_id = $task;",
-            ct, transaction, ("$task", run.TaskId)) ?? 0L, CultureInfo.InvariantCulture) + 1;
         var submitted = new ContinuationIntentRequest(1, commandId, taskVersion, prompt, null, null, null,
             "continue", FixRoundContinuationReason);
         var trigger = new ModelCallTrigger(
@@ -407,9 +401,35 @@ public sealed partial class TaskServerStore
             commandId, payload?.ReviewAttemptId ?? decision.Receipt.AttemptId, payload?.ReviewSubjectId,
             decision.Findings.Select(finding => finding.FindingId).OfType<string>()
                 .Where(ReviewFindingIdentity.IsId).Distinct(StringComparer.Ordinal).ToArray(),
-            Round: round, DeliverySha: decision.ContinuationBase?.ResultSha ?? payload?.ResultSha);
+            DeliverySha: decision.ContinuationBase?.ResultSha ?? payload?.ResultSha);
+        var round = await QueueReviewContinuationAsync(connection, transaction, run.ProjectId, run.TaskId,
+            submitted, trigger, actorId, now, ct);
+        if (round is not null)
+            await AuditAsync(connection, transaction, actorId, "continuation.accepted", "task", run.TaskId,
+                JsonSerializer.Serialize(new
+                {
+                    CommandId = commandId,
+                    round,
+                    Reason = FixRoundContinuationReason,
+                    orchestrationRunId = run.RunId,
+                    decision.Receipt,
+                    continuationBase = decision.ContinuationBase is not null,
+                }), ct);
+    }
+
+    private async Task<long?> QueueReviewContinuationAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string projectId, string taskId,
+        ContinuationIntentRequest submitted, ModelCallTrigger trigger, string actorId, DateTime now,
+        CancellationToken ct)
+    {
+        if (await ScalarAsync(connection, "SELECT 1 FROM continuation_intents WHERE command_id = $command;", ct,
+                transaction, ("$command", submitted.CommandId)) is not null)
+            return null;
+        var round = Convert.ToInt64(await ScalarAsync(connection,
+            "SELECT COALESCE(MAX(round), 0) FROM continuation_intents WHERE task_id = $task;",
+            ct, transaction, ("$task", taskId)) ?? 0L, CultureInfo.InvariantCulture) + 1;
         var storedPayload = JsonSerializer.SerializeToNode(submitted)!.AsObject();
-        storedPayload["ModelCallTrigger"] = JsonSerializer.SerializeToNode(trigger);
+        storedPayload["ModelCallTrigger"] = JsonSerializer.SerializeToNode(trigger with { Round = round });
         await ExecuteAsync(connection, """
             INSERT INTO continuation_intents(command_id, project_id, task_id, round,
                 expected_task_version, result_task_version, payload_json, prompt, model, cli_type,
@@ -417,22 +437,25 @@ public sealed partial class TaskServerStore
             VALUES ($command, $project, $task, $round, $expected, $result, $payload, $prompt,
                 NULL, NULL, NULL, 'continue', $reason, $actor, $at, $policy, 0);
             """, ct, transaction,
-            ("$command", commandId), ("$project", run.ProjectId), ("$task", run.TaskId), ("$round", round),
-            ("$expected", taskVersion), ("$result", taskVersion + 1),
-            ("$payload", storedPayload.ToJsonString()), ("$prompt", prompt),
-            ("$reason", FixRoundContinuationReason), ("$actor", actorId), ("$at", Iso(now)),
+            ("$command", submitted.CommandId), ("$project", projectId), ("$task", taskId), ("$round", round),
+            ("$expected", submitted.ExpectedTaskVersion), ("$result", submitted.ExpectedTaskVersion + 1),
+            ("$payload", storedPayload.ToJsonString()), ("$prompt", submitted.Prompt),
+            ("$reason", submitted.Reason), ("$actor", actorId), ("$at", Iso(now)),
             ("$policy", ModelRoutingPolicyDocument.Value.Version));
-        await AuditAsync(connection, transaction, actorId, "continuation.accepted", "task", run.TaskId,
-            JsonSerializer.Serialize(new
-            {
-                CommandId = commandId,
-                round,
-                Reason = FixRoundContinuationReason,
-                orchestrationRunId = run.RunId,
-                decision.Receipt,
-                continuationBase = decision.ContinuationBase is not null,
-            }), ct);
+        return round;
     }
+
+    private static Task SaveReviewFixBaseAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string taskId, string sourceRunId, string resultRef, string resultSha, CancellationToken ct)
+        => ExecuteAsync(connection, """
+            INSERT INTO task_starting_points(task_id, source_run_id, result_ref, result_sha, reason)
+            VALUES ($task, $run, $ref, $sha, $reason)
+            ON CONFLICT(task_id) DO UPDATE SET source_run_id = excluded.source_run_id,
+                result_ref = excluded.result_ref, result_sha = excluded.result_sha,
+                reason = excluded.reason;
+            DELETE FROM coding_preparation_failures WHERE task_id = $task;
+            """, ct, transaction, ("$task", taskId), ("$run", sourceRunId),
+            ("$ref", resultRef), ("$sha", resultSha), ("$reason", ContinuationBaseReasons.ReviewFixRound));
 
     /// <summary>
     /// What the integration executor would publish for this run's accepted
@@ -636,7 +659,11 @@ public sealed partial class TaskServerStore
             await AuditAsync(connection, transaction, actorId, "integration.claimed", "integration", selected.IntegrationId,
                 JsonSerializer.Serialize(new { lease.RunnerId, lease.Fence, lease.IntegrationRef, selected.TaskId }), ct);
             response = new IntegrationClaimResponse("claimed",
-                selected with { Status = IntegrationCommandStates.Leased, Attempts = selected.Attempts + 1, UpdatedAt = now },
+                selected with
+                {
+                    Status = IntegrationCommandStates.Leased, Attempts = selected.Attempts + 1, UpdatedAt = now,
+                    CommitCoAuthor = await ReadCommitCoAuthorAsync(connection, transaction, selected.ProjectId, ct),
+                },
                 lease);
         }, ct);
         return response!;
@@ -760,7 +787,8 @@ public sealed partial class TaskServerStore
                 _ => IntegrationCommandStates.Escalated,
             };
             string? taskState = null;
-            var reason = held && !string.IsNullOrWhiteSpace(request.Detail)
+            var reason = (held || outcome == IntegrationOutcomeKinds.ProjectDefinitionIncompatible)
+                && !string.IsNullOrWhiteSpace(request.Detail)
                 ? decision.Reason + " " + request.Detail : decision.Reason;
             if (decision.TaskState is not null)
             {

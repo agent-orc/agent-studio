@@ -1,6 +1,7 @@
 {
-  "lastReviewedAt": "2026-08-10T12:00:00+02:00",
-  "reviewedBy": "AGT-2580 contract review",
+  "owner": "product-manager",
+  "lastReviewedAt": "2026-12-07T00:00:00Z",
+  "reviewedBy": "AGT-4770 Dossier document style v3",
   "status": "current",
   "findings": []
 }

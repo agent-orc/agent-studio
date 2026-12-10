@@ -7,9 +7,11 @@ public static class CauseBreakerSettingsDefaults
     public const int WindowHours = 24;
 }
 
-public sealed record StackedIntegrationQueueSettings(bool Enabled = false, int Width = 4)
+public sealed record StackedIntegrationQueueSettings(bool Enabled = true, int Width = 2)
 {
+    // Retain the accepted range for existing project settings and API clients.
     public const int MaxWidth = 64;
+    internal bool AllowsLookAhead => Enabled && Width >= 2;
 }
 
 public record ProjectSettings
@@ -22,7 +24,11 @@ public record ProjectSettings
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, Guid>? ReviewRouteRevisions { get; init; }
-    /// <summary>Opt-in exact-candidate gating for reviewed deliveries to develop.</summary>
+
+    /// <summary>AGT-4746: the latest operator step route changes, oldest first, for undo.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<StepRouteChange>? StepRouteChanges { get; init; }
+    /// <summary>Exact-candidate lookahead for reviewed deliveries to develop.</summary>
     public StackedIntegrationQueueSettings? StackedIntegrationQueue { get; init; }
 
     /// <summary>Null uses the default dispatch hubs; an empty list excludes no files.</summary>
@@ -38,7 +44,7 @@ public record ProjectSettings
     [System.Text.Json.Serialization.JsonPropertyName("qualityStudio.repositoryId")]
     public string? QualityStudioRepositoryId { get; init; }
     /// <summary>Documentation-only batch gate pilot. Disabled until a project opts in.</summary>
-    public AgentStudio.Pipeline.BatchGateFormationOptions BatchGate { get; init; } = new();
+    public AgentStudio.Shared.BatchGateFormationOptions BatchGate { get; init; } = new();
     /// <summary>Optional project override for chat metadata visibility.</summary>
     [System.Text.Json.Serialization.JsonPropertyName("chat.metadata.enabled")]
     public bool? ChatMetadataEnabled { get; init; }
@@ -97,6 +103,14 @@ public record ProjectSettings
 
     /// <summary>Minimum interval between identical Bash status commands. Zero disables the worker guard.</summary>
     public int? StatusCommandIntervalSeconds { get; init; }
+
+    /// <summary>
+    /// AGT-4784: human co-author added as one <c>Co-authored-by</c> trailer to
+    /// every commit Studio or a runner writes for this project. Null adds none.
+    /// Only the Owner changes it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.TaskServer.Contracts.CommitCoAuthor? CommitCoAuthor { get; init; }
 
     /// <summary>
     /// AGT-3011: operator sweeps (<c>fix-rounds</c>, <c>gate-triage</c>,
@@ -245,6 +259,15 @@ public record ProjectSettings
     public bool? IntakeEnabled { get; init; }
 
     /// <summary>
+    /// AGT-4727: the brief check that runs when a card enters Ready. Null uses
+    /// the defaults of <see cref="BriefCheckSetting"/>: on, Codex
+    /// <c>gpt-6.2-sol</c> with thinking <c>medium</c>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public BriefCheckSetting? BriefCheck { get; init; }
+
+    /// <summary>
     /// F35: per-lane sort strategy override. Map of lane key
     /// (<see cref="TaskStates.Backlog"/> .. <see cref="TaskStates.Archive"/>)
     /// to a strategy id from <see cref="LaneSortStrategies"/>. Null or a
@@ -311,7 +334,7 @@ public record ProjectSettings
     /// DEPRECATED (AGT-2302 / AGT-2376, remove after 2026-10-01). Capacity is a
     /// host fact now: the execution host carries one ceiling, one target load,
     /// and one ramp strategy for every project it claims for
-    /// (<see cref="HostCapacityPolicy"/>, <c>PUT /api/clients/{id}/runner-capacity</c>).
+    /// (<c>HostCapacityPolicy</c>, <c>PUT /api/clients/{id}/runner-capacity</c>).
     ///
     /// <para>
     /// The value stays readable so existing <c>project-settings.json</c> files
@@ -439,7 +462,7 @@ public record ProjectSettings
     /// AGT-2828: repository-relative directories this project declares as
     /// evidence-asset locations (e.g. <c>["docs/assets", "frontend/e2e/screenshots"]</c>).
     /// A recognized asset type under one of these prefixes, within
-    /// <see cref="AgentStudio.Git.EvidenceAssetPolicy.MaxAssetBytes"/>, is
+    /// <c>EvidenceAssetPolicy.MaxAssetBytes</c>, is
     /// committable by the commit candidate gate without a manual review step -
     /// screenshots a task was explicitly asked to produce are the deliverable,
     /// not a binary surprise.
@@ -454,9 +477,9 @@ public record ProjectSettings
 
     /// <summary>
     /// AGT-2749: per-project override of the build/test gate-run budget, in
-    /// seconds. Null falls back to <see cref="AgentStudio.Pipeline.GateRunBudgetPolicy"/>
+    /// seconds. Null falls back to <c>GateRunBudgetPolicy</c>
     /// (a measured run-history p95 when enough history exists, otherwise
-    /// <see cref="AgentStudio.Pipeline.GateRunBudgetDefaults.DefaultSeconds"/>).
+    /// <c>GateRunBudgetDefaults.DefaultSeconds</c>).
     /// Set this when a project's suite legitimately runs longer than the
     /// platform default, so the gate stops misclassifying a slow-but-healthy
     /// suite as an infrastructure timeout.
@@ -468,7 +491,7 @@ public record ProjectSettings
     /// verdict when the integration tip and tested tree match the review? When
     /// it may, the gate keeps only the compile step on the merge result and
     /// skips the test and lint commands the review just ran. Null resolves
-    /// through <see cref="AgentStudio.Pipeline.IntegrationGateReusePolicy.IsEnabled"/>:
+    /// through <c>IntegrationGateReusePolicy.IsEnabled</c>:
     /// on for a project that executes remotely (and therefore has Remote
     /// Review), off for one that does not. A moved integration tip, a changed tree, a
     /// mechanically replayed delivery, conflict resolution, or incomplete review proof
@@ -687,6 +710,20 @@ public sealed record ModelSelectionOverride
 }
 
 public sealed record NonBlockingReviewerSetting(string CliType, string Model, string? ThinkingLevel = null);
+
+/// <summary>Project setting of the brief check (AGT-4727). A null field uses its default.</summary>
+public sealed record BriefCheckSetting(bool? Enabled = null, string? CliType = null, string? Model = null,
+    string? ThinkingLevel = null)
+{
+    public const string DefaultCliType = CliTypes.Codex;
+    public const string DefaultModel = AgentStudio.TaskServer.Contracts.CodexCliRelease.Gpt62Sol;
+    public const string DefaultThinkingLevel = "medium";
+
+    public bool EffectiveEnabled => Enabled != false;
+    public string EffectiveCliType => string.IsNullOrWhiteSpace(CliType) ? DefaultCliType : CliType.Trim();
+    public string EffectiveModel => string.IsNullOrWhiteSpace(Model) ? DefaultModel : Model.Trim();
+    public string EffectiveThinkingLevel => string.IsNullOrWhiteSpace(ThinkingLevel) ? DefaultThinkingLevel : ThinkingLevel.Trim();
+}
 
 public record PipelineStepSetting
 {
@@ -1035,7 +1072,7 @@ public static class IntegrationStrategies
 /// ASS-1663). A project first becomes <see cref="PipelineReady"/> after a green
 /// local validation or matching green remote Review. A validated profile edit
 /// keeps a bounded revalidation grace window; otherwise the runner refuses
-/// auto-pickup (<see cref="AgentStudio.Runner.BuildProfileGate"/>).
+/// auto-pickup (<c>BuildProfileGate</c>).
 /// A project that has never declared a profile carries no profile at all (null)
 /// and keeps the legacy "pickup allowed" behaviour, so existing projects are
 /// untouched.

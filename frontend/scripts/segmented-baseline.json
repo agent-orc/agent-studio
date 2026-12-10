@@ -1,5 +1,12 @@
 {
   "documented": {
+    "src/app/features/project-detail/components/document-board/document-board.component.html": {
+      "reason": "Each filter chip toggles an independent selection. Multiple choices can stay pressed within the same filter group.",
+      "controls": [
+        "testid:'document-filter-' + group.group + '-' + chip.id:pressed",
+        "testid:document-only-check:pressed"
+      ]
+    },
     "src/app/app.html": {
       "reason": "Studio navigation and independent pane controls keep their own semantics.",
       "controls": [
@@ -208,12 +215,17 @@
         "class:diff__file:pressed"
       ]
     },
+    "src/app/features/focus-graph/focus-graph.component.html": {
+      "reason": "Graph type chips toggle independent filters and may be active together.",
+      "controls": ["class:chip:pressed"]
+    },
     "src/app/features/studio-shell/components/studio-activity-bar/studio-activity-bar.component.html": {
       "reason": "Activity bar buttons navigate among product areas and expose the current destination with aria-current.",
       "controls": [
         "testid:'studio-ab-' + item.key:class",
         "testid:studio-ab-chats:class",
-        "testid:studio-ab-workbenches:class"
+        "testid:studio-ab-workbenches:class",
+        "testid:studio-ab-graph:class"
       ]
     },
     "src/app/features/studio-shell/components/studio-tab-actions/studio-tab-actions.component.html": {

@@ -7,7 +7,7 @@ namespace AgentStudio.Git;
 public sealed partial class GitService
 {
     internal MergeIntoIntegrationResult BuildStackedIntegrationCandidate(string repoRoot, string branch,
-        string parent, string delivery, string message, ProjectRecord? project, ProjectRegistry? registry)
+        string parent, string delivery, string message, ProjectRecord? project, ProjectRegistry? registry, string pin, Action<string, MergeIntoIntegrationResult> inspect, CancellationToken ct)
     {
         var container = Path.Combine(Path.GetTempPath(), "agent-studio-stacked-merge-" + Guid.NewGuid().ToString("N"));
         var worktree = Path.Combine(container, "worktree");
@@ -18,7 +18,7 @@ public sealed partial class GitService
             var add = AddMechanicalWorktree(repoRoot, worktree, parent);
             if (!add.Success) return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error: add.Error);
             added = true;
-            var merge = MergeRefIntoIntegrationCore(worktree, delivery, branch, message, CancellationToken.None, detachedBase: parent);
+            var merge = MergeRefIntoIntegrationCore(worktree, delivery, branch, message, ct, detachedBase: parent);
             if (!merge.Outcome.IsFreshMerge() || merge.MergedSha is not { } sha) return merge;
 
             if (project is not null && registry is not null)
@@ -35,10 +35,12 @@ public sealed partial class GitService
                 };
             }
 
-            // One ref per target retains the whole stack while isolated gate workers read it.
+            // Keep this candidate reachable until its gate and queue entry have settled.
             var (_, error, code) = RunGitArgs(repoRoot, "update-ref",
-                $"refs/agent-studio/stacked-integration/{branch}", merge.MergedSha!);
-            return code == 0 ? merge : MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error: error.Trim());
+                pin, merge.MergedSha!);
+            if (code != 0) return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error: error.Trim());
+            inspect(worktree, merge);
+            return merge;
         }
         catch (IntegrationGitTimeoutException ex)
         {
@@ -50,5 +52,12 @@ public sealed partial class GitService
             if (cleanup is not null)
                 _logger.LogWarning("Stacked integration worktree cleanup deferred at {Path}: {Error}", worktree, cleanup);
         }
+    }
+
+    internal void ReleaseStackedIntegrationCandidate(string repoRoot, string pin)
+    {
+        var (_, error, code) = RunGitArgs(repoRoot, "update-ref", "-d", pin);
+        if (code != 0)
+            _logger.LogWarning("Speculative integration ref cleanup deferred for {Ref}: {Error}", pin, error.Trim());
     }
 }

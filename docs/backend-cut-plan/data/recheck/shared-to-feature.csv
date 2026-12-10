@@ -1,0 +1,37 @@
+source_file,first_line_at_subject,target_area,target_symbol,name_checked,use,state_at_recheck
+backend/Shared/Lease/RunLeaseWireModels.cs,140,Clients,AgentStudio.Clients.HostTelemetrySample,HostTelemetrySample,constructor parameter,present
+backend/Shared/FileVersionedReadCache.cs,53,Diagnostics,AgentStudio.Diagnostics.SilentCatch,SilentCatch,static access,present
+backend/Shared/FileVersionedReadCache.cs,53,Diagnostics,AgentStudio.Diagnostics.SilentCatch.Note(),Note,member,present
+backend/Shared/Models/TaskDetail.cs,5,Dispatch,AgentStudio.Dispatch.TouchForecastV1,TouchForecastV1,signature,present
+backend/Shared/Models/WorkspaceSettings.cs,30,Dispatch,AgentStudio.Dispatch.DispatchWeightRevision,DispatchWeightRevision,signature,present
+backend/Shared/Models/PipelineModels.cs,338,Git,AgentStudio.Git.IntegrationConflictReport,IntegrationConflictReport,signature,present
+backend/Shared/Models/TaskProvenance.cs,456,Git,AgentStudio.Git.IntegrationConflictReport,IntegrationConflictReport,signature,present
+backend/Shared/Models/ClientIdentity.cs,118,Operator,AgentStudio.Operator.CapacityTrialRecord,CapacityTrialRecord,signature,present
+backend/Shared/Models/TaskReferences.cs,58,Personas,AgentStudio.Personas.PersonaDescriptorValidator,PersonaDescriptorValidator,body,present
+backend/Shared/Models/TaskReferences.cs,58,Personas,AgentStudio.Personas.PersonaDescriptorValidator.Slug(),Slug,member,present
+backend/Shared/Models/PipelineModels.cs,225,Pipeline,AgentStudio.Pipeline.GateVerdictSource,GateVerdictSource,signature,present
+backend/Shared/Models/ProjectSettings.cs,41,Pipeline,AgentStudio.Pipeline.BatchGateFormationOptions,BatchGateFormationOptions,signature,present
+backend/Shared/Models/ProjectSettings.cs,41,Pipeline,AgentStudio.Pipeline.BatchGateFormationOptions..ctor,BatchGateFormationOptions,new,present
+backend/Shared/Models/TaskRequests.cs,211,Pipeline,AgentStudio.Pipeline.ActiveBatchMembership,ActiveBatchMembership,signature,present
+backend/Shared/Models/TaskRequests.cs,427,Registry,AgentStudio.Registry.ComponentRoutingRequest,ComponentRoutingRequest,signature,present
+backend/Shared/Models/PipelineModels.cs,352,Review,AgentStudio.Review.ReviewFindingCounts,ReviewFindingCounts,signature,present
+backend/Shared/Models/PipelineModels.cs,401,Review,AgentStudio.Review.ReviewFindingCounts,ReviewFindingCounts,signature,present
+backend/Shared/Models/TaskInfo.cs,484,Review,AgentStudio.Review.ReviewProjectionView,ReviewProjectionView,signature,present
+backend/Shared/Models/PickupHold.cs,276,Runner,AgentStudio.Runner.WorktreeRunPolicy,WorktreeRunPolicy,body,present
+backend/Shared/Models/PickupHold.cs,276,Runner,AgentStudio.Runner.WorktreeRunPolicy.RequiresWorktree(),RequiresWorktree,member,present
+backend/Shared/Models/RunnerStatus.cs,298,Runner,AgentStudio.Runner.ProviderLimitStatus,ProviderLimitStatus,signature,present
+backend/Shared/Models/TaskInfo.cs,45,Runner,AgentStudio.Runner.RemoteClaimFailureState,RemoteClaimFailureState,signature,present
+backend/Shared/FileVersionedReadCache.cs,46,Tasks,AgentStudio.Tasks.TaskIndexWork,TaskIndexWork,static access,present
+backend/Shared/FileVersionedReadCache.cs,46,Tasks,AgentStudio.Tasks.TaskIndexWork.Stat(),Stat,member,present
+backend/Shared/Models/RunnerStatus.cs,52,Tasks,AgentStudio.Tasks.TaskCoreRecord,TaskCoreRecord,signature,present
+backend/Shared/Models/RunnerStatus.cs,53,Tasks,AgentStudio.Tasks.TaskCoreRecord.Id,Id,member,present
+backend/Shared/Models/RunnerStatus.cs,53,Tasks,AgentStudio.Tasks.TaskCoreRecord.Key,Key,member,present
+backend/Shared/Models/RunnerStatus.cs,53,Tasks,AgentStudio.Tasks.TaskCoreRecord.TaskKey,TaskKey,member,present
+backend/Shared/Models/TaskInfo.cs,251,Tasks,AgentStudio.Tasks.OlderBriefDeliveryOffer,OlderBriefDeliveryOffer,signature,present
+backend/Shared/Models/TaskInfo.cs,257,Tasks,AgentStudio.Tasks.AcceptanceAttemptGap,AcceptanceAttemptGap,signature,present
+backend/Shared/Models/TaskRequests.cs,213,Tasks,AgentStudio.Tasks.CompletionContentFacts,CompletionContentFacts,signature,present
+backend/Shared/Models/TaskInfo.cs,473,TestRuns,AgentStudio.TestRuns.TaskTestRunEvidence,TaskTestRunEvidence,signature,present
+backend/Shared/Models/AdHocUsageModels.cs,127,Tokens,AgentStudio.Tokens.ModelIdentity,ModelIdentity,body,present
+backend/Shared/Models/AdHocUsageModels.cs,127,Tokens,AgentStudio.Tokens.ModelIdentity.Resolve(),Resolve,member,present
+backend/Shared/Models/AdHocUsageModels.cs,127,Tokens,AgentStudio.Tokens.ResolvedModelIdentity.ModelId,ModelId,member,present
+backend/Shared/Models/AdHocUsageModels.cs,128,Tokens,AgentStudio.Tokens.ResolvedModelIdentity.Cli,Cli,member,present

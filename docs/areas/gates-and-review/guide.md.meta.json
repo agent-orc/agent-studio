@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-taskboard.local/schemas/wiki-document-companion.schema.json",
+  "schemaVersion": "wiki-document-companion/v1",
+  "title": "Gates and review guide",
+  "kind": "guide",
+  "owner": "quality-lead",
+  "contributors": [
+    "steering",
+    "security-officer"
+  ],
+  "source": {
+    "path": "docs/areas/gates-and-review/guide.md",
+    "type": "markdown",
+    "fingerprint": {
+      "algorithm": "sha256",
+      "hash": "932e19841fe2b2f0387aa4f9ff9e313f72f46dbadbc81ee076d48ca288abb58f",
+      "sizeBytes": 12058,
+      "lineCount": 139,
+      "capturedAt": "2026-12-09T17:59:31.640Z"
+    }
+  }
+}

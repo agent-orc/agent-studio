@@ -65,6 +65,12 @@ public sealed record OperatorApproval
     public required string DelegatedBy { get; init; }
     public required string OperationId { get; init; }
     public OperatorTier Tier { get; init; } = OperatorTier.T2;
+    /// <summary>
+    /// The confirmation level the request waited at (AGT-4747): <c>click</c> or
+    /// <c>second-factor</c>. A record written before the levels has none and is
+    /// decided with a second factor.
+    /// </summary>
+    public string? Level { get; init; }
     public required string Method { get; init; }
     public required string Path { get; init; }
     public string Query { get; init; } = "";
@@ -93,13 +99,48 @@ public sealed record OperatorApproval
 /// <summary>What the policy step knows about a T2 request when it opens an approval request.</summary>
 public sealed record OperatorApprovalRequestFacts(
     string PrincipalId, string SessionId, string Actor, string DelegatedBy, OperatorOperation Operation, string Method,
-    string Path, string Query, string? Parameters, string ParameterDigest, string? Target, string InstructionSource, string? Reason);
+    string Path, string Query, string? Parameters, string ParameterDigest, string? Target, string InstructionSource, string? Reason)
+{
+    /// <summary>The confirmation level the request waits at; <c>null</c> reads as second-factor.</summary>
+    public string? Level { get; init; }
+}
 
 public sealed record DecideOperatorApprovalRequest(string? Note);
+
+/// <summary>
+/// The Owner decides several waiting requests at once (AGT-4748,
+/// <c>POST /api/auth/iam/operator-approvals/decide</c>): one decision, a note per
+/// request, and one step-up when any of them waits at <c>second-factor</c>.
+/// </summary>
+public sealed record DecideOperatorApprovalsRequest(IReadOnlyList<OperatorApprovalDecisionItem>? Items, bool? Approve);
+
+public sealed record OperatorApprovalDecisionItem(string? Id, string? Note);
+
+/// <summary>One request of a bulk decision: decided, or refused with the reason it was not.</summary>
+public sealed record OperatorApprovalDecisionOutcome(string Id, OperatorApproval? Approval, string? Error, string? Message);
+
+/// <summary>One request of a bulk decision as the Owner's page reads it.</summary>
+public sealed record OperatorApprovalDecisionOutcomeResponse(string Id, OperatorApprovalResponse? Approval, string? Error, string? Message);
 
 public sealed record OperatorApprovalResponse(
     string Id, string PrincipalId, string? PrincipalName, string SessionId, string Actor, string DelegatedBy, string Operation,
     string OperationTitle, OperatorTier Tier, string Method, string Path, string Query, string? Parameters, string ParameterDigest,
     string? Target, string InstructionSource, string? Reason, DateTime RequestedAt, DateTime ExpiresAt, string State,
     string? DecidedBy, DateTime? DecidedAt, string? DecisionNote, DateTime? ApprovalExpiresAt, DateTime? UsedAt,
-    int? ResultStatus, DateTime? CancelledAt, string? CancelReason);
+    int? ResultStatus, DateTime? CancelledAt, string? CancelReason)
+{
+    /// <summary>The level the Owner decides at: <c>click</c> without, <c>second-factor</c> with a fresh step-up.</summary>
+    public string Level { get; init; } = OperatorConfirmationLevels.SecondFactor;
+    /// <summary>The Studio page that shows this request, relative to the Studio origin.</summary>
+    public string Link => OperatorApprovalLinks.Relative(Id);
+}
+
+/// <summary>Where the Owner confirms one approval request (AGT-4747): the approvals list with the request in focus.</summary>
+public static class OperatorApprovalLinks
+{
+    public static string Relative(string approvalId) => $"/#/workspace/settings/access?approval={Uri.EscapeDataString(approvalId)}";
+
+    /// <summary>The absolute link on the origin the request came in on.</summary>
+    public static string Absolute(HttpRequest request, string approvalId)
+        => $"{request.Scheme}://{request.Host}{request.PathBase}{Relative(approvalId)}";
+}

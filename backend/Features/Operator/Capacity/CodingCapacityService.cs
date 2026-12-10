@@ -57,6 +57,9 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
                 || string.Equals(lease.ClientId, id, StringComparison.OrdinalIgnoreCase)));
         var integration = gitProjection.ReadDependencyIntegration(board.Live);
         var occupancy = ProjectExecutionPolicy.ProjectOccupancy(board.Live);
+        // The comparison set depends on the project only, so build it once per
+        // project and request instead of once per Ready card.
+        var overlapSets = new Dictionary<string, OverlapComparisonSet.ProjectSet>(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<CapacityBlock> Blocks(TaskInfo task)
         {
             var project = settings.Get(task.ProjectName);
@@ -92,8 +95,14 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             var blocks = CapacityClaimability.Blocks(task, project, hosts,
                 board.AutomationReferences, integration, forecast,
                 ProjectExecutionPolicy.EvaluateProjectSlot(occupancy, task.ProjectName, project), dispatch.Presentation(task));
-            var overlap = dispatch.IsLive(task.ProjectName) ? null
-                : CapacityClaimability.Overlap(task, project, board.Live, integration);
+            CapacityBlock? overlap = null;
+            if (!dispatch.IsLive(task.ProjectName))
+            {
+                if (!overlapSets.TryGetValue(task.ProjectName, out var comparison))
+                    overlapSets[task.ProjectName] = comparison =
+                        CapacityClaimability.Comparison(task.ProjectName, project, board.Live, integration);
+                overlap = CapacityClaimability.Overlap(task, project, comparison);
+            }
             return blocks.Concat(best.Blocks ?? []).Concat(overlap is null ? [] : new[] { overlap }).ToArray();
         }
         var waits = new Dictionary<string, WaitsOnStatus>(StringComparer.OrdinalIgnoreCase);
@@ -113,11 +122,15 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             var slots = ProjectSlots(config, assigned, occupancy.GetValueOrDefault(project),
                 RemoteProjectRepositoryResolver.Resolve(registered, config.IntegrationBranch), now);
             var projectTasks = tasks.Where(task => string.Equals(task.ProjectName, project, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var projectSlot = ProjectExecutionPolicy.EvaluateProjectSlot(occupancy, project, config);
             return CodingCapacityProjection.Project(project, projectTasks,
                 references, slots.Total, slots.Used, Blocks, Waits, slots.Admissible, slots.Blocks,
                 assigned.Select(host => host.LastProgressAt).Max(), assigned.SelectMany(host => host.AdmissionLimits).Distinct().ToArray()) with
                 {
                     Allocations = assigned.Select(host => host.Allocation).OfType<CapacityAllocation>().ToArray(),
+                    Runners = RunnerSlots(assigned),
+                    ProjectLimit = new(projectSlot.Occupied, projectSlot.Limit, projectTasks
+                        .Where(task => task.State == TaskStates.Progress).Select(CodingCapacityProjection.Key).ToArray()),
                     Wait = waitReader?.Read(project, config, projectTasks, new DateTimeOffset(now)),
                 };
         }).ToArray();
@@ -128,7 +141,7 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             fleetTotals.Used, task => byCard[CodingCapacityProjection.Key(task)].Blocks.Where(block => block.Class != "dependency").ToArray(), Waits,
             Math.Min(fleetTotals.Admissible, rows.Sum(row => row.AdmissibleSlots)), fleetHosts.SelectMany(host => host.AdmissionBlocks).Distinct().ToArray(),
             fleetHosts.Select(host => host.LastProgressAt).Max(), fleetHosts.SelectMany(host => host.AdmissionLimits).Distinct().ToArray()) with
-            { Allocations = fleetHosts.Select(host => host.Allocation).OfType<CapacityAllocation>().ToArray() };
+            { Allocations = fleetHosts.Select(host => host.Allocation).OfType<CapacityAllocation>().ToArray(), Runners = RunnerSlots(fleetHosts) };
         fleet = fleet with { MaxConcurrentCards = Math.Min(fleet.MaxConcurrentCards, rows.Sum(row => row.MaxConcurrentCards)) };
         var subscriptions = includeQuota ? CodingCapacityProjection.Subscriptions(quota.GetCached(), now) : [];
         return new(fleet, rows, subscriptions);
@@ -141,6 +154,10 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
         return report.Projects.Select(project => idle.Observe(project, [], nowUtc))
             .Append(idle.Observe(report.Fleet, report.Subscriptions, nowUtc)).OfType<OperatorDecisionFact>().ToArray();
     }
+
+    private static CapacityRunnerSlots[] RunnerSlots(IEnumerable<CapacityHost> hosts)
+        => hosts.Select(host => new CapacityRunnerSlots(host.Id, host.Name, host.Slots, host.Used,
+            Math.Max(0, host.Slots - host.Used), host.AdmissibleSlots)).ToArray();
 
     internal sealed record ProjectCapacitySlots(int Total, int Used, int Admissible, IReadOnlyList<CapacityBlock> Blocks);
 
@@ -185,7 +202,8 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
     }
 
     internal static CapacityHost[] Hosts(DateTime now, IEnumerable<ClientIdentity> identities,
-        IReadOnlyList<RunnerCapabilitySnapshotDto> snapshots, Func<string, int>? activeLeases = null)
+        IReadOnlyList<RunnerCapabilitySnapshotDto> snapshots, Func<string, int>? activeLeases = null,
+        bool requireFallbackWriteAccess = true)
     {
         var clientsById = identities.DistinctBy(client => client.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(client => client.Id, StringComparer.OrdinalIgnoreCase);
@@ -197,7 +215,7 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             && host.HostAdmission.AdmissionState == "open" && Fresh(host.LastSeenAt, now)
             && host.Telemetry is { } telemetry && Fresh(telemetry.ObservedAt, now)
             && host.Capabilities.Any(capability => capability.Key == CapabilityProtocol.CodingExecutor && capability.IsFresh))
-            .Where(host => !clientsById.TryGetValue(host.RunnerId, out var client) || Usable(client))
+            .Where(host => !clientsById.TryGetValue(host.RunnerId, out var client) || Usable(client, requireFallbackWriteAccess))
             .Select(host =>
             {
                 clientsById.TryGetValue(host.RunnerId, out var client);
@@ -214,8 +232,18 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
                 var blocks = new List<CapacityBlock>();
                 if (adopted is null && configured is not null)
                     blocks.Add(new("admission", "Current capacity adoption is not reported"));
-                if (host.Telemetry.ClaimLoadGate is { State: "closed" } gate)
-                    blocks.Add(new("admission", $"Host load gate is closed ({gate.LoadPerCore:0.##} per core, threshold {gate.Threshold:0.##})"));
+                if (host.Telemetry.ClaimHold is { } hold && hold.IsFresh(now))
+                    blocks.Add(new("admission", $"{hold.Code}: {hold.Reason}"));
+                else if (host.Telemetry.ClaimLoadGate is { State: "closed" } gate)
+                    blocks.Add(new("admission", gate.Reason switch
+                    {
+                        // AGT-4234: memory closes claims next to load.
+                        ClaimGateReasons.MemoryAvailable when gate is { MemoryAvailableBytes: { } free, MinimumMemoryAvailableBytes: { } floor }
+                            => $"Host memory gate is closed ({free / 1073741824d:0.#} GiB available, below {floor / 1073741824d:0.#} GiB)",
+                        ClaimGateReasons.MemoryPressure when gate.MemoryPressureAvg10 is { } pressure
+                            => $"Host memory gate is closed (memory pressure {pressure:0.#}%, limit {gate.MaximumMemoryPressureAvg10:0.#}%)",
+                        _ => $"Host load gate is closed ({gate.LoadPerCore:0.##} per core, threshold {gate.Threshold:0.##})",
+                    }));
                 return new CapacityHost(host.RunnerId, host.Name, host.HostId, Math.Max(0, slots), used,
                     host.Capabilities.Where(capability => capability.IsFresh).Select(capability => capability.Key).ToHashSet(StringComparer.Ordinal), host.InstanceId)
                 {
@@ -226,7 +254,7 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
                     AdmissibleSlots = Math.Max(0, slots - used),
                 };
             }).ToArray();
-        var legacy = clientsById.Values.Where(host => !authoritative.Contains(host.Id) && Usable(host)
+        var legacy = clientsById.Values.Where(host => !authoritative.Contains(host.Id) && Usable(host, requireFallbackWriteAccess)
             && host.RunnerDaemonState == "running" && host.LastSeenAt is { } seen && Fresh(seen, now))
             .Select(host =>
             {
@@ -269,8 +297,9 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
     }
 
     private static bool Fresh(DateTime seen, DateTime now) => seen <= now && now - seen <= CodingCapacityProjection.HostFreshness;
-    private static bool Usable(ClientIdentity host) => host.Kind != ClientIdentityKind.Retired
-        && host.DrainRequestedAt is null && host.RetireRequestedAt is null && host.RunnerGitStatus != "read-only";
+    private static bool Usable(ClientIdentity host, bool requireFallbackWriteAccess)
+        => host.Kind != ClientIdentityKind.Retired && host.DrainRequestedAt is null && host.RetireRequestedAt is null
+            && (!requireFallbackWriteAccess || host.RunnerGitStatus != "read-only");
 
     internal static bool Assigned(ProjectSettings project, CapacityHost host)
         => ProjectExecutionPolicy.IsLocalExecution(project) ? host.IsLocal

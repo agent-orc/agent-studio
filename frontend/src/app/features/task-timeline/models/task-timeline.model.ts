@@ -67,9 +67,15 @@ export const TIMELINE_KIND = {
   steeringFeedback: 'steering_feedback',
   continuationBaseRecorded: 'continuation_base_recorded',
   briefChanged: 'brief_changed',
+  routeChanged: 'route_changed',
   completionContentRefused: 'completion_content_refused',
   completionContentOverridden: 'completion_content_overridden',
   contentReviewRequested: 'content_review_requested',
+  briefCheckPassed: 'brief_check_passed',
+  briefCheckFindings: 'brief_check_findings',
+  briefCheckUnavailable: 'brief_check_unavailable',
+  briefCheckReleased: 'brief_check_released',
+  briefCheckSkipped: 'brief_check_skipped',
 } as const;
 
 /** The three terminals of the completion loop. */

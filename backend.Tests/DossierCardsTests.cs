@@ -1,4 +1,3 @@
-using AgentStudio.Docs;
 using AgentStudio.Pipeline;
 using AgentStudio.Tasks;
 using Xunit;
@@ -62,6 +61,35 @@ public sealed class DossierCardsTests
         Assert.Equal("§4", slice.Section);
         Assert.Equal("NV-D2", slice.Decision);
         Assert.Equal(["staging"], slice.Environments);
+    }
+
+    [Fact]
+    public void Backfill_ReadsEachConceptContractOnceAcrossDossiers()
+    {
+        var first = Dossier("docs/operations/one/index.html") with { ImplementationTaskKeys = ["AGT-1"] };
+        var second = Dossier("docs/operations/two/index.html") with { RelatedTaskKeys = ["AGT-2"] };
+        var third = Dossier("docs/operations/three/index.html") with { RelatedTaskKeys = ["AGT-4"] };
+        var concept = Task("AGT-1", "Concept") with { Mode = TaskModes.Concept, FolderPath = "concept" };
+        var ambiguous = Task("AGT-2", "Ambiguous") with { Mode = TaskModes.Concept, FolderPath = "ambiguous" };
+        var missing = Task("AGT-3", "Missing") with { Mode = TaskModes.Concept, FolderPath = "missing" };
+        var related = Task("AGT-4", "Related") with { FolderPath = "related" };
+        var reads = new List<string>();
+
+        var plan = DossierBackfillPolicy.Plan([concept, ambiguous, missing, related], [first, second, third],
+            _ => [], folder =>
+            {
+                reads.Add(folder);
+                return folder switch
+                {
+                    "concept" => first.EntryPath.ToUpperInvariant(),
+                    "ambiguous" => first.EntryPath,
+                    _ => null,
+                };
+            });
+
+        Assert.Equal(["concept", "ambiguous", "missing"], reads);
+        Assert.Equal([(concept, first.EntryPath, (int?)0), (related, third.EntryPath, null)],
+            plan.Select(item => (item.Task, item.Dossier.Path, item.Dossier.ImplementationIndex)));
     }
 
     [Fact]

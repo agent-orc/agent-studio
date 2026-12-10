@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -363,7 +363,7 @@ public sealed class ManagedRepositoryPushOutboxTests : IDisposable
     }).Build();
     private WorkspaceArtifactPushQueue Queue() => new(Config());
     private WorkspaceArtifactPushWorker Worker(WorkspaceArtifactPushQueue queue, FakeOrigin origin,
-        TimeProvider? clock = null, AgentStudio.State.SupervisorAdvisoryStore? advisories = null) =>
+        TimeProvider? clock = null, AgentStudio.Infrastructure.State.SupervisorAdvisoryStore? advisories = null) =>
         new(queue, NullLogger<WorkspaceArtifactPushWorker>.Instance, Config(), null, advisories,
             clock ?? new Microsoft.Extensions.Time.Testing.FakeTimeProvider(), origin.Run);
 
@@ -485,7 +485,7 @@ public sealed class ManagedRepositoryPushOutboxTests : IDisposable
         var approved = Approved();
         Queue().Enqueue(approved);
         var origin = new FakeOrigin { Tip = new string('b', 40), RejectPush = true };
-        var advisories = new AgentStudio.State.SupervisorAdvisoryStore();
+        var advisories = new AgentStudio.Infrastructure.State.SupervisorAdvisoryStore();
         using var worker = Worker(Queue(), origin, advisories: advisories);
 
         await worker.SweepPendingAsync(default);

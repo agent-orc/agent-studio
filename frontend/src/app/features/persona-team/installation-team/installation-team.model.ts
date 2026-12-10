@@ -9,6 +9,7 @@ export interface InstallationRole {
   charterRevision: string;
   operations: string[];
   available: boolean;
+  instanceId?: string | null;
 }
 
 interface MeasurementRule {

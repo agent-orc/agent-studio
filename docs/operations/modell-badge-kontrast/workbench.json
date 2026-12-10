@@ -4,11 +4,13 @@
   "title": "Modell-Badges: Kontrast im hellen Theme",
   "summary": "ENTSCHIEDEN 09.08. (Operator): Satz A, Umsetzung als Studio-Theme-Token -> Karte AGT-2527 (2-ready). Operator-Befund 08.08.: das helle GPT-Grün ist kaum lesbar. Audit: Der Chip ist cac-model-level-indicator aus der Chat-Library (shared); alle vier Familienfarben (#d97757/#38bdf8/#a78bfa/#4ec9b0) sind Dark-Theme-Farben — im hellen Theme fallen alle durch AA (1,92-2,94:1 bei 9px-Fettschrift, Grenze 4,5:1). Betroffen: Board-Karten, Task-Detail-Header, Protokoll-Zeilen. Die Library exponiert --model-family-*-Custom-Properties: Fix ist Studio-seitig per Theme-Token möglich, ohne Library-Release. Vermessene AA-Kandidaten je Familie mit Farbton-Erhalt liegen bei; Entscheidung: Kandidaten-Satz A (moderat, 4,9-6,7:1) oder B (kräftig, 6,9-8,5:1).",
   "entrypoint": "index.html",
-  "status": "documented",
+  "status": "archived",
+  "kind": "story",
+  "state": "done",
   "phase": "testing",
-  "updatedAt": "2026-08-11T14:45:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",
-  "statusReason": "The operator selected set A on 2026-08-09 and implementation card AGT-2527 is archived.",
+  "statusReason": "Finished: set A chosen on 2026-08-09 and delivered by AGT-2527; colours now come from the Studio token set (AGT-4272) (2026-12-06, AGT-4757)",
   "sourceTaskKeys": [],
   "relatedTaskKeys": [
     "AGT-2527"
@@ -29,5 +31,12 @@
       "reviewedBy": "Operator",
       "note": "AGT-W53 matrix approved by the operator on 2026-09-13; consolidation, archiving with artefacts and area tags follow AGT-W55."
     }
-  ]
+  ],
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux",
+    "accessibility",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -11,6 +11,12 @@ public sealed record ConceptDossierSummary
     public bool NoDossierNeeded { get; init; }
     public string? NoDossierReason { get; init; }
     public DateTime? DeclaredAt { get; init; }
+
+    /// <summary>
+    /// Task-relative page attached to the card when the concept was a small
+    /// story (<c>results/...html</c>); shown on the card detail.
+    /// </summary>
+    public string? AttachedPage { get; init; }
     public bool ContractSatisfied =>
         !string.IsNullOrWhiteSpace(RepoRelativePath) || NoDossierNeeded;
 }

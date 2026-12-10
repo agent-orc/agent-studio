@@ -7,6 +7,12 @@ namespace AgentStudio.Tests;
 
 public sealed class BatchGatePilotIsolationRetryTests : BatchGatePilotServiceTests
 {
+    public BatchGatePilotIsolationRetryTests()
+    {
+        // Transition failures reopen real files; none simulates kernel or power loss.
+        AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+    }
+
     [Fact]
     public async Task Cancelled_solo_flight_requeues_without_a_proven_red_finding()
     {

@@ -9,7 +9,8 @@ namespace AgentStudio.Git;
 /// ranges, the run trailer index, curated integration merges, producer
 /// cursors, diff objects and the project integration view. The producer is
 /// the only writer. Request handlers never open the store except to read a
-/// diff object's patch by key, which is an indexed read without Git.
+/// diff object's patch by key, or a commit or range the in-memory catalog
+/// evicted (AGT-4799); both are indexed reads without Git.
 /// </summary>
 public sealed partial class GitFactStore
 {
@@ -175,17 +176,7 @@ public sealed partial class GitFactStore
                 """, ("$repo", repoId)))
             using (var reader = command.ExecuteReader())
             {
-                while (reader.Read())
-                {
-                    var files = JsonSerializer.Deserialize<StoredFile[]>(reader.GetString(8), Json) ?? [];
-                    commits.Add(new GitCommitFact(reader.GetString(0), reader.GetString(1),
-                        reader.GetString(2).Split(' ', StringSplitOptions.RemoveEmptyEntries), reader.GetString(3),
-                        DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(4)).UtcDateTime, reader.GetString(5),
-                        reader.GetString(6),
-                        reader.IsDBNull(7) ? new Dictionary<string, string>()
-                            : JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(7), Json) ?? [],
-                        files.Select(file => new GitCommitFileFact(file.S, file.P, file.O, file.A, file.R, file.B)).ToArray()));
-                }
+                while (reader.Read()) commits.Add(CommitRow(reader));
             }
 
             var tips = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -312,6 +303,23 @@ public sealed partial class GitFactStore
         }
     }
 
+    /// <summary>Finds existing diff objects without loading their manifests or patches.</summary>
+    internal HashSet<string> ReadStoredDiffObjectIds(IReadOnlyCollection<string> objectIds)
+    {
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        if (objectIds.Count == 0 || !CanRead()) return found;
+
+        using var connection = Connect(_path!);
+        using var command = Command(connection, null,
+            "SELECT object_id FROM git_diff_objects WHERE object_id = $id", ("$id", ""));
+        foreach (var objectId in objectIds)
+        {
+            command.Parameters["$id"].Value = objectId;
+            if (command.ExecuteScalar() is string storedId) found.Add(storedId);
+        }
+        return found;
+    }
+
     /// <summary>The manifests of <paramref name="objectIds"/> that exist. Indexed reads, no Git.</summary>
     internal IReadOnlyDictionary<string, GitDiffObjectManifest> ReadDiffObjects(IReadOnlyCollection<string> objectIds)
     {
@@ -363,6 +371,50 @@ public sealed partial class GitFactStore
     /// gate: WAL lets them read the last committed state while the producer
     /// writes.
     /// </summary>
+    /// <summary>
+    /// The stored facts of one commit by full SHA or by an abbreviation that
+    /// matches exactly one stored commit (AGT-4799: the read of a commit the
+    /// catalog evicted). Indexed read, no Git. Null when unknown or unavailable.
+    /// </summary>
+    internal GitCommitFact? ReadCommit(string repoId, string sha)
+    {
+        if (string.IsNullOrWhiteSpace(sha) || !CanRead()) return null;
+        var prefix = sha.Trim().ToLowerInvariant();
+        using var connection = Connect(_path!);
+        // Stored SHAs are lowercase hex, so '~' bounds every SHA with this prefix.
+        using var command = Command(connection, null, """
+            SELECT sha, short_sha, parents, tree, author_time, author, subject, trailers, files
+            FROM git_commit_facts WHERE repo_id = $repo AND sha >= $low AND sha < $high LIMIT 2
+            """, ("$repo", repoId), ("$low", prefix), ("$high", prefix + "~"));
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) return null;
+        var fact = CommitRow(reader);
+        return reader.Read() ? null : fact;
+    }
+
+    /// <summary>The stored SHAs of one commit range key, or null (AGT-4799). Indexed read, no Git.</summary>
+    internal IReadOnlyList<string>? ReadRange(string repoId, string key)
+    {
+        if (string.IsNullOrWhiteSpace(key) || !CanRead()) return null;
+        using var connection = Connect(_path!);
+        using var command = Command(connection, null,
+            "SELECT shas FROM git_commit_ranges WHERE repo_id = $repo AND range_key = $key",
+            ("$repo", repoId), ("$key", key));
+        return command.ExecuteScalar() is string shas ? shas.Split(' ', StringSplitOptions.RemoveEmptyEntries) : null;
+    }
+
+    private static GitCommitFact CommitRow(SqliteDataReader reader)
+    {
+        var files = JsonSerializer.Deserialize<StoredFile[]>(reader.GetString(8), Json) ?? [];
+        return new GitCommitFact(reader.GetString(0), reader.GetString(1),
+            reader.GetString(2).Split(' ', StringSplitOptions.RemoveEmptyEntries), reader.GetString(3),
+            DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(4)).UtcDateTime, reader.GetString(5),
+            reader.GetString(6),
+            reader.IsDBNull(7) ? new Dictionary<string, string>()
+                : JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(7), Json) ?? [],
+            files.Select(file => new GitCommitFileFact(file.S, file.P, file.O, file.A, file.R, file.B)).ToArray());
+    }
+
     private bool CanRead()
     {
         lock (_gate) return _path is not null && (_opened || EnsureOpen()) && !_unavailable;

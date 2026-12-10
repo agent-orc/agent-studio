@@ -27,10 +27,12 @@ public sealed class TransitionDecisionBoundaryTests
         "AiOperatorDecisionPolicy", "OperatorAdmissionPolicy", "RunLivenessPolicy", "SteerTimeoutPolicy", "StaleProgressPolicy",
         "GateEnvironmentRetryPolicy", "GateEnvironmentContinuationPolicy",
         "DeliveryChainPolicy", "AutoReviewStrandingPolicy", "CauseBreakerClosePolicy", "IntakeRoutingPolicy", "AcceptanceRailDecisionPolicy",
+        // AGT-4727: routing of a brief check verdict.
+        "BriefCheckRoutingPolicy",
         // AGT-3207: interventions on operational stall events.
         "StallInterventionPolicy",
         // AGT-3219: queue overrun, backlog and release rule of the batch gate.
-        "GateQueueStallPolicy", "PostMergeSchedulingPolicy",
+        "GateQueueStallPolicy", "PostMergeSchedulingPolicy", "PostMergeEnvironmentFaultPolicy",
         "LineGuardianPolicy", "RedDevelopRepairPolicy", "RedTestTriagePolicy", "TestQuarantineLifecyclePolicy", "HoldScopePolicy", "BisectVerdictPolicy",
         // AGT-3563: batch phase changes and the batch claim invariants.
         "BatchPhaseTransitionPolicy", "BatchGateInvariantPolicy", "BatchPendingRecoveryPolicy",
@@ -44,6 +46,10 @@ public sealed class TransitionDecisionBoundaryTests
         "DispatchPickupPolicy", "DispatchPlanPolicy", "DispatchConflictPolicy", "DispatchCompetitionPolicy", "DispatchRecutPolicy", "DispatchWavePolicy",
         // AGT-4656: red-develop repair priority in the integration lane.
         "IntegrationQueuePriorityPolicy",
+        // AGT-4716 (GP-D8 B): Steering case-to-card and authorized-diff rules.
+        "SteeringCardPolicy", "SteeringDiffPolicy",
+        // AGT-4717 (GP-D9 B): Steering outcome window and revert rules.
+        "SteeringOutcomePolicy", "SteeringRevertPolicy",
     ];
 
     [Fact]
@@ -126,10 +132,10 @@ public sealed class TransitionDecisionBoundaryTests
         {
             ["backend/Features/Runner/MonolithOrchestrationEndpoints.cs"] =
                 [@"transition\s*=\s*MonolithTransitionAdapter\.Decide\([\s\S]{0,1500}MonolithTransitionAdapter\.StageDecisionPolicyToStageAction\(transition\.Action\)"],
-            ["backend/Features/Runner/V1ReviewPlaneEndpoints.cs"] =
+            ["backend/Features/Review/V1ReviewPlaneEndpoints.cs"] =
                 [@"var\s+budgetDecision\s*=\s*MonolithTransitionAdapter\.ReviewBudget\([\s\S]{0,1800}var\s+roundBudget\s*=\s*budgetDecision\.RoundBudget",
                  @"var\s+shadowDecision\s*=\s*MonolithTransitionAdapter\.Decide\([\s\S]{0,900}monolithAction:\s*shadowDecision\.Action"],
-            ["backend/Features/Runner/ReviewDecisionOrchestrator.cs"] =
+            ["backend/Features/Review/ReviewDecisionOrchestrator.cs"] =
                 [@"var\s+budgetDecision\s*=\s*MonolithTransitionAdapter\.ReviewBudget\([\s\S]{0,1800}var\s+roundBudget\s*=\s*budgetDecision\.RoundBudget"],
             ["backend/Features/Runner/OperatorSweeps/OperatorSweepService.cs"] =
                 [@"var\s+decision\s*=\s*MonolithTransitionAdapter\.Sweep\([\s\S]{0,250}decision\.Action"],
@@ -150,7 +156,7 @@ public sealed class TransitionDecisionBoundaryTests
                 .Select(call => $"{method.DeclaringType?.FullName}.{method.Name}: {call.DeclaringType?.Name}.{call.Name}"))
             .ToArray();
         Assert.True(directCalls.Length == 0, string.Join(", ", directCalls));
-        var batch = File.ReadAllText(Path.Combine(root, "backend/Features/Pipeline/BatchGate/BatchGatePilotService.cs"));
+        var batch = File.ReadAllText(Path.Combine(root, "backend/Features/Gates/BatchGate/BatchGatePilotService.cs"));
         Assert.Matches(@"TransitionDecision BatchShadowDecision\([^)]*\)\s*=>\s*AgentStudio\.Runner\.MonolithTransitionAdapter\.StageGateTransition\(", batch);
     }
 

@@ -1,6 +1,8 @@
 import { DestroyRef, computed, effect, inject, signal, untracked, type OutputEmitterRef, type Signal, type WritableSignal } from '@angular/core';
 
 import type { RegistryWorkspaceListItem } from '../../models/task.model';
+import { StudioPanelStateService } from './services/studio-panel-state.service';
+import { StudioTabStateService } from './services/studio-tab-state.service';
 import { ShellAccessService } from '../../services/shell-access.service';
 import { clearVisibleInterval, setVisibleInterval } from '../../utils/visible-interval';
 import { WorkspaceQuotaBoardState } from '../quota';
@@ -29,7 +31,8 @@ export const STUDIO_HEADER_NAV_ITEMS: readonly CockpitNavItem[] = [
   { id: 'chat', label: 'Project chat', inlineFrom: 'tablet' },
   // AGT-3836: the activity rail gives way to the content on a phone.
   { id: 'activity', label: 'Activity', inlineFrom: 'phone' },
-  { id: 'dossiers', label: 'Dossiers', inlineFrom: 'phone' },
+  { id: 'dossiers', label: 'Documents', inlineFrom: 'phone' },
+  { id: 'graph', label: 'Graph', inlineFrom: 'phone' },
   { id: 'theme', label: 'Switch theme', inlineFrom: 'desktop' },
   { id: 'environment', label: 'Environment', inlineFrom: 'tablet' },
   { id: 'settings', label: 'Orchestrator configuration', inlineFrom: null },
@@ -41,6 +44,8 @@ export const STUDIO_HEADER_NAV_ITEMS: readonly CockpitNavItem[] = [
 export interface StudioHeaderHost {
   readonly registryWorkspaces: Signal<readonly RegistryWorkspaceListItem[]>;
   readonly activeWorkspaceName: Signal<string | null>;
+  readonly activeProjectName: Signal<string | null>;
+  readonly knownProjectNames: Signal<readonly string[]>;
   readonly globalSearchOpen: WritableSignal<boolean>;
   readonly environmentOpen: WritableSignal<boolean>;
   readonly pickerOpen: WritableSignal<boolean>;
@@ -65,6 +70,8 @@ export class StudioHeaderCockpit {
   private currentWorkspaceId: string | null | undefined;
   readonly usage = inject(UsageCockpitService);
   readonly alarms = inject(UsageAlarmStateService);
+  private readonly tabs = inject(StudioTabStateService);
+  private readonly panels = inject(StudioPanelStateService);
   private readonly quotaBoard = inject(WorkspaceQuotaBoardState);
   /** Workspace whose quota the board shows: the selected one, else the default (all-projects view). */
   private readonly quotaWorkspaceId = computed<string | null>(() => {
@@ -111,6 +118,13 @@ export class StudioHeaderCockpit {
     });
   }
 
+  openGraph(): void {
+    const projects = this.host.knownProjectNames();
+    const projectName = this.host.activeProjectName() ?? (projects.length === 1 ? projects[0] : null);
+    this.tabs.open({ kind: 'graph', projectName, options: {} });
+    this.panels.noteEditorActivation();
+  }
+
   onNav(id: string, header: StudioNavigationHeaderComponent): void {
     const host = this.host;
     switch (id) {
@@ -126,6 +140,7 @@ export class StudioHeaderCockpit {
       case 'chat': host.chatToggle.emit(); return;
       case 'activity': host.openFeed(); return;
       case 'dossiers': host.openWorkbenches(null); return;
+      case 'graph': this.openGraph(); return;
       case 'theme': host.toggleTheme(); return;
       case 'environment': host.environmentOpen.set(true); return;
       case 'settings': host.openOrchSettings.emit(); return;

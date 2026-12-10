@@ -1,0 +1,8 @@
+--- a/src/shelf.ts
++++ b/src/shelf.ts
+@@ -62,4 +62,4 @@
+   page(number: number, size: number): Book[] {
+     const start = (positive(number, 'Page') - 1) * positive(size, 'Page size');
+-    return structuredClone(this.#register.books.slice(start, start + size - 1));
++    return structuredClone(this.#register.books.slice(start, start + size));
+   }

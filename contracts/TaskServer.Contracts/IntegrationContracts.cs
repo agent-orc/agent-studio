@@ -23,10 +23,12 @@ public static class IntegrationOutcomeKinds
     public const string BlockedFailingArea = "blocked-failing-area";
 
     public const string RuntimeCompatibilityHeld = "runtime-compatibility-held";
+    public const string ProjectDefinitionIncompatible = ProjectDefinitionIssueText.Incompatibility;
     public const string Failed = "failed";
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>(
-        [Integrated, AlreadyIntegrated, Conflict, StaleBase, BlockedFailingArea, RuntimeCompatibilityHeld, Failed], StringComparer.Ordinal);
+        [Integrated, AlreadyIntegrated, Conflict, StaleBase, BlockedFailingArea, RuntimeCompatibilityHeld,
+            ProjectDefinitionIncompatible, Failed], StringComparer.Ordinal);
 }
 
 public static class IntegrationCapabilities
@@ -70,7 +72,9 @@ public sealed record IntegrationCommandDto(
     DateTime UpdatedAt,
     string? IntegratedSha = null,
     string? LastOutcome = null,
-    string? Reason = null);
+    string? Reason = null,
+    // AGT-4784: the project's human co-author, filled when a lease is claimed.
+    CommitCoAuthor? CommitCoAuthor = null);
 
 /// <summary>
 /// The single-holder lease on one project's integration ref. Every grant

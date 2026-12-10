@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using AgentStudio.Personas;
 using Xunit;
@@ -17,8 +16,8 @@ public sealed class PersonaCatalogueTests
 {
     private static readonly string[] StarterIds =
     [
-        "area-warden", "budget-steward", "chief-of-staff", "cost-controller", "design-lead", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "packer",
-        "presenter", "product-manager", "quality-lead", "queue-keeper", "reliability-engineer", "security-officer", "surveyor",
+        "area-warden", "budget-steward", "card-steward", "chief-of-staff", "cost-controller", "design-lead", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "packer",
+        "presenter", "product-manager", "quality-lead", "queue-keeper", "reliability-engineer", "security-officer", "steering", "surveyor",
     ];
 
     [Fact]
@@ -56,17 +55,17 @@ public sealed class PersonaCatalogueTests
         var entries = new PersonaCatalogue().Entries.Select(entry => entry.Descriptor).ToList();
 
         // The scout joins the catalogue with its former 110,000-token Watcher subceiling.
-        Assert.Equal(1_420_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
+        Assert.Equal(1_445_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
         Assert.Equal(["cost-controller", "operations-warden"],
             entries.Where(descriptor => descriptor.StartsActive == true).Select(descriptor => descriptor.Id));
-        Assert.Equal((10, 1, 2), (entries.Count(d => d.Kind == PersonaKinds.Persona), entries.Count(d => d.Kind == PersonaKinds.Presenter),
+        Assert.Equal((12, 1, 2), (entries.Count(d => d.Kind == PersonaKinds.Persona), entries.Count(d => d.Kind == PersonaKinds.Presenter),
             entries.Count(d => d.Kind == PersonaKinds.Manager)));
         Assert.All(entries.Where(d => (d.Kind is PersonaKinds.Persona or PersonaKinds.Presenter) &&
-            d.Id != "operations-warden"), d => Assert.NotNull(PersonaReportTemplates.Find(d.Report.Template)));
+            d.Id is not ("operations-warden" or CardStewardRole.Id)), d => Assert.NotNull(PersonaReportTemplates.Find(d.Report.Template)));
         Assert.All(entries.Where(d => d.Kind == PersonaKinds.Manager), d => Assert.Equal(PersonaAutonomy.Decide, d.Attributes.Autonomy));
 
         var warden = entries.Single(descriptor => descriptor.Id == "operations-warden");
-        Assert.Equal(("2026.11.1", "operations", "balanced", "high"),
+        Assert.Equal(("2026.12.4", "operations", (string?)null, "high"),
             (warden.Revision, warden.Aspect, warden.Model.CapabilityClass, warden.Model.Thinking));
         Assert.Equal(new PersonaBudgetV1(140_000, 10, 4, 2, 15), warden.Budget);
         Assert.Equal(("P1D", "06:30", "P7D"), (warden.Cadence.Report, warden.Cadence.DueAtLocal, warden.Cadence.Window));
@@ -77,6 +76,33 @@ public sealed class PersonaCatalogueTests
             "backup.none-scheduled:95", "backup.last-good-age>48h:90", "credential.expired:95", "restore-test.age>35d:70",
             "escrow.unconfirmed:85",
         });
+    }
+
+    [Fact]
+    public void Descriptor_categories_follow_token_economy()
+    {
+        var descriptor = WardenFromFile();
+        foreach (var category in Enum.GetNames<TokenEconomy.CapabilityTier>())
+            Assert.Empty(PersonaDescriptorValidator.Validate(
+                descriptor with { Model = descriptor.Model with { CapabilityClass = category } }));
+        Assert.Contains(PersonaDescriptorValidator.Validate(
+            descriptor with { Model = descriptor.Model with { CapabilityClass = "balanced" } }),
+            error => error.StartsWith("model", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("PT0M", "batch.red", "cadence.minGap")]
+    [InlineData("PT30M", "batch red", "alarms")]
+    public void Schema_and_validator_enforce_the_wake_fields(string gap, string alarm, string invalidField)
+    {
+        var warden = WardenFromFile();
+        var changed = warden with { Cadence = warden.Cadence with { MinGap = gap }, Alarms = [alarm] };
+        using var schema = JsonDocument.Parse(File.ReadAllText(SchemaPath()));
+        var document = JsonSerializer.SerializeToElement(changed, PersonaDescriptorJson.Options);
+        Assert.Contains(JsonSchemaSubsetValidator.Validate(schema.RootElement, document),
+            error => error.Contains("$." + invalidField, StringComparison.Ordinal));
+        Assert.Contains(PersonaDescriptorValidator.Validate(changed),
+            error => error.StartsWith(invalidField, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -105,6 +131,24 @@ public sealed class PersonaCatalogueTests
         Assert.True(violations.Count == 0, string.Join("\n", violations));
     }
 
+    [Theory]
+    [InlineData("role")]
+    [InlineData("grants")]
+    public void Steering_policy_revisions_are_locked(string kind)
+    {
+        using var locked = JsonDocument.Parse(File.ReadAllText(Path.Combine(PersonasFolder(), "revisions.lock.json")));
+        using var shipped = JsonDocument.Parse(File.ReadAllText(Path.Combine(PersonasFolder(), $"steering.{kind}.v1.json")));
+        var revision = shipped.RootElement.GetProperty("revision").GetString()!;
+        var digest = kind == "role" ? SteeringPolicy.Role.Digest : SteeringPolicy.Grants.Digest;
+        Assert.Equal(locked.RootElement.GetProperty("policyRevisions").GetProperty($"steering.{kind}")
+            .GetProperty(revision).GetString(), digest);
+        if (kind == "grants")
+        {
+            Assert.Equal("GP-D8 B", shipped.RootElement.GetProperty("decision").GetString());
+            Assert.Empty(shipped.RootElement.GetProperty("t2Grants").EnumerateArray());
+        }
+    }
+
     [Fact]
     public void A_content_change_without_a_new_revision_fails_the_revision_check()
     {
@@ -115,13 +159,14 @@ public sealed class PersonaCatalogueTests
         Assert.Contains(RevisionViolations(locked, [unversioned]),
             violation => violation.Contains("changed without a new revision", StringComparison.Ordinal));
 
-        var versioned = unversioned with { Revision = "2026.11.2" };
+        var revision = "2026.12." + (int.Parse(warden.Revision.Split('.')[2]) + 1);
+        var versioned = unversioned with { Revision = revision };
         var pending = Assert.Single(RevisionViolations(locked, [versioned]));
         Assert.Contains("is not recorded", pending, StringComparison.Ordinal);
         var recorded = locked.ToDictionary(pair => pair.Key, pair => pair.Value);
         recorded[warden.Id] = new Dictionary<string, string>(locked[warden.Id])
         {
-            ["2026.11.2"] = PersonaDescriptorDigest.Compute(versioned),
+            [revision] = PersonaDescriptorDigest.Compute(versioned),
         };
         Assert.Empty(RevisionViolations(recorded, [versioned]));
 
@@ -189,6 +234,5 @@ public sealed class PersonaCatalogueTests
 
     private static string SchemaPath() => Path.Combine(RepoRoot(), "docs", "app", "schemas", "persona.schema.json");
 
-    private static string RepoRoot([CallerFilePath] string sourceFile = "")
-        => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(sourceFile)!, ".."));
+    private static string RepoRoot() => AgentStudio.TestSupport.RepositoryRoot.Find();
 }

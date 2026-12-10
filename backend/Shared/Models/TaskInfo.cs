@@ -42,7 +42,7 @@ public record TaskInfo
     /// <summary>One-based claimable review queue position, when an attempt is waiting.</summary>
     public int? ReviewQueuePosition { get; init; }
     /// <summary>Consecutive runner infrastructure failure shown in Execution Hosts.</summary>
-    public AgentStudio.Runner.RemoteClaimFailureState? RemoteClaimFailure { get; init; }
+    public AgentStudio.Shared.RemoteClaimFailureState? RemoteClaimFailure { get; init; }
     /// <summary>Cold-storage marker when this task has an archive manifest.</summary>
     public string? ArchiveState { get; init; }
     /// <summary>
@@ -196,6 +196,11 @@ public record TaskInfo
     /// </summary>
     public TaskCompletionClaim? CompletionClaim { get; init; }
     /// <summary>
+    /// AGT-4743: an operator's open request that the Owner archive this card
+    /// although its delivery is not integrated; null when none was made.
+    /// </summary>
+    public TaskArchiveRequest? ArchiveRequest { get; init; }
+    /// <summary>
     /// Actual repository base line used to prepare the latest runner checkout,
     /// persisted as <c>refs/heads/main</c> or <c>refs/heads/develop</c>.
     /// Null on legacy tasks that have not yet been backfilled.
@@ -248,13 +253,15 @@ public record TaskInfo
     /// </summary>
     public PendingIntent? PendingIntent { get; init; }
     /// <summary>A remote result held for a decision because the card brief changed after claim.</summary>
-    public AgentStudio.Tasks.OlderBriefDeliveryOffer? OlderBriefDelivery { get; init; }
+    public AgentStudio.Shared.OlderBriefDeliveryOffer? OlderBriefDelivery { get; init; }
+    /// <summary>AGT-4727: brief check state from <c>task.json</c>; null when the card was never checked.</summary>
+    public AgentStudio.Shared.BriefCheckRecord? BriefCheck { get; init; }
     /// <summary>
     /// AGT-3076: set on the detail read when a Human Review card's RunAttempt
     /// is missing from the current authority epoch, so acceptance needs an
     /// operator override. Null otherwise.
     /// </summary>
-    public AgentStudio.Tasks.AcceptanceAttemptGap? AcceptanceAttemptGap { get; init; }
+    public AgentStudio.Shared.AcceptanceAttemptGap? AcceptanceAttemptGap { get; init; }
 
     /// <summary>
     /// Snapshot of the auto-mode "stuck loop" counter for this job, populated
@@ -524,7 +531,7 @@ public record TaskInfo
 
     /// <summary>
     /// AGT-2003 — read-time projection of the runner holding this task's active
-    /// <b>run lease</b> (ADR-0060, <see cref="AgentStudio.Runner.RunLeaseService"/>).
+    /// <b>run lease</b> (ADR-0060, <c>RunLeaseService</c>).
     /// Folded on by <c>TaskEndpointHelpers.WithRuntime</c> only while the task is
     /// in <see cref="TaskStates.Progress"/> and a lease is held; null otherwise.
     /// Never persisted to <c>task.json</c>. A remote runner acquires the run
@@ -553,6 +560,14 @@ public record TaskInfo
     /// </summary>
     [JsonIgnore]
     public RemoteDispatchRejection? RemoteDispatchRejection { get; init; }
+
+    /// <summary>
+    /// AGT-4782: an operator park. The card keeps its lane and its queue
+    /// position, but neither the remote claim scan nor the local pickup takes
+    /// it until it is unparked. Persisted as <c>task.json.operatorPark</c>.
+    /// Not the <see cref="ParkedBlocker"/> of a human-decision lane.
+    /// </summary>
+    public OperatorPark? OperatorPark { get; init; }
 
     /// <summary>
     /// AGT-2818 - read-time projection of why a card sitting in a pickup lane
@@ -842,6 +857,24 @@ public record TaskExecutionLocation
     public string? LastRunnerEvent { get; init; }
 }
 
+/// <summary>
+/// AGT-4782: why and by whom an operator took a card out of dispatch without
+/// moving it. Written by <c>POST /api/tasks/{id}/park</c>, removed by
+/// <c>POST /api/tasks/{id}/unpark</c>.
+/// </summary>
+public sealed record OperatorPark
+{
+    public const string FieldName = "operatorPark";
+    public const int ReasonMaxLength = 500;
+
+    [JsonPropertyName("reason")]
+    public string Reason { get; init; } = "";
+    [JsonPropertyName("parkedAt")]
+    public DateTime ParkedAt { get; init; }
+    [JsonPropertyName("parkedBy")]
+    public string ParkedBy { get; init; } = "";
+}
+
 /// <summary>Durable reason why a remote runner did not claim an offered task.</summary>
 public sealed record RemoteDispatchRejection
 {
@@ -867,6 +900,17 @@ public sealed record RemoteDispatchRejection
 
     /// <summary>Rejection code of a claim that skipped the card because quota admission answered Wait or Throttle.</summary>
     public const string QuotaAdmissionCode = "quota-admission";
+
+    public const string QuotaEvidenceMissingCode = "quota-evidence-missing";
+
+    /// <summary>
+    /// AGT-4774: rejection code of a claim that skipped the card because its
+    /// current run attempt still owns a pending completion.
+    /// </summary>
+    public const string CompletionPendingCode = "completion-pending";
+
+    [JsonIgnore]
+    public bool IsCompletionPending => string.Equals(Code, CompletionPendingCode, StringComparison.Ordinal);
 
     [JsonIgnore]
     public bool IsQuotaWait => string.Equals(Code, QuotaAdmissionCode, StringComparison.Ordinal);

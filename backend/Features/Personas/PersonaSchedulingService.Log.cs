@@ -1,0 +1,230 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace AgentStudio.Personas;
+
+public sealed record PersonaLogEventV1(string Kind, DateTime AtUtc, string OccurrenceKey,
+    IReadOnlyList<string> Triggers, IReadOnlyList<string> TriggerRefs, IReadOnlyList<string> SourceIds,
+    IReadOnlyList<string> OutputIds, IReadOnlyList<string> MemoryWrites, string? Model, string State,
+    long InputTokens, long OutputTokens, long CacheReadTokens, long CacheWriteTokens);
+
+public sealed record PersonaLogEntryV1(int SchemaVersion, string InstanceId, long Sequence,
+    string? PreviousDigest, PersonaLogEventV1 Event, string Digest);
+
+public sealed record PersonaLogPageV1(IReadOnlyList<PersonaLogEntryV1> Entries, long? NextBefore);
+public sealed record PersonaLogVerificationV1(bool Valid, long? FirstBrokenSequence, string? OccurrenceKey);
+
+public sealed partial class PersonaSchedulingService
+{
+    private sealed record LogChain(IReadOnlyList<PersonaLogEntryV1> Entries, long Count, string HeadDigest);
+    private static readonly JsonSerializerOptions LogJson = new(JsonSerializerDefaults.Web)
+    {
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true,
+    };
+
+    internal PersonaLogPageV1 ReadLog(string scope, string instanceId, long? before, int limit)
+    {
+        lock (_gate)
+        {
+            var entries = Load(scope).Logs.GetValueOrDefault(instanceId)?.Entries ?? [];
+            var last = (int)Math.Min(entries.Count - 1, before is null ? entries.Count - 1 : before.Value - 2);
+            var first = Math.Max(0, last + 1 - limit);
+            var page = new List<PersonaLogEntryV1>();
+            for (var index = last; index >= first; index--)
+                page.Add(entries[index]);
+            return new(page, first > 0 ? page[^1].Sequence : null);
+        }
+    }
+
+    internal PersonaLogVerificationV1 VerifyLog(string scope, string instanceId)
+    {
+        lock (_gate)
+        {
+            // Read the persisted log even if the running scheduler already has a cached copy.
+            var path = PathFor(scope);
+            if (path is null)
+                return VerifyChain(instanceId, Load(scope).Logs.GetValueOrDefault(instanceId));
+            if (!File.Exists(path))
+                return VerifyChain(instanceId, null, _states.GetValueOrDefault(scope)?.Logs.GetValueOrDefault(instanceId) is not null);
+            try
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(path));
+                if (!document.RootElement.TryGetProperty("logs", out var logs) ||
+                    !logs.TryGetProperty(instanceId, out var chain))
+                    return VerifyChain(instanceId, null, _states.GetValueOrDefault(scope)?.Logs.GetValueOrDefault(instanceId) is not null);
+                string? previous = null;
+                long sequence = 1;
+                string? lastKey = null;
+                foreach (var element in chain.GetProperty("entries").EnumerateArray())
+                {
+                    var key = element.ValueKind == JsonValueKind.Object &&
+                        element.TryGetProperty("event", out var evt) && evt.ValueKind == JsonValueKind.Object &&
+                        evt.TryGetProperty("occurrenceKey", out var value) && value.ValueKind == JsonValueKind.String
+                        ? value.GetString() : null;
+                    try
+                    {
+                        var entry = element.Deserialize<PersonaLogEntryV1>(LogJson);
+                        if (!ValidEntry(entry, instanceId, sequence, previous))
+                            return new(false, sequence, key);
+                        previous = entry!.Digest;
+                        lastKey = key;
+                        sequence++;
+                    }
+                    catch (JsonException) { return new(false, sequence, key); }
+                }
+                return CheckHead(sequence, previous, chain.GetProperty("count").GetInt64(),
+                    chain.GetProperty("headDigest").GetString(), lastKey);
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+            { return new(false, 1, null); }
+        }
+    }
+
+    internal bool HasNoteEvent(string scope, string instance, string key)
+    {
+        lock (_gate)
+            return Load(scope).Logs.GetValueOrDefault(instance)?.Entries.Any(entry =>
+                entry.Event.Kind == "notes" && entry.Event.OccurrenceKey == key) ?? false;
+    }
+
+    internal void RecordNoteEvent(string scope, PersonaActivationV1 activation, string key, DateTime now,
+        IReadOnlyList<string> entries)
+    {
+        lock (_gate)
+        {
+            var row = WardenRun(scope, activation, key, now, PersonaOccurrenceStates.Completed) with { TriggerKinds = [] };
+            if (HasNoteEvent(scope, row.InstanceId, key)) return;
+            Save(scope, AppendRunEvent(Load(scope), row, "notes", now, memoryWrites: entries));
+        }
+    }
+
+    internal string? RunNoteSource(string scope, string instance, string run)
+    {
+        lock (_gate)
+        {
+            var entry = Load(scope).Logs.GetValueOrDefault(instance)?.Entries.LastOrDefault(entry =>
+                entry.Event.Kind == "run-start" && entry.Event.OccurrenceKey == run);
+            return entry is null ? null : FormattableString.Invariant($"log:{entry.Sequence}-{entry.Sequence}");
+        }
+    }
+
+    internal Dictionary<string, (int Count, DateTime? LastUsed)> NoteUse(string scope, string instance, string project)
+    {
+        lock (_gate)
+        {
+            var prefix = "note:" + project + ":";
+            var entries = Load(scope).Logs.GetValueOrDefault(instance)?.Entries ?? [];
+            return entries.Where(entry => entry.Event.Kind == "run-start")
+                .SelectMany(entry => entry.Event.SourceIds.Where(id => id.StartsWith(prefix, StringComparison.Ordinal))
+                    .Select(id => (Id: id[prefix.Length..], entry.Event.AtUtc)))
+                .GroupBy(use => use.Id, StringComparer.Ordinal).ToDictionary(group => group.Key,
+                    group => (group.Count(), (DateTime?)group.Max(use => use.AtUtc)), StringComparer.Ordinal);
+        }
+    }
+
+    private static PersonaLogVerificationV1 VerifyChain(string instanceId, LogChain? chain, bool missing = false)
+    {
+        if (chain is null) return missing ? new(false, 1, null) : new(true, null, null);
+        string? previous = null;
+        long sequence = 1;
+        foreach (var entry in chain.Entries)
+        {
+            if (!ValidEntry(entry, instanceId, sequence, previous))
+                return new(false, sequence, entry.Event.OccurrenceKey);
+            previous = entry.Digest;
+            sequence++;
+        }
+        return CheckHead(sequence, previous, chain.Count, chain.HeadDigest, chain.Entries.LastOrDefault()?.Event.OccurrenceKey);
+    }
+
+    private static PersonaLogVerificationV1 CheckHead(long next, string? previous, long count, string? head, string? lastKey)
+        => count >= next ? new(false, next, null)
+            : count != next - 1 || previous != head ? new(false, Math.Max(1, next - 1), lastKey)
+            : new(true, null, null);
+
+    private static bool ValidEntry(PersonaLogEntryV1? entry, string instanceId, long sequence, string? previous)
+        => entry is not null && entry.SchemaVersion == 1 && entry.InstanceId == instanceId &&
+            entry.Sequence == sequence && entry.PreviousDigest == previous &&
+            entry.Digest == Digest(entry);
+
+    private static string Digest(PersonaLogEntryV1 entry)
+        => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            entry with { Digest = "" }, LogJson)));
+
+    // The receipt and its appended entries are committed by the same atomic store replacement.
+    private static State AppendRunEvent(State state, PersonaOccurrenceReceipt row, string kind, DateTime at,
+        IReadOnlyList<string>? sources = null, IReadOnlyList<string>? outputs = null,
+        IReadOnlyList<string>? memoryWrites = null)
+    {
+        var chain = state.Logs.GetValueOrDefault(row.InstanceId);
+        var evt = new PersonaLogEventV1(kind, at, row.Key, row.TriggerKinds, row.TriggerRefs,
+            sources ?? [], outputs ?? [], memoryWrites ?? [], row.ActualModel ?? row.Model, row.State,
+            kind == "run-start" ? 0 : row.InputTokens, kind == "run-start" ? 0 : row.OutputTokens,
+            kind == "run-start" ? 0 : row.CacheReadTokens, kind == "run-start" ? 0 : row.CacheWriteTokens);
+        var entry = new PersonaLogEntryV1(1, row.InstanceId, (chain?.Count ?? 0) + 1, chain?.HeadDigest, evt, "");
+        entry = entry with { Digest = Digest(entry) };
+        var logs = state.Logs.ToDictionary();
+        logs[row.InstanceId] = new([.. chain?.Entries ?? [], entry], entry.Sequence, entry.Digest);
+        return state with { Logs = logs };
+    }
+
+    internal void RecordCardStewardRun(string scope, PersonaActivationV1 activation, string key, string card,
+        DateTime now, IReadOnlyList<string> sources, IReadOnlyList<string>? outputs = null,
+        AgentStudio.Tasks.BriefCheckOutcome? outcome = null, bool finished = false)
+    {
+        var state = !finished ? PersonaOccurrenceStates.Claimed :
+            outcome is { Status: BriefCheckStatuses.Pass or BriefCheckStatuses.Findings }
+                ? PersonaOccurrenceStates.Completed : PersonaOccurrenceStates.Failed;
+        var row = new PersonaOccurrenceReceipt(key, scope, activation.PersonaId, CardStewardRole.Id,
+            activation.DescriptorRevision, now, now, state, outcome?.Reason, [card], null,
+            outcome?.InputTokens ?? 0, outcome?.OutputTokens ?? 0)
+        {
+            TriggerKinds = ["card.ready"],
+            ActualModel = outcome?.Model,
+        };
+        lock (_gate)
+            Save(scope, AppendRunEvent(Load(scope), row, finished ? "run-end" : "run-start", now, sources, outputs));
+    }
+
+    internal DateTime? StartWardenRun(string scope, PersonaActivationV1 activation, string key,
+        DateTime now, IReadOnlyList<string> sources)
+    {
+        lock (_gate)
+        {
+            var state = Load(scope);
+            var row = WardenRun(scope, activation, key, now, PersonaOccurrenceStates.Claimed);
+            var last = state.Logs.GetValueOrDefault(row.InstanceId)?.Entries
+                .LastOrDefault(entry => entry.Event.OccurrenceKey == key)?.Event;
+            if (last is not null) return last.Kind == "run-start" ? last.AtUtc : null;
+            Save(scope, AppendRunEvent(state, row, "run-start", now, sources));
+            return now;
+        }
+    }
+
+    internal void FinishWardenRun(string scope, PersonaActivationV1 activation, string key, DateTime now,
+        IReadOnlyList<PersonaItemV1> written)
+    {
+        lock (_gate)
+        {
+            var row = WardenRun(scope, activation, key, now, PersonaOccurrenceStates.Completed);
+            Save(scope, AppendRunEvent(Load(scope), row, "run-end", now,
+                outputs: written.Select(item => item.Id).Distinct().ToArray(),
+                memoryWrites: written.Where(PersonaDecisionV1.Includes).Select(item => item.Id).Distinct().ToArray()));
+        }
+    }
+
+    private static PersonaOccurrenceReceipt WardenRun(string scope, PersonaActivationV1 activation, string key,
+        DateTime now, string state)
+        => new(key, scope, activation.PersonaId, activation.RoleId ?? activation.Descriptor.Id,
+            activation.DescriptorRevision, now, now, state, null, [], null)
+        {
+            TriggerKinds = ["warden.daily-facts"],
+        };
+
+    private static State RecordFactRun(State state, PersonaOccurrenceReceipt row, DateTime at,
+        IReadOnlyList<string> sources, IReadOnlyList<string> outputs)
+        => AppendRunEvent(AppendRunEvent(state, row with { State = PersonaOccurrenceStates.Claimed },
+            "run-start", at, sources), row, "run-end", at, outputs: outputs);
+}

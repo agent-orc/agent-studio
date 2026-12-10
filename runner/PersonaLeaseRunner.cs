@@ -6,7 +6,7 @@ namespace AgentRunner;
 public sealed record PersonaLeaseWire(string Key, string ClaimToken, string WorkspaceId,
     string PersonaId, string RoleId, string Prompt, string Model, string Thinking,
     int TimeoutSeconds, int MaxInputTokens, int MaxOutputTokens, bool Investigation,
-    string? SessionId, IReadOnlyList<string>? RepositoryPaths, bool EvidenceOnly = false, string? UsageGrant = null);
+    string? SessionId, IReadOnlyList<string>? RepositoryPaths, bool EvidenceOnly = false, string? UsageGrant = null, string? CliType = null);
 public sealed record PersonaLeaseCompletionWire(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error, long CacheReadTokens = 0, long CacheWriteTokens = 0, bool? UsageMetered = null);
@@ -14,35 +14,51 @@ public sealed record PersonaLeaseCompletionWire(string RunnerId, string Workspac
 /// <summary>One host-owned, bounded persona call at a time.</summary>
 internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient client, Action<string> log)
 {
-    public async Task PollAsync(CancellationToken shutdown)
+    private int _consecutiveFailures;
+    private DateTime _nextClaimAt;
+    public Task Completion { get; private set; } = Task.CompletedTask;
+    public int OccupiedSlots => Completion.IsCompleted ? 0 : 1;
+    public bool CanPoll => Completion.IsCompleted && DateTime.UtcNow >= _nextClaimAt;
+
+    public async Task<bool> TryStartAsync(CancellationToken claimToken, CancellationToken shutdown)
     {
-        var consecutiveFailures = 0;
-        while (!shutdown.IsCancellationRequested)
+        if (!CanPoll || shutdown.IsCancellationRequested) return false;
+        try
         {
-            try
-            {
-                var lease = await client.ClaimPersonaAsync(options.RunnerId, shutdown);
-                consecutiveFailures = 0;
-                if (lease is not null) await RunAsync(lease, shutdown);
-                else await Task.Delay(TimeSpan.FromSeconds(5), shutdown);
-            }
-            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { break; }
-            catch (Exception ex)
-            {
-                log($"persona-lease-poll-failed error={ex.GetType().Name}: {ex.Message}");
-                consecutiveFailures = Math.Min(consecutiveFailures + 1, 4);
-                var backoffSeconds = Math.Min(60, 5 * (1 << consecutiveFailures));
-                try { await Task.Delay(TimeSpan.FromSeconds(backoffSeconds), shutdown); }
-                catch (OperationCanceledException) { break; }
-            }
+            var lease = await client.ClaimPersonaAsync(options.RunnerId, claimToken);
+            _consecutiveFailures = 0;
+            if (lease is null) return false;
+            Completion = RunClaimedAsync(lease, shutdown);
+            return true;
         }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { return false; }
+        catch (Exception ex)
+        {
+            BackOff(ex);
+            return false;
+        }
+    }
+
+    private async Task RunClaimedAsync(PersonaLeaseWire lease, CancellationToken shutdown)
+    {
+        try { await RunAsync(lease, shutdown); }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
+        catch (Exception ex) { BackOff(ex); }
+    }
+
+    private void BackOff(Exception ex)
+    {
+        log($"persona-lease-poll-failed error={ex.GetType().Name}: {ex.Message}");
+        _consecutiveFailures = Math.Min(_consecutiveFailures + 1, 4);
+        _nextClaimAt = DateTime.UtcNow.AddSeconds(Math.Min(60, 5 * (1 << _consecutiveFailures)));
     }
 
     internal async Task RunAsync(PersonaLeaseWire lease, CancellationToken shutdown)
     {
         var directory = Path.Combine(Path.GetTempPath(), "agent-persona", lease.ClaimToken);
         Directory.CreateDirectory(directory);
-        using var capture = ClaimedInvocationCapture.Create(options, lease.UsageGrant, "claude", log);
+        var cli = lease.CliType ?? PersonaLeaseProtocol.LegacyProvider;
+        using var capture = ClaimedInvocationCapture.Create(options, lease.UsageGrant, cli, log);
         var completion = new PersonaLeaseCompletionWire(options.RunnerId, lease.WorkspaceId,
             lease.Key, lease.ClaimToken, false, null, 0, 0, lease.Model, "persona-call-failed");
         try
@@ -54,10 +70,10 @@ internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient
                 Math.Max(1, lease.TimeoutSeconds));
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
             timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
-            // The bounded one-shot runner starts Claude with no tools, strict
-            // empty MCP configuration and stripped runner credentials.
-            var request = new OneShotJobRequest("claude", lease.Model, lease.Prompt,
-                lease.Thinking, seconds, 65_536, ClaudeMaxOutputTokens: lease.EvidenceOnly ? lease.MaxOutputTokens : null);
+            if (!PersonaLeaseProtocol.Supports(cli, providerAware: true))
+                throw new InvalidDataException("persona-provider-unsupported");
+            var request = new OneShotJobRequest(cli, lease.Model, lease.Prompt, lease.Thinking, seconds, 65_536,
+                ClaudeMaxOutputTokens: lease.EvidenceOnly ? lease.MaxOutputTokens : null);
             var readOnlyTools = lease.Investigation && !lease.EvidenceOnly;
             var workingDirectory = readOnlyTools
                 ? await PrepareInvestigationAsync(lease.RepositoryPaths ?? [], directory, timeout.Token)
@@ -67,8 +83,7 @@ internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient
                     readOnlyTools: readOnlyTools, personaIsolation: true,
                     onStarted: capture is null ? null : capture.Started,
                     observeStdout: capture is null ? null : capture.Observe);
-            var parsed = RemoteProjectChatRunner.ParseClaude(process, lease.Model,
-                boundedOutput: lease.EvidenceOnly, requireMeter: lease.EvidenceOnly);
+            var parsed = OneShotJobAdmission.ParseBoundedTurn(request, process, lease.EvidenceOnly);
             completion = completion with { Success = parsed.Success, Response = parsed.ReplyText,
                 InputTokens = parsed.TokenUsage?.InputTokens ?? 0,
                 OutputTokens = parsed.TokenUsage?.OutputTokens ?? 0,

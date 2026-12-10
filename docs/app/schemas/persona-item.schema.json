@@ -8,8 +8,9 @@
   "properties": {
     "id": {"type": "string", "pattern": "^pit_[0-9a-f]{32}$"},
     "personaId": {"type": "string", "minLength": 1},
+    "instanceId": {"type": "string", "pattern": "^prs_[0-9a-f]{32}$"},
     "roleId": {"type": "string", "minLength": 1},
-    "kind": {"enum": ["finding", "proposal", "decision-request", "report-line"]},
+    "kind": {"enum": ["finding", "proposal", "decision-request", "objection", "report-line"]},
     "title": {"type": "string", "minLength": 1, "maxLength": 120},
     "body": {"type": "string", "minLength": 1, "maxLength": 1200},
     "project": {"type": ["string", "null"]},
@@ -32,6 +33,18 @@
     "dossierSection": {"type": ["string", "null"], "maxLength": 100},
     "draftTitle": {"type": ["string", "null"], "maxLength": 120},
     "draftPrompt": {"type": ["string", "null"], "maxLength": 4000},
-    "area": {"type": ["string", "null"], "maxLength": 100}
+    "area": {"type": ["string", "null"], "maxLength": 100},
+    "decisionOutcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "reason", "actor", "atUtc"],
+      "properties": {
+        "outcome": {"enum": ["accepted", "rejected", "changed"]},
+        "reason": {"type": "string"},
+        "actor": {"type": ["string", "null"]},
+        "atUtc": {"type": "string", "format": "date-time"}
+      }
+    },
+    "measuredResult": {"type": "string", "maxLength": 1200}
   }
 }

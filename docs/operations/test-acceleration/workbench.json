@@ -4,10 +4,12 @@
   "title": "Test acceleration",
   "summary": "Shared reference for making Agent Studio\u0027s tests and the code behind them massively faster. Measured baseline of 2026-10-11 (one review verification 131 min, backend suite 85-93 min, 4 percent of tests carry 97 percent of test time, contention from six parallel suites, inert parallelism flag, full-suite reruns; Playwright on one worker with 365 fixed sleeps and compiled servers), slow tests as a signal of slow code, a layered frontend test strategy, a lever catalogue P1-P6, B1-B10, F1-F12, targets, open decisions D1-D2 and the live reports of the backend track AGT-3049 and the frontend track AGT-3050.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "archived",
+  "kind": "research",
+  "state": "outdated",
   "phase": "testing",
   "pattern": "architecture",
-  "updatedAt": "2026-10-11T11:30:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3049",
     "AGT-3050"
@@ -21,5 +23,28 @@
     "QS-123"
   ],
   "implementationTasks": [],
-  "key": "AGT-W77"
+  "key": "AGT-W77",
+  "statusReason": "Dated October 2026 baseline; its tracks AGT-3049 and AGT-3050 were delivered, D1 is replaced by the default \"fast\" testing strategy and test speed now follows the Owner\u0027s build restructuring (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "historical",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Archived on 2026-12-06. D1 (full suite once per batch before merge) is replaced by testing strategy \"fast\" (20./22.11., AGT-3965). The lever catalogue continues under the Owner\u0027s build restructuring decision: split tests first, cache per code state, Oxlint replaces ESLint, backend split approved. No Dossier for that decision was found."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "historical",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Archived on 2026-12-06. D1 (full suite once per batch before merge) is replaced by testing strategy \"fast\" (20./22.11., AGT-3965). The lever catalogue continues under the Owner\u0027s build restructuring decision: split tests first, cache per code state, Oxlint replaces ESLint, backend split approved. No Dossier for that decision was found."
+    }
+  ],
+  "tags": [
+    "gates-and-review",
+    "testing",
+    "performance"
+  ],
+  "taggingStatus": "tagged"
 }

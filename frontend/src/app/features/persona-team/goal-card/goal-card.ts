@@ -1,0 +1,25 @@
+import { DatePipe } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { GoalDocument, GoalView, goalStateLabel, goalStateTone, healthLabel, healthTone, lastStateChange, personaLabel, transitionLabel } from '../goals-view/goals.model';
+
+/** One read-only Goal: identity, state, governance marks, the check or measure, the last change and its Dossiers. */
+@Component({ selector: 'app-goal-card', standalone: true, imports: [DatePipe, StatusIndicatorComponent],
+  templateUrl: './goal-card.html', styleUrl: './goal-card.scss', changeDetection: ChangeDetectionStrategy.OnPush })
+export class GoalCardComponent {
+  readonly goal = input.required<GoalView>();
+  readonly openDocument = output<GoalDocument>();
+  readonly showInGraph = output<string>();
+  readonly personaLabel = personaLabel;
+  readonly healthLabel = healthLabel;
+  readonly healthTone = healthTone;
+  readonly transitionLabel = transitionLabel;
+  readonly guardrail = computed(() => this.goal().type === 'guardrail');
+  readonly stateLabel = computed(() => goalStateLabel(this.goal().state));
+  readonly stateTone = computed(() => goalStateTone(this.goal()));
+  readonly lastChange = computed(() => lastStateChange(this.goal()));
+  readonly contributors = computed(() => this.goal().contributors.map((id, index) => {
+    const name = this.goal().contributorNames?.[index];
+    return name && name !== id ? name : personaLabel(id);
+  }).join(', '));
+}

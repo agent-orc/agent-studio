@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -28,7 +29,7 @@ namespace AgentStudio.Drift;
 /// </para>
 /// <para>
 /// <b>Output.</b> A <see cref="CodePatternDriftReport"/> + a rendered
-/// Markdown sibling. Callers persist via <see cref="DriftReportStore"/>
+/// Markdown sibling. Callers persist via <see cref="ReportStore{DriftReport}"/>
 /// (same shape as the other drift services) and emit a
 /// <c>kind:observation</c> bus message via
 /// <see cref="AgentStudio.Bus.AgentMessageBusBridge"/>.
@@ -108,7 +109,7 @@ public sealed class CodePatternDriftAnalysisService
             GoodVariant: new Regex(
                 @"(StandardInput\.WriteAsync\(\s*prompt|ICliOneShot|CliOneShotRegistry)",
                 RegexOptions.Compiled),
-            SeverityIfBad: DriftSeverity.High),
+            SeverityIfBad: ReportSeverity.High),
 
         // Rule 2: JSONL append should use the canonical IJsonlAppender or
         // at least hold a per-file SemaphoreSlim. The canonical helper
@@ -119,7 +120,7 @@ public sealed class CodePatternDriftAnalysisService
             Id: "jsonl-append-locked",
             Title: "JSONL append uses IJsonlAppender or a per-file semaphore",
             CanonicalDescription:
-                "Append to a JSONL file should go through AgentStudio.Persistence.IJsonlAppender " +
+                "Append to a JSONL file should go through AgentStudio.Infrastructure.Persistence.IJsonlAppender " +
                 "(or wrap FileMode.Append in a per-path SemaphoreSlim). Without locking, concurrent writers can " +
                 "interleave bytes when records exceed the OS atomic-write threshold.",
             FilePattern: @"\.cs$",
@@ -142,7 +143,7 @@ public sealed class CodePatternDriftAnalysisService
             GoodVariant: new Regex(
                 @"(?:SemaphoreSlim\b|IJsonlAppender\b|_appender\b|\.AppendLineAsync\b|lock\s*\(\s*_(?:lock|sync)\b)",
                 RegexOptions.Compiled),
-            SeverityIfBad: DriftSeverity.Warn),
+            SeverityIfBad: ReportSeverity.Warn),
 
         // Rule 3: Frontend file uploads must include X-Client-Id (or go
         // through HttpClient so the Angular interceptor adds it). Two
@@ -164,7 +165,7 @@ public sealed class CodePatternDriftAnalysisService
             GoodVariant: new Regex(
                 @"X-Client-Id|clientIdInterceptor|setHeaders",
                 RegexOptions.Compiled),
-            SeverityIfBad: DriftSeverity.High),
+            SeverityIfBad: ReportSeverity.High),
     };
 
     /// <summary>
@@ -278,7 +279,7 @@ public sealed class CodePatternDriftAnalysisService
 
         var overall = driftCount switch
         {
-            0 => DriftSeverity.Info,
+            0 => ReportSeverity.Info,
             _ => rule.SeverityIfBad,
         };
 
@@ -459,9 +460,9 @@ public sealed class CodePatternDriftAnalysisService
         var overall = report.Findings.Max(f => (int)f.OverallSeverity);
         var overallBand = overall switch
         {
-            (int)DriftSeverity.Critical => "CRITICAL",
-            (int)DriftSeverity.High => "HIGH",
-            (int)DriftSeverity.Warn => "WARN",
+            (int)ReportSeverity.Critical => "CRITICAL",
+            (int)ReportSeverity.High => "HIGH",
+            (int)ReportSeverity.Warn => "WARN",
             _ => "OK",
         };
         sb.AppendLine($"**Overall:** {overallBand}");
@@ -528,7 +529,7 @@ public sealed record CodePatternRule(
     Regex CandidateMarker,
     Regex? BadVariant,
     Regex? GoodVariant,
-    DriftSeverity SeverityIfBad);
+    ReportSeverity SeverityIfBad);
 
 /// <summary>One match in the report. <see cref="IsDrift"/> is true when
 /// this site deviates from the rule's canonical shape.</summary>
@@ -547,7 +548,7 @@ public sealed record CodePatternFinding(
     int CanonicalSites,
     int DriftSites,
     IReadOnlyList<CodePatternHit> Hits,
-    DriftSeverity OverallSeverity)
+    ReportSeverity OverallSeverity)
 {
     /// <summary>Optional phase-2 enrichment from a Claude verdict pass.
     /// Null on findings that were not LLM-reviewed or where the LLM call

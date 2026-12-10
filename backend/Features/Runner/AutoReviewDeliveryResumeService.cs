@@ -131,8 +131,8 @@ public sealed class AutoReviewDeliveryResumeService
         var completed = 0;
         var failed = 0;
         var stackedProjects = cards.GroupBy(card => card.ProjectName, StringComparer.OrdinalIgnoreCase)
-            .Select(group => (Cards: group, Queue: _settings.Get(group.Key).StackedIntegrationQueue))
-            .Where(item => item.Queue is { Enabled: true })
+            .Select(group => (Cards: group, Queue: _settings.Get(group.Key).StackedIntegrationQueue ?? new StackedIntegrationQueueSettings()))
+            .Where(item => item.Queue.AllowsLookAhead)
             .ToDictionary(item => item.Cards.Key, StringComparer.OrdinalIgnoreCase);
         var resumedProjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var card in cards)
@@ -146,7 +146,7 @@ public sealed class AutoReviewDeliveryResumeService
             if (!resumedProjects.Add(card.ProjectName)) continue;
             var ordered = project.Cards.OrderBy(candidate =>
                 RemoteDeliverySettlementStore.Read(candidate.FolderPath)?.DeliveredAtUtc ?? DateTimeOffset.MaxValue);
-            foreach (var batch in ordered.Chunk(Math.Clamp(project.Queue!.Width, 1, StackedIntegrationQueueSettings.MaxWidth)))
+            foreach (var batch in ordered.Chunk(2))
             {
                 var outcomes = await Task.WhenAll(batch.Select(ResumeCardAsync)).ConfigureAwait(false);
                 foreach (var outcome in outcomes) Count(outcome);
@@ -543,9 +543,10 @@ public sealed class AutoReviewDeliveryResumeService
         var outcomeLabel = review.Outcome?.ToString() ?? "Pass";
         if (!IsCurrent(review))
             return new AutoReviewResumeOutcome(AutoReviewResumeAction.None, "superseded-review-generation", Resumed: false);
+        var target = RemoteDeliveryParkReason.ReviewLane(integrationOutcome, TaskStates.HumanReview);
         var moved = await _transitions.MoveAsync(
             task.Id,
-            TaskStates.HumanReview,
+            target,
             task.WatchPath,
             ct,
             cause: $"remote-review-resume:{review.AttemptId}",
@@ -560,7 +561,7 @@ public sealed class AutoReviewDeliveryResumeService
                 $"lane:resume:{review.AttemptId}"),
             suppressProductExecution: true,
             expectedSourceState: TaskStates.AutoReview,
-            transitionCause: LaneChangeCauses.ReviewVerdict,
+            transitionCause: target == TaskStates.Escalated ? LaneChangeCauses.Escalated : LaneChangeCauses.ReviewVerdict,
             transitionDetail: integrationOutcome ?? outcomeLabel).ConfigureAwait(false);
 
         if (moved.Status == MoveJobStatus.SourceStateMismatch)
@@ -584,16 +585,17 @@ public sealed class AutoReviewDeliveryResumeService
         }
 
         var folder = moved.NewFolderPath ?? task.FolderPath;
-        _escalation.RecordRemoteReviewParkVerdict(
-            task.ProjectName,
-            task.Id,
-            folder,
-            outcomeLabel,
-            review.TerminalReason ?? $"Remote Review settled {outcomeLabel} before the backend restarted.",
-            ReviewAttemptChainSummary.Build(_authority
-                .GetTaskProjection(review.TaskKey, includeArchived: true)
-                .ReviewAttempts
-                .Select(ReviewAttemptChainEntry.From)));
+        if (target == TaskStates.HumanReview)
+            _escalation.RecordRemoteReviewParkVerdict(
+                task.ProjectName,
+                task.Id,
+                folder,
+                outcomeLabel,
+                review.TerminalReason ?? $"Remote Review settled {outcomeLabel} before the backend restarted.",
+                ReviewAttemptChainSummary.Build(_authority
+                    .GetTaskProjection(review.TaskKey, includeArchived: true)
+                    .ReviewAttempts
+                    .Select(ReviewAttemptChainEntry.From)));
         if (settlement is not null) RemoteDeliverySettlementStore.Advance(
             folder,
             settlement,

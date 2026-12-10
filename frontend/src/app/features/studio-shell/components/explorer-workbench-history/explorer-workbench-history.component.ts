@@ -11,6 +11,7 @@ import {
 import { TreeRowComponent } from '@studio/ui/components/tree-row/tree-row.component';
 import type { StudioIconName } from '@studio/ui/components/studio-icon/studio-icon.component';
 import type { ArticlePattern, WorkbenchListItem } from '../../../../models/project-docs.model';
+import { documentColumn, dossierStatusLabel } from '../../../../models/dossier-presentation';
 
 @Component({
   selector: 'app-explorer-workbench-history',
@@ -25,14 +26,16 @@ export class ExplorerWorkbenchHistoryComponent {
   readonly items = input.required<readonly WorkbenchListItem[]>();
   readonly activeWorkbenchId = input<string | null>(null);
   readonly openWorkbench = output<WorkbenchListItem>();
+  // Groups follow the Current and Archived board columns (AGT-4766); the
+  // `status` key only names the stable test ids of the two groups.
   readonly groups = computed(() => [
     {
-      status: 'documented', label: 'Documented', empty: 'No documented items',
-      items: this.items().filter(item => item.status === 'documented'),
+      status: 'documented', label: 'Current', empty: 'No current documents',
+      items: this.items().filter(item => documentColumn(item) === 'current'),
     },
     {
-      status: 'archived', label: 'Archived', empty: 'No archived items',
-      items: this.items().filter(item => item.status === 'archived'),
+      status: 'archived', label: 'Archived', empty: 'No archived documents',
+      items: this.items().filter(item => documentColumn(item) === 'archived'),
     },
   ]);
   private readonly topics = viewChildren<ElementRef<HTMLElement>>('workbenchTopic');
@@ -53,7 +56,7 @@ export class ExplorerWorkbenchHistoryComponent {
   }
 
   secondaryMeta(item: WorkbenchListItem): string {
-    return item.status === 'documented' ? 'Documented' : 'Archived';
+    return dossierStatusLabel(item);
   }
 
   documentPattern(item: WorkbenchListItem): ArticlePattern {

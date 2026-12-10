@@ -2,9 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Registry;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.TaskServer.Contracts.GitHubApp;
-using AgentStudio.ExecutionPreparation;
+using AgentStudio.Projects;
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Hosting;
@@ -27,8 +27,8 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 
-    private static readonly string TemplateRoot = Path.GetFullPath(Path.Combine(
-        AppContext.BaseDirectory, "../../../../project-templates"));
+    private static readonly string TemplateRoot =
+        Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "project-templates");
 
     [Theory]
     [InlineData("static-web")]

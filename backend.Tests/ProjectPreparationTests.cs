@@ -1,4 +1,3 @@
-using AgentStudio.ExecutionPreparation;
 using AgentStudio.Projects;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Configuration;
@@ -237,14 +236,20 @@ public sealed class ProjectPreparationTests : IDisposable
     }
 
     [Fact]
-    public void V2_unsupported_schema_version_is_rejected()
+    public void Newer_schema_requires_a_platform_that_supports_it()
     {
         var v3Definition = Definition(".agent-studio/prepare")
-            .Replace("schemaVersion: 1", "schemaVersion: 3", StringComparison.Ordinal);
+            .Replace("schemaVersion: 1", "schemaVersion: 3", StringComparison.Ordinal)
+            + "\nfutureStageResources: []\n";
         var parsed = ProjectDefinitionReader.Parse(v3Definition);
 
         Assert.False(parsed.IsValid);
-        Assert.Contains(parsed.Issues, issue => issue.Code == "unsupported-version");
+        var issue = Assert.Single(parsed.Issues);
+        Assert.Equal("schemaVersion", issue.Path);
+        Assert.Equal(1, issue.Line);
+        Assert.Equal("requires-platform", issue.Code);
+        Assert.Contains("supports project schema 3", issue.Message);
+        Assert.Null(parsed.Parsed);
     }
 
     [Fact]

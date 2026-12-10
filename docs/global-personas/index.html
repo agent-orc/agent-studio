@@ -395,6 +395,8 @@
 
     <h4 id="project-data-boundary">Project data boundary</h4>
     <p>Apply the same contract to a project that uses a different toolchain. If the behavior can change for one project with the same platform binary and authority rules, declare it in the project repository. If it defines how to validate, admit, execute, contain or attest a declared stage for any project, implement it in the platform. Project preferences cannot weaken platform limits or required checks. A new project preference belongs in a typed stage declaration or a project script. A capability missing from the shared contract goes to the platform owner.</p>
+    <p>The <a href="boundary-inventory/index.html">project data boundary inventory</a> ranks the repository-specific rules and presents follow-up proposals for the Owner.</p>
+    <p>The <a href="decision-authority/index.html">persona decision authority proposal</a> inventories current holds and defines delegated decisions, blind second opinions and the installation hierarchy.</p>
     <figure>
       <svg viewBox="0 0 460 260" role="img" aria-labelledby="boundary-title boundary-desc" style="font-family: var(--article-sans)">
         <title id="boundary-title">Project data and platform execution</title>
@@ -454,7 +456,7 @@
     <h4 id="steering-safety">Safety and activation</h4>
     <p>The role may read scoped evidence and publish redacted findings. After Owner activation, a conditional T1 grant may permit card creation and steering within the named project and build-data paths, allowance and current revisions. A T2 request, where applicable, requires separate explicit, expiring Owner approval. Steering has no T2 grant for the first area. Deny access to credentials, access roles, human gates, Owner-only routes, platform code and the public repository, including changes requested through a card. Limit execution to authorized workspace project repositories. Public changes and platform migration remain with their separately authorized maintainers.</p>
     <p>Check scope and current grants at card admission and feedback. Enforce the authorized diff before review and integration, including deletions and renames. Require human review of indirect effects such as a script that disables verification. Use existing isolated worktrees, minimum verification, gate limits and human approval. A failing canary lets the gate block the candidate. A regression after rollout pauses that experiment and keeps the failed evidence visible. Use the existing red-tip recovery path if normal delivery is blocked. The Owner can pause or revoke future steering. Any rollback card still needs ordinary review, a green verification of the restored revision and normal integration.</p>
-    <p>Ship the catalogue entry, scoped grants, evidence wiring and an Owner activation preview with the named project, paths, allowance and current evidence coverage. Present the Steering persona inactive in Studio. The Owner performs the existing fresh step-up and confirms activation. The existing Team verification illustrates the activation mechanism. The Steering entry and pilot are proposed. <a href="#team-activation-evidence">Team verification</a></p>
+    <p>Ship the catalogue entry, scoped grants, evidence wiring and an Owner activation preview with the named project, paths, allowance and current evidence coverage. Present the Steering persona inactive in Studio. The Owner performs the existing fresh step-up and confirms activation. The existing Team verification illustrates the activation mechanism. The Steering entry is available for scoped Owner preview. The pilot follows the case and outcome slices. <a href="#team-activation-evidence">Team verification</a></p>
   </section>
 
   <section id="duties">
@@ -633,7 +635,7 @@
     </table>
     <p>The migration card moves the values while preserving the gate’s current protection. In the first Steering trial, diagnose correlated OOMs and service death, then file a canary card to cap frontend builds at one per gate host. Enforce that cap across independent workers while other stages may use available capacity. A follow-up project script can make an affirmative esbuild service-death signal terminate the build, collect the error and exit nonzero before the full gate-run timeout. Prove ordinary successful builds and ordinary compiler failures still behave as expected. Keep service-death classification scoped to the project script and distinguish it in evidence from shared cgroup OOM and generic stalls. Test the changes separately where possible and use the outcome window above to decide whether to retain or revert them.</p>
     <p>AGT-4720 delivers the stage declaration reader and keeps the central AGT-4698 admission defaults during rollout. Under GP-D7 B, an uncovered build or test in a plan using stage declarations takes an exclusive lease when no classified fallback applies. Deploy the reader to run hosts, the Task Server, review hosts and gate hosts before adding the Studio declaration. Stage receipts identify the tested revision. <a href="../operations/setup/onboard-a-project.md#declare-gate-stage-resources">Stage declaration contract</a></p>
-    <p>AGT-4709’s runtime parameter registry framing is superseded. The migration and canary draw on AGT-4698 and related AGT-4706 work, with the original installation charter from AGT-4377 and the fleet handoff from AGT-4056. <a href="../operations/remote-hosts.md#gate-stage-memory-agt-4698">Host behavior</a> · <a href="../../backend/Features/Pipeline/GateHostMemory.cs">Memory admission source</a> · <a href="../../backend/Features/Pipeline/BuildTestGateRunner.cs">Gate launch source</a> · <a href="../../frontend/scripts/build-studio.mjs">Project build entry point</a> · <a href="../operator-persona/index.html#persona">Fleet operator charter</a></p>
+    <p>AGT-4709’s runtime parameter registry framing is superseded. The migration and canary draw on AGT-4698 and related AGT-4706 work, with the original installation charter from AGT-4377 and the fleet handoff from AGT-4056. <a href="../operations/remote-hosts.md#gate-stage-memory-agt-4698">Host behavior</a> · <a href="../../backend/Features/Gates/GateHostMemory.cs">Memory admission source</a> · <a href="../../backend/Features/Gates/BuildTestGateRunner.cs">Gate launch source</a> · <a href="../../frontend/scripts/build-studio.mjs">Project build entry point</a> · <a href="../operator-persona/index.html#persona">Fleet operator charter</a></p>
 
     <h3>Installation evidence</h3>
     <div class="evidence-list">
@@ -699,7 +701,8 @@
     <h2>Open decisions</h2>
     <p>Promoted slices use the recommendation when the recorded Owner decision does not select a different option. Activation and live grants retain their own step-up.</p>
     <ol class="decision-list">
-      <li id="gp-d7" data-decision-id="GP-D7" data-decision-kind="single" data-decision-status="pending" data-decision-label="Undeclared stage resources">
+      <li id="gp-d7" data-decision-id="GP-D7" data-decision-kind="single" data-decision-label="Undeclared stage resources" data-decision-status="decided" data-selected-option-id="B">
+        <p class="superseded-note"><strong>Decided.</strong> Option B: decided by the Owner's acceptance of concept AGT-4710 on 2026-12-06; marked decided 2026-12-07 (AGT-4710, AGT-4720).</p>
         <b>GP-D7 · Undeclared stage resources</b>
         <p data-decision-question>How should the gate admit older projects without resource declarations?</p>
         <ul>
@@ -709,7 +712,8 @@
         </ul>
         <p><strong>Recommendation B.</strong> Preserve legacy command resolution and serialize undeclared gate stages on the host. A malformed declaration gets a typed refusal. Migrate known declarations in the same release as the classifier removal.</p>
       </li>
-      <li id="gp-d8" data-decision-id="GP-D8" data-decision-kind="single" data-decision-status="pending" data-decision-label="Steering grant">
+      <li id="gp-d8" data-decision-id="GP-D8" data-decision-kind="single" data-decision-label="Steering grant" data-decision-status="decided" data-selected-option-id="B">
+        <p class="superseded-note"><strong>Decided.</strong> Option B: decided by the Owner's acceptance of concept AGT-4710 on 2026-12-06; marked decided 2026-12-07 (AGT-4710, AGT-4720).</p>
         <b>GP-D8 · Steering grant</b>
         <p data-decision-question>What authority should the Owner be able to activate for a named project area?</p>
         <ul>
@@ -719,7 +723,7 @@
         </ul>
         <p><strong>Recommendation B.</strong> Permit scoped card creation and feedback after Owner activation. Enforce path and budget limits, accountable authorship, ordinary gates and the prohibited action boundary.</p>
       </li>
-      <li id="gp-d9" data-decision-id="GP-D9" data-decision-kind="single" data-decision-status="pending" data-decision-label="Outcome window">
+      <li id="gp-d9" data-decision-id="GP-D9" data-decision-kind="single" data-decision-label="Outcome window" data-decision-status="decided" data-selected-option-id="B">
         <b>GP-D9 · Outcome window</b>
         <p data-decision-question>What evidence should close the first build-process trial?</p>
         <ul>
@@ -731,6 +735,7 @@
       </li>
     </ol>
     <h3>Installation decisions</h3>
+    <p class="superseded-note"><strong>Decided.</strong> Option B: decided by the Owner's acceptance of concept AGT-4710 on 2026-12-06; marked decided 2026-12-07 (AGT-4710, AGT-4720).</p>
     <p>AGT-4377 established the four-role installation charter. Its implementation records the following working choices.</p>
     <ul>
       <li id="gp-d1"><b>GP-D1 · Installation roster.</b> Four existing catalogue roles with installation instances. Four bounded roles with existing charters. Start with the Cost controller and add roles as their duties land.</li>
@@ -780,6 +785,22 @@
       <li data-implementation-entry="" data-task-key="AGT-4425" data-delivered-at="2026-12-06" data-slice="GP-6 Decision watch and issues">
         <strong>AGT-4425 · GP-6 Decision watch and issues.</strong>
         <span>Uses option B for GP-D1 through GP-D6. An Owner activates Chief of staff in Team using the existing step-up. The Watcher records hourly decision age, overdue occurrence IDs and one reminder per occurrence on its existing decision desk row. Owner-only installation Magazine issues publish at 09:30 Berlin time and Mondays at 11:00 for the previous local week. They cite persona receipts, decision journal receipts and pinned article revisions. Publication is deterministic with zero editor tokens. Late evidence appends a dated revision and preserves the original issue. See the <a href="../system/domains/magazine.md#installation-issue-evidence-gp-6">installation issue evidence API</a> for revision reads and access requirements. The GP-6 promotion dependencies were the decision desk read and journal (AGT-4304, AGT-4310) and the Magazine issue and storage slices (AGT-4312, AGT-4318, AGT-4320).</span>
+      </li>
+      <li data-implementation-entry="" data-task-key="AGT-4715" data-delivered-at="2026-12-06" data-slice="Steering role and grants">
+        <strong>AGT-4715 · Steering role and grants.</strong>
+        <span>Uses GP-D8 B. Team shows the inactive Steering entry and lets an Owner preview and confirm a named private workspace project, approved build paths, allowance and retained evidence through single-use step-up. Standing grants allow scoped evidence, redacted findings and conditional T1 card operations, with no T2 grant. GP-D7 B remains the migration rule and GP-D9 B remains the canary and outcome rule for their respective slices. Case-driven card effects follow separately. <a href="../system/domains/tasks.md#persona-catalogue-and-workspace-activation-pt-1">Workspace activation contract</a></span>
+      </li>
+      <li data-implementation-entry="" data-task-key="AGT-4716" data-delivered-at="2026-12-07" data-slice="Evidence and cards">
+        <strong>AGT-4716 · Evidence and cards.</strong>
+        <span>Uses GP-D8 B, with GP-D7 B and GP-D9 B carried as the migration and outcome rules. After Owner activation, the Steering persona maps Fleet operator gate cases and Reliability engineer reports to revision-tagged gate-stage receipts and the last green verification receipt. Each condition keeps project, stage, attempt and revision identity and names any unknown part. The pure <code>SteeringCardPolicy</code> decides through the existing monolith adapter. A complete, admitted condition opens one Ready coding card through the ordinary task API. The card carries persona authorship, case linkage, hypothesis, allowed paths, baseline, canary, stop criteria and revert target. New evidence reaches it once through the ordinary continuation. Repeats coalesce, and each project area runs one experiment. Restarts and duplicate deliveries reconcile by condition key and operation ID. Every read and effect rechecks identity, scope, grant, allowance and revision. <code>SteeringDiffPolicy</code> refuses a delivery outside the grant, including either side of a rename and every deletion, at remote completion before review and again before each merge. Indirect effects are listed for the person who approves every Steering card. <a href="../system/domains/tasks.md#persona-catalogue-and-workspace-activation-pt-1">Steering case-to-card contract</a></span>
+      </li>
+      <li data-implementation-entry="" data-task-key="AGT-4717" data-delivered-at="2026-12-07" data-slice="Outcome and revert">
+        <strong>AGT-4717 · Outcome and revert.</strong>
+        <span>Uses GP-D9 B, with GP-D8 B for the revert card and GP-D7 B unchanged. When a Steering card's delivery is integrated, its experiment receipt pins the trial revision, the last green declaration as revert target, the stage cohort, the tested paths, the rule revision, the metric denominators, the tolerances and the stop rules. The window opens only on the first gate receipt that ran the declared stage at a revision containing the change; that receipt pins the host cohort and the adjacent seven-day baseline and trial windows. The pure <code>SteeringOutcomePolicy</code> compares failures, timeouts, admission refusals and wait, peak RSS, duration, red verifications and throughput with at least 30 eligible attempts per arm and 90 percent coverage. Small, low-coverage, incomparable, missing or stale evidence closes inconclusive. A new OOM kill, hang or stage red, or a breached stop criterion, stops the trial at once. A stop or measured regression opens one revert card through the same scoped card path. <code>SteeringRevertPolicy</code> holds it for a newer human edit until the Owner reconciles it, and leaves a red tip with the existing red-tip recovery. The experiment closes only when the restored revision is integrated and a green verification receipt covers it. Activation stays with the Owner. <a href="../system/domains/tasks.md#persona-catalogue-and-workspace-activation-pt-1">Steering outcome and revert contract</a></span>
+      </li>
+      <li data-implementation-entry="" data-task-key="AGT-4718" data-delivered-at="2026-12-08" data-slice="Frontend pilot">
+        <strong>AGT-4718 · Frontend pilot.</strong>
+        <span>Uses GP-D9 B with the AGT-4721 declaration, GP-D8 B and GP-D7 B unchanged. The Studio repository is public, so Steering cannot act on it. The two pilot changes are briefs for a separately authorized maintainer: a <code>maxPerHost: 1</code> cap on <code>frontend-build</code>, then a guarded <code>build-studio.mjs</code> that exits with 70 and keeps esbuild's error after a service death. Each brief states its hypothesis, allowed paths, indirect effects, canary, revert target and the predeclared GP-D9 B cohorts and stop rules. Isolated gate-runner tests and a real Angular canary show that the cap serializes frontend builds while other stages keep their memory admission. They also show that a killed esbuild service ends the build within seconds, where the current script waited until its time limit. Compiler failures, successful builds and cgroup OOM classification keep their current behavior. Nothing was activated or measured live. <a href="frontend-pilot/README.md">Owner readiness and card briefs</a></span>
       </li>
 <!-- agent-studio:implementation-log:end -->
     </ol>

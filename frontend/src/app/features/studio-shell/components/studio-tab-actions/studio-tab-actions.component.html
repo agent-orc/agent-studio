@@ -20,10 +20,10 @@
             [class.studio-tab-action--active]="groupByDossier()"
             [attr.aria-pressed]="groupByDossier()"
             data-testid="studio-board-dossier-toggle"
-            [cacTooltip]="groupByDossier() ? 'Show lane columns' : 'Group tasks by Dossier'"
+            [cacTooltip]="groupByDossier() ? 'Show lane columns' : 'Group tasks by document'"
             (click)="toggleGroupByDossier.emit()">
       <app-studio-icon [name]="groupByDossier() ? 'book' : 'grid'" [size]="14"></app-studio-icon>
-      <span>{{ groupByDossier() ? 'Dossiers' : 'Lanes' }}</span>
+      <span>{{ groupByDossier() ? 'Documents' : 'Lanes' }}</span>
     </button>
     <span class="studio-tab-actions-sep" aria-hidden="true"></span>
     <button type="button"

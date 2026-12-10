@@ -8,6 +8,7 @@
 #   stacks-*.txt     dotnet-stack snapshots every 5 minutes (what pool threads wait on)
 #   heap-*.gcdump    dotnet-gcdump at 10 minutes and at the end (live heap by type)
 #   probe.csv, drive-summary.json   from drive.mjs
+#   api-memory.json  the API's own memory monitor reading at the end (AGT-4797)
 #   api.log          API stdout and stderr
 #
 # Usage:
@@ -16,6 +17,10 @@
 # WORKSPACE_TEMPLATE=<dir> replaces <workspace-root> with a copy of that directory
 # first, so before and after runs start from the same warmed state. Keep the
 # template next to the workspace: agent worktrees record absolute paths.
+# DRIVE_ARGS is passed to drive.mjs (for example `--shape production`).
+# TRACE_AT_SECONDS=<n> records alloc.nettrace: 15 s of GC AllocationTick events
+# with stacks, n seconds into the load (needs dotnet-trace).
+# GC settings such as DOTNET_GCHeapHardLimit reach the API from the environment.
 set -euo pipefail
 
 api_dir="$(cd "$1" && pwd)"
@@ -92,14 +97,35 @@ helpers+=($!)
   while kill -0 "${api_pid}" 2>/dev/null; do
     sleep 300
     dotnet-stack report --process-id "${api_pid}" > "${out}/stacks-$(( ++i * 5 ))min.txt" 2>&1 || true
-    if (( i == 2 )); then dotnet-gcdump collect --timeout 300 --process-id "${api_pid}" --output "${out}/heap-10min.gcdump" > /dev/null 2>&1 || true; fi
+    if (( i == 2 )); then dotnet-gcdump collect --timeout 300 --process-id "${api_pid}" --output "${out}/heap-10min.gcdump" > "${out}/gcdump-10min.log" 2>&1 || true; fi
   done
 ) &
 helpers+=($!)
 
-node "${script_dir}/drive.mjs" --base-url "http://127.0.0.1:${port}" --workspace "${workspace}" \
-  --out "${out}" --duration-seconds "${duration}"
+if [[ -n "${TRACE_AT_SECONDS:-}" ]]; then
+  (
+    sleep "${TRACE_AT_SECONDS}"
+    dotnet-trace collect --process-id "${api_pid}" --duration 00:00:00:15 --clrevents gc --clreventlevel verbose \
+      --output "${out}/alloc.nettrace" > "${out}/trace.log" 2>&1 || true
+  ) &
+  helpers+=($!)
+fi
 
-dotnet-gcdump collect --timeout 300 --process-id "${api_pid}" --output "${out}/heap-end.gcdump" > /dev/null 2>&1 || true
+# shellcheck disable=SC2086 # DRIVE_ARGS holds separate words on purpose
+node "${script_dir}/drive.mjs" --base-url "http://127.0.0.1:${port}" --workspace "${workspace}" \
+  --out "${out}" --duration-seconds "${duration}" ${DRIVE_ARGS:-}
+
+curl -sf "http://127.0.0.1:${port}/api/diagnostics/api-memory" > "${out}/api-memory.json" 2>/dev/null || true
+
+# The live heap at the end. Under heavy GC load a dump can fail; let the
+# background work settle and try again, keeping the tool output.
+for attempt in 1 2 3; do
+  sleep 20
+  dotnet-gcdump collect --timeout 300 --process-id "${api_pid}" --output "${out}/heap-end.gcdump" \
+    >> "${out}/gcdump-end.log" 2>&1 && [[ -s "${out}/heap-end.gcdump" ]] && break
+  echo "gcdump attempt ${attempt} failed" >> "${out}/gcdump-end.log"
+done
 dotnet-gcdump report "${out}/heap-end.gcdump" > "${out}/heap-end.txt" 2>&1 || true
-[[ -f "${out}/heap-10min.gcdump" ]] && { dotnet-gcdump report "${out}/heap-10min.gcdump" > "${out}/heap-10min.txt" 2>&1 || true; }
+if [[ -f "${out}/heap-10min.gcdump" ]]; then
+  dotnet-gcdump report "${out}/heap-10min.gcdump" > "${out}/heap-10min.txt" 2>&1 || true
+fi

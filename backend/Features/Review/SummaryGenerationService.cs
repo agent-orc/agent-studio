@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 using AgentStudio.Pipeline;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Tasks;
 using AgentStudio.Shared;
 using AgentStudio.Runner;

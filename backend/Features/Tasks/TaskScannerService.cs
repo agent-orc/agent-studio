@@ -30,6 +30,7 @@ public class TaskScannerService : ITaskScanner
     private readonly IConfiguration _config;
     private readonly ILogger<TaskScannerService> _logger;
     private readonly SummaryGenerationService _summaryService;
+    private readonly PipelineExecutionLog? _pipelineLog;
     private readonly FileGenerationIndex? _fileGenerationIndex;
     private readonly AgentStudio.Registry.ProjectRegistry? _projectRegistry;
 
@@ -111,11 +112,13 @@ public class TaskScannerService : ITaskScanner
         SummaryGenerationService summaryService,
         FileGenerationIndex? fileGenerationIndex = null,
         AgentStudio.Registry.ProjectRegistry? projectRegistry = null,
-        TimeSpan? folderMemoTimestampGranularity = null)
+        TimeSpan? folderMemoTimestampGranularity = null,
+        PipelineExecutionLog? pipelineLog = null)
     {
         _config = config;
         _logger = logger;
         _summaryService = summaryService;
+        _pipelineLog = pipelineLog;
         _fileGenerationIndex = fileGenerationIndex;
         _projectRegistry = projectRegistry;
         _folderMemoTimestampGranularity =
@@ -1045,6 +1048,7 @@ public class TaskScannerService : ITaskScanner
                     ? AgentStudio.QualityStudio.QualityChangeReviewStore.LatestVerdict(jobDir) : null,
                 IntegrationRecords = ReadIntegrationRecords(raw),
                 CompletionClaim = ReadCompletionClaim(raw),
+                ArchiveRequest = ReadArchiveRequest(raw, laneEntry),
                 IntegrationBranch = raw.TryGetProperty("integrationBranch", out var integrationBranch)
                     && integrationBranch.ValueKind == JsonValueKind.String
                     ? TaskIntegrationBranch.NormalizeRef(integrationBranch.GetString())
@@ -1054,6 +1058,7 @@ public class TaskScannerService : ITaskScanner
                 PendingIntent = ReadPendingIntent(jobDir),
                 WaitingForEngineDecision = IsWaitingForEngine(jobDir, entry.Name, resolvedId, resolvedState),
                 OlderBriefDelivery = OlderBriefDeliveryStore.Read(jobDir),
+                BriefCheck = BriefCheckGate.Read(raw),
                 OutcomeIssue = isArchive ? null : ResolveOutcomeIssue(jobDir, resolvedState),
                 Fixture = raw.TryGetProperty("fixture", out var fix)
                     && fix.ValueKind is JsonValueKind.True,
@@ -1076,6 +1081,7 @@ public class TaskScannerService : ITaskScanner
                 Provenance = ReadProvenance(raw),
                 ExternalCompletion = ReadExternalCompletion(raw),
                 RemoteDispatchRejection = ReadRemoteDispatchRejection(raw),
+                OperatorPark = ReadOperatorPark(raw),
                 Decision = ReadDecision(raw),
                 Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview
             };
@@ -1162,6 +1168,14 @@ public class TaskScannerService : ITaskScanner
         // Keep both partitions on the same generation, even if a card moves
         // while this lookup is in flight.
         var publication = _indexCache?.GetSnapshotPublication();
+        return FindJob(publication, jobId, watchPath, usePublicationIndex);
+    }
+
+    internal TaskInfo? FindJobInPublication(TaskIndexPublication publication, string jobId)
+        => FindJob(publication, jobId, null, usePublicationIndex: true);
+
+    private TaskInfo? FindJob(TaskIndexPublication? publication, string jobId, string? watchPath, bool usePublicationIndex)
+    {
         IEnumerable<TaskInfo> live = publication is null ? ScanAllJobs()
             : usePublicationIndex ? publication.IdentityCandidates(jobId, archived: false)
             : publication.Live;
@@ -1299,6 +1313,24 @@ public class TaskScannerService : ITaskScanner
         }
     }
 
+    /// <summary>The card's archive request; one made before the card entered its current lane is stale and dropped.</summary>
+    private static TaskArchiveRequest? ReadArchiveRequest(JsonElement raw, DateTime? laneEntry)
+    {
+        if (!raw.TryGetProperty("archiveRequest", out var request) || request.ValueKind != JsonValueKind.Object)
+            return null;
+        try
+        {
+            var parsed = request.Deserialize<TaskArchiveRequest>(TaskJsonFile.ReadOpts);
+            return parsed is { RequestedBy.Length: > 0, Reason.Length: > 0 }
+                   && (laneEntry is not { } entered || parsed.RequestedAt >= entered) ? parsed : null;
+        }
+        catch (JsonException ex)
+        {
+            SilentCatch.Note(ex, "TaskScannerService: malformed archive request");
+            return null;
+        }
+    }
+
     private static TaskCompletionClaim? ReadCompletionClaim(JsonElement raw)
     {
         if (!raw.TryGetProperty("completionClaim", out var claim)
@@ -1353,6 +1385,21 @@ public class TaskScannerService : ITaskScanner
         return result;
     }
 
+    private static OperatorPark? ReadOperatorPark(JsonElement raw)
+    {
+        if (!raw.TryGetProperty(OperatorPark.FieldName, out var park) || park.ValueKind != JsonValueKind.Object)
+            return null;
+        try
+        {
+            // An unreadable park still holds the card: dispatch fails closed until it is unparked.
+            return park.Deserialize<OperatorPark>(TaskJsonFile.ReadOpts) ?? new OperatorPark();
+        }
+        catch (JsonException)
+        {
+            return new OperatorPark { Reason = "The operator park record is unreadable; unpark the card to release it." };
+        }
+    }
+
     private static RemoteDispatchRejection? ReadRemoteDispatchRejection(JsonElement raw)
     {
         if (!raw.TryGetProperty(RemoteDispatchRejectionStore.FieldName, out var rejection)
@@ -1397,7 +1444,7 @@ public class TaskScannerService : ITaskScanner
             return ConceptPromotionPlanRead.Refused(ConceptPromotionRefusals.NoConceptCard,
                 $"{label} is not a concept card. Only a concept card's reviewed Dossier proposes implementation cards.");
 
-        var publication = AgentStudio.Pipeline.ConceptWorkbenchStore.Read(info.FolderPath);
+        var publication = AgentStudio.Concept.ConceptWorkbenchStore.Read(info.FolderPath);
         if (publication == null || string.IsNullOrWhiteSpace(publication.RepoRelativeDirectory))
             return ConceptPromotionPlanRead.Refused(ConceptPromotionRefusals.NoReview,
                 $"Concept card {label} has not delivered a reviewed Dossier yet. Run the concept card; its delivery runs the concept review.");
@@ -1413,14 +1460,14 @@ public class TaskScannerService : ITaskScanner
                 publication.RepoRelativeDirectory);
 
         var documentRoot = repositoryRoot;
-        var review = AgentStudio.Pipeline.ConceptWorkbenchContract.ReviewDirectory(
+        var review = AgentStudio.Concept.ConceptWorkbenchContract.ReviewDirectory(
             documentRoot, publication.RepoRelativeDirectory, info.Key ?? info.Id,
             allowAccepted: true);
-        var placedCopy = AgentStudio.Pipeline.ConceptWorkbenchStore.SnapshotRoot(info.FolderPath);
+        var placedCopy = AgentStudio.Concept.ConceptWorkbenchStore.SnapshotRoot(info.FolderPath);
         if (!review.IsComplete && Directory.Exists(placedCopy))
         {
             documentRoot = placedCopy;
-            review = AgentStudio.Pipeline.ConceptWorkbenchContract.ReviewDirectory(
+            review = AgentStudio.Concept.ConceptWorkbenchContract.ReviewDirectory(
                 documentRoot, publication.RepoRelativeDirectory, info.Key ?? info.Id,
                 allowAccepted: true);
         }
@@ -1435,7 +1482,7 @@ public class TaskScannerService : ITaskScanner
             {
                 RepoRelativePath = publication.RepoRelativeEntrypoint,
                 Title = review.Descriptor.Title,
-                Decisions = AgentStudio.Pipeline.ConceptDecisionAssumptions.Read(
+                Decisions = AgentStudio.Concept.ConceptDecisionAssumptions.Read(
                     Path.Combine(documentRoot, publication.RepoRelativeDirectory, "index.html"),
                     Path.Combine(documentRoot, publication.RepoRelativeDirectory, "workbench.json")),
             },
@@ -1857,16 +1904,15 @@ public class TaskScannerService : ITaskScanner
         return status is null ? null : status with { FailureEvidence = DeliveryFailureEvidence.Read(folder) };
     }
 
-    /// <summary>
-    /// AGT-4735: a publication held for runtime compatibility is the card's current blocker
-    /// in any lane, so the board, card detail and <c>studio-op card</c> show its reason.
-    /// </summary>
     private ParkedBlockerStatus? ReadParkedBlocker(string jobFolder, string state)
-        => AgentStudio.Pipeline.RuntimeCompatibilityHold.ToParkedBlocker(
-               AgentStudio.Pipeline.RuntimeCompatibilityHold.TryRead(jobFolder, _logger), state, DateTime.UtcNow)
-           ?? (ParkedBlockerCatalog.IsParkedLane(state)
-               ? ReadParkedStatus(jobFolder)
-               : null);
+    {
+        if (ParkedBlockerCatalog.IsParkedLane(state) && ReadParkedStatus(jobFolder) is { } parked)
+            return parked;
+        return _pipelineLog is not null && (state == TaskStates.Completed || GateEnvironmentRetryFactsReader.Lanes.Contains(state))
+            ? AgentStudio.Integration.MergeIntoDevelopRunner.ReadRuntimePublicationBlocker(
+                _pipelineLog, jobFolder, state, DateTime.UtcNow)
+            : null;
+    }
 
     private NeedsInputStatus? ReadNeedsInput(string jobFolder, string state)
     {
