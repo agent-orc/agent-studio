@@ -197,6 +197,7 @@ AgentStudio.Git.GitBranchRetentionService | Singleton | AgentStudio.Git.GitBranc
 AgentStudio.Git.GitCardFactReader | Singleton | AgentStudio.Git.GitCardFactReader
 AgentStudio.Git.GitCleanupService | Singleton | AgentStudio.Git.GitCleanupService
 AgentStudio.Git.GitFactStore | Singleton | AgentStudio.Git.GitFactStore
+AgentStudio.Git.GitMaintenanceService | Singleton | AgentStudio.Git.GitMaintenanceService
 AgentStudio.Git.GitOriginStore | Singleton | AgentStudio.Git.GitOriginStore
 AgentStudio.Git.GitReachabilityIndex | Singleton | AgentStudio.Git.GitReachabilityIndex
 AgentStudio.Git.GitRefLockJanitor | Singleton | AgentStudio.Git.GitRefLockJanitor

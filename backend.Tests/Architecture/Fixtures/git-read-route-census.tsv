@@ -6,6 +6,7 @@
 /api/admin/board-source	free	-	-	-
 /api/admin/config/orchestrator	free	-	-	-
 /api/admin/git-telemetry	free	-	-	-
+/api/admin/git-telemetry/maintenance	free	-	-	-
 /api/admin/instructions/	reachable	measured-zero	-	-
 /api/admin/instructions/detail	reachable	measured-zero	-	-
 /api/admin/instructions/personas/{personaId}	reachable	measured-zero	-	-

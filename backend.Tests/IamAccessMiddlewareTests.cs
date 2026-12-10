@@ -189,7 +189,7 @@ public sealed class IamAccessMiddlewareTests : IDisposable
             "/api/admin/prompts", "/api/admin/prompts/{name}", "/api/clients", "/api/clients/{id}",
             "/api/watcher/cases", "/api/watcher/proposals", "/api/crash-recovery/pending",
             "/api/cause-breakers", "/api/workspace/summary", "/api/workspaces/{workspaceId}/quota",
-            "/api/admin/git-telemetry",
+            "/api/admin/git-telemetry", "/api/admin/git-telemetry/maintenance",
         };
         foreach (var route in routes)
         {

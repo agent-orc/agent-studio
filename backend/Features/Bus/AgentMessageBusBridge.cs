@@ -909,6 +909,14 @@ public sealed class AgentMessageBusBridge
             tags: ["api-memory", "installation", .. crossing.Reasons.Select(reason => "churn:" + reason)]), ct);
     }
 
+    internal Task<bool> EmitGitMaintenanceWarningAsync(GitMaintenanceWarning warning, CancellationToken ct)
+        => TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system", kind: "observation",
+            severity: "Warn", project: null, topic: "git_maintenance_failed",
+            summary: TruncateSummary($"Git garbage collection failed twice in a row in {warning.GitDirectory}."),
+            createdAt: warning.StartedAtUtc.UtcDateTime,
+            payload: new { warning.GitDirectory, warning.ExitCode },
+            tags: ["git-maintenance", "installation"]) with { Id = warning.Id }, ct);
+
     public Task<bool> EmitApiLatencyWarningAsync(AgentStudio.Diagnostics.ApiLatencyCrossing crossing, CancellationToken ct = default)
     {
         var summary = string.Create(System.Globalization.CultureInfo.InvariantCulture,

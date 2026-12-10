@@ -24,9 +24,9 @@ public sealed partial class GitProcessBoundaryGuardTests
     private static readonly Dictionary<string, string> OwnsProcessForOtherTools = new(StringComparer.Ordinal)
     {
         ["backend/Features/Gates/RemoteGateTransport.cs"] =
-            "RemoteGateProcess streams ssh/scp and Git lines; its Git start opens GitProcessBoundary.Begin.",
+            "RemoteGateProcess streams ssh/scp and Git lines; its process start opens GitProcessBoundary.BeginIfGit.",
         ["backend/Features/Gates/BuildTestGateRunner.cs"] =
-            "Starts the project's build and test commands; its Git calls use GitProcessBoundary.RunAsync.",
+            "Starts project-defined stages with a GitProcessBoundary.BeginIfGit span. Fixed Git calls use RunAsync.",
     };
 
     /// <summary>Files that may call the bounded runner directly for a tool that is not Git.</summary>
@@ -40,20 +40,31 @@ public sealed partial class GitProcessBoundaryGuardTests
     [Fact]
     public void Every_backend_git_start_passes_the_boundary()
     {
-        var violations = new List<string>();
-        foreach (var (file, code) in BackendSources())
-        {
-            var launches = GitLaunch().Matches(code).Count;
-            if (launches == 0) continue;
-            if (!code.Contains("GitProcessBoundary.", StringComparison.Ordinal))
-                violations.Add($"{file}: {launches} Git start(s) without GitProcessBoundary");
-            if (file != Runner && !OwnsProcessForOtherTools.ContainsKey(file) && ProcessStart().IsMatch(code))
-                violations.Add($"{file}: starts a process itself next to a Git start; use GitProcessBoundary.Run");
-        }
+        var violations = BackendSources().SelectMany(source => FindBypasses(source.File, source.Code)).ToArray();
 
-        Assert.True(violations.Count == 0,
-            "Start Git only through GitProcessBoundary.Run/RunAsync/RunBinary, or a GitProcessBoundary.Begin span "
+        Assert.True(violations.Length == 0,
+            "Start Git only through GitProcessBoundary.Run/RunAsync/RunBinary, or a GitProcessBoundary.BeginIfGit span "
             + "when the caller must own the process:\n  " + string.Join("\n  ", violations));
+    }
+
+    private static IEnumerable<string> FindBypasses(string file, string code)
+    {
+        var launches = GitLaunch().Matches(code).Count;
+        if (launches == 0 || file == Runner) yield break;
+        if (!code.Contains("GitProcessBoundary.", StringComparison.Ordinal))
+            yield return $"{file}: {launches} Git start(s) without GitProcessBoundary";
+        if (!ProcessStart().IsMatch(code)) yield break;
+        if (!OwnsProcessForOtherTools.ContainsKey(file))
+            yield return $"{file}: starts a process itself next to a Git start; use GitProcessBoundary.Run";
+        else
+        {
+            foreach (var method in CSharpSourceScanner.Methods(CSharpSourceScanner.MaskCommentsAndLiterals(code)))
+            {
+                var body = code[method.Start..method.End];
+                if (GitLaunch().IsMatch(body) && ProcessStart().IsMatch(body))
+                    yield return $"{file}:{method.Line}: {method.Name} has a direct Git start; use GitProcessBoundary.Run";
+            }
+        }
     }
 
     [Fact]
@@ -70,7 +81,7 @@ public sealed partial class GitProcessBoundaryGuardTests
                 violations.Add($"{file}: records a Git spawn outside the boundary");
             if (code.Contains("HostGitProcessHardening.Apply(", StringComparison.Ordinal) && file != Boundary && file != Runner)
                 violations.Add($"{file}: hardens a Git start outside the boundary");
-            if (code.Contains("GitProcessBoundary.Begin(", StringComparison.Ordinal) && !OwnsProcessForOtherTools.ContainsKey(file))
+            if (code.Contains("GitProcessBoundary.BeginIfGit(", StringComparison.Ordinal) && !OwnsProcessForOtherTools.ContainsKey(file))
                 violations.Add($"{file}: opens a boundary span; prefer GitProcessBoundary.Run unless the caller streams output");
         }
 
@@ -78,18 +89,39 @@ public sealed partial class GitProcessBoundaryGuardTests
             "The Git process boundary owns guard, registry, budget and telemetry:\n  " + string.Join("\n  ", violations));
     }
 
-    [Fact]
-    public void Guard_recognizes_a_direct_git_start()
+    [Theory]
+    [InlineData("""new ProcessStartInfo("git")""", "Process.Start(start)")]
+    [InlineData("""new ProcessStartInfo { FileName = "/usr/bin/git" }""", "Process.Start(start)")]
+    [InlineData("""new ProcessStartInfo("git.exe")""", """Process.Start("git.exe", "status")""")]
+    public void Guard_rejects_a_direct_git_start_even_beside_a_valid_call(string startInfo, string launch)
     {
-        const string source = """
-            var start = new ProcessStartInfo("git") { CreateNoWindow = true };
-            using var process = Process.Start(start);
+        var source = $$"""
+            private void Normal() => GitProcessBoundary.Run(new ProcessStartInfo("git"));
+
+            private void Bypass()
+            {
+                var start = {{startInfo}};
+                using var process = {{launch}};
+            }
             """;
         var code = CSharpSourceScanner.MaskComments(source);
 
-        Assert.Single(GitLaunch().Matches(code));
-        Assert.Matches(ProcessStart(), code);
-        Assert.DoesNotContain("GitProcessBoundary.", code, StringComparison.Ordinal);
+        Assert.NotEmpty(FindBypasses("backend/Features/Git/NewGitCommands.cs", code));
+        Assert.Contains("Bypass has a direct Git start",
+            Assert.Single(FindBypasses("backend/Features/Gates/BuildTestGateRunner.cs", code)), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("backend/Features/Gates/RemoteGateTransport.cs", "GitProcessBoundary.BeginIfGit(start)", "Process.Start(start)")]
+    [InlineData("backend/Features/Gates/BuildTestGateRunner.cs", "GitProcessBoundary.BeginIfGit(psi)", "StartStage(psi)")]
+    public void Streaming_git_launches_open_a_hardened_span_before_starting(string file, string span, string launch)
+    {
+        var source = BackendSources().Single(source => source.File == file).Code;
+        var index = source.IndexOf(launch, StringComparison.Ordinal);
+        Assert.True(index >= 0);
+        var method = CSharpSourceScanner.Methods(CSharpSourceScanner.MaskCommentsAndLiterals(source))
+            .First(method => method.Start < index && index < method.End);
+        Assert.Contains(span, source[method.Start..index], StringComparison.Ordinal);
     }
 
     private static IEnumerable<(string File, string Code)> BackendSources()
@@ -100,8 +132,8 @@ public sealed partial class GitProcessBoundaryGuardTests
                 CSharpSourceScanner.MaskComments(CSharpSourceScanner.Read(path))));
     }
 
-    // RemoteGateProcess.RunAsync("git", ...) is not matched: that helper spans its Git starts.
-    [GeneratedRegex("""FileName\s*=\s*"git"|new\s+ProcessStartInfo\(\s*"git"|(?<!RemoteGateProcess\.)RunAsync\(\s*"git"|Run\(\s*\w+\s*,\s*"git"\s*,""")]
+    // RemoteGateProcess.RunAsync("git", ...) is covered at the streaming start above.
+    [GeneratedRegex("""(?:FileName\s*=|\b(?:new\s+(?:System\.Diagnostics\.)?ProcessStartInfo|Process\.Start|(?<!RemoteGateProcess\.)RunAsync)\s*\()\s*"(?:[^"\r\n]*[\\/])?git(?:\.exe)?"|Run\(\s*\w+\s*,\s*"git"\s*,""", RegexOptions.IgnoreCase)]
     private static partial Regex GitLaunch();
 
     [GeneratedRegex(@"\bProcess\.Start\(|\.Start\(\)|\bnew\s+Process\b(?!StartInfo)")]
