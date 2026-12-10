@@ -1,6 +1,6 @@
 // AGT-4768: goal objects (Owner decision 07.12.2026, concept "Dokumente und Ziele").
 // One file per goal in docs/goals/<KEY>.json; Studio writes it as a managed commit.
-// Every write here reads the goal first and sends its revision as expectedRevision.
+// Every write to an existing goal reads it first and sends its revision as expectedRevision.
 import { positiveInteger, usage } from './args.mjs';
 import { checkedText } from './commands.mjs';
 import { EXIT } from './exit-codes.mjs';

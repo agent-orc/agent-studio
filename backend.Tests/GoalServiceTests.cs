@@ -255,6 +255,20 @@ public sealed class GoalServiceTests : IDisposable
     }
 
     [Fact]
+    public void A_goal_link_write_is_refused_when_another_descriptor_writer_landed_since_its_snapshot()
+    {
+        var (_, catalogue) = Catalogue();
+        var snapshot = catalogue.ResolveCanonicalForMutation("Project", "linked")!;
+        Assert.True(WorkbenchGoalService.DescriptorUnchanged(snapshot));
+
+        var descriptor = JsonNode.Parse(File.ReadAllText(Descriptor()))!.AsObject();
+        descriptor["tags"] = new JsonArray("security");
+        File.WriteAllText(Descriptor(), descriptor.ToJsonString());
+
+        Assert.False(WorkbenchGoalService.DescriptorUnchanged(snapshot));
+    }
+
+    [Fact]
     public void A_malformed_goals_field_never_invalidates_the_dossier()
     {
         var descriptor = JsonNode.Parse(File.ReadAllText(Descriptor()))!.AsObject();

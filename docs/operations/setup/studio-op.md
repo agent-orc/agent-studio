@@ -1197,9 +1197,11 @@ The `goal` commands read and change the goals of a project; `doc set` links a
 Dossier to the goals it serves. What a goal is, its states, rank, hard limits
 and thresholds: [Goals](../goals.md).
 
-- Every write reads the goal first and sends its `revision` as
-  `expectedRevision`. Another writer in between makes Studio answer 409
-  `stale-revision` (exit 6); run the command again.
+- `goal set`, `goal move` and `goal continue` read the goal first and send
+  its `revision` as `expectedRevision`. Another writer in between makes
+  Studio answer 409 `stale-revision` (exit 6); run the command again. `goal
+  new` and `doc set --goal` send no revision; a write that collides with
+  another one also ends with `stale-revision` (exit 6).
 - `goal set` sends the field changes first and then, with the new revision,
   the Owner-only fields to the governance route. When Studio refuses that
   route with 403, the command exits 4 with `owner-only` and says whether the

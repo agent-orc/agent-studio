@@ -20,7 +20,7 @@ public static class GoalEndpoints
         {
             var list = goals.List(projectName);
             return list == null
-                ? Results.NotFound(new { error = $"Unknown project '{projectName}'" })
+                ? Results.NotFound(new { errorCode = "not-found", error = $"Unknown project '{projectName}'" })
                 : Results.Ok(list);
         });
 
@@ -28,7 +28,7 @@ public static class GoalEndpoints
         {
             var goal = goals.Get(projectName, key);
             return goal == null
-                ? Results.NotFound(new { error = $"Goal {key} was not found." })
+                ? Results.NotFound(new { errorCode = "not-found", error = $"Goal {key} was not found." })
                 : Results.Ok(goal);
         });
 

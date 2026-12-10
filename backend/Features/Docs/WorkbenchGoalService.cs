@@ -28,8 +28,9 @@ public sealed record WorkbenchGoalsResult(
 /// invalidates the Dossier. The goal API projects the same field from the
 /// other side as the goal's contributing documents.
 ///
-/// The write follows the tag write: one per-descriptor gate, one atomic JSON
-/// write, one path-scoped managed commit.
+/// The write follows the document state write: one per-descriptor gate, a
+/// check that no other descriptor writer landed since the snapshot, one
+/// atomic JSON write, one path-scoped managed commit.
 /// </summary>
 public sealed class WorkbenchGoalService
 {
@@ -87,7 +88,12 @@ public sealed class WorkbenchGoalService
                 $"chore(workbench): set goals for {id}",
                 [snapshot.DescriptorRelPath],
                 () => _writer.Write(snapshot.DescriptorPath, RepositoryTextLayout.IndentedJsonFor(
-                    snapshot.DescriptorPath, snapshot.Descriptor)));
+                    snapshot.DescriptorPath, snapshot.Descriptor)),
+                precondition: () => DescriptorUnchanged(snapshot)
+                    ? null
+                    : "The Dossier changed while its goals were being written.");
+            if (mutation.PreconditionFailed)
+                return Failure(id, mutation.Error ?? "The Dossier changed before its goals could be written.", "stale-revision");
             if (!mutation.Success)
                 return Failure(id, $"The Dossier goals could not be persisted: {mutation.Error}", "write-failed");
             return new(true, null, null, id, [.. keys], mutation.CommitSha ?? snapshot.Revision);
@@ -109,6 +115,21 @@ public sealed class WorkbenchGoalService
             .Distinct(StringComparer.Ordinal)
             .Take(MaxGoals)
             .ToArray();
+    }
+
+    /// <summary>No other descriptor writer (tags, review, state) landed since the snapshot.</summary>
+    internal static bool DescriptorUnchanged(WorkbenchMutationSnapshot snapshot)
+    {
+        try
+        {
+            return WorkbenchCatalogueService.ComputeDescriptorFingerprint(File.ReadAllText(snapshot.DescriptorPath))
+                == snapshot.DescriptorFingerprint;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SilentCatch.Note(ex, "Descriptor could not be re-read before the Dossier goals write.");
+            return false;
+        }
     }
 
     private static WorkbenchGoalsResult Failure(string id, string error, string code = "validation") =>

@@ -42,12 +42,17 @@ the owner is never also a contributor.
   accept it as the optional `expectedRevision`. When it is given and another
   writer changed the goal since that read, Studio answers 409
   `stale-revision`; read again and repeat. Without `expectedRevision` the
-  write applies to the goal as it is now. In both cases a change that lands
-  while the write runs is refused with 409 `stale-revision`. `studio-op`
-  always reads first and sends the revision.
+  write applies to the goal as it is now. In both cases a change of the goal
+  file that lands while the write runs, for example a pull of the project
+  branch, is refused with 409 `stale-revision`. `studio-op` reads the goal
+  first and sends the revision.
+- `POST .../goals` and `continue-as-guardrail` issue a new key. When a file
+  with that key appears while the write runs, Studio answers 409
+  `stale-revision` and writes nothing; repeat the request.
 - `PUT /api/projects/{p}/workbenches/{id}/goals` takes no revision. It
-  replaces the list as a whole and is refused with 409 `stale-revision` only
-  when the Dossier changes while the write runs.
+  replaces the list as a whole. It is refused with 409 `stale-revision` when
+  another write to the Dossier's `workbench.json` (tags, review, state) lands
+  while it runs; repeat the request.
 
 ## States
 
@@ -147,9 +152,23 @@ Wiring the checks to measurements is a later card.
 ## API
 
 `{p}` accepts the project display name, registry id or short code (`AGT`).
-JSON is camelCase. Refusals carry `errorCode`: `validation` (400),
-`not-found` (404), `stale-revision`, `invalid-transition`, `rank-taken` and
-`write-failed` (409).
+JSON is camelCase. A refusal of a goal route or of the Dossier goals route
+carries `errorCode` and an `error` sentence:
+
+| Status | `errorCode` | When |
+|---|---|---|
+| 400 | `validation` | A field, the reason or the actor is invalid; for the Dossier goals route also an unknown or malformed goal key. |
+| 404 | `not-found` | The project, goal or Dossier is unknown, the goal file does not parse, or the project has no writable checkout. Reads answer the same way. |
+| 409 | `stale-revision` | See [Storage](#storage). |
+| 409 | `invalid-transition` | The move is not allowed from the current state, or the Outcome is not achieved or already continues as a Guardrail. |
+| 409 | `rank-taken` | Another Guardrail holds the rank. |
+| 409 | `write-failed` | The goal folder or file could not be read or written, the commit failed, or no key could be issued. Read the goal again before you repeat the change. |
+
+A caller without the operator role or `project.cards.write`, or a caller
+other than the Owner on the governance route, gets 403 from the access check.
+That body names the reason in `error`, for example `owner-required`, and has
+no `errorCode`. A request body that is not JSON gets 400 without
+`errorCode`.
 
 | Method | Route | Purpose |
 |---|---|---|

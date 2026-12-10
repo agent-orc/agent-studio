@@ -62,8 +62,12 @@ public sealed class GoalEndpointTests : IDisposable
         var read = await client.GetFromJsonAsync<JsonElement>($"/api/projects/Project/goals/{key}");
         Assert.Equal("healthy", read.GetProperty("state").GetString());
         Assert.Equal("First check is green.", read.GetProperty("lastStateChange").GetProperty("reason").GetString());
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/projects/Project/goals/AGT-G404")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/projects/unknown-project/goals")).StatusCode);
+        foreach (var missing in new[] { "/api/projects/Project/goals/AGT-G404", "/api/projects/unknown-project/goals" })
+        {
+            using var notFound = await client.GetAsync(missing);
+            Assert.Equal(HttpStatusCode.NotFound, notFound.StatusCode);
+            Assert.Equal("not-found", (await notFound.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+        }
     }
 
     [Fact]
