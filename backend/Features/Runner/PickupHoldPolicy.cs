@@ -157,11 +157,22 @@ public static class PickupHoldPolicy
                     Action: RemedyAction.Api(RemedyApiActions.ClearDispatchRejection, task.ProjectName)));
 
         if (facts.Rejection is { } rejection)
+        {
+            var reason = $"Runner {Describe(rejection.RunnerName, rejection.RunnerId)} refused this card ({rejection.Code}): {rejection.Reason}";
+            var retry = new PickupHoldResolution(
+                PickupHoldResolutionKinds.RetryDispatch,
+                "Re-offer the card",
+                "Clears the recorded refusal so the next dispatch tick offers the card again; a new refusal is recorded if the runner still refuses.",
+                Action: RemedyAction.Api(RemedyApiActions.ClearDispatchRejection, task.ProjectName));
+            if (rejection.Code == RemoteDispatchRejection.QuotaEvidenceMissingCode)
+                return Hold(PickupHoldMechanisms.DispatchRejection, reason,
+                    rejection.RejectedAtUtc, facts.NowUtc, unsatisfiable: false, retry);
+
             return Hold(
                 rejection.Code is PickupHoldMechanisms.HostCapabilityMissing or HostModelUnavailableCode
                     ? PickupHoldMechanisms.HostCapabilityMissing
                     : PickupHoldMechanisms.DispatchRejection,
-                $"Runner {Describe(rejection.RunnerName, rejection.RunnerId)} refused this card ({rejection.Code}): {rejection.Reason}",
+                reason,
                 rejection.RejectedAtUtc, facts.NowUtc, unsatisfiable: false,
                 new PickupHoldResolution(
                     PickupHoldResolutionKinds.RestoreRunnerCapability,
@@ -169,11 +180,8 @@ public static class PickupHoldPolicy
                     $"Give {Describe(rejection.RunnerName, rejection.RunnerId)} what it reported missing, or route this project at a runner that has it.",
                     // AGT-3840: open the refusing runner and its missing key, not the host list.
                     Action: RemedyAction.ExecutionHost(rejection.RunnerId, rejection.Capability, task.ProjectName)),
-                new PickupHoldResolution(
-                    PickupHoldResolutionKinds.RetryDispatch,
-                    "Re-offer the card",
-                    "Clears the recorded refusal so the next dispatch tick offers the card again; a new refusal is recorded if the runner still refuses.",
-                    Action: RemedyAction.Api(RemedyApiActions.ClearDispatchRejection, task.ProjectName)));
+                retry);
+        }
 
         return null;
     }
