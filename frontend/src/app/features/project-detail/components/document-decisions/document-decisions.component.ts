@@ -28,6 +28,7 @@ interface DecisionEdit {
 })
 export class DocumentDecisionsComponent {
   readonly documents = input.required<readonly WorkbenchOverviewItem[]>();
+  readonly decisionId = input<string | null>(null);
   readonly waiting = input(false);
   readonly readOnly = input(false);
   readonly changed = output<void>();
@@ -38,7 +39,8 @@ export class DocumentDecisionsComponent {
   readonly writable = computed(() => !this.readOnly() && !this.publicDemo.readOnly());
   readonly groups = computed(() => this.documents().flatMap(document => {
     const decisions = (document.workbench.decisionEntries ?? [])
-      .filter(entry => !this.waiting() || entry.status === 'assumed');
+      .filter(entry => (!this.waiting() || entry.status === 'assumed')
+        && (!this.decisionId() || entry.id === this.decisionId()));
     return decisions.length ? [{ document, decisions }] : [];
   }));
   readonly selection = signal<ReadonlySet<string>>(new Set());

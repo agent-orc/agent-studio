@@ -74,6 +74,7 @@ export type DocumentTabTarget =
       projectName: string;
       projectId?: string;
       workbenchId: string;
+      objectFocus?: string;
       title?: string;
       key?: string;
     };
@@ -116,6 +117,7 @@ export interface WorkbenchTab {
   /** Immutable registry id used by the canonical Project Hub URL. */
   projectId?: string;
   workbenchId: string;
+  objectFocus?: string;
   title?: string;
   /** Stable short reference shown by compact context surfaces when available. */
   key?: string;
@@ -154,6 +156,7 @@ export interface TeamTab {
   workspaceId?: string;
   issueId?: string;
   goalKey?: string;
+  reportId?: string;
 }
 
 /** Welcome screen — no real tab, no key. */

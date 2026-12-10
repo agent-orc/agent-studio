@@ -21,6 +21,8 @@ const owner = 'persona:operations-warden';
 const reviewer = 'persona:quality-lead';
 const outcome = 'goal:REC-G2';
 const report = 'document:recovery-evidence';
+const published = 'report:recovery-review';
+const northStar = 'document:nordstern';
 const card1 = 'card:REC-24';
 const card2 = 'card:REC-31';
 const card3 = 'card:REC-43';
@@ -29,6 +31,7 @@ const draft = 'planned:restore-drills:3';
 const drill = {
   id: 'restore-drills', title: 'Restore drills', key: 'REC-W8', summary: 'Practice restoring the service.',
   status: 'active', state: 'in-delivery', stateLabel: 'In delivery', kind: 'plan',
+  decisionEntries: [{ id: 'DR-D1', title: 'Rehearse from a clean host', status: 'assumed', options: { A: 'Clean host' }, assumedOption: 'A' }],
   valid: true, sourceTaskKeys: [], relatedTaskKeys: [], updatedAtUtc: stamp, entryPath: 'docs/workbenches/restore-drills/index.html',
 };
 const objective = {
@@ -41,17 +44,19 @@ const node = (id: string, type: GraphNode['type'], title: string, init: Partial<
   open: id.split(':')[1] ?? null, section: null, areas: [], value: null, partial: false, hiddenCards: 0, nextPage: null, ...init,
 });
 const nodes = [
-  node(plan, 'document', drill.title, { key: drill.key, kind: 'plan', stateLabel: 'In delivery', value: 178_672, partial: true }),
-  node(goal, 'guardrail', objective.title, { key: 'REC-G1', state: 'healthy' }),
-  node(decision, 'decision', 'Rehearse from a clean host', { key: 'DR-D1', state: 'decided', value: 144_840, partial: true }),
+  node(northStar, 'document', 'North Star'),
+  node(published, 'report', 'Operations warden report', { reportPersona: 'operations-warden' }),
+  node(plan, 'document', drill.title, { key: drill.key, kind: 'plan', stateLabel: 'In delivery', totalCards: 4, completedCards: 2, value: 178_672, partial: true }),
+  node(goal, 'guardrail', objective.title, { key: 'REC-G1', state: 'healthy', health: 'Healthy' }),
+  node(decision, 'decision', 'Rehearse from a clean host', { key: 'DR-D1', state: 'assumed', value: 144_840, partial: true }),
   node(owner, 'persona', 'Operations warden'),
   node(reviewer, 'persona', 'Quality lead'),
   node(outcome, 'outcome', 'Restore in under one hour', { key: 'REC-G2', state: 'achieved' }),
   node(report, 'document', 'Recovery evidence', { key: 'REC-W6', kind: 'research', stateLabel: 'Published' }),
-  node(card1, 'card', 'Seed an isolated restore', { key: 'REC-24', state: '6-completed', value: 24_610, section: 'Drill setup' }),
+  node(card1, 'card', 'Seed an isolated restore', { key: 'REC-24', state: '6-completed', value: 24_610, section: 'Drill setup', planGroup: 'Rehearse from a clean host' }),
   node(card2, 'card', 'Replay the backup', { key: 'REC-31', state: '6-completed', value: 120_230 }),
   node(card3, 'card', 'Record recovery time', { key: 'REC-43', state: '3-progress', value: 33_832 }),
-  node(draft, 'card', 'Rehearse rollback', { open: drill.id, state: 'planned', stateLabel: 'Planned' }),
+  node(draft, 'card', 'Rehearse rollback', { open: drill.id, state: 'planned', stateLabel: 'Planned', planGroup: 'Rehearse from a clean host' }),
   node(audit, 'card', 'Check the backup age', { key: 'REC-65', state: '2-ready' }),
   node(empty, 'document', 'On-call checklist', { key: 'REC-W10', stateLabel: 'Draft' }),
 ];
@@ -63,6 +68,34 @@ const edges = [
   edge(owner, goal, 'owns'), edge(reviewer, goal, 'contributes to'), edge(outcome, goal, 'then held as'),
   edge(reviewer, report, 'owns'), edge(report, outcome, 'serves'), edge(report, audit, 'contains'),
 ];
+const panelEdges = [
+  ...edges, edge(reviewer, plan, 'contributes to'), edge(decision, goal, 'uses as criterion'),
+  edge(plan, report, 'superseded by'), edge(owner, decision, 'awaits confirmation'),
+  edge(published, goal, 'measures'), edge(published, plan, 'measures its goals'),
+  edge(owner, published, 'published last'), edge(owner, card1, 'opened'),
+  edge(card1, card2, 'depends on'), edge(card3, card1, 'depends on'), edge(card1, plan, 'changes document'),
+];
+function panelResponse(projectName: string, focus: string, query: URLSearchParams) {
+  const relevant = panelEdges.filter(link => link.from === focus || link.to === focus);
+  const relations = query.get('relations')?.split(',') ?? [];
+  const visible = relevant.filter(link => !relations.length || relations.includes(link.label));
+  const neighbors = new Set(visible.flatMap(link => [link.from, link.to]));
+  const chains: Record<string, string[]> = {
+    [plan]: [northStar, goal, plan], [goal]: [northStar, goal],
+    [decision]: [northStar, goal, plan, decision], [draft]: [northStar, goal, plan, decision, draft],
+    [card1]: [northStar, goal, plan, decision, card1], [empty]: [empty],
+  };
+  return {
+    project: projectName, focus,
+    nodes: [nodes.find(item => item.id === focus)!, ...nodes.filter(item => item.id !== focus && neighbors.has(item.id))
+      .map(item => ({ ...item, ring: 1 }))],
+    edges: visible, facets, budget: 120, budgetExceeded: false, hasRelations: !!visible.length,
+    metric: { name: 'none' },
+    lineage: (chains[focus] ?? []).map(id => ({
+      node: nodes.find(item => item.id === id)!, alternatives: id === plan ? [nodes.find(item => item.id === outcome)!] : [],
+    })),
+  };
+}
 const rings: Record<string, string[][]> = {
   [plan]: [[plan], [goal, decision, owner, card1, card2, card3, draft], [reviewer, outcome], [report]],
   [goal]: [[goal], [plan, owner, reviewer, outcome], [decision, card1, card2, card3, draft, report], [audit]],
@@ -99,8 +132,44 @@ async function mockStudio(page: Page) {
       workspace: { status: 'ok', reason: null, overrideActive: false, codingAllowed: true, hostingAllowed: true } });
     if (path === '/api/workbenches') return json({ items: [{ projectName: project.displayName, workbench: drill }] });
     if (path.endsWith('/workbenches')) return json({ projectName: project.displayName, items: [drill] });
-    if (path.endsWith('/workbenches/restore-drills')) return json({ workbench: drill, html: '<h1>Restore drills</h1>' });
-    if (path.endsWith('/personas')) return json({ personas: [] });
+    if (path.endsWith('/workbenches/restore-drills')) return json({
+      workbench: drill,
+      html: `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+        <style>
+          body { margin: 0; font: 16px/1.5 system-ui; color: #172447; background: #e8edfb; }
+          header, section { padding: clamp(16px, 4vw, 36px); }
+          header { color: white; background: #2c50d0; }
+          h1 { font-size: clamp(24px, 4vw, 40px); line-height: 1.15; margin-block: 0 16px; }
+          table { border-collapse: collapse; width: 100%; }
+          th, td { padding: 8px; border-bottom: 1px solid #bbc6e9; text-align: left; }
+          @media (prefers-color-scheme: dark) {
+            body { color: #e8edfb; background: #16214a; }
+            th, td { border-color: #54618c; }
+          }
+        </style>
+        <header><h1>Restore drills verify recovery on an isolated host</h1>
+          <p>Rebuild the database from the latest backup and record how long it takes to pass the checksum checks.</p>
+        </header>
+        <section><h2>Drill sequence</h2><table>
+          <tr><th>Step</th><th>Evidence</th></tr>
+          <tr><td>Seed an isolated restore</td><td>Clean host and backup timestamp</td></tr>
+          <tr><td>Replay the backup</td><td>Checksums match the source</td></tr>
+          <tr><td>Record recovery time</td><td>Target under one hour</td></tr>
+        </table></section>`,
+    });
+    if (path.endsWith('/workbenches/checklist')) return json({
+      workbench: { ...drill, id: 'checklist', title: 'On-call checklist', decisionEntries: [] }, html: '<h1>On-call checklist</h1>',
+    });
+    if (path.endsWith('/personas')) return json({ personas: [{
+      id: 'operations-warden', title: 'Operations warden', revision: '1', kind: 'manager',
+      descriptor: { title: 'Operations warden', charter: 'Check restoration evidence.', cadence: { report: 'weekly' },
+        budget: { tokensPerWeek: 100 }, attributes: {} }, activation: null,
+    }] });
+    if (path.includes('/personas/')) {
+      if (path.endsWith('/budget')) return json({ poolTokens: 100, personas: [] });
+      if (path.endsWith('/reports') || path.endsWith('/ratings') || path.endsWith('/items')) return json([]);
+      if (path.endsWith('/sheet')) return json(null);
+    }
     if (path.endsWith('/usage/cockpit')) return json({ workspaceId: workspace.id, clis: [], cost: null });
     if (path.endsWith('/cli/quota')) return json({ at: stamp, ttlSeconds: 600, snapshots: [] });
     if (path.endsWith('/runner/status')) return json({ projects: {} });
@@ -114,9 +183,10 @@ async function mockStudio(page: Page) {
     const query = url.searchParams;
     if (query.get('focus') === 'card:missing') return route.fulfill({ status: 404, json: { error: 'Missing' } });
     const center = query.get('focus') ?? plan;
+    if (query.get('lineage') === 'true' || query.has('relations')) return json(panelResponse(project.displayName, center, query));
     const metric = query.get('metric') ?? 'none';
     const types = query.get('types')?.split(',');
-    const rows = rings[center].slice(0, Number(query.get('depth') ?? 2) + 1);
+    const rows = (rings[center] ?? [[center]]).slice(0, Number(query.get('depth') ?? 2) + 1);
     const returned = rows.flatMap((ids, ring) => ids.map(id => nodes.find(item => item.id === id)!)
       .filter(item => ring === 0 || !types || types.includes(item.type))
       .map(item => ({ ...item, value: metric === 'none' ? null : item.value, ring })));
@@ -246,3 +316,114 @@ test('task toolbar opens the selected card in the live neighbourhood endpoint', 
     await api(`/api/tasks/${encodeURIComponent(job.id)}?watchPath=${encodeURIComponent(watch.path)}`, { method: 'DELETE' });
   }
 });
+
+test('relation groups and embedded item links on document, decision, planned card, goal and persona pages', async ({ page }) => {
+  await mockStudio(page);
+  await page.goto('/#/projects/recovery/workbenches/restore-drills');
+  const panel = page.getByTestId('related-panel');
+  const lineage = page.getByTestId('page-lineage');
+  const group = (name: string) => panel.getByRole('region', { name, exact: true });
+  for (const name of ['Goals it contributes to', 'Owner', 'Contributors', 'Decisions', 'Planned cards',
+    'Cards by lane', 'Reports that measure its goals', 'Related documents']) {
+    await expect(group(name)).toBeVisible();
+  }
+  await expect(lineage).toContainText('North Star');
+  await lineage.getByLabel('1 other parents of Restore drills').press('Enter');
+  await expect(lineage.getByRole('link', { name: /Restore in under one hour/ })).toBeVisible();
+  await group('Decisions').getByRole('link', { name: /Rehearse from a clean host/ }).click();
+  await expect(page).toHaveURL(/workbenches\/restore-drills\/items\/decision%3A/);
+  await expect(group('Goals used as criteria')).toBeVisible();
+  await expect(group('Cards by lane')).toBeVisible();
+  await page.reload();
+  await expect(group('Document')).toBeVisible();
+  await lineage.getByRole('link', { name: /Restore drills/ }).click();
+  await group('Planned cards').getByRole('link', { name: /Rehearse rollback/ }).click();
+  await expect(page).toHaveURL(/workbenches\/restore-drills\/items\/planned%3A/);
+  await expect(panel.getByRole('heading', { name: 'Why this card' })).toBeVisible();
+  await lineage.getByRole('link', { name: /The service stays recoverable/ }).click();
+  for (const name of ['Contributing documents', 'Decisions using it as a criterion', 'Reports that measure it', 'Owner', 'Contributors']) {
+    await expect(group(name)).toBeVisible();
+  }
+  await expect(group('Contributing documents')).toContainText('2 of 4 cards completed');
+  await group('Owner').getByRole('link', { name: 'Operations warden' }).click();
+  for (const name of ['Goals owned', 'Waiting for me', 'Last report', 'Cards opened in 30 days']) {
+    await expect(group(name)).toBeVisible();
+  }
+  await expect(group('Goals contributed to')).toHaveCount(0);
+  await group('Waiting for me').getByRole('link', { name: 'Show waiting for me in graph' }).click();
+  await expect(page).toHaveURL(/focus=persona%3Aoperations-warden.*relations=awaits\+confirmation/);
+  await expect(page.getByTestId('graph-current')).toHaveText('Operations warden');
+  await page.goto('/#/projects/recovery/workbenches/checklist');
+  await expect(lineage).toContainText('On-call checklist');
+  await expect(panel).toHaveCount(0);
+});
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`related page evidence at ${viewport.width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize(viewport);
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const [watch] = await api<{ name: string; path: string }[]>('/api/watch-paths');
+    const title = 'Seed an isolated restore';
+    const job = await createJob({ title, watchPath: watch.path, fixture: false,
+      promptMarkdown: '## Restore from isolation\n\nSeed a clean database from the latest backup. Validate the recovery time and record the checksum.' });
+    const results = process.env.JOB_RESULTS_DIR ?? testInfo.outputDir;
+    mkdirSync(results, { recursive: true });
+
+    async function capture(name: string, pageToCapture = page) {
+      const rail = pageToCapture.getByTestId('related-panel');
+      await expect(rail).toBeVisible();
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(pageToCapture, theme);
+        await expect(pageToCapture.getByTestId('error-dialog-overlay')).toHaveCount(0);
+        if (viewport.width === 390) {
+          const content = pageToCapture.locator('app-related-layout .page-content').first();
+          const [contentBox, railBox] = await Promise.all([content.boundingBox(), rail.boundingBox()]);
+          expect(railBox!.y).toBeGreaterThanOrEqual(contentBox!.y + contentBox!.height - 1);
+          await rail.evaluate(element => element.scrollIntoView({ block: 'start' }));
+        }
+        await pageToCapture.screenshot({ animations: 'disabled', path: join(results, `related-${name}-${viewport.width}-${theme}.png`) });
+      }
+      expect(await pageToCapture.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
+    }
+
+    try {
+      await page.route('**/focus-graph?**', route => {
+        const url = new URL(route.request().url());
+        if (!url.searchParams.has('lineage')) return route.continue();
+        const response = panelResponse(watch.name, card1, url.searchParams);
+        const focus = url.searchParams.get('focus');
+        const rename = (node: GraphNode) => node.id === card1 ? { ...node, id: focus, key: focus?.slice(5), title } : node;
+        return route.fulfill({ json: { ...response, focus, nodes: response.nodes.map(rename),
+          edges: response.edges.map(link => ({ ...link, from: link.from === card1 ? focus : link.from,
+            to: link.to === card1 ? focus : link.to })),
+          lineage: response.lineage.map(step => ({ ...step, node: rename(step.node) })) } });
+      });
+      await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watch.path)}`);
+      const rail = page.getByTestId('related-panel');
+      for (const name of ['Depends on', 'Unblocks', 'Changes this document'])
+        await expect(rail.getByRole('region', { name, exact: true })).toBeVisible();
+      await capture('card');
+      const mockPage = await page.context().newPage();
+      try {
+        await mockPage.setViewportSize(viewport);
+        mockPage.on('pageerror', error => {
+          // Playwright's serviceWorkers: 'block' script runs in the sandboxed artifact iframe.
+          if (error.name === 'SecurityError'
+            && error.message === "Failed to read the 'serviceWorker' property from 'Navigator': Service worker is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag.") return;
+          errors.push(error.message);
+        });
+        await mockStudio(mockPage);
+        await mockPage.goto('/#/projects/recovery/workbenches/restore-drills');
+        await capture('document', mockPage);
+        await mockPage.goto('/#/workspace/team/goals%3APROJ-900?workspace=ws-recovery&focus=REC-G1');
+        await capture('goal', mockPage);
+      } finally {
+        await mockPage.close();
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      await api(`/api/tasks/${encodeURIComponent(job.id)}?watchPath=${encodeURIComponent(watch.path)}`, { method: 'DELETE' });
+    }
+  });
+}

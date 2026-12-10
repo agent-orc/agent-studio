@@ -12,7 +12,8 @@ test('task header children are registered once and stay in slot order', () => {
     .map(match => match[1]);
   const parsed = parseTemplate(template, 'task-detail.html');
   assert.equal(parsed.errors, null, 'task-detail template must parse');
-  const detail = parsed.nodes.find(node => node.name === 'div'
+  const layout = parsed.nodes.find(node => node.name === 'app-related-layout');
+  const detail = (layout?.children ?? parsed.nodes).find(node => node.name === 'div'
     && node.attributes?.some(attribute => attribute.name === 'class' && attribute.value === 'detail'));
   assert.ok(detail, 'task detail root must exist');
   const panesIndex = detail.children.findIndex(node => node.name === 'div'

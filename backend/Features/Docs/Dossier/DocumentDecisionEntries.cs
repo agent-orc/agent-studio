@@ -7,7 +7,11 @@ public sealed record DocumentDecisionEntry(
     string Id, string? DecisionId, string Title, string? Question, IReadOnlyDictionary<string, string> Options,
     string? OptionNotes, string? Recommended, string? Recommendation, string? Rationale, string Status,
     string? AssumedOption, string? SelectedOption, string? ConfirmedBy, string? Supersedes,
-    string? SupersededBy, string? Resolution, JsonArray? History);
+    string? SupersededBy, string? Resolution, JsonArray? History)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string[] GoalCriteria { get; init; } = [];
+}
 
 public sealed record DocumentDecisionChange
 {
@@ -81,7 +85,11 @@ public static class DocumentDecisionEntries
             Text(data["recommendation"]), Text(data["rationale"]), entry.Status, Text(data["assumedOption"]),
             Text(data["selectedOption"]), Text(data["confirmedBy"]) ?? Text(data["decidedBy"]),
             Text(data["supersedes"]), Text(data["supersededBy"]),
-            Text(data["superseded"]) ?? Text(data["resolved"]), data["history"] as JsonArray);
+            Text(data["superseded"]) ?? Text(data["resolved"]), data["history"] as JsonArray)
+        {
+            GoalCriteria = data["goalCriteria"] is JsonArray criteria
+                ? criteria.Select(Text).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [],
+        };
     }
 
     private static Dictionary<string, string> Options(JsonObject data) =>

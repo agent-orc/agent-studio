@@ -5,6 +5,7 @@ export const GRAPH_TYPES = {
   decision: 'Decision',
   card: 'Card',
   persona: 'Persona',
+  report: 'Report',
 } as const;
 
 export const GRAPH_METRICS = {
@@ -29,10 +30,11 @@ export interface GraphOptions {
   until?: string;
   expand?: string;
   page?: string;
+  relations?: string;
 }
 
 export const GRAPH_QUERY_KEYS: readonly (keyof GraphOptions)[] =
-  ['focus', 'depth', 'metric', 'types', 'kind', 'area', 'state', 'owner', 'from', 'until', 'expand', 'page'];
+  ['focus', 'depth', 'metric', 'types', 'kind', 'area', 'state', 'owner', 'from', 'until', 'expand', 'page', 'relations'];
 
 export function readGraphOptions(query: URLSearchParams): GraphOptions {
   const options: GraphOptions = {};
@@ -71,6 +73,11 @@ export interface GraphNode {
   partial: boolean;
   hiddenCards: number;
   nextPage: number | null;
+  health?: string | null;
+  completedCards?: number | null;
+  totalCards?: number | null;
+  reportPersona?: string | null;
+  planGroup?: string | null;
 }
 export interface GraphEdge { from: string; to: string; label: string }
 export interface GraphNeighbourhood {
@@ -83,4 +90,10 @@ export interface GraphNeighbourhood {
   budget: number;
   budgetExceeded: boolean;
   hasRelations: boolean;
+  lineage?: { node: GraphNode; alternatives: GraphNode[] }[] | null;
+}
+
+export function workbenchItemFocus(workbenchId: string, candidate: string | null): string | undefined {
+  return candidate && ['decision', 'planned'].some(type => candidate.startsWith(`${type}:${workbenchId}:`))
+    ? candidate : undefined;
 }
