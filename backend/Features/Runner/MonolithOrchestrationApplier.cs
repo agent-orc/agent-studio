@@ -135,6 +135,8 @@ public sealed class MonolithOrchestrationApplier(
             decision = transition.Deserialize<TransitionDecision>(Json);
         var target = MonolithTransitionAdapter.TransitionDecisionPolicyTargetLane(decision?.Action,
             TargetFromPayload(occurrence.Run.PayloadJson), completion.Action);
+        if (target is not null)
+            target = RemoteDeliveryParkReason.ReviewLane(deliverySettlement?.IntegrationOutcome, target);
         var key = $"engine-decision:{occurrence.Run.RunId}:{completion.IdempotencyKey}";
         var priorEngineMove = target is not null && task.State == target
             && timeline.ReadAll(task.FolderPath).Any(entry => entry.Kind == TimelineEventKinds.LaneChanged
@@ -327,6 +329,7 @@ public sealed class MonolithOrchestrationApplier(
                     settlement, result.Outcome.ToString(), RemoteDeliveryParkReason.For(result));
                 if (deliverySettlement is null)
                     throw new OrchestrationApplicationRefusedException("The delivery settlement changed during integration.");
+                target = RemoteDeliveryParkReason.ReviewLane(deliverySettlement.IntegrationOutcome, target);
                 var reviewInputs = services.GetRequiredService<ReviewInputDecisionGateway>();
                 if (reviewInputs.EngineDecides
                     && result.AutomaticRecoveryBudgetUsed is { } used
@@ -424,13 +427,15 @@ public sealed class MonolithOrchestrationApplier(
                 : null;
             var move = await transitions.MoveAsync(task.Id, target, task.WatchPath, ct,
                 cause: "engine-decision",
-                reason: batchParkCategory is not null ? gateReason
+                reason: deliverySettlement?.IntegrationOutcome == nameof(MergeIntoIntegrationOutcome.RuntimeCatalogTimedOut)
+                    ? deliverySettlement.IntegrationDetail
+                    : batchParkCategory is not null ? gateReason
                     : decision?.Reason ?? "Engine stage completed.",
                 authorityWrite: new AttemptWriteReference(occurrence.AuthorityAttemptId,
                     occurrence.AuthorityFence, occurrence.AuthorityEpoch, key),
                 suppressProductExecution: true,
                 expectedSourceState: occurrence.ExpectedSourceState,
-                transitionCause: batchParkCategory is not null ? LaneChangeCauses.Escalated
+                transitionCause: target == TaskStates.Escalated ? LaneChangeCauses.Escalated
                     : decision?.Action is TransitionAction.FindingRound or TransitionAction.ConcernRound
                         ? LaneChangeCauses.QualityLoop : LaneChangeCauses.Delivered,
                 transitionDetail: batchParkCategory ?? decision?.Action.ToString() ?? completion.Action.ToString(),

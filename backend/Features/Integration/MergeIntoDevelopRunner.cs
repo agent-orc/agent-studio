@@ -824,8 +824,10 @@ public sealed partial class MergeIntoDevelopRunner
                         .ConfigureAwait(false);
                     if (refusal is { } blocked)
                     {
-                        result = RefuseCompatibilityPublication(repoRoot, fenceAnchors,
-                            blocked.Status, blocked.Detail);
+                        result = handoffDelivery is { ReviewAttemptId: not null, ReviewedResultSha: not null }
+                            && MonolithTransitionAdapter.PublicationAwaitsCatalog(blocked.Status)
+                            ? WaitForRuntimeCatalog(repoRoot, fenceAnchors, handoffDelivery, blocked.Status, blocked.Detail)
+                            : RefuseCompatibilityPublication(repoRoot, fenceAnchors, blocked.Status, blocked.Detail);
                         pushBranch = null;
                         approvedPushSha = null;
                     }
@@ -872,8 +874,10 @@ public sealed partial class MergeIntoDevelopRunner
                     || !RefMutationLeaseService.OwnsHandoff(refMutationLease, custody.Owner, held.RefFence)))
                 throw new IOException("Integration publication lost its ref handoff grant.");
             var originalOrigin = custody?.Handoff?.OriginSha;
+            var reviewedPublication = handoffDelivery is { ReviewAttemptId: not null, ReviewedResultSha: not null };
             bool PublishInline(string target) => candidateParent is not null || originalOrigin is not null
-                || PublishWithinGate(project, pipelineType, repoRoot, target);
+                || PublishWithinGate(project, pipelineType, repoRoot, target,
+                    includeRelease: reviewedPublication);
             var pushDecidedByFence = false;
             GitPushResult? inlinePush = null;
             var supersededCleanly = false;
@@ -1018,7 +1022,8 @@ public sealed partial class MergeIntoDevelopRunner
                                 inlinePush = PushIntegrationBranchSerializedAsync(
                                     project, jobId, jobFolderPath, watchPath,
                                     admittedPushBranch, admittedPushSha, ct,
-                                    expectedOrigin: originalOrigin, candidateParent: candidateParent).GetAwaiter().GetResult();
+                                    expectedOrigin: originalOrigin, candidateParent: candidateParent,
+                                    reviewedCatalogWait: reviewedPublication).GetAwaiter().GetResult();
                             else
                                 MaybeEnqueueIntegrationPush(
                                     project, jobId, jobFolderPath, watchPath,
@@ -1078,7 +1083,8 @@ public sealed partial class MergeIntoDevelopRunner
                 {
                     inlinePush = await PushIntegrationBranchSerializedAsync(
                         project, jobId, jobFolderPath, watchPath, pushBranch,
-                        approvedPushSha, ct, expectedOrigin: originalOrigin, candidateParent: candidateParent).ConfigureAwait(false);
+                        approvedPushSha, ct, expectedOrigin: originalOrigin, candidateParent: candidateParent,
+                        reviewedCatalogWait: reviewedPublication).ConfigureAwait(false);
                     pushDecidedByFence = true;
                 }
             }
@@ -1164,8 +1170,15 @@ public sealed partial class MergeIntoDevelopRunner
                             ? offLane
                             : $"Publication failed ({inlinePush.Status}); {repair?.Error ?? inlinePush.Error}");
                     approvedPushSha = null;
+                    if (handoffDelivery is { ReviewAttemptId: not null, ReviewedResultSha: not null }
+                        && MonolithTransitionAdapter.PublicationAwaitsCatalog(inlinePush.Status))
+                    {
+                        result = custody is { Handoff: not null }
+                            ? RecordRuntimeCatalogWait(handoffDelivery, inlinePush.Status, inlinePush.Error)
+                            : WaitForRuntimeCatalog(repoRoot, fenceAnchors, handoffDelivery, inlinePush.Status, inlinePush.Error);
+                    }
                     if (custody is { Handoff: not null } && refMutationLease is not null)
-                        result = SettleFailedHandoffPublication(repoRoot, branch, custodyFolder, custody,
+                        result = SettleRefusedHandoffPublication(repoRoot, branch, custodyFolder, custody,
                             refMutationLease, inlinePush, result);
                 }
             }
@@ -1460,7 +1473,8 @@ public sealed partial class MergeIntoDevelopRunner
         // A refused Git credential is a host fault the bounded ladder replays;
         // a follow-up card for it would only repeat what the ladder does.
         if (result.Outcome.IsSuccessfulIntegration()
-            || result.Outcome == MergeIntoIntegrationOutcome.BlockedFailingArea
+            || result.Outcome is MergeIntoIntegrationOutcome.BlockedFailingArea
+                or MergeIntoIntegrationOutcome.RuntimeCatalogWaiting or MergeIntoIntegrationOutcome.RuntimeCatalogTimedOut
             || result.FailureCode is AcceptedIntegrationFailureCodes.GitCredentialUnavailable
                 or AcceptedIntegrationFailureCodes.GitCommandTimeout
             || result.FailureCode == AcceptedIntegrationFailureCodes.RebaseAttributionFailed
@@ -2174,16 +2188,15 @@ public sealed partial class MergeIntoDevelopRunner
     }
 
     /// <summary>
-    /// AGT-4749: a publication after the gate that returned a definite failure
-    /// (runtime compatibility held, unavailable or incompatible, a rejected push,
-    /// a push error) ends the handoff. The failure is recorded first, so a process
-    /// that stops here is settled by recovery and never replayed. Then the
+    /// A push refusal ends this handoff. Recovery uses its recorded status
+    /// to settle the same rollback if the process stops. A catalog wait keeps
+    /// the delivery queued independently of this handoff. Then the
     /// unpublished merge is rolled back under the rollback obligation and the
     /// handoff is released, so develop stays open for the next delivery. A merge
     /// origin already carries stays. A failed reset keeps the handoff with the
     /// obligation, and recovery repeats the rollback.
     /// </summary>
-    private MergeIntoIntegrationResult SettleFailedHandoffPublication(string repoRoot, string branch,
+    private MergeIntoIntegrationResult SettleRefusedHandoffPublication(string repoRoot, string branch,
         string custodyFolder, IntegrationGateJournalEntry custody, RefMutationLeaseService.Lease lease,
         GitPushResult push, MergeIntoIntegrationResult result)
     {
@@ -2194,7 +2207,8 @@ public sealed partial class MergeIntoDevelopRunner
         IntegrationGateJournal.RecordHandoff(custodyFolder, owner, failed);
         AfterHandoffPublicationFailureForTesting?.Invoke();
         var failedCustody = custody with { Handoff = failed };
-        var reason = "publication-failed:" + push.Status;
+        var reason = (result.Outcome == MergeIntoIntegrationOutcome.RuntimeCatalogWaiting
+            ? "publication-waiting:" : "publication-failed:") + push.Status;
         var released = $"the integration handoff (owner {owner}, fence "
             + $"{handoff.RefFence.ToString(System.Globalization.CultureInfo.InvariantCulture)}) was released.";
         if (!string.Equals(_git.GetBranchTip(repoRoot, _git.IntegrationBaseRef(repoRoot, branch)),
@@ -2853,11 +2867,12 @@ public sealed partial class MergeIntoDevelopRunner
         }
     }
 
-    private bool PublishWithinGate(string project, string pipelineType, string repoRoot, string branch)
+    private bool PublishWithinGate(string project, string pipelineType, string repoRoot, string branch,
+        bool includeRelease = false)
         => _pushQueue is not null
            && _batchReservations is not null
            && _refMutationLeases is not null
-           && !IsReleaseBranch(branch)
+           && (includeRelease || !IsReleaseBranch(branch))
            && _git.HasOriginRemote(repoRoot)
            && IntegrationPushEnabled(project, pipelineType);
 
@@ -3035,7 +3050,8 @@ public sealed partial class MergeIntoDevelopRunner
         CancellationToken ct,
         bool recordSuccessfulStep = true,
         string? expectedOrigin = null,
-        string? candidateParent = null)
+        string? candidateParent = null,
+        bool reviewedCatalogWait = false)
     {
         var startedAt = DateTime.UtcNow;
         var pushTimer = System.Diagnostics.Stopwatch.StartNew();
@@ -3134,7 +3150,8 @@ public sealed partial class MergeIntoDevelopRunner
         }
         try
         {
-            if (!result.Success || recordSuccessfulStep || releaseWarning is not null)
+            if (!(reviewedCatalogWait && MonolithTransitionAdapter.PublicationAwaitsCatalog(result.Status))
+                && (!result.Success || recordSuccessfulStep || releaseWarning is not null))
                 RecordPushStep(jobFolderPath, project, jobId, result, startedAt, environmentalRetries, releaseWarning);
         }
         catch (Exception ex) when (expectedOrigin is null)
@@ -3383,6 +3400,9 @@ public sealed partial class MergeIntoDevelopRunner
                     preMainResult?.Reason ?? preDevelopResult?.Reason);
             case MergeIntoIntegrationOutcome.BlockedFailingArea:
                 return (PipelineStepStatus.Pending, "blocked-failing-area", result.Error, result.Error);
+            case MergeIntoIntegrationOutcome.RuntimeCatalogWaiting:
+            case MergeIntoIntegrationOutcome.RuntimeCatalogTimedOut:
+                return (PipelineStepStatus.Pending, RuntimeAssetPublicationPolicy.CatalogWaiting, result.Error, null);
             case MergeIntoIntegrationOutcome.GateFailed:
                 return (
                     PipelineStepStatus.Failed,

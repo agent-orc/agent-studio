@@ -422,6 +422,8 @@ public sealed class InterruptedIntegrationGateRecoveryService
         // releases the handoff, so develop is never held for a publication that
         // cannot finish.
         var settled = handoff.PublicationFailure is { } failure ? "publication-failed:" + failure
+            : MergeIntoDevelopRunner.ReadRuntimeCatalogWait(_pipelineLog.Read(item.JobFolderPath),
+                handoff.Delivery.ReviewedResultSha) is not null ? RuntimeAssetPublicationPolicy.CatalogWaiting
             : handoff.Replays >= IntegrationHandoffDecisions.MaxReplays ? "handoff-replays-exhausted" : null;
         if (settled is not null)
         {

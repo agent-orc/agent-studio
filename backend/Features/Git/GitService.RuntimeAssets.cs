@@ -7,6 +7,9 @@ public partial class GitService
 {
     private readonly RuntimeAssetPublication _runtimeAssetPublication;
 
+    internal Task<string?> ReadRuntimeCatalogRefusalAsync(CancellationToken ct)
+        => _runtimeAssetPublication.ReadCatalogRefusalAsync(ct);
+
     internal Task<RuntimeAssetPublicationResult> VerifyRuntimeAssetPublicationAsync(string root, string branch,
         string? target, string candidate, CancellationToken ct)
         => _runtimeAssetPublication.VerifyAsync((args, token) => ReadPublicationGitAsync(root, args, token),
