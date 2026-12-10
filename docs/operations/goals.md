@@ -122,6 +122,43 @@ A Dossier names the goals it serves in the `goals` field of its
 read returns the Dossiers that name the goal as `documents`, and the Dossier
 list returns `goals` for each Dossier.
 
+## How personas use goals
+
+The Owner decided P1 to P5 on 07.12.2026 in "Dokumente und Ziele"
+(AGT-4769). Persona charters apply them within the persona's project scope.
+
+1. **Order Ready.** The active chief of staff uses the goals in each Ready
+   card's Dossier. Cards contributing to breached Guardrails come first,
+   followed by cards contributing to active Outcomes with a target date.
+   The rest follow. Existing lane order breaks ties. The existing persona
+   sweep applies the ordering without a model call and skips a lane with a
+   held run lease.
+2. **Write decisions against goals.** Proposals, objections and decision
+   requests name the affected goal keys, or explicitly say none. A
+   recommendation identifies the highest-ranked affected Guardrail when
+   there is one. Rank 1 wins. For unranked Outcomes, the persona explains
+   the contribution in the brief. The Fleet operator's receipt-based brief
+   reads affected goals from Dossiers cited directly or through a source
+   card and displays their rank priority.
+3. **Report state and trend.** The owner includes each owned goal in scope
+   in its regular report. Trend is improving, steady, worsening or
+   unknown. Older reports and refused occurrences without a goal entry
+   leave the last reported time as it was.
+4. **Record and act on a breach.** An active persona can report an observed
+   breach of a confirmed Guardrail threshold with a measured source and a
+   reason. Studio records the reason when moving the Guardrail to
+   `breached` from its current state, then opens one Backlog card with a
+   link to the goal file. Retries and repeated observations use the same
+   card for that breach. A later breach after recovery gets a new card.
+   The manual move route still follows the state table.
+5. **Escalate hard-limit conflicts.** When a brief identifies a conflict
+   with a hard-limit Guardrail, Studio turns it into a pending Owner
+   decision and recommends holding the limit. The regular proposal
+   promotion path cannot apply the choice.
+
+Goal context travels with existing persona occurrences. Cadences and
+allowances stay as configured.
+
 ## Seeded Guardrails
 
 The project starts with eight Guardrails, all in state `defined` with a
@@ -138,8 +175,8 @@ The project starts with eight Guardrails, all in state `defined` with a
 | `AGT-G7` | The UI is consistent | 7 | no | No violation of the hard style rules | `design-lead` | `quality-lead` |
 | `AGT-G8` | The docs are accurate | 8 | no | No drift finding older than 14 days | `documentation-editor` | `product-manager` |
 
-Nothing is measured yet. A goal changes state only when someone moves it.
-Wiring the checks to measurements is a later card.
+Seeded thresholds start as proposals. Confirm a threshold to enable breach
+publication from measured persona evidence.
 
 ## Permissions
 
@@ -152,7 +189,11 @@ Wiring the checks to measurements is a later card.
 ## API
 
 `{p}` accepts the project display name, registry id or short code (`AGT`).
-JSON is camelCase. A refusal of a goal route or of the Dossier goals route
+JSON is camelCase. Goal reads include `lastReport` (the current owner's
+latest goal report with `atUtc`, `state` and `trend`, or null) and the
+boolean `stale`. Persona report responses include `goalReports` entries
+with `projectId`, `key`, `state` and `trend`. Older persona reports have
+an empty list. A refusal of a goal route or of the Dossier goals route
 carries `errorCode` and an `error` sentence:
 
 | Status | `errorCode` | When |
@@ -184,7 +225,13 @@ no `errorCode`. A request body that is not JSON gets 400 without
 ## Goals page
 
 Studio shows the goals of a project in the Team view under "Goals by
-project", at `#/workspace/team/goals:<project>`.
+project", at `#/workspace/team/goals:<project>`. A grey Stale indicator
+appears when the last owner report, or the goal's creation time before its
+first report, is older than its check interval. Time-based checks accept
+hourly, daily, weekly, monthly (30 days) or an ISO 8601 duration. Outcomes
+use the owner's regular report period. Event-based checks have no elapsed
+time interval. The last report's state and trend appear beside the status,
+and the goal's current state stays visible.
 
 ## studio-op
 

@@ -1,0 +1,19 @@
+@let value = report();
+<app-status-indicator tone="neutral" [label]="value.state === 'stub' ? 'No model call' : value.state === 'shadow' ? 'Shadow report' : 'Published report'" />
+@if (value.reason !== 'completed') { <p>{{ value.reason === 'workspace-quota-warning' ? 'Workspace quota warning' : value.reason }}</p> }
+@if (value.state !== 'stub') { <p class="team-report-usage">{{ value.tokensUsed | number }} tokens
+  @if (value.sessionsUsed === 1) { · 1 session }
+</p> }
+<small>Sources read: {{ value.sourcesRead.join(', ') || 'None' }} · Missing: {{ value.sourcesMissing.join(', ') || 'None' }}</small>
+@if (value.goalReports?.length) {
+  <ul class="team-report-items" aria-label="Owned goals">
+    @for (goal of value.goalReports; track goal.projectId + ':' + goal.key) {
+      <li><strong>{{ goal.key }}</strong> · {{ goal.state }} · {{ goal.trend }}</li>
+    }
+  </ul>
+}
+@if (value.openItems.length) {
+  <ul class="team-report-items">@for (item of value.openItems; track item.itemId) {
+    <li><strong>{{ item.title }}</strong>@if (item.body) { <p>{{ item.body }}</p> }</li>
+  }</ul>
+}

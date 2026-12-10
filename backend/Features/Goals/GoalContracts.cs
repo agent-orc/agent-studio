@@ -126,6 +126,8 @@ public sealed record GoalHistoryEntry(string At, string Actor, string Reason, st
 /// <summary>A Dossier that names the goal in its <c>goals</c> field.</summary>
 public sealed record GoalDocumentLink(string Id, string? Key, string Title, string Status, string EntryPath);
 
+public sealed record GoalReportView(DateTime AtUtc, string State, string Trend);
+
 public sealed record GoalView
 {
     public string Key { get; init; } = "";
@@ -147,6 +149,8 @@ public sealed record GoalView
     public string? ContinuesOutcome { get; init; }
     public GoalHistoryEntry[] History { get; init; } = [];
     public GoalHistoryEntry? LastStateChange { get; init; }
+    public GoalReportView? LastReport { get; init; }
+    public bool Stale { get; init; }
     public GoalDocumentLink[] Documents { get; init; } = [];
     public string Path { get; init; } = "";
     public string Revision { get; init; } = "";

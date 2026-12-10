@@ -1,3 +1,8 @@
+using AgentStudio.Clients;
+using AgentStudio.Registry;
+using AgentStudio.RunnerProtocol;
+using AgentStudio.Shared;
+using AgentStudio.Tasks;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentStudio.Goals;
@@ -283,6 +288,148 @@ public sealed class GoalServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Chief_of_staff_orders_the_Ready_lane_using_the_cards_dossiers()
+    {
+        WriteWorkbench("outcome");
+        var (goals, links, shortCode, docs) = ServicesWithDocs();
+        var (registry, _, scanner, _) = Core();
+        var project = registry.FindByIdOrDisplayName("Project")!;
+        var mutations = Mutations(registry, scanner);
+        var personaGoals = Runtime(goals, registry, scanner, mutations);
+        var breached = CreateGuardrail(goals, 1);
+        Assert.True(goals.SetGovernance("Project", breached, new()
+            { ConfirmThreshold = true, Reason = "Threshold confirmed." }).Success);
+        var rail = goals.Get("Project", breached)!;
+        Assert.NotNull(goals.RecordBreach("Project", breached, 1, rail.Threshold!, rail.Owner, "Three rounds observed."));
+        Assert.True(links.Set("Project", "linked", new() { Goals = [breached] }).Success);
+
+        var entered = goals.Create("Project", new CreateGoalRequest
+        {
+            Type = GoalContracts.Outcome, Owner = "product-manager", Title = "Dated", TargetDate = "2027-01-31",
+        });
+        Assert.True(goals.Move("Project", entered.Goal!.Key, new() { To = "active", Reason = "Work started." }).Success);
+        docs.InvalidateWikiContent("Project");
+        var outcomeLink = links.Set("Project", "outcome", new() { Goals = [entered.Goal.Key] });
+        Assert.True(outcomeLink.Success, outcomeLink.Error);
+        docs.InvalidateWikiContent("Project");
+
+        string Card(string id, string? dossier = null) => mutations.CreateJob(new CreateTaskRequest
+        {
+            Id = id, Title = id, Project = shortCode, TargetState = TaskStates.Ready,
+            Dossier = dossier is null ? null : new() { Path = dossier },
+        })!;
+        var ordinary = Card("ordinary-first");
+        var dated = Card("dated-outcome", "docs/outcome/index.html");
+        var restoration = Card("restore-limit", "docs/linked/index.html");
+        var secondOrdinary = Card("ordinary-second");
+        Assert.Equal([ordinary, dated, restoration, secondOrdinary], Ready());
+
+        await personaGoals.OrderReadyAsync(Activation("chief-of-staff"), project.WorkspaceId, CancellationToken.None);
+        Assert.Equal([restoration, dated, ordinary, secondOrdinary], Ready());
+
+        string[] Ready() => scanner.ScanAllJobs().Where(card => card.State == TaskStates.Ready)
+            .OrderBy(card => card.Order).Select(card => card.Id).ToArray();
+    }
+
+    [Fact]
+    public void A_confirmed_breach_opens_one_linked_card_across_replay_and_a_new_breach_opens_another()
+    {
+        var (goals, _, _) = Services();
+        var (registry, _, scanner, _) = Core();
+        var project = registry.FindByIdOrDisplayName("Project")!;
+        var mutations = Mutations(registry, scanner);
+        var key = CreateGuardrail(goals, 1);
+        Assert.True(goals.SetGovernance("Project", key, new()
+            { ConfirmThreshold = true, Reason = "Confirmed." }).Success);
+        var reporting = Activation("quality-lead");
+        var runtime = Runtime(goals, registry, scanner, mutations);
+        var grounds = Grounds();
+        var response = new PersonaOccurrenceResponseV1([])
+        {
+            GuardrailBreaches = [new(key, "Four rounds observed.", "case:review")],
+            GoalReports = [new(key, "defined", "worsening")],
+        };
+        Assert.Null(PersonaGoals.ValidateSignals(response, grounds, reporting));
+        Assert.Contains(key, runtime.ApplyBreaches(response, grounds, reporting, "first"));
+        var card = Assert.Single(scanner.ScanAllJobs());
+        Assert.Equal(TaskStates.Backlog, card.State);
+        Assert.Contains($"[{key}](docs/goals/{key}.json)", scanner.GetJobDetail(card.Id)!.PromptMarkdown);
+        var goal = goals.Get("Project", key)!;
+        Assert.Equal("breached", goal.State);
+        Assert.Equal("Four rounds observed.", goal.LastStateChange!.Reason);
+
+        // A restart and a later observation of the same breach both recover the existing card.
+        runtime = Runtime(goals, registry, scanner, mutations);
+        runtime.ApplyBreaches(response, grounds, reporting, "first");
+        runtime.ApplyBreaches(response, Grounds(), reporting, "second");
+        Assert.Equal(card.Id, Assert.Single(scanner.ScanAllJobs()).Id);
+
+        Assert.True(goals.Move("Project", key, new() { To = "healthy", Reason = "Restored." }).Success);
+        runtime.ApplyBreaches(response, grounds, reporting, "first");
+        Assert.Equal("healthy", goals.Get("Project", key)!.State);
+        Assert.Single(scanner.ScanAllJobs());
+        runtime.ApplyBreaches(response, Grounds(), reporting, "third");
+        Assert.Equal("breached", goals.Get("Project", key)!.State);
+        Assert.Equal(2, scanner.ScanAllJobs().Count);
+
+        PersonaGroundsV1 Grounds() => new(1, "key", reporting.PersonaId, reporting.RoleId!, project.WorkspaceId,
+            reporting.DescriptorRevision, reporting.DescriptorDigest,
+            [new("case:review", "watcher-case", "Project", 0, "Four review rounds.", true)], [])
+        {
+            Goals = runtime.Grounds([project], reporting, reporting.RoleId!, 6_000, PersonaDescriptorJson.Options),
+        };
+    }
+
+    [Fact]
+    public void Owner_reports_expire_after_the_check_interval_including_a_goal_that_has_never_been_reported()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var reports = new PersonaReportStore(Path.Combine(_root, "reports"));
+        var (goals, _, _, _) = ServicesWithDocs(clock, reports);
+        var (registry, _, _, _) = Core();
+        var project = registry.FindByIdOrDisplayName("Project")!;
+        var key = CreateGuardrail(goals, 1);
+        var unreported = CreateGuardrail(goals, 2);
+        var activation = Activation("quality-lead");
+        var receipt = new PersonaOccurrenceReceipt("goal-occurrence", project.WorkspaceId, activation.PersonaId,
+            activation.RoleId!, activation.DescriptorRevision, Now.UtcDateTime, Now.UtcDateTime,
+            PersonaOccurrenceStates.Completed, null, [], "runner", 50);
+        var grounds = new PersonaGroundsV1(1, receipt.Key, activation.PersonaId, activation.RoleId!,
+            project.WorkspaceId, activation.DescriptorRevision, activation.DescriptorDigest, [], []);
+        reports.SaveCompleted(project.WorkspaceId, receipt, activation, grounds, [], [], Now.AddDays(1).UtcDateTime,
+            [new(project.Id, key, "defined", "steady")]);
+
+        clock.Advance(TimeSpan.FromDays(7));
+        Assert.False(goals.Get("Project", unreported)!.Stale);
+        clock.Advance(TimeSpan.FromHours(1));
+        Assert.True(goals.Get("Project", unreported)!.Stale);
+        Assert.False(goals.Get("Project", key)!.Stale);
+        Assert.Equal("steady", goals.Get("Project", key)!.LastReport!.Trend);
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.True(goals.Get("Project", key)!.Stale);
+    }
+
+    private PersonaGoals Runtime(GoalService goals, ProjectRegistry registry, TaskScannerService scanner,
+        TaskMutationService mutations) => new(goals, scanner,
+            new TaskStateMachine(scanner, NullLogger<TaskStateMachine>.Instance), mutations, registry,
+            new RunLeaseService(NullLogger<RunLeaseService>.Instance));
+
+    private TaskMutationService Mutations(ProjectRegistry registry, TaskScannerService scanner) =>
+        new(scanner, new ClientIdentityStore(new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build(), NullLogger<ClientIdentityStore>.Instance),
+            registry, new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance), NullLogger<TaskMutationService>.Instance);
+
+    private static PersonaActivationV1 Activation(string role)
+    {
+        var entry = new PersonaCatalogue().Find(role)!;
+        var descriptor = entry.Descriptor;
+        return new PersonaActivationV1(role, PersonaSources.Catalogue, PersonaStates.Active, 1,
+            descriptor.Revision, entry.Digest, descriptor, new(null, null, null), descriptor.Attributes,
+            descriptor.Budget, descriptor.Scope, descriptor.Operations, Now.AddDays(-2).UtcDateTime, "owner",
+            Now.AddDays(-1).UtcDateTime, null, null, []) { RoleId = role };
+    }
+
+    [Fact]
     public void Goal_writes_need_the_operator_role_and_are_one_catalogued_operator_operation()
     {
         foreach (var (method, route) in new[]
@@ -314,15 +461,16 @@ public sealed class GoalServiceTests : IDisposable
         Consequence = "Fix the cause first.", Rank = rank,
     };
 
-    private string Descriptor() => Path.Combine(_root, "docs", "linked", "workbench.json");
+    private string Descriptor(string id = "linked") => Path.Combine(_root, "docs", id, "workbench.json");
 
-    private void WriteWorkbench()
+    private void WriteWorkbench(string id = "linked")
     {
-        var dir = Path.GetDirectoryName(Descriptor())!;
+        var descriptor = Descriptor(id);
+        var dir = Path.GetDirectoryName(descriptor)!;
         Directory.CreateDirectory(dir);
         File.WriteAllText(Path.Combine(dir, "index.html"), "<h1>Linked</h1>");
-        File.WriteAllText(Descriptor(), """
-          {"schemaVersion":1,"id":"linked","title":"Linked","summary":"Question","entrypoint":"index.html","status":"active","phase":"testing","updatedAt":"2026-09-13T10:00:00Z"}
+        File.WriteAllText(descriptor, $$"""
+          {"schemaVersion":1,"id":"{{id}}","title":"Linked","summary":"Question","entrypoint":"index.html","status":"active","phase":"testing","updatedAt":"2026-09-13T10:00:00Z"}
           """);
     }
 
@@ -355,11 +503,12 @@ public sealed class GoalServiceTests : IDisposable
         return (goals, links, shortCode);
     }
 
-    private (GoalService Goals, WorkbenchGoalService Links, string ShortCode, ProjectDocsService Docs) ServicesWithDocs()
+    private (GoalService Goals, WorkbenchGoalService Links, string ShortCode, ProjectDocsService Docs) ServicesWithDocs(
+        TimeProvider? clock = null, PersonaReportStore? reports = null)
     {
         var (registry, catalogue, scanner, git) = Core();
         var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
-        var goals = new GoalService(scanner, registry, git, docs, new PersonaCatalogue(), new FakeTimeProvider(Now));
+        var goals = new GoalService(scanner, registry, git, docs, new PersonaCatalogue(), clock ?? new FakeTimeProvider(Now), reports: reports);
         var shortCode = registry.FindByIdOrDisplayName("Project")!.ShortCode;
         return (goals, new WorkbenchGoalService(catalogue, goals, git), shortCode, docs);
     }
