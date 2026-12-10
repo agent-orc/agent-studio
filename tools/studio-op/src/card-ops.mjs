@@ -25,6 +25,12 @@ function lines(...parts) {
   return parts.flat().filter(part => part !== null && part !== undefined && part !== '').join('\n');
 }
 
+export function briefFindingLines(briefCheck) {
+  if (briefCheck?.status !== 'findings') return [];
+  return (briefCheck.findings ?? []).flatMap(({ item, quote, proposal }) =>
+    [`  Item: ${item}`, `  Quote: ${quote}`, `  Proposal: ${proposal}`]);
+}
+
 function refused(code, message, body = {}) {
   return new OperationError(code, message, { exitCode: EXIT.CONFLICT, body: { message, ...body } });
 }
@@ -65,11 +71,11 @@ const leased = attempt => String(attempt?.state ?? '').toLowerCase() === 'leased
  * legacy card may be keyed by its task key or id, so those are tried when the
  * key has no attempts.
  */
-async function readAttempts(ctx, key, project) {
+export async function readAttempts(ctx, key, project, card) {
   const read = name => ctx.client.request('GET', `/api/attempts/tasks/${enc(name)}`);
   let projection = await read(key);
   if (!(projection.runAttempts?.length || projection.reviewAttempts?.length)) {
-    const card = await readCard(ctx, key, project);
+    card ??= await readCard(ctx, key, project);
     for (const name of [card.taskKey, card.id].filter(value => value && value.toLowerCase() !== key.toLowerCase())) {
       const other = await read(name);
       if (other.runAttempts?.length || other.reviewAttempts?.length) { projection = other; break; }

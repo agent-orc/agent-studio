@@ -74,7 +74,7 @@ public sealed record TimelineEvent
 /// Closed vocabulary for <c>lane_changed.details.cause</c>: why a lane change
 /// happened, written by the transition site that knows. The ids are the
 /// taxonomy of the cycle-time lane-transition analysis
-/// (<c>AgentStudio.Projects.TransitionCauses</c> aliases these constants), so a
+/// (<c>TransitionCauses</c> aliases these constants), so a
 /// reader can take the field as exact and only infer from neighbouring ledger
 /// rows for rows written before the field existed. Forward causes name the
 /// pipeline hand-off that moved the task on; backward causes answer why it

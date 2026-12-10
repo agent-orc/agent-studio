@@ -19,6 +19,24 @@ const makeEntry = (id: string, title: string, roleId: string, allowance: number)
   descriptor: { charter: `Review ${roleId} evidence.`, cadence: { report: 'P1D' }, budget: { tokensPerWeek: allowance }, attributes },
   activation: { personaId: id, roleId, state: 'active', descriptorRevision: '1', activationRevision: 1, attributes,
     allowance: { tokensPerWeek: allowance }, history: [{ at: stamp, action: 'activate', state: 'active', descriptorRevision: '1' }] } });
+const qualityRole = {
+  ...makeEntry('quality-lead', 'Quality lead', 'quality-lead', 120),
+  source: 'catalogue',
+  descriptor: { ...makeEntry('quality-lead', 'Quality lead', 'quality-lead', 120).descriptor,
+    title: 'Quality lead', places: ['workspace', 'project'], maxPerPlace: 1 },
+  activation: null,
+};
+const qualityInstance = (placeId: string, placeName: string, allowance: number) => ({
+  ...makeEntry(`prs_${placeId.toLowerCase()}`, placeName, qualityRole.id, allowance).activation,
+  instanceId: `prs_${placeId.toLowerCase()}`,
+  place: { kind: 'project', id: placeId }, displayName: `Quality · ${placeName}`,
+  handle: `@quality-${placeName.toLowerCase()}`, descriptor: qualityRole.descriptor,
+});
+const qualityProjects = [
+  { ...project, displayName: 'AGT', shortCode: 'AGT' },
+  { ...project, id: 'PROJ-003', displayName: 'Website', shortCode: 'WEB' },
+  { ...project, id: 'PROJ-004', displayName: 'Tools', shortCode: 'TOOLS' },
+];
 const baseItem = { personaId: 'mira', roleId: 'security', createdAtUtc: stamp, impact: 4, urgency: 3, confidence: .8, floor: 0 };
 const initialItems = () => [
   { ...baseItem, id: 'item-critical', kind: 'finding', title: 'Backup gap', body: 'No scheduled off-host backup was found.',
@@ -154,9 +172,13 @@ const exportedHtml = existsSync(exportFixture) ? readFileSync(exportFixture, 'ut
 
 interface Fixture { releaseStop(): void; releaseDecision(): void; decisions: { itemId: string; outcome: string }[] }
 
-async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string>; researchCatalogue?: boolean; reportIssues?: boolean; retiredPersona?: boolean; owner?: boolean; operator?: boolean } = {}): Promise<Fixture> {
+async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string>; researchCatalogue?: boolean; reportIssues?: boolean; retiredPersona?: boolean; owner?: boolean; operator?: boolean; instanceTeam?: boolean } = {}): Promise<Fixture> {
   await page.route(url => url.pathname === '/healthz', route => route.fulfill({ status: 200, contentType: 'text/plain', body: 'Healthy' }));
-  let items = initialItems();
+  let instances = [qualityInstance('PROJ-002', 'AGT', 120), qualityInstance('PROJ-003', 'Website', 180)];
+  let items = options.instanceTeam ? [
+    { ...initialItems()[0], personaId: 'prs_proj-002', title: 'AGT review gap' },
+    { ...initialItems()[1], personaId: 'prs_proj-003', title: 'Website review gap' },
+  ] : initialItems();
   let ratings: { reportId: string; rating: string }[] = [];
   let releaseStop: (() => void) | undefined;
   let releaseDecision: (() => void) | undefined;
@@ -195,7 +217,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
         codingAllowed: true, hostingAllowed: true, limited: false } });
     return json({});
   });
-  const projects = options.researchCatalogue ? [project, { ...project, id: 'PROJ-003', displayName: 'Operations',
+  const projects = options.instanceTeam ? qualityProjects : options.researchCatalogue ? [project, { ...project, id: 'PROJ-003', displayName: 'Operations',
     shortCode: 'OPS', storageLocation: '/tmp/operations-project' }] : [project];
   await page.route(url => ['/api/v1/workspaces', '/api/workspaces'].includes(url.pathname),
     route => route.fulfill({ json: [{ ...workspace, projects }, ...(options.reportIssues ? [secondWorkspace] : [])] }));
@@ -205,6 +227,11 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
   security.descriptor.charter = 'Find security weaknesses in what the team builds: code, dependencies, permissions, '
     + 'review security findings and injection paths in prompts and tools. Report each weakness with evidence and a fix proposal. '
     + 'Never exploit a weakness, read a secret value or change a permission yourself.';
+  if (options.instanceTeam) {
+    await page.route('**/api/admin/instructions/personas/quality-lead', route => route.fulfill({
+      json: { personaId: 'quality-lead', title: 'Quality lead', owned: [], reads: [], history: { state: 'ready', refreshedAt: null, reason: null, releasesKnown: true } },
+    }));
+  }
   await page.route('**/api/workspaces/ws-demo/personas**', (route: Route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/issues/weekly-2026-11-09/export')) return route.fulfill({ contentType: 'text/html', body: exportedHtml });
@@ -247,6 +274,18 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
             medianResponseHours: null, p90ResponseHours: null,
             punctuality: { numerator: 0, denominator: 5, percent: 0 }, calibration: null, misses: 2,
             tooFewDecisions: false }] } });
+    if (options.instanceTeam && path.endsWith('/instances') && route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({ roleId: qualityRole.id, place: { kind: 'project', id: 'PROJ-004' } });
+      const instance = qualityInstance('PROJ-004', 'Tools', 120);
+      instances = [...instances, instance];
+      return route.fulfill({ status: 201, json: instance });
+    }
+    if (options.instanceTeam && path.endsWith('/instances/prs_proj-003/identity')) {
+      const identity = route.request().postDataJSON();
+      expect(identity).toEqual({ displayName: 'Quality · Website delivery', handle: '@quality-website' });
+      instances = instances.map(instance => instance.instanceId === 'prs_proj-003' ? { ...instance, ...identity } : instance);
+      return route.fulfill({ json: instances[1] });
+    }
     if (path.endsWith('/attributes') && route.request().method() === 'PUT') return route.fulfill({ json: {} });
     if (path.endsWith('/reports/ratings')) return route.fulfill({ json: ratings });
     if (path.endsWith('/reports/r1/rating') && route.request().method() === 'POST') {
@@ -280,6 +319,8 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/stop-all')) return new Promise<void>(resolve => {
       releaseStop = () => { void route.fulfill({ status: options.failStop ? 500 : 200, json: options.failStop ? { error: 'test' } : {} }).then(resolve); };
     });
+    if (options.instanceTeam)
+      return route.fulfill({ json: { workspaceId: workspace.id, personas: [qualityRole], instances } });
     if (options.researchCatalogue) return route.fulfill({ json: { workspaceId: 'ws-demo', personas: [
       { ...security, source: 'catalogue', activation: null },
       ...(options.retiredPersona ? [{ ...makeEntry('retired', 'Retired officer', 'security', 100), source: 'catalogue',
@@ -293,7 +334,9 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
   });
   if (options.reportIssues) await stubReportIssues(page);
   await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded', timeout: 60_000 });
-  if (options.retiredPersona) {
+  if (options.instanceTeam) {
+    await expect(page.getByTestId('team-card-prs_proj-002')).toBeVisible({ timeout: 60_000 });
+  } else if (options.retiredPersona) {
     await expect(page.getByTestId('team-card-retired')).toBeVisible({ timeout: 60_000 });
   } else if (options.researchCatalogue || options.reportIssues) {
     await expect(page.getByText('No personas are active in this workspace.')).toBeVisible({ timeout: 60_000 });
@@ -665,8 +708,8 @@ test('Owner verification for persona activation follows the server response', as
     return route.fulfill({ status: 200, json: {} });
   });
   await page.getByTestId('team-activate').click();
-  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Persona catalogue' }) });
-  const activate = catalogue.getByRole('button', { name: 'Activate', exact: true });
+  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Agent role catalogue' }) });
+  const activate = catalogue.getByRole('button', { name: 'Activate in workspace', exact: true });
   await expect(catalogue.getByRole('button', { name: 'Use passkey' })).toHaveCount(0);
   await expect(catalogue.getByRole('button', { name: 'Verify code' })).toBeDisabled();
   await activate.first().click();
@@ -882,6 +925,46 @@ test('monthly issue review shows each persona and Owner suggestions', async ({ p
   await expect(review).toContainText('Mira · security');
   await expect(review.getByRole('link', { name: 'Credential incident' })).toHaveAttribute('href', '#/tasks/INC-1');
   await expect(review).toContainText('Suggestions require an Owner decision.');
+});
+
+test('groups project Personas by Agent role and opens each instance feed', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setup(page, { owner: true, instanceTeam: true });
+  const group = page.locator('[data-agent-role="quality-lead"]');
+  await expect(group.getByRole('heading', { name: 'Quality lead' })).toBeVisible();
+  await expect(group.getByRole('button', { name: 'Quality · AGT' })).toBeVisible();
+  await expect(group.getByRole('button', { name: 'Quality · Website' })).toBeVisible();
+  await expect(group.getByTestId('team-card-prs_proj-002')).toContainText('@quality-agt');
+  await expect(group.getByTestId('team-card-prs_proj-003')).toContainText('@quality-website');
+
+  for (const [size, width] of [['desktop', 1280], ['phone', 390]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      const fits = await group.evaluate(element => element.scrollWidth <= element.clientWidth);
+      expect(fits).toBe(true);
+      await group.screenshot({ path: join(resultDir, `persona-instances-${size}-${theme}.png`) });
+    }
+  }
+
+  await group.getByRole('button', { name: 'Quality · Website' }).click();
+  await expect(page.getByText('Website review gap')).toBeVisible();
+  await expect(page.getByText('AGT review gap')).toHaveCount(0);
+  await openTab(page, 'Charter');
+  await page.getByLabel('Display name', { exact: true }).fill('Quality · Website delivery');
+  await page.getByRole('button', { name: 'Save identity' }).click();
+  await expect(page.getByRole('heading', { name: 'Quality · Website delivery', exact: true })).toBeVisible();
+  await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
+
+  await page.getByRole('button', { name: '← Team' }).click();
+  await page.getByTestId('team-activate').click();
+  const projectPicker = page.getByRole('combobox', { name: 'Project', exact: true });
+  await expect(projectPicker.getByRole('option', { name: 'Tools' })).toHaveCount(1);
+  await expect(projectPicker.getByRole('option', { name: 'Website' })).toHaveCount(0);
+  await projectPicker.selectOption('PROJ-004');
+  await page.getByRole('button', { name: 'Create project Persona' }).click();
+  await expect(group.getByRole('button', { name: 'Quality · Tools' })).toBeVisible();
 });
 
 test('team and persona pages render in light and dark', async ({ page }) => {
@@ -1122,7 +1205,7 @@ for (const theme of ['light', 'dark'] as const) {
 
 async function openResearchCard(page: Page, options: { id: string; displayName: string }[]) {
   await page.route('**/personas/research-card-projects', route => route.fulfill({ json: options }));
-  await page.getByRole('button', { name: 'Persona catalogue' }).click();
+  await page.getByRole('button', { name: 'Agent roles' }).click();
   const action = page.getByRole('button', { name: 'Run as research card' });
   await expect(action).toHaveCount(1);
   await action.focus();

@@ -132,10 +132,10 @@ public sealed class TransitionDecisionBoundaryTests
         {
             ["backend/Features/Runner/MonolithOrchestrationEndpoints.cs"] =
                 [@"transition\s*=\s*MonolithTransitionAdapter\.Decide\([\s\S]{0,1500}MonolithTransitionAdapter\.StageDecisionPolicyToStageAction\(transition\.Action\)"],
-            ["backend/Features/Runner/V1ReviewPlaneEndpoints.cs"] =
+            ["backend/Features/Review/V1ReviewPlaneEndpoints.cs"] =
                 [@"var\s+budgetDecision\s*=\s*MonolithTransitionAdapter\.ReviewBudget\([\s\S]{0,1800}var\s+roundBudget\s*=\s*budgetDecision\.RoundBudget",
                  @"var\s+shadowDecision\s*=\s*MonolithTransitionAdapter\.Decide\([\s\S]{0,900}monolithAction:\s*shadowDecision\.Action"],
-            ["backend/Features/Runner/ReviewDecisionOrchestrator.cs"] =
+            ["backend/Features/Review/ReviewDecisionOrchestrator.cs"] =
                 [@"var\s+budgetDecision\s*=\s*MonolithTransitionAdapter\.ReviewBudget\([\s\S]{0,1800}var\s+roundBudget\s*=\s*budgetDecision\.RoundBudget"],
             ["backend/Features/Runner/OperatorSweeps/OperatorSweepService.cs"] =
                 [@"var\s+decision\s*=\s*MonolithTransitionAdapter\.Sweep\([\s\S]{0,250}decision\.Action"],
@@ -156,7 +156,7 @@ public sealed class TransitionDecisionBoundaryTests
                 .Select(call => $"{method.DeclaringType?.FullName}.{method.Name}: {call.DeclaringType?.Name}.{call.Name}"))
             .ToArray();
         Assert.True(directCalls.Length == 0, string.Join(", ", directCalls));
-        var batch = File.ReadAllText(Path.Combine(root, "backend/Features/Pipeline/BatchGate/BatchGatePilotService.cs"));
+        var batch = File.ReadAllText(Path.Combine(root, "backend/Features/Gates/BatchGate/BatchGatePilotService.cs"));
         Assert.Matches(@"TransitionDecision BatchShadowDecision\([^)]*\)\s*=>\s*AgentStudio\.Runner\.MonolithTransitionAdapter\.StageGateTransition\(", batch);
     }
 

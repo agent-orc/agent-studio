@@ -36,7 +36,8 @@ internal sealed record DetachedJobSpec(
     bool CodexWebEnabled = false,
     int StatusCommandIntervalSeconds = 0,
     string? StatusGuardDirectory = null,
-    CodexCaptureRegistration? ModelCallCapture = null);
+    CodexCaptureRegistration? ModelCallCapture = null,
+    FederatedProviderLaunch? ProviderFederation = null);
 
 internal sealed record DetachedMechanicalResume(string Prompt, int TimeoutSeconds);
 
@@ -58,7 +59,8 @@ internal sealed record DetachedJobResult(
     bool LaunchFailed = false,
     int? Signal = null,
     MechanicalContextFallback ContextFallback = MechanicalContextFallback.None,
-    AgentStudio.TaskServer.Contracts.StatusCommandSummary? StatusCommands = null);
+    AgentStudio.TaskServer.Contracts.StatusCommandSummary? StatusCommands = null,
+    WorkerMemoryLimitEvidence? MemoryLimit = null);
 
 internal sealed record DetachedJobProcessObservation(
     bool IsLive,
@@ -133,7 +135,8 @@ internal sealed class DurableAgentProcess
         DetachedMechanicalResume? mechanicalResume = null,
         string? statusGuardDirectory = null,
         CodexCaptureRegistration? modelCallCapture = null,
-        AgentStudio.TaskServer.Contracts.PhysicalHostGrant? physicalGrant = null, WorkerCgroup? preparedCgroup = null)
+        AgentStudio.TaskServer.Contracts.PhysicalHostGrant? physicalGrant = null, WorkerCgroup? preparedCgroup = null,
+        FederatedProviderLaunch? providerFederation = null)
     {
         Directory.CreateDirectory(workerDirectory);
         var specPath = Path.Combine(workerDirectory, "spec.json");
@@ -154,6 +157,7 @@ internal sealed class DurableAgentProcess
         {
             StatusGuardDirectory = statusGuardDirectory ?? Path.GetFullPath(Path.Combine(workerDirectory, "status-commands")),
             ModelCallCapture = modelCallCapture,
+            ProviderFederation = providerFederation,
         };
         File.WriteAllText(specPath, JsonSerializer.Serialize(spec, Json));
         // DP-S3: shadow evidence only; the detached worker keeps the process executor.
@@ -182,7 +186,8 @@ internal sealed class DurableAgentProcess
             WorkingDirectory = spec.WorkingDirectory,
         };
         foreach (var argument in launch.Arguments) start.ArgumentList.Add(argument);
-        ApplyWorkerEnvironment(start.Environment, spec.CliType);
+        ApplyWorkerEnvironment(start.Environment, spec.CliType, WorkerAttemptTemp.Ensure(workerDirectory),
+            federated: spec.ProviderFederation is not null);
         if (physicalGrant is not null) cgroup!.VerifyEffective(physicalGrant);
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("Failed to start the detached runner worker.");
@@ -209,12 +214,18 @@ internal sealed class DurableAgentProcess
     /// MSBuild server here reaches every build the agent starts, which is the
     /// only place the runner can fence it: the agent writes its own
     /// <c>dotnet</c> command lines.</para>
+    ///
+    /// <para>AGT-4745: Roslyn's default pipe is shared even with a distinct
+    /// <c>TMPDIR</c>. Disable shared compilation so compiler CPU stays in this
+    /// worker's cgroup. Use <paramref name="tempPath"/> for other scratch files.</para>
     /// </summary>
     internal static void ApplyWorkerEnvironment(
         IDictionary<string, string?> environment,
-        string? cliType)
+        string? cliType,
+        string? tempPath = null, bool federated = false)
     {
-        WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(environment, cliType);
+        WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(environment, cliType, unattendedCoding: true, federated);
+        if (tempPath is not null) environment["TMPDIR"] = tempPath;
     }
 
     /// <summary>
@@ -522,6 +533,9 @@ internal sealed class DurableAgentProcess
         }
 
         var guard = StatusCommandGuard.Prepare(spec, spec.CliType ?? CliSelection.ClaudeCli, Append);
+        // AGT-4234: the kernel kills inside this worker at its memory limit;
+        // the watch names the command in the run log and on result.json.
+        await using var memoryWatch = WorkerMemoryWatch.Start(directory, Append);
         ProcessResult processResult;
         bool timedOut;
         bool launchFailed;
@@ -544,8 +558,15 @@ internal sealed class DurableAgentProcess
         // what makes the daemon tear this worker's cgroup down. Doing it after
         // would race the teardown and be counted as a leftover it killed.
         if (shutdownBuildServers)
-            WorkerBuildServerHygiene.ShutdownBuildServers(message => Append("system", message));
+        {
+            WorkerBuildServerHygiene.ShutdownBuildServers(
+                message => Append("system", message), includeCompiler: false);
+            // Slot cleanup removes the temp directory if the worker never gets this far.
+            if (!WorkerAttemptTemp.Remove(directory))
+                Append("system", "[runner] worker temp directory could not be removed yet");
+        }
 
+        var memoryLimit = memoryWatch is null ? null : await memoryWatch.StopAsync();
         var result = new DetachedJobResult(
             processResult.ExitCode,
             processResult.StdOut,
@@ -555,7 +576,8 @@ internal sealed class DurableAgentProcess
             launchFailed,
             processResult.Signal,
             contextFallback,
-            guard?.ReadSummary(Append));
+            guard?.ReadSummary(Append),
+            memoryLimit);
         await WriteAtomicAsync(resultPath, JsonSerializer.Serialize(result, Json));
         return processResult.ExitCode;
     }

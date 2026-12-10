@@ -6,7 +6,7 @@ namespace AgentStudio.Registry;
 /// <summary>
 /// AGT-1812 — persistence for the per-workspace default settings that sit beside
 /// a <see cref="WorkspaceRecord"/> (keyed by <see cref="WorkspaceRecord.Id"/>),
-/// the workspace analog of <see cref="AgentStudio.Projects.ProjectSettingsService"/>.
+/// the workspace analog of <see cref="AgentStudio.Projects.Settings.ProjectSettingsService"/>.
 ///
 /// <para>Stored as a single JSON file
 /// (<c>&lt;TaskRepository&gt;/.metadata/workspace-settings.json</c>) so it lives
@@ -60,17 +60,17 @@ public sealed class WorkspaceSettingsService
         }
     }
 
-    public AgentStudio.Dispatch.DispatchWeightRevision ReviseDispatchReviewWeights(string workspaceId,
+    public AgentStudio.Shared.DispatchWeightRevision ReviseDispatchReviewWeights(string workspaceId,
         IReadOnlyDictionary<string, int> weights, double gate, string author, DateTimeOffset at, string? reason)
     {
-        AgentStudio.Dispatch.DispatchWeightRevision.Validate(weights, gate);
+        AgentStudio.Shared.DispatchWeightRevision.Validate(weights, gate);
         EnsureLoaded();
         lock (_lock)
         {
             var current = Get(workspaceId);
             var history = current.DispatchReviewWeights.Count == 0
-                ? new[] { AgentStudio.Dispatch.DispatchWeightRevision.Default } : current.DispatchReviewWeights;
-            var revision = new AgentStudio.Dispatch.DispatchWeightRevision($"w{history.Count + 1}", author, at,
+                ? new[] { AgentStudio.Shared.DispatchWeightRevision.Default } : current.DispatchReviewWeights;
+            var revision = new AgentStudio.Shared.DispatchWeightRevision($"w{history.Count + 1}", author, at,
                 reason, new Dictionary<string, int>(weights), gate);
             _cache[workspaceId] = current with { DispatchReviewWeights = [.. history, revision] };
             try { Persist(throwOnFailure: true); }
@@ -124,7 +124,7 @@ public sealed class WorkspaceSettingsService
     /// level). A blank model clears the model default; a null
     /// <paramref name="thinkingLevel"/> leaves the stored thinking level
     /// untouched, a blank one clears it. Mirrors
-    /// <see cref="AgentStudio.Projects.ProjectSettingsService.SetOrchestratorModel"/>.
+    /// <see cref="AgentStudio.Projects.Settings.ProjectSettingsService.SetOrchestratorModel"/>.
     /// </summary>
     public void SetOrchestratorModel(string workspaceId, string? model, string? thinkingLevel = null)
     {

@@ -15,11 +15,7 @@
 .release-history__head { display: flex; align-items: center; justify-content: space-between; gap: var(--studio-spacing-2); }
 .release-history__head h4 { margin: 0; color: var(--studio-fg-strong); font-size: var(--studio-font-size-md); }
 
-.release-history__state {
-  border-radius: var(--studio-compat-radius-7);
-  background: color-mix(in srgb, var(--studio-accent) 14%, transparent);
-  padding: 0 var(--studio-spacing-2);
-}
+.release-history__since { margin: 0; color: var(--studio-fg); font-variant-numeric: tabular-nums; }
 
 .release-history__owner,
 .release-history__note { margin: 0; color: var(--studio-fg-dim); }

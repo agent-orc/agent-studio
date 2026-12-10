@@ -279,6 +279,11 @@ public sealed partial class TaskServerStore
             isPrimary = !selected.IsFallback;
             onRouteSelected?.Invoke(selected with { RequiresCleanContext = cleanContext });
         }
+        if (provider == "claude"
+            && await ReadCapabilityRowAsync(connection, transaction, runnerId,
+                CapabilityProtocol.ProviderAuthentication(provider), ct) is
+                { Signal: ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal } signIn)
+            return signIn.Reason ?? ProviderAccessClassifier.ClaudeSignInExpiredDetail;
         if (string.IsNullOrWhiteSpace(model))
         {
             if (selected is not null || !requirePrimaryProvider || !usesSavedCli)

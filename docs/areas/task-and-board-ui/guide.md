@@ -1,0 +1,145 @@
+---
+tags: [task-and-board-ui]
+---
+
+# Task and board UI
+
+This area covers the surfaces an operator works in every day: the board with its lanes and cards, the task detail with Overview, Timeline and Result, the escalation views, and the Decision Desk. Today the board renders every project or one project in three lane groups plus an optional Delivery group, and a task opens progressively from a bounded core read before its detail resources load.
+
+## At a glance
+
+| Topic | Today |
+|---|---|
+| Board | Three lane groups (Backlog, Active, Done & Decide) plus a Delivery group, for all projects or one project |
+| Lanes | Ten canonical lane keys in one presentation catalogue; Escalated and Code not complete only show when they hold cards |
+| Task detail | Left tabs Overview, Timeline, Evidence, Code review, Description; right inspector Task, Activity, Result |
+| Task switch | Board record, then `GET /api/tasks/{id}/core`, then `/details/*` resources per tab |
+| Escalations | Escalated lane grouped by cause burst; escalation summary panel in the task detail |
+| Decisions | Decision Desk tab with Open and Answered views, opened from the header bell |
+| Scripting | `studio-op` board working set and single-card commands; Task API skill for bulk work |
+
+## What it does
+
+### Board
+
+| Element | Behaviour |
+|---|---|
+| Lane groups | Backlog group: Ready, Preparation (orchestrator intake, only while it holds cards), Preparation, Backlog. Active: In Progress, Code not complete (hide when empty), Post Processing. Done & Decide: Escalated (hide when empty, shown while dragging), Human review, Accepted, Archive ([board-lane-layout.util.ts](../../../frontend/src/app/features/board/components/board-lane-layout.util.ts)) |
+| Lane names | One catalogue maps keys to names: `4-auto-review` reads "Post Processing", `6-completed` reads "Accepted" ([lane-presentation.ts](../../../frontend/src/app/models/lane-presentation.ts)) |
+| Moves | Drag and drop, within-lane reorder, lane dropdown, bulk lane actions; optimistic paint with revert on error (`BoardMutationsService`) |
+| Filters | Search plus owner, project, type and tag facets; the `#filters=` hash segment round-trips; active filters show as removable chips |
+| Large lanes | Cards mount around the lane viewport; Archive pages its history through `GET /api/tasks/archive` |
+| Delivery group | Per-environment delivery columns from `GET /api/projects/{p}/deploy/lanes`; collapses to a right-edge rail that keeps counts |
+| Narrow widths | A group switcher shows one container at a time with the counts of the others |
+| Create | Create-task dialog with card writing guide help and pre-filled follow-up entry points |
+
+### Task detail
+
+| Element | Behaviour |
+|---|---|
+| Progressive load | Paints the resident board record, then the 16 KiB core, then git, usage, review, documents and history resources; each section has its own loading, stale and retry state |
+| Core cache | 48 cores or 512 KiB, ETag revalidation, two adjacent cores prefetched for the pager |
+| Overview | Run history for this card only, newest first, with CLI, model and thinking level per run |
+| Timeline | The per-task event ledger (`logs/timeline.jsonl`) with the latest completion-loop verdict pinned on top |
+| Result | Metric head, problem to solution overview, then the `status.md` body; one derived run outcome drives banner, chip and pipeline verdict |
+| Activity | Conversation transcript with one composer; sending to a running task stops it with reason `followup` and continues |
+| Git pane | Diff grouped per file, path hints for colliding names, sandboxed Markdown and HTML preview |
+| Triage | j/k and arrow keys walk lane peers; actions auto-advance; Back and Forward restore the task and its lane position |
+
+### Escalation and decision views
+
+| Element | Behaviour |
+|---|---|
+| Escalated lane | Splits into bursts of cards with the same recorded blocker type close in time, then one group for the rest |
+| Escalation summary | Escalation reason, review verdict, delivery context and the gate's recommendation, aggregated from existing artifacts |
+| Decision Desk | Open and Answered queues from `GET /api/operator/attention`, detail via `POST /api/operator/attention/detail`, dismiss and run-anyway actions |
+
+## How it fits together
+
+```text
++-----------------+   GET /api/tasks/grouped   +---------------------+
+| Task index      | -------------------------> | Board (TaskService) |
+| (backend)       |   SignalR /hubs/v1/studio  | lanes, filters      |
++-----------------+ -------------------------> +---------------------+
+        |                                                |
+        | GET /api/tasks/{id}/core                       | click, pager, URL
+        v                                                v
++-----------------+                            +---------------------+
+| Core cache      | -------------------------> | Task detail shell   |
+| 48 / 512 KiB    |   paint core first         | Overview, Result    |
++-----------------+                            +---------------------+
+                                                         |
+                       GET /api/tasks/{id}/details/*     v
+                     +--------------------------------------------+
+                     | git, usage, review, documents, history     |
+                     +--------------------------------------------+
+```
+
+The board is the single owner of the grouped store and refreshes on mutations, hub events and a 30 s conditional heartbeat; selecting a task never re-reads the board. Lane state comes from the backend task index, and the frontend only presents it.
+
+## Where it is in the Studio
+
+| View | Where | What you see |
+|---|---|---|
+| Workspace board | `#/board`, "All projects" row in the Explorer project picker | Every project's cards in the lane groups |
+| Project board | `#/projects/<project>/board`, project row in the Explorer | One project's lanes; filters as `#filters=...` |
+| Task detail | `#/tasks/<KEY>`, optional `?view=<tab>:<inspector>` (for example `timeline:activity`) | Detail tabs left, inspector right |
+| Decision Desk | `#/decision-desk`, bell control in the header | Open and Answered decisions with detail |
+| Activity Feed | `#/feed`, Activity icon in the left rail | Owner actions and task events across projects |
+
+Routes are parsed in [studio-route.ts](../../../frontend/src/app/features/studio-shell/services/studio-route.ts).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `studio-op snap` | Lane counts, Progress with CLI, escalations, Human Review verdicts, gates, open batches |
+| `studio-op card KEY...` | Lane, route, parked reason, review verdict and integration state |
+| `studio-op ready`, `queue`, `why [KEY]` | Ready in claim order, with the reason each card is not claimed |
+| `studio-op move LANE KEY...` | Move cards; use `accept` for completion; Archive needs `--reason` |
+| `studio-op top KEY...` | Put cards first in their project's Ready queue and read it back |
+| `studio-op accept KEY...` | Accept with the green-evidence check; refuses with `accept-refused` |
+| `studio-op park` / `unpark` / `attempts` / `brief` / `summary` / `title` | Single-card operations |
+| `studio-op watch` | Poll for lane changes, new escalations and red gates |
+| `GET /api/tasks/grouped` | Board read with ETag; `?completedSummary=true` for a small Accepted lane |
+| `GET /api/tasks/{id}/core` | Bounded task core for the first detail paint |
+| `GET /api/tasks/{id}/details/{overview,git,usage,review,documents,history}` | Per-section detail resources |
+| `GET /api/tasks/{id}/timeline` | Task timeline events |
+| `POST /api/tasks/{id}/move`, `POST /api/tasks/reorder`, `POST /api/tasks/{id}/move-to-top`, `POST /api/tasks/batch-move` | Lane moves and ordering |
+| `GET /api/tasks/ready-queue` | Ready in dispatch order |
+
+No `scripts/*.sh` targets this area directly; frontend checks run through `scripts/agent-check.sh`.
+
+## Limits and known gaps
+
+- The lane key `3a-failed-pickup` exists in the catalogue and the board filters count it, but no board lane group renders it.
+- Four presentation topics stay open in the consolidated Dossier: the narrative reading view, the Timeline presentation contract, the escalation information architecture, and the project scope control.
+- The escalation view still carries the duplicate outcome surfaces that the escalation IA Dossier proposed to remove (unverified).
+- Decision requests as first-class cards are only partly reflected here: the Decision Desk exists, but the board has no dedicated decision lane; open decisions appear as counts in the Explorer project rows.
+- `docs/system/ui-standard/rules.md`, which the look and feel Dossier names as the home of the U-rules, does not exist yet; the standard holds only the Access page pilot.
+- Git hunk-context expansion in the diff view is not implemented.
+- Doc drift: the task-detail README still titles itself `job-detail` and cites `job-detail.ts`; the board README names `JobColumnComponent` and `JobCardComponent` (now `TaskColumnComponent`, `TaskCardComponent`).
+- Doc drift: the route map in Studio Route Restoration lists neither `#/decision-desk` nor the `task` inspector tab, and it still lists an Epic detail route `#/epics/<task>` that the route parser does not accept.
+
+## Plans and further reading
+
+| Document | What it covers |
+|---|---|
+| [Task and board UI decisions](../../operations/task-and-board-ui/index.html) | Consolidated Dossier: three recorded decisions, four open topics |
+| [Task switch performance](../../task-switch-performance/index.html) | Bounded core, progressive resources, measurements |
+| [Studio look and feel](../../look-and-feel-overhaul/index.html) | Component library and page-by-page UI standard |
+| [Task Timeline redesign](../../operations/timeline-redesign/index.html) | Timeline categories, rows and delivery slices |
+| [Escalation view information architecture](../../operations/escalation-view-information-architecture/index.html) | Blocker placement in escalated task details |
+| [Decision cards](../../operations/decision-cards/index.html) | Decision requests with their own lifecycle |
+| [Admin design guideline](../../operations/admin-design-guideline/index.html) | Flat-surface contract for admin UI |
+| [studio-op](../../operations/setup/studio-op.md) | Board working set and single-card operations |
+| [Operator API](../../operations/operator-api.md) | Ready queue and claim decision routes |
+| [Task API skill](../../../.agents/skills/task-api/SKILL.md) | Scripted create, move, reorder and triage |
+| [Frontend domain](../../system/domains/frontend.md) | Route restoration, task core cache, board reuse |
+| [Tasks domain](../../system/domains/tasks.md) | Board read contract, conditional reads, bounded core |
+| [Studio Route Restoration](../../concepts/studio-route-restoration.md) | Hash route schema and route map |
+| [Card writing guide](../../system/contracts/card-writing-guide.md) | How a card brief is written |
+| [Protocol style](../../system/contracts/protocol-style.md) | Result view contract |
+| [Style guide hard rules](../../quality/design/style-guide-hard-rules.md) | Binding UI rules |
+| [UI standard](../../system/ui-standard/README.md) | Pilot pages and patterns |
+| [Board README](../../../frontend/src/app/features/board/README.md), [Task detail README](../../../frontend/src/app/features/task-detail/README.md) | Code-level notes |

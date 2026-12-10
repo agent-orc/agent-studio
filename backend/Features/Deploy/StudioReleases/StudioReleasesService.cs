@@ -7,8 +7,8 @@ namespace AgentStudio.Deploy;
 /// <summary>A background-built read model. Reads never spawn Git or write deployment records.</summary>
 public sealed class StudioReleasesService(InstanceDeployService instance, InstanceDeployStore deploys,
     ReleaseCardAttributionSource attribution, TaskScannerService scanner, GitService git,
-    AgentStudio.Projects.ProjectSettingsService settings, BuildIdentity identity,
-    IConfiguration configuration, TimeProvider clock, ProjectRegistry projects, AgentStudio.Areas.AreaRegistryService? areas = null)
+    AgentStudio.Projects.Settings.ProjectSettingsService settings, BuildIdentity identity,
+    IConfiguration configuration, TimeProvider clock, ProjectRegistry projects, AgentStudio.Tags.AreaRegistryService? areas = null)
 {
     internal const string ObservationFileName = "studio-release-observations.json";
     private StudioReleasesView? _view;
@@ -91,7 +91,7 @@ public sealed class StudioReleasesService(InstanceDeployService instance, Instan
             var integratedAt = card?.IntegrationRecords.Where(row => row.RecordedAtUtc != default)
                 .OrderByDescending(row => row.RecordedAtUtc).FirstOrDefault()?.RecordedAtUtc;
             if (integratedAt is null && card is not null && !attribution.ReadsTaskServer)
-                integratedAt = AgentStudio.Pipeline.IntegrationVerificationStore.Read(card.FolderPath)?.RecordedAtUtc.UtcDateTime;
+                integratedAt = AgentStudio.Integration.IntegrationVerificationStore.Read(card.FolderPath)?.RecordedAtUtc.UtcDateTime;
             if (integratedAt == default(DateTime)) integratedAt = null;
             return new StudioReleaseCard(record.Key, record.Title,
                 card is null ? null : card.Mode == TaskModes.Concept ? "concept" : card.TaskType,
@@ -121,7 +121,7 @@ public sealed class StudioReleasesService(InstanceDeployService instance, Instan
         }
         var next = StudioReleaseProjection.Build(project, running, target, clock.GetUtcNow().UtcDateTime,
             revisions, cards, Ancestor);
-        var vocabulary = areas?.List(project) ?? AgentStudio.Areas.AreaTaxonomy.ProductDefaults;
+        var vocabulary = areas?.List(project) ?? AgentStudio.Tags.AreaTaxonomy.ProductDefaults;
         var needed = next.Pending.SelectMany(DeliveryRevisions).ToHashSet(StringComparer.Ordinal);
         foreach (var sha in _changedPaths.Keys.Where(sha => !needed.Contains(sha)).ToArray()) _changedPaths.Remove(sha);
         foreach (var sha in needed.Where(sha => !_changedPaths.ContainsKey(sha)))

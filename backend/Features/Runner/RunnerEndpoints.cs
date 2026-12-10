@@ -11,6 +11,12 @@ namespace AgentStudio.Runner;
 /// </summary>
 public static class RunnerEndpoints
 {
+    /// <summary>
+    /// Rows the workspace feed returns. Each journal contributes only its
+    /// newest rows of this count, read as a bounded tail (AGT-4821).
+    /// </summary>
+    private const int FeedLimit = 500;
+
     public static void MapRunnerEndpoints(this WebApplication app)
     {
         var runnerGroup = app.MapGroup("/api/runner");
@@ -50,7 +56,7 @@ public static class RunnerEndpoints
         // force every other project out before timestamps are compared.
         runnerGroup.MapGet("/orchestrator-feed",
             (HttpContext context, TaskScannerService scanner, OrchestratorLog log,
-                TimelineLog timeline, AgentStudio.Docs.ProjectDocsService docs,
+                TimelineLog timeline, AgentStudio.Docs.ProjectDocs.ProjectDocsService docs,
                 SteeringFeedbackProjection feedback,
                 AgentStudio.Registry.ProjectRegistry projects,
                 AgentStudio.Watcher.WatcherActivityProjector? watcherActivity,
@@ -61,7 +67,7 @@ public static class RunnerEndpoints
                 var perProject = scanner.GetWatchPaths()
                     .Where(project => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
                                       || ProjectAccessAuthorization.Allows(human.User, project.Name, projects))
-                    .SelectMany(project => log.Read(project.Path).Concat(health.ResultPushEntries(project.Name, project.Path))
+                    .SelectMany(project => log.ReadLatest(project.Path, FeedLimit).Concat(health.ResultPushEntries(project.Name, project.Path))
                         .Select(entry => new
                     {
                         project = (string?)project.Name,
@@ -121,7 +127,7 @@ public static class RunnerEndpoints
                             : group.latest.fact.Reason),
                         JobId = (string?)group.latest.task.Id,
                         ParticipantId = (string?)null,
-                        TokenUsage = (AgentStudio.Shared.OrchestratorTokenUsage?)null,
+                        TokenUsage = (AgentStudio.TaskServer.Contracts.RunnerWire.OrchestratorTokenUsage?)null,
                         UserOverride = (OrchestratorIntervention?)null,
                         TestingUndoSequence = (long?)null,
                         commandId = group.latest.fact.CommandId,
@@ -138,7 +144,7 @@ public static class RunnerEndpoints
                 var workspacePath = watcherActivity?.WorkspaceWatchPath();
                 var workspaceEntries = string.IsNullOrWhiteSpace(workspacePath)
                     ? []
-                    : log.Read(workspacePath).Select(entry => new
+                    : log.ReadLatest(workspacePath, FeedLimit).Select(entry => new
                     {
                         project = (string?)null,
                         watchPath = (string?)null,
@@ -160,7 +166,7 @@ public static class RunnerEndpoints
 
                 var entries = perProject.Concat(workspaceEntries).Concat(receiptEntries)
                     .OrderByDescending(entry => entry.Ts)
-                    .Take(500)
+                    .Take(FeedLimit)
                     .ToList();
 
                 var allowed = scanner.GetWatchPaths()
@@ -339,7 +345,7 @@ public static class RunnerEndpoints
         // continuable state, routes the new direction through the existing
         // Continue path so the override actually takes effect on the agent.
         runnerGroup.MapPost("/{projectName}/orchestrator-log/override",
-            async (string projectName, OrchestratorOverrideRequest req, TaskScannerService scanner, OrchestratorLog log, TaskRunnerService runner, AgentStudio.Pipeline.BatchIsolationGuard isolation, CancellationToken ct) =>
+            async (string projectName, OrchestratorOverrideRequest req, TaskScannerService scanner, OrchestratorLog log, TaskRunnerService runner, AgentStudio.Gates.BatchIsolationGuard isolation, CancellationToken ct) =>
             {
                 if (string.IsNullOrWhiteSpace(req?.NewDirection))
                     return Results.BadRequest(new { error = "newDirection is required" });
@@ -351,7 +357,7 @@ public static class RunnerEndpoints
                 if (!string.IsNullOrWhiteSpace(req.JobId)
                     && scanner.FindJob(req.JobId, watchEntry.Path) is { } steered
                     && isolation.Find(steered) is { } isolating)
-                    return Results.Json(AgentStudio.Pipeline.BatchIsolationGuardPolicy.Body(isolating),
+                    return Results.Json(AgentStudio.Gates.BatchIsolationGuardPolicy.Body(isolating),
                         statusCode: StatusCodes.Status409Conflict);
 
                 // Always record the intervention in the feed, regardless of

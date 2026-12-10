@@ -42,7 +42,7 @@ public sealed class PrivateRepositoryReviewClaimTests : IDisposable
     public PrivateRepositoryReviewClaimTests()
     {
         // Claims are persisted and reread, but this fixture never simulates a power loss.
-        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+        AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         _watchPath = Path.Combine(_workspace, "projects", ProjectName);
         foreach (var state in TaskStates.All)
             Directory.CreateDirectory(Path.Combine(_watchPath, state));
@@ -138,7 +138,7 @@ public sealed class PrivateRepositoryReviewClaimTests : IDisposable
         Assert.Equal("empty", claim.Status);
         Assert.Equal(Contract.ReviewClaimEmptyReasons.UnclaimablePlanRequirements, claim.Reason);
         Assert.Equal([WebsiteKey], claim.MissingCapabilities);
-        Assert.Contains("RUNNER_REVIEW_GIT_CREDENTIALS_FILE", claim.Message!, StringComparison.Ordinal);
+        Assert.Contains("GitHub App coverage", claim.Message!, StringComparison.Ordinal);
         // Refused, not consumed: the attempt stays pending for a credentialed host.
         Assert.Single(authority.ListPendingReviewAttempts());
     }
@@ -159,7 +159,7 @@ public sealed class PrivateRepositoryReviewClaimTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         Assert.Equal(
             Contract.ReviewRepositoryAccessPolicy.PrivateVisibility,
-            factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+            factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
                 .Get(ProjectName).RepositoryVisibility);
     }
 
@@ -248,7 +248,7 @@ public sealed class PrivateRepositoryReviewClaimTests : IDisposable
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         await RegisterAsync(http, Registration(credentialsFile: null));
-        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
             .SetRepositoryVisibility(ProjectName, Contract.ReviewRepositoryAccessPolicy.PrivateVisibility);
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         var website = CreatePendingReviewAttempt(authority, "WEB-28", new string('2', 40), plan: null);
@@ -495,7 +495,7 @@ public sealed class PrivateRepositoryReviewClaimTests : IDisposable
         await broker.RefreshRepositoryVisibilityAsync(default, force: true);
         Assert.Equal(githubPrivate, broker.ReportedPrivate(Website));
         var task = V1ReviewPlaneEndpoints.FindTask(factory.Services.GetRequiredService<TaskScannerService>(), "WEB-30")!;
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
 
         var plan = factory.Services.GetRequiredService<RemoteReviewPlanBuilder>().Build(
             task, repositoryPath: null, settings.Get(ProjectName), "refs/heads/main");
@@ -504,7 +504,7 @@ public sealed class PrivateRepositoryReviewClaimTests : IDisposable
         var facts = V1ReviewPlaneEndpoints.ClaimRepositoryFacts(["WEB-30"],
             factory.Services.GetRequiredService<TaskScannerService>(),
             factory.Services.GetRequiredService<AgentStudio.Registry.ProjectRegistry>(), settings,
-            factory.Services.GetRequiredService<AgentStudio.Projects.ProjectRepositoryVisibility>());
+            factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectRepositoryVisibility>());
         Assert.Equal(privateRepository, facts["WEB-30"].ProjectPrivate);
     }
 
@@ -548,7 +548,7 @@ public sealed class PrivateRepositoryReviewClaimTests : IDisposable
     {
         var projects = factory.Services.GetRequiredService<AgentStudio.Registry.ProjectRegistry>();
         projects.AddUrl(projects.FindByIdOrDisplayName(ProjectName)!.Id, "Repository", Website);
-        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
             .SetRepositoryVisibility(ProjectName, visibility);
         return factory.Services.GetRequiredService<Contract.GitHubApp.GitHubAppBroker>();
     }

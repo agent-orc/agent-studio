@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Collections.Concurrent;
 using System.Threading.Channels;
-using AgentStudio.Areas;
+using AgentStudio.Tags;
 using AgentStudio.Prompts;
 using AgentStudio.Projects;
 using AgentStudio.Runner;

@@ -1,9 +1,10 @@
 using System.Text.Json;
+using AgentStudio.Runner;
 
 namespace AgentStudio.Tasks;
 
 /// <summary>
-/// Starts the brief check when a card enters Ready (AGT-4727). The lane writers
+/// Starts the brief check on eligible entries into Ready. The lane writers
 /// call it under the lane lock, so the pending record is on the card before any
 /// claimer can see the card in Ready.
 ///
@@ -14,9 +15,23 @@ namespace AgentStudio.Tasks;
 /// project.</para>
 /// </summary>
 public sealed class BriefCheckEntry(IConfiguration configuration, ProjectSettingsService settings,
-    ILogger<BriefCheckEntry> logger, TimeProvider? clock = null)
+    ILogger<BriefCheckEntry> logger, TimelineLog timeline, AttemptAuthorityService? attemptAuthority = null,
+    TimeProvider? clock = null)
 {
     public const string EnabledKey = "BriefCheck:Enabled";
+    internal const string IneligibleActorDetail = "brief-check-recheck-ineligible-actor";
+
+    private static readonly HashSet<string> ExcludedCauses = new(StringComparer.Ordinal)
+    {
+        LaneChangeCauses.IntegrationRecovery,
+        LaneChangeCauses.QualityLoop,
+        LaneChangeCauses.GateFailure,
+        LaneChangeCauses.ClaimEnvironmentRetry,
+        LaneChangeCauses.RunnerRequeue,
+        LaneChangeCauses.LeaseRecovery,
+        LaneChangeCauses.ReviewInfrastructure,
+        LaneChangeCauses.AcceptanceIntegrationFailed,
+    };
 
     /// <summary>
     /// The value of <see cref="EnabledKey"/> when the configuration does not
@@ -44,50 +59,71 @@ public sealed class BriefCheckEntry(IConfiguration configuration, ProjectSetting
     /// <summary>The record of a card created directly in Ready, or null when no check applies.</summary>
     public JsonElement? ForCreate(string project, string? creationSource, string? summary, string? brief) =>
         Applies(project, creationSource)
-            ? BriefCheckGate.ToJson(new BriefCheckRecord
-            {
-                Status = BriefCheckStatuses.Pending,
-                Hash = BriefCheckGate.Hash(summary, brief),
-                UpdatedAt = _clock.GetUtcNow().UtcDateTime,
-            })
+            ? Pending(BriefCheckGate.Hash(summary, brief))
             : null;
 
     /// <summary>
-    /// Records the entry of a card into Ready. Writes a pending record unless
-    /// the same summary and brief already have a verdict. A failure leaves the
-    /// card claimable: the check never stops a card.
+    /// Records a first check or a recheck of an edited brief promoted by a person
+    /// or operator. Returns a lane-change detail when the actor prevents a
+    /// recheck and leaves old findings open. Recovery and review rounds bypass entry.
     /// </summary>
-    public void OnReadyEntry(string folderPath, string project)
+    public string? OnReadyEntry(string folderPath, TaskInfo source, string? actor, string? transitionCause)
     {
         try
         {
+            transitionCause = transitionCause?.Trim();
+            if (transitionCause is not null && ExcludedCauses.Contains(transitionCause)) return null;
+            if (!Applies(source.ProjectName, source.CreationSource)) return null;
             using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(folderPath, "task.json")));
             var raw = document.RootElement;
-            if (!Applies(project, ReadString(raw, "creationSource"))) return;
             var record = BriefCheckGate.Read(raw);
-            if (record?.Status == BriefCheckStatuses.Skipped) return;
+            if (record?.Status == BriefCheckStatuses.Skipped) return null;
+
+            var hasVerdict = record?.Status is BriefCheckStatuses.Pass or BriefCheckStatuses.Findings
+                or BriefCheckStatuses.Unavailable or BriefCheckStatuses.Released;
+            if (hasVerdict && source.State is not (TaskStates.Backlog or TaskStates.Preparation)) return null;
+            if (!hasVerdict && HasBeenClaimed(source, folderPath)) return null;
+
             var hash = BriefCheckGate.Hash(ReadString(raw, "summary"), ReadBrief(folderPath));
-            if (Next(record, hash, _clock.GetUtcNow().UtcDateTime) is { } next)
-                TaskJsonFile.UpdateField(folderPath, BriefCheckGate.Field, BriefCheckGate.ToJson(next), logger);
+            if (record?.Hash == hash) return null;
+            if (hasVerdict && !IsOperatorPromotion(actor, transitionCause))
+                return record?.Status == BriefCheckStatuses.Findings ? IneligibleActorDetail : null;
+
+            TaskJsonFile.UpdateField(folderPath, BriefCheckGate.Field, Pending(hash), logger);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
             logger.LogWarning(ex, "brief-check entry could not be recorded for {Folder}; the card stays claimable", folderPath);
         }
+        return null;
     }
 
-    /// <summary>
-    /// The record after an entry into Ready. The same hash with a pass, an
-    /// unavailable check or a release needs no new call. The same hash with
-    /// findings holds the card again so the routing returns it to Preparation.
-    /// </summary>
-    internal static BriefCheckRecord? Next(BriefCheckRecord? record, string hash, DateTime nowUtc)
+    private static bool IsOperatorPromotion(string? actor, string? transitionCause) =>
+        TimelineActors.IsHuman(actor) || TimelineActors.IsOperatorAgent(actor)
+        || (transitionCause == LaneChangeCauses.Promoted && TimelineActors.IsServiceAccount(actor));
+
+    private JsonElement Pending(string hash) => BriefCheckGate.ToJson(new BriefCheckRecord
     {
-        if (record is null || record.Hash != hash)
-            return new BriefCheckRecord { Status = BriefCheckStatuses.Pending, Hash = hash, UpdatedAt = nowUtc };
-        return record.Status is BriefCheckStatuses.Pass or BriefCheckStatuses.Unavailable or BriefCheckStatuses.Released
-            ? null
-            : record with { UpdatedAt = nowUtc };
+        Status = BriefCheckStatuses.Pending,
+        Hash = hash,
+        UpdatedAt = _clock.GetUtcNow().UtcDateTime,
+    });
+
+    private bool HasBeenClaimed(TaskInfo source, string folderPath)
+    {
+        // The authority snapshot includes compacted attempts and can be read under the lane lock.
+        var known = attemptAuthority?.ReadBoardAuthoritySnapshot().KnownTaskKeys;
+        if (known is not null && (known.Contains(source.TaskKey) || known.Contains(source.Id)
+            || (source.Key is { } key && known.Contains(key)))) return true;
+
+        // Older cards and local pickups can have execution evidence outside attempt authority.
+        return source.State == TaskStates.Progress || source.LastUsage is not null
+            || !string.IsNullOrWhiteSpace(source.SessionName) || source.SessionChain.Count > 0
+            || source.Provenance?.Transitions.Any(entry => entry.Lane == TaskStates.Progress) == true
+            || timeline.ReadAll(folderPath).Any(entry => entry.Kind == TimelineEventKinds.AgentRunStarted
+                || (entry.Kind == TimelineEventKinds.LaneChanged
+                    && (entry.Details?.GetValueOrDefault("to") == TaskStates.Progress
+                        || entry.Details?.GetValueOrDefault("from") == TaskStates.Progress)));
     }
 
     internal static string ReadBrief(string folderPath)

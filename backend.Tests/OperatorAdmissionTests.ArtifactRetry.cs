@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using AgentStudio.Operator;
 using AgentStudio.OrchestrationDecisions;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Security;
 using Xunit;
 

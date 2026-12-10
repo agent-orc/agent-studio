@@ -6,6 +6,26 @@ using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
+/// <summary>
+/// AGT-4234: how much of the coding host a post-merge suite may start beside.
+/// The suite runs on the coding host only while at most this share of its
+/// coding slots is in use; above it the run waits, also when its window is due,
+/// and says so in its waiting reason. Gate capacity (AGT-4075) stays the way a
+/// due run avoids waiting on a busy coding host.
+/// </summary>
+public static class PostMergeCodingShare
+{
+    public const double MaximumBusyShare = 0.5;
+
+    /// <summary>The waiting reason, or null when the post-merge run may start.</summary>
+    public static string? Refusal(int activeSlots, int maxSlots)
+    {
+        if (maxSlots <= 0 || activeSlots <= maxSlots * MaximumBusyShare) return null;
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"coding slots {activeSlots}/{maxSlots} in use, above the post-merge share of {MaximumBusyShare * 100:0}%");
+    }
+}
+
 /// <summary>Pulls project-scoped custody before observing or running an after-merge window.</summary>
 public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string stateDirectory,
     Func<int> maxSlots, IReadOnlyList<string> stateDirectories, TimeProvider clock,
@@ -32,7 +52,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         };
         http.DefaultRequestHeaders.TryAddWithoutValidation("X-Principal-Consumer-Id", options.RunnerId);
         http.DefaultRequestHeaders.TryAddWithoutValidation("X-Client-Id", clientId);
-        if (string.IsNullOrWhiteSpace(options.AuthTokenFile) && !string.IsNullOrWhiteSpace(options.AuthToken))
+        if (options.HostCertificateFile is null && string.IsNullOrWhiteSpace(options.AuthTokenFile) && !string.IsNullOrWhiteSpace(options.AuthToken))
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", options.AuthToken);
         return http;
     }
@@ -203,7 +223,8 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             {
                 try
                 {
-                    using var releaseTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    using var releaseTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    releaseTimeout.CancelAfter(TimeSpan.FromSeconds(10));
                     using var released = await http.PostAsync(StateUrl(project.ProjectId) + "/grant?release=true", null, releaseTimeout.Token);
                     released.EnsureSuccessStatusCode();
                 }
@@ -354,7 +375,8 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         try
         {
             var probe = await ProcessRunner.RunAsync("git",
-                ["ls-remote", "--exit-code", "--refs", "--", project.RepositoryUrl, "refs/heads/" + project.Branch],
+                ["ls-remote", "--exit-code", "--refs", "--",
+                    RepositoryCredentialRouting.RepositoryUrl(project.RepositoryUrl), "refs/heads/" + project.Branch],
                 environment: GitEnvironment, ct: timeout.Token);
             var tip = probe.StdOut.Split('\t', 2)[0];
             if (probe.Success && tip.Length == 40 && tip.All(Uri.IsHexDigit))

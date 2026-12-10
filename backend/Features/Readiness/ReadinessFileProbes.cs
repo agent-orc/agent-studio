@@ -117,7 +117,7 @@ public static class ReadinessFileProbes
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(error, "ReadinessFileProbes: ref locks unreadable");
+            AgentStudio.Shared.SilentCatch.Note(error, "ReadinessFileProbes: ref locks unreadable");
         }
         return candidates.Where(File.Exists)
             .Select(file => new GitLockFact(file, now - new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero)))

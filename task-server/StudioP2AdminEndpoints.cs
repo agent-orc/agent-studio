@@ -77,7 +77,7 @@ public static class StudioP2AdminEndpoints
             => await TaskServerEndpoints.InvokeAsync(async () =>
             {
                 var operation = await store.CreateStudioOperationAsync(
-                    StudioOperationKinds.TitleGenerate, null, null, request, null, null, null, ct);
+                    StudioOperationKinds.TitleGenerate, null, null, request with { Prompt = null }, null, null, null, ct);
                 return new StudioOperationAcceptedResponse(
                     operation.OperationId, operation.Kind, operation.Status, operation.CreatedAt);
             }, StatusCodes.Status202Accepted));

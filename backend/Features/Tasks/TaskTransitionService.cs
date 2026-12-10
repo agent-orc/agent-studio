@@ -46,8 +46,8 @@ public sealed class TaskTransitionService
     private readonly ReviewAttemptTaskLifecycleService? _reviewAttemptLifecycle;
     private readonly ResultVersionStore? _resultVersions;
     private readonly BranchReclaimTriggerService? _branchReclaim;
-    private readonly AgentStudio.Pipeline.BatchGateStore? _batchGateStore;
-    private readonly AgentStudio.Pipeline.FailureInterventionService? _failureInterventions;
+    private readonly AgentStudio.Gates.BatchGateStore? _batchGateStore;
+    private readonly AgentStudio.Gates.FailureInterventionService? _failureInterventions;
     private readonly IServiceProvider? _services;
     private readonly TimeProvider _time;
     private readonly bool _guardedDelivery;
@@ -97,8 +97,8 @@ public sealed class TaskTransitionService
         BranchReclaimTriggerService? branchReclaim = null,
         TimeProvider? timeProvider = null,
         IConfiguration? configuration = null,
-        AgentStudio.Pipeline.BatchGateStore? batchGateStore = null,
-        AgentStudio.Pipeline.FailureInterventionService? failureInterventions = null,
+        AgentStudio.Gates.BatchGateStore? batchGateStore = null,
+        AgentStudio.Gates.FailureInterventionService? failureInterventions = null,
         IServiceProvider? services = null)
     {
         _scanner = scanner;
@@ -773,6 +773,11 @@ public sealed class TaskTransitionService
                 RecordConceptSightReviewCompletion(info, watchPath);
             }
 
+            if ((fromState == TaskStates.HumanReview || queuedAcceptance) && targetState == TaskStates.Completed
+                && info.Dossier is not null)
+                _services?.GetService<AgentStudio.Docs.Dossier.DocumentDecisionAcceptance>()
+                    ?.Record(info, cause, _time.GetUtcNow().UtcDateTime);
+
             if (fromState == TaskStates.HumanReview && targetState == TaskStates.Completed)
             {
                 var accepted = _scanner.FindJob(jobId, watchPath);
@@ -911,7 +916,7 @@ public sealed class TaskTransitionService
                     AgentStudio.Pipeline.PipelineCatalogue.MergeIntoDevelopStepId,
                     StringComparison.Ordinal));
             return step is not null
-                && AgentStudio.Pipeline.AcceptedIntegrationFailurePolicy.Classify(
+                && AgentStudio.Integration.AcceptedIntegrationFailurePolicy.Classify(
                     step.Status,
                     step.Verdict,
                     step.Reason,
@@ -994,14 +999,14 @@ public sealed class TaskTransitionService
                         $"Completed run {run.AttemptId} has an immutable result envelope, so requeue is forbidden, but review recovery failed: {review.Status} {review.Message}");
                 }
 
-                var existing = AgentStudio.Pipeline.ReviewSubjectStore.Read(info.FolderPath);
+                var existing = AgentStudio.Review.ReviewSubjectStore.Read(info.FolderPath);
                 if (existing is null
                     || !string.Equals(existing.ResultSha, run.ResultSha, StringComparison.OrdinalIgnoreCase)
                     || !string.Equals(existing.ImmutableResultRef, envelope.ImmutableRemoteRef, StringComparison.Ordinal))
                 {
-                    AgentStudio.Pipeline.ReviewSubjectStore.Write(
+                    AgentStudio.Review.ReviewSubjectStore.Write(
                         info.FolderPath,
-                        new AgentStudio.Pipeline.ReviewSubjectRecord
+                        new AgentStudio.Review.ReviewSubjectRecord
                         {
                             TaskKey = taskKey,
                             RunAttemptId = run.AttemptId,
@@ -1832,7 +1837,7 @@ public sealed class TaskTransitionService
         // the lost RunAttempt, so the content gaps would only be symptoms.
         // Name the cause instead.
         if (acceptanceLineage is
-            { Admission: AcceptanceLineageAdmission.Refuse, Check: AgentStudio.Pipeline.ReviewSubjectAttemptCheck.NoCurrentRunAttempt })
+            { Admission: AcceptanceLineageAdmission.Refuse, Check: AgentStudio.Review.ReviewSubjectAttemptCheck.NoCurrentRunAttempt })
             return Refuse(CompletionAdmissionStages.Lineage,
                 new MoveJobOutcome(MoveJobStatus.IntegrationFailed, acceptanceLineage.Message, info.FolderPath));
         if (targetState == TaskStates.Completed && fromState != TaskStates.Completed)
@@ -1960,7 +1965,7 @@ public sealed class TaskTransitionService
             && completionIntegrationStatus?.Verification is { State: IntegrationVerificationStates.Verified } gate)
         {
             var gateStep = string.Equals(completionIntegrationStatus.IntegrationBranch, "main", StringComparison.OrdinalIgnoreCase)
-                ? "pre-main-test-gate" : AgentStudio.Pipeline.IntegrationGateJournal.PreDevelopBuildGateStep;
+                ? "pre-main-test-gate" : AgentStudio.Integration.IntegrationGateJournal.PreDevelopBuildGateStep;
             var gateName = gate.Evidence == IntegrationVerificationEvidence.PublishedGate
                 ? gate.Reason
                 : gate.Evidence is IntegrationVerificationEvidence.MergeGate
@@ -2020,7 +2025,7 @@ public sealed class TaskTransitionService
     {
         var reviewSubject = TaskIntegrationStatusService.CurrentReviewSubject(reviewed);
         if (reviewSubject is null || _attemptAuthority is null) return null;
-        var check = AgentStudio.Pipeline.ReviewSubjectStore.CheckCurrentAttempt(
+        var check = AgentStudio.Review.ReviewSubjectStore.CheckCurrentAttempt(
             reviewed.FolderPath,
             reviewSubject,
             _attemptAuthority,
@@ -2067,7 +2072,7 @@ public sealed class TaskTransitionService
                 return null;
             return new MoveJobOutcome(
                 MoveJobStatus.IntegrationFailed,
-                AgentStudio.Pipeline.VerifyDefinitionPolicy.DescribesMissingDefinition(verification?.Reason)
+                AgentStudio.Gates.VerifyDefinitionPolicy.DescribesMissingDefinition(verification?.Reason)
                     ? "Acceptance needs verification, but `.agent-studio/project.yml` is missing a usable `commands.build` or `commands.test` setting; ask a project Admin or Owner to configure it and rerun verification."
                     : DescribeVerificationRefusal(verification),
                 reviewed.FolderPath);
@@ -2093,15 +2098,15 @@ public sealed class TaskTransitionService
         string? cause, string? batchWithdrawalId)
     {
         if (_batchGateStore is null
-            || !AgentStudio.Pipeline.ActiveBatchMemberGuardPolicy.IsOperatorCause(cause)
-            || !AgentStudio.Pipeline.ActiveBatchMemberGuardPolicy.LeavesAutoReview(info.State, targetState))
+            || !AgentStudio.Gates.ActiveBatchMemberGuardPolicy.IsOperatorCause(cause)
+            || !AgentStudio.Gates.ActiveBatchMemberGuardPolicy.LeavesAutoReview(info.State, targetState))
             return null;
-        var membership = new AgentStudio.Pipeline.ActiveBatchMemberGuard(_batchGateStore).Find(info, targetState);
+        var membership = new AgentStudio.Gates.ActiveBatchMemberGuard(_batchGateStore).Find(info, targetState);
         if (membership is null
             || string.Equals(membership.BatchId, batchWithdrawalId, StringComparison.Ordinal))
             return null;
         return new MoveJobOutcome(MoveJobStatus.ActiveBatchMember,
-            AgentStudio.Pipeline.ActiveBatchMemberGuardPolicy.Message(membership), info.FolderPath)
+            AgentStudio.Gates.ActiveBatchMemberGuardPolicy.Message(membership), info.FolderPath)
         {
             ActiveBatch = membership,
         };
@@ -2111,8 +2116,8 @@ public sealed class TaskTransitionService
         out bool recordedContainment, bool repairContainedFallback, bool preview = false)
     {
         recordedContainment = false;
-        AgentStudio.Pipeline.BatchGateOwnership? ownership;
-        try { ownership = AgentStudio.Pipeline.BatchGateOwnershipStore.Read(task.FolderPath); }
+        AgentStudio.Gates.BatchGateOwnership? ownership;
+        try { ownership = AgentStudio.Gates.BatchGateOwnershipStore.Read(task.FolderPath); }
         catch { return "batch-gate-evidence-missing"; }
         if (ownership is null) return null;
         if (_attemptAuthority is null || _batchGateStore is null)
@@ -2124,19 +2129,19 @@ public sealed class TaskTransitionService
             .FirstOrDefault(value => !_attemptAuthority.GetTaskProjection(value!).LegacyTask)
             ?? task.Key ?? task.Id;
         var projection = _attemptAuthority.GetTaskProjection(authorityKey);
-        var failure = AgentStudio.Pipeline.BatchGateOwnershipStore.ReleaseFailure(
+        var failure = AgentStudio.Gates.BatchGateOwnershipStore.ReleaseFailure(
             ownership, projection, _batchGateStore, task.FolderPath);
         if (failure is null)
         {
             if (!preview && ownership.ContainedInSha is not null
-                && AgentStudio.Pipeline.BatchGateOwnershipStore.IsCurrentGeneration(ownership, projection))
+                && AgentStudio.Gates.BatchGateOwnershipStore.IsCurrentGeneration(ownership, projection))
                 recordedContainment = RecordContainmentMapping(task, ownership);
             return null;
         }
         // Batch publication recovery owns Auto Review release. Repairing its
         // marker here can move a card before the published batch is recovered.
         if (!repairContainedFallback) return failure;
-        if (!AgentStudio.Pipeline.BatchGateOwnershipStore.IsCurrentGeneration(
+        if (!AgentStudio.Gates.BatchGateOwnershipStore.IsCurrentGeneration(
                 ownership, projection)) return failure;
         try
         {
@@ -2147,12 +2152,12 @@ public sealed class TaskTransitionService
                 return failure;
             // The review and marker can both change while the network fetch runs.
             projection = _attemptAuthority.GetTaskProjection(authorityKey);
-            if (!AgentStudio.Pipeline.BatchGateOwnershipStore.IsCurrentGeneration(
+            if (!AgentStudio.Gates.BatchGateOwnershipStore.IsCurrentGeneration(
                     ownership, projection)) return failure;
-            var contained = AgentStudio.Pipeline.BatchGateOwnershipStore.TryRecordContainment(
+            var contained = AgentStudio.Gates.BatchGateOwnershipStore.TryRecordContainment(
                 task.FolderPath, ownership, tip, _time);
             if (contained is null) return failure;
-            var release = AgentStudio.Pipeline.BatchGateOwnershipStore.ReleaseFailure(
+            var release = AgentStudio.Gates.BatchGateOwnershipStore.ReleaseFailure(
                 contained, projection, _batchGateStore, task.FolderPath);
             if (release is null) recordedContainment = RecordContainmentMapping(task, contained);
             return release;
@@ -2173,9 +2178,9 @@ public sealed class TaskTransitionService
     /// record was added.
     /// </summary>
     private bool RecordContainmentMapping(TaskInfo task,
-        AgentStudio.Pipeline.BatchGateOwnership contained)
+        AgentStudio.Gates.BatchGateOwnership contained)
     {
-        var mapping = AgentStudio.Pipeline.BatchGateOwnershipStore.ContainmentMapping(
+        var mapping = AgentStudio.Gates.BatchGateOwnershipStore.ContainmentMapping(
             contained, _time.GetUtcNow());
         if (task.IntegrationRecords.Any(record =>
                 string.Equals(record.Id, mapping.Id, StringComparison.OrdinalIgnoreCase)))
@@ -2292,7 +2297,7 @@ public sealed class TaskTransitionService
         try
         {
             var status = _integrationStatus?.BuildLookup([card]).GetValueOrDefault(card.TaskKey);
-            var subject = AgentStudio.Pipeline.ReviewSubjectStore.Read(card.FolderPath);
+            var subject = AgentStudio.Review.ReviewSubjectStore.Read(card.FolderPath);
             var path = Path.Combine(card.WatchPath, ".audit", "archive-overrides.jsonl");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var row = new
@@ -2464,7 +2469,7 @@ public sealed class TaskTransitionService
         AcceptanceLineageDecision lineage,
         TaskIntegrationStatus? integration)
     {
-        var subject = AgentStudio.Pipeline.ReviewSubjectStore.Read(accepted.FolderPath);
+        var subject = AgentStudio.Review.ReviewSubjectStore.Read(accepted.FolderPath);
         var commits = (accepted.Commits ?? [])
             .Where(TaskCommitSupersession.IsEffectiveDelivery)
             .Select(commit => commit.Sha)
@@ -2530,8 +2535,8 @@ public sealed class TaskTransitionService
             .Select(commit => commit.Sha)
             .ToList();
         if (verifiedTree is null && commits.Any(commit => !_git.IsDeliveryPublished(root, commit, published!))) return null;
-        var external = AgentStudio.Pipeline.ExternalPublishedVerificationStore.Read(accepted.WatchPath)
-            .FirstOrDefault(item => AgentStudio.Pipeline.IntegrationVerificationProjection.SameBranch(item.IntegrationBranch, branch)
+        var external = AgentStudio.Integration.ExternalPublishedVerificationStore.Read(accepted.WatchPath)
+            .FirstOrDefault(item => AgentStudio.Integration.IntegrationVerificationProjection.SameBranch(item.IntegrationBranch, branch)
                 && _git.IsAncestor(root, item.CandidateSha, published!)
                 && _git.IsDeliveryPublished(root, delivery!, item.CandidateSha));
         var record = new TaskIntegrationRecord
@@ -2670,7 +2675,7 @@ public sealed class TaskTransitionService
         });
         // Promotion is its own action and records the promotion step itself.
         // Only an acceptance with no promoted slice marks the step skipped.
-        if (!AgentStudio.Pipeline.ConceptPromotionService.HasPromotedSlices(folder, _logger))
+        if (!AgentStudio.Concept.ConceptPromotionService.HasPromotedSlices(folder, _logger))
         {
             _pipelineLog?.RecordStep(folder, new PipelineStepExecution
             {
@@ -2693,7 +2698,7 @@ public sealed class TaskTransitionService
         {
             try
             {
-                _services?.GetService<AgentStudio.Pipeline.ConceptPromotionService>()
+                _services?.GetService<AgentStudio.Concept.ConceptPromotionService>()
                     ?.MarkDossierAccepted(moved ?? original, plan);
             }
             catch (Exception ex)
@@ -2881,7 +2886,7 @@ public sealed class TaskTransitionService
                 {
                     JobId = item.JobId,
                     Status = "refused",
-                    Message = $"{AgentStudio.Pipeline.ActiveBatchMemberGuardPolicy.Code}: {outcome.Message}",
+                    Message = $"{AgentStudio.Gates.ActiveBatchMemberGuardPolicy.Code}: {outcome.Message}",
                 },
             _ =>
                 new BatchMoveItemResult { JobId = item.JobId, Status = "failed", Message = outcome.Message }

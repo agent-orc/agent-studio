@@ -223,8 +223,10 @@ their original charge, including across a ceiling reduction.
 #### Runner clean-context lifecycle lookup
 
 `POST /api/v1/runners/{runnerId}/clean-context/terminal` is a read-only
-lookup on the standalone Task Server. It requires a Runner principal with
-`runs:write` bound to the route's exact runner ID.
+lookup on both Studio's backend and the standalone Task Server. It requires a
+runner credential bound to the exact runner ID in the route. Studio requires
+the existing `runner.claim` scope. The standalone Task Server requires
+`runs:write`.
 
 Send a JSON array of up to 512 SHA-256 task-key hashes as strings, using
 lowercase hex. Hash the UTF-8 task key after trimming whitespace, using the
@@ -234,16 +236,20 @@ case-sensitively.
 
 HTTP 200 returns a JSON array of distinct matching hashes in unspecified order.
 A match requires a completed or archived card and a recorded run for that runner.
-An empty array is valid in either direction. An omitted hash gives no lifecycle
+Studio reads the card's current lane and its run history, including archived
+cards and compacted attempts, within the runner's enrolled projects. An empty
+array is valid in either direction. An omitted hash gives no lifecycle
 information and does not authorize immediate terminal cleanup. The response
 contains hashes only.
 
 A well-formed array that exceeds the limit or contains an invalid hash returns
 HTTP 400 with `clean-context-hashes-invalid`. Missing or invalid credentials
-return HTTP 401. Insufficient scope returns HTTP 403 with `insufficient-scope`.
-A principal that is not a Runner, or whose bound runner ID differs from the
-route ID, receives HTTP 403 with `runner-identity-mismatch` when the scope check
-passes.
+return HTTP 401. In the networked Studio backend, insufficient scope returns
+HTTP 403 with `runner-scope-denied`, and an enrolled runner calling another
+runner's route receives HTTP 403 with `runner-identity-denied`. The standalone
+Task Server returns HTTP 403 with `insufficient-scope` for insufficient scope
+and `runner-identity-mismatch` when an authorized principal fails the runner
+identity check.
 
 #### Provider-refusal fleet rollup
 
@@ -311,6 +317,9 @@ proxied management surfaces are not interchangeable for link health.
   in `backend/Host/EndpointMapping.cs`, plus the SignalR hub `/hubs/jobs`.
 
 Neither of these has a `/api/v1` equivalent, and `studio-bff` forwards neither.
+
+Remote coding releases, legacy completions, and work permit offers and
+acceptances follow the [repository preparation and host hold contract](../../system/domains/runner.md#coding-repository-preparation-and-host-holds).
 
 ## Git model
 

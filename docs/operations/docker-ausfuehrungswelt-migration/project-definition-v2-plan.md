@@ -20,7 +20,7 @@ definition; [section 3](index.html#s3) now shows the actual v1 shape.
 | [Project execution schema](../../app/schemas/project-execution.schema.json) | Version 1, closed top-level and command fields |
 | [Shared reader, validator, DTOs and executor](../../../contracts/TaskServer.Contracts/ProjectPreparation.cs) | Restricted YAML syntax, version checks, preparation and manifest production |
 | [Preparation evidence schema](../../app/schemas/preparation-manifest.schema.json) | Source revision/digest, tools, lockfiles, caches, duration and failure evidence |
-| [Build-test gate](../../../backend/Features/Pipeline/BuildTestGateRunner.cs) and [runner workspace](../../../runner/GitWorkspace.cs) | Preparation in verification and coding worktrees |
+| [Build-test gate](../../../backend/Features/Gates/BuildTestGateRunner.cs) and [runner workspace](../../../runner/GitWorkspace.cs) | Preparation in verification and coding worktrees |
 | [Setup runbook](../setup/preparation-isolation-orchestrator.md) and [ADR archive, ADR-0073](../../system/architecture/decisions/adr-archive.md) | Delivered M1 and its boundaries with later isolation/orchestrator work |
 | [Quality pipeline](../../system/domains/pipeline.md) and [analysis policy schema](../../app/schemas/quality-analysis-policy.schema.json) | AGT analysis activation and ownership of Quality Studio rules |
 
@@ -48,7 +48,7 @@ commands use Bash. No YAML-to-start-rule adapter currently connects these paths.
 
 A present but invalid definition is not harmless: the preparation executor
 reports `definition:invalid`, blocking preparation and the gate.
-[`VerifyCommandPlanner`](../../../backend/Features/Pipeline/VerifyCommandPlanner.cs)
+[`VerifyCommandPlanner`](../../../backend/Features/Gates/VerifyCommandPlanner.cs)
 can fall back to profile/discovery when it has no valid definition, but that is
 not a general fallback for the preparation path. New v2 keys must never be
 inserted under `schemaVersion: 1`.

@@ -231,8 +231,18 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
                 var blocks = new List<CapacityBlock>();
                 if (adopted is null && configured is not null)
                     blocks.Add(new("admission", "Current capacity adoption is not reported"));
-                if (host.Telemetry.ClaimLoadGate is { State: "closed" } gate)
-                    blocks.Add(new("admission", $"Host load gate is closed ({gate.LoadPerCore:0.##} per core, threshold {gate.Threshold:0.##})"));
+                if (host.Telemetry.ClaimHold is { } hold && hold.IsFresh(now))
+                    blocks.Add(new("admission", $"{hold.Code}: {hold.Reason}"));
+                else if (host.Telemetry.ClaimLoadGate is { State: "closed" } gate)
+                    blocks.Add(new("admission", gate.Reason switch
+                    {
+                        // AGT-4234: memory closes claims next to load.
+                        ClaimGateReasons.MemoryAvailable when gate is { MemoryAvailableBytes: { } free, MinimumMemoryAvailableBytes: { } floor }
+                            => $"Host memory gate is closed ({free / 1073741824d:0.#} GiB available, below {floor / 1073741824d:0.#} GiB)",
+                        ClaimGateReasons.MemoryPressure when gate.MemoryPressureAvg10 is { } pressure
+                            => $"Host memory gate is closed (memory pressure {pressure:0.#}%, limit {gate.MaximumMemoryPressureAvg10:0.#}%)",
+                        _ => $"Host load gate is closed ({gate.LoadPerCore:0.##} per core, threshold {gate.Threshold:0.##})",
+                    }));
                 return new CapacityHost(host.RunnerId, host.Name, host.HostId, Math.Max(0, slots), used,
                     host.Capabilities.Where(capability => capability.IsFresh).Select(capability => capability.Key).ToHashSet(StringComparer.Ordinal), host.InstanceId)
                 {

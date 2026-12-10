@@ -2,7 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.HostedData;
 
 public sealed record HostedVolumeKey(string Project, string Environment, string Volume);
 public sealed record HostedVolumeBackup(string Id, HostedVolumeKey Volume, DateTimeOffset CreatedAt, string Sha256, long Bytes);

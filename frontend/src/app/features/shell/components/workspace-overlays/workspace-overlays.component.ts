@@ -118,7 +118,7 @@ export class WorkspaceOverlaysComponent {
   readonly openProjectSettings = output<string>();
   /** Task the shell should open in its detail panel (bubbled up from the
    *  remote-hosts panel). */
-  readonly openJobDetail = output<{ jobId: string; watchPath: string }>();
+  readonly openJobDetail = output<{ jobId: string; watchPath: string; projectId?: string }>();
 
 
   private readonly modalStack = inject(ModalStackService);

@@ -145,13 +145,32 @@ public sealed class RoutePermissionInventoryTests : IDisposable
         using var factory = Factory(profile, taskServer);
         var undeclared = new List<string>();
         var unknown = new List<string>();
+        var capture = Environment.GetEnvironmentVariable("ROUTE_PERMISSION_INVENTORY_DIR");
+        var inventory = new SortedDictionary<string, string?>(StringComparer.Ordinal);
         foreach (var endpoint in Routes(factory.Services))
         foreach (var method in RoutePermissionCatalog.Methods(endpoint))
         {
             var required = RoutePermissionCatalog.Resolve(endpoint, method);
             var route = $"{method} {endpoint.RoutePattern.RawText}";
+            if (!string.IsNullOrWhiteSpace(capture)) inventory[route] = required?.Permission;
             if (required is null) undeclared.Add(route);
             else if (!IamPermissions.IsKnown(required.Permission)) unknown.Add($"{route} -> {required.Permission}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(capture))
+        {
+            Directory.CreateDirectory(capture);
+            var topology = taskServer is null ? "monolith" : "proxy";
+            File.WriteAllText(Path.Combine(capture, $"{profile}-{topology}.json"),
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    sensor = "route-permission-inventory",
+                    profile,
+                    topology,
+                    status = undeclared.Count == 0 && unknown.Count == 0 ? "pass" : "fail",
+                    findings = undeclared.Concat(unknown).Distinct().Order(StringComparer.Ordinal),
+                    routes = inventory,
+                }));
         }
 
         Assert.True(undeclared.Count == 0,
@@ -258,6 +277,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("GET", "/api/cli/types", IamPermissions.WorkspaceRead)]
     [InlineData("GET", "/api/cli/usage", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/cli/quota", IamPermissions.WorkspaceRead)]
+    [InlineData("GET", "/api/model-selection", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/model-selection/effective", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/cli/{cliType}/models", IamPermissions.WorkspaceRead)]
     [InlineData("GET", "/api/cli/maintenance-model", IamPermissions.WorkspaceRead)]

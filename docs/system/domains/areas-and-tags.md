@@ -22,11 +22,11 @@ changes it only after an operator approves the exact proposal.
 
 | Concern | Owner |
 |---|---|
-| Product-default areas, facet lists, id grammar, stability rules | `backend/Features/Areas/AreaTaxonomy.cs` (pure) |
-| Glossary page format (render and parse) | `backend/Features/Areas/AreaGlossaryDocument.cs` (pure) |
-| Area / tag filter semantics | `backend/Features/Areas/TagFilter.cs` (pure) |
-| Per-project areas registry and the closed tag list | `backend/Features/Areas/AreaRegistryService.cs` |
-| Glossary page read and write | `backend/Features/Areas/AreaGlossaryService.cs` |
+| Product-default areas, facet lists, id grammar, stability rules | `backend/Features/Tags/AreaTaxonomy.cs` (pure) |
+| Glossary page format (render and parse) | `backend/Features/Tags/AreaGlossaryDocument.cs` (pure) |
+| Area / tag filter semantics | `backend/Features/Tags/TagFilter.cs` (pure) |
+| Per-project areas registry and the closed tag list | `backend/Features/Tags/AreaRegistryService.cs` |
+| Glossary page read and write | `backend/Features/Tags/AreaGlossaryService.cs` |
 | Workspace tag registry (`tags.json`) | `backend/Features/Tags/TagRegistryService.cs` |
 | Dossier `tags[]` write boundary | `backend/Features/Docs/WorkbenchTagService.cs` |
 | Periodic usage review and durable per-project reports | `backend/Features/Tags/Maintenance/TagMaintenanceService.cs` |
@@ -91,6 +91,11 @@ alternatives. Writes go through the managed repository mutation, so the file
 write and its path-scoped commit share one gate. `docs/areas` is registered as
 a producer write-target in `backend/Features/Docs/WikiProducerTargets.cs`, so
 the write path lives in one place and the wiki-path guard covers it.
+
+The same folder holds the area's Guide, `docs/areas/<area-id>/guide.md`
+(Owner decision E18, AGT-4789): what the product does today in the area,
+written by hand and owned by the area persona named in
+`docs/app/wiki-page-rules.json`. See [area guides](../../areas/README.md).
 
 ## Where tags live
 

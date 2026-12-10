@@ -7,6 +7,8 @@ using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Xunit;
 
+using VersionedArtifactIngestRequest = AgentStudio.TaskServer.Contracts.ArtifactIngestRequest;
+
 namespace AgentRunner.Tests;
 
 public sealed class DurableHandoffRecoveryTests : IDisposable
@@ -15,6 +17,10 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         Path.GetTempPath(),
         "runner-recovery-tests",
         Guid.NewGuid().ToString("N"));
+
+    // AGT-4829: bounds every runner call of one test, so a wait that never
+    // ends fails that test with its stack instead of hanging the test host.
+    private readonly CancellationTokenSource _deadline = new(TimeSpan.FromSeconds(60));
 
     [Fact]
     public async Task Prelaunch_infrastructure_release_is_not_replayed_after_restart()
@@ -27,7 +33,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost") };
         using var client = new TaskServerClient(http, "runner-a", usesDurableTaskServer: true);
 
-        await new DurableHandoffRecovery(Options(), client, _ => { }).RecoverAllAsync(default);
+        await new DurableHandoffRecovery(Options(), client, _ => { }).RecoverAllAsync(_deadline.Token);
 
         Assert.Equal(0, handler.RenewalCalls);
         Assert.Equal("abandoned-prelaunch", outbox.Snapshot.FinalHandoffState);
@@ -78,7 +84,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         var options = Options();
 
         await new DurableHandoffRecovery(options, client, _ => { })
-            .RecoverAllAsync(default);
+            .RecoverAllAsync(_deadline.Token);
 
         var reopened = DurableRunOutbox.Open(
             Path.Combine(_root, "outbox"),
@@ -139,7 +145,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             usesDurableTaskServer: true);
 
         await new DurableHandoffRecovery(Options(), client, _ => { })
-            .RecoverAllAsync(default);
+            .RecoverAllAsync(_deadline.Token);
 
         var recovered = DurableRunOutbox.Open(
             Path.Combine(_root, "outbox"),
@@ -188,7 +194,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             usesDurableTaskServer: true);
 
         await new DurableHandoffRecovery(Options(), client, _ => { })
-            .RecoverAllAsync(default);
+            .RecoverAllAsync(_deadline.Token);
 
         var unchanged = DurableRunOutbox.Open(
             Path.Combine(_root, "outbox"),
@@ -229,7 +235,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             usesDurableTaskServer: true);
 
         await new DurableHandoffRecovery(Options(), client, _ => { })
-            .RecoverAllAsync(default);
+            .RecoverAllAsync(_deadline.Token);
 
         var unchanged = DurableRunOutbox.Open(
             Path.Combine(_root, "outbox"),
@@ -264,7 +270,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             "main",
             sourceRunAttemptId: authority.RunId,
             fencingToken: authority.Fence);
-        await workspace.PrepareAsync(default);
+        await workspace.PrepareAsync(_deadline.Token);
         var baseSha = workspace.BaseSha!;
         await File.WriteAllTextAsync(
             Path.Combine(workspace.RepoPath, "result.txt"),
@@ -321,9 +327,9 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             usesDurableTaskServer: true);
         var recovery = new DurableHandoffRecovery(options, client, _ => { });
 
-        await recovery.RecoverAllAsync(default);
+        await recovery.RecoverAllAsync(_deadline.Token);
         var renewalsDuringRecovery = handler.RenewalCalls;
-        await recovery.RecoverAllAsync(default);
+        await recovery.RecoverAllAsync(_deadline.Token);
 
         var envelope = Assert.IsType<ImmutableResultEnvelope>(handler.LastEnvelope);
         Assert.Equal(authority.RunId, envelope.SourceRunAttemptId);
@@ -368,7 +374,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         var authority = new RunOutboxAuthority("run-refusal", "TASK-15", "runner-a", "old-host:44", "lease-f", 15);
         var workspace = new GitWorkspace(options, authority.TaskKey, _ => { }, "repo-15", origin, "main",
             sourceRunAttemptId: authority.RunId, fencingToken: authority.Fence);
-        await workspace.PrepareAsync(default);
+        await workspace.PrepareAsync(_deadline.Token);
         await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "result.txt"), "finished work");
         var outboxDir = Path.Combine(_root, "outbox");
         var outbox = DurableRunOutbox.Open(outboxDir, authority);
@@ -402,7 +408,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             }),
         };
 
-        await recovery.RecoverAllAsync(default);
+        await recovery.RecoverAllAsync(_deadline.Token);
         var first = DurableRunOutbox.Open(outboxDir, authority);
         if (unavailableRefChecks is null)
         {
@@ -415,12 +421,12 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             Directory.Move(offlineOrigin, origin);
             if (!alwaysRefuse)
                 File.Delete(hook);
-            await recovery.RecoverAllAsync(default);
+            await recovery.RecoverAllAsync(_deadline.Token);
             first = DurableRunOutbox.Open(outboxDir, authority);
         }
         var completion = Assert.Single(first.Items, item => item.Kind == "completion");
-        await recovery.RecoverAllAsync(default);
-        await recovery.RecoverAllAsync(default);
+        await recovery.RecoverAllAsync(_deadline.Token);
+        await recovery.RecoverAllAsync(_deadline.Token);
 
         var settled = DurableRunOutbox.Open(outboxDir, authority);
         Assert.Equal("completed", settled.Snapshot.FinalHandoffState);
@@ -498,7 +504,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             http, "runner-a", usesDurableTaskServer: true);
         var recovery = new DurableHandoffRecovery(Options(), client, _ => { });
 
-        await recovery.RecoverAllAsync(default);
+        await recovery.RecoverAllAsync(_deadline.Token);
         var partial = DurableRunOutbox.Open(Path.Combine(_root, "outbox"), authority);
         Assert.Equal("artifact-replay", partial.Snapshot.FinalHandoffState);
         Assert.NotNull(partial.PendingArtifactReport);
@@ -506,7 +512,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         Assert.Equal(1, handler.StoredArtifactCount);
         Assert.Equal(1, handler.PartialReportCalls);
 
-        await recovery.RecoverAllAsync(default);
+        await recovery.RecoverAllAsync(_deadline.Token);
         var completed = DurableRunOutbox.Open(Path.Combine(_root, "outbox"), authority);
         Assert.Equal("completed", completed.Snapshot.FinalHandoffState);
         Assert.Null(completed.PendingArtifactReport);
@@ -525,7 +531,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         Assert.Equal(ArtifactTransferOutcomes.TransferFailed, Assert.Single(reported.Issues).Outcome);
         Assert.Equal(1, reported.Issues[0].Attempts);
 
-        await recovery.RecoverAllAsync(default);
+        await recovery.RecoverAllAsync(_deadline.Token);
         Assert.Equal(2, handler.ArtifactCalls);
     }
 
@@ -575,7 +581,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             http, "runner-a", usesDurableTaskServer: true);
         var recovery = new DurableHandoffRecovery(Options(), client, _ => { });
 
-        await recovery.RecoverAllAsync(default);
+        await recovery.RecoverAllAsync(_deadline.Token);
 
         var partial = DurableRunOutbox.Open(Path.Combine(_root, "outbox"), authority);
         Assert.Equal("artifact-replay", partial.Snapshot.FinalHandoffState);
@@ -586,7 +592,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         Assert.Equal(1, handler.StoredArtifactCount);
         Assert.Equal(1, handler.CompletionCalls);
 
-        await recovery.RecoverAllAsync(default);
+        await recovery.RecoverAllAsync(_deadline.Token);
 
         var completed = DurableRunOutbox.Open(Path.Combine(_root, "outbox"), authority);
         Assert.Equal("completed", completed.Snapshot.FinalHandoffState);
@@ -651,7 +657,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             http, "runner-a", usesDurableTaskServer: true);
         var recovery = new DurableHandoffRecovery(Options(), client, _ => { });
 
-        await recovery.RecoverAllAsync(default);
+        await recovery.RecoverAllAsync(_deadline.Token);
 
         var completed = DurableRunOutbox.Open(Path.Combine(_root, "outbox"), authority);
         Assert.Equal("completed", completed.Snapshot.FinalHandoffState);
@@ -663,7 +669,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         Assert.Equal(0, handler.PartialReportCalls);
         Assert.Equal(1, handler.StoredArtifactCount);
 
-        await recovery.RecoverAllAsync(default);
+        await recovery.RecoverAllAsync(_deadline.Token);
         Assert.Equal(1, handler.RenewalCalls);
         Assert.Equal(1, handler.CompletionCalls);
     }
@@ -704,9 +710,9 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         client.RestoreHostWorkAuthority(acceptance);
         await client.ReportHostAsync(new HostReportRequest(
             HostOrchestratorContract.Current, options.Hostname, client.RunnerInstanceId, 1, now,
-            new HostCapacityDto(1, 1, 0, 0, 1), [], [], [], []), default);
+            new HostCapacityDto(1, 1, 0, 0, 1), [], [], [], []), _deadline.Token);
 
-        await new DurableHandoffRecovery(options, client, _ => { }).RecoverAllAsync(default);
+        await new DurableHandoffRecovery(options, client, _ => { }).RecoverAllAsync(_deadline.Token);
 
         var recovered = DurableRunOutbox.Open(Path.Combine(_root, "outbox"), authority);
         Assert.Equal("completed", recovered.Snapshot.FinalHandoffState);
@@ -734,9 +740,11 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         const string repositoryId = "repository-container";
         var workspace = new GitWorkspace(options, taskKey, _ => { }, repositoryId, origin, "main",
             sourceRunAttemptId: runId, fencingToken: 9);
-        await workspace.PrepareAsync(default);
+        await workspace.PrepareAsync(_deadline.Token);
+        // Like a v1 coding claim: no separate epoch, so the fence is the container
+        // authority epoch that every lease renewal must echo.
         var lease = new RunLeaseInfoDto(taskKey, options.RunnerId, options.RunnerName, options.Hostname, 0,
-            options.BackendName, "lease-container", 9, DateTime.UnixEpoch, DateTime.MaxValue, runId, 17);
+            options.BackendName, "lease-container", 9, DateTime.UnixEpoch, DateTime.MaxValue, runId);
         var state = new RunnerStateStore(options.StateDir);
         var slot = state.Save(state.Create(taskKey, lease, workspace.RepoPath, runId,
             "new-host:1", repositoryId, origin, "main") with { BaseSha = workspace.BaseSha });
@@ -750,9 +758,9 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(work, "results", "status.md"), "Container evidence");
         await File.WriteAllTextAsync(Path.Combine(work, "worker", "result.json"),
             JsonSerializer.Serialize(new DetachedJobResult(0, "[[TASK_DONE]]", "", false, DateTime.UnixEpoch), WebJson));
-        await WorkContainerResultStaging.StageAsync(work, "coding", workspace.BaseSha!, default);
+        await WorkContainerResultStaging.StageAsync(work, "coding", workspace.BaseSha!, _deadline.Token);
         var spool = WorkContainerResultSpool.For(slot);
-        await using (await spool.LockAsync(default))
+        await using (await spool.LockAsync(_deadline.Token))
         {
             var input = new WorkContainerResultSpool.Intent(WorkResultOwner.From(slot),
                 workspace.BaseSha!, "image", workspace.ContainerSourceLineage(), RepositoryIdentityContract.FromUrl(origin)!,
@@ -766,7 +774,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         using var client = new TaskServerClient(http, options.RunnerId, usesDurableTaskServer: true, options: options);
         client.RestoreRunAuthority(taskKey, runId, slot.LeaseInstanceId, lease);
         var runner = new RemoteTaskRunner(options, client, _ => { }, state);
-        await runner.ReattachAsync(slot, default);
+        await runner.ReattachAsync(slot, _deadline.Token);
         Assert.True(spool.IsExported);
         var envelope = Assert.IsType<ImmutableResultEnvelope>(handler.LastEnvelope);
         Assert.Equal(workspace.BaseSha, envelope.BaseSha);
@@ -775,10 +783,10 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         Assert.Equal(1, handler.StoredArtifactCount);
 
         var recovery = new DurableHandoffRecovery(options, client, _ => { });
-        await recovery.RecoverAllAsync(default, state.LoadAll());
+        await recovery.RecoverAllAsync(_deadline.Token, state.LoadAll());
         await new CodingFinalizationReconciler(options, client, state, _ => { })
-            .DriveAsync([], new RunnerProcessInventoryTracker(), default);
-        await recovery.RecoverAllAsync(default, state.LoadAll());
+            .DriveAsync([], new RunnerProcessInventoryTracker(), _deadline.Token);
+        await recovery.RecoverAllAsync(_deadline.Token, state.LoadAll());
         Assert.Equal(1, handler.CompletedRuns);
         Assert.Equal(1, handler.StoredArtifactCount);
         Assert.True(spool.IsAcknowledged);
@@ -793,13 +801,15 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         var options = Options(origin);
         const string taskKey = "TASK-CONTAINER";
         const string runId = "run-container";
+        // Like a v1 coding claim: no separate epoch, so the fence is the container
+        // authority epoch that every lease renewal must echo.
         var lease = new RunLeaseInfoDto(taskKey, options.RunnerId, options.RunnerName, options.Hostname, 0,
-            options.BackendName, "lease-container", 9, DateTime.UnixEpoch, DateTime.MaxValue, runId, 17);
+            options.BackendName, "lease-container", 9, DateTime.UnixEpoch, DateTime.MaxValue, runId);
         var state = new RunnerStateStore(options.StateDir);
         var slot = state.Save(state.Create(taskKey, lease, Path.Combine(_root, "missing-worktree"), runId,
             "new-host:1", "repository-container", origin, "main") with { BaseSha = new string('a', 40) });
         var spool = WorkContainerResultSpool.For(slot);
-        await using (await spool.LockAsync(default))
+        await using (await spool.LockAsync(_deadline.Token))
         {
             var input = new WorkContainerResultSpool.Intent(WorkResultOwner.From(slot),
                 slot.BaseSha!, "image", null, "example", 10001, new(2, 1L << 30, 32), null);
@@ -812,7 +822,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         client.RestoreRunAuthority(taskKey, runId, slot.LeaseInstanceId, lease);
         var runner = new RemoteTaskRunner(options, client, _ => { }, state);
 
-        Assert.Equal(3, await runner.ReattachAsync(slot, default));
+        Assert.Equal(3, await runner.ReattachAsync(slot, _deadline.Token));
         var release = Assert.Single(handler.Releases);
         Assert.Equal(lease.LeaseId, release.LeaseId);
         Assert.Equal(lease.FencingToken, release.Fence);
@@ -887,6 +897,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         // The root holds a git clone; its read-only objects make a plain recursive
         // delete throw on Windows and fail the test from teardown.
         ResilientDirectory.TryDelete(_root);
+        _deadline.Dispose();
     }
 
     private async Task<string> SeedOriginAsync()
@@ -950,7 +961,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         public int StoredArtifactCount => _storedArtifactKeys.Count;
         public int PartialReportCalls { get; private set; }
         public EventIngestRequest? LastPartialReport { get; private set; }
-        public AgentStudio.TaskServer.Contracts.ArtifactIngestRequest? LastArtifact { get; private set; }
+        public VersionedArtifactIngestRequest? LastArtifact { get; private set; }
         public int EventCalls { get; private set; }
         public List<ResultPushReceipt> ResultPushEvents { get; } = [];
         public int ResultPushEventsAfterCompletion { get; private set; }
@@ -1072,7 +1083,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
                 if (CompletionCalls > 0) ArtifactCallsAfterCompletion++;
                 var body = await request.Content!.ReadAsStringAsync(cancellationToken);
                 var artifact = JsonSerializer.Deserialize<
-                    AgentStudio.TaskServer.Contracts.ArtifactIngestRequest>(
+                    VersionedArtifactIngestRequest>(
                     body,
                     WebJson)!;
                 LastArtifact = artifact;

@@ -23,7 +23,7 @@ public interface IOperatorGateEvidence
 /// </summary>
 public sealed class PostMergeGateEvidence(
     AgentStudio.Registry.ProjectRegistry registry,
-    AgentStudio.Pipeline.PostMergeRunStore postMerge,
+    AgentStudio.Integration.PostMergeRunStore postMerge,
     AgentStudio.Deploy.DeployService deploy) : IOperatorGateEvidence
 {
     public bool HasFullGateEvidence(string project, string commit)
@@ -147,7 +147,7 @@ public static class OperatorRequestClassifier
         }
         catch (JsonException exception)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "OperatorRequestClassifier: request body is not JSON");
+            AgentStudio.Shared.SilentCatch.Note(exception, "OperatorRequestClassifier: request body is not JSON");
             return fields;
         }
         finally

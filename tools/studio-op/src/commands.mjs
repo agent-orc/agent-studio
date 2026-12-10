@@ -1,5 +1,6 @@
 import { submitBatch } from './batches.mjs';
 import fs from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { evaluateAcceptance } from './accept-policy.mjs';
 import { positiveInteger, required, usage } from './args.mjs';
 import { credentialStatus, describeToken, inspectCredential, isTokenShaped } from './credential.mjs';
@@ -94,9 +95,10 @@ function cardPath(card, rest = '') {
  * renews the card's attention lease and sends the revision it returned, so a
  * stale write is refused with 412 and an Owner action always wins.
  */
-export async function cardWrite(ctx, card, project, method, rest, body) {
+export async function cardWrite(ctx, card, project, method, rest, body, beforeWrite) {
   const query = { project };
   const attention = await ctx.client.request('POST', cardPath(card, '/attention'), { query });
+  await beforeWrite?.();
   return ctx.client.request(method, cardPath(card, rest), { query, body, headers: { 'If-Match': attention.revision } });
 }
 
@@ -108,14 +110,14 @@ const WARMING_DELAY_MS = 500;
  * `task-index-warming` without the card; that answer is never judged, the
  * read is repeated for a bounded time instead.
  */
-export async function readCard(ctx, card, project) {
+export async function readCard(ctx, card, project, { signal } = {}) {
   for (let attempt = 0; ; attempt++) {
-    const answer = await ctx.client.send('GET', cardPath(card), { query: { project } });
+    const answer = await ctx.client.send('GET', cardPath(card), { query: { project }, signal });
     if (answer.status === 202 && answer.body?.reason === 'task-index-warming') {
       if (attempt >= WARMING_RETRIES)
         throw new OperationError('task-index-warming', `Studio is still indexing cards; ${card} could not be read yet.`,
           { exitCode: EXIT.CONFLICT });
-      await new Promise(resolve => setTimeout(resolve, WARMING_DELAY_MS));
+      await delay(WARMING_DELAY_MS, undefined, { signal });
       continue;
     }
     // The detail route wraps the card as `info` beside its prompt and history.
@@ -442,11 +444,13 @@ export const COMMANDS = {
   },
 
   capacity: {
-    summary: 'Quota per CLI, active fallbacks, cards waiting on quota and routing pins.',
+    summary: 'Claim holds, quota per CLI, active fallbacks, cards waiting on quota and routing pins.',
     spec: {},
     async run(ctx) {
       const capacity = await ctx.client.request('GET', '/api/operator/capacity');
       return { data: capacity, text: lines(
+        (capacity.pressure?.hosts ?? []).filter(host => host.claimHold).map(({ executorId, claimHold }) =>
+          `claim hold ${executorId} ${claimHold.code} since ${claimHold.since ?? claimHold.observedAt}: ${claimHold.reason}`),
         (capacity.quota ?? []).map(item =>
           `quota ${item.cliType}: ${item.exhausted ? 'EXHAUSTED' : 'available'}${item.fresh ? '' : ' (cached, not fresh)'}`),
         (capacity.activeFallbacks ?? []).map(item =>

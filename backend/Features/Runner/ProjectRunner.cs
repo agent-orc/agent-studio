@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using AgentStudio.ExecutionPreparation;
+using AgentStudio.Projects;
 using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -112,18 +112,18 @@ public class ProjectRunner
     // of a permanent "- -". Optional so test fixtures that build the runner
     // directly keep working; production DI always supplies an instance.
     private readonly AgentStudio.Pipeline.PipelineExecutionLog? _pipelineLog;
-    private readonly AgentStudio.Pipeline.ModelQualificationService? _modelQualification;
+    private readonly AgentStudio.ModelRouting.ModelQualificationService? _modelQualification;
     // AGT-2716: optional so existing test fixtures keep working; production DI
     // always supplies an instance. Null => the auto-migration check at run
     // admission is skipped (no catalog available), same as _modelQualification.
-    private readonly AgentStudio.Pipeline.ModelMigrationCatalogRegistry? _modelMigrationCatalog;
-    private readonly AgentStudio.Pipeline.IntegrationPushQueue? _integrationPushQueue;
+    private readonly AgentStudio.ModelRouting.ModelMigrationCatalogRegistry? _modelMigrationCatalog;
+    private readonly AgentStudio.Integration.IntegrationPushQueue? _integrationPushQueue;
     private readonly PromptEnrichmentService? _promptEnrichment;
     private readonly DossierMaintenanceService? _dossierMaintenance;
     private readonly IVisualQaService? _visualQa;
     private readonly FailureInterventionService? _failureInterventions;
     private readonly IReadOnlyList<ProjectUrlRecord> _projectUrls;
-    private readonly AgentStudio.Registry.IProjectUrlPortInspector? _projectUrlPortInspector;
+    private readonly AgentStudio.ProjectPreview.IProjectUrlPortInspector? _projectUrlPortInspector;
     private readonly RemoteDispatchRejectionStore? _dispatchRejections;
     private readonly CliRouter _router;
     private readonly SummaryGenerationService _summaryService;
@@ -484,18 +484,18 @@ public class ProjectRunner
         AgentStudio.Registry.OrchestratorDefaultsProvider? orchestratorDefaults = null,
         CliQuotaFallbackService? quotaFallback = null,
         ILoadThrottleGate? loadThrottle = null,
-        AgentStudio.Pipeline.ModelQualificationService? modelQualification = null,
-        AgentStudio.Pipeline.IntegrationPushQueue? integrationPushQueue = null,
+        AgentStudio.ModelRouting.ModelQualificationService? modelQualification = null,
+        AgentStudio.Integration.IntegrationPushQueue? integrationPushQueue = null,
         CliQuotaWaitPolicyService? quotaWaitPolicy = null,
         PromptEnrichmentService? promptEnrichment = null,
         DossierMaintenanceService? dossierMaintenance = null,
         IVisualQaService? visualQa = null,
         ProviderLimitRegistry? providerLimits = null,
         QuotaAdmissionService? quotaAdmission = null,
-        AgentStudio.Pipeline.ModelMigrationCatalogRegistry? modelMigrationCatalog = null,
+        AgentStudio.ModelRouting.ModelMigrationCatalogRegistry? modelMigrationCatalog = null,
         FailureInterventionService? failureInterventions = null,
         IReadOnlyList<ProjectUrlRecord>? projectUrls = null,
-        AgentStudio.Registry.IProjectUrlPortInspector? projectUrlPortInspector = null,
+        AgentStudio.ProjectPreview.IProjectUrlPortInspector? projectUrlPortInspector = null,
         RemoteDispatchRejectionStore? dispatchRejections = null,
         LocalRunClaimAdapter? localRunClaims = null,
         ILocalCodingAdmissionPolicy? localCodingAdmission = null,
@@ -4844,11 +4844,11 @@ public class ProjectRunner
 
         // Recent orchestrator activity, last 10 entries newest-first.
         var activity = new System.Text.StringBuilder();
-        var entries = _orchestratorLog.Read(Entry.Path);
+        var entries = _orchestratorLog.ReadLatest(Entry.Path, 10);
         if (entries.Count > 0)
         {
             activity.AppendLf("Recent orchestrator activity (newest first, latest 10):");
-            foreach (var e in entries.AsEnumerable().Reverse().Take(10))
+            foreach (var e in entries.AsEnumerable().Reverse())
                 activity.AppendLf($"- [{e.Kind}/{e.Topic}] {e.Summary}");
             activity.AppendLf();
         }
@@ -5403,7 +5403,7 @@ public class ProjectRunner
             || CodexRoutingPolicy.IsSupersededSolPreference(info.Model)) return info;
 
         var autoApplyEnabled = _orchestratorDefaults?.WorkspaceForProject(ProjectName).AutoApplyModelMigrations ?? true;
-        var migration = AgentStudio.Pipeline.ModelMigrationPolicy.DecideAutoMigration(
+        var migration = AgentStudio.ModelRouting.ModelMigrationPolicy.DecideAutoMigration(
             info.ModelExplicit, info.Model, autoApplyEnabled, _modelMigrationCatalog);
         if (migration == null) return info;
 
@@ -5525,7 +5525,7 @@ public class ProjectRunner
             _logger.LogWarning("integration-push enqueue skipped project={Project} job={JobId} reason=repository-root-unavailable", ProjectName, info.Id);
             return;
         }
-        var enqueued = _integrationPushQueue.Enqueue(new AgentStudio.Pipeline.IntegrationPushRequest(
+        var enqueued = _integrationPushQueue.Enqueue(new AgentStudio.Integration.IntegrationPushRequest(
             ProjectName, info.Id, info.FolderPath, repositoryRoot, branch));
         if (!enqueued)
             _logger.LogWarning("integration-push enqueue failed project={Project} job={JobId} branch={Branch}", ProjectName, info.Id, branch);

@@ -72,6 +72,9 @@ internal static class RemoteReviewReportEvidence
         if (coverage is not null) text.AppendLine($"suiteCoverage: {Yaml(coverage)}");
         if (!string.IsNullOrWhiteSpace(request.FailureClassification))
             text.AppendLine($"failureClassification: {Yaml(request.FailureClassification)}");
+        if (request.Outcome is Contract.ReviewOutcomeKinds.ReviewInfra or Contract.ReviewOutcomeKinds.DeliveryPredatesReviewPlan
+            && !string.IsNullOrWhiteSpace(request.Summary))
+            text.AppendLine($"summary: {Yaml(request.Summary.Trim())}");
         text.AppendLine($"expectedResultSha: {Yaml(request.Workspace.ExpectedResultSha)}");
         if (!string.IsNullOrWhiteSpace(request.Workspace.MergeBaseSha))
             text.AppendLine($"mergeBaseSha: {Yaml(request.Workspace.MergeBaseSha)}");

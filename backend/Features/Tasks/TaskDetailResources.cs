@@ -23,7 +23,7 @@ public static class TaskDetailResources
             HttpContext context, ProjectRegistry projects, TaskIndexCache index,
             ITaskCoreRuntime runtime, TaskScannerService scanner, TaskListGitProjectionCache snapshots,
             ProjectSettingsService projectSettings, AgentStudio.Dispatch.DispatchStore forecasts,
-            AgentStudio.Runner.AttemptAuthorityService attemptAuthority, CliRouter router, TaskRunnerService runners,
+            AgentStudio.Review.AttemptAuthorityService attemptAuthority, CliRouter router, TaskRunnerService runners,
             ITokenPricing pricing, TaskLiveStatusProjection liveStatus) =>
         {
             var lookup = Resolve(jobId, project, generation, context, projects, index);
@@ -343,7 +343,7 @@ public sealed record TaskOverviewResource(DecisionContent? Decision,
     AcceptanceAttemptGap? AcceptanceAttemptGap,
     TaskExecutionLocation? ExecutionLocation, PendingIntent? PendingIntent)
 {
-    public AgentStudio.Dispatch.TouchForecastV1? TouchForecast { get; init; }
+    public AgentStudio.Shared.TouchForecastV1? TouchForecast { get; init; }
     public string? WaitingReason { get; init; }
     public TransitiveWaitersStatus? TransitiveWaiters { get; init; }
     /// <summary>AGT-4727: the card's brief check, with its findings.</summary>

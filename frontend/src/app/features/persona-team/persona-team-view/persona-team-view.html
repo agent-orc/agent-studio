@@ -17,7 +17,9 @@
       @if (personaId() === 'magazine') {
         @if (selectedWorkspaces()[0]; as workspace) { <p>{{ workspace.displayName }}</p> }
       }
-      @if (current(); as person) { <p>{{ person.activation?.roleId ? roleLabel(person.activation!.roleId!) : roleLabel(person.aspect) }} · {{ person.id }}</p> }
+      @if (current(); as person) {
+        <p>{{ person.activation?.handle ?? person.id }}@if (personaPlace(person.activation); as place) { · {{ place }} }</p>
+      }
     </div>
     <div class="team-actions">
       @if (!personaId()) {
@@ -27,13 +29,16 @@
         @if (tab() !== 'charter') { <ng-container *ngTemplateOutlet="verification" /> }
         <button type="button" [appPendingButton]="busy() === 'Renew team grants'" [disabled]="!!busy()" (click)="action('renew-grants', 'Renew team grants')">Renew team grants</button>
         <button type="button" [appPendingButton]="busy() === 'Stop all personas'" [disabled]="!!busy()" (click)="stopAll()" data-testid="team-stop-all">Stop all personas</button>
-        <button type="button" class="team-primary" (click)="tab.set('charter')" data-testid="team-activate">Persona catalogue</button>
+        <button type="button" class="team-primary" (click)="tab.set('charter')" data-testid="team-activate">Agent roles</button>
       } @else if (current(); as person) {
         <button type="button" (click)="ask()" data-testid="persona-ask">Ask</button>
         @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired') { <button type="button" [disabled]="!!busy()" (click)="change(person, 'run-now')">Run now</button> }
         @if (person.activation?.state !== 'retired') {
           @if (person.activation?.state === 'paused') { <button type="button" [disabled]="!!busy()" (click)="change(person, 'resume')">Resume</button> }
-          @else { <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'pause')">Pause</button> }
+          @else if (person.activation?.state === 'inactive' && person.activation?.place?.kind === 'project' && person.activation?.roleId !== 'steering') {
+            <ng-container *ngTemplateOutlet="verification" />
+            <button type="button" [disabled]="!!busy()" (click)="change(person, 'activate')">Reactivate</button>
+          } @else { <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'pause')">Pause</button> }
           <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'deactivate')">Deactivate</button>
           <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'retire')">Retire</button>
         }
@@ -76,45 +81,19 @@
       <div><span>Workspace pool limit</span><strong data-testid="team-pool">{{ totals().pool | number }}</strong></div>
     </section>
     @if (tab() === 'charter') {
-      <section class="team-catalogue"><h2>Persona catalogue</h2><p>Activation requires Owner verification.</p><ng-container *ngTemplateOutlet="verification" />
-        @for (entry of entries(); track entry.id) {
-          @if (!entry.activation || entry.activation.state === 'inactive') {
-            <div class="team-row"><div><strong>{{ entry.title }}</strong><small>{{ roleLabel(entry.aspect) }} · {{ entry.descriptor.charter }}</small></div>
-              <div class="team-actions">
-                @if (entry.id === 'steering' && entry.source === 'catalogue') {
-                  <app-status-indicator tone="neutral" label="Inactive" />
-                  @if (installationOwner()) {
-                    <button type="button" [disabled]="!!busy()" (click)="previewSteering()">Preview Steering activation</button>
-                  }
-                } @else {
-                  @if (entry.source === 'catalogue') {
-                    <button type="button" (click)="researchPersona.set(entry)">Run as research card</button>
-                  }
-                  <button type="button" [disabled]="!!busy()" (click)="change(entry, 'activate')">Activate</button>
-                }
-              </div>
-            </div>
-            @if (entry.id === 'steering' && entry.source === 'catalogue' && currentSteeringPreview(); as preview) {
-              <app-steering-activation-preview [preview]="preview">
-                @if (preview.scope) {
-                  <div class="team-actions">
-                    <button type="button" class="team-primary" [disabled]="!!busy()" (click)="confirmSteering()">Confirm Steering activation</button>
-                  </div>
-                }
-              </app-steering-activation-preview>
-            }
-          }
-        }
-        <button type="button" (click)="tab.set('feed')">Close</button>
-      </section>
+      <app-agent-role-catalogue [roles]="agentRoles()" [entries]="entries()" [projects]="guardianProjects()"
+        [owner]="installationOwner()" [busy]="!!busy()" [verification]="verification" [preview]="currentSteeringPreview()"
+        (activated)="change($event, 'activate')" (researchRequested)="researchPersona.set($event)"
+        (projectCreated)="createProjectPersona($event)" (steeringPreviewed)="previewSteering()"
+        (steeringConfirmed)="confirmSteering()" (closed)="tab.set('feed')" />
     }
     @for (group of roleGroups(); track group.role) {
-      <section class="team-group"><h2>{{ roleLabel(group.role) }}</h2><div class="team-grid">
+      <section class="team-group" [attr.data-agent-role]="group.role"><h2>{{ group.title }}</h2><div class="team-grid">
         @for (card of group.cards; track card.entry.id) {
           <article class="team-card" [class.team-card--critical]="card.highest !== null && card.highest >= 90" [attr.data-testid]="'team-card-' + card.entry.id">
             <div class="team-card-heading"><button type="button" class="team-card-title" (click)="open(card.entry.id)">{{ card.entry.title }}</button>
               <app-status-indicator [tone]="card.entry.activation?.state === 'active' ? 'success' : card.entry.activation?.state === 'shadow' ? 'info' : 'neutral'" [label]="card.entry.activation?.state ?? 'inactive'" /></div>
-            <p class="team-role">{{ card.entry.id }} · Rank: Probation</p>
+            <p class="team-role">{{ card.entry.activation?.handle ?? card.entry.id }}@if (personaPlace(card.entry.activation); as place) { · {{ place }} }</p>
             <div class="team-meter-label"><span>Allowance</span><strong>{{ card.used | number }} / {{ card.allowance | number }}</strong></div>
             <div class="team-meter" role="meter" [attr.aria-valuenow]="card.used" [attr.aria-valuemax]="card.allowance" aria-valuemin="0" aria-label="Weekly allowance"><span [style.width.%]="percent(card.used, card.allowance)"></span></div>
             <dl><dt>Last report</dt><dd>{{ card.report ? (card.report.publishedAtUtc | date:'mediumDate') : 'None yet' }}</dd>
@@ -174,7 +153,7 @@
           <app-dispatch-review [workspaces]="selectedWorkspaces()" [persona]="person" />
         } @else {
         <section class="team-sheet" data-testid="persona-sheet">
-          <div class="team-sheet-heading"><div><h2>Character sheet</h2><p>Role: {{ person.activation?.roleId || person.id }} · Activation revision {{ person.activation?.activationRevision }}</p></div>
+          <div class="team-sheet-heading"><div><h2>Character sheet</h2><p>Agent role {{ person.activation?.roleId || person.id }} · Activation revision {{ person.activation?.activationRevision }}</p></div>
             @if (sheet(); as record) { <div><strong>{{ record.rank }}</strong><p>{{ record.eligibility }} · Experience {{ record.experience | number:'1.1-1' }}</p></div> }</div>
           @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && editedAttributes(); as attributes) {
             <div class="team-sheet-editor"><h3>Attributes</h3><p>Saving creates a new activation revision and requires Owner verification.</p>
@@ -231,10 +210,17 @@
         </section>
         }
       }
-      @case ('charter') { <section class="team-charter"><h2>Charter</h2><p>{{ person.descriptor.charter }}</p><p>Role: {{ person.activation?.roleId || person.id }} · Revision: {{ person.activation?.descriptorRevision || person.revision }}</p>
+      @case ('charter') { <section class="team-charter"><h2>Charter</h2><p>{{ person.descriptor.charter }}</p><p>Agent role {{ person.activation?.roleId || person.id }} · Revision {{ person.activation?.descriptorRevision || person.revision }}</p>
+        @if (installationOwner() && person.activation?.instanceId && person.activation?.state !== 'retired' && person.activation; as instance) {
+          <form class="team-actions" (submit)="$event.preventDefault(); renamePersona(instance, name.value, handle.value)">
+            <label>Display name <input #name [value]="instance.displayName ?? person.title" required maxlength="200" /></label>
+            <label>Handle <input #handle [value]="instance.handle ?? ''" required maxlength="64" /></label>
+            <button type="submit" [disabled]="!!busy()">Save identity</button>
+          </form>
+        }
         @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && person.adoptableRevision) { <ng-container *ngTemplateOutlet="verification" /><button type="button" [disabled]="!!busy()" (click)="change(person, 'adopt')">Adopt revision {{ person.adoptableRevision }}</button> }
         <h2>Revision history</h2><ul>@for (event of person.activation?.history ?? []; track $index) { <li>{{ event.at | date:'medium' }} · {{ event.action }} · {{ event.descriptorRevision }}</li> }</ul>
-        <app-persona-instructions [personaId]="person.id" /></section> }
+        <app-persona-instructions [personaId]="person.activation?.roleId ?? person.id" /></section> }
       @case ('history') { <div class="team-list">@for (event of person.activation?.history ?? []; track $index) { <div class="team-row"><span>{{ event.at | date:'medium' }}</span><strong>{{ event.action }}</strong><span>{{ event.state }}</span></div> } @empty { <p class="team-message">No history yet.</p> }</div> }
     }
   } @else if (!loading()) { <p class="team-message">Persona not found in this workspace.</p> }

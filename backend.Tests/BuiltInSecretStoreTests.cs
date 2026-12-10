@@ -1,3 +1,5 @@
+extern alias TaskServerAssembly;
+
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -24,6 +26,115 @@ public sealed class BuiltInSecretStoreTests : IDisposable
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Key_rotation_resumes_after_each_checkpoint(bool finish, bool useEnvironment)
+    {
+        for (var stopAt = 1; ; stopAt++)
+        {
+            var folder = Path.Combine(_root, stopAt.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var oldPath = Path.Combine(folder, "old.key");
+            var newPath = Path.Combine(folder, "new.key");
+            ConfiguredKeyEncryptionKeySource.CreateKeyFile(oldPath);
+            ConfiguredKeyEncryptionKeySource.CreateKeyFile(newPath);
+            var expected = ConfiguredKeyEncryptionKeySource.LoadFile(newPath).Id;
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = Path.Combine(folder, "workspace"),
+                ["Secrets:KeyFile"] = oldPath,
+            }).Build();
+            ConfiguredKeyEncryptionKeySource Source(string path)
+            {
+                configuration["Secrets:KeyFile"] = path;
+                return new(configuration, _ => useEnvironment ? File.ReadAllText(path) : null, _ => { });
+            }
+            var oldSource = Source(oldPath);
+            var original = new BuiltInSecretStore(configuration, oldSource);
+            var scope = SecretScope.Workspace;
+            await Append(original, scope, "MAIL", _value);
+            await Append(original, scope, "MAIL", _value + "-two");
+            await Append(original, scope, "QUEUE", _value);
+            var originalCipher = Sealed(original, scope, "MAIL", 2)["ciphertext"]!.GetValue<string>();
+            var securityRoot = SecretStorePaths.SecurityRoot(configuration);
+            var statePath = Path.Combine(securityRoot, "access-state.json");
+            var seed = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            await File.WriteAllTextAsync(statePath, JsonSerializer.Serialize(new
+            {
+                Users = new[] { new { Id = "user-a", Username = "user-a", DisplayName = "User A", Role = "owner",
+                    PasswordHash = Guid.NewGuid().ToString("N"), TotpSecret = seed } },
+            }));
+            var oldKey = oldSource.Load(false);
+            await File.WriteAllBytesAsync(statePath, AgentStudio.Security.AccessSecurityStore.RewrapTotpFile(statePath, oldKey, oldKey));
+
+            async Task CheckValues(BuiltInSecretStore store)
+            {
+                Assert.Equal(2, (await store.ListAsync(default)).Records.Count);
+                foreach (var (name, version, expectedValue) in new[]
+                         { ("MAIL", 1, _value), ("MAIL", 2, _value + "-two"), ("QUEUE", 1, _value) })
+                {
+                    var bytes = await store.ReadValueAsync(scope, name, version, default);
+                    Assert.True(CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expectedValue), bytes),
+                        $"{name}/{version} did not survive rotation.");
+                }
+            }
+
+            await CheckValues(original);
+            Assert.Throws<InvalidOperationException>(() => StudioRootKeyCommand.Prepare(configuration, oldPath, expected, source: oldSource));
+            var count = 0;
+            void Interrupt()
+            {
+                if (++count == stopAt) throw new OperationCanceledException();
+            }
+            if (!finish)
+            {
+                try { StudioRootKeyCommand.Prepare(configuration, newPath, expected, Interrupt, oldSource); }
+                catch (OperationCanceledException) { await CheckValues(original); }
+            }
+            StudioRootKeyCommand.Prepare(configuration, newPath, expected, source: oldSource);
+            await CheckValues(original);
+            Assert.Throws<InvalidOperationException>(() => StudioRootKeyCommand.Finish(configuration, expected, _clock.GetUtcNow(), source: oldSource));
+            var newSource = Source(newPath);
+            var staged = new BuiltInSecretStore(configuration, newSource);
+            await CheckValues(staged);
+            if (finish)
+            {
+                try { StudioRootKeyCommand.Finish(configuration, expected, _clock.GetUtcNow(), Interrupt, newSource); }
+                catch (OperationCanceledException) { await CheckValues(staged); }
+            }
+            StudioRootKeyCommand.Finish(configuration, expected, _clock.GetUtcNow(), source: newSource);
+            await CheckValues(staged);
+            AgentStudio.Security.AccessSecurityStore.VerifyTotpFile(await File.ReadAllBytesAsync(statePath), newSource.Load(false));
+            Assert.Equal(originalCipher, Sealed(staged, scope, "MAIL", 2)["ciphertext"]!.GetValue<string>());
+            Assert.Equal(_clock.GetUtcNow(), ConfiguredKeyEncryptionKeySource.Metadata(configuration).GenerationAt(expected));
+            await Assert.ThrowsAsync<SecretKeyUnavailableException>(() => original.ReadValueAsync(scope, "MAIL", 1, default));
+            if (count < stopAt) break;
+        }
+    }
+
+    [Fact]
+    public async Task Corrupt_staged_metadata_prevents_cutover_and_preserves_original_read()
+    {
+        var configuration = Configuration();
+        var store = new BuiltInSecretStore(configuration, new ConfiguredKeyEncryptionKeySource(configuration, _ => null, _ => { }));
+        await Append(store, SecretScope.Workspace, "MAIL", _value);
+        var replacement = Path.Combine(_root, "replacement.key");
+        ConfiguredKeyEncryptionKeySource.CreateKeyFile(replacement);
+        var expected = ConfiguredKeyEncryptionKeySource.LoadFile(replacement).Id;
+        StudioRootKeyCommand.Prepare(configuration, replacement, expected);
+        var stagedMetadata = Directory.GetFiles(SecretStorePaths.SecurityRoot(configuration), "metadata.json", SearchOption.AllDirectories)
+            .Single(path => path.Contains(".root-key-rotation-stage", StringComparison.Ordinal));
+        var contents = await File.ReadAllBytesAsync(stagedMetadata);
+        await File.WriteAllBytesAsync(stagedMetadata, []);
+        Assert.Throws<InvalidDataException>(() => StudioRootKeyCommand.Prepare(configuration, replacement, expected));
+        var read = await store.ReadValueAsync(SecretScope.Workspace, "MAIL", 1, default);
+        Assert.True(CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(_value), read));
+        await File.WriteAllBytesAsync(stagedMetadata, contents);
+        StudioRootKeyCommand.Prepare(configuration, replacement, expected);
     }
 
     [Fact]

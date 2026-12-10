@@ -39,7 +39,7 @@ export function card(key, overrides = {}) {
  * Starts the fake. `cards` maps a card key to { card, projection }. Returns
  * helpers to push decision events to open streams and to inspect requests.
  */
-export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null, hosts = null } = {}) {
+export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null, hosts = null, dossiers = null, roles = null } = {}) {
   const requests = [];
   const streams = new Set();
   const events = [];
@@ -81,6 +81,9 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     const path = url.pathname;
     const method = req.method;
     const cardMatch = path.match(/^\/api\/tasks\/([^/]+)(\/.*)?$/);
+    // AGT-4761: the Dossier routes of studio-op doc (test/dossier-fake.mjs).
+    if (dossiers?.handle(method, path, Object.fromEntries(url.searchParams), body, send)) return;
+    if (roles?.(method, path, body, req.headers['x-operator-approval'], send)) return;
     if (method === 'GET' && path === '/api/watch-paths')
       return send(200, [{ name: 'Demo App', path: '/demo/app' }]);
     if (path === '/api/test/unauthenticated') return send(401, { error: 'session-ended', message: 'The session ended. Run studio-op login.' });
@@ -278,7 +281,10 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         entry.warming -= 1;
         return send(202, { state: 'warming', reason: 'task-index-warming' });
       }
-      if (method === 'GET' && rest === '') return send(200, { info: entry.card, promptMarkdown: entry.brief ?? '' });
+      if (method === 'GET' && rest === '') {
+        Object.assign(entry.card, entry.detailReads?.shift());
+        return send(200, { info: entry.card, promptMarkdown: entry.brief ?? '' });
+      }
       if (method === 'GET' && rest === '/review-projection') return send(200, entry.projection ?? reviewProjection({ attempts: [] }));
       if (method === 'POST' && rest === '/attention')
         return send(200, { lease: { holder: 'service-account:demo' }, revision: `"r${revision}"` });

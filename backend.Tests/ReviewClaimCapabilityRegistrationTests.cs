@@ -3,7 +3,9 @@ extern alias Runner;
 using System.Net.Http.Json;
 using System.Text.Json;
 
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -269,7 +271,8 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 6, 30, 0, TimeSpan.Zero));
         SeedTask("AGT-7");
         SeedTask("AGT-8");
-        using var factory = BuildFactory(new CapturingLoggerProvider(), time);
+        var claimCompletion = new ClaimResponseCompletion();
+        using var factory = BuildFactory(new CapturingLoggerProvider(), time, claimCompletion);
         using var http = factory.CreateClient();
         var services = factory.Services;
         services.GetRequiredService<TaskScannerService>().ScanAllJobs();
@@ -335,6 +338,7 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
         const string restarted = "review-host:restart";
         await RegisterAsync(http, RunnerId, "review-host", restarted, hasTools: true);
         Assert.Equal("claimed", (await ClaimAsync(http, instance: restarted)).Status);
+        await claimCompletion.WaitAsync();
         watchdog.Refresh(time.GetUtcNow().UtcDateTime);
 
         var after = await http.GetFromJsonAsync<QueueEvidenceResponse>("/api/watcher/queue-evidence");
@@ -361,7 +365,8 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 6, 30, 0, TimeSpan.Zero));
         SeedTask("AGT-7");
-        using var factory = BuildFactory(new CapturingLoggerProvider(), time);
+        var claimCompletion = new ClaimResponseCompletion();
+        using var factory = BuildFactory(new CapturingLoggerProvider(), time, claimCompletion);
         using var http = factory.CreateClient();
         var services = factory.Services;
         services.GetRequiredService<TaskScannerService>().ScanAllJobs();
@@ -373,6 +378,7 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
         await RegisterAsync(http, RunnerId, "review-host", Instance, hasTools: true);
         var claim = await ClaimAsync(http);
         Assert.Equal("claimed", claim.Status);
+        await claimCompletion.WaitAsync();
 
         var response = await http.GetFromJsonAsync<QueueEvidenceResponse>("/api/watcher/queue-evidence");
         var effects = response!.StallEpisodes.ToDictionary(episode => episode.Id, episode => Assert.Single(episode.Repairs));
@@ -892,11 +898,14 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
         return (await response.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
     }
 
-    private WebApplicationFactory<Program> BuildFactory(CapturingLoggerProvider logs, TimeProvider? time = null) =>
+    private WebApplicationFactory<Program> BuildFactory(CapturingLoggerProvider logs, TimeProvider? time = null,
+        ClaimResponseCompletion? claimCompletion = null) =>
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");
+                if (claimCompletion is not null)
+                    builder.ConfigureServices(services => services.AddSingleton<IStartupFilter>(claimCompletion));
                 if (time is not null)
                     builder.ConfigureServices(services =>
                     {
@@ -922,6 +931,33 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
                         ["ReviewDecisionOrchestrator:Enabled"] = "false",
                     }));
             });
+
+    private sealed class ClaimResponseCompletion : IStartupFilter
+    {
+        private readonly TaskCompletionSource _completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task WaitAsync() => _completed.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, downstream) =>
+            {
+                if (HttpMethods.IsPost(context.Request.Method)
+                    && context.Request.Path == $"/api/v1/runners/{RunnerId}/review-claims")
+                {
+                    // Callbacks run in reverse registration order, after the response body reaches the client.
+                    // Register before the endpoint so its delivery evidence is recorded before this signal.
+                    context.Response.OnCompleted(() =>
+                    {
+                        _completed.TrySetResult();
+                        return Task.CompletedTask;
+                    });
+                }
+                return downstream(context);
+            });
+            next(app);
+        };
+    }
 
     private sealed class CapturingLoggerProvider : ILoggerProvider
     {

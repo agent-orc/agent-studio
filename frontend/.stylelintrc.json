@@ -83,6 +83,7 @@
     {
       "comment": "These views use central colour and spacing tokens.",
       "files": ["src/app/features/project-detail/components/isolated-tests/*.scss",
+                "src/app/features/project-detail/components/workload-trust-settings/*.scss",
                 "src/app/features/operator-attention/decision-*/*.scss"],
       "rules": {
         "color-no-hex": true,
@@ -149,7 +150,6 @@
         "src/app/features/project-detail/components/integration-conflicts/integration-conflicts.scss",
         "src/app/features/project-detail/components/project-proposals-panel/project-proposals-panel.component.scss",
         "src/app/features/cli/components/cli-admin-panel/cli-admin-panel.scss",
-        "src/app/features/cli/components/cli-console/cli-console.scss",
         "src/app/features/dev-tools/components/update-stable-console/update-stable-console.component.scss",
         "src/app/features/task-detail/components/activity-log-view/activity-log-view.scss",
         "src/app/features/task-detail/components/beautiful-results/beautiful-results.component.scss",
@@ -473,6 +473,7 @@
       "comment": "AGT-4029 UI standard pilot: the shared page components and the reworked Access sections read colour and spacing only from tokens.",
       "files": [
         "src/app/components/chip/*.scss",
+        "src/app/features/project-detail/components/document-state-menu/*.scss",
         "src/app/components/data-grid/*.scss",
         "src/app/components/detail-layout/*.scss",
         "src/app/components/inline-confirm/*.scss",

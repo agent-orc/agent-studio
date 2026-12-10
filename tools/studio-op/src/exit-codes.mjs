@@ -24,6 +24,7 @@ export const EXIT = Object.freeze({
   // Studio answered 401: the session ended or the token was revoked or expired (AGT-4734).
   // Before AGT-4734 a 401 exited 3, beside the local credential refusals.
   UNAUTHENTICATED: 15,
+  BRIEF_CHECK_HELD: 16,
   // studio-op watch: one code per class of the first actionable event.
   EVENT_ESCALATION: 20,
   EVENT_HUMAN_REVIEW: 21,

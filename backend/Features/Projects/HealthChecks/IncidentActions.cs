@@ -1,7 +1,7 @@
 using AgentStudio.Deploy;
 using AgentStudio.Tasks;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.HealthChecks;
 
 public sealed record IncidentActionLink(string IncidentId, string CardId);
 

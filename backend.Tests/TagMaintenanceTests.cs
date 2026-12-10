@@ -1,8 +1,7 @@
-using AgentStudio.Areas;
+using AgentStudio.Tags;
 using AgentStudio.Cli;
 using AgentStudio.Prompts;
 using AgentStudio.Shared;
-using AgentStudio.Tags;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;

@@ -13,9 +13,10 @@ and tracks the by-hand structure migration (2026-06-10).
     /Cli                       Execution · OutputParsing · Completion · Pty · Quota · Routing
     /Tasks                     Transitions · Attribution · Scanner · Merge · Audit · Commits · …
     /Runner  /Pipeline  /Review  /Drift  /Supervisor  /Tokens  /Projects
-    /Docs  /Prompts  /Conversation  /Bus  /Diagnostics  /Design  /Registry  /…
+    /Docs  /Prompts  /Projection  /Bus  /Diagnostics  /Design  /Registry  /…
     /Git                       git/worktree abstraction (library-shaped)
-  /Shared                      cross-cutting contracts/DTOs — kept MINIMAL
+  /Infrastructure              local State and Persistence
+  /Shared                      cross-feature contracts and primitives
 /tools, /companion, /update-service   separate deployables
 ```
 

@@ -56,13 +56,13 @@ public sealed class DeployService
     private readonly TestQuarantineStore? _postMergeQuarantines;
     private readonly ProjectRegistry? _registry;
     private readonly InstanceDeployService? _instance;
-    private readonly AgentStudio.Projects.ProjectSettingsService? _projectSettings;
+    private readonly AgentStudio.Projects.Settings.ProjectSettingsService? _projectSettings;
     private readonly QualityReleaseRangeVerdictClient? _rangeVerdicts;
     private readonly Func<IReadOnlyList<TaskInfo>> _qualityTaskScan;
     private readonly DeliveryVerificationIndex _deliveryVerifications;
     private readonly Action<TimeSpan>? _deliveryLockHoldObserved;
     private readonly Action? _deliveryVerificationCaptured;
-    private readonly AgentStudio.Projects.HealthCheckStore? _health;
+    private readonly AgentStudio.Projects.HealthChecks.HealthCheckStore? _health;
 
     /// <summary>
     /// Ancestry answers between release commits. Commits are immutable, so a
@@ -84,13 +84,13 @@ public sealed class DeployService
         TaskMutationService? mutations, ReleaseCardAttributionSource? attribution = null,
         PostMergeRunStore? postMerge = null, ProjectRegistry? registry = null,
         InstanceDeployService? instance = null,
-        AgentStudio.Projects.ProjectSettingsService? projectSettings = null,
+        AgentStudio.Projects.Settings.ProjectSettingsService? projectSettings = null,
         QualityReleaseRangeVerdictClient? rangeVerdicts = null,
         Func<IReadOnlyList<TaskInfo>>? qualityTaskScan = null,
         Func<string, IntegrationVerificationRecord?>? deliveryVerificationRead = null,
         Action<TimeSpan>? deliveryLockHoldObserved = null,
         Action? deliveryVerificationCaptured = null,
-        AgentStudio.Projects.HealthCheckStore? health = null,
+        AgentStudio.Projects.HealthChecks.HealthCheckStore? health = null,
         IncidentActions? incidentActions = null, TestQuarantineStore? postMergeQuarantines = null)
     {
         _environments = environments;
@@ -350,6 +350,19 @@ public sealed class DeployService
                 .ThenByDescending(item => item.Id, StringComparer.Ordinal).ToArray();
         }
         return releases is null ? null : WithQuality(project, releases);
+    }
+
+    /// <summary>
+    /// Releases newest first as recorded, without the quality projection, so a
+    /// release page read starts no git (AGT-4788).
+    /// </summary>
+    public IReadOnlyList<Release>? ReleaseRecords(string project)
+    {
+        lock (_gate)
+        {
+            return ReadLocked(project)?.Releases.OrderByDescending(item => item.CreatedAtUtc)
+                .ThenByDescending(item => item.Id, StringComparer.Ordinal).ToArray();
+        }
     }
 
     /// <param name="artifact">
@@ -1906,7 +1919,7 @@ public sealed class DeployService
         IReadOnlyList<ReleaseRecord> records, IReadOnlyList<DeploymentRecord> runs)
     {
         var existing = _store.ReadRuntimeHealth(project);
-        AgentStudio.Projects.ProjectHealthState? checks = null;
+        AgentStudio.Projects.HealthChecks.ProjectHealthState? checks = null;
         try { checks = _health?.Load(project); }
         catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
         {
@@ -1915,11 +1928,11 @@ public sealed class DeployService
         var observations = view.Environments.Select(environment =>
         {
             var id = environment.Declaration.Id;
-            var prefix = AgentStudio.Projects.HealthCheckStore.Key(id, "");
+            var prefix = AgentStudio.Projects.HealthChecks.HealthCheckStore.Key(id, "");
             var states = checks?.Checks.Where(item => item.Key.StartsWith(prefix, StringComparison.Ordinal))
                 .Select(item => item.Value).ToArray() ?? [];
             var incidents = states.SelectMany(state => new[] { state.OpenIncident, state.LastIncident })
-                .OfType<AgentStudio.Projects.HealthIncident>()
+                .OfType<AgentStudio.Projects.HealthChecks.HealthIncident>()
                 .Select(item => new RuntimeIncidentObservation(ReleaseRuntimeHealthPolicy.HealthCheckSource,
                     item.StartedAt.UtcDateTime, $"health check {item.CheckId}: {item.FirstError}"))
                 .Concat((environment.Observed?.Events ?? []).Where(item => CrashEvents.Contains(item.Kind)

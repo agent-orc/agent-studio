@@ -258,6 +258,47 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Protected_develop_routes_only_an_approved_candidate_to_the_platform_command()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var repo = SeedRepo("protected-publication");
+        var remote = _workspace.Combine("protected-publication.git");
+        var command = _workspace.Combine("publish-fixture");
+        var calls = _workspace.Combine("publication-calls");
+        const string repository = "https://github.com/example-fixture/protected.git";
+        Assert.Equal(0, RunGit(_workspace.Path, $"init -q --bare \"{remote}\"").Code);
+        Assert.Equal(0, RunGit(repo, $"config url.\"{remote}\".insteadOf {repository}").Code);
+        Assert.Equal(0, RunGit(repo, $"remote add origin {repository}").Code);
+        Assert.Equal(0, RunGit(repo, "checkout -q -b develop").Code);
+        Assert.Equal(0, RunGit(repo, "push -q -u origin develop").Code);
+        var original = RunGit(repo, "rev-parse HEAD").Out.Trim();
+        File.WriteAllText(Path.Combine(repo, "candidate.txt"), "reviewed candidate");
+        Commit(repo, "test: create candidate");
+        var candidate = RunGit(repo, "rev-parse HEAD").Out.Trim();
+        File.WriteAllText(command, $"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{calls}'\nexit 42\n");
+        File.SetUnixFileMode(command, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["RepositorySecurity:PlatformRepository"] = repository,
+            ["RepositorySecurity:PlatformGitCommand"] = command,
+        }).Build();
+        var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
+        var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
+
+        var withoutGate = await git.PushIntegrationBranchAsync(repo, "develop");
+        Assert.Equal("platform-push-required", withoutGate.Status);
+        Assert.False(File.Exists(calls));
+
+        var withGate = await git.PushIntegrationBranchAsync(repo, "develop", approvedSha: candidate);
+        Assert.Equal("ci-review-required", withGate.Status);
+        Assert.Equal(["push-integration", repo, repository, original, candidate], File.ReadAllLines(calls));
+        Assert.Equal(original, RunGit(_workspace.Path, $"--git-dir=\"{remote}\" rev-parse develop").Out.Trim());
+    }
+
+    [Fact]
     public async Task PushShaAsync_MainWithDevelop_BlocksRawCandidate()
     {
         var repo = SeedRepo("push-main-lineage-guard");
@@ -789,7 +830,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
         }
         var git = BuildGitService(("Fixture", repo));
 
-        var (tip, definition, read) = AgentStudio.Projects.ProjectSettingsEndpoints
+        var (tip, definition, read) = AgentStudio.Projects.Settings.ProjectSettingsEndpoints
             .ReadExecutionDefinitionAtBranchTip(git, repo, "develop");
 
         Assert.NotNull(tip);

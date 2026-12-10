@@ -1,34 +1,49 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { DatePipe } from '@angular/common';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnDestroy, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { Subscription } from 'rxjs';
+import { firstValueFrom, Subscription } from 'rxjs';
 import {
   VisibleCliTaskCardComponent,
   type VisibleCliTaskCreated,
   type VisibleCliTaskWorkspace,
 } from '../../../visible-cli-task';
+import { AuthSessionState } from '../../../../services/auth.service';
+import { TaskService } from '../../../../services/task.service';
+import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import type { RemoteHost } from '../../models/remote-host.model';
 import {
   buildRunnerSetupRequest,
+  codingAttachmentTarget,
+  isNetworkedSetup,
   runnerSetupIssues,
+  runnerSetupOrigin,
   type RunnerSetupConfig,
   type RunnerSetupConnectionMode,
 } from '../../models/runner-setup.model';
 import { ProviderAuthStatusService } from '../../services/provider-auth-status.service';
 
 type ProviderAuthEnvironmentVariable = 'CLAUDE_CODE_OAUTH_TOKEN' | 'ANTHROPIC_API_KEY';
+interface StagedCodingRoleHandoff {
+  runnerId: string;
+  expiresAt: string;
+}
+
 type ProvisioningPhase = 'idle' | 'provisioning' | 'waiting' | 'ok' | 'unavailable' | 'error';
 
 @Component({
   selector: 'app-runner-setup-dialog',
   standalone: true,
-  imports: [FormsModule, VisibleCliTaskCardComponent, StatusIndicatorComponent],
+  imports: [DatePipe, FormsModule, VisibleCliTaskCardComponent, StatusIndicatorComponent, OwnerStepUpComponent],
   templateUrl: './runner-setup-dialog.html',
   styleUrl: './runner-setup-dialog.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class RunnerSetupDialogComponent implements OnInit, OnDestroy {
   readonly host = input.required<RemoteHost>();
+  readonly networkedOnly = input(false);
   readonly workspaces = input<readonly VisibleCliTaskWorkspace[]>([]);
   readonly cancelled = output<void>();
   readonly taskCreated = output<VisibleCliTaskCreated>();
@@ -39,7 +54,24 @@ export class RunnerSetupDialogComponent implements OnInit, OnDestroy {
   readonly clientId = signal('');
   readonly gitRemote = signal('');
   readonly gitPushRemote = signal('');
-  readonly requestedProjects = signal('');
+  readonly machineFingerprint = signal('');
+  readonly attachmentTarget = computed(() => codingAttachmentTarget(this.host()));
+  readonly networked = computed(() => isNetworkedSetup(this.connectionMode()));
+  readonly canAuthorize = computed(() => this.auth.status()?.user?.role === 'owner'
+    && this.issues().length === 0 && /^[a-f0-9]{64}$/.test(this.machineFingerprint().trim().toLowerCase()));
+  readonly verifying = signal(false);
+  readonly staging = signal(false);
+  readonly handoffBusy = computed(() => this.verifying() || this.staging());
+  readonly staged = signal<StagedCodingRoleHandoff | null>(null);
+  readonly resuming = signal(false);
+  readonly handoffError = signal('');
+  private readonly auth = inject(AuthSessionState);
+  private readonly tasks = inject(TaskService);
+  private readonly registeredProjects = signal<readonly VisibleCliTaskWorkspace[]>([]);
+  readonly setupWorkspaces = computed(() => this.auth.status()?.standaloneTaskServer
+    ? this.registeredProjects() : this.workspaces());
+  private readonly http = inject(HttpClient);
+  private readonly destroyRef = inject(DestroyRef);
   readonly providerAuthEnvironmentVariable = signal<ProviderAuthEnvironmentVariable>('CLAUDE_CODE_OAUTH_TOKEN');
   readonly providerAuthSecret = signal('');
   readonly providerAuthPhase = signal<ProvisioningPhase>('idle');
@@ -65,7 +97,7 @@ export class RunnerSetupDialogComponent implements OnInit, OnDestroy {
     clientId: this.clientId(),
     gitRemote: this.gitRemote(),
     gitPushRemote: this.gitPushRemote(),
-    requestedProjects: this.requestedProjects(),
+    attachment: this.attachmentTarget() ?? undefined,
   }));
   readonly issues = computed(() => runnerSetupIssues(this.config()));
   readonly currentProviderAuth = computed(() => {
@@ -83,14 +115,28 @@ export class RunnerSetupDialogComponent implements OnInit, OnDestroy {
   readonly providerAuthVerified = computed(() => this.currentProviderAuth()?.state === 'ok');
   readonly providerAuthGateSatisfied = computed(() =>
     this.providerAuthVerified() || this.providerAuthBootstrapReady());
-  readonly ready = computed(() => this.issues().length === 0 && this.providerAuthGateSatisfied());
+  readonly ready = computed(() => this.issues().length === 0 && (this.networked()
+    ? !!this.staged() || this.resuming()
+    : this.providerAuthGateSatisfied()));
   readonly request = computed(() => buildRunnerSetupRequest(this.host(), this.config()));
   readonly loopbackBlocked = computed(() => this.issues().some(issue => issue.startsWith('A remote host cannot reach')));
 
   ngOnInit(): void {
     const host = this.host();
-    this.sshTarget.set(host.address ?? '');
+    this.sshTarget.set(host.address?.replace(/^ssh:\/\//i, '') ?? '');
+    if (this.networkedOnly()) {
+      this.connectionMode.set('central');
+      this.taskServerUrl.set(window.location.protocol === 'https:' ? window.location.origin : '');
+    }
     this.clientId.set(host.clientId || host.id);
+    if (this.auth.status()?.standaloneTaskServer) {
+      this.tasks.getRegistryProjects().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+        next: projects => this.registeredProjects.set(projects.map(project => ({
+          name: project.displayName, path: project.id, projectId: project.id,
+        }))),
+        error: () => this.registeredProjects.set([]),
+      });
+    }
     if (this.providerAuthVerified()) {
       this.providerAuthPhase.set('ok');
       this.providerAuthDetail.set(this.currentProviderAuth()?.detail ?? 'The latest runner probe reports OK.');
@@ -103,10 +149,46 @@ export class RunnerSetupDialogComponent implements OnInit, OnDestroy {
 
   setConnectionMode(value: string): void {
     if (value === 'central' || value === 'lan' || value === 'tunnel' || value === '') {
+      this.resetHandoff();
       this.connectionMode.set(value);
       if (value === 'tunnel' && /^http:\/\/(localhost|127\.0\.0\.1):5031\/?$/i.test(this.taskServerUrl().trim())) {
         this.taskServerUrl.set('http://127.0.0.1:15031');
       }
+    }
+  }
+
+  resetHandoff(): void {
+    this.staged.set(null);
+    this.resuming.set(false);
+    this.handoffError.set('');
+  }
+
+  async stageHandoff(): Promise<void> {
+    const target = this.attachmentTarget();
+    const serverUrl = runnerSetupOrigin(this.taskServerUrl());
+    if (!this.networked() || !this.canAuthorize() || !target || !serverUrl || this.staging()) return;
+    this.staging.set(true);
+    this.resetHandoff();
+    try {
+      const result = await firstValueFrom(this.http.post<StagedCodingRoleHandoff>(
+        '/api/v1/management/coding-role-handoffs', {
+          sshTarget: this.sshTarget().trim(),
+          serverUrl,
+          runnerName: target.hostId,
+          attachment: { observedRunnerId: target.observedRunnerId,
+            machineFingerprint: this.machineFingerprint().trim().toLowerCase() },
+        }).pipe(takeUntilDestroyed(this.destroyRef)));
+      if (result.runnerId !== `${target.hostId}-coding` || !Number.isFinite(Date.parse(result.expiresAt))) {
+        this.handoffError.set('Studio could not confirm the expected coding handoff. Check the target before resuming.');
+        return;
+      }
+      this.staged.set(result);
+    } catch (failure) {
+      if (this.destroyRef.destroyed) return;
+      this.handoffError.set(failure instanceof HttpErrorResponse && typeof failure.error?.message === 'string'
+        ? failure.error.message : 'Studio could not confirm the handoff. Check the SSH target and resume staged setup if the join file arrived.');
+    } finally {
+      if (!this.destroyRef.destroyed) this.staging.set(false);
     }
   }
 
@@ -122,7 +204,7 @@ export class RunnerSetupDialogComponent implements OnInit, OnDestroy {
   provisionProviderAuth(): void {
     const secret = this.providerAuthSecret();
     const sshTarget = this.sshTarget().trim();
-    if (this.providerAuthPhase() === 'provisioning' || !sshTarget || secret.length < 16) return;
+    if (this.networked() || this.providerAuthPhase() === 'provisioning' || !sshTarget || secret.length < 16) return;
     const baseline = this.currentProviderAuth()?.advertisedAt ?? null;
     const host = this.host();
     this.verificationSubscription?.unsubscribe();

@@ -1,7 +1,7 @@
 using AgentStudio.Deploy;
 using AgentStudio.Telemetry;
 
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.HealthChecks;
 
 /// <summary>Release and masked telemetry captured when an environment incident opens.</summary>
 public sealed record HealthIncidentContext(string ProjectId, string? ReleaseVersion, DateTime? DeployedAtUtc,

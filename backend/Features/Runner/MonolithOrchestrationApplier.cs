@@ -20,7 +20,7 @@ public sealed class MonolithOrchestrationApplier(
     RemoteDeliveryIntegrationCoordinator integration,
     BatchGatePilotService batches,
     EngineBatchAdmission batchAdmission,
-    AgentStudio.Projects.ProjectSettingsService settings,
+    AgentStudio.Projects.Settings.ProjectSettingsService settings,
     IOperatorSweepActions sweepActions,
     ActiveChoiceAdmissionAdapter activeDecisionAuthority,
     IAiOperatorDecisionQueue aiOperator,
@@ -111,6 +111,14 @@ public sealed class MonolithOrchestrationApplier(
                 candidate.ProjectName == occurrence.Run.ProjectId
                 && (candidate.Id == occurrence.Run.TaskId || candidate.TaskKey == occurrence.Run.TaskId));
         if (task is null) throw new OrchestrationSourceStateMismatchException(null);
+        // An older occurrence can already name Backlog as its source lane.
+        // Re-check the actual lane before applying any coding decision effects.
+        if (occurrence.Profile == "CodingCompletion"
+            && MonolithTransitionAdapter.AbandonsCodingCompletion(task.State))
+        {
+            authority.AbandonSettledCodingCompletion(occurrence.AuthorityAttemptId);
+            throw new OrchestrationSourceStateMismatchException(task.State, "coding-completion-abandoned");
+        }
         var deliverySettlement = RemoteDeliverySettlementStore.Read(task.FolderPath);
         if (!RemoteDeliverySettlementStore.MatchesAttempt(deliverySettlement, occurrence.AuthorityAttemptId))
             deliverySettlement = null;
@@ -364,6 +372,13 @@ public sealed class MonolithOrchestrationApplier(
             if (baseRecord is not null && !ContinuationBaseStore.Save(task.FolderPath, baseRecord))
                 throw new IOException("The reviewed continuation base could not be saved.");
         }
+        var diagnosisRound = decision?.Action == TransitionAction.FindingRound
+            && occurrence.Profile == "ReviewReport"
+            && JsonSerializer.Deserialize<StagePayload>(occurrence.Run.PayloadJson, Json)
+                ?.DiagnosisRepeat is { TaskState: TaskStates.Ready };
+        if (diagnosisRound && task.State == occurrence.ExpectedSourceState)
+            RemoteReviewContinuationProjection.WriteRoundPrompt(task.FolderPath, occurrence.AuthorityAttemptId,
+                decision!.Reason, isPlanMerge: false);
         var structuredFindingRound = decision?.Action == TransitionAction.FindingRound
             && decision.Findings.Any(finding => ReviewFindingIdentity.IsId(finding.FindingId));
         if (structuredFindingRound && task.State == occurrence.ExpectedSourceState)
@@ -496,7 +511,7 @@ public sealed class MonolithOrchestrationApplier(
             }
         }
 
-        if (!structuredFindingRound && decision?.Action is
+        if (!diagnosisRound && !structuredFindingRound && decision?.Action is
             (TransitionAction.FindingRound or TransitionAction.ConcernRound or TransitionAction.ReturnToReady))
         {
             var marker = $"<!-- engine-decision:{occurrence.Run.RunId} -->";

@@ -189,7 +189,18 @@ public sealed record HostTelemetrySnapshotDto(
     long? NetworkReceiveBytesPerSecond = null,
     long? NetworkTransmitBytesPerSecond = null,
     double? TaskServerRoundTripMs = null, HostStructureReading? Structure = null, HeartbeatPeer? Peer = null,
-    long? SwapUsedBytes = null, long? SwapTotalBytes = null);
+    long? SwapUsedBytes = null, long? SwapTotalBytes = null,
+    // AGT-4234: MemAvailable and the "some avg10" share (percent) of
+    // /proc/pressure/cpu, memory and io. Older hosts and hosts without PSI omit them.
+    long? MemoryAvailableBytes = null, double? CpuPressureAvg10 = null,
+    double? MemoryPressureAvg10 = null, double? IoPressureAvg10 = null,
+    RunnerClaimHoldDto? ClaimHold = null);
+
+/// <summary>A host-local coding refusal, refreshed on the runner heartbeat.</summary>
+public sealed record RunnerClaimHoldDto(string Code, string Reason, DateTime Since, DateTime ObservedAt)
+{
+    public bool IsFresh(DateTime now) => ObservedAt <= now && now - ObservedAt <= TimeSpan.FromMinutes(2);
+}
 
 /// <summary>
 /// The one-shot claim route as this runner observed it while it answered
@@ -210,6 +221,11 @@ public sealed record OneShotClaimRouteConditionDto(
 /// <c>ThresholdSource</c> (AGT-4781) is <c>central</c> when the threshold is the
 /// runner record's value and <c>bootstrap</c> when it is the host's
 /// <c>RUNNER_CLAIM_MAX_LOAD_PER_CORE</c>; older runners omit it.
+/// <para>AGT-4234: <c>Reason</c> names why a closed gate is closed, one of
+/// <see cref="ClaimGateReasons"/>; absent means load (older runners). The memory
+/// fields carry the facts and named thresholds of a memory closure, and
+/// <c>MemoryFactsMissing</c> lists memory facts the host could not read, which
+/// never close claims on their own.</para>
 /// </summary>
 public sealed record ClaimLoadGateDto(
     string State,
@@ -218,7 +234,21 @@ public sealed record ClaimLoadGateDto(
     long SustainedSeconds,
     DateTime? Since,
     int ActiveSlots,
-    string? ThresholdSource = null);
+    string? ThresholdSource = null,
+    string? Reason = null,
+    long? MemoryAvailableBytes = null,
+    long? MinimumMemoryAvailableBytes = null,
+    double? MemoryPressureAvg10 = null,
+    double? MaximumMemoryPressureAvg10 = null,
+    IReadOnlyList<string>? MemoryFactsMissing = null);
+
+/// <summary>Typed reasons of a closed <see cref="ClaimLoadGateDto"/> (AGT-4234).</summary>
+public static class ClaimGateReasons
+{
+    public const string Load = "load";
+    public const string MemoryAvailable = "memory-available";
+    public const string MemoryPressure = "memory-pressure";
+}
 
 /// <summary>
 /// AGT-4781: the central claim load threshold of one runner record, carried on

@@ -132,7 +132,7 @@ public static class ReviewPlanSkewAllowance
             : new(null, []);
 
     private static void Write(string folder, Ledger ledger)
-        => new AgentStudio.Persistence.AtomicJsonFileWriter().Write(PathFor(folder),
+        => new AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter().Write(PathFor(folder),
             System.Text.Json.JsonSerializer.Serialize(ledger, Json));
 
     public static ReviewPlanSkewPlan? ReadPlan(string folder) => Read(folder).Plan;

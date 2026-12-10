@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Xunit;
@@ -65,7 +66,7 @@ public class CodePatternDriftAnalysisServiceTests : IDisposable
         Assert.Equal(2, cliFinding.TotalSites);
         Assert.Equal(1, cliFinding.CanonicalSites);
         Assert.Equal(1, cliFinding.DriftSites);
-        Assert.Equal(DriftSeverity.High, cliFinding.OverallSeverity);
+        Assert.Equal(ReportSeverity.High, cliFinding.OverallSeverity);
         Assert.Contains(cliFinding.Hits, h => h.IsDrift && h.FilePath.EndsWith("BadSite.cs"));
         Assert.Contains(cliFinding.Hits, h => !h.IsDrift && h.FilePath.EndsWith("GoodSite.cs"));
     }
@@ -199,7 +200,7 @@ public class CodePatternDriftAnalysisServiceTests : IDisposable
             BadVariant: new System.Text.RegularExpressions.Regex(
                 @"\.MoveJob\s*\([^,]+,\s*(?:TaskStates\.Progress\b|""3-progress"")"),
             GoodVariant: null,
-            SeverityIfBad: DriftSeverity.High);
+            SeverityIfBad: ReportSeverity.High);
 
         var svc = new CodePatternDriftAnalysisService(
             NullLogger<CodePatternDriftAnalysisService>.Instance,
@@ -210,7 +211,7 @@ public class CodePatternDriftAnalysisServiceTests : IDisposable
         Assert.Equal(1, finding.DriftSites);
         Assert.Contains(finding.Hits, h => h.IsDrift && h.FilePath.EndsWith("SomeOtherService.cs"));
         Assert.DoesNotContain(finding.Hits, h => h.IsDrift && h.FilePath.EndsWith("CleanReissue.cs"));
-        Assert.Equal(DriftSeverity.High, finding.OverallSeverity);
+        Assert.Equal(ReportSeverity.High, finding.OverallSeverity);
     }
 
     [Trait("Category", "MachineBound")]
@@ -279,7 +280,7 @@ public class CodePatternDriftAnalysisServiceTests : IDisposable
             CandidateMarker: new System.Text.RegularExpressions.Regex(@"GitSummaryService\b|\bgitSummary\b"),
             BadVariant: null,
             GoodVariant: new System.Text.RegularExpressions.Regex(@"LANES_WITH_GIT\b"),
-            SeverityIfBad: DriftSeverity.High);
+            SeverityIfBad: ReportSeverity.High);
 
         var svc = new CodePatternDriftAnalysisService(
             NullLogger<CodePatternDriftAnalysisService>.Instance,
@@ -291,7 +292,7 @@ public class CodePatternDriftAnalysisServiceTests : IDisposable
         Assert.Equal(1, finding.DriftSites);
         Assert.Contains(finding.Hits, h => h.IsDrift && h.FilePath.EndsWith("leaky-card.component.ts") && h.Evidence == "missing-canonical");
         Assert.Contains(finding.Hits, h => !h.IsDrift && h.FilePath.EndsWith("clean-card.component.ts"));
-        Assert.Equal(DriftSeverity.High, finding.OverallSeverity);
+        Assert.Equal(ReportSeverity.High, finding.OverallSeverity);
     }
 
     [Trait("Category", "MachineBound")]
@@ -353,7 +354,7 @@ public class CodePatternDriftAnalysisServiceTests : IDisposable
             BadVariant: new System.Text.RegularExpressions.Regex(
                 @"(?i)<(?!app-|ng-|mat-|cdk-)[a-z][\w-]*(?=[^>]*(?:\s(?:title|\[title\]|\[attr\.title\])\s*=))|` title=""|titleAttr\s*=|\[appTip\]|selector:\s*['""][^'""]*tooltip|class\s+\w*Tooltip"),
             GoodVariant: null,
-            SeverityIfBad: DriftSeverity.Warn);
+            SeverityIfBad: ReportSeverity.Warn);
 
         var svc = new CodePatternDriftAnalysisService(
             NullLogger<CodePatternDriftAnalysisService>.Instance,

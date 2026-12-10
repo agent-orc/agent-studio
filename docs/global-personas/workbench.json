@@ -2,15 +2,18 @@
   "schemaVersion": 1,
   "id": "global-personas",
   "title": "Global personas",
-  "summary": "Four installation roles retain the AGT-4377 charter. A workspace Steering persona owns the versioned build and gate process of a named project through ordinary cards and measured outcomes.",
+  "summary": "Four installation roles retain the AGT-4377 charter. A workspace Steering persona owns the versioned build and gate process of a named project through ordinary cards and measured outcomes. The Persona decision authority page proposes how active personas resolve holds, seek second opinions and escalate disagreements.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "decision-pending",
+  "kind": "plan",
+  "state": "in-delivery",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-12-06T23:22:56Z",
+  "updatedAt": "2026-12-09T18:55:44Z",
   "sourceTaskKeys": [
     "AGT-4377",
-    "AGT-4710"
+    "AGT-4710",
+    "AGT-4911"
   ],
   "relatedTaskKeys": [
     "AGT-3958",

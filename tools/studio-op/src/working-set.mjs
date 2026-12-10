@@ -8,7 +8,7 @@ import { EXIT } from './exit-codes.mjs';
 import { acquireLocalLock, keepLease } from './watch.mjs';
 import { isTokenShaped } from './credential.mjs';
 import { claimsText, queueText, readClaims, readQueue } from './queue.mjs';
-import { checkedSummary } from './card-ops.mjs';
+import { briefFindingLines, checkedSummary, readAttempts } from './card-ops.mjs';
 
 const enc = encodeURIComponent;
 const lanes = {
@@ -17,8 +17,11 @@ const lanes = {
   codeNotComplete: '3b-code-not-complete', autoReview: '4-auto-review',
   humanReview: '5-human-review', escalated: '5e-escalated', completed: '6-completed', archive: '7-archive',
 };
+const BRIEF_CHECK_WAIT_MS = 15_000;
+const BRIEF_CHECK_POLL_MS = 2_000;
 const keyOf = card => card.key ?? card.taskKey ?? card.id;
 const firstLine = value => String(value ?? '').split(/\r?\n/, 1)[0];
+const oneLine = value => value.replace(/\s*[\r\n]+\s*/g, ' ').trim();
 const textOf = value => typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '-');
 const sameKey = (left, right) => String(left).toLowerCase() === String(right).toLowerCase();
 function needKeys(keys) {
@@ -60,10 +63,11 @@ function summary(card) {
     // AGT-4782: an operator park holds a card in its lane; a lane park waits for a decision.
     parkedReason: card.operatorPark?.reason ?? card.parkedBlocker?.reason ?? null,
     reviewVerdict: card.orchestratorVerdict ?? card.reviewProjection?.latestOutcome ?? null,
-    integration: card.integration ?? null };
+    integration: card.integration ?? null, briefCheck: card.briefCheck ?? null };
 }
 function cardLine(card) {
-  return `${card.key} ${card.lane} cli=${card.cli ?? '-'} model=${card.model ?? '-'} level=${card.level ?? '-'} parked=${firstLine(card.parkedReason) || '-'} review=${card.reviewVerdict ?? '-'} integration=${card.integration?.status ?? '-'}`;
+  return `${card.key} ${card.lane} cli=${card.cli ?? '-'} model=${card.model ?? '-'} level=${card.level ?? '-'} parked=${firstLine(card.parkedReason) || '-'} review=${card.reviewVerdict ?? '-'} integration=${card.integration?.status ?? '-'}`
+    + ` brief=${card.briefCheck?.status ?? '-'}(${card.briefCheck?.findings?.length ?? 0})`;
 }
 function result(data, text) { return { data, text }; }
 function command(summary, run, spec = {}) { return { summary, run, spec, taskProtocol: true }; }
@@ -81,6 +85,66 @@ async function batch(keys, act) {
   }
   return result({ items }, items.map(item => `${item.key} done`).join('\n'));
 }
+
+async function observeReadyMove(ctx, move, project) {
+  const signal = AbortSignal.timeout(BRIEF_CHECK_WAIT_MS);
+  let latest = { ...move, briefCheck: null };
+  try {
+    for (;;) {
+      const current = await readCard(ctx, move.card, project, { signal });
+      latest = { ...move, lane: current.state, briefCheck: current.briefCheck ?? null };
+      const status = latest.briefCheck?.status;
+      // Canonical lane names sort in board order by their numeric prefixes.
+      if (latest.lane === lanes.preparation
+          || (latest.lane >= lanes.ready && status !== 'pending' && status !== 'running'))
+        return { ...latest, briefCheckUnresolved: false };
+      await delay(BRIEF_CHECK_POLL_MS, undefined, { signal });
+    }
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    return { ...latest, briefCheckUnresolved: true };
+  }
+}
+
+function briefCheckHeld(move) {
+  return move.lane === lanes.preparation && move.briefCheck?.status === 'findings';
+}
+
+function readyMoveLines(move) {
+  const lane = `${move.card} is in ${move.lane}.`;
+  if (move.briefCheckUnresolved) {
+    const status = move.briefCheck?.status;
+    const detail = status ? ` (${status})` : '';
+    return [`Last known lane for ${move.card} is ${move.lane}. The brief check is unresolved after 15 seconds${detail}.`];
+  }
+  if (briefCheckHeld(move))
+    return [`${lane} The brief check held the card.`, ...briefFindingLines(move.briefCheck)];
+  return [lane];
+}
+
+async function reoffer(ctx, keys, project) {
+  const answer = await batch(keys, async key => {
+    let rejection;
+    await cardWrite(ctx, key, project, 'DELETE', '/dispatch-rejection', undefined, async () => {
+      const card = await readCard(ctx, key, project);
+      rejection = card.executionLocation?.lastRejection;
+    });
+    if (rejection) {
+      // The clear route answers 200 even if the stored field could not be removed.
+      // A newer refusal can appear on the next dispatch tick.
+      const current = (await readCard(ctx, key, project)).executionLocation?.lastRejection;
+      if (current && current.rejectedAtUtc === rejection.rejectedAtUtc && current.code === rejection.code
+          && current.runnerId === rejection.runnerId && current.reason === rejection.reason)
+        throw new OperationError('reoffer-not-applied', `${key} still shows the same dispatch rejection.`,
+          { body: { rejection: current } });
+    }
+    return { reason: rejection?.reason ?? null };
+  });
+  answer.text = answer.data.items.map(({ key, answer: { reason } }) =>
+    `${key} ${reason === null ? 'no rejection' : `cleared: ${oneLine(reason)}`}`).join('\n');
+  return answer;
+}
+
 async function dependencies(ctx, key, dependsOn, project, relatedTo = undefined) {
   const card = await readCard(ctx, key, project);
   // /references replaces all relations. Preserve unrelated edges and fence the read too.
@@ -94,17 +158,45 @@ async function readyQueue(ctx, project) {
   return (await ctx.client.request('GET', '/api/tasks/ready-queue', { query: { project } })).cards ?? [];
 }
 const startsWith = (queue, keys) => keys.every((key, index) => sameKey(queue[index]?.key, key));
-async function top(ctx, keys, project) {
+
+async function checkTopRun(ctx, key, card, project) {
+  const { currentRunAttempt: run } = await readAttempts(ctx, keyOf(card), project, card);
+  const expires = utcTime(run?.lease?.expiresAt);
+  const live = sameKey(run?.state, 'leased') && (!Number.isFinite(expires) || expires > Date.now());
+  const reason = run?.completionPending ? `a pending completion (${run.attemptId})`
+    : live ? `a live run lease (${run.attemptId})`
+    : card.executionLocation?.leaseState === 'active' ? 'a live run lease' : null;
+  if (reason) throw new OperationError('top-refused', `${key} has ${reason}. Use --force to bypass this check.`,
+    { exitCode: EXIT.CONFLICT, body: { key, lane: card.state, reason, attemptId: run?.attemptId ?? null } });
+}
+
+async function top(ctx, keys, project, force = false) {
   needKeys(keys);
   if (new Set(keys.map(key => key.toLowerCase())).size !== keys.length) throw usage('duplicate-key', 'Name each card once.');
-  const cards = [];
-  for (const key of keys) cards.push(await readCard(ctx, key, project));
-  // Cards in other lanes move to Ready first, last first at slot 0 as before. Each move is fenced.
-  const outside = keys.filter((key, index) => cards[index].state !== lanes.ready);
-  const items = outside.length ? (await batch([...outside].reverse(), key => cardWrite(ctx, key, project, 'POST', '/move',
-    { targetState: lanes.ready, targetIndex: 0 }))).data.items.reverse() : [];
+  const cards = new Map();
+  for (const key of keys) {
+    const card = await readCard(ctx, key, project);
+    if (!force) {
+      if (![lanes.backlog, lanes.ready].includes(card.state)) {
+        const reason = `is in ${card.state}. Top requires Backlog or Ready.`;
+        throw new OperationError('top-refused', `${key} ${reason} Use --force to bypass this check.`,
+          { exitCode: EXIT.CONFLICT, body: { key, lane: card.state, reason } });
+      }
+      await checkTopRun(ctx, key, card, project);
+    }
+    cards.set(key, card);
+  }
+  // Moves run last first at slot 0. The guarded move carries its source lane into the server's claim gate.
+  const outside = keys.filter(key => cards.get(key).state !== lanes.ready);
+  const items = outside.length ? (await batch(outside.reverse(), key => {
+    const card = cards.get(key);
+    const targetProject = force ? project : project ?? card.projectName;
+    return cardWrite(ctx, key, targetProject, 'POST', '/move',
+      { targetState: lanes.ready, targetIndex: 0, ...(force ? {} : { expectedSourceState: card.state }) },
+      force ? undefined : () => checkTopRun(ctx, key, card, targetProject));
+  })).data.items.reverse() : [];
   // The order field ranks cards within one project, so each project's queue gets its named cards at the head.
-  const byProject = Map.groupBy(keys, key => cards[keys.indexOf(key)].projectName ?? project);
+  const byProject = Map.groupBy(keys, key => cards.get(key).projectName ?? project);
   for (const [name, named] of byProject) {
     const queue = await readyQueue(ctx, name);
     if (startsWith(queue, named)) continue;
@@ -383,15 +475,51 @@ async function why(ctx, key, project) {
     reasons.map(reason => `${key} ${reason.class}: ${reason.reason}`).join('\n'));
 }
 
-// AGT-4803: the claim endpoint publishes why a review is held for another host
-// or taken by its coding host. The review queue snapshot carries the latest verdict.
+async function reviewStatus(ctx, card) {
+  const queue = card.liveStatus?.queue;
+  const lines = [];
+  // The delivery queue publishes its position, last failure and conflict holder in the board sentence.
+  const [detail, previousFailure] = (queue?.reason ?? '').split(/; previous attempt failed: (.*)/s, 2);
+  if (queue?.state === 'reviewing') {
+    const { executorId: runner, since } = queue;
+    const overdue = Date.now() - utcTime(since) > 60 * 60_000;
+    const reason = `reviewing on ${runner || 'an unnamed executor'}${since ? ` since ${since}` : ''}${overdue ? ' (over 60 minutes)' : ''}`;
+    lines.push({ class: 'review', state: queue.state, runner, since, overdue, reason });
+  } else if (queue?.state === 'integration' || (!queue && card.phase === 'integrating')) {
+    const reason = detail || (card.phase === 'integrating' ? 'integrating' : 'waiting for delivery integration');
+    lines.push({ class: 'integration', reason: oneLine(reason) });
+  } else if (queue?.kind === 'review') {
+    const reason = detail || (queue.position ? `review queue position ${queue.position}` : queue.state);
+    if (reason) lines.push({ class: 'review', state: queue.state, reason: oneLine(reason) });
+  }
+  const failure = previousFailure ?? card.integration?.failure?.reason;
+  if (failure?.trim()) lines.push({ class: 'last merge failure', reason: oneLine(failure) });
+
+  const ownerKey = queue?.reasonCode === 'integration-conflict-hold'
+    ? /^held by the conflict recovery of (\S+)/.exec(detail)?.[1] : null;
+  if (ownerKey) {
+    let owner;
+    try { owner = await readCard(ctx, ownerKey, card.projectName); }
+    catch (error) { if (![403, 404].includes(error.status)) throw error; }
+    const key = owner?.key ?? ownerKey;
+    const lane = owner?.state ?? null;
+    const link = new URL(`/#/tasks/${enc(key)}`, ctx.client.base).href;
+    lines.push({ class: 'integration conflict', owner: key, lane, link,
+      reason: `${key} (${lane ?? 'lane unavailable'}) ${link}` });
+  }
+  return lines;
+}
+
+// Keep the claim endpoint's review host placement alongside the board's live status.
 async function whyReview(ctx, key, card) {
+  const reasons = await reviewStatus(ctx, card);
   const queue = await ctx.client.request('GET', '/api/runner/auto-review-queue');
-  const reasons = (queue.reviewPlacements ?? []).filter(item => sameKey(item.taskKey, keyOf(card))).map(item => ({
+  const placements = (queue.reviewPlacements ?? []).filter(item => sameKey(item.taskKey, keyOf(card))).map(item => ({
     class: 'review-host', code: item.placement.reason, decision: item.placement.decision, attemptId: item.attemptId,
     executorId: item.executorId, codingHost: item.placement.codingHostId, yieldingSince: item.placement.yieldingSince ?? null,
     observedAt: item.observedAt, reason: item.placement.detail,
   }));
+  reasons.push(...placements);
   if (queue.unclaimableReason && sameKey(queue.oldestPendingTaskKey, keyOf(card)))
     reasons.push({ class: 'unclaimable', code: queue.unclaimableReason, attemptId: queue.oldestPendingAttemptId,
       reason: (queue.unclaimableMissingCapabilities ?? []).join(', ') || queue.unclaimableReason });
@@ -572,10 +700,10 @@ export function workingSetCommands(existing) {
         ...data.gates.map(gate => `gate ${gate.project} slots=${textOf(gate.slots)} pending=${gate.pending.length}`),
         ...data.batches.map(flight => `batch ${flight.project} ${flight.batchId} ${flight.phase}`)].join('\n'));
     }),
-    card: command('card KEY...: lane, route, parked reason, review and integration.', async (ctx, keys, options) => {
+    card: command('card KEY...: lane, route, parked reason, review, integration and brief check.', async (ctx, keys, options) => {
       const cards = [];
       for (const key of needKeys(keys)) cards.push(summary(await readCard(ctx, key, options.project)));
-      return result({ cards }, cards.map(cardLine).join('\n'));
+      return result({ cards }, cards.flatMap(card => [cardLine(card), ...briefFindingLines(card.briefCheck)]).join('\n'));
     }, { project: 'string' }),
     ready: command('Ready cards in the order the remote claim scan offers them, with model and level.', async (ctx, args, options) => {
       if (args.length) throw usage('unexpected-argument', 'ready [--project PROJECT]');
@@ -609,15 +737,27 @@ export function workingSetCommands(existing) {
           thinking: options.thinking ?? level, cli: options.cli ?? cli, model: options.model ?? model });
       } },
     move: { ...existing.move, taskProtocol: true,
+      summary: 'Move a card to another lane and report Ready brief-check outcomes. Use accept for completion. Archive needs --reason.',
       async run(ctx, args, options) {
         // Keep the existing KEY LANE spelling too.
         const laneFirst = Object.entries(lanes).some(([name, lane]) => sameKey(args[0], name) || sameKey(args[0], lane));
         const lane = laneOf(laneFirst ? args[0] : args[1]);
         const keys = laneFirst ? args.slice(1) : [args[0]];
         if (!laneFirst && args.length !== 2) throw usage('unexpected-argument', 'move LANE KEY...');
-        return batch(keys, key => existing.move.run(ctx, [key, lane], options).then(answer => answer.data));
+        const moved = await batch(keys, async key => {
+          const { data } = await existing.move.run(ctx, [key, lane], options);
+          return lane === lanes.ready ? observeReadyMove(ctx, data, options.project) : data;
+        });
+        if (lane !== lanes.ready) return moved;
+        const outcomes = moved.data.items.map(item => item.answer);
+        const held = outcomes.some(briefCheckHeld);
+        return { data: moved.data, text: outcomes.flatMap(readyMoveLines).join('\n'),
+          ok: !held, exitCode: held ? EXIT.BRIEF_CHECK_HELD : EXIT.OK };
       } },
-    top: command('top KEY...: put cards first in their project\'s Ready queue in the given order and read it back.', (ctx, keys, options) => top(ctx, keys, options.project), { project: 'string' }),
+    top: command('top KEY... [--force]: put cards first in Ready. Refuses cards outside Backlog or Ready, with a live run lease, or with pending completion unless forced.',
+      (ctx, keys, options) => top(ctx, keys, options.project, options.force), { project: 'string', force: 'boolean' }),
+    reoffer: command('reoffer KEY...: clear dispatch rejections and print the cleared reason for each card.',
+      (ctx, keys, options) => reoffer(ctx, keys, options.project), { project: 'string' }),
     reroute: command('reroute CLI MODEL LEVEL KEY...: change the CLI, model and level of unclaimed cards.', async (ctx, args, options) => {
       const [cli, model, thinking, ...keys] = args;
       if (args.length < 4) throw usage('missing-argument', 'reroute CLI MODEL LEVEL KEY...');
@@ -674,7 +814,7 @@ export function workingSetCommands(existing) {
       const data = await readClaims(ctx, options);
       return result(data, claimsText(data));
     }, { runner: 'string', since: 'string', card: 'string', limit: 'string' }),
-    why: command('why [KEY]: Ready blockers (dependency, dispatch, quota, slot) or the Auto Review host placement; without a key, the queue.', async (ctx, args, options) => {
+    why: command('why [KEY]: Ready blockers or Auto Review activity, integration and host placement. Without a key, show the queue.', async (ctx, args, options) => {
       if (args.length > 1) throw usage('unexpected-argument', 'why [KEY]');
       if (!args.length) {
         const data = await readQueue(ctx, options.project);

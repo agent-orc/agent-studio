@@ -62,6 +62,11 @@ Attention shortcuts retains the grouped list and its guarded actions. Below
 when the workspace cap has an actionable finding (`a98537a193`). Usage totals
 belong in the footer (AGT-3356), not this row.
 
+The document viewer header owns the separate Open and Assumed decision
+counts. The Decisions view switch sits below the header so the counts keep
+their existing place alongside document state and card progress. Both counts
+come from the document descriptor when it declares decision entries.
+
 Within task slot 2, the order is run activity (active or relevant run only),
 execution host (a concrete execution location), pane toggles (task tab),
 previous task, pager position, next task, paging lane select, acceptance

@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import type { TaskReferenceStatus } from '../../../../components/task-reference-microcard/task-reference-microcard';
+import { serverDocumentState } from '../../../../models/testing/document-lifecycle.fixtures';
 import type {
   WorkbenchOverview,
   WorkbenchOverviewItem,
@@ -11,6 +12,9 @@ import type {
 import { JobsHubClient } from '../../../../services/jobs-hub-client.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { WorkbenchOverviewComponent } from './workbench-overview.component';
+import { ProductStateService } from '../../../../services/product-state.service';
+import type { ProductStateResponse } from '../../../../models/product-state.model';
+import { EMPTY } from 'rxjs';
 
 function item(
   id: string,
@@ -33,6 +37,7 @@ function item(
       sourceTaskKeys: [],
       openDecisionCount,
       pattern,
+      ...serverDocumentState(status),
     },
   };
 }
@@ -59,6 +64,16 @@ function overview(items: WorkbenchOverviewItem[], projectName: string | null = n
     currentCount: items.filter(entry => ['active', 'decision-pending', 'decided'].includes(entry.workbench.status)).length,
     historyCount: items.filter(entry => ['archived', 'documented'].includes(entry.workbench.status)).length,
     items,
+  };
+}
+
+/** These tests are about other behaviour; the board's product-state read answers nothing. */
+const SILENT_PRODUCT_STATE = { provide: ProductStateService, useValue: { read: () => EMPTY } };
+
+function productStateResponse(project: string, documents: ProductStateResponse['documents']): ProductStateResponse {
+  return {
+    project, availability: 'complete', detail: null, computedAtUtc: '2026-12-08T09:00:00Z', branch: 'develop',
+    tip: 'abc123', environments: [], releases: [], cards: [], documents, paths: [],
   };
 }
 
@@ -127,6 +142,36 @@ describe('WorkbenchOverviewComponent', () => {
     ]));
     fixture.detectChanges();
 
+    const productStateRequest = http.expectOne(request => request.url === '/api/product-state');
+    expect(productStateRequest.request.params.get('project')).toBe('Demo');
+    expect(productStateRequest.request.params.get('documents')).toBe('pending,tracking,active,discarded,documented');
+    const release = {
+      id: 'rel-3', version: '2026.12.07.3', commitSha: '0acd12a517', createdAtUtc: '2026-12-07T13:40:00Z',
+      productVersion: '0.9.5', productTag: 'v0.9.5', commitsAfterTag: 3,
+    };
+    productStateRequest.flush(productStateResponse('Demo', [
+      {
+        subject: 'documented', kind: 'document', state: 'live', release, changedAfterRelease: false,
+        environments: [{ environmentId: 'studio-instance', name: 'Production', kind: 'production', state: 'live',
+          release, sinceUtc: '2026-12-07T14:02:00Z', planned: false, liveCount: 2, total: 2 }],
+        plannedNotDeployed: [],
+        counts: { planned: 0, onDevelop: 0, released: 0, live: 2, noDelivery: 0, unknown: 0 },
+      },
+      {
+        subject: 'tracking', kind: 'document', state: 'on-develop', release: null, changedAfterRelease: false,
+        environments: [], plannedNotDeployed: ['Production'],
+        counts: { planned: 1, onDevelop: 1, released: 0, live: 0, noDelivery: 0, unknown: 0 },
+      },
+      { subject: 'active', kind: 'document', state: 'unknown', release: null, changedAfterRelease: false,
+        environments: [], plannedNotDeployed: [] },
+    ]));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="workbench-overview-product-state-Demo-documented"]')
+      ?.textContent?.trim()).toBe('Live on Production · 0.9.5');
+    expect(fixture.nativeElement.querySelector('[data-testid="workbench-overview-product-state-Demo-tracking"]')
+      ?.textContent?.trim()).toBe('On develop');
+    expect(fixture.nativeElement.querySelector('[data-testid="workbench-overview-product-state-Demo-active"]')).toBeNull();
+
     const referenceRequest = http.expectOne('/api/tasks/reference-status');
     expect(referenceRequest.request.body).toEqual({ keys: ['AGT-2', 'AGT-1', 'AGT-404', 'DEMO-17', 'AGT-3'] });
     expect(fixture.nativeElement.querySelector(
@@ -140,7 +185,7 @@ describe('WorkbenchOverviewComponent', () => {
     ] });
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.querySelector('h1')?.textContent).toContain('Dossiers');
+    expect(fixture.nativeElement.querySelector('h1')?.textContent).toContain('Documents');
     const toolbar = fixture.nativeElement.querySelector('[data-testid="workbench-overview-controls"]') as HTMLElement;
     expect(toolbar.querySelector('[data-testid="workbench-overview-created-filter"]')).not.toBeNull();
     expect(toolbar.querySelector('[data-testid="shared-area-filter"]')).not.toBeNull();
@@ -149,9 +194,9 @@ describe('WorkbenchOverviewComponent', () => {
     expect(toolbar.querySelector('[data-testid="workbench-overview-sort-direction"]')).not.toBeNull();
     expect(toolbar.querySelectorAll('.overview-controls__segments').length).toBe(0);
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-overview-current-count"]')?.textContent)
-      .toContain('3 current');
+      .toContain('3 in work');
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-overview-history-count"]')?.textContent)
-      .toContain('2 history');
+      .toContain('2 current or archived');
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-overview-active-count"]')?.textContent)
       .toContain('2');
     expect([...fixture.nativeElement.querySelectorAll(
@@ -170,8 +215,8 @@ describe('WorkbenchOverviewComponent', () => {
       '[data-testid="workbench-overview-pattern-Demo-active"]')?.getAttribute('data-pattern'))
       .toBe('concept');
     const decidedRow = fixture.nativeElement.querySelector('[data-testid="workbench-overview-item-Demo-tracking"]');
-    expect(decidedRow?.textContent).toContain('In implementation');
-    expect(decidedRow?.textContent).not.toContain('Decision pending');
+    expect(decidedRow?.textContent).toContain('In delivery');
+    expect(decidedRow?.textContent).not.toContain('Proposed');
     expect(decidedRow?.textContent).not.toContain('Tracking');
 
     const pendingCards = fixture.nativeElement.querySelectorAll(
@@ -215,7 +260,7 @@ describe('WorkbenchOverviewComponent', () => {
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-overview-completed-list"]')?.textContent)
       .toContain('documented');
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-overview-completed-list"]')?.textContent)
-      .toContain('Documented');
+      .toContain('Current');
 
     let opened: WorkbenchOverviewItem | null = null;
     fixture.componentInstance.openWorkbench.subscribe(value => opened = value);
@@ -233,7 +278,7 @@ describe('WorkbenchOverviewComponent', () => {
     vi.useFakeTimers();
     await TestBed.configureTestingModule({
       imports: [WorkbenchOverviewComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), SILENT_PRODUCT_STATE],
     }).compileComponents();
     const http = TestBed.inject(HttpTestingController);
     const mount = () => {
@@ -307,7 +352,7 @@ describe('WorkbenchOverviewComponent', () => {
   it('clamps long excerpts per item and keeps every card action row below its summary', async () => {
     await TestBed.configureTestingModule({
       imports: [WorkbenchOverviewComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), SILENT_PRODUCT_STATE],
     }).compileComponents();
     const fixture = TestBed.createComponent(WorkbenchOverviewComponent);
     fixture.detectChanges();
@@ -366,7 +411,7 @@ describe('WorkbenchOverviewComponent', () => {
     try {
       await TestBed.configureTestingModule({
         imports: [WorkbenchOverviewComponent],
-        providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+        providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), SILENT_PRODUCT_STATE],
       }).compileComponents();
       const fixture = TestBed.createComponent(WorkbenchOverviewComponent);
       fixture.componentRef.setInput('projectName', 'Demo');
@@ -395,5 +440,86 @@ describe('WorkbenchOverviewComponent', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('shows the kind, the owner and check exactly where stored and derived state differ, and filters by kind', async () => {
+    await TestBed.configureTestingModule({
+      imports: [WorkbenchOverviewComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), SILENT_PRODUCT_STATE],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(WorkbenchOverviewComponent);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    const plan = item('plan', 'decided');
+    Object.assign(plan.workbench, {
+      kind: 'plan', kindLabel: 'Plan', derivedState: 'current', derivedStateLabel: 'Current',
+      derivedReason: 'Cards: 17 of 17 done', stateCheck: true,
+      owner: 'product-manager', ownerTitle: 'Product manager',
+    });
+    const guide = item('guide', 'documented');
+    Object.assign(guide.workbench, {
+      kind: 'guide', kindLabel: 'Guide', derivedState: 'current', derivedStateLabel: 'Current',
+      derivedReason: 'Cards: 4 of 4 done', stateCheck: false,
+    });
+    const draft = item('draft', 'draft');
+    Object.assign(draft.workbench, { kind: 'research', kindLabel: 'Research', stateCheck: false });
+    const unset = item('unset', 'active');
+    http.expectOne('/api/workbenches').flush(overview([plan, guide, draft, unset]));
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(root.querySelector('[data-testid="workbench-overview-kind-Demo-plan"]')?.textContent?.trim()).toBe('Plan');
+    expect(root.querySelector('[data-testid="workbench-overview-kind-Demo-unset"]')).toBeNull();
+    expect(root.querySelector('[data-testid="workbench-overview-owner-Demo-plan"]')?.textContent?.trim())
+      .toBe('Owner: Product manager');
+    const check = root.querySelector('[data-testid="workbench-overview-check-Demo-plan"]');
+    expect(check?.textContent).toContain('check');
+    expect(root.querySelectorAll('[data-testid^="workbench-overview-check-"]')).toHaveLength(1);
+    expect(root.querySelector('[data-testid="workbench-overview-draft-list"]')?.textContent).toContain('draft');
+    expect(root.querySelector('[data-testid="workbench-overview-status-Demo-draft"]')?.textContent).toContain('Draft');
+
+    const kindFilter = root.querySelector('[data-testid="workbench-overview-kind-filter"]') as HTMLSelectElement;
+    expect([...kindFilter.options].map(option => option.textContent?.trim()))
+      .toEqual(['Kind: all', 'Guide', 'Plan', 'Research', 'No kind']);
+    kindFilter.value = 'plan';
+    kindFilter.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="workbench-overview-item-Demo-plan"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="workbench-overview-item-Demo-unset"]')).toBeNull();
+    expect(root.querySelector('[data-testid="workbench-overview-draft"]')).toBeNull();
+    kindFilter.value = 'none';
+    kindFilter.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="workbench-overview-item-Demo-unset"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="workbench-overview-item-Demo-plan"]')).toBeNull();
+    http.verify();
+  });
+
+  it('lists a draft in the Draft column, marked as a draft, and labels the kind only where set (AGT-4761)', async () => {
+    await TestBed.configureTestingModule({
+      imports: [WorkbenchOverviewComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), SILENT_PRODUCT_STATE],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(WorkbenchOverviewComponent);
+    fixture.componentRef.setInput('projectName', 'Demo');
+    fixture.detectChanges();
+    // No kindLabel: a payload from an older server still labels the kind id.
+    const draft = item('retry-budget', 'draft');
+    draft.workbench.kind = 'decision';
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne(request => request.url === '/api/workbenches' && request.params.get('project') === 'Demo')
+      .flush(overview([draft, item('plain', 'active')], 'Demo'));
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const list = host.querySelector('[data-testid="workbench-overview-draft-list"]') as HTMLElement;
+    expect(list.querySelector('[data-testid="workbench-overview-item-Demo-retry-budget"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="workbench-overview-status-Demo-retry-budget"]')?.textContent).toContain('Draft');
+    expect(host.querySelector('[data-testid="workbench-overview-kind-Demo-retry-budget"]')?.textContent?.trim()).toBe('Decision');
+    expect(host.querySelector('[data-testid="workbench-overview-kind-Demo-plain"]')).toBeNull();
+    expect(host.querySelector('[data-testid="workbench-overview-current-count"]')?.textContent).toContain('2 in work');
+    http.expectOne('/api/projects/Demo/tags').flush({ items: [] });
+    http.verify();
   });
 });

@@ -76,7 +76,7 @@ export async function createFirstRunProofCard(page: Page): Promise<string> {
   await page.getByTestId('first-run-create-proof').click();
   const proof = page.getByTestId('first-run-proof-id');
   await expect(proof).toBeVisible({ timeout: 120_000 });
-  const id = /Card\s+(\S+)/.exec(await proof.innerText())?.[1];
+  const id = await proof.getAttribute('data-task-id');
   expect(id, 'proof card id').toBeTruthy();
   return id!;
 }

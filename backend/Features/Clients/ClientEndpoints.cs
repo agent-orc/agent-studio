@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 
 
 namespace AgentStudio.Clients;
@@ -119,11 +120,16 @@ public static class ClientEndpoints
         clients.MapGet("/{id}/drain-status", (
             string id,
             ClientIdentityStore store,
-            AgentStudio.Runner.AttemptAuthorityService authority) =>
+            AgentStudio.Review.AttemptAuthorityService authority,
+            AgentStudio.Review.V1ReviewExecutorRegistry registry,
+            TimeProvider clock) =>
         {
             var record = store.Find(id);
             if (record is null) return Results.NotFound(new { error = "client-not-found" });
-            return Results.Ok(ClientDrainStatus.From(record, authority.ListActiveAttemptsOfExecutor(id)));
+            return Results.Ok(ClientDrainStatus.From(record, authority.ListActiveAttemptsOfExecutor(id)) with
+            {
+                ClaimHold = registry.CurrentClaimHold(record.Id, clock.GetUtcNow().UtcDateTime),
+            });
         });
 
         // AGT-3852: the guided review host update records the switch start on
@@ -131,7 +137,7 @@ public static class ClientEndpoints
         clients.MapPost("/{id}/deploy-switch", (
             string id,
             ClientIdentityStore store,
-            AgentStudio.Runner.AttemptAuthorityService authority) =>
+            AgentStudio.Review.AttemptAuthorityService authority) =>
         {
             var record = store.Find(id);
             if (record is null) return Results.NotFound(new { error = "client-not-found" });
@@ -149,7 +155,7 @@ public static class ClientEndpoints
         clients.MapPost("/{id}/deploy-cancel", (
             string id,
             ClientIdentityStore store,
-            AgentStudio.Runner.AttemptAuthorityService authority) =>
+            AgentStudio.Review.AttemptAuthorityService authority) =>
         {
             var result = store.CancelDrainBeforeSwitch(id);
             if (result is null) return Results.NotFound(new { error = "client-not-found-retired-or-retiring" });
@@ -403,18 +409,18 @@ public static class ClientEndpoints
         clients.MapPost("/{id}/capabilities/reprobe", (
             string id,
             AgentStudio.TaskServer.Contracts.CapabilityReprobeRequest? request,
-            AgentStudio.Runner.V1ReviewExecutorRegistry registry) =>
+            AgentStudio.Review.V1ReviewExecutorRegistry registry) =>
         {
             var capability = request?.Capability?.Trim();
             if (string.IsNullOrEmpty(capability) || capability.Length > 200 || capability.Any(char.IsWhiteSpace))
                 return Results.BadRequest(new { error = "invalid-capability", message = "Name one capability key." });
             return registry.RequestReprobe(id, capability) switch
             {
-                AgentStudio.Runner.V1ReviewExecutorRegistry.ReprobeRequestResult.Queued =>
+                AgentStudio.Review.V1ReviewExecutorRegistry.ReprobeRequestResult.Queued =>
                     Results.Accepted(value: new { runnerId = id, capability, requested = true }),
-                AgentStudio.Runner.V1ReviewExecutorRegistry.ReprobeRequestResult.RunnerNotRegistered =>
+                AgentStudio.Review.V1ReviewExecutorRegistry.ReprobeRequestResult.RunnerNotRegistered =>
                     Results.NotFound(new { error = "runner-not-registered" }),
-                AgentStudio.Runner.V1ReviewExecutorRegistry.ReprobeRequestResult.QueueFull =>
+                AgentStudio.Review.V1ReviewExecutorRegistry.ReprobeRequestResult.QueueFull =>
                     Results.Json(new { error = "reprobe-queue-full" }, statusCode: 429),
                 _ => Results.BadRequest(new { error = "unknown-capability",
                     message = $"{id} does not advertise or hold {capability}." }),
@@ -553,7 +559,8 @@ public sealed record ClientDrainStatus(
     DateTime? DrainRequestedAt,
     int ReportedActiveSlots,
     IReadOnlyList<AgentStudio.Shared.ExecutorActiveAttempt> Running,
-    DateTime? SwitchStartedAt = null)
+    DateTime? SwitchStartedAt = null,
+    RunnerClaimHoldDto? ClaimHold = null)
 {
     public static ClientDrainStatus From(
         ClientIdentity record, IReadOnlyList<AgentStudio.Shared.ExecutorActiveAttempt> running)

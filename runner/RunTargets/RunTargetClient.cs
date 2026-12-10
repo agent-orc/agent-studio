@@ -1,4 +1,6 @@
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner.RunTargets;
 
@@ -11,12 +13,13 @@ public interface IRunTargetControlPlane
 }
 
 /// <summary>
-/// Outbound-only protocol: the host calls these four routes on Studio and
+/// Outbound-only protocol: the host calls these routes on Studio and
 /// opens no listener. Studio cannot reach the host; it answers polls. The
 /// secret route issues only the managed database credentials of environments
 /// placed on this host (AGT-3877).
 /// </summary>
-public sealed class RunTargetClient(HttpClient http, string hostId) : IRunTargetControlPlane, IRunTargetCredentialSource
+public sealed class RunTargetClient(HttpClient http, string hostId) : IRunTargetControlPlane, IRunTargetCredentialSource,
+    IRunTargetIdentitySource
 {
     public const string CredentialPurpose = "run-target:managed-database";
 
@@ -26,6 +29,7 @@ public sealed class RunTargetClient(HttpClient http, string hostId) : IRunTarget
         "POST api/deploy/run-targets/{hostId}/observed-state",
         "POST api/deploy/jobs/{project}/{jobId}/report",
         "POST api/runner/secrets/resolve",
+        "POST " + HostedAppIdentityProtocol.IssuePath.TrimStart('/'),
     ];
 
     private string HostPath => "api/deploy/run-targets/" + Uri.EscapeDataString(hostId);
@@ -58,6 +62,17 @@ public sealed class RunTargetClient(HttpClient http, string hostId) : IRunTarget
     }
 
     private sealed record IssuedCredential(string? Value);
+
+    public async Task<string?> IssueAsync(string project, string environment, string artifact, CancellationToken ct)
+    {
+        using var recipient = RSA.Create(2048);
+        var request = new HostedAppIdentityRequest(project, environment, artifact,
+            Convert.ToBase64String(recipient.ExportSubjectPublicKeyInfo()));
+        using var response = await http.PostAsJsonAsync(HostedAppIdentityProtocol.IssuePath.TrimStart('/'), request, ct);
+        if ((int)response.StatusCode is >= 400 and < 500) return null;
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<HostedAppIdentityEnvelope>(ct))?.Open(recipient);
+    }
 
     /// <returns>False when Studio no longer accepts the job's lease.</returns>
     public async Task<bool> ReportJobAsync(RunTargetJobReport report, CancellationToken ct)

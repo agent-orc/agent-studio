@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Text.Json;
 
 namespace AgentStudio.Git;
@@ -7,7 +8,7 @@ namespace AgentStudio.Git;
 /// one append-only JSONL row per deleted ref, so the reclaim history survives
 /// even after the ref itself is gone and does not depend on git reflog or log
 /// retention. Mirrors the workspace-scoped <c>logs/analysis/&lt;project&gt;/index.jsonl</c>
-/// convention (<see cref="AgentStudio.Analysis.AnalysisReportPaths"/>), but
+/// convention (<see cref="ReportPaths"/>), but
 /// synchronous and lock-guarded to fit inline into the retention service's
 /// existing synchronous call path instead of adding an async store for a
 /// low-volume, best-effort write.

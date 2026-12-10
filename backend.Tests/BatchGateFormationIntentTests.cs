@@ -133,7 +133,7 @@ public sealed class BatchGateFormationIntentTests : BatchGatePilotServiceTests
             try { await planner.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None); }
             catch (IOException ex) when (ex.Message == "flight held by the test")
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, "The held flight ended");
+                AgentStudio.Shared.SilentCatch.Note(ex, "The held flight ended");
             }
         }
 
@@ -188,7 +188,7 @@ public sealed class BatchGateFormationIntentTests : BatchGatePilotServiceTests
 
     private static void Configure(WebApplicationFactory<Program> factory)
     {
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
         settings.SetIntegrationBranch(ProjectName, "develop");
         settings.SetBatchGate(ProjectName, new BatchGateFormationOptions(
             Enabled: true, Scope: "code", Planner: "threshold", CloseSize: 6,

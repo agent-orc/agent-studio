@@ -1,0 +1,138 @@
+---
+tags: [gates-and-review]
+---
+
+# Gates and review
+
+This area covers the checks between a finished coding run and an accepted card: the Remote Review with its aspects and grade, the build and test gates (per card, batch, remote, post-merge), and the acceptance rail. Studio reviews every card, gates deliveries alone or in batches, and refuses an acceptance it cannot prove on the integration branch.
+
+## At a glance
+
+| Topic | Today |
+|---|---|
+| Review | Remote Review attempts are claimed, leased and reported by review hosts over `/api/v1`; aspects give pass, concerns or block, and a quality grade A to D sits on the card. |
+| Batch gate | Off by default per project; when on, it groups reviewed deliveries into one candidate (close size 4, maximum 8, minimum 2) and runs the full suite once. |
+| Isolation | A deterministic red batch is halved in order, at most ceil(log2 n) diagnostic runs per cycle; only a green survivor rerun publishes. |
+| Remote gate | Gate work runs on Linux gate hosts, either over SSH or as an outbound pull worker. |
+| After the merge | Testing strategy `fast` (default), `balanced` or `strict` decides what runs before and after the merge; post-merge runs execute on coding hosts. |
+| Red tests | A test failing twice can be quarantined (held 24 h, one renewal, at most 3 held and 8 in total per project). |
+| Acceptance | One integration truth (`TaskIntegrationStatusService`) feeds the board, the card and the acceptance check; the rail refuses once per state change. |
+| Overrides | Accepting without green evidence needs an Owner confirmation (`card.accept-override`, level `click`). |
+
+## What it does
+
+### Review
+
+| Part | What it does |
+|---|---|
+| Remote Review | A review host claims an attempt (`POST /api/v1/runners/{runnerId}/review-claims`), renews its lease and reports (`/api/v1/reviews/attempts/{attemptId}/report`). |
+| Aspects and grade | Aspect runners report pass, concerns or block. The code-review step adds a grade: A complete with evidence, B small gaps, C concerns, D misses the goal ([CodeReviewGrade.cs](../../../backend/Features/Review/CodeReviewGrade.cs)). |
+| Review evidence | `GET /api/tasks/{id}/review-projection` is the single projection for the Evidence tab, the escalation banner and `studio-op accept`. |
+| Review packages | Project setting `review.package`: `off` or `shadow`. Shadow reviews packages beside the per-card review with no lane or verdict effect; `dossier` is defined but refused as not implemented ([ReviewPackageContracts.cs](../../../contracts/TaskServer.Contracts/ReviewPackageContracts.cs)). |
+| Brief check | Before Ready, one model call checks the summary and brief; findings send the card back to Preparation, a failed or slow check lets it run ([brief check](../../system/contracts/brief-check.md)). |
+
+### Gates
+
+| Gate | What it does |
+|---|---|
+| Per-card build and test | Build, affected tests and guards on the delivery; exact-SHA verdicts are cached per project and can be invalidated. |
+| Batch pre-check | Build and guard filter on one member before admission, when a spare slot exists; on by default for Agent Studio only. |
+| Batch gate | One flight per project; queue is first in, first out with a 45-minute maximum wait; replay uses `git merge-tree` without checkout ([BatchGatePolicy.cs](../../../backend/Features/Gates/BatchGate/BatchGatePolicy.cs)). |
+| Remote gate | `--remote-build-test-gate-worker` (SSH bridge) or `--pull-build-test-gate-worker` (outbound pull) modes of the backend binary. `BatchGate:Execution=claimed` makes batch suites claimable gate work. |
+| Post-merge (develop checks) | Coding hosts claim a project window over `/api/runner/post-merge/projects` and run the merge-window suites on the integration tip ([post-merge API](../../system/contracts/post-merge-api.md)). |
+| Test quarantine | Held quarantines hold only cards whose paths reach the test; flaky or environment failures get a 7-day report-only quarantine ([RedTestTriageFacts.cs](../../../orchestration-decisions/RedTestTriageFacts.cs)). |
+| Remote author checks | Opt-in pilot: a running coding session sends a named build to spare gate capacity through `scripts/agent-check-remote` and gets an advisory receipt. |
+
+### Acceptance
+
+| Part | What it does |
+|---|---|
+| Acceptance check | Completion needs Git proof that a verified publication on the integration line contains the delivery; a receipt can come from the card's own verification, a later green gate or post-merge run, or a human candidate verification. |
+| Acceptance rail | A hosted sweep over Human Review that diagnoses and recovers; it remembers each refused fingerprint and skips the card until a fact changes ([AcceptanceRailHostedService.cs](../../../backend/Features/Tasks/Acceptance/AcceptanceRailHostedService.cs)). Held cards (`AcceptanceRail:HoldList`, `orchestrator-hold`, decision blockers) stay put. |
+| Acceptance readiness | A dry run of the completion for every Human Review card: ready, or the check that refuses and a prefilled round. |
+| Operator acceptance | `studio-op accept` accepts only with green evidence and no open decision ([accept-policy.mjs](../../../tools/studio-op/src/accept-policy.mjs)); the server still applies its own integration check. |
+
+## How it fits together
+
+```text
+ coding run --> result ref
+                   |
+                   v
+        +---------------------+      +------------------+
+        | Remote Review       |----->| grade + aspects  |
+        | (review host)       |      | review evidence  |
+        +---------------------+      +------------------+
+                   |
+                   v
+   per-card gate --> batch pre-check --> batch gate (local or remote host)
+                   |                          | red: halving isolation
+                   v                          v
+           integration branch <-- publish green candidate
+                   |
+                   v
+   post-merge run / receipt --> acceptance check --> Completed
+                                     ^
+                     acceptance rail and studio-op accept
+```
+
+Review and gates produce evidence; the acceptance check reads only Git ancestry plus a verification receipt, never a lane state.
+
+## Where it is in the Studio
+
+| View | Where | What you see |
+|---|---|---|
+| Batch lane indicator | Board, Auto Review and Human Review lane headers (`#/projects/:p/board`) | Current batch state and red alerts; click opens the batch panel. |
+| Batch verification panel | Dialog from the lane indicator, the attention control, or a Magazine batch entry | Red and running batches, recurring failed tests, current plan, isolation, quarantine and per-task gates. |
+| Acceptance readiness bar | Human Review lane header | Which cards would be accepted now and why others are refused. |
+| Card Evidence and Code Review tabs | `#/tasks/:key?view=evidence`, `?view=code-review` | Review attempts, aspects, grade, gate results; the batch detail on the card. |
+| Batch settings | Project Settings rail entry (`#/projects/:p/settings`), section "Batch verification" | Enable, scope (documentation or code), planner (threshold or look-ahead), sizes. |
+| After-merge runs | Deploy area, Operations view | Post-merge runs of the project. |
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `studio-op triage [--project P]` | Flights, red and isolating members, pending pushes, next safe member operation (`GET /api/operator/batch-triage`). |
+| `studio-op eject CARD [--project P]` | Remove a member from a batch; the only member action during isolation. |
+| `studio-op accept KEY...` | Accept with green evidence; exits 7 with `accept-refused` otherwise. |
+| `studio-op accept-with-reason KEY "reason"` | Ask the server for an override completion with a written reason. |
+| `studio-op accept --batch FILE` | Override acceptances for Owner confirmation; needs a session with `cards.accept-override`. |
+| `studio-op post-merge run-again --project P --reason R` | One fresh post-merge run of the current tip (`gate.rerun`). |
+| `studio-op post-merge lift-stop --project P --reason R` | Lift an environment stop on develop; needs a confirmation ([runbook](../../operations/develop-stop-environment-fault.md)). |
+| `scripts/fetch-gate-artifact.sh URL RUN NAME OUT` | Download one gate artifact (`GET /api/gate-artifacts/{runId}/{name}`). |
+| `scripts/agent-check-remote` | Remote author check: blocks for an approved remote build and prints its receipt. |
+| `GET /api/projects/{p}/batch-gate/state` | Batch state, pre-check verdicts and counters, quarantined records; siblings `report`, `ledger`, `failed-tests`, `run-evidence`. |
+| `POST /api/projects/{p}/batch-gate/close-now`, `.../queue-stalls/release` | Close the forming batch now; release a stalled queue. |
+| `GET /api/pipeline/acceptance-rail` | Rail snapshot including `Suppressed`. |
+| `POST /api/tasks/acceptance-readiness` | Dry-run acceptance for Human Review cards. |
+| `GET`/`DELETE /api/projects/{p}/gate-result-cache` | Read or invalidate the exact-SHA verdict cache. |
+| `/api/projects/{name}/test-quarantines` (`start`, `renew`, `lift`) | Manage test quarantines. |
+
+## Limits and known gaps
+
+- Review packages run only in shadow; the live `dossier` mode (slice S5) is refused. The packages Dossier lists S1, S5 and S6 as not built.
+- The batch pre-check is on only for Agent Studio unless a project sets `preCheckEnabled`; if no slot frees before the batch deadline an unchecked member can join.
+- Engine ownership of the batch-plan decision is refused while `TaskServer:BaseUrl` proxies orchestration; the monolith keeps it.
+- The acceptance rail's refusal ledger is in memory: a backend restart re-evaluates every card once.
+- The code comments say the `strict` strategy keeps the pre-merge batch gates; whether `fast` and `balanced` projects use the batch gate when it is enabled is not stated there (unverified).
+- The remote author check pilot covers one physical bridge host.
+- A failed or slow brief check lets the card run and records `brief-check-unavailable`.
+- Doc drift: the pipeline domain map says `BatchGate:Execution=claimed` refuses startup with `TaskServer:BaseUrl`, but `Program.cs` now selects a Task Server subject authority in that case.
+- Doc drift: the evidence-gate designated topic was last synced in July 2026; two operations folders keep German names (`remote-gate-zielbild`, `unverifizierte-lieferungen`).
+
+## Plans and further reading
+
+| Document | What it covers |
+|---|---|
+| [Review and gate on packages](../../review-gate-packages/index.html) | Package review and gate plan (PK1 to PK9), shadow slice state. |
+| [Red test isolation](../../red-test-isolation/index.html) | Quarantine, line guardian, test envelope. |
+| [Remote author checks](../../remote-author-checks/index.html) | Opt-in remote build pilot from a coding session. |
+| [Merge gate economics](../../merge-gate-economics/index.html) | Archived analysis behind verdict reuse and affected-suite selection. |
+| [Gates: batch gate and remote gate](../../operations/gates/index.html) | Operations Dossier; see also [batch gate delivery state](../../operations/gates/batch-gate.md). |
+| [Remote gate target architecture](../../operations/remote-gate-zielbild/index.html) | Decided remote gate and integration boundary. |
+| [Auto-review evidence gate](../../concepts/designated-topics/evidence-gate.md) | Designated topic pointer. |
+| [Review lane runbook](../../operations/review-lane-runbook.md) | Review host capabilities, empty claims, stall alarm. |
+| [studio-op](../../operations/setup/studio-op.md), [operator API](../../operations/operator-api.md) | Operator commands and routes. |
+| [Review domain map](../../system/domains/review.md) | System of record for review, receipts and acceptance evidence. |
+| [Pipeline domain map](../../system/domains/pipeline.md) | Gates, batch gate, post-merge, acceptance rail. |
+| [Review plane](../../system/contracts/review-plane.md), [post-merge API](../../system/contracts/post-merge-api.md), [brief check](../../system/contracts/brief-check.md) | Contracts. |

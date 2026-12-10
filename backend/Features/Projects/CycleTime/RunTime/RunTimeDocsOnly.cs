@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects;
+namespace AgentStudio.Projects.CycleTime.RunTime;
 
 /// <summary>
 /// One accepted documentation-only card: where its time went from Ready to
@@ -90,7 +90,7 @@ public sealed record ProjectRunTimeDocsOnlyResponse(
 /// Selects the accepted documentation-only cards and measures them. A card
 /// counts when the latest review inside its completion episode judged a
 /// delivery whose every changed path is documentation by
-/// <see cref="AgentStudio.Pipeline.DocsOnlyDeliveryPolicy"/>. Fail closed: a
+/// <see cref="AgentStudio.Integration.DocsOnlyDeliveryPolicy"/>. Fail closed: a
 /// latest review without a known class leaves the card unclassified, even
 /// when an earlier round was docs-only. Pure, like <see cref="RunTimeCardReport"/>.
 /// </summary>

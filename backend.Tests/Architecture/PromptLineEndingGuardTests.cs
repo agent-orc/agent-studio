@@ -32,7 +32,7 @@ public sealed partial class PromptLineEndingGuardTests
             ["backend/Features/Runner/PromptEnrichmentService.cs"] = ["RenderLaunchContext"],
             ["backend/Features/Runner/IntakeRunner.cs"] = ["RenderEnrichedContextMarkdown", "RenderConstraintMarkdown"],
             ["backend/Features/Runner/ReissuePromptExperiment.cs"] = ["BuildTreatmentFindings"],
-            ["backend/Features/Runner/ReviewDecisionOrchestrator.cs"] = ["BuildBranchDiffSummary", "BuildDiffSummary"],
+            ["backend/Features/Review/ReviewDecisionOrchestrator.cs"] = ["BuildBranchDiffSummary", "BuildDiffSummary"],
             ["backend/Features/Runner/OrchestratorChat.cs"] =
             [
                 "ResolveCommit", "AppendScopedPreamble", "AppendContextLedger", "AppendResolvedBlocks",
@@ -40,21 +40,18 @@ public sealed partial class PromptLineEndingGuardTests
             ],
             ["backend/Features/Runner/ProjectRunner.cs"] = ["AppendDocSnippet", "BuildReissueFindingsBlock", "WriteWorktreeBlockedGateItem"],
             ["backend/Features/Runner/UiIterationGate.cs"] = ["BuildAgentInstructions"],
-            ["backend/Features/Runner/ReviewEvidenceContext.cs"] = ["Render"],
-            ["backend/Features/Runner/RequirementAcceptanceScope.cs"] = ["Describe"],
+            ["backend/Features/Review/ReviewEvidenceContext.cs"] = ["Render"],
+            ["backend/Features/Review/RequirementAcceptanceScope.cs"] = ["Describe"],
             ["backend/Features/Runner/GlobalOrchestratorBootstrap.cs"] = ["BuildWatchedProjectsBlock", "BuildTaskSnapshotBlock"],
             ["backend/Features/Orchestrator/OrchestratorContextDigestService.cs"] = ["RenderDigest"],
             ["backend/Features/Orchestrator/OrchestratorTaskPromptContextComposer.cs"] = ["Compose"],
             ["backend/Features/Orchestrator/OrchestratorWorkbenchPromptContextComposer.cs"] = ["Compose"],
-            ["backend/Features/Drift/AdrCodeDriftAnalysisService.cs"] = ["RenderRefList", "RenderRecentTasks", "RenderReportPointers"],
-            ["backend/Features/Drift/DocsMarketingDriftAnalysisService.cs"] =
-                ["RenderRefList", "RenderQueueJobs", "RenderRecentTasks", "RenderMarketingDocs", "RenderReportPointers"],
-            ["backend/Features/Drift/SoftwareArchitectureDriftAnalysisService.cs"] =
-                ["RenderRefList", "RenderRecentTasks", "RenderReportPointers", "RenderArchitectureModel"],
-            ["backend/Features/Drift/SpecTaskDriftAnalysisService.cs"] =
-                ["RenderRefList", "RenderActiveJobs", "RenderJobRefs", "RenderDuplicates", "RenderReportPointers"],
+            ["backend/Features/Drift/DriftAnalysisService.cs"] = ["RenderRefList", "RenderTasks", "RenderReportPointers"],
+            ["backend/Features/Drift/DocsMarketingDriftAnalysisService.cs"] = ["RenderQueueJobs", "RenderMarketingDocs"],
+            ["backend/Features/Drift/SoftwareArchitectureDriftAnalysisService.cs"] = ["RenderArchitectureModel"],
+            ["backend/Features/Drift/SpecTaskDriftAnalysisService.cs"] = ["RenderActiveJobs", "RenderDuplicates"],
             ["backend/Features/Runtime/SkillReadinessService.cs"] = ["BuildFixTaskContent"],
-            ["backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs"] = ["Generate", "AppendList"],
+            ["backend/Features/Projects/PipelineDefinition/ProjectDefinitionProposalService.cs"] = ["Generate", "AppendList"],
             ["backend/Features/Analysis/RoadmapAlignmentReviewService.cs"] =
                 ["RenderQueueSummary", "RenderJobsByLane", "RenderDocList", "RenderRecentReports", "RenderStrayFolders"],
             ["backend/Features/Analysis/SteeringDocsSummaryDriftService.cs"] =

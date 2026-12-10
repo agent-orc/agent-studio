@@ -29,6 +29,7 @@ public enum ExecutionOutcomeKind
     ProtocolInconclusive,
     MechanicalFallback,
     TransientModelCapacity,
+    ProviderSignInExpired,
 }
 
 public enum ExecutionRecoveryAction
@@ -242,6 +243,14 @@ public static class ExecutionOutcomeAdapter
             return Decide(facts, ExecutionOutcomeKind.Timeout, OutcomeConfidence.High, null, infrastructure: true);
         if (facts.OomKilled || (!honestTerminal && OutOfMemory.IsMatch(diagnostic)))
             return Decide(facts, ExecutionOutcomeKind.OutOfMemory, OutcomeConfidence.High, null, infrastructure: true);
+        if (!honestTerminal && facts.Signal is null
+            && string.Equals(facts.EffectiveCliType, "claude", StringComparison.OrdinalIgnoreCase)
+            && ProviderAccessClassifier.IsClaudeSignInExpired(facts.ExitCode ?? 1,
+                facts.StdOut ?? providerFailureEvent, facts.StdErr))
+            return Decide(facts, ExecutionOutcomeKind.ProviderSignInExpired, OutcomeConfidence.High, null,
+                infrastructure: true,
+                detail: facts.StdErr?.Trim() == ProviderAccessClassifier.InteractiveClaudeUnsupported
+                    ? ProviderAccessClassifier.InteractiveClaudeUnsupported : ProviderAccessClassifier.ClaudeSignInExpiredDetail);
         if (facts.SessionState == ExecutionSessionState.Invalid || (!honestTerminal && InvalidSession.IsMatch(diagnostic)))
             return Decide(facts, ExecutionOutcomeKind.InvalidSession, OutcomeConfidence.High, null, infrastructure: true);
         if (TryClassifyClaudeUnrecognizedModel(diagnostic, facts.EffectiveModel, out var unrecognized))
@@ -464,7 +473,7 @@ public static class ExecutionOutcomeAdapter
                 ? ExecutionRecoveryAction.ResumeSameSession
                 : ExecutionRecoveryAction.StartFreshAttemptFromSalvage;
 
-        if (outcome is ExecutionOutcomeKind.AuthenticationFailure
+        if (outcome is ExecutionOutcomeKind.ProviderSignInExpired or ExecutionOutcomeKind.AuthenticationFailure
             or ExecutionOutcomeKind.QuotaExceeded
             or ExecutionOutcomeKind.InvalidModelOrConfiguration
             or ExecutionOutcomeKind.LaunchFailure)

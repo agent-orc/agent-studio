@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using System.Threading.Channels;
-using AgentStudio.Docs;
 using AgentStudio.Git;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;

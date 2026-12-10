@@ -9,7 +9,7 @@ public sealed class IntegrationCompilePlanTests
 {
     [Theory]
     [InlineData("frontend/src/app/app.ts", 1, "frontend")]
-    [InlineData("backend/Features/Pipeline/RemoteGateWorker.cs", 2, "backend")]
+    [InlineData("backend/Features/Gates/RemoteGateWorker.cs", 2, "backend")]
     [InlineData("backend/OrchestratorApi.csproj", 2, "backend")]
     [InlineData("global.json", 2, "backend")]
     public void Compile_check_uses_only_the_changed_stack(string path, int commands, string stack)
@@ -52,6 +52,7 @@ public sealed class IntegrationCompilePlanTests
     [InlineData(".nvmrc")]
     [InlineData("scripts/npm-frontend.sh")]
     [InlineData("backend/a.cs")]
+    [InlineData("gate-slots/MachineGateSlots.cs")]
     [InlineData("Directory.Build.props")]
     [InlineData("tools/SilentCatchAnalyzer/Analyzer.cs")]
     public void Absent_map_uses_the_same_scope_for_the_known_repository_layout(string path)

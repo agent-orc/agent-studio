@@ -6,7 +6,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using AgentStudio.Projects;
+using AgentStudio.Projects.Environments;
 using AgentStudio.Security;
 using AgentStudio.Secrets;
 using AgentStudio.TaskServer.Contracts;
@@ -63,7 +63,16 @@ public sealed class DeployHostCommandTests
             async Task RunCommand(string executable, IReadOnlyList<string> arguments, CancellationToken ct)
             {
                 Assert.Equal("docker", executable);
-                if (arguments[0] != "run") return;
+                Assert.Equal("--config", arguments[0]);
+                Assert.Equal("unix:///var/run/docker.sock", arguments[3]);
+                if (arguments[4] == "pull")
+                {
+                    Assert.Contains("@sha256:", arguments[^1]);
+                    Assert.Equal("""{"auths":{"https://index.docker.io/v1/":{}}}""",
+                        await File.ReadAllTextAsync(Path.Combine(arguments[1], "config.json"), ct));
+                }
+                if (arguments[4] != "run") return;
+                Assert.Contains("--pull=never", arguments);
                 var args = arguments.ToArray();
                 var name = args[Array.IndexOf(args, "--name") + 1];
                 var publish = args[Array.IndexOf(args, "--publish") + 1];
@@ -96,6 +105,38 @@ public sealed class DeployHostCommandTests
         {
             Directory.Delete(root, true);
         }
+    }
+
+    [Fact]
+    public async Task Container_image_pull_failure_reports_without_removing_the_running_container()
+    {
+        var tokenFile = Path.GetTempFileName();
+        await File.WriteAllTextAsync(tokenFile, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var artifact = "example/image@sha256:" + new string('a', 64);
+            var job = new
+            {
+                id = "job-image", project = "demo", environmentId = "stage", hostId = "host",
+                artifact, template = "container", destination = "8181", healthUrl = (string?)null,
+                secretRefs = Array.Empty<string>(), containerPort = 8080, status = "claimed", leaseToken = "lease-a",
+            };
+            var reports = new List<string>();
+            using var client = new HttpClient(new ClaimHandler(new Queue<object>([job]), reports))
+                { BaseAddress = new Uri("https://studio.test/") };
+            var requests = new List<string>();
+            Assert.Equal(1, await DeployHostCommand.RunAsync(
+                [client.BaseAddress.ToString(), "host", tokenFile, "/unused"], CancellationToken.None,
+                client, (_, arguments, _) =>
+                {
+                    requests.Add(arguments[4]);
+                    Assert.Equal(artifact, arguments[^1]);
+                    throw new InvalidOperationException("fixture registry unavailable");
+                }));
+            Assert.Equal("pull", Assert.Single(requests));
+            Assert.Contains("\"evidence\":\"deploy-step-failed\"", Assert.Single(reports));
+        }
+        finally { File.Delete(tokenFile); }
     }
 
     [Fact]
@@ -151,6 +192,55 @@ public sealed class DeployHostCommandTests
             Assert.Equal(secretValue, variables.GetProperty("API_TOKEN").GetString());
             Assert.False(variables.TryGetProperty("PROVIDER_ENTRY", out _));
             Assert.StartsWith("tenant-", command.RootElement.GetProperty("project").GetString());
+        }
+        finally { File.Delete(tokenFile); }
+    }
+
+    [Fact]
+    public async Task Certificate_deploy_refusal_never_falls_back_to_the_default_ssh_identity()
+    {
+        var tokenFile = Path.GetTempFileName();
+        await File.WriteAllTextAsync(tokenFile, Guid.NewGuid().ToString("N"));
+        var leaseToken = Guid.NewGuid().ToString("N");
+        var artifact = "image@sha256:" + new string('a', 64);
+        var step = new ProjectDeployStep("container", "app", "host", null, null, null, [], ["staging"])
+        { ComposeFile = "/srv/apps/demo/stage/compose.yml", Service = "demo" };
+        var requested = false;
+        var sshCalls = 0;
+        var executor = new SshDeployExecutor((_, _, _, _) =>
+        {
+            sshCalls++;
+            return Task.FromResult(new ProcessResult(0, "", ""));
+        });
+        using var client = new HttpClient(new StubHandler(async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/claim", StringComparison.Ordinal))
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new
+                {
+                    id = "ssh-job", project = "demo", environmentId = "stage", hostId = "host",
+                    artifact, template = "ssh-v2", destination = "1", status = "claimed", leaseToken,
+                    secretRefs = Array.Empty<string>(), sshSteps = new[] { step }, sshCredentialMode = "certificate",
+                }) };
+            if (path.EndsWith("/artifact", StringComparison.Ordinal)) return ProvenanceResponse(artifact);
+            if (path.EndsWith("/ssh-certificate", StringComparison.Ordinal))
+            {
+                requested = true;
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+                Assert.StartsWith("ssh-ed25519 ", body.RootElement.GetProperty("publicKey").GetString());
+                Assert.Equal(leaseToken, body.RootElement.GetProperty("leaseToken").GetString());
+                return new(HttpStatusCode.Forbidden);
+            }
+            return new(HttpStatusCode.NoContent);
+        })) { BaseAddress = new Uri("https://studio.test/") };
+        try
+        {
+            var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero));
+            Assert.Equal(1, await DeployHostCommand.RunAsync(
+                [client.BaseAddress.ToString(), "host", tokenFile, "/unused"], CancellationToken.None,
+                client, executor, clock: clock));
+            Assert.True(requested);
+            Assert.Equal(0, sshCalls);
         }
         finally { File.Delete(tokenFile); }
     }
