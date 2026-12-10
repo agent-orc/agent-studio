@@ -1,0 +1,9 @@
+--- a/src/packet.ts
++++ b/src/packet.ts
+@@ -29,5 +29,5 @@
+   for (const book of collection(books, folder)) {
+     const section = `${book.title}\n${book.note}\n\n`;
+-    const length = section.length;
++    const length = Buffer.byteLength(section, 'utf8');
+     index.push({ id: book.id, start, length });
+     sections.push(section);
