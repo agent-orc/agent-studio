@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using AgentStudio.Shared;
 
-namespace AgentStudio.Docs.ProjectDocs;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Project-level docs surface: security archive (free-form MD files +

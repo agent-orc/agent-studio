@@ -112,12 +112,12 @@ public static class OrchestratorSettingsResolver
 /// </summary>
 public sealed class OrchestratorDefaultsProvider
 {
-    private readonly AgentStudio.Projects.Settings.ProjectSettingsService _projectSettings;
+    private readonly AgentStudio.Projects.ProjectSettingsService _projectSettings;
     private readonly WorkspaceSettingsService _workspaceSettings;
     private readonly ProjectRegistry _projects;
 
     public OrchestratorDefaultsProvider(
-        AgentStudio.Projects.Settings.ProjectSettingsService projectSettings,
+        AgentStudio.Projects.ProjectSettingsService projectSettings,
         WorkspaceSettingsService workspaceSettings,
         ProjectRegistry projects)
     {

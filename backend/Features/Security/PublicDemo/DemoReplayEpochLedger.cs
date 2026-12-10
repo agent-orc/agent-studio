@@ -1,4 +1,4 @@
-namespace AgentStudio.Security.PublicDemo;
+namespace AgentStudio.Security;
 
 /// <summary>
 /// In-memory anti-replay cursor for the public-demo replay scope. It is the only

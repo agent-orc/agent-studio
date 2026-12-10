@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Projects.CycleTime.RunTime;
+namespace AgentStudio.Projects;
 
 /// <summary>Run-time categories of the cycle-time run-time report.</summary>
 public static class RunTimeCategories

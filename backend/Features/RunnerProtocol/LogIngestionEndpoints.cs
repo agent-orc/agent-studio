@@ -30,7 +30,7 @@ public static class LogIngestionEndpoints
             ITaskScanner scanner,
             RunLeaseService leases,
             AttemptAuthorityService authority,
-            AgentStudio.Docs.Wiki.WikiAgentReadService wikiReads,
+            AgentStudio.Docs.WikiAgentReadService wikiReads,
             AgentStudio.Secrets.SecretValueScrubber secretValues,
             ResultPushJournal resultPushes,
             AgentStudio.Registry.ProjectRegistry projects) =>

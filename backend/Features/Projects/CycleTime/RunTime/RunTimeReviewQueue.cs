@@ -1,6 +1,6 @@
 using AgentStudio.Runner;
 
-namespace AgentStudio.Projects.CycleTime.RunTime;
+namespace AgentStudio.Projects;
 
 /// <summary>
 /// Every accepted review settlement, on each orchestration path and on the

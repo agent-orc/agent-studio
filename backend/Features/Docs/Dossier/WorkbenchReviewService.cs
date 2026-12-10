@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using AgentStudio.Infrastructure.Persistence;
 
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 public sealed record RecordWorkbenchReviewRequest
 {

@@ -1,7 +1,7 @@
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Docs.Wiki.Grading;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// The workspace-wide default model + level for wiki-grading maintenance runs

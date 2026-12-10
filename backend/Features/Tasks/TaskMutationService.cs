@@ -54,9 +54,9 @@ public partial class TaskMutationService
     /// </summary>
     private readonly IAtomicJsonFileWriter? _keyFileWriter;
     private readonly bool _guardedDelivery;
-    private readonly AgentStudio.Projects.Settings.ProjectSettingsService? _dispatchSettings;
+    private readonly AgentStudio.Projects.ProjectSettingsService? _dispatchSettings;
 
-    public TaskMutationService(TaskScannerService scanner, ClientIdentityStore clients, ProjectRegistry projectRegistry, TaskChangeNotifier notifier, ILogger<TaskMutationService> logger, TimelineLog? timeline = null, LaneMutexRegistry? laneMutex = null, GitService? git = null, IAtomicJsonFileWriter? fileWriter = null, OrchestratorLog? activityFeed = null, IConfiguration? configuration = null, AgentStudio.Projects.Settings.ProjectSettingsService? dispatchSettings = null, AttemptAuthorityService? routingAuthority = null, PickupLockFile? pickupLocks = null, BriefCheckEntry? briefCheck = null)
+    public TaskMutationService(TaskScannerService scanner, ClientIdentityStore clients, ProjectRegistry projectRegistry, TaskChangeNotifier notifier, ILogger<TaskMutationService> logger, TimelineLog? timeline = null, LaneMutexRegistry? laneMutex = null, GitService? git = null, IAtomicJsonFileWriter? fileWriter = null, OrchestratorLog? activityFeed = null, IConfiguration? configuration = null, AgentStudio.Projects.ProjectSettingsService? dispatchSettings = null, AttemptAuthorityService? routingAuthority = null, PickupLockFile? pickupLocks = null, BriefCheckEntry? briefCheck = null)
     {
         _briefCheck = briefCheck;
         _dispatchSettings = dispatchSettings;

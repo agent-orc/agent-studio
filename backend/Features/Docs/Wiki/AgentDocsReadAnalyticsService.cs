@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 
-namespace AgentStudio.Docs.Wiki;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Real Tool-Use Read Analytics for the project Agent Docs surface: counts how

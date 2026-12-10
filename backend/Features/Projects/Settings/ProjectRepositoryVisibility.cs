@@ -3,7 +3,7 @@ using AgentStudio.Tasks;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TaskServer.Contracts.GitHubApp;
 
-namespace AgentStudio.Projects.Settings;
+namespace AgentStudio.Projects;
 
 /// <summary>
 /// The repository visibility that review plans and claim checks use (AGT-3408):

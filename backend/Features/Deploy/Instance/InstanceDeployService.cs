@@ -25,7 +25,7 @@ public sealed partial class InstanceDeployService
     private readonly GitService _git;
     private readonly TaskScannerService _scanner;
     private readonly ReleaseCardAttributionSource _attribution;
-    private readonly AgentStudio.Projects.Settings.ProjectSettingsService? _settings;
+    private readonly AgentStudio.Projects.ProjectSettingsService? _settings;
     private readonly IConfiguration _configuration;
     private readonly BuildIdentity? _identity;
     private readonly TimeProvider _clock;
@@ -39,7 +39,7 @@ public sealed partial class InstanceDeployService
 
     public InstanceDeployService(InstanceDeployStore store, GitService git, TaskScannerService scanner,
         ReleaseCardAttributionSource attribution, IConfiguration configuration, TimeProvider clock,
-        ILogger<InstanceDeployService> logger, AgentStudio.Projects.Settings.ProjectSettingsService? settings = null,
+        ILogger<InstanceDeployService> logger, AgentStudio.Projects.ProjectSettingsService? settings = null,
         BuildIdentity? identity = null)
     {
         _store = store;

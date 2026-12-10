@@ -1,6 +1,6 @@
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Security.PublicDemo;
+namespace AgentStudio.Security;
 
 /// <summary>The last frame this instance accepted. Absent before the first cycle.</summary>
 public sealed record DemoReplayCursor(long Epoch, long Sequence);

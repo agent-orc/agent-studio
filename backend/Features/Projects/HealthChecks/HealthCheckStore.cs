@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 
-namespace AgentStudio.Projects.HealthChecks;
+namespace AgentStudio.Projects;
 
 /// <summary>
 /// One check's failure streak past its threshold. <see cref="CardId"/> is the card of the

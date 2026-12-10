@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace AgentStudio.Docs.ProjectDocs;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Per-job sidecar for generated Markdown provenance. Producers upsert the

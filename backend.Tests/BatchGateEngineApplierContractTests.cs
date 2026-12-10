@@ -995,7 +995,7 @@ public abstract partial class BatchGatePilotServiceTests
         var scanner = factory.Services.GetRequiredService<TaskScannerService>();
         scanner.InvalidateCache();
         var task = scanner.FindJob(arranged.TaskId, _watchPath)!;
-        var project = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        var project = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .Get(task.ProjectName);
         var review = factory.Services.GetRequiredService<AttemptAuthorityService>()
             .GetReview(arranged.AuthorityAttemptId)!;

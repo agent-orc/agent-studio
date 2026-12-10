@@ -2,7 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Projects.HealthChecks;
+namespace AgentStudio.Projects;
 
 public sealed record IncidentWebhookView(bool Configured, string Destination);
 

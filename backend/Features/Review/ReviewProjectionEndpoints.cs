@@ -18,7 +18,7 @@ public sealed class ReviewProjectionService
     internal const int TimelineMemoCapacity = 4096;
 
     private readonly AgentStudio.Tasks.TimelineLog _timeline;
-    private readonly AgentStudio.Projects.Settings.ProjectSettingsService? _settings;
+    private readonly AgentStudio.Projects.ProjectSettingsService? _settings;
     private readonly ConcurrentDictionary<string, ParsedTimeline> _timelines = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CachedProjection> _projections = new(
@@ -36,7 +36,7 @@ public sealed class ReviewProjectionService
 
     public ReviewProjectionService(
         AgentStudio.Tasks.TimelineLog timeline,
-        AgentStudio.Projects.Settings.ProjectSettingsService? settings = null)
+        AgentStudio.Projects.ProjectSettingsService? settings = null)
     {
         _timeline = timeline;
         _settings = settings;

@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects.CycleTime.RunTime;
+namespace AgentStudio.Projects;
 
 /// <summary>
 /// One accepted documentation-only card: where its time went from Ready to

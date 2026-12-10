@@ -22,7 +22,7 @@ public sealed class BatchGateServiceRestartTests : BatchGatePilotServiceTests
         _ = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 4);
         var member = SeedMember(factory, "DOC-RESTART", "docs/restart.md");
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();
         var developBefore = RemoteTip();

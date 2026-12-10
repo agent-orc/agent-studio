@@ -164,7 +164,7 @@ public sealed class BatchGatePilotFallbackStormTests : BatchGatePilotServiceTest
         var members = Enumerable.Range(0, 4)
             .Select(index => SeedMember(factory, $"DOC-SLOT-{index}", $"docs/slot-{index}.md")).ToArray();
         // Switched off, the batch gate hands every queued card to its own gate at once.
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         factory.Services.GetRequiredService<GateSlotUsageTracker>().Configure(3);
         var running = 0;

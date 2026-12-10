@@ -1,5 +1,4 @@
 using System.Text;
-using AgentStudio.Docs.ProjectDocs;
 using AgentStudio.Pipeline;
 using AgentStudio.Tasks;
 using AgentStudio.QualityStudio;
@@ -22,7 +21,7 @@ public sealed class RemotePipelineReviewEvidenceProjector
     private readonly PipelineExecutionLog _pipeline;
     private readonly TimelineLog _timeline;
     private readonly FileGenerationIndex _files;
-    private readonly AgentStudio.Projects.Settings.ProjectSettingsService _settings;
+    private readonly AgentStudio.Projects.ProjectSettingsService _settings;
     private readonly TaskMutationService? _mutations;
     private readonly QualityChangeReviewOutbox? _qualityOutbox;
 
@@ -30,7 +29,7 @@ public sealed class RemotePipelineReviewEvidenceProjector
         PipelineExecutionLog pipeline,
         TimelineLog timeline,
         FileGenerationIndex files,
-        AgentStudio.Projects.Settings.ProjectSettingsService settings,
+        AgentStudio.Projects.ProjectSettingsService settings,
         TaskMutationService? mutations = null,
         QualityChangeReviewOutbox? qualityOutbox = null)
     {

@@ -6,7 +6,7 @@ using AgentStudio.Shared;
 using AgentStudio.Tasks;
 using AgentStudio.Deploy;
 
-namespace AgentStudio.Projects.HealthChecks;
+namespace AgentStudio.Projects;
 
 /// <summary>A check with an open incident, with the probes that show it.</summary>
 public sealed record FailingCheck(HealthCheckDefinition Check, HealthIncident Incident, IReadOnlyList<HealthSample> Evidence);

@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Projects.HealthChecks;
+namespace AgentStudio.Projects;
 
 public enum HealthAddressClass
 {

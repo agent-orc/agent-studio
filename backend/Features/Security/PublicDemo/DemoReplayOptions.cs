@@ -1,4 +1,4 @@
-namespace AgentStudio.Security.PublicDemo;
+namespace AgentStudio.Security;
 
 /// <summary>
 /// Startup-only configuration for the public-demo replay ingest scope. There is

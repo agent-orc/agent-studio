@@ -5,7 +5,7 @@ using AgentStudio.Clients;
 using AgentStudio.Pipeline;
 using Contract = AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Projects.CycleTime.RunTime;
+namespace AgentStudio.Projects;
 
 /// <summary>Counts of one backfill pass.</summary>
 public sealed record RunTimeBackfillResult(

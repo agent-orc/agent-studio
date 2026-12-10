@@ -1,6 +1,6 @@
 using AgentStudio.Tasks;
 
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 /// <summary>Projects accepted implementation cards into embedded document decisions.</summary>
 internal sealed class DocumentDecisionAcceptance(
